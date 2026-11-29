@@ -11,7 +11,7 @@ describe("an expanded tile's header", () => {
     expect(pinned.maximise).toEqual(free.maximise);
     expect(pinned.popOut).toEqual(free.popOut);
     expect(pinned.maximise).toMatchObject({ label: 'Maximise', tooltip: 'Maximise into its session window' });
-    expect(pinned.popOut).toEqual({ label: 'Pop out', tooltip: 'Into its own window' });
+    expect(pinned.popOut).toBe(true);
     expect(JSON.stringify(pinned)).not.toMatch(/unpin it/i);
   });
 

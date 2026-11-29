@@ -23,6 +23,11 @@ describe('lanesDragged', () => {
     expect(lanesDragged(start, 'bottom-right', { x: -900, y: -900 }, zone, least)).toEqual({ x: 100, y: 100, ...least });
     expect(lanesDragged(start, 'top-left', { x: 900, y: 900 }, zone, least)).toEqual({ x: 400, y: 300, ...least });
   });
+
+  it('keeps the size its lanes need over staying inside the zone', () => {
+    const tight = { x: 800, y: 700, width: 100, height: 50 };
+    expect(lanesDragged(tight, 'bottom-right', { x: 0, y: 0 }, zone, least)).toEqual({ x: 800, y: 700, ...least });
+  });
 });
 
 describe('the free area', () => {

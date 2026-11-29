@@ -2,6 +2,7 @@
 // folded into "+n ▾" when they don't fit. Pure, so each rule is tested on its own; the pop-up draws what they say.
 import { windowShortcut } from '../keys';
 import { pressed } from '../keys/registry';
+import { surfaceKey } from '@agent-board/daemon/window-layout';
 
 /** What a tab in the row shows: the pop-up's overview, one of its agents, or a shell. */
 export type RowTabKind = 'view' | 'agent' | 'shell';
@@ -157,3 +158,31 @@ export function soloRow(tabs: readonly RowTab[], view: 'chat' | 'terminal' = 'te
   const shows = tabs.length > 1;
   return { shows, ownLabel: shows ? (view === 'chat' ? 'Chat' : 'Terminal') : undefined };
 }
+
+/** Where a shell's tab key starts, as against a gate's, a pull request's or a page's. */
+const SHELL_KEY = surfaceKey({ kind: 'shell', shellId: '' });
+
+/**
+ * The one of a lone agent's pane tabs its row names "Shell": its only shell, when it has just one. A gate, a pull
+ * request or a page keeps its own name, and so do two shells, which only their names tell apart.
+ */
+export function loneShell(keys: readonly string[]): string | undefined {
+  const shells = keys.filter((key) => key.startsWith(SHELL_KEY));
+  return shells.length === 1 ? shells[0] : undefined;
+}
+
+/**
+ * The pane tabs a pop-up's row carries beside its agents, given each pane's strip: the one pane's, in its strip's order
+ * (as its tabs were dragged, and as ⌘1–9 count them), the row being its strip; none once it is split, as each pane then
+ * has a strip of its own and a tab in both would show twice.
+ */
+export function rowPaneTabs<T>(strips: readonly (readonly T[])[]): readonly T[] {
+  return strips.length === 1 ? strips[0]! : [];
+}
+
+/**
+ * Whether a view's tab row is drawn in its body, over the terminal's column and beside the shelves, which then run the
+ * body's full height: not while it is split with another agent (the row has both agents' tabs, over both panes), nor over
+ * a body that stands in for one.
+ */
+export const rowBesideShelves = (split: boolean, standIn: boolean): boolean => !split && !standIn;

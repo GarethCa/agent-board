@@ -299,16 +299,16 @@ test("the dark theme: a review doc in its implementer's session window, then its
     await expect.soft(window.locator('body')).toHaveScreenshot('dark-review-viewer.png', { ...SHOT, mask: [viewer.locator('.review-round-when')] });
     await restorePointer();
 
-    // The chat's controls sit at the tab row's end, hidden with the chat on the Review tab, and not in the header or the strip.
+    // The chat's controls sit at the chat's top, hidden with the chat on the Review tab, and not in the header or the tab row.
     const win = sessionWindow(window);
-    const tabRow = win.locator('.session-window-tab-row');
-    await expect(tabRow.getByRole('button', { name: 'Expand all' })).toBeHidden();
+    const chatTop = win.locator('.session-chat-top');
+    await expect(chatTop.getByRole('button', { name: 'Expand all' })).toBeHidden();
     await win.getByRole('tab', { name: 'Terminal' }).click();
     await win.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
-    await expect(tabRow.getByRole('group', { name: 'Chat style' })).toBeVisible();
-    await expect(tabRow.getByRole('button', { name: 'Expand all' })).toBeVisible();
-    await expect(tabRow.getByRole('button', { name: 'Collapse all' })).toBeVisible();
-    for (const elsewhere of [win.locator('.session-window-head'), win.locator('.session-window-strip')]) {
+    await expect(chatTop.getByRole('group', { name: 'Chat style' })).toBeVisible();
+    await expect(chatTop.getByRole('button', { name: 'Expand all' })).toBeVisible();
+    await expect(chatTop.getByRole('button', { name: 'Collapse all' })).toBeVisible();
+    for (const elsewhere of [win.locator('.session-window-head'), win.getByRole('tablist')]) {
       await expect(elsewhere.getByRole('button', { name: 'Expand all' })).toHaveCount(0);
     }
     await pinRandomText(window);
@@ -317,12 +317,19 @@ test("the dark theme: a review doc in its implementer's session window, then its
     await settle(window);
     // The tool row's and Done's run times are how long the fake agent took.
     await expect.soft(win).toHaveScreenshot('dark-review-tab-row.png', { ...SHOT, mask: [win.getByTestId('chat-tool-outcome'), win.getByTestId('chat-time')] });
-    // Narrow, Expand all and Collapse all fold to their icons, which keep their names; the tabs keep their words.
-    // The window keeps a 24 px gutter each side: 612 px wide, under the tab row's 640 px fold.
+    // Narrow, 612 px wide inside its 24 px gutters: Expand all is still at the chat's top, and the tabs keep their words.
+    // Wide, the state pill's word is drawn whole; its label, not the pill, clips it once the pill gives way.
+    const stateWord = win.locator('.session-window-head .session-window-head-status > .ui-pill .ui-pill-label');
+    const clipped = () => stateWord.evaluate((el) => el.scrollWidth > el.clientWidth);
+    expect(await clipped()).toBe(false);
     await window.setViewportSize({ width: 660, height: VIEWPORT.height });
-    await expect(tabRow.getByText('Expand all', { exact: true })).toBeHidden();
-    await expect(tabRow.getByRole('button', { name: 'Expand all' })).toBeVisible();
+    await expect(chatTop.getByRole('button', { name: 'Expand all' })).toBeVisible();
     await expect(win.getByRole('tab', { name: /Review · round/ })).toBeVisible();
+    // The header still says whose it is: the state pill and the count give way first, and the name keeps its first
+    // few letters before its ellipsis.
+    const nameWidth = await win.locator('.session-window-head .session-window-name').evaluate((el) => el.getBoundingClientRect().width);
+    expect(nameWidth).toBeGreaterThanOrEqual(48);
+    expect(await clipped()).toBe(true);
     await settle(window);
     await expect.soft(win).toHaveScreenshot('dark-review-tab-row-narrow.png', SHOT);
     await restorePointer();

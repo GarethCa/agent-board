@@ -29,7 +29,7 @@ import type {
   FlowPayloadPreview,
 } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
-import { Button, FlowPill, IconButton, Input, Menu, SectionLabel, Segmented } from '../ui';
+import { Button, CloseButton, FlowPill, IconButton, Input, Menu, SectionLabel, Segmented } from '../ui';
 import type { FlowEdgeActions } from './FlowEdge';
 import { conditionName, edgeLabel, historyLine, madeByText, rulesSummary } from './flow-edges';
 import { heldLabel } from './edge-labels';
@@ -220,7 +220,7 @@ export function EdgeRules({ edge, fromName, toName, madeByName, fromRevision, dr
           ) : (
             drawn && <FlowPill>new</FlowPill>
           )}
-          <IconButton className="edge-rules-close" variant="ghost" size="sm" icon={<X />} aria-label="Close edge rules" onClick={onClose} />
+          <CloseButton className="edge-rules-close" aria-label="Close edge rules" onClick={onClose} />
         </div>
         <p className="edge-rules-ends">
           <span>{fromName}</span>

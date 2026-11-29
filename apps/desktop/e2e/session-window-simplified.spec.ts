@@ -5,8 +5,8 @@ import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from 
 import { openSettings, settingsSection } from './settings-helpers.ts';
 import { scratch } from './scratch.ts';
 
-// An agent's window under the Simplified design: one header holding its zone, name and status, the Chat | Timeline |
-// Terminal switch, the details toggle, ⋯ and Done.
+// An agent's window under the Simplified design: its view's one header, holding its zone, name and status, the Chat |
+// Timeline | Terminal switch, ⋯, and the window's icon buttons (Minimise, Maximise and Close).
 
 /** ⌥⌘T, or Ctrl+Shift+Alt+T off macOS. */
 const terminalKey = process.platform === 'darwin' ? 'Meta+Alt+t' : 'Control+Shift+Alt+t';
@@ -26,12 +26,15 @@ test("an agent's window opens on its chat, and the header's switch and ⌥⌘T r
     await tile(window).dblclick();
     const chat = sessionWindow(window).getByTestId('chat-view');
 
-    // One header: the zone, the name and its status, the switch, ⋯ and Done; none of the window's old buttons.
+    // One header: the zone, the name and its status, the switch, ⋯ and the window's icon buttons; Pop out and Delete
+    // are in ⋯.
     await expect(header(window).getByTestId('session-window-zone')).toHaveText('monorepo');
     await expect(header(window).getByTestId('status-mark')).toBeVisible();
     await expect(header(window).getByRole('button', { name: 'More' })).toBeVisible();
-    await expect(header(window).getByRole('button', { name: /^Done, close / })).toBeVisible();
-    for (const gone of ['Minimise session window', 'Pop out session window', 'Delete session', 'Close session window']) {
+    for (const shown of ['Minimise session window', 'Restore session window', 'Close session window']) {
+      await expect(header(window).getByRole('button', { name: shown })).toBeVisible();
+    }
+    for (const gone of ['Pop out session window', 'Delete session']) {
       await expect(header(window).getByRole('button', { name: gone })).toHaveCount(0);
     }
     // The switch is the header's alone: the pane's strip has none.
@@ -69,13 +72,14 @@ test("an agent's window opens on its chat, and the header's switch and ⌥⌘T r
     await window.keyboard.press(terminalKey);
     await picked(window, 'Timeline');
 
-    // ⋯ is the agent's menu, with End agent… above Delete; Done closes the window and the agent keeps running.
+    // ⋯ is the agent's menu, with Pop out, and Stop session above Delete; Close closes the window and the agent keeps running.
     await header(window).getByRole('button', { name: 'More' }).click();
     const menu = window.getByRole('menu');
-    await expect(menu.getByRole('menuitem', { name: /^End agent…/ })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Pop out', exact: true })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: /^Stop session/ })).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: /^Delete agent/ })).toBeVisible();
     await window.keyboard.press('Escape');
-    await header(window).getByRole('button', { name: /^Done, close / }).click();
+    await header(window).getByRole('button', { name: 'Close session window' }).click();
     await expect(sessionWindow(window)).toBeHidden();
 
     // Opened again, it shows the view it was left on.
@@ -148,7 +152,7 @@ test('with the conversation shown in Terminal style, a window opens on its Timel
   }
 });
 
-test("the header's one action stops a step with ⌘. and wakes a paused agent, and ⋯'s End agent… ends it, keeping its tile, with Restart in ⋯", async () => {
+test("the header's one action stops a step with ⌘. and wakes a paused agent, and ⋯'s Stop session ends it, keeping its tile, with Wake in ⋯", async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   // Slow turns, so there is time to stop one; and no idle_prompt, which would move an idle agent on to waiting.
@@ -187,12 +191,12 @@ test("the header's one action stops a step with ⌘. and wakes a paused agent, a
     // Back at its prompt, live again.
     await expect(tile(window)).toHaveAttribute('data-state', 'idle');
 
-    // End agent… asks first, then ends it: its tile stays, ended, and ⋯ offers Restart in End agent…'s place.
+    // Stop session asks first, then ends it: its tile stays, ended, and ⋯ offers Wake in Stop session's place.
     await more.click();
-    await menu.getByRole('menuitem', { name: /^End agent…/ }).click();
+    await menu.getByRole('menuitem', { name: /^Stop session/ }).click();
     await expect(menu).toBeHidden();
-    const confirm = window.getByRole('alertdialog', { name: /^End / });
-    await confirm.getByRole('button', { name: 'End agent' }).click();
+    const confirm = window.getByRole('alertdialog', { name: 'Stop agent?' });
+    await confirm.getByRole('button', { name: 'Stop agent' }).click();
     await expect(confirm).toBeHidden();
     await expect(tile(window)).toHaveAttribute('data-state', 'done');
     await expect(tile(window)).toHaveCount(1);
@@ -201,7 +205,7 @@ test("the header's one action stops a step with ⌘. and wakes a paused agent, a
     await expect(sessionWindow(window).getByTestId('agent-exit-banner')).toBeVisible();
     await more.click();
     await expect(menu.getByRole('menuitem', { name: /^Wake/ }).first()).toBeVisible();
-    await expect(menu.getByRole('menuitem', { name: /^End agent…/ })).toHaveCount(0);
+    await expect(menu.getByRole('menuitem', { name: /^Stop session/ })).toHaveCount(0);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -209,7 +213,7 @@ test("the header's one action stops a step with ⌘. and wakes a paused agent, a
   }
 });
 
-test("the header gives a long name the room, and shows its controls on hover or focus, ⌘. working while they are hidden", async () => {
+test("the header shows a long name, keeps its buttons in view, and Tab reaches each, ⌘. stopping the step", async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, { ...env, FAKE_HARNESS_STEP_DELAY_MS: '800', FAKE_HARNESS_IDLE_NOTIFY_MS: '600000' }, [], { design: 'simplified' });
@@ -220,40 +224,28 @@ test("the header gives a long name the room, and shows its controls on hover or 
     await spawnAgent(window, 'monorepo', 'Run the tests', { name: longName });
     await tile(window).dblclick();
     await view(window).getByRole('button', { name: 'Terminal' }).click();
-    const controls = header(window).getByTestId('session-window-controls');
-    const opacity = () => controls.evaluate((element) => getComputedStyle(element).opacity);
-    const heightBefore = (await header(window).boundingBox())!.height;
 
-    // Pointer away: the name is in full (not cut behind the controls) and the controls are faded out.
+    // The name, and every button with the pointer away: none of them waits on a hover.
     await window.mouse.move(2, 2);
-    await expect.poll(opacity).toBe('0');
-    await expect(header(window).locator('.session-window-name')).toHaveText(longName);
-    expect(await header(window).locator('.session-window-name').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-    expect((await header(window).boundingBox())!.height).toBe(heightBefore);
+    await expect(sessionWindow(window).getByRole('heading')).toHaveText(longName);
+    for (const name of ['More', 'Minimise session window', 'Close session window']) {
+      await expect(header(window).getByRole('button', { name })).toBeVisible();
+    }
 
-    // ⌘. stops the step while they are hidden.
+    // ⌘. stops the step.
     await expect(header(window).getByRole('button', { name: 'Stop' })).toHaveCount(1);
     await expect.poll(async () => (await agents(window))[0]!.state).toMatch(/^(running|thinking)$/);
     await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Period' : 'Control+Shift+Period');
     await expect(screen(window)).toContainText('Interrupted');
 
-    // Hovering the header shows them, with the height unchanged.
-    await header(window).locator('.session-window-name').hover({ position: { x: 20, y: 5 } });
-    await expect.poll(opacity).toBe('1');
-    expect((await header(window).boundingBox())!.height).toBe(heightBefore);
-
-    // Focus alone shows them too, and Tab reaches each.
-    await window.mouse.move(2, 2);
-    await expect.poll(opacity).toBe('0');
+    // From the zone, Tab reaches the switch, ⋯ and the window's buttons.
     await header(window).getByTestId('session-window-zone').focus();
-    await expect.poll(opacity).toBe('1');
     const reached = new Set<string>();
-    for (let step = 0; step < 10 && !reached.has('More'); step++) {
+    for (let step = 0; step < 20 && !reached.has('Close session window'); step++) {
       await window.keyboard.press('Tab');
       reached.add((await header(window).locator(':focus').getAttribute('aria-label')) ?? (await header(window).locator(':focus').innerText()));
     }
-    expect([...reached]).toEqual(expect.arrayContaining(['Chat', 'Timeline', 'Terminal', 'More']));
-    expect(await opacity()).toBe('1');
+    expect([...reached]).toEqual(expect.arrayContaining(['Chat', 'Timeline', 'Terminal', 'More', 'Minimise session window', 'Close session window']));
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -261,7 +253,7 @@ test("the header gives a long name the room, and shows its controls on hover or 
   }
 });
 
-test("under Maximised session window a window opens filling the board, ⋯ has Restore and Maximise, and a restored one stays restored while it is open", async () => {
+test("under Maximised session window a window opens filling the board, its frame's button restores and maximises it, and a restored one stays restored while it is open", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env, [], { design: 'simplified' });
@@ -270,35 +262,31 @@ test("under Maximised session window a window opens filling the board, ⋯ has R
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Pick a database');
     await tile(window).dblclick();
-    const menuItem = async (name: string) => {
-      await header(window).getByRole('button', { name: 'More' }).click();
-      await window.getByRole('menuitem', { name: new RegExp(`^${name}`) }).click();
-      // The next ⋯ click must not land on a menu still closing, which it would shut.
-      await expect(window.getByRole('menu')).toBeHidden();
-    };
+    const press = (name: 'Restore' | 'Maximise') => header(window).getByRole('button', { name: `${name} session window` }).click();
+    const close = () => header(window).getByRole('button', { name: 'Close session window' }).click();
 
-    // The default: a window opens at the size it was left. Restore it from ⋯, and close it.
+    // The default: a window opens at the size it was left. Restore it, and close it.
     await expect(sessionWindow(window)).toHaveAttribute('data-maximised', 'true');
-    await menuItem('Restore');
+    await press('Restore');
     await expect(sessionWindow(window)).toHaveAttribute('data-maximised', 'false');
-    await header(window).getByRole('button', { name: /^Done, close / }).click();
+    await close();
     await expect(sessionWindow(window)).toBeHidden();
     await tile(window).dblclick();
     await expect(sessionWindow(window)).toHaveAttribute('data-maximised', 'false');
-    await header(window).getByRole('button', { name: /^Done, close / }).click();
+    await close();
 
     // Maximised: it opens full again, and Restore sticks while it stays open.
     await setClickOpens(window, 'Maximised session window');
     await tile(window).dblclick();
     await expect(sessionWindow(window)).toHaveAttribute('data-maximised', 'true');
-    await menuItem('Restore');
+    await press('Restore');
     await expect(sessionWindow(window)).toHaveAttribute('data-maximised', 'false');
-    await menuItem('Maximise');
+    await press('Maximise');
     await expect(sessionWindow(window)).toHaveAttribute('data-maximised', 'true');
-    await menuItem('Restore');
+    await press('Restore');
     await window.waitForTimeout(500);
     await expect(sessionWindow(window)).toHaveAttribute('data-maximised', 'false');
-    await header(window).getByRole('button', { name: /^Done, close / }).click();
+    await close();
     await tile(window).dblclick();
     await expect(sessionWindow(window)).toHaveAttribute('data-maximised', 'true');
   } finally {

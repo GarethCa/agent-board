@@ -7,7 +7,7 @@ const mac = navigator.platform.startsWith('Mac');
 export type SheetContext = 'board' | 'tile' | 'window' | 'pop-up';
 
 /** A session window's keys a pop-up doesn't answer: its details, its gate, and the step to the previous or next session. */
-const NOT_IN_POP_UP: ReadonlySet<string> = new Set(['window.details', 'window.runGate', 'window.previous', 'window.next']);
+const NOT_IN_POP_UP: ReadonlySet<string> = new Set(['window.previous', 'window.next']);
 
 const TITLES: Record<SectionId, string> = {
   tile: 'This tile',

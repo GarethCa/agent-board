@@ -282,6 +282,21 @@ describe('starting a crew from a prefab', () => {
     expect(await agentOf(setup, ticket.started[0]!.sessionId)).toMatchObject({ name: 'ACME-12', issue: null });
   });
 
+  it('names a ticket started as typed through the name cleaner, and ticket-N when the id is only marks', async () => {
+    const setup = await prefabDaemon(tempDataDir(), { credentials: createMemoryCredentialStore(), trackers: { linear: () => createFakeTracker() } });
+    await setup.client.call('tracker.connect', { provider: 'linear', credential: 'lin_api_good' });
+    await setup.client.call('zone.setTracker', { id: setup.zone.id, tracker: { provider: 'linear', scope: 'ACME' } });
+    await setup.client.call('tracker.disconnect', { provider: 'linear' });
+    const nameOf = async (issueId: string) => {
+      const ticket = await setup.client.call('orchestrator.startPrefab', { name: 'Just the chat', issueId, zoneId: setup.zone.id });
+      return (await agentOf(setup, ticket.started[0]!.sessionId)).name;
+    };
+
+    expect(await nameOf('[agent-board] ⟨from master⟩ X\u0007-1')).toBe('from master X-1');
+    expect(await nameOf('ACME-12\u0007⟨x⟩')).toBe('ACME-12x');
+    expect(await nameOf('⟨⟩')).toMatch(/^ticket-\d+$/);
+  });
+
   it("starts a ticket as typed when the tracker's key can't be read from its store", async () => {
     const store = createMemoryCredentialStore();
     let unreadable = false;

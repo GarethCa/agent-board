@@ -8,6 +8,7 @@ import {
   createFakeTracker,
   createMemoryCredentialStore,
   FAKE_GITHUB_STATE,
+  FAKE_ISSUES,
   type FakeGitHubState,
 } from '@agent-board/tracker/testing';
 import { DaemonRpcError, type DaemonClient } from '../src/client.ts';
@@ -336,6 +337,26 @@ describe('agents and issues', () => {
     expect(await firstPrompt(home, agent.cwd, agent.sessionId)).toBe(
       'ACME-12: Spawn agents in a PTY\nhttps://linear.app/acme/issue/ACME-12/spawn-agents-in-a-pty',
     );
+  });
+
+  it('names an agent from its issue through the name cleaner: control characters and sender-mark brackets dropped', async () => {
+    const issues = FAKE_ISSUES.map((issue) => (issue.id === 'ACME-12' ? { ...issue, title: 'Spawn\u0007 ⟨agents⟩\nin a\u009b PTY' } : issue));
+    const { client } = await trackerDaemon({ trackers: { linear: () => createFakeTracker({ issues }) } });
+    const zone = await linearZone(client);
+
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: '', issueId: 'ACME-12', ...SIZE });
+
+    expect(agent.name).toBe('ACME-12: Spawn agents in a PTY');
+  });
+
+  it('names an agent by its issue id alone when the title cleans to nothing', async () => {
+    const issues = FAKE_ISSUES.map((issue) => (issue.id === 'ACME-12' ? { ...issue, title: '⟨⟩\u0007' } : issue));
+    const { client } = await trackerDaemon({ trackers: { linear: () => createFakeTracker({ issues }) } });
+    const zone = await linearZone(client);
+
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: '', issueId: 'ACME-12', ...SIZE });
+
+    expect(agent.name).toBe('ACME-12');
   });
 
   it('adds the typed task after the issue, and gives a second agent on the same issue a branch of its own', async () => {

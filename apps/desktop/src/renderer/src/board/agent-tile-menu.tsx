@@ -1,9 +1,8 @@
-// An agent tile's own menu, as its ⋯ and a right-click on it both draw it: the rows `stateTileMenu` lists under Classic
-// and `agentTileMenu` under Simplified, from the agent as it is now, its gate and reviews, the tiles it is linked to,
-// and what the board does to the tile.
+// An agent tile's own menu, as its ⋯ and a right-click on it both draw it: `agentMenuEntries`' tile place, the rows
+// `stateTileMenu` lists under Classic and `agentTileMenu` under Simplified, from the agent as it is now, its gate and
+// reviews, the tiles it is linked to, and what the board does to the tile.
 import { createContext, useContext, useReducer } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { useGateRun } from '../gate/GatesProvider';
 import { useReviews } from '../review/ReviewsProvider';
 import { roundsOf } from '../review/reviews';
 import { ContextMenu } from '../ui';
@@ -11,8 +10,10 @@ import { useBoardCommands } from './commands';
 import type { Reorder } from './editing/arrange';
 import { useSimplified } from '../design';
 import { useNeedsYouShows } from '../needs-you-setting';
-import { agentTileMenu, stateTileMenu, type ModelEntry, type RelatedTile } from './menu-model';
-import { ClickOpensContext, TileActionsContext, type TileData } from './tile';
+import { agentMenuEntries } from './agent-menu';
+import type { AgentTileMenuInput, ModelEntry, RelatedTile } from './menu-model';
+import type { TileData } from './tile';
+import { useAgentMenuContext } from './use-agent-menu';
 
 /** What the board does to a tile, by its node id, for the tile's menu. */
 export interface TileMenuBoard {
@@ -80,28 +81,20 @@ function relatedTiles(agent: Agent, data: TileLinks, latestReviewer: string | nu
  */
 export function useAgentTileMenu(nodeId: string, agent: Agent, links: TileLinks, rename: () => void): { entries: ModelEntry[]; reread(): void } {
   const [, reread] = useReducer((reads: number) => reads + 1, 0);
-  const actions = useContext(TileActionsContext);
-  const clickOpens = useContext(ClickOpensContext);
+  const context = useAgentMenuContext(agent, nodeId, rename);
   const board = useContext(TileMenuBoardContext);
   const commands = useBoardCommands();
-  const gate = useGateRun(agent.sessionId);
   const reviews = useReviews();
-  const rounds = roundsOf(reviews, agent.sessionId);
   const review = agent.reviewOf === null ? undefined : roundsOf(reviews, agent.reviewOf).find((each) => each.reviewer === agent.sessionId);
   const pinned = board.leadPinned(nodeId);
   const shows = useNeedsYouShows();
-  const menu = useSimplified() ? agentTileMenu : stateTileMenu;
-  const entries = menu({
-    nodeId,
+  const simplified = useSimplified();
+  const input: AgentTileMenuInput = {
+    ...context,
     agent,
-    clickOpens,
-    gate,
-    rounds,
     review,
     shows,
-    rename,
-    actions,
-    related: relatedTiles(agent, links, rounds.at(-1)?.reviewer, board.onBoard),
+    related: relatedTiles(agent, links, context.rounds.at(-1)?.reviewer, board.onBoard),
     board: {
       askClaude: () => board.askClaude(nodeId),
       restack: (how) => board.restack(nodeId, how),
@@ -112,8 +105,8 @@ export function useAgentTileMenu(nodeId: string, agent: Agent, links: TileLinks,
       copy: board.copy,
       show: (sessionId) => void commands.showTile({ kind: 'agent', id: sessionId }),
     },
-  });
-  return { entries, reread };
+  };
+  return { entries: agentMenuEntries({ place: 'tile', simplified, input }), reread };
 }
 
 /** An agent tile's menu where it was right-clicked. */

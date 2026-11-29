@@ -2,6 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { launch, sessionWindow, setClickOpens, SHELL_ENV, tileAction, zones, windowKey } from './agent-helpers.ts';
 import { test, addEmptyZone, removeDataDir, tempDataDir } from './launch.ts';
 import { clickClosing } from './windows.ts';
+import { clickPopOut } from './agent-helpers';
 
 const shellTile = (page: Page, name: string) => page.getByTestId('shell-tile').filter({ hasText: name });
 const count = (page: Page) => sessionWindow(page).getByTestId('session-nav-count');
@@ -74,7 +75,7 @@ test('a click opens a tile’s session window, which steps through its zone’s 
 
     // A session popped out into its own window is stepped past, as this window can't show it.
     await shellTile(window, 'bravo').dblclick();
-    const [popped] = await Promise.all([app.waitForEvent('window'), sessionWindow(window).getByRole('button', { name: 'Pop out session window' }).click()]);
+    const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
     await expect(popped.getByTestId('shell-pane')).toHaveCount(1);
     await shellTile(window, 'alpha').dblclick();
     await expect(count(window)).toHaveText('1 of 3 ·Frontend');

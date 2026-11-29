@@ -1,8 +1,8 @@
 import { useMemo, useState, type HTMLAttributes, type Ref } from 'react';
 import * as RadixDialog from '@radix-ui/react-dialog';
-import { Check, ListTodo, Send, X } from 'lucide-react';
+import { Check, ListTodo, Send } from 'lucide-react';
 import type { StepsData } from '@agent-board/daemon/protocol';
-import { Button, ErrorText, IconButton } from '../../ui';
+import { Button, CloseButton, ErrorText } from '../../ui';
 import { Bar, Dot, KIND_ICON, KIND_NAME, StepLink, type StepsCardActions } from './StepsCard';
 import { fullSections, kindMarked, settledSteps, stepsView, yoursText, type StepsLookup, type StepView } from './steps-view';
 
@@ -119,10 +119,10 @@ function FullBody({ data, lookup, actions, error, onClose, inline = false, ...fr
         <RadixDialog.Title className="steps-full-title">{data.title}</RadixDialog.Title>
         <span className="steps-count">{view.closed ? 'Closed' : view.finished ? 'Done' : <>{view.done}<span>/{view.total}</span></>}</span>
         {inline ? (
-          <IconButton icon={<X />} size="sm" aria-label="Close" onClick={onClose} />
+          <CloseButton onClick={onClose} />
         ) : (
           <RadixDialog.Close asChild>
-            <IconButton icon={<X />} size="sm" aria-label="Close" tooltip="Close · esc" />
+            <CloseButton esc />
           </RadixDialog.Close>
         )}
       </div>

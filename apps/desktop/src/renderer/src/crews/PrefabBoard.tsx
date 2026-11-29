@@ -60,6 +60,7 @@ import {
   DEFAULT_GATE_TIMEOUT,
   type CrewPrefab,
   type Effort,
+  HARNESS_LABELS,
   type Harness,
   type PrefabAssumption,
   type PrefabGate,
@@ -79,7 +80,7 @@ import { GlanceLine } from '../board/GlanceLine';
 import { useCharacterStyle } from '../board/characters';
 import { TileCharacter } from '../board/TileCharacter';
 import { useTileDesign } from '../board/tile-design';
-import { stopPropagation } from '../board/tile-parts';
+import { stopPropagation, TileHead } from '../board/tile-parts';
 import { historyStep, inOverlay } from '../keys';
 import { useEscStep } from '../keys/esc-ladder';
 import { pressed } from '../keys/registry';
@@ -174,7 +175,6 @@ interface PrefabBoardProps {
 const ICONS = ['bug', 'ticket', 'crew', 'palette', 'review', 'rocket'] as const;
 const ICON_NAMES: Record<string, string> = { bug: 'Bug', ticket: 'Ticket', crew: 'Crew', palette: 'Palette', review: 'Review', rocket: 'Rocket', agent: 'Agent', spike: 'Spike', lead: 'Lead' };
 const MAX_PURPOSE = 200;
-const HARNESS_NAMES: Record<Harness, string> = { claude: 'Claude', codex: 'Codex' };
 const EFFORT_SHORT: Record<Effort, string> = { ...EFFORT_LABELS, xhigh: 'xhigh' };
 const ON_BOARD = [
   { id: 'card', label: 'One card' },
@@ -889,10 +889,9 @@ function AgentTile({ data: { member, word, own, badge, branch, warn }, selected 
           </span>
         )}
         <div className="shelf-tile-body">
-          <div className="shelf-tile-head">
-            <span className="hybrid-tile-name">{label}</span>
+          <TileHead look="shelf" name={<span className="hybrid-tile-name">{label}</span>}>
             {branchTag}
-          </div>
+          </TileHead>
           <span className="shelf-tile-line">{now}</span>
           <div className="shelf-tile-meta">{tags}</div>
         </div>
@@ -908,10 +907,9 @@ function AgentTile({ data: { member, word, own, badge, branch, warn }, selected 
   }
   return (
     <div className="hybrid-tile hybrid-tile-agent glance-tile porthole-tile prefab-agent" {...common}>
-      <div className="porthole-name">
-        <span className="hybrid-tile-name">{label}</span>
+      <TileHead look="porthole" name={<span className="hybrid-tile-name">{label}</span>}>
         {branchTag}
-      </div>
+      </TileHead>
       <div className="porthole-body">
         <span className="porthole-port" data-ring={wrong ? 'ask' : undefined} data-look={style === 'off' ? 'icons' : style}>
           {style === 'off' ? <RoleIcon member={member} /> : <TileCharacter harness={member.harness} pose={pose} style={style} height={25} />}
@@ -1093,11 +1091,11 @@ function ModelSelect({ value, harness, model, onChange, mixed = false }: { value
           </option>
         )}
         {(['claude', 'codex'] as const).map((each) => (
-          <optgroup key={each} label={HARNESS_NAMES[each]}>
-            <option value={modelChoice(each, null)}>{HARNESS_NAMES[each]} · its default</option>
+          <optgroup key={each} label={HARNESS_LABELS[each]}>
+            <option value={modelChoice(each, null)}>{HARNESS_LABELS[each]} · its default</option>
             {[...MODELS[each], ...(each === harness && model !== null && !MODELS[each].includes(model) ? [model] : [])].map((name) => (
               <option key={name} value={modelChoice(each, name)}>
-                {HARNESS_NAMES[each]} · {name}
+                {HARNESS_LABELS[each]} · {name}
               </option>
             ))}
           </optgroup>

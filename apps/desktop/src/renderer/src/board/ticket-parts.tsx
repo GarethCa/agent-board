@@ -1,8 +1,8 @@
 // What a ticket's tile draws the same way at rest and opened: its Card | Terminal | Board switch and the ⋯ rows that
 // do the same, the view it shows, and a helper as a card.
-import { useContext, useState, type MouseEvent, type ReactNode } from 'react';
+import { useContext, type MouseEvent, type ReactNode } from 'react';
 import { GitMerge, Hammer, LayoutDashboard, PanelTop, PenLine, Play, Search, SquareTerminal } from 'lucide-react';
-import { Button } from '../ui';
+import { Button, usePendingAction } from '../ui';
 import type { ModelEntry } from './menu-model';
 import { TicketViewsContext, TileActionsContext } from './tile';
 import { stopPropagation } from './tile-parts';
@@ -123,13 +123,12 @@ export function OneButton({
   /** Its place on the tile that draws it: Classic's footer by default. */
   className?: string;
 }) {
-  const [pending, setPending] = useState(false);
+  const { pending, run } = usePendingAction();
   const press = () => {
     if (button.kind === 'open') return onOpen();
     if (button.kind === 'merge') return onMerge();
     if (button.kind === 'read') return onRead();
-    setPending(true);
-    void onWake().finally(() => setPending(false));
+    void run(onWake);
   };
   return (
     <Button

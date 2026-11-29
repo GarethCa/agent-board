@@ -64,6 +64,25 @@ export interface IssueFilters {
   missing?: 'project-scope';
 }
 
+/** A comment on an issue, as every provider reports it. */
+export interface TrackerComment {
+  /** The tracker's own ID for it, stable across reads. */
+  id: string;
+  /** Who wrote it: a person's name (or login), or a bot's or app's name. */
+  author: string;
+  /** Markdown. */
+  body: string;
+  /** When it was written, as an ISO 8601 time. */
+  at: string;
+  /** Written by a bot or an app, not a person. */
+  bot: boolean;
+  /**
+   * Written by one of the project's own people: on GitHub its owner, a member or a collaborator, as anyone may comment on
+   * a public repo; always, on a tracker only its own workspace writes to. Others' words aren't passed on to agents.
+   */
+  trusted: boolean;
+}
+
 /** A URL to attach to an issue, such as a pull request. */
 export interface IssueLink {
   url: string;
@@ -107,6 +126,8 @@ export interface Tracker {
   /** Attaches `link` to the issue. */
   link(id: string, link: IssueLink): Promise<void>;
   comment(id: string, body: string): Promise<void>;
+  /** The issue's comments, oldest first. An issue it can't find is a `rejected` `TrackerError`. */
+  comments(id: string): Promise<TrackerComment[]>;
   /** The branch an agent working on the issue gets: `acme-12-short-title`, `gh-34-short-title`. */
   branchName(issue: TrackerIssue): string;
 }

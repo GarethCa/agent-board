@@ -154,6 +154,9 @@ export function tabText(name: string): string {
   return name === 'claude' ? 'Chat' : name.replace(/^PR #/, 'Pull request #');
 }
 
+/** One agent's own tab beside its shells or views, which its row names for the view it shows, in either design. */
+export const OWN_TAB = /^(Terminal|Chat)$/;
+
 /** Skips a test about Classic's own look in a run under the Simplified design (`E2E_DESIGN`). */
 export function classicOnly(): void {
   test.skip(runDesign() === 'simplified', "about Classic's own look");

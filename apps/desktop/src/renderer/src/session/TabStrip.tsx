@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Columns2, EyeOff, FolderOpen, GitPullRequest, Globe, PanelsTopLeft, Play, Plus, SquareCheckBig, SquareTerminal, X } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Columns2, EyeOff, FolderOpen, GitPullRequest, Globe, PanelsTopLeft, Play, Plus, SquareCheckBig, SquareTerminal } from 'lucide-react';
 import type { PackageScripts } from '@agent-board/daemon/protocol';
 import { useSimplified } from '../design';
 import { binding, chordText, keyText } from '../keys/registry';
-import { Button, IconButton, Kbd, Menu, type MenuEntry } from '../ui';
+import { Button, CloseButton, IconButton, Kbd, Menu, useRovingTabs, type MenuEntry } from '../ui';
 import type { AttachState } from './TerminalPane';
 import type { ShellState } from './tabs';
 
@@ -141,15 +141,7 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
     void list.current?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [active]);
   /** ← → Home End move between the tabs, picking each, as a tab list's keys do; one tab is a Tab stop. */
-  const move = (event: KeyboardEvent) => {
-    const index = tabs.findIndex((tab) => tab.id === active);
-    const to =
-      event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : undefined;
-    if (to === undefined) return;
-    event.preventDefault();
-    onSelect(tabs[to]!.id);
-    list.current?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
-  };
+  const move = useRovingTabs({ list, ids: tabs.map((tab) => tab.id), value: active, onChange: onSelect });
   const slot = over !== undefined && accepting ? <span className="session-tab-slot" data-testid="session-tab-slot" aria-hidden /> : null;
   return (
     <div
@@ -263,11 +255,9 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
                 )}
                 {tab.mark}
                 {tab.closable && (
-                  <IconButton
+                  <CloseButton
                     className="session-tab-close"
-                    icon={<X />}
                     size="xs"
-                    variant="ghost"
                     aria-label={`Close ${tab.label}`}
                     tooltip={tab.closeHint}
                     onClick={() => onClose(tab.id)}

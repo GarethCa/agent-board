@@ -221,6 +221,17 @@ describe('fake codex', () => {
     expect(readJsonl(log)[0]).toMatchObject({ source: 'startup' });
   });
 
+  it('shows a folder under its home as ~ in its status line, as the real TUI does', async () => {
+    const home = tempDir('fake-home-');
+    const cwd = join(home, 'work', 'repo');
+    mkdirSync(cwd, { recursive: true });
+    const { child, done } = startFake('codex', { scenario: 'output', args: [TRUST, '-m', 'gpt-5.5'], home, cwd });
+
+    await untilStdout(child, 'gpt-5.5 default · ~/work/repo');
+    child.stdin.end();
+    await done;
+  });
+
   it('shows the reasoning effort a model_reasoning_effort override starts it with in its status line, as the real TUI does', async () => {
     const cwd = tempDir('fake-cwd-');
     const { child, done } = startFake('codex', { scenario: 'output', args: [TRUST, '-m', 'gpt-5.5', '-c', 'model_reasoning_effort="xhigh"'], cwd });

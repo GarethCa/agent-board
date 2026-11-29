@@ -37,6 +37,7 @@ import { PopOutWindow } from './windows/PopOutWindow';
 import { SettingsWindow } from './chrome/SettingsWindow';
 import { OverviewWindow } from './overview/OverviewWindow';
 import { OverviewGallery } from './overview/OverviewGallery';
+import { isGalleryHash } from './gallery-section';
 import { CAPTURE_FRAME } from './board/capture-mode';
 import { DEMO } from './demo/demo-mode';
 import { ReviewsProvider } from './review/ReviewsProvider';
@@ -203,7 +204,7 @@ createRoot(root).render(
           <div className="gallery">
             <ShelvesGallery />
           </div>
-        ) : location.hash === '#gallery' ? (
+        ) : isGalleryHash(location.hash) ? (
           // A dev gallery of every primitive, tile state and character pose, for checking how they look.
           <Gallery />
         ) : (

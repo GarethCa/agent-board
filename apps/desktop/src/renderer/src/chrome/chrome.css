@@ -31,9 +31,18 @@
   translate: -50% 0;
 }
 
-/* Where the middle of the board would put it against an island, the creation toolbar moves clear of it (chrome-folds.ts). */
+/*
+ * Where the middle of the board would put it against an island, the creation toolbar moves clear of it (chrome-folds.ts).
+ * It is centred by its margins between two edges the same way either side of its middle, the left one where the left
+ * island starts: wider than that span, as for the moment a resize takes before the folds are measured again, it starts
+ * at the left edge rather than reach under the traffic lights.
+ */
 .create-toolbar.island-top-centre {
-  left: calc((100% - var(--captain-push, 0px)) / 2 + var(--toolbar-shift, 0px));
+  right: calc(var(--captain-push, 0px) - 2 * var(--toolbar-shift, 0px) + max(var(--island-inset), calc(var(--traffic-lights-right) + var(--space-2))));
+  left: max(var(--island-inset), calc(var(--traffic-lights-right) + var(--space-2)));
+  width: max-content;
+  margin-inline: auto;
+  translate: none;
 }
 
 .island-top-right {
@@ -48,6 +57,9 @@
  */
 .board[data-folds~='row'] .create-toolbar.island-top-centre {
   top: calc(var(--island-inset) + var(--island-height) + var(--space-2));
+  /* Below the traffic lights, its span is the board's whole width. */
+  right: calc(var(--captain-push, 0px) - 2 * var(--toolbar-shift, 0px));
+  left: 0;
 }
 
 .island-bottom-left {

@@ -234,15 +234,17 @@ for (const { theme, suffix } of THEMES) {
       const open = sessionWindow(window);
       await expect(open.getByTestId('chat-live')).toHaveAttribute('data-live', 'done');
       // A shell tab beside the chat: ⌘T goes to the terminal's pane, so the terminal is shown first.
-      await open.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Terminal' }).click();
+      const views = open.locator('.session-window-head').getByRole('group', { name: 'View of every agent in this pop-up' });
+      await views.getByRole('button', { name: 'Terminal' }).click();
       await expect(screen(window)).toContainText('Which database should I use');
       await window.keyboard.press(windowKey('t'));
       await expect(open.getByTestId('session-tab')).toHaveCount(2);
-      await open.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat', exact: true }).click();
-      await open.getByRole('tab', { name: 'Chat' }).click();
-      await expect(open.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
+      // The header's Chat turns the agent's own tab to its chat; the shell tab stays on until the agent's is picked.
+      await views.getByRole('button', { name: 'Chat', exact: true }).click();
+      await open.getByRole('tab', { name: 'Chat', exact: true }).click();
+      await expect(open.getByRole('tab', { name: 'Chat', exact: true })).toHaveAttribute('aria-selected', 'true');
       await expect(open.getByTestId('chat-view')).toBeVisible();
-      const masks = [open.locator('.xterm-rows'), open.locator('.session-window-where')];
+      const masks = [open.locator('.xterm-rows')];
       await pinRandomText(window);
       await pinChatTimes(window);
       let restorePointer = await ignorePointer(window);
@@ -314,7 +316,7 @@ for (const { theme, suffix } of THEMES) {
 for (const { theme, suffix } of THEMES) {
   const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
   test(`an agent's window as the Simplified design draws it, on its chat and on its terminal, ${theme}`, async () => {
-    needsBaselines(`simplified-session-window${suffix}`, `simplified-session-window-terminal${suffix}`, `simplified-session-window-hover${suffix}`);
+    needsBaselines(`simplified-session-window${suffix}`, `simplified-session-window-terminal${suffix}`);
     await shootSimplifiedSessionWindow(theme, appearance, `simplified-session-window${suffix}`, `simplified-session-window-terminal${suffix}`);
   });
 }
@@ -374,22 +376,13 @@ async function shootSimplifiedSessionWindow(scheme: 'light' | 'dark', appearance
     await expect(sessionWindow(window).getByTestId('chat-live')).toHaveAttribute('data-live', 'done');
     await pinRandomText(window);
     await pinChatTimes(window);
-    // Expand all and Collapse all always show by default: by the name, out of the controls that wait for hover.
-    const runs = sessionWindow(window).locator('.session-window-head > .session-window-chat-controls');
-    await expect(runs.getByRole('button', { name: 'Expand all' })).toBeVisible();
-    await expect(sessionWindow(window).getByTestId('session-window-controls').getByRole('button', { name: 'Expand all' })).toHaveCount(0);
+    // Expand all and Collapse all always show by default, at the chat's top, not in the header.
+    await expect(sessionWindow(window).locator('.session-chat-top').getByRole('button', { name: 'Expand all' })).toBeVisible();
+    await expect(sessionWindow(window).locator('.session-window-head').getByRole('button', { name: 'Expand all' })).toHaveCount(0);
     let restorePointer = await ignorePointer(window);
     await settle(window);
     await expect.soft(window.locator('body')).toHaveScreenshot(`${chatShot}.png`, SHOT);
     await restorePointer();
-
-    // The pointer over the header shows its controls.
-    const head = sessionWindow(window).locator('.session-window-head');
-    await head.locator('.session-window-name').hover({ position: { x: 20, y: 5 } });
-    await expect(head.getByTestId('session-window-controls')).toHaveCSS('opacity', '1');
-    await settle(window);
-    await expect.soft(window.locator('body')).toHaveScreenshot(`${chatShot.replace('simplified-session-window', 'simplified-session-window-hover')}.png`, SHOT);
-    await window.mouse.move(2, 2);
 
     await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Terminal' }).click();
     await expect(screen(window)).toContainText('Which database should I use');
@@ -466,7 +459,7 @@ for (const { theme, scheme } of SIMPLIFIED_PACKS) {
   });
 
   test(`an agent's window as the Simplified design draws it over a theme pack, ${theme}`, async () => {
-    needsBaselines(`simplified-session-window-${theme}`, `simplified-session-window-terminal-${theme}`, `simplified-session-window-hover-${theme}`);
+    needsBaselines(`simplified-session-window-${theme}`, `simplified-session-window-terminal-${theme}`);
     await shootSimplifiedSessionWindow(scheme, appearance, `simplified-session-window-${theme}`, `simplified-session-window-terminal-${theme}`);
   });
 }

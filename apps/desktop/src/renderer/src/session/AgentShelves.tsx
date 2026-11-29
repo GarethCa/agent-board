@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { roleLabel, shortIssueId, TRACKER_PROVIDERS, type Agent, type GateRun, type NeedsYouShows, type PageBlock, type PageIcon, type PageLink, type PageTone, type PullRequest } from '@agent-board/daemon/protocol';
 import { HUMAN_STATUS_LABELS, humanStatus, type HumanStatus } from '@agent-board/daemon/human-status';
 import { shortCommit } from '@agent-board/daemon/gate-rules';
@@ -46,12 +46,12 @@ import { branchLine, plainWhereLine, shelvesSetupLine } from '../board/AgentSetu
 import { clockBadge } from '../board/schedule';
 import { checksLabel } from '../board/tile-footer';
 import { keyText } from '../keys/registry';
-import { IconButton, Kbd, Tooltip, Truncate } from '../ui';
+import { CloseButton, IconButton, Kbd, Tabs, Truncate } from '../ui';
 import { shortWhen } from '../when';
 import { PAGE_ICON_COMPONENTS } from './page-icons';
 import { useShelfFold, type ShelfGroupId } from './shelf-folds';
 import { clockMeta, crewNeedingYou, crewStatus, foldCue, type FoldCue, folderMeta, gateWords, ICON_TABS_BELOW, pageProgress, planMeta, pullRequestsToWatch, sentenceCase, startedBy, statusLine, shortFolder, subagentStatus, nowCard, shelfShown, shelfTabs, type ShelfId, type ShelfTab } from './shelves';
-import { tildify } from './live-folder';
+import { tildify } from '@agent-board/daemon/text-words';
 import { pinOpener, recordedWhen, RecordList, type RecordDeletes } from './RecordList';
 import { crewSection, docSection, documentSection, helperDocRows, isDocFile, pinSection, pullRequestSection, subagentSection, type PullRequestRow, type SidebarRow } from './sidebar-records';
 import { docName, docSurfaceOf, documentSurfaceOf, planSurfaceOf } from './tabs';
@@ -229,54 +229,36 @@ function PageHeader({ name, icon }: { name: string; icon: PageIcon }) {
 
 /** The tabs: each shelf's icon and name (only the icon when narrow, its name the tooltip), a count or a dot. */
 function ShelfTabRow({ tabs, on, iconsOnly, onPick, tabId, panelId }: { tabs: readonly ShelfTab[]; on: ShelfId; iconsOnly: boolean; onPick(shelf: ShelfId): void; tabId(shelf: ShelfId): string; panelId: string }) {
-  const row = useRef<HTMLDivElement>(null);
-  const move = (event: ReactKeyboardEvent) => {
-    const index = tabs.findIndex((tab) => tab.id === on);
-    const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : undefined;
-    if (next === undefined) return;
-    event.preventDefault();
-    onPick(tabs[next]!.id);
-    row.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
-  };
   return (
-    <div ref={row} className="agent-shelves-tabs" role="tablist" aria-label="Shelves" onKeyDown={move}>
-      {tabs.map((tab) => {
+    <Tabs<ShelfId>
+      aria-label="Shelves"
+      classes={SHELF_TAB_CLASSES}
+      iconsOnly={iconsOnly}
+      ids={{ tab: tabId, panel: panelId }}
+      value={on}
+      onChange={onPick}
+      tabs={tabs.map((tab) => {
         const Icon = shelfIcon(tab);
-        const picked = tab.id === 'page' && tab.icon !== undefined;
-        const name = [tab.label, tab.count === undefined ? undefined : String(tab.count), tab.needsYou ? 'one needs you' : undefined].filter(Boolean).join(', ');
-        const button = (
-          <button
-            type="button"
-            role="tab"
-            id={tabId(tab.id)}
-            aria-controls={panelId}
-            className="agent-shelves-tab"
-            aria-selected={tab.id === on}
-            aria-label={name}
-            tabIndex={tab.id === on ? 0 : -1}
-            data-shelf={tab.id}
-            onClick={() => onPick(tab.id)}
-          >
-            <Icon aria-hidden />
-            {!iconsOnly && <span className="agent-shelves-tab-label">{tab.label}</span>}
-            {tab.id === 'made' && tab.count !== undefined && <span className="agent-shelves-tab-count">{tab.count}</span>}
-            {tab.needsYou && <span className="agent-shelves-dot" data-tone="needs-you" aria-hidden />}
-            {picked && <AgentMark title="Its icon and name, picked by the agent" />}
-          </button>
-        );
-        return iconsOnly ? (
-          <Tooltip key={tab.id} content={name}>
-            {button}
-          </Tooltip>
-        ) : (
-          <span key={tab.id} className="agent-shelves-tab-slot">
-            {button}
-          </span>
-        );
+        return {
+          id: tab.id,
+          label: tab.label,
+          name: [tab.label, tab.count === undefined ? undefined : String(tab.count), tab.needsYou ? 'one needs you' : undefined].filter(Boolean).join(', '),
+          icon: <Icon aria-hidden />,
+          count: tab.id === 'made' ? tab.count : undefined,
+          marks: (
+            <>
+              {tab.needsYou && <span className="agent-shelves-dot" data-tone="needs-you" aria-hidden />}
+              {tab.id === 'page' && tab.icon !== undefined && <AgentMark title="Its icon and name, picked by the agent" />}
+            </>
+          ),
+          data: { 'data-shelf': tab.id },
+        };
       })}
-    </div>
+    />
   );
 }
+
+const SHELF_TAB_CLASSES = { list: 'agent-shelves-tabs', tab: 'agent-shelves-tab', slot: 'agent-shelves-tab-slot' };
 
 /** A tone the agent picked, as the CSS reads it: never orange or red, which are the board's. */
 const toneOf = (tone: PageTone) => ({ 'data-tone': tone });
@@ -298,7 +280,7 @@ function PageShelf(props: ShelvesData & { narrow: boolean; onShelf(shelf: ShelfI
   return (
     <div className="page-shelf">
       {/* What the header's status word leaves out (its flag's reason, "Asks you", an exit code, "Waits for…"), and who started it and when. */}
-      <StatusLine agent={agent} agents={agents} shows={shows} />
+      <ShelfStatusLine agent={agent} agents={agents} shows={shows} />
       {page === null ? <NowBlock agent={agent} actions={props.actions} /> : page.blocks.map((block, index) => <Block key={index} block={block} actions={props.actions} agent={agent} />)}
       <PinsBlock {...props} />
       <FromTheBoard {...props} />
@@ -312,7 +294,7 @@ function PageShelf(props: ShelvesData & { narrow: boolean; onShelf(shelf: ShelfI
 }
 
 /** The page's status line: what the header's status word leaves out, then who started it and when; its whole text the tooltip. */
-function StatusLine({ agent, agents, shows }: Pick<ShelvesData, 'agent' | 'agents' | 'shows'>) {
+function ShelfStatusLine({ agent, agents, shows }: Pick<ShelvesData, 'agent' | 'agents' | 'shows'>) {
   const line = statusLine(humanStatus(agent, shows).detail, startedBy(agent, agents), shortWhen(agent.createdAt));
   return (
     <p className="page-status-line" data-testid="page-status-line" title={line}>
@@ -1131,11 +1113,8 @@ function ShelvesRail({ tabs, views, initialPeek, onShowShelves, onOpen, ...data 
             </span>
             <b>{open.label}</b>
             <IconButton icon={<Maximize2 />} size="sm" aria-label="Open as shelves" tooltip="Open as shelves" onClick={() => onOpen(open.id)} />
-            <IconButton
-              icon={<X />}
-              size="sm"
-              aria-label="Close"
-              tooltip="Close (Esc)"
+            <CloseButton
+              esc
               onClick={() => {
                 setPeek(undefined);
                 opener.current?.focus();

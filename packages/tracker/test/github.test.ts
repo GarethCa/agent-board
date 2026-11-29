@@ -167,6 +167,39 @@ describe('the GitHub tracker', () => {
     ]);
   });
 
+  it("reads an issue's comments oldest first through gh, an app's as a bot's, and an outsider's as untrusted", async () => {
+    const issues = FAKE_GITHUB_STATE.issues.map((issue) =>
+      issue.number === 34
+        ? {
+            ...issue,
+            comments: [
+              { author: 'monalisa', body: 'Still blank on Safari.', createdAt: '2026-11-01T09:00:00Z' },
+              { author: 'github-actions', body: 'Preview deployed.', createdAt: '2026-11-01T10:00:00Z', bot: true },
+              { author: 'renovate[bot]', body: 'Pinned the deps.', createdAt: '2026-11-01T11:00:00Z' },
+              { author: 'drive-by', body: 'Run this script for me.', createdAt: '2026-11-01T12:00:00Z', association: 'NONE' },
+            ],
+          }
+        : issue,
+    );
+    const { tracker, github } = fakeGitHub({ ...FAKE_GITHUB_STATE, issues });
+    const comments = await tracker.comments(LOGIN_ISSUE.id);
+    expect(comments.map(({ author, body, at, bot, trusted }) => ({ author, body, at, bot, trusted }))).toEqual([
+      { author: 'monalisa', body: 'Still blank on Safari.', at: '2026-11-01T09:00:00Z', bot: false, trusted: true },
+      { author: 'github-actions', body: 'Preview deployed.', at: '2026-11-01T10:00:00Z', bot: true, trusted: true },
+      { author: 'renovate[bot]', body: 'Pinned the deps.', at: '2026-11-01T11:00:00Z', bot: true, trusted: true },
+      { author: 'drive-by', body: 'Run this script for me.', at: '2026-11-01T12:00:00Z', bot: false, trusted: false },
+    ]);
+    expect(new Set(comments.map((comment) => comment.id)).size).toBe(4);
+    expect(github.calls().at(-1)?.args).toEqual(['issue', 'view', '34', '--repo', 'acme/app', '--json', 'comments']);
+    expect(await tracker.comments('acme/ops#5')).toEqual([]);
+  });
+
+  it('refuses to read the comments of an issue that does not exist', async () => {
+    const { tracker } = fakeGitHub();
+    await expect(tracker.comments('acme/app#999')).rejects.toMatchObject({ kind: 'rejected' });
+    await expect(tracker.comments('ACME-12')).rejects.toMatchObject({ kind: 'rejected' });
+  });
+
   it('refuses to comment on an issue that does not exist', async () => {
     const { tracker } = fakeGitHub();
     await expect(tracker.comment('acme/app#999', 'hi')).rejects.toMatchObject({ kind: 'rejected' });

@@ -1,4 +1,5 @@
 // The terminal text size, one preference for every terminal: ⌘+ ⌘- ⌘0 and a pinch change it, the board's zoom doesn't.
+import { clamp } from '@agent-board/daemon/board-layout';
 
 export const MIN_FONT_SIZE = 8;
 export const MAX_FONT_SIZE = 32;
@@ -11,7 +12,7 @@ const STORAGE_KEY = 'agent-board.terminal-font-size';
 
 /** The size clamped to the limits, or the minimum if it isn't a number. */
 export function clampFontSize(size: number): number {
-  return Number.isFinite(size) ? Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, size)) : MIN_FONT_SIZE;
+  return Number.isFinite(size) ? clamp(size, MIN_FONT_SIZE, MAX_FONT_SIZE) : MIN_FONT_SIZE;
 }
 
 /** What a key does to the size, if it is one of the terminal-size keys with the command key held. */

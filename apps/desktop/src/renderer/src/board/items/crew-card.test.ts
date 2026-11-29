@@ -226,3 +226,46 @@ describe('a crew card', () => {
     expect(model.roundText).toBe('round 4 of 8');
   });
 });
+
+describe('a crew that runs again', () => {
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const inDays = (days: number) => {
+    const at = new Date();
+    at.setDate(at.getDate() + days);
+    at.setHours(8, 0, 0, 0);
+    return at;
+  };
+  const feeds = (fields: Partial<NonNullable<Crew['feeds']>> = {}): NonNullable<Crew['feeds']> => ({ runs: 1, doneAt: new Date().toISOString(), nextRun: null, heldAt: null, queue: null, ...fields });
+
+  it('says when its next run is, once a run is done', () => {
+    const next = inDays(2);
+    const model = crewCardModel(card({ feeds: feeds({ nextRun: next.toISOString() }) }), [agent('b1')], 'explicit');
+    expect(model.label).toBe('Done for today');
+    expect(model.why).toBe(`Runs again ${DAYS[next.getDay()]} 08:00.`);
+    expect(model.tone).toBe('running');
+  });
+
+  it('gives the date of a run more than a week away', () => {
+    const next = inDays(10);
+    const model = crewCardModel(card({ feeds: feeds({ nextRun: next.toISOString() }) }), [agent('b1')], 'explicit');
+    expect(model.why).toBe(`Runs again ${next.getDate()} ${next.toLocaleDateString('en-GB', { month: 'short' })} 08:00.`);
+  });
+
+  it('takes the next job when one comes, for a queue with none waiting', () => {
+    const model = crewCardModel(card({ feeds: feeds({ queue: 'q1' }) }), [agent('b1')], 'explicit');
+    expect(model.label).toBe('Done for now');
+    expect(model.why).toBe('Takes the next job from its queue when one comes.');
+  });
+
+  it('says it is held while weekly usage is over its hold', () => {
+    const model = crewCardModel(card({ feeds: feeds({ heldAt: 92, nextRun: inDays(1).toISOString() }) }), [agent('b1')], 'explicit');
+    expect(model.label).toBe('Held');
+    expect(model.why).toBe('Weekly usage at 92%. No new run starts until it falls.');
+  });
+
+  it('shows a run under way as any running crew', () => {
+    const model = crewCardModel(card({ feeds: feeds({ doneAt: null, runs: 2 }) }), [agent('b1')], 'explicit');
+    expect(model.label).toBeNull();
+    expect(model.roundText).toBe('run 3 · round 1 of 3');
+  });
+});

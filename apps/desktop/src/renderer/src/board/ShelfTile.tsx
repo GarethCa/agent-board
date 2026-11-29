@@ -25,7 +25,7 @@ export function ShelfTile(props: GlanceTileProps) {
   );
 }
 
-function ShelfFace({ face, ask, look, name, reviewer, menu, expand, prompt, action, times, tags, repo, extras }: GlanceParts) {
+function ShelfFace({ face, ask, look, head, reviewer, menu, expand, prompt, action, times, tags, repo, extras }: GlanceParts) {
   const style = useCharacterStyle();
   // A command it asks to run is shown as the command, the same way under either glance design.
   const line = glanceLine(face.line, face.state);
@@ -37,7 +37,7 @@ function ShelfFace({ face, ask, look, name, reviewer, menu, expand, prompt, acti
         </span>
       )}
       <div className="shelf-tile-body">
-        <div className="shelf-tile-head">{name}</div>
+        {head}
         {/* What waits on the user's click to reach the agent comes first, with its own buttons, in the line's place. */}
         {prompt ?? <GlanceLine line={line} className="shelf-tile-line" />}
       </div>

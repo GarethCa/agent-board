@@ -46,22 +46,42 @@ test("an agent's window opens shell tabs beside its run (⌘T, + menu, a package
     const [agent] = await agents(window);
     await showTerminalView(window);
 
-    // One tab, the agent's own, and a named + to open a shell beside it.
-    await expect(tabs(window)).toHaveCount(1);
-    await expect(tabNamed(window, tabText('claude'))).toHaveAttribute('data-active', 'true');
+    // No row while it has only its own tab: the header's + opens a shell beside it.
+    await expect(tabs(window)).toHaveCount(0);
     await expect(shownScreen(window)).toContainText('Which database should I use', { timeout: TURN_MS });
-    await expect(sessionWindow(window).getByRole('button', { name: 'New tab' })).toHaveText('Shell');
+    await expect(sessionWindow(window).getByRole('button', { name: 'New tab' })).toBeVisible();
 
     // ⌘T: a shell tab in the agent's worktree, showing and taking the keyboard.
     await window.keyboard.press(windowKey('t'));
+    // With a tab beside it, its own is named for its view, and its one shell "Shell".
     await expect(tabs(window)).toHaveCount(2);
-    await expect(tabNamed(window, 'sh')).toHaveAttribute('data-active', 'true');
+    await expect(tabNamed(window, 'Shell')).toHaveAttribute('data-active', 'true');
     await run(window, 'pwd -P');
     await expect(shownScreen(window)).toContainText(agent!.worktree);
 
+    // The window's keys work from a focused row tab too, the row being drawn in the body over the terminal's column:
+    // ⌘T opens a shell tab, and ⌘W closes it (asking, as its shell runs) rather than the window.
+    const row = sessionWindow(window).locator('.session-window-column [data-testid="agent-popup-tabs"]');
+    await expect(row).toHaveCount(1);
+    const rowTab = (name: string) => row.getByRole('tab', { name, exact: true });
+    await rowTab('Terminal').focus();
+    await expect(rowTab('Terminal')).toBeFocused();
+    await window.keyboard.press(windowKey('t'));
+    await expect(tabs(window)).toHaveCount(3);
+    await expect(tabNamed(window, 'sh 2')).toHaveAttribute('data-active', 'true');
+    await rowTab('sh 2').focus();
+    await expect(rowTab('sh 2')).toBeFocused();
+    await window.keyboard.press(windowKey('w'));
+    await window.getByRole('alertdialog', { name: 'Close tab?' }).getByRole('button', { name: 'Close tab' }).click();
+    await expect(sessionWindow(window)).toBeVisible();
+    await expect(tabs(window)).toHaveCount(2);
+    await expect(tabNamed(window, 'Shell')).toBeVisible();
+    // The keyboard back in the shown terminal, as before.
+    await shown(window).locator('.shell-pane[data-focused="true"]').getByTestId('session-terminal').click();
+
     // ⌘1 back to the agent, whose run is still there; ⌘D splits its pane, a new shell tab in a pane beside it.
     await window.keyboard.press(windowKey('1'));
-    await expect(tabNamed(window, tabText('claude'))).toHaveAttribute('data-active', 'true');
+    await expect(tabNamed(window, 'Terminal')).toHaveAttribute('data-active', 'true');
     await expect(windowPanes(window)).toHaveCount(0);
     // Its terminal is tagged, to tell that the split keeps it, attached, rather than mounting it afresh.
     await shown(window).locator('.shell-pane[data-agent] .xterm').evaluate((element) => ((element as HTMLElement).dataset.kept = 'yes'));
@@ -107,7 +127,7 @@ test("an agent's window opens shell tabs beside its run (⌘T, + menu, a package
     await expect(tabs(window)).toHaveText([tabText('claude'), 'sh', 'sh 2', 'npm greet']);
 
     // Closed, the window leaves the tile counting its shells; its list opens the window on one.
-    await sessionWindow(window).getByRole('button', { name: /^(Close session window|Done, close)/u }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
     if (runDesign() === 'simplified') {
       // The calm tile has no shells chip: the window opens again from the tile, and the tab is picked in the strip.
       await tile(window).dblclick();
@@ -151,7 +171,7 @@ test("an agent's window opens shell tabs beside its run (⌘T, + menu, a package
   }
 });
 
-test("the + menu holds Split under the Simplified design, headed 'Open in this pane', and Classic keeps its Split button", async () => {
+test("an agent's window has no Split button and no Split in its +, under either design; ⌘D splits its pane", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -162,23 +182,14 @@ test("the + menu holds Split under the Simplified design, headed 'Open in this p
     await expect(tile(window)).toHaveCount(1);
     await tile(window).dblclick();
     await showTerminalView(window);
-    await expect(tabs(window)).toHaveCount(1);
-    const split = sessionWindow(window).getByRole('button', { name: 'Split pane' });
+    await expect(sessionWindow(window).getByRole('button', { name: 'Split pane' })).toHaveCount(0);
     await sessionWindow(window).getByRole('button', { name: 'New tab' }).click();
-    if (runDesign() === 'simplified') {
-      // No strip button: the menu is headed, and Split right is in it, with its key.
-      await expect(split).toHaveCount(0);
-      await expect(window.getByRole('menu').getByText('Open in this pane', { exact: true })).toBeVisible();
-      await window.getByRole('menuitem', { name: /^Split right/ }).click();
-      await expect(windowPanes(window)).toHaveCount(2);
-    } else {
-      await expect(window.getByRole('menu').getByText('Open in this pane')).toHaveCount(0);
-      await expect(window.getByRole('menuitem', { name: /^Split right/ })).toHaveCount(0);
-      await window.keyboard.press('Escape');
-      await expect(split).toHaveCount(1);
-      await split.click();
-      await expect(windowPanes(window)).toHaveCount(2);
-    }
+    await expect(window.getByRole('menu')).toBeVisible();
+    await expect(window.getByRole('menuitem', { name: /^Split right/ })).toHaveCount(0);
+    await window.keyboard.press('Escape');
+    await sessionWindow(window).getByTestId('session-terminal').first().click();
+    await window.keyboard.press(windowKey('d'));
+    await expect(windowPanes(window)).toHaveCount(2);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

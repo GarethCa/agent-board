@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ExternalHooksStatus } from '@agent-board/daemon/protocol';
 import { Hint, Switch } from '../ui';
 import { useDaemonStatus } from '../DaemonStatus';
-import { tildify } from '../session/live-folder';
+import { tildify } from '@agent-board/daemon/text-words';
 
 /**
  * The opt-in setting for external sessions: installs global hooks in `~/.claude/settings.json` and

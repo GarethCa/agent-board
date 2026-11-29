@@ -26,7 +26,7 @@ export function PortholeTile(props: GlanceTileProps) {
   );
 }
 
-function PortholeFace({ face, status, ask, look, name, reviewer, menu, expand, prompt, action, times, repo, tags, extras }: GlanceParts) {
+function PortholeFace({ face, status, ask, look, head, reviewer, menu, expand, prompt, action, times, repo, tags, extras }: GlanceParts) {
   const style = useCharacterStyle();
   const tone = portholeWordTone(face);
   const line = glanceLine(face.line, face.state);
@@ -39,7 +39,7 @@ function PortholeFace({ face, status, ask, look, name, reviewer, menu, expand, p
   return (
     <>
       {/* Its name, on a row of its own: the tray its buttons take on hover lies over the row's end only. */}
-      <div className="porthole-name">{name}</div>
+      {head}
       {/* Its robot beside the line it speaks, like a chat's avatar: the line's box keeps its size with no line yet. What
           waits on the user's click to reach the agent takes the whole row, with its own buttons. */}
       {prompt ?? (

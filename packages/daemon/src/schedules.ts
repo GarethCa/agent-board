@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Clock } from './clock.ts';
-import { nextRun, parseCron, type Cron } from './cron.ts';
-import { CLOCK_RUNS_KEPT, type AgentSchedule, type ClockChange, type ClockData, type ClockRun, type ClockRunOutcome, type ClockSkips, type ClockStatus } from './protocol.ts';
+import { nextRun, parseCron, type Cron, type WaitingSkips } from './cron.ts';
+import { CLOCK_RUNS_KEPT, WAITING_FOR_YOU, type AgentSchedule, type ClockChange, type ClockData, type ClockRun, type ClockRunOutcome, type ClockSkips, type ClockStatus } from './protocol.ts';
 
 /**
  * The longest the scheduler sleeps before it looks at the clock again. Timers don't count time the machine spends
@@ -72,6 +72,11 @@ export interface ScheduleHost {
   replan(clockId: string): void;
   /** The clock's status, or null if there is no such clock. */
   status(clockId: string): ClockStatus | null;
+  /**
+   * The clock's latest skips in a row as its agent waited for you, however many: its status lists only the last
+   * `CLOCK_RUNS_KEPT` runs. Null if its latest run is no such skip.
+   */
+  waitingSkips(clockId: string): WaitingSkips | null;
   statuses(): ClockStatus[];
   /** Fires the clock now, as its fire time would, keeping its next fire time; undefined for no such clock. */
   runNow(clockId: string): ClockStatus | undefined;
@@ -181,6 +186,11 @@ export function createScheduleHost(options: ScheduleHostOptions): ScheduleHost {
   const selectSkips = db.prepare(
     `SELECT reason, count(*) AS count, min(fired_at) AS since FROM clock_runs WHERE clock_id = ?1 AND id > coalesce(
        (SELECT max(id) FROM clock_runs WHERE clock_id = ?1 AND outcome != 'skipped'), 0) GROUP BY reason ORDER BY max(id) DESC`,
+  );
+  // The skips in a row as its agent waited for you: the runs after its last that is not one.
+  const selectWaitingSkips = db.prepare(
+    `SELECT count(*) AS count, min(fired_at) AS since FROM clock_runs WHERE clock_id = ?1 AND id > coalesce(
+       (SELECT max(id) FROM clock_runs WHERE clock_id = ?1 AND (outcome != 'skipped' OR reason IS NOT ?2)), 0)`,
   );
   // A run is going on while a fresh agent works at it (`running`), or while the turn its message started hasn't ended.
   const going = "(outcome = 'running' OR (awaits_turn = 1 AND finished_at IS NULL))";
@@ -364,6 +374,11 @@ export function createScheduleHost(options: ScheduleHostOptions): ScheduleHost {
   for (const row of selectAll.all() as unknown as ItemRow[]) plan(row, row.id);
   arm();
 
+  const waitingSkips = (clockId: string): WaitingSkips | null => {
+    const { count, since } = selectWaitingSkips.get(clockId, WAITING_FOR_YOU) as { count: number; since: string | null };
+    return count === 0 || since === null ? null : { count, since };
+  };
+
   return {
     replan(clockId) {
       plan(selectOne.get(clockId) as ItemRow | undefined, clockId);
@@ -372,6 +387,7 @@ export function createScheduleHost(options: ScheduleHostOptions): ScheduleHost {
     },
 
     status,
+    waitingSkips,
     statuses: () => (selectAll.all() as unknown as ItemRow[]).map((row) => status(row.id)!),
 
     runNow(clockId) {

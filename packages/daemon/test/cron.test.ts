@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CronError, cronWords, lastRunWords, looksStuck, nextRun, parseCron, skipsWords, stuckFlagReason } from '../src/cron.ts';
+import { clockFlagStep, CronError, cronWords, heldFlagReason, lastRunWords, looksStuck, nextRun, parseCron, skipsWords, stuckFlagReason } from '../src/cron.ts';
+import type { ScheduleRun } from '../src/protocol.ts';
 import { pinTimeZone } from './pin-time-zone.ts';
 
 // Local time, in a zone with daylight saving, so the DST cases mean something.
@@ -215,6 +216,72 @@ describe('stuckFlagReason', () => {
     );
     expect(stuckFlagReason('Planner', skips, at(2026, 11, 1, 16, 2))).toBe(
       'Planner has been working for at least 2m without a turn ending; its check-ins are being skipped (×3 since 16:00)',
+    );
+  });
+});
+
+describe('clockFlagStep', () => {
+  /** A run, as a clock's history lists it, newest first: fired at `minute` past 16:00. */
+  const run = (minute: number, outcome: ScheduleRun['outcome'], reason: string | null = null): ScheduleRun => {
+    const firedAt = at(2026, 11, 1, 16, minute).toISOString();
+    return { dueAt: firedAt, firedAt, outcome, reason };
+  };
+  const waiting = (minute: number) => run(minute, 'skipped', 'it was waiting for you');
+  const working = (minute: number) => run(minute, 'skipped', 'it was still working');
+  const since = (minute: number) => at(2026, 11, 1, 16, minute).toISOString();
+  /** The skips in a row of `runs`, newest first, as the clock's status gives them. */
+  const skipsOf = (runs: ScheduleRun[]) => {
+    const count = runs.findIndex((one) => one.outcome !== 'skipped');
+    const kept = count === -1 ? runs : runs.slice(0, count);
+    return kept.length === 0 ? null : { count: kept.length, since: kept.at(-1)!.firedAt, reasons: [...new Set(kept.map((one) => one.reason!))] };
+  };
+  const step = (runs: ScheduleRun[], waits: { count: number; since: string } | null, kept?: string) => clockFlagStep(skipsOf(runs), runs, waits, kept);
+
+  it('raises a flag for a wait on you once it has held three check-ins in a row, and once only for that wait', () => {
+    expect(step([run(0, 'started')], null)).toBeNull();
+    expect(step([waiting(2), waiting(1), run(0, 'started')], { count: 2, since: since(1) })).toBeNull();
+    const held = step([waiting(3), waiting(2), waiting(1), run(0, 'started')], { count: 3, since: since(1) });
+    expect(held).toEqual({ raise: 'held', key: `held:${since(1)}`, waiting: { count: 3, since: since(1) }, why: 'waiting for you, 3 times in a row' });
+    expect(step([waiting(4), waiting(3), waiting(2), waiting(1)], { count: 4, since: since(1) }, `held:${since(1)}`)).toBeNull();
+  });
+
+  it('keeps to one flag past the runs a status lists, counting the wait from what it is given', () => {
+    // A status lists 20 runs; a wait of 30 keeps the same start, so the same key, and raises nothing new.
+    const listed = Array.from({ length: 20 }, (_, n) => waiting(30 - n));
+    expect(step(listed, { count: 30, since: since(1) }, `held:${since(1)}`)).toBeNull();
+  });
+
+  it("gives a stuck turn's flag way to the wait on you after it, in the same run of skips", () => {
+    const stuck = step([working(3), working(2), working(1)], null);
+    expect(stuck).toMatchObject({ raise: 'stuck', key: 'stuck', why: '3 times in a row while it was mid-turn' });
+    const runs = [waiting(6), waiting(5), waiting(4), working(3), working(2), working(1)];
+    expect(step(runs, { count: 3, since: since(4) }, 'stuck')).toMatchObject({ raise: 'held', key: `held:${since(4)}` });
+  });
+
+  it('takes the flag down once the wait is over, and counts only the skips after it towards a stuck turn', () => {
+    const answered = [working(4), waiting(3), waiting(2), waiting(1)];
+    expect(step(answered, null, `held:${since(1)}`)).toEqual({ raise: null, key: 'wait over' });
+    // Working on after your answer isn't stuck for the whole wait: two skips after it aren't enough.
+    expect(step([working(5), ...answered], null, 'wait over')).toBeNull();
+    const hung = step([working(6), working(5), ...answered], null, 'wait over');
+    expect(hung).toMatchObject({ raise: 'stuck', skips: { count: 3, since: since(4), reasons: ['it was still working'] } });
+    // A stuck flag raised once in the run is not raised again; a new wait raises its own.
+    expect(step([working(7), working(6), working(5), ...answered], null, 'stuck')).toBeNull();
+    const again = [waiting(9), waiting(8), waiting(7), working(6), working(5), ...answered];
+    expect(step(again, { count: 3, since: since(7) }, 'stuck')).toMatchObject({ raise: 'held', key: `held:${since(7)}` });
+  });
+
+  it('takes a run that went on as it waited for a stuck one only with a turn still going in it, as before', () => {
+    expect(step([waiting(3), waiting(2), working(1)], { count: 2, since: since(2) })).toMatchObject({ raise: 'stuck' });
+    expect(step([waiting(3), run(2, 'skipped', 'you were typing in its terminal'), waiting(1)], { count: 1, since: since(3) })).toBeNull();
+  });
+});
+
+describe('heldFlagReason', () => {
+  it('says the agent waits for your answer, and that its check-ins are skipped until you give one', () => {
+    const held = { count: 3, since: at(2026, 11, 1, 16, 0).toISOString() };
+    expect(heldFlagReason('Planner', held, at(2026, 11, 1, 17, 30))).toBe(
+      'Planner is waiting for your answer; its check-ins are being skipped until you give one (×3 since 16:00)',
     );
   });
 });

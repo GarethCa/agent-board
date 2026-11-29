@@ -1,6 +1,6 @@
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, Info, X } from 'lucide-react';
-import { Button, IconButton } from './Button';
+import { Button, CloseButton } from './Button';
 import { Kbd } from './Label';
 
 export type ToastTone = 'info' | 'success' | 'error';
@@ -143,7 +143,7 @@ export function ToastView({
           </Button>
         )}
         {action?.shortcut !== undefined && <Kbd>{action.shortcut}</Kbd>}
-        {dismissible && <IconButton icon={<X />} aria-label="Dismiss" size="sm" data-preview={preview} onClick={onDismiss} />}
+        {dismissible && <CloseButton aria-label="Dismiss" data-preview={preview} onClick={onDismiss} />}
       </span>
     </div>
   );

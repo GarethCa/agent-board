@@ -17,7 +17,9 @@ describe("a header's long title keeps its buttons inside it", () => {
   it("lets the agent's name give way, with an ellipsis, in a session window, an expanded tile and the pop-up", () => {
     const name = rule(app, '.session-window-name');
     expect(name).toMatch(/flex: 0 1 auto;/);
-    expect(name).toMatch(/min-width: 0;/);
+    // Its floor keeps its first few letters, never wider than the name itself, and narrows with the header.
+    expect(name).toMatch(/min-width: calc-size\(max-content, min\(size, var\(--size-header-name-min\), 10cqi\)\);/);
+    expect(tokens).toMatch(/--size-header-name-min: \d+px;/);
     expect(name).toMatch(/overflow: hidden;/);
     expect(name).toMatch(/text-overflow: ellipsis;/);
     expect(name).toMatch(/white-space: nowrap;/);

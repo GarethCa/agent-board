@@ -29,7 +29,7 @@ Every channel answers only the app's own windows, with no check in the handler: 
 | Folder | What is in it |
 |---|---|
 | `board/` (about 210 files) | The canvas: tiles (`TileNode.tsx`, `tile*.ts`), zones (`ZoneNode.tsx`, `zone-*.ts`), shelves, folding, characters, flow edges, dialogs. `Board.tsx` puts it together; `use-board-data.ts` holds what it shows. Subfolders: `agent-view/` (an open agent's view: its header, tabs, panes and ⋯, the one its pop-up, expanded tile and own window draw), `items/` (notes, documents, queues, steps, clocks, links), `connectors/`, `editing/`, `ask/`. |
-| `session/` (about 85 files) | An agent's session window: terminal, chat, sidebar, tabs. |
+| `session/` (about 85 files) | Session windows: terminal, chat, sidebar, tabs. An agent's window (`AgentSessionWindow.tsx`) draws `board/agent-view/` in its frame (`agent-window-frame.tsx`); a shell's or tab window's is `SessionWindow.tsx`; the frame's shared parts are in `window-chrome.tsx`. |
 | `chrome/` | The app around the board: toolbar, Settings (`settings-ia.ts` lists every setting and where it lives). |
 | `ui/` | Shared controls: buttons, menus, popovers, fields. |
 | `inbox/` | The needs-you inbox. |
@@ -52,7 +52,7 @@ Every source file over 300 lines, by folder. `main/`, `preload/` and `shared/` a
 | `board/items/` | `StepsCard.tsx`, `QueueCard.tsx`, `TodoCard.tsx`, `ShapeNode.tsx`, `crew-card.ts`, `shapes/catalogue.ts` (every shape: name, group, other words, size, drawing) |
 | `board/connectors/` | `ConnectorEdge.tsx`, `geometry.ts` (a line's path: straight, elbow or curved), `line.tsx`, `route.ts` (a line's way round the objects between its ends) |
 | `board/editing/`, `board/ask/` | `use-editing.ts` (editing the board's nodes and connectors), `AskClaude.tsx` (the ask popover) |
-| `session/` | `AgentShelves.tsx` (a session's shelves and what their rows open), `SessionBody.tsx` (what a session window or an expanded tile shows), `use-window-panes.ts` (the window's panes and their strips), `ChatStreams.tsx` (the chat's items), `SessionDetails.tsx`, `TerminalPane.tsx`, `SessionWindow.tsx`, `chat.ts`, `chat-parts.tsx`, `tabs.ts` (the tabs in a session window), `terminal-sharpness.ts` (a WebGL terminal kept sharp under zoom) |
+| `session/` | `AgentShelves.tsx` (a session's shelves and what their rows open), `SessionBody.tsx` (what a session window or an expanded tile shows), `use-window-panes.ts` (the window's panes and their strips), `ChatStreams.tsx` (the chat's items), `SessionDetails.tsx`, `TerminalPane.tsx`, `chat.ts`, `chat-parts.tsx`, `tabs.ts` (the tabs in a session window), `terminal-sharpness.ts` (a WebGL terminal kept sharp under zoom) |
 | `chrome/` | `SettingsWindow.tsx`, `Spotlight.tsx` and `spotlight-results.ts` (the ⌘K switcher), `CreateToolbar.tsx` |
 | `ui/` | `ComponentGallery.tsx` (every control in every state), `Menu.tsx` |
 | `inbox/` | `GroupedInbox.tsx`, `Inbox.tsx` |

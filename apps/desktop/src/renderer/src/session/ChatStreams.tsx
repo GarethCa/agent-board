@@ -582,7 +582,7 @@ function ChipRow({ parts, last }: { parts: Extract<ChatItem, { kind: 'thinking' 
 }
 
 /** One live line over the message box: the state now, with its time and its main actions. */
-export function StatusLine({ agent, live, onOpenPlan, onShowTerminal }: LiveProps) {
+export function ChatLiveLine({ agent, live, onOpenPlan, onShowTerminal }: LiveProps) {
   const line = liveLine(live);
   return (
     <div className="chat-status-line" data-tone={line.tone} data-live={live.kind} data-testid="chat-live">

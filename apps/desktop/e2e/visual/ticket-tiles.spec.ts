@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, needsBaselines, THEMES, launchGallery } from './shared.ts';
+import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -25,7 +25,7 @@ for (const { design, prefix, tileDesign } of TILE_SHOTS) {
     test(`a ticket's tile: its chat's agent tile with its ticket in its about line and one ask, at rest, needing you, ready to merge and merged, ${tileDesign ?? design}, ${theme}`, async () => {
       needsBaselines(`${prefix}${suffix}`);
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('ticket-tile-gallery'));
       try {
         if (tileDesign !== undefined) {
           await window.evaluate((picked) => {
@@ -89,7 +89,7 @@ for (const { design, opened, zoomed, read } of DESIGNS) {
     test(`a ticket's tile opened: its terminal over a strip of helpers, and its card opened with a column of them, each showing a helper, ${design}, ${theme}`, async () => {
       needsBaselines(`${opened}${suffix}`);
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('ticket-open-gallery'));
       try {
         const gallery = window.getByTestId('ticket-open-gallery');
         const terminal = window.getByTestId('ticket-open-terminal');
@@ -114,7 +114,7 @@ for (const { design, opened, zoomed, read } of DESIGNS) {
     test(`a ticket's own board, zoomed into: its chat with a box to message it and its one button, its helpers as tiles, a note, the breadcrumb and its watches' news, ${design}, ${theme}`, async () => {
       needsBaselines(`${zoomed}${suffix}`);
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('ticket-board-gallery'));
       try {
         const gallery = window.getByTestId('ticket-board-gallery');
         await gallery.scrollIntoViewIfNeeded();
@@ -138,7 +138,7 @@ for (const { design, opened, zoomed, read } of DESIGNS) {
     test(`a ticket's card opened in place with a new review: Read, its one ask, in its footer, ${design}, ${theme}`, async () => {
       needsBaselines(`${read}${suffix}`);
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('ticket-open-read-gallery'));
       try {
         const gallery = window.getByTestId('ticket-open-read-gallery');
         await gallery.scrollIntoViewIfNeeded();
@@ -162,7 +162,7 @@ for (const { theme, suffix } of THEMES) {
   test(`a ticket pop-up's one row of tabs: its Board, its chat underlined as the tab it came from, its helpers, the one that asks amber, the reviewer on with its ⋯; and the row folded into "+n", ${theme}`, async () => {
     needsBaselines(`ticket-popup-row${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme);
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('ticket-popup-row-gallery'));
     try {
       const gallery = window.getByTestId('ticket-popup-row-gallery');
       await gallery.scrollIntoViewIfNeeded();

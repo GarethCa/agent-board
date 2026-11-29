@@ -60,7 +60,7 @@ export function useSidebarCollapsed(
   }, [shelves]);
   useEffect(() => {
     if (collapsed && pulledShut.current && document.activeElement === document.body) {
-      root.current?.querySelector<HTMLElement>('[data-details-toggle], .agent-shelves-rail [aria-label="Show the shelves"]')?.focus();
+      root.current?.querySelector<HTMLElement>('.agent-shelves-rail [aria-label="Show the shelves"]')?.focus();
     }
     pulledShut.current = false;
   }, [collapsed, root]);

@@ -1,7 +1,7 @@
 // Which session tiles are expanded in place, how big each one is, and which is in front. Pure, so every
 // change is unit-tested. The board holds the set in one state, saved in the daemon's view state so the tiles
 // open again after a restart.
-import { EXPANDED_TILE_SIZE, expandedRoomFrom, PERCH_ROOM, withoutFreed, ZONE_PADDING } from '@agent-board/daemon/board-layout';
+import { clamp, EXPANDED_TILE_SIZE, expandedRoomFrom, PERCH_ROOM, withoutFreed, ZONE_PADDING } from '@agent-board/daemon/board-layout';
 
 /** An expanded tile: its node id and its size on the board. */
 export interface ExpandedTile {
@@ -38,8 +38,8 @@ export type ExpandedSizes = Readonly<Record<string, { width: number; height: num
 /** `size` within the least and greatest an expanded tile can be. */
 function clampSize(size: { width: number; height: number }): { width: number; height: number } {
   return {
-    width: Math.min(EXPANDED_MAX_SIZE.width, Math.max(EXPANDED_MIN_SIZE.width, size.width)),
-    height: Math.min(EXPANDED_MAX_SIZE.height, Math.max(EXPANDED_MIN_SIZE.height, size.height)),
+    width: clamp(size.width, EXPANDED_MIN_SIZE.width, EXPANDED_MAX_SIZE.width),
+    height: clamp(size.height, EXPANDED_MIN_SIZE.height, EXPANDED_MAX_SIZE.height),
   };
 }
 

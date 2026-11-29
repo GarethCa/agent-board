@@ -191,13 +191,17 @@ export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' 
   },
 
   /**
-   * A reviewer: reads the pull request and ends on a review doc, changes requested in round 1 and approved from round 2.
-   * The round is the one its prompt names (`reviewer for round N`), else how many prompts it has had.
+   * A reviewer: says what it is for and what it is doing with the board's `set_status`, as a model told about the
+   * board would (its tile's line, which reads "No task yet" until then, and its status), then
+   * reads the pull request and ends on a review doc, changes requested in round 1 and approved from round 2. The round
+   * is the one its prompt names (`reviewer for round N`), else how many prompts it has had. Without the board's MCP
+   * server it only reviews.
    */
   async 'demo-review'(session, prompt) {
     await everyTurn(session, prompt, async (text, count) => {
       const round = Number(/reviewer for round (\d+)/.exec(text)?.[1] ?? count);
       await session.submit(text);
+      await session.callMcpTool('agent-board', 'set_status', { summary: round > 1 ? 'Checking the fixes to #12' : 'Reading the diff', description: 'Reviews #12: discount codes' });
       await session.think();
       await session.runTool(session.shellTool, { command: 'gh pr diff 12 --name-only', description: 'List the changed files' }, OK(['src/cart/discount.ts', 'src/cart/total.ts', 'src/cart/total.test.ts'].join('\n')));
       if (round > 1) {

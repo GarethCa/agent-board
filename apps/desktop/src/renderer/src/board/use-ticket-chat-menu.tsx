@@ -2,7 +2,7 @@ import { useContext, useState, type ReactNode } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { ModelEntry } from './menu-model';
 import { TileActionsContext } from './tile';
-import { tileMenuEntries } from './ticket-chat-menu';
+import { agentMenuEntries } from './agent-menu';
 import { TicketWatchesPopover } from './TicketWatches';
 
 /**
@@ -20,17 +20,20 @@ export function useTicketChatMenu(
 ): { entries: ModelEntry[]; watches: ReactNode } {
   const { openTicketBoard, openPullRequest, setTicketChat, closeTicket } = useContext(TileActionsContext);
   const [watching, setWatching] = useState(false);
-  const entries = tileMenuEntries({
-    chat,
-    helpers,
-    views,
-    own,
-    actions: {
-      openBoard: () => openTicketBoard(chat.sessionId),
-      openWatches: withWatches ? () => setWatching(true) : undefined,
-      openPullRequest,
-      setChatKind: (kind) => setTicketChat(chat.sessionId, kind),
-      closeTicket: () => closeTicket(chat.sessionId),
+  const entries = agentMenuEntries({
+    place: 'ticket',
+    input: {
+      chat,
+      helpers,
+      views,
+      own,
+      actions: {
+        openBoard: () => openTicketBoard(chat.sessionId),
+        openWatches: withWatches ? () => setWatching(true) : undefined,
+        openPullRequest,
+        setChatKind: (kind) => setTicketChat(chat.sessionId, kind),
+        closeTicket: () => closeTicket(chat.sessionId),
+      },
     },
   });
   const watches = helpers === undefined || !withWatches ? null : <TicketWatchesPopover chat={chat} name={name} open={watching} onOpenChange={setWatching} />;

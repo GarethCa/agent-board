@@ -2,7 +2,7 @@ import { expect, type Locator } from '@playwright/test';
 import { openSubmenu } from '../agent-helpers.ts';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, needsBaselines, THEMES, launchGallery } from './shared.ts';
+import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
 
 // An agent tile's own menu, from its ⋯, in both designs: its next step first, the groups after, and Run open to show
 // Interrupt and Stop session kept apart from Delete.
@@ -12,7 +12,7 @@ for (const { theme, suffix } of THEMES) {
     test(`an agent tile's menu, its next step first and Run open: ${design}, ${theme}`, async () => {
       needsBaselines(shot);
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection(design === 'simplified' ? 'calm-tile-gallery' : 'tile-gallery'));
       try {
         // An agent asking for permission, so the menu leads with Go to its question.
         const tile: Locator =

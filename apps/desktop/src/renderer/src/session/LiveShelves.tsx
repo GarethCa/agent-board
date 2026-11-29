@@ -1,23 +1,16 @@
-import { useEffect } from 'react';
-import type { Agent, PullRequest, Shell, SplitDirection } from '@agent-board/daemon/protocol';
+import type { Agent, PullRequest } from '@agent-board/daemon/protocol';
 import type { Surface } from '@agent-board/daemon/window-layout';
-import { MoreHorizontal } from 'lucide-react';
 import { useGateRun } from '../gate/GatesProvider';
 import { gated } from '../gate/gate-view';
 import { useNow } from '../inbox/use-now';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { useTechnicalDetails } from '../technical';
-import { useAction } from '../use-action';
-import { Button, IconButton, Menu, type MenuEntry } from '../ui';
 import { errorMessage } from '../../../shared/errors';
 import { AgentShelves, type ShelfViews } from './AgentShelves';
-import { closePane } from './close-pane';
-import { leadControl, sessionControls, type ControlId } from './controls';
-import { CONTROL_ICONS, PANE_ICONS } from './details-icons';
 import { useDetailsWidth } from './DetailsHandle';
 import { useLiveFolder } from './live-folder';
 import { useRecordDeletes } from './RecordList';
-import { controlAction, useHomeDir } from './SessionDetails';
+import { useHomeDir } from './SessionDetails';
 import { requestTab } from './tab-request';
 import { gateSurfaceOf } from './tabs';
 import { useShelvesAgents } from './use-live-board';
@@ -90,65 +83,3 @@ export function LiveShelves({ agent, collapsed, onCollapsed, onProblem, onOpenLi
   );
 }
 
-/**
- * Under Classic, the window controls the shelves leave out, in its header: one state button (Wake while it is paused,
- * else Interrupt while it is mid-turn, else Pause) and ⋯ for the rest, Stop, splitting the tab and, while a shell split
- * into the tab has the focus, closing that pane. The header keeps its Run gate and Delete; the Simplified header has its
- * own state action and ⋯.
- */
-export function ShelfControls({
-  agent,
-  live,
-  compact = false,
-  onSplit,
-  shell,
-  focusedPane,
-  onFocusPane,
-  onProblem,
-}: {
-  agent: Agent;
-  live: boolean;
-  compact?: boolean;
-  onSplit?(direction: SplitDirection): void;
-  /** The tab's panes, and the one with the focus: a shell pane there, not the agent's own, can be closed. */
-  shell?: Shell;
-  focusedPane?: string;
-  onFocusPane?(sessionId: string): void;
-  onProblem(problem: string | undefined): void;
-}) {
-  const { busy, error, run } = useAction();
-  useEffect(() => onProblem(error), [error, onProblem]);
-  const controls = sessionControls({ agent, live });
-  const lead = leadControl(controls);
-  const act = (id: ControlId) => run(controlAction(id, agent.sessionId, agent));
-  const entries: MenuEntry[] = [
-    ...controls
-      .filter((control) => control !== lead)
-      .map((control) => ({ label: control.label, icon: CONTROL_ICONS[control.id], hint: control.hint, danger: control.id === 'stop', disabled: !control.enabled || busy, onSelect: () => act(control.id) })),
-    ...(onSplit
-      ? [
-          'separator' as const,
-          { label: 'Split horizontally', icon: PANE_ICONS.splitHorizontally, hint: 'A shell beside the focused pane', onSelect: () => onSplit('horizontal') },
-          { label: 'Split vertically', icon: PANE_ICONS.splitVertically, hint: 'A shell below the focused pane', onSelect: () => onSplit('vertical') },
-        ]
-      : []),
-    ...(shell !== undefined && focusedPane !== undefined && focusedPane !== agent.sessionId
-      ? [{ label: 'Close pane', icon: PANE_ICONS.closePane, hint: 'Close the focused pane, ending its shell', disabled: busy, onSelect: () => run(() => closePane(shell, focusedPane, onFocusPane)) }]
-      : []),
-  ];
-  return (
-    <span className="shelf-controls" data-testid="shelf-controls">
-      {lead &&
-        (compact ? (
-          <IconButton icon={CONTROL_ICONS[lead.id]} size="sm" aria-label={lead.label} tooltip={`${lead.label}: ${lead.hint}`} disabled={!lead.enabled || busy} onClick={() => act(lead.id)} />
-        ) : (
-          <Button size="sm" icon={CONTROL_ICONS[lead.id]} variant={lead.id === 'wake' ? 'primary' : 'secondary'} disabled={!lead.enabled || busy} tooltip={lead.hint} onClick={() => act(lead.id)}>
-            {lead.label}
-          </Button>
-        ))}
-      <Menu align="end" entries={entries}>
-        <IconButton icon={<MoreHorizontal />} size="sm" aria-label="More controls" tooltip="More: Stop, Split, Close pane" />
-      </Menu>
-    </span>
-  );
-}

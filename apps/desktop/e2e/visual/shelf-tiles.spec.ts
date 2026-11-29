@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { GLANCE_STATES } from '../../src/renderer/src/board/glance-tile.ts';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, needsBaselines, THEMES, launchGallery } from './shared.ts';
+import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -39,7 +39,7 @@ for (const { theme, suffix } of THEMES) {
       `shelf-tile-needs-icons${suffix}`,
     );
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme);
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('shelf-tile-gallery'));
     try {
       const gallery = window.getByTestId('shelf-tile-gallery');
       // One per state, two reviewers at work (one with a long name), one with a long name, a line at the cap and long tags, a reviewer with the fullest band, and one with a prompt row.

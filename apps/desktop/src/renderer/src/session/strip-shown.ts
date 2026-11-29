@@ -21,3 +21,12 @@ export function stripShown(split: boolean, astray: boolean, problem: boolean, pa
 export function ownPaneShown(panes: { showing(key: string): boolean } | undefined): boolean {
   return panes === undefined || panes.showing(OWN_SURFACE);
 }
+
+/**
+ * Which pane's state a body's status row says: a shell tab's with the keyboard, whether the tabs are on its own strip or
+ * in a row above it (so a shell that ended says so there too); another session shown in it, only on its own strip, as a
+ * ticket's row tells of its helpers; else the body's own.
+ */
+export function stripPane<T>(own: T, shellTab: T | undefined, other: T | undefined, underTabs: boolean): T {
+  return (!underTabs ? other : undefined) ?? shellTab ?? own;
+}

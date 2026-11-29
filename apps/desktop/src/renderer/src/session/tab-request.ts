@@ -37,7 +37,8 @@ export const pendingTab = (agentId: string | undefined): Surface | undefined => 
 
 /** How many tabs the agent's window has been asked for: 0 until it first is. */
 export function useTabRequestCount(agentId: string | undefined): number {
-  return useSyncExternalStore(subscribe, () => (agentId === undefined ? 0 : (counts.get(agentId) ?? 0)));
+  const count = () => (agentId === undefined ? 0 : (counts.get(agentId) ?? 0));
+  return useSyncExternalStore(subscribe, count, count);
 }
 
 const subscribe = (listener: () => void) => {

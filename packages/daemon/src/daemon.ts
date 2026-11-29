@@ -963,9 +963,29 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       dir: join(paths.dataDir, 'crews'),
       clock: options.clock ?? systemClock,
       changed: (crewId) => late.crewCards?.changed(crewId),
+      // Made after the crews: the queue host starts agents the crews hear of.
+      queues: {
+        crewJob: (itemId, sessionId) => late.queueHost?.crewJob(itemId, sessionId) ?? Promise.resolve(undefined),
+        holds: (itemId, sessionId) => late.queueHost?.holds(itemId, sessionId) ?? false,
+      },
+      usage: () => {
+        const reading = usage.reading();
+        return reading.stale ? null : (reading.sevenDay?.usedPercent ?? null);
+      },
+      usageHold: () => settings.get().crewUsageHold,
+      tickets: {
+        issue: async (zoneId, issueId) => {
+          if (zoneId === null) throw new Error('the crew is in no zone, so no tracker reads its ticket');
+          return (await trackers.issue(zoneId, issueId)).issue;
+        },
+        comments: (issue) => trackers.comments(issue),
+      },
       log,
     });
     listeners.push((event) => event.type === 'agent.updated' && crews.observe(event.agent));
+    // A queue's jobs, and the weekly usage, decide when a crew fed from outside starts its next work.
+    listeners.push((event) => event.type === 'item.updated' && event.item.kind === 'queue' && crews.fed(event.item.id));
+    listeners.push((event) => event.type === 'usage.updated' && crews.fed());
     late.crewEdits = (sessionId, files) => crews.edited(sessionId, files);
     crews.resume();
     // A crew member's flag goes to its orchestrator, typed at its prompt.
@@ -1202,7 +1222,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ...prefabs.handlers<SessionSubscriber & BoardConnection>({
         access: orchestrators.access,
         spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](params as never, connection),
-        startCrew: (prefab, builder, startedBy, prompt) => crews.start(prefab, builder, startedBy, prompt)?.id ?? null,
+        startCrew: (prefab, builder, startedBy, prompt, from) => crews.start(prefab, builder, startedBy, prompt, from)?.id ?? null,
+        crewQueue: (queueId, zoneId) => queueHost.crewQueue(queueId, zoneId),
       }),
       ...crews.handlers<SessionSubscriber & BoardConnection>(orchestrators.access),
       // A drafter starts, is asked and closes as the user's agents do: through the orchestrator's methods, for the user.

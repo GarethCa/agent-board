@@ -13,7 +13,8 @@ import { sessionControls, type Control, type ControlId } from './controls';
 import { useDetailsWidth } from './DetailsHandle';
 import { CONTROL_ICONS, PANE_ICONS, SectionIcon, type SectionId } from './details-icons';
 import { paneLabel } from '../board/rename';
-import { tildify, useLiveFolder } from './live-folder';
+import { tildify } from '@agent-board/daemon/text-words';
+import { useLiveFolder } from './live-folder';
 import { panesLabel } from './panes';
 
 export interface SessionDetailsProps {
@@ -281,7 +282,7 @@ function subagentsLabel(session: Pick<ExternalSession, 'subagents'>): string {
  * What a control does: the agent's daemon call, or for a shell, the keystroke or kill. Its failure says which control
  * failed.
  */
-export function controlAction(id: ControlId, sessionId: string, agent: Agent | undefined): () => Promise<unknown> {
+function controlAction(id: ControlId, sessionId: string, agent: Agent | undefined): () => Promise<unknown> {
   const { agents, sessions } = window.agentBoard;
   const failing = (verb: string, action: () => Promise<unknown>) => () =>
     action().catch((failure: unknown) => {

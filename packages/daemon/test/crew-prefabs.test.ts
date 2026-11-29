@@ -678,16 +678,16 @@ describe('what the board runs of a graph today', () => {
     expect(unrunnable(ok)).toBeNull();
   });
 
-  it('refuses a member working where it says, and work from a queue, a clock or a ticket past the first member', () => {
+  it('refuses a member working where it says, but runs work from a queue, a clock or a ticket to any member', () => {
     expect(unrunnable(edited((file) => (file.members[0] = { ...file.members[0], works: 'crew' })))).toMatch(/impl has a works of its own, which this version of agent-board does not run yet/);
     const fed = (kind: 'queue' | 'clock' | 'ticket', to: string) =>
       edited((file) => {
         file.inputs.push((kind === 'clock' ? { id: 'in', kind, schedule: '0 8 * * *', line: 'Go.' } : { id: 'in', kind }) as never);
         file.lines.push({ from: 'in', to });
       });
-    expect(unrunnable(fed('queue', 'impl'))).toMatch(/work comes in from a queue \(in\)/);
-    expect(unrunnable(fed('clock', 'impl'))).toMatch(/work comes in from a clock \(in\)/);
-    expect(unrunnable(fed('ticket', 'review'))).toMatch(/a ticket to a member the prompt does not start/);
+    expect(unrunnable(fed('queue', 'impl'))).toBeNull();
+    expect(unrunnable(fed('clock', 'impl'))).toBeNull();
+    expect(unrunnable(fed('ticket', 'review'))).toBeNull();
     expect(unrunnable(fed('ticket', 'impl'))).toBeNull();
   });
 

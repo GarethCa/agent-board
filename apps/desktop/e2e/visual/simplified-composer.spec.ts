@@ -108,8 +108,8 @@ for (const { theme, suffix } of THEMES) {
       await sessionWindow(window).locator('.session-window-head').getByRole('button', { name: 'Wake' }).click();
       await expect(tile(window)).toHaveAttribute('data-state', 'idle');
       await more.click();
-      await window.getByRole('menuitem', { name: /^End agent…/ }).click();
-      await window.getByRole('alertdialog', { name: /^End / }).getByRole('button', { name: 'End agent' }).click();
+      await window.getByRole('menuitem', { name: /^Stop session/ }).click();
+      await window.getByRole('alertdialog', { name: 'Stop agent?' }).getByRole('button', { name: 'Stop agent' }).click();
       await expect(tile(window)).toHaveAttribute('data-state', 'done');
       await expect(composer.getByLabel('Message to the agent')).toHaveAttribute('placeholder', 'Done. Wake carries on this conversation.');
       await shoot('simplified-composer-ended');

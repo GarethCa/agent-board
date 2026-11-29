@@ -1,11 +1,10 @@
 // A drafted crew as the user finds and reviews it: its row in Needs you, its place first in the crew library, and what
 // it will start (its agents, their roles and models, its inputs and its lines), said plainly. Pure, for its tests.
-import { isOrchestratorRole, type CrewPrefab, type Harness, type PrefabDraft } from '@agent-board/daemon/protocol';
+import { isOrchestratorRole, type CrewPrefab, HARNESS_LABELS, type PrefabDraft } from '@agent-board/daemon/protocol';
 import { sinceText } from '../../../shared/needs-you';
 import { boardDraft, inputName, lineWords, type BoardDraft } from './prefab-board';
 import { memberLabel, memberModel } from './prefab-flow';
 
-const HARNESS_NAMES: Record<Harness, string> = { claude: 'Claude', codex: 'Codex' };
 const ROLE_NAMES: Readonly<Record<string, string>> = { implementer: 'Builder', reviewer: 'Reviewer', 'follow-up-reviewer': 'Follow-up reviewer' };
 
 /** A draft's row in Needs you: who drafted which crew. */
@@ -46,7 +45,7 @@ export function draftSummary(prefab: CrewPrefab, board?: BoardDraft): DraftSumma
       id: member.id,
       name: memberLabel(member),
       role: roleName(member.role),
-      model: `${HARNESS_NAMES[member.harness]} · ${member.model === null && member.effort === null ? 'its defaults' : memberModel(member)}`,
+      model: `${HARNESS_LABELS[member.harness]} · ${member.model === null && member.effort === null ? 'its defaults' : memberModel(member)}`,
     })),
     inputs: draft.inputs.map(({ input }) => inputName(input)),
     lines: draft.lines.map((line) => lineWords(draft, line)),

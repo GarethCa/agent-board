@@ -135,21 +135,12 @@ export function crewMakers<M extends Omit<PrefabMember, 'starts'>>(members: read
 
 /**
  * Why the board can't start a crew from `prefab` yet, or null when it can. It runs any graph of members, Your OKs,
- * loop gates and ends, non-makers sharing the crew worktree on paths of their own, but not yet a member's own work
- * folder, nor work that comes in from a queue, a ticket or a clock: a ticket tile's ticket reaches only the member the
- * prompt starts, as its chat.
+ * loop gates and ends, non-makers sharing the crew worktree on paths of their own, and work that comes in from a queue,
+ * a ticket or a clock, but not yet a member's own work folder.
  */
 export function unrunnable(prefab: CrewPrefab): string | null {
-  const later = 'which this version of agent-board does not run yet';
   for (const member of prefab.members) {
-    if (member.works !== undefined) return `${member.id} has a works of its own, ${later}`;
-  }
-  const graph = graphOf(prefab);
-  const prompted = new Set(graph.lines.filter((line) => graph.inputs.some((input) => input.id === line.from && input.kind === 'prompt')).map((line) => line.to));
-  for (const input of graph.inputs) {
-    if (input.kind !== 'queue' && input.kind !== 'ticket' && input.kind !== 'clock') continue;
-    if (input.kind === 'ticket' && graph.lines.every((line) => line.from !== input.id || prompted.has(line.to))) continue;
-    return `work comes in from ${input.kind === 'queue' ? 'a queue' : input.kind === 'clock' ? 'a clock' : 'a ticket to a member the prompt does not start'} (${input.id}), ${later}`;
+    if (member.works !== undefined) return `${member.id} has a works of its own, which this version of agent-board does not run yet`;
   }
   return null;
 }

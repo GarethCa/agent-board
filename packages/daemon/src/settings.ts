@@ -5,6 +5,8 @@ import { invalidParams, oneOf, optionalBooleanParam, paramsObject, stringParam }
 import {
   ARRANGE_SPACINGS,
   COMPACT_WINDOW_RANGE,
+  CREW_USAGE_HOLD_RANGE,
+  DEFAULT_CREW_USAGE_HOLD,
   DEFAULT_ARRANGE_SPACING,
   EFFORTS,
   HARNESS_EFFORTS,
@@ -36,6 +38,7 @@ const DEFAULT_SETTINGS: DaemonSettings = {
   defaultEffort: null,
   roleEfforts: {},
   boardToolsOnly: [],
+  crewUsageHold: DEFAULT_CREW_USAGE_HOLD,
 };
 
 /** The settings that are switches. */
@@ -60,6 +63,7 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
     for (const { key, value } of select.all() as { key: string; value: string }[]) {
       if (key === 'heldPayloads' && HELD_PAYLOAD_STORAGE.includes(JSON.parse(value))) settings.heldPayloads = JSON.parse(value);
       if (key === 'compactWindow' && isCompactWindow(JSON.parse(value))) settings.compactWindow = JSON.parse(value);
+      if (key === 'crewUsageHold' && isCrewUsageHold(JSON.parse(value))) settings.crewUsageHold = JSON.parse(value);
       if ((key === 'claudePath' || key === 'codexPath') && typeof JSON.parse(value) === 'string') settings[key] = JSON.parse(value);
       if (key === 'needsYouShows' && NEEDS_YOU_SHOWS.includes(JSON.parse(value))) settings.needsYouShows = JSON.parse(value);
       if (key === 'arrangeSpacing' && ARRANGE_SPACINGS.includes(JSON.parse(value))) settings.arrangeSpacing = JSON.parse(value);
@@ -88,6 +92,7 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
           if (fields[key] !== undefined) upsert.run(key, JSON.stringify(harnessPathParam(fields, key)));
         }
         if (fields.compactWindow !== undefined) upsert.run('compactWindow', JSON.stringify(compactWindowParam(fields)));
+        if (fields.crewUsageHold !== undefined) upsert.run('crewUsageHold', JSON.stringify(crewUsageHoldParam(fields)));
         if (fields.needsYouShows !== undefined) upsert.run('needsYouShows', JSON.stringify(oneOf(fields, 'needsYouShows', NEEDS_YOU_SHOWS)));
         if (fields.arrangeSpacing !== undefined) upsert.run('arrangeSpacing', JSON.stringify(oneOf(fields, 'arrangeSpacing', ARRANGE_SPACINGS)));
         for (const name of SWITCHES) {
@@ -119,6 +124,17 @@ function compactWindowParam(fields: Record<string, unknown>): number {
   if (!isCompactWindow(value)) {
     throw invalidParams(`compactWindow must be 0 (off), or a whole number from ${COMPACT_WINDOW_RANGE.min} to ${COMPACT_WINDOW_RANGE.max}`);
   }
+  return value;
+}
+
+function isCrewUsageHold(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= CREW_USAGE_HOLD_RANGE.min && (value as number) <= CREW_USAGE_HOLD_RANGE.max;
+}
+
+/** The weekly usage a crew holds at, from Settings: a whole percent within `CREW_USAGE_HOLD_RANGE`. */
+function crewUsageHoldParam(fields: Record<string, unknown>): number {
+  const value = fields.crewUsageHold;
+  if (!isCrewUsageHold(value)) throw invalidParams(`crewUsageHold must be a whole percent from ${CREW_USAGE_HOLD_RANGE.min} to ${CREW_USAGE_HOLD_RANGE.max}`);
   return value;
 }
 

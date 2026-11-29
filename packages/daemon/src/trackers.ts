@@ -6,6 +6,7 @@ import {
   type CredentialStore,
   type IssueFilters,
   type Tracker,
+  type TrackerComment,
   type TrackerIssue,
   type TrackerProject,
 } from '@agent-board/tracker';
@@ -83,6 +84,8 @@ export interface TrackerHost {
   issueLabels(issue: { provider: TrackerProvider; id: string }): Promise<string[] | undefined>;
   /** Comments on the issue, through its provider. */
   comment(issue: { provider: TrackerProvider; id: string }, body: string): Promise<void>;
+  /** The issue's comments, oldest first, through its provider. */
+  comments(issue: { provider: TrackerProvider; id: string }): Promise<TrackerComment[]>;
 }
 
 interface ZoneTrackerRow {
@@ -160,6 +163,7 @@ export function createTrackerHost(options: TrackerHostOptions): TrackerHost {
         return client.issueLabels(issue.id);
       }),
     comment: (issue, body) => call(async () => (await tracker(issue.provider)).comment(issue.id, body)),
+    comments: (issue) => call(async () => (await tracker(issue.provider)).comments(issue.id)),
     async connected(provider) {
       const make = factory(provider);
       if (usesCredential(provider)) return (await options.credentials.get(provider)) !== undefined;

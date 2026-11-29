@@ -33,7 +33,7 @@ export function rotatedBounds(rect: Rect, degrees: number): Rect {
   return { x: rect.x + rect.width / 2 - width / 2, y: rect.y + rect.height / 2 - height / 2, width, height };
 }
 
-/** `value`, kept between `low` and `high`. */
+/** `value`, kept between `low` and `high`. When `low` is over `high`, `high` wins: the answer is never over `high`. */
 export function clamp(value: number, low: number, high: number): number {
   return Math.min(Math.max(value, low), high);
 }

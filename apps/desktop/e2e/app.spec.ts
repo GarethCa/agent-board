@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import { test, connectedDaemonPid, launchApp, removeDataDir, tempDataDir, newShell } from './launch.ts';
+import { clickPopOut, sessionWindow } from './agent-helpers';
 
 test('the built app opens a window titled agent-board, with the commit it was built from', async () => {
   const dataDir = tempDataDir();
@@ -66,7 +67,7 @@ test('headless, no window is ever on screen, yet the board and a popped-out wind
     await expect(window.getByTestId('session-window')).toHaveAttribute('data-state', 'attached');
     const [popped] = await Promise.all([
       app.waitForEvent('window'),
-      window.getByRole('button', { name: 'Pop out session window' }).click(),
+      clickPopOut(sessionWindow(window)),
     ]);
     await expect(popped.getByTestId('session-window')).toHaveAttribute('data-state', 'attached');
     // Painted though never shown: a hidden page that doesn't paint would leave the screenshot blank or hang it.
@@ -106,7 +107,7 @@ test('with the e2e background mode on, no window is ever focused', async () => {
     await expect(window.getByTestId('session-window')).toHaveAttribute('data-state', 'attached');
     const [popped] = await Promise.all([
       app.waitForEvent('window'),
-      window.getByRole('button', { name: 'Pop out session window' }).click(),
+      clickPopOut(sessionWindow(window)),
     ]);
     await expect(popped.getByTestId('session-window')).toHaveAttribute('data-state', 'attached');
     expect(await focused()).toBe(true);

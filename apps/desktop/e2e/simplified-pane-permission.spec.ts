@@ -135,7 +135,7 @@ test('under Codex, Allow once and Deny reach the harness and there is no Allow f
     await expect.poll(async () => (await latest(window, allowed)).permissions).toHaveLength(0);
     await openTerminal(window);
     await expect(sessionWindow(window).getByTestId('session-terminal')).not.toContainText('(y/n)');
-    await sessionWindow(window).getByRole('button', { name: 'Done' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
 
     const denied = await spawn(window, 'pnpm install', 'Codex');
     await tile(window).and(window.locator(`[data-session-id="${denied.sessionId}"]`)).dblclick();

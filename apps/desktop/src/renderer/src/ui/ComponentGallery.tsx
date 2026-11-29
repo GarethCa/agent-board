@@ -32,7 +32,7 @@ import { SHAPE_GROUPS, SHAPES } from '../board/items/shapes/catalogue';
 import { iconSize, ShapeIcon } from '../board/items/shapes/ShapeArt';
 import { ShapePicker } from '../board/items/shapes/ShapePicker';
 import { filledIn, fixedColor, inSlot, newShapeData } from '../board/items/text-style';
-import { Button, Chip, IconButton, Spinner, type ButtonVariant } from './Button';
+import { Button, Chip, CloseButton, IconButton, PopOutButton, Spinner, type ButtonVariant } from './Button';
 import { Dialog } from './Dialog';
 import { EditableName, RenameButton, type Renaming } from './EditableName';
 import { EmptyState } from './EmptyState';
@@ -153,6 +153,12 @@ export function ComponentGallery() {
             H1
           </Button>
           <Spinner />
+        </Row>
+        <Row label="Presets">
+          <CloseButton esc />
+          <CloseButton aria-label="Close find" size="xs" />
+          <PopOutButton />
+          <PopOutButton aria-label="Pop out session window">Pop out</PopOutButton>
         </Row>
       </Section>
 
@@ -388,7 +394,7 @@ export function ComponentGallery() {
             <Button size="sm" disabled>
               Fork
             </Button>
-            <IconButton icon={<SquareArrowOutUpRight />} aria-label="Pop out" size="sm" data-preview="focus" />
+            <PopOutButton data-preview="focus" />
           </Row>
           <Input placeholder="Message auth-refactor…" />
         </div>

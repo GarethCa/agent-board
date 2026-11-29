@@ -1,46 +1,59 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useRef, type MouseEvent, type ReactNode } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { humanStatus } from '@agent-board/daemon/human-status';
-import { Columns2, MessageSquare, Plus, SquareTerminal, Ticket, UnfoldHorizontal } from 'lucide-react';
+import { Columns2, GitCommitVertical, MessageSquare, Plus, SquareTerminal, UnfoldHorizontal } from 'lucide-react';
 import { keyText } from '../../keys/registry';
 import type { PaneRow } from '../../session/SessionBody';
 import { useSessionView, type SessionView } from '../../session/session-view';
-import { SessionName } from '../../session/SessionName';
+import { backToTerminal } from '../../session/terminal-toggle';
 import { useAddEntries, type TabAdds } from '../../session/TabStrip';
 import { useSimplified } from '../../design';
-import { useNeedsYouShows } from '../../needs-you-setting';
-import { agentPill } from '../../states';
-import { IconButton, Kbd, Menu, Segmented, StatusPill, type MenuEntry, type SegmentedOption } from '../../ui';
+import { AgentStatus, WindowHead } from '../../session/WindowHead';
+import { IconButton, Kbd, Menu, Segmented, type MenuEntry, type SegmentedOption } from '../../ui';
 import type { PopUpView } from '../agent-popup';
 import { setPopupFill, usePopupFill } from '../popup-fill';
 import { POPUP_CAP } from '../popup-size';
 import type { PopupSplit } from '../popup-split';
-import { HarnessMark } from '../HarnessMark';
 import type { BesideChoice } from '../menu-model';
-import { StatusMark } from '../StatusMark';
 import type { AgentViewTile } from './AgentView';
 import { viewIcon } from './view-icon';
 
-/** The pop-up's switch's two views, the chat first. */
-const POP_UP_VIEWS: SegmentedOption<SessionView>[] = [
-  { id: 'chat', label: 'Chat', icon: <MessageSquare /> },
-  { id: 'terminal', label: 'Terminal', icon: <SquareTerminal /> },
-];
+const CHAT: SegmentedOption<SessionView> = { id: 'chat', label: 'Chat', icon: <MessageSquare /> };
+const TIMELINE: SegmentedOption<SessionView> = { id: 'timeline', label: 'Timeline', icon: <GitCommitVertical /> };
+const TERMINAL: SegmentedOption<SessionView> = { id: 'terminal', label: 'Terminal', icon: <SquareTerminal /> };
+
+/** The header switch's views, the chat first: the Simplified design has the Timeline, the chat drawn as its rail, too. */
+export function switchViews(simplified: boolean): SegmentedOption<SessionView>[] {
+  return simplified ? [CHAT, TIMELINE, TERMINAL] : [CHAT, TERMINAL];
+}
 
 /**
  * The header's one Chat | Terminal switch, for every agent in the pop-up (a shell ignores it), kept for the pop-up the
- * next time it opens. Dimmed while a view or a shell tab is on, which it doesn't change.
+ * next time it opens, `opensOn` until one is picked. Dimmed while a view or a shell tab is on, which it doesn't change.
  */
-export function PopupViewSwitch({ viewKey, agentOn }: { viewKey: string; agentOn: boolean }) {
-  const [view, pick] = useSessionView(viewKey);
+export function PopupViewSwitch({ viewKey, agentOn, opensOn = 'terminal' }: { viewKey: string; agentOn: boolean; opensOn?: SessionView }) {
+  const [view, pick] = useSessionView(viewKey, opensOn);
+  const simplified = useSimplified();
+  const at = useRef<HTMLSpanElement>(null);
+  const onPick = (next: SessionView) => {
+    pick(next);
+    // Picked here, back from the chat: the terminal, shown on the next frame, takes the keyboard it lost hidden.
+    if (backToTerminal(view, next)) requestAnimationFrame(() => focusShownTerminal(at.current));
+  };
   return (
-    <span className="agent-popup-switch-group">
+    <span ref={at} className="agent-popup-switch-group">
       <span className="agent-popup-switch" data-testid="agent-popup-switch" data-dimmed={!agentOn || undefined} title={agentOn ? 'Every agent in this pop-up' : 'Applies when an agent tab is on'}>
-        <Segmented<SessionView> aria-label="View of every agent in this pop-up" value={view} onChange={pick} options={POP_UP_VIEWS} />
+        <Segmented<SessionView> aria-label="View of every agent in this pop-up" value={simplified || view !== 'timeline' ? view : 'chat'} onChange={onPick} options={switchViews(simplified)} />
       </span>
       <FillButton />
     </span>
   );
+}
+
+/** Gives the keyboard to the terminal shown in the view around the header `from` is in: the first, the left one of a split. */
+function focusShownTerminal(from: Element | null): void {
+  const view = from?.closest('.session-window-head')?.parentElement;
+  const terminals = view?.querySelectorAll<HTMLElement>('.session-window-main .xterm-helper-textarea') ?? [];
+  [...terminals].find((terminal) => terminal.closest('[hidden]') === null)?.focus({ preventScroll: true });
 }
 
 /** Whether the board is wide enough for the cap to bite, and so for the fill button to show. */
@@ -146,6 +159,10 @@ export function AgentViewHeader({
   renameAsk,
   dragsWindow,
   tile,
+  frost = false,
+  start,
+  tabIndex,
+  onDoubleClick,
   children,
 }: {
   agent: Agent;
@@ -153,38 +170,29 @@ export function AgentViewHeader({
   renameAsk: number;
   dragsWindow: boolean;
   tile?: AgentViewTile | undefined;
+  /** Its status says when a paused, finished or scheduled agent stopped or wakes ("Scheduled · wakes 09:00"), as a session window's does. */
+  frost?: boolean;
+  /** Before its mark, or a ticket's id: a session window's steps through its zone. */
+  start?: ReactNode;
+  /** Its focus, which ⌘J gives it with the extended keys on. */
+  tabIndex?: number | undefined;
+  onDoubleClick?(event: MouseEvent): void;
   children: ReactNode;
 }) {
-  const shows = useNeedsYouShows();
-  const simplified = useSimplified();
   return (
-    <header
-      className={tile === undefined ? 'session-window-head agent-popup-head' : `session-window-head agent-popup-head ${tile.headClassName}`}
-      data-drag-region={dragsWindow || undefined}
-      tabIndex={tile?.headTabIndex}
-      onDoubleClick={tile?.onHeadDoubleClick}
+    <WindowHead
+      className={tile === undefined ? 'agent-popup-head' : `agent-popup-head ${tile.headClassName}`}
+      dragsWindow={dragsWindow}
+      tabIndex={tabIndex}
+      onDoubleClick={onDoubleClick}
+      lead={start}
+      identity={
+        ticket === undefined
+          ? { kind: 'session', harness: agent.harness, agent, name: agent.name, title: agent.name, nodeId: tile?.nodeId, renameAsk, status: tile !== undefined ? tile.status : <AgentStatus agent={agent} frost={frost} /> }
+          : { kind: 'ticket', id: ticket.id, title: ticket.title, titleClassName: 'agent-popup-title' }
+      }
     >
-      {ticket === undefined ? (
-        <>
-          <HarnessMark className="session-window-mark" harness={agent.harness} />
-          <SessionName agent={agent} name={agent.name} title={agent.name} nodeId={tile?.nodeId} ask={renameAsk} />
-          {tile !== undefined ? tile.status : simplified ? <StatusMark status={humanStatus(agent, shows).status} /> : <StatusPill {...agentPill(agent, shows)} />}
-        </>
-      ) : (
-        <>
-          {ticket.id !== undefined && (
-            <span className="ticket-tile-id" data-testid="ticket-id">
-              <Ticket aria-hidden />
-              {ticket.id}
-            </span>
-          )}
-          <span className="agent-popup-title" title={ticket.title}>
-            {ticket.title}
-          </span>
-        </>
-      )}
-      <span className="session-window-head-fill" />
       {children}
-    </header>
+    </WindowHead>
   );
 }

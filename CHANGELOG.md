@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.7.6 (2026-11-29)
+
+- Ticket tiles start without an issue again, and specs broken by the agent view move to it
+- ADR 0011 says the quote mark in words, so markdownlint passes
+- Prefabs take queue, ticket and clock inputs, and a crew with one runs again instead of closing
+- Flag the user once an agent's own wait on them has held three check-ins in a row
+- Scenes recorded to MP4/ProRes by pnpm record:scene, with a GIF step and two README scenes
+- Main green again: leak-free SessionWindow comment, header-fit checks the name floor, documents.spec finds the agent's own tab
+- Refuse a non-https lfs.gitprotocol in .lfsconfig, pin LFS upload keys, and re-check .lfsconfig after the upload
+- An agent's session window draws its pop-up's view, with icon window buttons (Part 3)
+- A narrow session header keeps the start of the agent's name
+- Shoot each gallery section alone, so a taller one moves no other section's shots
+- The board toolbar never sits under the macOS traffic lights, even in a resize's first frame
+- One TileHead, useTileRename and usePendingAction for every tile design
+- Tab rows share ui/Tabs and its useRovingTabs arrow keys
+- One WindowHead draws every window header: pop-up, expanded tile, ticket tile, session window, Simplified (no pixels move)
+- Close and Pop-out buttons are ui presets, and the two status lines get distinct names
+- One agent ⋯ menu: agentMenuEntries(place) for every place, one input hook, one MoreMenu
+- The handoff beat ends on the receiver saying what it reviews, and the film plays no music
+- Default agent names from a prompt or issue title go through the name cleaner
+- One clamp, one harness label table and one home-folder shortener
+
 ## v0.7.5 (2026-11-28)
 
 - README stills shot again from today's app, and a wide hero of the board at work

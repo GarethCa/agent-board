@@ -1,6 +1,8 @@
 import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react';
-import { LoaderCircle } from 'lucide-react';
+import { LoaderCircle, SquareArrowOutUpRight, X } from 'lucide-react';
+import { keyText } from '../keys/registry';
 import { cx } from './cx';
+import { Kbd } from './Label';
 import { Tooltip } from './Tooltip';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -97,6 +99,49 @@ export function IconButton({
     </button>
   );
   return tooltip === undefined ? button : <Tooltip content={tooltip}>{button}</Tooltip>;
+}
+
+export interface CloseButtonProps extends Omit<IconButtonProps, 'icon' | 'aria-label'> {
+  /** What it closes, when Close alone would not say: "Close find", "Dismiss". */
+  'aria-label'?: string;
+  /** Esc closes it too: its tooltip says so, with the key, as every Esc-closed panel's does. */
+  esc?: boolean;
+  /** A tooltip of its own, when closing needs more said: what keeps running. In place of the Esc one. */
+  tooltip?: ReactNode;
+}
+
+/** The ✕ that closes a dialog, panel or bar: one icon, size and label everywhere. */
+export function CloseButton({ 'aria-label': label = 'Close', esc = false, size = 'sm', tooltip: own, ...rest }: CloseButtonProps) {
+  const tooltip = own ?? (esc ? (
+    <>
+      {label}
+      <Kbd>{keyText('dialog.close')}</Kbd>
+    </>
+  ) : undefined);
+  return <IconButton icon={<X />} size={size} aria-label={label} tooltip={tooltip} {...rest} />;
+}
+
+export interface PopOutButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label'> {
+  /** What it pops out, when Pop out alone would not say. */
+  'aria-label'?: string;
+  /** Its tooltip: what it pops out, and to where. */
+  tooltip?: ReactNode;
+  ref?: Ref<HTMLButtonElement>;
+}
+
+/**
+ * The button that pops something out into an OS window of its own. With children it is a ghost Button showing them as
+ * its label, as a session window's header, which folds the label away when narrow; else an icon button.
+ */
+export function PopOutButton({ 'aria-label': label = 'Pop out', tooltip = 'Pop out to its own window', children, ...rest }: PopOutButtonProps) {
+  const icon = <SquareArrowOutUpRight />;
+  return children === undefined ? (
+    <IconButton icon={icon} size="sm" aria-label={label} tooltip={tooltip} {...rest} />
+  ) : (
+    <Button variant="ghost" size="sm" icon={icon} aria-label={label} tooltip={tooltip} {...rest}>
+      {children}
+    </Button>
+  );
 }
 
 /** A turning spinner, for a control that is working. */

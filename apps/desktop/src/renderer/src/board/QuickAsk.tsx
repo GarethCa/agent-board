@@ -4,9 +4,10 @@
 // the answer goes to Claude's dialog. Presentational: what it does goes through `QuickAskActions`, so the gallery draws
 // it from data alone.
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from 'react';
-import { Check, ChevronLeft, ListTodo, MessageCircleQuestion, MoreHorizontal, Send, SkipForward, SquareTerminal } from 'lucide-react';
+import { Check, ChevronLeft, ListTodo, MessageCircleQuestion, Send, SkipForward, SquareTerminal } from 'lucide-react';
 import { MAX_REPLY_LENGTH, MAX_STEP_ANSWER } from '@agent-board/daemon/protocol';
-import { Button, IconButton, Kbd, Menu, type MenuEntry } from '../ui';
+import { Button, Kbd, type MenuEntry } from '../ui';
+import { MoreMenu } from './MoreMenu';
 import { answerText, chipWords, nextAfter, type QuickAskAnswer, type QuickAskData } from './quick-ask';
 
 /** What the quick ask does: each goes to the daemon, which keeps the answers on the ask until it is sent. */
@@ -163,9 +164,7 @@ export function QuickAsk({
           <span>asks</span>
         </span>
         <Dots ask={ask} at={at} label={question === undefined ? 'Your answers' : `Question ${at + 1} of ${count}`} />
-        <Menu align="end" entries={menuEntries(actions, count)}>
-          <IconButton icon={<MoreHorizontal />} aria-label="More" title={dialog ? 'Answer it in its terminal' : 'Put it on the board, or skip it'} size="xs" />
-        </Menu>
+        <MoreMenu entries={menuEntries(actions, count)} aria-label="More" title={dialog ? 'Answer it in its terminal' : 'Put it on the board, or skip it'} size="xs" />
       </div>
       {question !== undefined ? (
         // Keyed by its place: each question starts with its own words, never the last one's.

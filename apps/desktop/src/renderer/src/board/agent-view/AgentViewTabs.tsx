@@ -9,7 +9,7 @@ import { useNeedsYouShows } from '../../needs-you-setting';
 import { agentPill } from '../../states';
 import { EditableName, Menu, useRenaming, type MenuEntry } from '../../ui';
 import { BOARD_TAB, type PopUpRowTab, type PopUpView } from '../agent-popup';
-import { foldRow, shellDragOf } from '../popup-tab-row';
+import { foldRow, loneShell, shellDragOf } from '../popup-tab-row';
 import { useCharacterStyle } from '../characters';
 import { useNowForSince } from '../../inbox/use-now';
 import { HarnessMark } from '../HarnessMark';
@@ -146,10 +146,11 @@ export function AgentViewTabs({
     };
   });
   // The shells: "Shell" with a terminal icon in words under one agent alone, × on the one on.
+  const lone = ownLabel !== undefined ? loneShell(shells.map((shell) => shell.id)) : undefined;
   for (const shell of shells)
     tabs.push({
       ...shell,
-      ...(ownLabel !== undefined && shells.length === 1 ? { label: 'Shell', title: shell.title ?? shell.label } : {}),
+      ...(shell.id === lone ? { label: 'Shell', title: shell.title ?? shell.label } : {}),
       icon: shell.icon ?? <SquareTerminal />,
       closable: shell.id === active && shell.closable,
       // Its slot exactly while no × is drawn, so one that can't be closed keeps its width too.

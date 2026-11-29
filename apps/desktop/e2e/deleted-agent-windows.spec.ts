@@ -3,6 +3,7 @@ import { rmSync } from 'node:fs';
 import { agents, launch, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
+import { clickPopOut } from './agent-helpers';
 
 /** Deletes the first agent the way the CLI or an orchestrator does: not from its window's controls. */
 const deleteFromOutside = async (page: Page) => {
@@ -40,7 +41,7 @@ test('an agent deleted from outside its window takes its shown, docked and poppe
     await spawnAgent(window, 'monorepo', 'Third');
     await expect(tile(window)).toHaveAttribute('data-state', 'waiting');
     await tile(window).dblclick();
-    const [popped] = await Promise.all([app.waitForEvent('window'), window.getByRole('button', { name: 'Pop out session window' }).click()]);
+    const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
     await expect(window.getByTestId('dock-item')).toHaveAttribute('data-placement', 'popped');
     await deleteFromOutside(window);
     await expect.poll(() => popped.isClosed()).toBe(true);

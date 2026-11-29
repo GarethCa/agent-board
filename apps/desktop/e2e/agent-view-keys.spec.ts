@@ -149,7 +149,7 @@ test("⌘K opens from the terminal of every other view an agent is open in: the 
     await focusTerminal(window, '[data-testid="session-window"]');
     await switcherFrom(window, '[data-testid="session-window"]');
     // Classic's Close, the Simplified header's Done.
-    await window.getByRole('button', { name: /^(Close session window|Done, close )/ }).click();
+    await window.getByRole('button', { name: 'Close session window' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
 
     // A ticket's tile opens as its chat's terminal, in place.

@@ -224,6 +224,18 @@ export interface QueueHost {
   turnEnded(sessionId: string): void;
   /** Refuses an update that makes a queue the user's while an agent holds one of its jobs. */
   checkUpdate(params: unknown): void;
+  /**
+   * The queue a crew takes its jobs from: `queueId`, which must be a queue for agents; without it, the one queue for
+   * agents in zone `zoneId`. None there, or several, is refused, naming the choice.
+   */
+  crewQueue(queueId: string | undefined, zoneId: string | undefined): Promise<string>;
+  /**
+   * For a crew fed from queue `itemId`: its next job waiting, taken for agent `sessionId`, with the brief that hands it
+   * over; undefined for none waiting, or no such queue.
+   */
+  crewJob(itemId: string, sessionId: string): Promise<{ job: string; brief: string } | undefined>;
+  /** Whether agent `sessionId` holds a job of queue `itemId` not yet done. */
+  holds(itemId: string, sessionId: string): boolean;
   handlers<Context extends BoardConnection>(): RpcHandlers<QueueMethods, Context>;
 }
 
@@ -838,6 +850,39 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
       // A change to its jobs (its count saved) or to its drain may let its drain start the next agent; a move doesn't.
       if (changed || moved) void drain(item.id);
       return dataOf(item).count === countOf(item) && !moved ? item : touch(item);
+    },
+
+    async crewQueue(queueId, zoneId) {
+      const forAgents = (item: BoardItem) => dataOf(item).audience === 'agents' && !dataOf(item).noAgents;
+      const queues = await itemsOf('queue');
+      if (queueId !== undefined) {
+        const item = queues.find((each) => each.id === queueId.replace(/^item:/, ''));
+        if (item === undefined) throw invalidParams(`there is no queue ${queueId}`);
+        if (dataOf(item).audience !== 'agents') throw invalidParams(`“${titleOf(item)}” is the user's queue: a crew takes its jobs from a queue for agents`);
+        if (dataOf(item).noAgents) throw invalidParams(`“${titleOf(item)}” is set to No agents: a crew takes no jobs from it`);
+        return item.id;
+      }
+      const here = queues.filter((item) => item.zoneId !== null && item.zoneId === zoneId && forAgents(item));
+      if (here.length === 1) return here[0]!.id;
+      if (here.length === 0) throw invalidParams('the crew takes its jobs from a queue, and its zone has no queue for agents: make one, or name one with queueId');
+      throw invalidParams(`the crew takes its jobs from a queue, and its zone has ${here.length}: name one with queueId (${here.map((item) => `${itemRef(item)} “${titleOf(item)}”`).join(', ')})`);
+    },
+
+    async crewJob(itemId, sessionId) {
+      const item = (await itemsOf('queue')).find((each) => each.id === itemId);
+      const agent = options.agents.get(sessionId);
+      // As the drain does: none from a queue set to No agents, and none dropped back MAX_DRAIN_DROPS times, left for a person.
+      if (item === undefined || agent === undefined || dataOf(item).audience !== 'agents' || dataOf(item).noAgents) return undefined;
+      const next = jobRows(item.id).find(
+        (row) => agentsWork(row.kind) && row.taken_by === null && row.done_at === null && row.drops < MAX_DRAIN_DROPS && !starting.has(row.id) && !hidden(row),
+      );
+      if (next === undefined) return undefined;
+      transaction(() => putJob(item, { ...next, taken_by: JSON.stringify(agentWho(agent)), taken_at: now() }, agentWho(agent), 'take'));
+      return { job: next.id, brief: jobBrief({ title: titleOf(item), ref: itemRef(item) }, next.id, next.text, next.link, 'taken for you') };
+    },
+
+    holds(itemId, sessionId) {
+      return (sql.jobsTakenBy.all(sessionId) as unknown as JobRow[]).some((row) => row.item_id === itemId);
     },
 
     async sessionEnded(sessionId, keepsLease) {

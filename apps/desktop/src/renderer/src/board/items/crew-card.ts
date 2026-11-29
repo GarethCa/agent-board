@@ -95,6 +95,16 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 /** A member's name on the card: its own, else its key in words. */
 const nameOf = (member: CrewCardMember) => memberLabel({ id: member.id, name: member.name === member.id ? null : member.name });
 
+/** When a crew's next run starts: "Tue 08:00" within the week, then "8 Dec 08:00". The time is 24-hour, as the app's are. */
+function nextRunText(iso: string, now = new Date()): string {
+  const at = new Date(iso);
+  const time = clockTime(iso);
+  if (time === '') return '';
+  const soon = at.getTime() - now.getTime() < 6.5 * 86_400_000;
+  const day = soon ? at.toLocaleDateString('en-GB', { weekday: 'short' }) : `${at.getDate()} ${at.toLocaleDateString('en-GB', { month: 'short' })}`;
+  return `${day} ${time}`;
+}
+
 /** Names in a list: `A`, `A and B`, `A, B and C`. */
 const listed = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
@@ -261,6 +271,17 @@ export function crewCardModel(data: CrewCardData, agents: readonly Agent[], show
     return { ...base, tone: 'over', label: 'Stopped', roundText: stoppedIn, why: 'Nothing more is handed on. Its agents stay as they are.' };
   }
 
+  // A crew with a clock or a queue, between runs: its end ended a run, not the crew. Held first: no run starts while it is.
+  const { feeds } = crew;
+  if (feeds?.heldAt != null) {
+    return { ...base, tone: 'running', label: 'Held', roundText: `${plural(feeds.runs, 'run')} done`, why: `Weekly usage at ${feeds.heldAt}%. No new run starts until it falls.` };
+  }
+  if (feeds !== undefined && feeds.doneAt !== null) {
+    const roundText = `${plural(feeds.runs, 'run')} done`;
+    if (feeds.nextRun !== null) return { ...base, tone: 'running', label: 'Done for today', roundText, why: `Runs again ${nextRunText(feeds.nextRun)}.` };
+    return { ...base, tone: 'running', label: 'Done for now', roundText, why: 'Takes the next job from its queue when one comes.' };
+  }
+
   // Running. The round's reviewers that didn't start hold it up first: no one is there to ask anything.
   const paused = `paused in round ${crew.round}`;
   if (data.startFailed) {
@@ -298,5 +319,6 @@ export function crewCardModel(data: CrewCardData, agents: readonly Agent[], show
       : crew.round > 1
         ? `${reviews} went to ${builderName} (round ${crew.round})`
         : `Started from ${crew.prefab}`;
-  return { ...base, tone: 'running', label: null, roundText: `round ${crew.round} of ${crew.roundLimit}`, last: `${at === '' ? '' : `${at} `}${last}` };
+  const rounds = `round ${crew.round} of ${crew.roundLimit}`;
+  return { ...base, tone: 'running', label: null, roundText: feeds === undefined ? rounds : `run ${feeds.runs + 1} · ${rounds}`, last: `${at === '' ? '' : `${at} `}${last}` };
 }

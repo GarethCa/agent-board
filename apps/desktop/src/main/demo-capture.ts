@@ -3,10 +3,9 @@
 // through `electronApp.evaluate`, which reaches it as `globalThis.agentBoardDemo`. The window must paint offscreen (headless mode): a shown window
 // sends no paints.
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join } from 'node:path';
 import type { BrowserWindow, NativeImage, WebContents } from 'electron';
+import { ffmpegEnv } from './packaged-binary';
 import { createFrameTap, type CaptureStats, type Encoder, type EncoderResult, type FrameTap } from './demo-capture-core';
 import { rawVideoFrameHeader, rawVideoHeader } from './raw-video-stream';
 
@@ -18,17 +17,6 @@ export const DEMO_ENCODERS = {
   x264: ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '12', '-pix_fmt', 'yuv420p'],
 } as const;
 export type DemoEncoder = keyof typeof DEMO_ENCODERS;
-
-/**
- * The environment to run `binary` in. An ffmpeg shipped in an npm package may load its libav libraries by bare name from beside it, so a
- * binary with them beside it gets its own folder on the library path; any other runs in `env` as it is.
- */
-export function ffmpegEnv(binary: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  if (!isAbsolute(binary)) return env;
-  const dir = dirname(binary);
-  if (!existsSync(join(dir, 'libavcodec.dylib'))) return env;
-  return { ...env, DYLD_LIBRARY_PATH: [dir, env.DYLD_LIBRARY_PATH].filter(Boolean).join(':') };
-}
 
 /** The device pixels per CSS pixel the board's window paints at in demo mode, for frames sharp enough to zoom into. */
 export const DEMO_SCALE = 2;

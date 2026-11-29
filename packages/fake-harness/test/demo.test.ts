@@ -154,6 +154,20 @@ describe('demo scenarios on the fake claude', () => {
     expect(result.stdout).toContain('\x1b[9m\x1b[1mAn expired code still applies\x1b[22m\x1b[29m');
   });
 
+  it('demo-review: tells the board what it reviews each round', async () => {
+    const server = join(import.meta.dirname, 'fixtures', 'mcp', 'echo-server.mjs');
+    const config = { mcpServers: { 'agent-board': { type: 'stdio', command: process.execPath, args: [server] } } };
+    const { child, done } = startFake('claude', { scenario: 'demo-review', args: ['--settings', settings(), '--mcp-config', JSON.stringify(config), 'You are the reviewer for round 1 of ACME-12'] });
+
+    await untilEvents(recorder, 'Stop', 1);
+    child.stdin.end('Look again\n');
+    const result = await done;
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('set_status {"summary":"Reading the diff","description":"Reviews #12: discount codes"}');
+    expect(result.stdout).toContain('set_status {"summary":"Checking the fixes to #12","description":"Reviews #12: discount codes"}');
+  });
+
   it('demo-review: takes the round its prompt names', async () => {
     await runFake('claude', { scenario: 'demo-review', args: ['-p', '--settings', settings(), 'You are the reviewer for round 2 of ACME-12'] });
 

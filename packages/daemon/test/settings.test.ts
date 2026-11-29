@@ -72,6 +72,27 @@ describe('the compact window setting', () => {
   });
 });
 
+describe('the weekly usage a crew holds at', () => {
+  it('is 90% until it is changed', () => {
+    expect(setup().settings.get().crewUsageHold).toBe(90);
+  });
+
+  it('keeps a whole percent from 50 to 100', () => {
+    const { settings, set } = setup();
+    set({ crewUsageHold: 50 });
+    expect(settings.get().crewUsageHold).toBe(50);
+    set({ crewUsageHold: 100 });
+    expect(settings.get().crewUsageHold).toBe(100);
+  });
+
+  it.each([49, 101, 80.5, '80', null])('refuses %j and keeps what it was', (value) => {
+    const { settings, set } = setup();
+    set({ crewUsageHold: 75 });
+    expect(() => set({ crewUsageHold: value })).toThrow(/crewUsageHold must be/);
+    expect(settings.get().crewUsageHold).toBe(75);
+  });
+});
+
 describe('the clickable links setting', () => {
   it('is on until it is turned off, and stays as it was set', () => {
     const { settings, set } = setup();

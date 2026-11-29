@@ -947,7 +947,8 @@
   --size-edge-file: 120px; /* the least its payload file field narrows to before it wraps under the switch */
   --size-edge-history-time: 64px; /* its history's times: "14:01", "Fri 17:40" */
   --size-tile-head: 22px; /* a tile's head row */
-  --size-header-chip-min: 56px; /* a session window header's branch and "N of M" chips, narrowest: they shrink before its title does */
+  --size-header-chip-min: 56px; /* a session window header's branch and "N of M" chips and its state pill, narrowest: they shrink before its title does */
+  --size-header-name-min: 64px; /* a session window header's title, narrowest: its first few letters and an ellipsis, so the header still says whose it is */
   --size-tile-name: 96px; /* a tile's name, narrowest: it never gives way to badges */
   --size-ticket-crumb-title: 360px; /* a ticket's title in the breadcrumb over its own board, longest */
   --size-prefab-side: 300px; /* the panel down the right of a prefab's own board */

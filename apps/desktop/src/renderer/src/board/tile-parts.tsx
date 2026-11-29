@@ -1,11 +1,12 @@
 // The parts an agent's tile is made of under either design: its head's buttons, its name's class, the rows that wait on
 // the user's click (unsent, undelivered, trust, untyped), and its last message for the hover card.
-import { useEffect, useState, type MouseEvent } from 'react';
-import { FolderCheck, MoreHorizontal, Power, SendHorizontal, SquareTerminal } from 'lucide-react';
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { FolderCheck, Power, SendHorizontal, SquareTerminal } from 'lucide-react';
 import { permissionPrompt, planPending, questionPrompt, type Agent, type UndeliveredMessage } from '@agent-board/daemon/protocol';
 import { stepsWaitLine, toolSummary } from '../../../shared/needs-you';
-import { Button, IconButton, Menu, type IconButtonProps, type MenuEntry } from '../ui';
+import { Button, IconButton, usePendingAction, type IconButtonProps, type MenuEntry } from '../ui';
 import { cx } from '../ui/cx';
+import { MoreMenu } from './MoreMenu';
 import { askTitle, tileDialogOf } from './quick-ask';
 import { twoStep, TWO_STEP_MS, type TwoStep, type TwoStepEvent } from './two-step';
 
@@ -142,7 +143,7 @@ export function UndeliveredRow({
  * the user's click; the first prompt is typed once its session is up.
  */
 export function TrustRow({ fitted, folder, onTrust }: { fitted: (element: HTMLElement | null) => void; folder: string; onTrust(): Promise<void> }) {
-  const [pending, setPending] = useState(false);
+  const { pending, run } = usePendingAction();
   return (
     <span
       ref={fitted}
@@ -168,10 +169,7 @@ export function TrustRow({ fitted, folder, onTrust }: { fitted: (element: HTMLEl
         className="nodrag"
         data-testid="trust-folder"
         disabled={pending}
-        onClick={() => {
-          setPending(true);
-          void onTrust().finally(() => setPending(false));
-        }}
+        onClick={() => void run(onTrust)}
       >
         Trust folder
       </Button>
@@ -184,7 +182,7 @@ export function TrustRow({ fitted, folder, onTrust }: { fitted: (element: HTMLEl
  * has seen its terminal is ready for it (a startup screen of its harness answered).
  */
 export function UntypedRow({ fitted, prompt, onSend }: { fitted: (element: HTMLElement | null) => void; prompt: string; onSend(): Promise<void> }) {
-  const [pending, setPending] = useState(false);
+  const { pending, run } = usePendingAction();
   // What to do before Send (beside it), short enough to fit the one line a crowded tile leaves the row: Send on a
   // startup screen (trust this folder?) answers it.
   const hint = 'Answer its terminal first:';
@@ -213,10 +211,7 @@ export function UntypedRow({ fitted, prompt, onSend }: { fitted: (element: HTMLE
         className="nodrag"
         data-testid="send-untyped"
         disabled={pending}
-        onClick={() => {
-          setPending(true);
-          void onSend().finally(() => setPending(false));
-        }}
+        onClick={() => void run(onSend)}
       >
         Send
       </Button>
@@ -294,8 +289,57 @@ export function TileButton(props: Omit<IconButtonProps, 'size'>) {
 /** A tile's More button and its menu of the rarer actions; `onOpen` is called as the menu opens. */
 export function TileMenu({ entries, onOpen }: { entries: MenuEntry[]; onOpen?(): void }) {
   return (
-    <Menu entries={entries} align="end" onOpenChange={(open) => open && onOpen?.()}>
-      <TileButton icon={<MoreHorizontal />} aria-label="More" title="More actions" />
-    </Menu>
+    <MoreMenu entries={entries} onOpen={onOpen} size="xs" className="nodrag" onDoubleClick={stopPropagation} aria-label="More" title="More actions" />
+  );
+}
+
+/** Which design's head a tile draws: Classic's, the calm tile's, or a glance design's name row. */
+export type TileHeadLook = 'classic' | 'calm' | 'porthole' | 'shelf';
+
+const HEAD_CLASS: Record<TileHeadLook, string> = {
+  classic: 'hybrid-tile-head',
+  calm: 'hybrid-tile-head calm-tile-head',
+  porthole: 'porthole-name',
+  shelf: 'shelf-tile-head',
+};
+
+type TileHeadProps = {
+  /** Its harness's mark, or a spinner while it starts. */
+  mark?: ReactNode;
+  /** Its name, renamed in place. */
+  name: ReactNode;
+  /** The marks after its name: frozen, muted, placed by hand and the like. */
+  children?: ReactNode;
+} & (
+  | {
+      look?: 'classic' | 'calm';
+      /** Its buttons: Expand and ⋯, and the like. Classic lays them in the corner over the head's end; the calm tile in its controls. */
+      controls?: ReactNode;
+    }
+  /** A glance design's buttons sit elsewhere on its tile. */
+  | { look: 'porthole' | 'shelf'; controls?: never }
+);
+
+/**
+ * A tile's head row, the same on every tile design: its mark, its name, the marks after it, then its buttons. On a tile
+ * whose corner shows on hover the buttons are hidden at rest, and only their opacity changes, so nothing moves.
+ */
+export function TileHead({ look = 'classic', mark, name, children, controls }: TileHeadProps) {
+  return (
+    <div className={HEAD_CLASS[look]}>
+      {mark}
+      {name}
+      {children}
+      {controls !== undefined &&
+        (look === 'calm' ? (
+          <span className="calm-tile-controls" data-testid="tile-controls">
+            {controls}
+          </span>
+        ) : (
+          <span className="hybrid-tile-corner">
+            <span className="hybrid-tile-actions">{controls}</span>
+          </span>
+        ))}
+    </div>
   );
 }

@@ -157,9 +157,10 @@ test('a shell tab drags out of the board\'s session window to a window of its ow
     const pane = JSON.stringify((await shells(window)).find((shell) => shell.owner?.id === impl!.sessionId)!.layout).match(/"sessionId":"([^"]+)"/)![1]!;
 
     // Out of every window: a shell tile beside the agent's, whose window is out on its own, the same shell running.
-    const tilePopped = await dragOut(app, tabNamed(implWindow, 'sh'));
+    const tilePopped = await dragOut(app, tabNamed(implWindow, 'Shell'));
     await expect(sessionWindow(tilePopped).locator('.xterm-rows')).toContainText('moved-42');
-    await expect(tabsOf(implWindow)).toHaveCount(1);
+    // Alone again, the agent has no row.
+    await expect(tabsOf(implWindow)).toHaveCount(0);
     await expect(shellTiles(window)).toHaveCount(1);
     expect(await ownerOf(window, pane)).toBeNull();
     expect(await running(window, pane)).toBe(true);
@@ -221,7 +222,7 @@ test("a web tab pops out into a tab window and back with its page as it was, nev
     // Two shell tiles: the second's window is the one on the board, a web tab in it.
     await newShellInZone(window);
     await expect(shellTiles(window)).toHaveCount(1);
-    await sessionWindow(window).getByRole('button', { name: /^(Close session window|Done, close)/u }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
     await newShellInZone(window);
     await expect(shellTiles(window)).toHaveCount(2);
     const tileWindow = sessionWindow(window);
@@ -333,7 +334,7 @@ test("a web tab dropped on a tile whose window isn't open keeps its cookies: its
     await browseForZone(window);
     await newShellInZone(window);
     await expect(shellTiles(window)).toHaveCount(1);
-    await sessionWindow(window).getByRole('button', { name: /^(Close session window|Done, close)/u }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
     const closedId = (await shells(window)).find((shell) => shell.owner === null)!.id;
     await newShellInZone(window);
     await expect(shellTiles(window)).toHaveCount(2);
@@ -367,7 +368,7 @@ test("a web tab dropped on a tile whose window isn't open keeps its cookies: its
     await expect(tabNamed(tileWindow, host)).toHaveCount(0);
 
     // Its window opened: the page loads afresh, its cookie kept.
-    await tileWindow.getByRole('button', { name: /^(Close session window|Done, close)/u }).click();
+    await tileWindow.getByRole('button', { name: 'Close session window' }).click();
     await window.locator(`[data-testid="shell-tile"][data-shell-id="${closedId}"]`).dblclick();
     await expect(tabNamed(sessionWindow(window), host)).toHaveCount(1);
     await tabNamed(sessionWindow(window), host).getByRole('tab').click();

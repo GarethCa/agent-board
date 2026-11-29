@@ -2,36 +2,32 @@ import { useContext, useRef, type KeyboardEvent, type MouseEvent, type ReactNode
 import { NodeResizeControl, ResizeControlVariant, type ControlPosition } from '@xyflow/react';
 import type { ExternalSession, Shell } from '@agent-board/daemon/protocol';
 import { paneIds } from '@agent-board/daemon/pane-layout';
-import { Folder, GitBranch, Maximize2, Pin, Play, SquareArrowOutUpRight, Trash2 } from 'lucide-react';
+import { Folder, GitBranch, Maximize2, Pin, Play, Trash2 } from 'lucide-react';
 import { useLeaveKeys } from '../keys/escape-hatch';
 import { useExtendedShortcuts } from '../keys/extended-shortcuts';
 import { pressed } from '../keys/registry';
 import { DetailsHandle } from '../session/DetailsHandle';
 import { SessionBody } from '../session/SessionBody';
 import { SessionDetails, useHomeDir } from '../session/SessionDetails';
-import { tildify } from '../session/live-folder';
-import { SessionName } from '../session/SessionName';
+import { tildify } from '@agent-board/daemon/text-words';
+import { AgentStatus, WindowHead } from '../session/WindowHead';
 import { useViewSettingsLoaded } from './view-settings';
 import { useSidebarCollapsed } from '../session/use-sidebar-collapsed';
 import { panesLabel } from '../session/panes';
-import { humanStatus } from '@agent-board/daemon/human-status';
 import { useSimplified } from '../design';
-import { agentPill, STATE_LABELS } from '../states';
+import { STATE_LABELS } from '../states';
 import { useNeedsYouShows } from '../needs-you-setting';
-import { Button, IconButton, StatusPill, Tag } from '../ui';
+import { Button, IconButton, PopOutButton, StatusPill, Tag } from '../ui';
 import { EXPANDED_MAX_SIZE, EXPANDED_MIN_SIZE, EXPANDED_SIZE, isNarrowTile, resizeAllowed, type ExpandedParent } from './expanded';
 import { AgentView } from './agent-view/AgentView';
 import type { PopUpSplitting } from './agent-view/use-agent-view-row';
 import { BackToTileButton } from './BackToTile';
 import { headButtons, headDoubleClick } from './expanded-head';
-import { HarnessMark } from './HarnessMark';
 import { CommandFigure } from './CommandFigure';
-import { StatusMark } from './StatusMark';
 import { SubagentPerch } from './SubagentPerch';
 import { ClickOpensContext, TileActionsContext, type TileProps } from './tile';
 import { dropKey } from '../session/shell-moves';
 import { CAPTURE_FRAME } from './capture-mode';
-import { FrostMark, FrozenOr } from './FrostMark';
 import { GateControls } from '../gate/GateControls';
 import { endedShellLabel } from '../session/RestartAgent';
 import { gated } from '../gate/gate-view';
@@ -124,7 +120,7 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
         />
       )}
       {maximiseButton && onMaximise && <IconButton icon={<Maximize2 />} size="sm" aria-label={maximiseButton.label} tooltip={maximiseButton.tooltip} onClick={onMaximise} />}
-      {popOutButton && popOut && <IconButton icon={<SquareArrowOutUpRight />} size="sm" aria-label={popOutButton.label} tooltip={popOutButton.tooltip} onClick={popOut} />}
+      {popOutButton && popOut && <PopOutButton onClick={popOut} />}
     </>
   );
   // Pinned, its pin, shown on, stands where Collapse was: the one way to unpin it from here.
@@ -175,27 +171,26 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
             drops: ['pop-out'],
             notice: undefined,
             onAttachState: ignore,
+            headTabIndex: extended ? -1 : undefined,
+            onHeadDoubleClick,
+            // Its merge gate, as in its session window, then the window buttons; not a drag handle.
+            lead: (
+              <>
+                {gated(agent) && (
+                  <span className="nodrag">
+                    <GateControls agent={agent} visible />
+                  </span>
+                )}
+                {windowButtons}
+              </>
+            ),
             tile: {
               nodeId: id,
               headClassName: 'expanded-tile-head',
               bodyClassName: 'expanded-tile-body nodrag nowheel nopan',
-              headTabIndex: extended ? -1 : undefined,
-              onHeadDoubleClick,
-              // Its merge gate, as in its session window, then the window buttons; not a drag handle.
-              lead: (
-                <>
-                  {gated(agent) && (
-                    <span className="nodrag">
-                      <GateControls agent={agent} visible />
-                    </span>
-                  )}
-                  {windowButtons}
-                </>
-              ),
               status: (
                 <>
-                  <FrostMark agent={agent} />
-                  <FrozenOr agent={agent}>{simplified ? <StatusMark status={humanStatus(agent, shows).status} /> : <StatusPill {...agentPill(agent, shows)} />}</FrozenOr>
+                  <AgentStatus agent={agent} frost />
                   {/* Ended, its pane dropped into a shell: which, and whether its harness runs there by hand. */}
                   {agent.shellSessionId != null && (
                     <Tag className="expanded-tile-shell" data-testid="expanded-tile-shell">
@@ -211,20 +206,21 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
         />
       ) : (
         <>
-          <header className="session-window-head expanded-tile-head" tabIndex={extended ? -1 : undefined} onDoubleClick={onHeadDoubleClick}>
-            <HarnessMark className="session-window-mark" harness={harness} />
-            <SessionName shell={shell} name={name} title={name} nodeId={id} />
-            {external && <StatusPill state={external.state} label={STATE_LABELS[external.state]} />}
-            <HeadFacts simplified={simplified} shell={shell} external={external} />
-            <span className="session-window-head-fill" />
+          <WindowHead
+            className="expanded-tile-head"
+            tabIndex={extended ? -1 : undefined}
+            onDoubleClick={onHeadDoubleClick}
+            identity={{ kind: 'session', harness, shell, name, title: name, nodeId: id, status: external && <StatusPill state={external.state} label={STATE_LABELS[external.state]} /> }}
+            facts={<HeadFacts simplified={simplified} shell={shell} external={external} />}
+          >
             {windowButtons}
             {remove && <IconButton icon={<Trash2 />} size="sm" variant="danger" aria-label={remove.label} tooltip={remove.label} onClick={remove.run} />}
             {closing}
-          </header>
+          </WindowHead>
           <div className="expanded-tile-body nodrag nowheel nopan">
             {hidden ??
               (shell ? (
-                <SessionBody content={{ kind: 'shell', shellId: shell.id, shell }} detailsCollapsed={detailsCollapsed} onDetailsCollapsed={setDetailsCollapsed} autoFocus={false} shelves={false} chatControlsSlot={null} compactControls />
+                <SessionBody content={{ kind: 'shell', shellId: shell.id, shell }} detailsCollapsed={detailsCollapsed} onDetailsCollapsed={setDetailsCollapsed} autoFocus={false} shelves={false} />
               ) : external ? (
                 <ExternalBody session={external} detailsCollapsed={detailsCollapsed} onDetailsCollapsed={setDetailsCollapsed} />
               ) : null)}

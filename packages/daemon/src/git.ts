@@ -96,17 +96,20 @@ interface ConfigEntry {
 async function configEntries(dir: string): Promise<{ entries: ConfigEntry[] } | { error: string }> {
   const listed = await runGit(dir, ['config', '--show-scope', '--list', '-z']);
   if (!listed.ok) return { error: listed.stderr };
-  // With -z, each entry is its scope, then its name and value (a newline between), each ended by a NUL.
+  // With -z, each entry is its scope, then its name and value, each ended by a NUL.
   const fields = listed.stdout.split('\0');
   const entries: ConfigEntry[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
-    const scope = fields[i] ?? '';
-    const entry = fields[i + 1] ?? '';
-    const newline = entry.indexOf('\n');
-    const [key, value] = newline === -1 ? [entry, ''] : [entry.slice(0, newline), entry.slice(newline + 1)];
-    entries.push({ scope, key, value });
+    const { key, value } = splitConfigEntry(fields[i + 1] ?? '');
+    entries.push({ scope: fields[i] ?? '', key, value: value ?? '' });
   }
   return { entries };
+}
+
+/** One entry of `git config --list -z`: its name, then a newline and its value, or no value for a key written alone. */
+function splitConfigEntry(entry: string): { key: string; value?: string } {
+  const newline = entry.indexOf('\n');
+  return newline === -1 ? { key: entry } : { key: entry.slice(0, newline), value: entry.slice(newline + 1) };
 }
 
 /** A setting for one git command, as `-c` would give it: its key and its value. */
@@ -631,12 +634,16 @@ export async function pushBranch(dir: string, remote: string, from: string, to: 
  * (no `filter=lfs` in any of its `.gitattributes`), or this machine has no `git lfs`; fails, with its message, when the
  * upload does, as a push then would leave the remote with pointers to files it doesn't have.
  *
- * Also fails, uploading nothing, when a `.lfsconfig` Git LFS could read sets a key that could choose where to upload
- * (see `REFUSED_LFSCONFIG_KEY`): that file is part of the branch, so an agent could point the daemon's upload, and the
- * credentials git would offer for it, at a server of its choosing. Refused rather than pinned to origin's endpoint, as
- * pinning would mean redoing Git LFS's own working-out of that endpoint (ssh, aliases, the repo's own settings). The
- * check runs before `git lfs push`, which reads the files again: an agent still running in `dir` could write one in
- * between, a small window this doesn't close.
+ * Also fails, uploading nothing, when a `.lfsconfig` Git LFS could read sets a key that could choose where to upload,
+ * or how (see `refusedLfsConfigKeys`): that file is part of the branch, so an agent could point the daemon's upload, and the
+ * credentials git would offer for it, at a server of its choosing, or send them over plain http. Refused rather than pinned to origin's endpoint, as
+ * pinning would mean redoing Git LFS's own working-out of that endpoint (ssh, aliases, the repo's own settings, and a
+ * clone URL's `/info/lfs`, which differ between its versions).
+ *
+ * `git lfs push` reads the files again, and an agent still running in `dir` could write one in between. So the upload
+ * runs with the keys it can pin set on its own command line (`lfsPushPins`), which Git LFS ranks above any
+ * `.lfsconfig`, and the files are checked again once it has run: an endpoint key that came to be set fails it, saying the upload
+ * went out. That is a report, not a guard: a file written and removed again while the upload runs goes unseen.
  */
 export async function pushLfsObjects(dir: string, remote: string, ref: string, env: Record<string, string> = {}): Promise<GitResult> {
   const nothing = { ok: true, stdout: '', stderr: '' };
@@ -644,12 +651,40 @@ export async function pushLfsObjects(dir: string, remote: string, ref: string, e
   if (!tracked.ok) return nothing;
   const installed = await runGit(dir, ['lfs', 'version']);
   if (!installed.ok) return nothing;
+  const whyRefused = 'which can choose the server Git LFS uploads to, or send it its credentials over plain http';
   const refusedKeys = await refusedLfsConfigKeys(dir, ref);
   if (refusedKeys.length > 0) {
-    const stderr = `.lfsconfig sets ${refusedKeys.join(', ')}, which can choose the server Git LFS uploads to; the board won't upload with it. Remove those keys, or push this branch yourself.`;
+    const stderr = `.lfsconfig sets ${refusedKeys.join(', ')}, ${whyRefused}; the board won't upload with it. Remove those keys, or push this branch yourself.`;
     return { ok: false, stdout: '', stderr };
   }
-  return runGit(dir, ['lfs', 'push', remote, ref], undefined, env);
+  const pushed = await runGit(dir, [...(await lfsPushPins(dir)), 'lfs', 'push', remote, ref], undefined, env);
+  // A pinned key written as the upload ran changed nothing; the next upload's first check still refuses it.
+  const cameToSet = (await refusedLfsConfigKeys(dir, ref)).filter((key) => !LFS_PINNED_KEYS.has(key.toLowerCase()));
+  if (cameToSet.length === 0) return pushed;
+  const stderr = `the upload went out, but .lfsconfig came to set ${cameToSet.join(', ')} as it ran, which can choose the server Git LFS uploads to: it, and the credentials git offered for it, may have gone elsewhere. Check what wrote that file${pushed.ok ? '' : ` (and the upload: ${pushed.stderr})`}.`;
+  return { ok: false, stdout: pushed.stdout, stderr };
+}
+
+/**
+ * The `.lfsconfig` keys the board's upload pins, with Git LFS's default for each: the scheme of a `git://` remote's
+ * endpoint (`lfs.gitprotocol`), and whether an upload missing objects still succeeds (`lfs.allowincompletepush`), which
+ * would leave the remote with pointers to files it doesn't have.
+ */
+const LFS_PINS: Record<string, string> = { 'lfs.gitprotocol': 'https', 'lfs.allowincompletepush': 'false' };
+const LFS_PINNED_KEYS = new Set(Object.keys(LFS_PINS));
+
+/**
+ * The `-c` settings for the board's `git lfs push` (`LFS_PINS`): each key as the user's own global or system config
+ * sets it (the last, as git reads them), else Git LFS's default. The repo's own config, which an agent can write,
+ * doesn't count, and neither does `.lfsconfig`, which Git LFS ranks below the command line.
+ */
+async function lfsPushPins(dir: string): Promise<string[]> {
+  const listed = await configEntries(dir);
+  const own = 'error' in listed ? [] : listed.entries.filter(({ scope }) => USER_SCOPES.has(scope));
+  return Object.entries(LFS_PINS).flatMap(([pinned, fallback]) => {
+    const value = own.filter(({ key }) => key.toLowerCase() === pinned).at(-1)?.value ?? fallback;
+    return ['-c', `${pinned}=${value}`];
+  });
 }
 
 /**
@@ -657,12 +692,23 @@ export async function pushLfsObjects(dir: string, remote: string, ref: string, e
  * `lfs.pushurl` and `remote.<name>.lfsurl`. It ignores `remote.<name>.lfspushurl` and `url.<base>.(push)insteadOf`
  * there, which are refused anyway, for an older Git LFS that read every key. Git LFS reads the file with `--includes`,
  * so `include.path` and `includeIf.<condition>.path` are refused too: the file they name can set any of the others.
- * Names come back from `git config` with the section and key lowercased and the subsection as written.
+ * Names come back from `git config` with the section and key lowercased and the subsection as written. The other keys
+ * Git LFS takes from the file don't choose where an upload goes: what to fetch (`lfs.fetchinclude`, `fetchexclude`),
+ * whether a download error stops a checkout (`lfs.skipdownloaderrors`), whether to verify locks (`lfs.locksverify`),
+ * how to authenticate to a URL (`lfs.<url>.access`), an extension's order (`lfs.extension.<name>.priority`), and whether
+ * an upload missing objects succeeds (`lfs.allowincompletepush`), which the upload pins (`LFS_PINS`).
+ * `lfs.gitprotocol` is refused only with a value other than `https` (`LFS_GIT_PROTOCOL_KEY`).
  */
 const REFUSED_LFSCONFIG_KEY = /^(lfs\.(push)?url|remote\..+\.lfs(push)?url|url\..+\.(push)?insteadof|include\.path|includeif\..+\.path)$/i;
 
 /**
- * The refused keys (`REFUSED_LFSCONFIG_KEY`) set in any `.lfsconfig` Git LFS might read for a push of `ref` from `dir`:
+ * The scheme Git LFS gives a `git://` remote's endpoint, `https` by default: with `http`, the upload, and the
+ * credentials git offers for it, go over plain http to the remote's host.
+ */
+const LFS_GIT_PROTOCOL_KEY = /^lfs\.gitprotocol$/i;
+
+/**
+ * The refused keys (`REFUSED_LFSCONFIG_KEY`, and `LFS_GIT_PROTOCOL_KEY` unless it is `https`) set in any `.lfsconfig` Git LFS might read for a push of `ref` from `dir`:
  * the worktree's file, which it reads first, then the index's, `HEAD`'s and `ref`'s. Includes aren't followed, as any
  * include is refused, and a read that fails still counts the keys git listed before it stopped (a malformed file lists
  * the entries above its bad line).
@@ -677,8 +723,11 @@ async function refusedLfsConfigKeys(dir: string, ref: string): Promise<string[]>
   ];
   const keys = new Set<string>();
   for (const source of sources) {
-    const listed = await runGit(dir, ['config', '--no-includes', ...source, '--list', '--name-only']);
-    for (const key of listed.stdout.split('\n')) if (REFUSED_LFSCONFIG_KEY.test(key)) keys.add(key);
+    const listed = await runGit(dir, ['config', '--no-includes', ...source, '--list', '-z']);
+    for (const entry of listed.stdout.split('\0')) {
+      const { key, value } = splitConfigEntry(entry);
+      if (REFUSED_LFSCONFIG_KEY.test(key) || (LFS_GIT_PROTOCOL_KEY.test(key) && value !== 'https')) keys.add(key);
+    }
   }
   return [...keys];
 }

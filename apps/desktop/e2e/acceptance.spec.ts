@@ -30,6 +30,7 @@ import { test, browseForZone, connectedDaemonPid, openAddZone, pickFolderNext, r
 import { scratch } from './scratch.ts';
 import { clickClosing } from './windows.ts';
 import { openSettings, settingsSection, showTileParts } from './settings-helpers.ts';
+import { clickPopOut } from './agent-helpers';
 
 /**
  * The v1 definition of done, walked end to end on the fakes: every line of it in one journey, on one
@@ -208,7 +209,7 @@ test('v1 definition of done: zones, tracker-linked Claude and Codex agents, inbo
       await dockItem(window).getByRole('button', { name: fixer.name }).first().click();
       await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
 
-      const [popped] = await Promise.all([app.waitForEvent('window'), window.getByRole('button', { name: 'Pop out session window' }).click()]);
+      const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
       await expect(sessionWindow(popped)).toHaveAttribute('data-state', 'attached');
       await expect(popped.getByTestId('session-terminal').locator('.xterm-rows')).toContainText('The explorer found where sessions are created.');
       await clickClosing(popped, popped.getByRole('button', { name: 'Back to board' }));

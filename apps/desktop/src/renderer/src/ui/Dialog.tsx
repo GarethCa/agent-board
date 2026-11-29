@@ -1,9 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import * as RadixDialog from '@radix-ui/react-dialog';
-import { X } from 'lucide-react';
-import { IconButton } from './Button';
-import { keyText } from '../keys/registry';
-import { Kbd } from './Label';
+import { CloseButton } from './Button';
 
 /** What a focusable control in a dialog's body is, to focus the first one when the dialog opens. */
 const FIELD = 'input:not([type="hidden"]):not(:disabled), textarea:not(:disabled), select:not(:disabled), [role="listbox"]';
@@ -51,17 +48,7 @@ export function Dialog({ title, headEnd, onClose, footer, footerStart, children,
         {headEnd}
         {!alert && (
           <RadixDialog.Close asChild>
-            <IconButton
-              icon={<X />}
-              aria-label="Close"
-              size="sm"
-              tooltip={
-                <>
-                  Close
-                  <Kbd>{keyText('dialog.close')}</Kbd>
-                </>
-              }
-            />
+            <CloseButton esc />
           </RadixDialog.Close>
         )}
       </div>

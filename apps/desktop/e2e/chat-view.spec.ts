@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { agents, launch, screen, sessionWindow, setClickOpens, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
+import { openSettings } from './settings-helpers.ts';
 import { clickClosing } from './windows.ts';
 
 /** The one transcript a fake harness wrote under `home`: Claude's under `.claude/projects`, Codex's rollout under `.codex/sessions`. */
@@ -12,6 +13,14 @@ function transcriptIn(home: string, harness: 'Claude' | 'Codex'): string {
   const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((path) => path.endsWith('.jsonl') && !path.includes('subagents'));
   expect(files).toHaveLength(1);
   return join(root, files[0]!);
+}
+
+/** Sets when the chat's Expand all and Collapse all show, in Settings › Board › Agent tiles, as the user would: `window` hears it from there. */
+async function chatRunsShow(window: Page, shows: 'Always' | 'On hover'): Promise<void> {
+  const settings = await openSettings(window, 'board.tiles');
+  await // The switch's own group, not its fieldset's of the same name.
+  await settings.locator('[role="group"][aria-label="Expand all and Collapse all show"]').getByRole('button', { name: shows, exact: true }).click();
+  await settings.close();
 }
 
 for (const harness of ['Claude', 'Codex'] as const) {
@@ -201,13 +210,23 @@ test('on the timeline rail, a run of tool calls is one collapsed line that opens
     await expect(chat.getByTestId('chat-tool')).toHaveCount(0);
 
     const strip = sessionWindow(window);
-    // A plain agent's window has no tab row: the chat's controls are in its header, and the strip over the chat is left
-    // its pane and status.
+    // The chat's controls are in the line at its top: not in the header, nor in a strip over the chat.
+    const top = strip.locator('.session-chat-top');
     const head = strip.locator('.session-window-head');
-    for (const name of ['Expand all', 'Collapse all']) await expect(head.getByRole('button', { name })).toBeVisible();
-    await expect(head.getByRole('group', { name: 'Chat style' })).toBeVisible();
+    for (const name of ['Expand all', 'Collapse all']) await expect(top.getByRole('button', { name })).toBeVisible();
+    await expect(top.getByRole('group', { name: 'Chat style' })).toBeVisible();
+    await expect(head.getByRole('button', { name: 'Expand all' })).toHaveCount(0);
     await expect(strip.locator('.session-window-strip').getByRole('button', { name: 'Expand all' })).toHaveCount(0);
-    await expect(strip.locator('.session-window-strip').getByRole('group', { name: 'Chat style' })).toHaveCount(0);
+    // Set to show on hover, Expand all and Collapse all wait for the pointer over the chat's pane; back to always, they show.
+    const runsActions = top.locator('.chat-runs-actions');
+    await chatRunsShow(window, 'On hover');
+    await expect(runsActions).toHaveAttribute('data-shows', 'hover');
+    await head.getByRole('heading').hover();
+    await expect(runsActions).toHaveCSS('opacity', '0');
+    await strip.locator('.session-chat-view').hover();
+    await expect(runsActions).toHaveCSS('opacity', '1');
+    await chatRunsShow(window, 'Always');
+    await expect(runsActions).toHaveAttribute('data-shows', 'always');
     await strip.getByRole('button', { name: 'Expand all' }).click();
     await expect(chat.getByTestId('chat-tool')).toHaveCount(4);
     // Expand all again opens even a run closed by a click since it was last pressed.
@@ -256,7 +275,7 @@ test("an expanded tile shows the chat from the switch in its header, and the cho
 
     // Maximised, the same session is already in its chat, with the switch in the same place.
     await expanded.getByRole('button', { name: /^Maximise/ }).click();
-    const maximised = sessionWindow(window).locator('.session-window-strip').getByRole('group', { name: 'View' });
+    const maximised = sessionWindow(window).locator('.session-window-head').getByRole('group', { name: 'View of every agent in this pop-up' });
     await expect(maximised.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-pressed', 'true');
     await expect(sessionWindow(window).getByTestId('chat-view')).toBeVisible();
   } finally {

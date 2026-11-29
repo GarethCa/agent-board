@@ -3,6 +3,7 @@ import { rmSync } from 'node:fs';
 import { agents, launch, screen, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile, TURN_MS, windowKey } from './agent-helpers.ts';
 import { test, browseForZone, newShell, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
+import { clickPopOut } from './agent-helpers';
 
 /** What the user said to the board's one agent, in order, from its transcript. */
 async function userMessages(page: Page): Promise<string[]> {
@@ -43,7 +44,7 @@ const VIEWS: Record<string, (app: ElectronApplication, window: Page) => Promise<
   'pop-out': async (app, window) => {
     await setClickOpens(window, 'Session window');
     await tile(window).dblclick();
-    const [popped] = await Promise.all([app.waitForEvent('window'), window.getByRole('button', { name: 'Pop out session window' }).click()]);
+    const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
     await expect(sessionWindow(popped)).toHaveAttribute('data-state', 'attached');
     return { page: popped, terminal: popped.getByTestId('session-terminal') };
   },

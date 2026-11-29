@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { launch, screen, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction } from './agent-helpers.ts';
 import { test, connectedDaemonPid, runDesign, killHard, launchApp, pickFolderNext, removeDataDir, stopDaemon, tempDataDir, browseForZone, newShell } from './launch.ts';
 import { scratch } from './scratch.ts';
+import { clickPopOut } from './agent-helpers';
 
 const dockItem = (page: Page) => page.getByTestId('dock-item');
 const banner = (page: Page) => page.getByTestId('restart-banner');
@@ -351,7 +352,7 @@ test('a popped-out window opens again where it was when the app quit', async () 
     await expect(sessionWindow(first.window)).toHaveAttribute('data-state', 'attached');
     const [popped] = await Promise.all([
       first.app.waitForEvent('window'),
-      first.window.getByRole('button', { name: 'Pop out session window' }).click(),
+      clickPopOut(sessionWindow(first.window)),
     ]);
     await expect(sessionWindow(popped)).toHaveAttribute('data-state', 'attached');
     await first.app.evaluate(({ BrowserWindow }, bounds) => {

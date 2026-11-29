@@ -12,8 +12,8 @@ export type HeadButtons = {
    * external session has neither.
    */
   maximise?: HeadButton & { open: 'popUp' | 'maximise'; path: WindowPath };
-  /** Into an OS window of its own. */
-  popOut?: HeadButton;
+  /** Pop out, into an OS window of its own. */
+  popOut?: true;
   /** Where the header ends: Unpin while pinned expanded, else Collapse. */
   closer: 'unpin' | 'collapse';
 };
@@ -42,7 +42,7 @@ export function headButtons({ agent, shell }: Pick<TileData, 'agent' | 'shell'>,
       maximise: popUp
         ? { label: 'Open the pop-up', tooltip: 'Open its pop-up: bigger, and it can split', open: 'popUp', path: 'popUp' }
         : { label: 'Maximise', tooltip: 'Maximise into its session window', open: 'maximise', path: 'maximise' },
-      popOut: { label: 'Pop out', tooltip: 'Into its own window' },
+      popOut: true,
     }),
     closer: agent?.pinnedExpanded === true ? 'unpin' : 'collapse',
   };

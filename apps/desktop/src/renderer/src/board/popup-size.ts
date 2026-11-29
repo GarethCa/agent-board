@@ -1,6 +1,7 @@
 // The size of an agent's pop-up (AgentPopup.tsx): as wide as the room it has, no taller than 16:10, or the size
 // the user dragged it to, kept for every pop-up. The room is the board less the margin round the pop-up, which is the
 // CSS's (the scrim's padding), measured by the pop-up. Pure, so it is unit-tested; the storage is the one side effect, at the end.
+import { clamp } from '@agent-board/daemon/board-layout';
 
 export interface Size {
   width: number;
@@ -44,8 +45,6 @@ export function fitPopup(room: Size): Size {
   const height = Math.max(0, room.height);
   return width / height > POPUP_ASPECT ? { width: Math.round(height * POPUP_ASPECT), height } : { width, height: Math.round(width / POPUP_ASPECT) };
 }
-
-const clamp = (value: number, least: number, most: number) => Math.min(most, Math.max(Math.min(least, most), value));
 
 /** `size` kept between the least it may be and `room`. */
 export function clampPopup(size: Size, room: Size): Size {

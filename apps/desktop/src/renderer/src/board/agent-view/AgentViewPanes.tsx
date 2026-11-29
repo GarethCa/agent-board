@@ -1,4 +1,5 @@
 import { useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useSimplified } from '../../design';
 import { SessionBody } from '../../session/SessionBody';
 import { useSessionView } from '../../session/session-view';
 import { ROW_TAB_TYPE } from '../../session/TabStrip';
@@ -22,6 +23,8 @@ const percent = (fraction: number) => `${fraction * 100}%`;
 export function PopupPanes({ split, viewKey, children, className, id, role }: { split: PopUpSplitControl; viewKey: string; children: ReactNode; className: string; id: string; role: string | undefined }) {
   const box = useRef<HTMLDivElement>(null);
   const [view] = useSessionView(viewKey);
+  // Its second pane shows the first's view, Timeline too under the Simplified design.
+  const timeline = useSimplified();
   const [over, setOver] = useState<SplitSide | 'edge'>();
   const { live, right } = split;
   const layout: SplitTree<SideLeaf> =
@@ -86,8 +89,8 @@ export function PopupPanes({ split, viewKey, children, className, id, role }: { 
             detailsCollapsed
             onDetailsCollapsed={() => {}}
             shelves={false}
-            view={view === 'terminal' ? 'terminal' : 'chat'}
-            chatControlsSlot={null}
+            view={view}
+            timeline={timeline}
             ownStrip={false}
             viewKey={viewKey}
             autoFocus={false}

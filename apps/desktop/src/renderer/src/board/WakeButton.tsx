@@ -1,6 +1,6 @@
-import { useState, type MouseEvent } from 'react';
+import type { MouseEvent } from 'react';
 import { Play } from 'lucide-react';
-import { Button } from '../ui';
+import { Button, usePendingAction } from '../ui';
 import { cx } from '../ui/cx';
 
 const stopPropagation = (event: MouseEvent) => event.stopPropagation();
@@ -25,7 +25,7 @@ export function WakeButton({
   className?: string;
   testId?: string;
 }) {
-  const [pending, setPending] = useState(false);
+  const { pending, run } = usePendingAction();
   return (
     <Button
       size="xs"
@@ -35,10 +35,7 @@ export function WakeButton({
       data-on-hover={onHover || undefined}
       title={hint}
       disabled={pending}
-      onClick={() => {
-        setPending(true);
-        void onWake().finally(() => setPending(false));
-      }}
+      onClick={() => void run(onWake)}
       onDoubleClick={stopPropagation}
     >
       {label}

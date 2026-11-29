@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { launch, sessionWindow, SHELL_ENV } from './agent-helpers.ts';
 import { newShell, test, tempDataDir } from './launch.ts';
 import { openSettings, settingsSection } from './settings-helpers.ts';
+import { clickPopOut } from './agent-helpers';
 
 const OS = process.platform === 'darwin' ? 'macOS' : 'your system';
 
@@ -216,7 +217,7 @@ test("the terminal takes the theme's well and palette, live, and a popped-out wi
     await pick('dark');
 
     // Popped out, it opens in the theme picked, and follows the next pick, made in the board's window.
-    const [popped] = await Promise.all([app.waitForEvent('window'), window.getByRole('button', { name: 'Pop out session window' }).click()]);
+    const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
     await popped.emulateMedia({ colorScheme: null });
     await expect(sessionWindow(popped)).toHaveAttribute('data-state', 'attached');
     await expect.poll(() => theme(popped)).toBe('dark');

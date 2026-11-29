@@ -4,8 +4,7 @@
 // or a click on the dimmed board closes it, and the focus goes back to the object.
 import { useState, type HTMLAttributes, type ReactNode, type Ref } from 'react';
 import * as RadixDialog from '@radix-ui/react-dialog';
-import { X } from 'lucide-react';
-import { IconButton, Kbd } from '../../ui';
+import { CloseButton, Kbd } from '../../ui';
 import { focusBack } from './full-screen';
 
 /** One key at the foot: what to press, and what it does. */
@@ -127,10 +126,10 @@ function Frame({ className, testId, title, face, sub, count, beside, headEnd, ba
         <span className="full-screen-head-end">
           {headEnd}
           {inline ? (
-            <IconButton icon={<X />} size="sm" aria-label="Close" onClick={onClose} />
+            <CloseButton onClick={onClose} />
           ) : (
             <RadixDialog.Close asChild>
-              <IconButton icon={<X />} size="sm" aria-label="Close" tooltip="Close · esc" />
+              <CloseButton esc />
             </RadixDialog.Close>
           )}
         </span>

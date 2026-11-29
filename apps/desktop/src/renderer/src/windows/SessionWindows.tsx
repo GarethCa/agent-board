@@ -9,12 +9,14 @@ import { agentPill } from '../states';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { tokenNumber } from '../theme';
 import { HeldPromptsNotice } from '../inbox/Inbox';
-import { Pin, SquareArrowOutUpRight, X } from 'lucide-react';
+import { Pin, SquareArrowOutUpRight } from 'lucide-react';
 import { useDock } from '../dock';
 import { HarnessMark } from '../board/HarnessMark';
 import { TileActionsContext } from '../board/tile';
-import { Button, IconButton, Island, StatusPill, useSidewaysScroll, useToast } from '../ui';
-import { SessionWindow, type WindowNav } from '../session/SessionWindow';
+import { Button, CloseButton, IconButton, Island, StatusPill, useSidewaysScroll, useToast } from '../ui';
+import { SessionWindow } from '../session/SessionWindow';
+import { AgentSessionWindow } from '../session/AgentSessionWindow';
+import type { WindowNav } from '../session/window-chrome';
 import type { WindowContent } from '../session/SessionBody';
 import {
   closeWindow,
@@ -399,7 +401,7 @@ export function SessionWindowsLayer({
           <IconButton icon={<Pin />} size="xs" className="session-dock-pin" aria-label={`Unpin ${name}`} tooltip="Unpin from the dock" onClick={() => pin(entry.id, false)} />
         )}
         {entry.placement === 'docked' && (
-          <IconButton icon={<X />} size="xs" aria-label={`Close ${name}`} tooltip="Close; the session keeps running" onClick={() => close(entry.id)} />
+          <CloseButton size="xs" aria-label={`Close ${name}`} tooltip="Close; the session keeps running" onClick={() => close(entry.id)} />
         )}
       </span>
     );
@@ -467,6 +469,33 @@ export function SessionWindowsLayer({
       {shown && content && frame !== undefined && (
         <>
           <div className="session-window-scrim" aria-hidden />
+          {shownAgent ? (
+            // An agent's is its view's: Pop out and Delete are in its ⋯.
+            <AgentSessionWindow
+              key={shown.id}
+              agent={shownAgent}
+              agents={agents}
+              popped={[...poppedOut(windows)]}
+              onClose={() => close(shown.id)}
+              onMinimise={minimiseShown}
+              minimiseTip={goesToDock ? undefined : 'Minimise; it keeps running. Find it in ⌘K or Window › Minimised'}
+              pin={dock === 'pinned' ? { pinned: shown.pinned === true, onToggle: () => pin(shown.id, shown.pinned !== true) } : undefined}
+              nav={nav}
+              frame={{
+                saved: frame,
+                onChange(next) {
+                  setFrame(next);
+                  saveFrame({ ...next.frame, maximised: next.maximised });
+                },
+              }}
+              notice={
+                <>
+                  {notice}
+                  <HeldPromptsNotice agent={shownAgent} />
+                </>
+              }
+            />
+          ) : (
           <SessionWindow
             key={shown.id}
             content={content}
@@ -486,13 +515,9 @@ export function SessionWindowsLayer({
                 saveFrame({ ...next.frame, maximised: next.maximised });
               },
             }}
-            notice={
-              <>
-                {notice}
-                {shownAgent && <HeldPromptsNotice agent={shownAgent} />}
-              </>
-            }
+            notice={notice}
           />
+          )}
         </>
       )}
       {docked.length > 0 && (

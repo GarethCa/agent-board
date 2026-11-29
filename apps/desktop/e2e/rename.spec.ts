@@ -4,6 +4,7 @@ import { agents, launch, openSubmenu, tileGroup, sessionWindow, SHELL_ENV, spawn
 import { test, addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { clickClosing } from './windows.ts';
+import { clickPopOut } from './agent-helpers';
 
 const shells = (page: Page) => page.evaluate(() => window.agentBoard.shells.list());
 /**
@@ -140,7 +141,7 @@ test('renames from the session window header, the menus and a popped-out window,
 
     // Popped out, the pencil renames (its double-click is in a drag region, which the stylesheet test covers), and
     // the OS window's title follows.
-    const [popped] = await Promise.all([app.waitForEvent('window'), window.getByRole('button', { name: 'Pop out session window' }).click()]);
+    const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
     await expect.poll(() => popped.title()).toBe('By pencil');
     await popped.locator('.session-window-head').hover();
     await popped.getByRole('button', { name: 'Rename', exact: true }).click();

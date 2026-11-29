@@ -4,6 +4,7 @@ import {
   type IssueLink,
   type IssueListOptions,
   type Tracker,
+  type TrackerComment,
   type TrackerIssue,
   type TrackerMilestone,
   type TrackerProject,
@@ -88,23 +89,45 @@ const withoutScope = ({ id, name, description, state, progress }: TrackerProject
   progress,
 });
 
+/** Whom the fake tracker's credential belongs to: the author of every comment it is sent. */
+export const FAKE_TRACKER_USER = 'Fake Viewer';
+
 export interface FakeTracker extends Tracker {
   /** Every link and comment it was sent, oldest first. */
   readonly links: { id: string; link: IssueLink }[];
-  readonly comments: { id: string; body: string }[];
+  readonly sent: { id: string; body: string }[];
+  /**
+   * Adds a comment to the issue as someone else wrote it: a person (`author`'s name), or a bot or app with `bot`.
+   * Written now unless `at` says when. Throws for an issue it does not have.
+   */
+  addComment(id: string, body: string, by: { author: string; bot?: boolean; trusted?: boolean; at?: string }): TrackerComment;
 }
 
 /**
  * An in-memory Linear-like tracker for tests: teams ACME and OPS with `FAKE_ISSUES` (or `issues`), and ACME's
  * `FAKE_PROJECTS` (an issue's is its `project`). `Done` issues are closed, and `Completed` projects too.
- * With `refuse`, every call fails as unauthorized, as with a revoked credential. `labels` are issues' labels, by ID.
+ * With `refuse`, every call fails as unauthorized, as with a revoked credential. `labels` are issues' labels, by ID;
+ * `comments` the comments issues start with, by ID, oldest first. A comment it is sent is `FAKE_TRACKER_USER`'s.
  */
 export function createFakeTracker(
-  options: { issues?: readonly TrackerIssue[]; refuse?: boolean; labels?: Readonly<Record<string, readonly string[]>> } = {},
+  options: {
+    issues?: readonly TrackerIssue[];
+    refuse?: boolean;
+    labels?: Readonly<Record<string, readonly string[]>>;
+    comments?: Readonly<Record<string, readonly TrackerComment[]>>;
+  } = {},
 ): FakeTracker {
   const issues = options.issues ?? FAKE_ISSUES;
   const links: FakeTracker['links'] = [];
-  const comments: FakeTracker['comments'] = [];
+  const sent: FakeTracker['sent'] = [];
+  const stored = new Map(Object.entries(options.comments ?? {}).map(([id, list]) => [id, [...list]]));
+  let nextComment = 1;
+  const store = (id: string, body: string, { author, bot = false, trusted = true, at = new Date().toISOString() }: Parameters<FakeTracker['addComment']>[2]) => {
+    const comment: TrackerComment = { id: `fake-comment-${nextComment++}`, author, body, at, bot, trusted };
+    stored.set(id, [...(stored.get(id) ?? []), comment]);
+    return comment;
+  };
+  const has = (id: string) => issues.some((issue) => issue.id === id);
   const check = async () => {
     if (options.refuse) throw new TrackerError('unauthorized', 'the fake tracker refused the credential');
   };
@@ -118,12 +141,12 @@ export function createFakeTracker(
     (milestone === undefined || FAKE_MILESTONES.some((m) => m.id === milestone && m.issues.includes(issue.id)));
   const known = async (id: string) => {
     await check();
-    if (!issues.some((issue) => issue.id === id)) throw new TrackerError('rejected', `no issue ${id}`);
+    if (!has(id)) throw new TrackerError('rejected', `no issue ${id}`);
   };
   return {
     provider: 'linear',
     links,
-    comments,
+    sent,
     async scopes() {
       await check();
       return [...FAKE_SCOPES];
@@ -179,7 +202,16 @@ export function createFakeTracker(
     },
     async comment(id, body) {
       await known(id);
-      comments.push({ id, body });
+      sent.push({ id, body });
+      store(id, body, { author: FAKE_TRACKER_USER });
+    },
+    async comments(id) {
+      await known(id);
+      return [...(stored.get(id) ?? [])];
+    },
+    addComment(id, body, by) {
+      if (!has(id)) throw new TrackerError('rejected', `no issue ${id}`);
+      return store(id, body, by);
     },
     branchName: (issue) => issueBranchName(issue),
   };

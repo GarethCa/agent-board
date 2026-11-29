@@ -11,6 +11,7 @@ import { StepsGallery } from './board/items/StepsGallery';
 import { TicketBoardGallery, TicketOpenGallery, TicketOpenReadGallery, TicketPopupRowGallery, TicketTileGallery, TicketWatchGallery } from './board/TicketTileGallery';
 import { QuickAskDialogGallery, QuickAskGallery } from './board/QuickAskGallery';
 import { useSimplified } from './design';
+import { aloneRule, useGallerySection } from './gallery-section';
 import { ComponentGallery, ReadoutGallery } from './ui/ComponentGallery';
 
 /**
@@ -18,11 +19,16 @@ import { ComponentGallery, ReadoutGallery } from './ui/ComponentGallery';
  * Simplified design every status mark and an agent's calm tile in each status, every look of a steps card,
  * a queue's looks, the quick ask on a tile, a crew prefab's flow editor, the crew library and a crew's prompt box, and last
  * (so it moves nothing above) a crowded orchestrator's tile and the component gallery's readouts. A queue handed on has its own page.
+ *
+ * `#gallery?section=<test id>` shows that section alone, the others hidden, so its shots hold whatever another section
+ * does. Without it the page is whole, for people.
  */
 export function Gallery() {
   const simplified = useSimplified();
+  const section = useGallerySection();
   return (
-    <div className="gallery">
+    <div className="gallery" data-section={section ?? undefined}>
+      {section !== null && <style>{aloneRule(section)}</style>}
       <ComponentGallery />
       <TileGallery />
       <CharacterGallery captain={simplified} />
