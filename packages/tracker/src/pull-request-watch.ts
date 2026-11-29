@@ -58,17 +58,24 @@ const GHOST = 'ghost';
 /** The author associations of the repo's own people, as GitHub gives them. */
 const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 
+/** Whether an item's `authorAssociation`, as gh gives it, is one of the repo's own people's: anyone else may write on a public repo. */
+export const ghTrusted = (association: unknown): boolean => TRUSTED.has(association as string);
+
 /**
  * A review's or comment's author as gh gives one: `is_bot` set for an app, whose login may also end `[bot]` or start
  * `app/`, and the item's `authorAssociation` saying how they belong to the repo.
  */
 function authorOf(item: Record<string, unknown>): PullRequestAuthor {
-  const trusted = TRUSTED.has(item.authorAssociation as string);
-  const author = item.author;
-  if (author === null || typeof author !== 'object') return { login: GHOST, bot: false, trusted: false };
+  if (item.author === null || typeof item.author !== 'object') return { login: GHOST, bot: false, trusted: false };
+  return { ...ghAuthor(item.author), trusted: ghTrusted(item.authorAssociation) };
+}
+
+/** An `author` as gh gives one, on a pull request's or an issue's item: its login (`ghost` for a deleted user), and whether it is a bot or app. */
+export function ghAuthor(author: unknown): { login: string; bot: boolean } {
+  if (author === null || typeof author !== 'object') return { login: GHOST, bot: false };
   const { login, is_bot: isBot } = author as { login?: unknown; is_bot?: unknown };
   const name = typeof login === 'string' && login !== '' ? login : GHOST;
-  return { login: name, bot: isBot === true || name.endsWith('[bot]') || name.startsWith('app/'), trusted };
+  return { login: name, bot: isBot === true || name.endsWith('[bot]') || name.startsWith('app/') };
 }
 
 /**

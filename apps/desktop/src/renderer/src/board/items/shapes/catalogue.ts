@@ -1,4 +1,5 @@
 // The shapes: each one's name, group, other words for it, size and drawing.
+import { clamp } from '@agent-board/daemon/board-layout';
 import { SHAPE_SECTIONS, SHAPE_TYPES, type ShapeSection, type ShapeType } from '@agent-board/daemon/protocol';
 import { closed, fitParts, type Box, type Fit, type MockPart, type ShapePart } from './geometry';
 
@@ -68,7 +69,6 @@ const mock =
 const s = 'shape' as const;
 const l = 'line' as const;
 const k = 'solid' as const;
-const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
 /** An ellipse filling the box, its text inside: Ellipse and Use case. */
 const OVAL = {

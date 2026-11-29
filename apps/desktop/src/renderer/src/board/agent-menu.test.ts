@@ -1,0 +1,330 @@
+import { describe, expect, it } from 'vitest';
+import type { Agent, PullRequest } from '@agent-board/daemon/protocol';
+import { agentMenuEntries } from './agent-menu';
+import type { ModelEntry, TileBoardActions } from './menu-model';
+import type { TileActions } from './tile';
+import { galleryAgent } from './TileGallery';
+
+/** Handlers that do nothing, for any action a menu asks for. */
+const actions = new Proxy({}, { get: (_target, name) => (name === 'cleanUpUndoable' ? () => false : () => {}) }) as TileActions;
+const board: TileBoardActions = { askClaude: () => {}, restack: () => {}, copy: () => {}, show: () => {} };
+const pr: PullRequest = { number: 7, title: 'Fix it', url: 'https://github.com/o/r/pull/7', state: 'open', checks: 'passing' };
+const agent: Agent = { ...galleryAgent('running'), name: 'Builder', worktree: '/w/builder', pullRequests: [pr] };
+const input = { nodeId: 'n1', agent, clickOpens: 'popup' as const, gate: undefined, rounds: [], rename: () => {}, actions };
+const tile = { ...input, board, related: [], review: undefined, shows: 'explicit' as const };
+
+/** A menu as one line a row: its id, `—` for a separator, `#` and its words for a heading, a submenu's rows indented. */
+function rows(entries: readonly ModelEntry[], indent = ''): string[] {
+  return entries.flatMap((entry) => {
+    if (entry === 'separator') return [`${indent}—`];
+    if ('heading' in entry) return [`${indent}# ${String(entry.heading)}`];
+    return 'entries' in entry ? [`${indent}${entry.id}`, ...rows(entry.entries, `${indent}  `)] : [`${indent}${entry.id}`];
+  });
+}
+
+// What each place's ⋯ has today: a change to a place's rows or their order shows here first.
+describe("an agent's ⋯ menu, by place", () => {
+  it("in its pop-up tab's ⋯: its name, its run, its session, the rest, and Delete last", () => {
+    expect(rows(agentMenuEntries({ place: 'pop-up-tab', input }))).toMatchInlineSnapshot(`
+      [
+        "# Builder",
+        "pause",
+        "run-gate",
+        "pop-out",
+        "—",
+        "interrupt",
+        "rename",
+        "restart",
+        "restart-with",
+        "stop",
+        "—",
+        "schedule",
+        "link-issue",
+        "mute",
+        "reasoning",
+        "  # Typed at its prompt between turns",
+        "  default",
+        "  low",
+        "  medium",
+        "  high",
+        "  xhigh",
+        "  max",
+        "role",
+        "  # Only its role changes; it carries on",
+        "  none",
+        "  orchestrator",
+        "  implementer",
+        "  reviewer",
+        "  follow-up-reviewer",
+        "  —",
+        "  with-template",
+        "    # Gives the role and sends the role's template as a message",
+        "    send-orchestrator",
+        "    send-implementer",
+        "    send-reviewer",
+        "    send-follow-up-reviewer",
+        "start-review",
+        "—",
+        "delete",
+      ]
+    `);
+  });
+
+  it("in a lone agent's pop-up header ⋯: its pull requests, then its tab's rows", () => {
+    const tab = rows(agentMenuEntries({ place: 'pop-up-tab', input }));
+    expect(rows(agentMenuEntries({ place: 'pop-up-header', input }))).toEqual(['pr-7', '—', ...tab]);
+    const none = { ...input, agent: { ...agent, pullRequests: [] } };
+    expect(rows(agentMenuEntries({ place: 'pop-up-header', input: none }))).toEqual(rows(agentMenuEntries({ place: 'pop-up-tab', input: none })));
+  });
+
+  it("in a ticket's pop-up: the agent's rows less Open, Pop out and Rename", () => {
+    expect(rows(agentMenuEntries({ place: 'ticket-pop-up', input }))).toMatchInlineSnapshot(`
+      [
+        "pause",
+        "—",
+        "schedule",
+        "link-issue",
+        "mute",
+        "reasoning",
+        "  # Typed at its prompt between turns",
+        "  default",
+        "  low",
+        "  medium",
+        "  high",
+        "  xhigh",
+        "  max",
+        "role",
+        "  # Only its role changes; it carries on",
+        "  none",
+        "  orchestrator",
+        "  implementer",
+        "  reviewer",
+        "  follow-up-reviewer",
+        "  —",
+        "  with-template",
+        "    # Gives the role and sends the role's template as a message",
+        "    send-orchestrator",
+        "    send-implementer",
+        "    send-reviewer",
+        "    send-follow-up-reviewer",
+        "restart-with",
+        "—",
+        "start-review",
+        "run-gate",
+        "—",
+        "delete",
+      ]
+    `);
+  });
+
+  it("on its tile, under Classic", () => {
+    expect(rows(agentMenuEntries({ place: 'tile', simplified: false, input: tile }))).toMatchInlineSnapshot(`
+      [
+        "watch",
+        "interrupt",
+        "—",
+        "open",
+        "pop-out",
+        "—",
+        "run",
+        "  pause",
+        "  —",
+        "  stop",
+        "agent",
+        "  # Settings",
+        "  rename",
+        "  schedule",
+        "  link-issue",
+        "  mute",
+        "  reasoning",
+        "    # Typed at its prompt between turns",
+        "    default",
+        "    low",
+        "    medium",
+        "    high",
+        "    xhigh",
+        "    max",
+        "  role",
+        "    # Only its role changes; it carries on",
+        "    none",
+        "    orchestrator",
+        "    implementer",
+        "    reviewer",
+        "    follow-up-reviewer",
+        "    —",
+        "    with-template",
+        "      # Gives the role and sends the role's template as a message",
+        "      send-orchestrator",
+        "      send-implementer",
+        "      send-reviewer",
+        "      send-follow-up-reviewer",
+        "  —",
+        "  # Review & gate",
+        "  open-pr",
+        "  start-review",
+        "  —",
+        "  run-gate",
+        "  —",
+        "  # Copy",
+        "  branch",
+        "  worktree",
+        "  session-id",
+        "  save-prefab",
+        "board",
+        "  front",
+        "  forward",
+        "  backward",
+        "  back",
+        "  align",
+        "  —",
+        "  pin-expanded",
+        "—",
+        "ask",
+        "—",
+        "delete",
+      ]
+    `);
+  });
+
+  it("on its tile, under Simplified", () => {
+    expect(rows(agentMenuEntries({ place: 'tile', simplified: true, input: tile }))).toMatchInlineSnapshot(`
+      [
+        "open",
+        "pop-out",
+        "—",
+        "run",
+        "  interrupt",
+        "  pause",
+        "  —",
+        "  stop",
+        "settings",
+        "  rename",
+        "  schedule",
+        "  link-issue",
+        "  mute",
+        "  reasoning",
+        "    # Typed at its prompt between turns",
+        "    default",
+        "    low",
+        "    medium",
+        "    high",
+        "    xhigh",
+        "    max",
+        "  role",
+        "    # Only its role changes; it carries on",
+        "    none",
+        "    orchestrator",
+        "    implementer",
+        "    reviewer",
+        "    follow-up-reviewer",
+        "    —",
+        "    with-template",
+        "      # Gives the role and sends the role's template as a message",
+        "      send-orchestrator",
+        "      send-implementer",
+        "      send-reviewer",
+        "      send-follow-up-reviewer",
+        "review",
+        "  open-pr",
+        "  start-review",
+        "  —",
+        "  run-gate",
+        "arrange",
+        "  front",
+        "  forward",
+        "  backward",
+        "  back",
+        "  align",
+        "  —",
+        "  pin-expanded",
+        "—",
+        "ask",
+        "copy",
+        "  branch",
+        "  worktree",
+        "  session-id",
+        "  —",
+        "  save-prefab",
+        "—",
+        "delete",
+      ]
+    `);
+  });
+
+  it("on a ticket's chat: the ticket's rows around the chat's own; a plain agent's own rows as they are", () => {
+    const own = agentMenuEntries({ place: 'tile', simplified: false, input: tile });
+    const chat: Agent = { ...agent, ticketChat: true, chatKind: 'implementer' };
+    const ticketActions = { openBoard: () => {}, openWatches: () => {}, openPullRequest: () => {}, setChatKind: () => {}, closeTicket: () => {} };
+    expect(rows(agentMenuEntries({ place: 'ticket', input: { chat, helpers: [], views: [], own, actions: ticketActions } }))).toMatchInlineSnapshot(`
+      [
+        "ticket-board",
+        "ticket-pr",
+        "ticket-chat",
+        "  ticket-chat-lead",
+        "  ticket-chat-implementer",
+        "—",
+        "watch",
+        "interrupt",
+        "—",
+        "open",
+        "pop-out",
+        "—",
+        "run",
+        "  pause",
+        "agent",
+        "  # Settings",
+        "  rename",
+        "  schedule",
+        "  link-issue",
+        "  mute",
+        "  reasoning",
+        "    # Typed at its prompt between turns",
+        "    default",
+        "    low",
+        "    medium",
+        "    high",
+        "    xhigh",
+        "    max",
+        "  role",
+        "    # Only its role changes; it carries on",
+        "    none",
+        "    orchestrator",
+        "    implementer",
+        "    reviewer",
+        "    follow-up-reviewer",
+        "    —",
+        "    with-template",
+        "      # Gives the role and sends the role's template as a message",
+        "      send-orchestrator",
+        "      send-implementer",
+        "      send-reviewer",
+        "      send-follow-up-reviewer",
+        "  —",
+        "  # Review & gate",
+        "  open-pr",
+        "  start-review",
+        "  —",
+        "  run-gate",
+        "  —",
+        "  # Copy",
+        "  branch",
+        "  worktree",
+        "  session-id",
+        "  save-prefab",
+        "board",
+        "  front",
+        "  forward",
+        "  backward",
+        "  back",
+        "  align",
+        "  —",
+        "  pin-expanded",
+        "—",
+        "ask",
+        "—",
+        "close-ticket",
+      ]
+    `);
+    expect(agentMenuEntries({ place: 'ticket', input: { chat: agent, helpers: undefined, views: [], own, actions: ticketActions } })).toBe(own);
+  });
+});

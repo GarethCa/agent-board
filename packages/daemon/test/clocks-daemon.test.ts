@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, type FakeScenario } from '@agent-board/fake-harness';
 import type { DaemonClient } from '../src/client.ts';
-import { BOARD_ERROR, MAX_CLOCK_TEMPLATES, MAX_CLOCK_TEMPLATES_PER_AGENT, NOTHING_TO_DO, RPC_ERROR, type Agent, type AgentUpdatedEvent, type ClockData, type ClockStatus, type ClockUpdatedEvent, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
+import { BOARD_ERROR, CLOCK_RUNS_KEPT, MAX_CLOCK_TEMPLATES, MAX_CLOCK_TEMPLATES_PER_AGENT, NOTHING_TO_DO, RPC_ERROR, type Agent, type AgentUpdatedEvent, type ClockData, type ClockStatus, type ClockUpdatedEvent, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
 import { daemonPaths } from '../src/paths.ts';
 import { runBoardCommand } from '../src/board-cli.ts';
 import { overlaps } from '../src/board-layout.ts';
@@ -241,6 +241,104 @@ describe('clocks', () => {
     await untilAgent(recorder, agent.sessionId, (seen) => seen.flag === null);
     clock.advanceTo(new Date(2026, 9, 10, 7, 35));
     await untilStatus(recorder, made.id, (each) => each.runs[0]?.outcome === 'started');
+  }, 20_000);
+
+  it('skips a check-in while its agent waits at its prompt on a question it asked you', async () => {
+    const { client, recorder, clock, zone } = await clockDaemon('waiting');
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Pick a database', ...SIZE });
+    await untilAgent(recorder, agent.sessionId, (seen) => seen.lastMessage?.endsWith('?') === true && seen.state !== 'running' && seen.state !== 'thinking');
+    const made = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
+    clock.advanceTo(new Date(2026, 9, 10, 7, 31));
+    const skipped = await untilStatus(recorder, made.id, (status) => status.runs[0] !== undefined);
+    expect(skipped.runs[0]).toMatchObject({ outcome: 'skipped', reason: 'it was waiting for you' });
+  });
+
+  it("tells you once its agent's own question has held three check-ins in a row, and takes it down once you answer", async () => {
+    // Claude's question tool: a dialog mid-turn, which a typed check-in would answer.
+    const { client, recorder, clock, zone } = await clockDaemon('ask-questions');
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Set up the build', ...SIZE });
+    await client.call('session.attach', { sessionId: agent.sessionId });
+    await untilAgent(recorder, agent.sessionId, (seen) => seen.state === 'waiting');
+    const made = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
+
+    clock.advanceTo(new Date(2026, 9, 10, 7, 32));
+    const two = await untilStatus(recorder, made.id, (status) => status.skips?.count === 2);
+    expect(two.skips!.reasons).toEqual(['it was waiting for you']);
+    expect((await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag).toBeNull();
+
+    clock.advanceTo(new Date(2026, 9, 10, 7, 33));
+    const flagged = await untilAgent(recorder, agent.sessionId, (seen) => seen.flag !== null);
+    expect(flagged.flag).toMatchObject({
+      reason: `${agent.name} is waiting for your answer; its check-ins are being skipped until you give one (×3 since 07:31)`,
+      to: 'user',
+    });
+
+    // Raised once for that run of skips.
+    clock.advanceTo(new Date(2026, 9, 10, 7, 34));
+    await untilStatus(recorder, made.id, (status) => status.skips?.count === 4);
+    expect((await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag?.id).toBe(flagged.flag!.id);
+
+    // Answered in its dialog, its turn ends, and the flag goes with the wait.
+    await client.call('session.write', { sessionId: agent.sessionId, data: '1\r' });
+    await untilAgent(recorder, agent.sessionId, (seen) => seen.lastMessage === 'Going with Redis.' && seen.flag === null);
+    clock.advanceTo(new Date(2026, 9, 10, 7, 35));
+    await untilStatus(recorder, made.id, (status) => status.runs[0]?.outcome === 'started');
+  }, 20_000);
+
+  it('keeps to the one flag, its count and since, through a wait longer than the runs a clock lists', async () => {
+    const { client, recorder, clock, zone } = await clockDaemon('ask-questions');
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Set up the build', ...SIZE });
+    await client.call('session.attach', { sessionId: agent.sessionId });
+    await untilAgent(recorder, agent.sessionId, (seen) => seen.state === 'waiting');
+    const made = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
+    const flags: (number | null)[] = [];
+    for (let minute = 1; minute <= CLOCK_RUNS_KEPT + 4; minute++) {
+      clock.advanceTo(new Date(2026, 9, 10, 7, 30 + minute));
+      await untilStatus(recorder, made.id, (status) => status.skips?.count === minute);
+      flags.push((await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag?.id ?? null);
+    }
+    expect(flags.slice(0, 2)).toEqual([null, null]);
+    expect(new Set(flags.slice(2))).toEqual(new Set([flags[2]]));
+    const kept = (await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag!;
+    expect(kept.reason).toBe(`${agent.name} is waiting for your answer; its check-ins are being skipped until you give one (×3 since 07:31)`);
+  }, 30_000);
+
+  it('takes the flag down once you answer, and raises no stuck one for the wait as its agent works on', async () => {
+    const { client, recorder, clock, zone } = await clockDaemon('long-permission');
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'sleep 20', ...SIZE });
+    const asking = await untilAgent(recorder, agent.sessionId, (seen) => seen.permissions.length > 0);
+    const made = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
+    const flagOf = async () => (await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag;
+    clock.advanceTo(new Date(2026, 9, 10, 7, 33));
+    await untilStatus(recorder, made.id, (status) => status.skips?.count === 3);
+    expect((await flagOf())?.reason).toMatch(/is waiting for your answer/);
+
+    await client.call('agent.decidePermission', { sessionId: agent.sessionId, requestId: asking.permissions[0]!.id, behavior: 'allow' });
+    await untilAgent(recorder, agent.sessionId, (seen) => seen.permissions.length === 0);
+    for (const minute of [34, 35]) {
+      clock.advanceTo(new Date(2026, 9, 10, 7, minute));
+      const status = await untilStatus(recorder, made.id, (each) => each.skips?.count === minute - 30);
+      expect(status.skips!.reasons[0]).toBe('it was still working');
+      expect(await flagOf()).toBeNull();
+    }
+  }, 20_000);
+
+  it("tells you, not its orchestrator, when a crew member's own wait holds its check-ins", async () => {
+    const { daemon, client, recorder, clock, zone } = await clockDaemon('orchestrate', tempDataDir(), true);
+    const lead = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Print your board identity', ...SIZE });
+    await client.call('session.attach', { sessionId: lead.sessionId });
+    await untilAgent(recorder, lead.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+    const token = /identity:(.*):end\r\n/.exec(recorder.screenText(lead.sessionId))?.[1];
+    // As the lead calls it: a connection with its token is its own from then on.
+    const asLead = await connectTestClient(daemon);
+    const crew = await asLead.call('orchestrator.spawn', { token, zoneId: zone.id, name: 'builder', prompt: 'Ask permission' });
+    await untilAgent(recorder, crew.sessionId, (seen) => seen.permissions.length > 0);
+    const made = await client.call('clock.add', { place: { beside: crew.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
+    clock.advanceTo(new Date(2026, 9, 10, 7, 33));
+    await untilStatus(recorder, made.id, (status) => status.skips?.count === 3);
+    const flagged = (await client.call('agent.list')).find((each) => each.sessionId === crew.sessionId)!;
+    expect(flagged.ledBy).not.toBeNull();
+    expect(flagged.flag).toMatchObject({ reason: expect.stringMatching(/^builder is waiting for your answer/), to: 'user' });
   }, 20_000);
 
   it("leaves a flag the agent already has, doesn't raise one the user has looked at again, and takes its own down with the clock", async () => {
@@ -547,6 +645,25 @@ describe('what a clock does with its agent after each run', () => {
     const done = await untilStatus(setup.recorder, setup.made.id, (status) => status.runs[1]?.outcome === 'done');
     expect(done.runs[1]).toMatchObject({ flag: 'the release needs your sign-off', reason: 'not paused: it flagged you', result: 'Slow work done.' });
     expect((await listed(setup, setup.agent.sessionId))!.hibernated).toBeNull();
+  }, 20_000);
+
+  it('reaches an agent at its prompt whose only wait is its ask to remove another tile', async () => {
+    const setup = await orchestrated('Check in');
+    const old = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'old', ...SIZE });
+    await setup.client.call('agent.stop', { sessionId: old.sessionId });
+    await untilAgent(setup.recorder, old.sessionId, (seen) => seen.endedAt !== null);
+    void setup.client.call('orchestrator.askRemove', { token: setup.token!, sessionIds: [old.sessionId] }).catch(() => undefined);
+    const asking = await untilAgent(setup.recorder, setup.agent.sessionId, (seen) => seen.removeAsk !== null);
+    // The board shows it waiting for you, on its ask: it asks nothing of its own.
+    expect(asking.state).toBe('waiting');
+
+    const before = setup.recorder.events.length;
+    setup.clock.advanceTo(EIGHT);
+    const run = await untilStatus(setup.recorder, setup.made.id, (status) => status.runs[0] !== undefined);
+    expect(run.runs[0]).toMatchObject({ outcome: 'started', reason: null });
+    await hookAfter(setup, setup.agent.sessionId, 'UserPromptSubmit', before);
+    // Its ask stays up for the user to answer.
+    expect((await listed(setup, setup.agent.sessionId))!.removeAsk).toMatchObject({ id: asking.removeAsk!.id });
   }, 20_000);
 
   it.each<Harness>(['claude', 'codex'])("fails a run whose %s turn is interrupted, and doesn't hibernate the agent after your next turn", async (harness) => {

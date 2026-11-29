@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Agent, ExternalResumePlan, ExternalResumeWhere, ExternalSession } from '@agent-board/daemon/protocol';
+import { HARNESS_LABELS, type Agent, type ExternalResumePlan, type ExternalResumeWhere, type ExternalSession } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { Button, Dialog, ErrorText } from '../ui';
 import { NEW_AGENT_SIZE } from '@agent-board/daemon/board-layout';
@@ -99,7 +99,7 @@ export function ResumeExternalDialog({ session, position, onResumed, onClose }: 
       }
     >
       <p>
-        It becomes an agent here, carrying on its {session.harness === 'claude' ? 'Claude' : 'Codex'} conversation in a terminal of its own, in{' '}
+        It becomes an agent here, carrying on its {HARNESS_LABELS[session.harness]} conversation in a terminal of its own, in{' '}
         <code className="resume-external-path">{session.cwd}</code>.
       </p>
       {plan === undefined && problem === undefined && <p className="resume-external-checking">Checking the session…</p>}

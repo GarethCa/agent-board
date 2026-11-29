@@ -3,12 +3,12 @@ import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubPullRequest } from 
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { agents, launch, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, runDesign, tempDataDir, test, tabText } from './launch.ts';
+import { browseForZone, OWN_TAB, pickFolderNext, removeDataDir, runDesign, tempDataDir, test, tabText } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { showTileParts } from './settings-helpers.ts';
 
 const tabs = (page: Page) => sessionWindow(page).getByTestId('session-tab');
-const tabNamed = (page: Page, name: string) => tabs(page).filter({ has: page.getByRole('tab', { name, exact: true }) });
+const tabNamed = (page: Page, name: string | RegExp) => tabs(page).filter({ has: page.getByRole('tab', { name, exact: true }) });
 const prView = (page: Page) => sessionWindow(page).getByTestId('pr-view');
 
 /** Sends every link the app opens in the OS browser to a list instead, read back with `opened`. */
@@ -130,21 +130,21 @@ test("an agent's PR chip opens a PR tab: its description, checks, files and comm
     if (classic) await expect(chip).toHaveAttribute('data-state', 'merged');
 
     // Its card in the shelves' Made shows the tab already open, not a second one.
-    await tabNamed(window, tabText('claude')).getByRole('tab').click();
+    await tabNamed(window, OWN_TAB).getByRole('tab').click();
     await sessionWindow(window).getByTestId('agent-shelves').getByRole('tab', { name: /^Made/ }).click();
     await sessionWindow(window).getByRole('button', { name: /#41 Send users home after login/ }).click();
     await expect(tabNamed(window, tabText('PR #41'))).toHaveCount(1);
     await expect(tabNamed(window, tabText('PR #41'))).toHaveAttribute('data-active', 'true');
 
     // Left behind the agent's own tab, it is kept across a restart, and isn't read until it shows.
-    await tabNamed(window, tabText('claude')).getByRole('tab').click();
+    await tabNamed(window, OWN_TAB).getByRole('tab').click();
     await app.close();
     const before = github.calls().filter((call) => call.args[1] === 'view' && call.args[0] === 'pr').length;
     ({ app, window } = await launch(dataDir, appEnv));
     // The window open when it quit opens again, with its tabs as they were.
     await expect(tabNamed(window, tabText('PR #41'))).toHaveCount(1);
     await expect(tabNamed(window, tabText('PR #41'))).not.toHaveAttribute('data-active', 'true');
-    await expect(tabNamed(window, tabText('claude'))).toHaveAttribute('data-active', 'true');
+    await expect(tabNamed(window, OWN_TAB)).toHaveAttribute('data-active', 'true');
     // The watcher reads the agent's pull requests meanwhile, but not the PR tab's.
     if (classic) await expect(tile(window).getByTestId('tile-pr')).toHaveAttribute('data-state', 'merged');
     expect(github.calls().filter((call) => call.args[1] === 'view' && call.args[0] === 'pr').length).toBe(before);

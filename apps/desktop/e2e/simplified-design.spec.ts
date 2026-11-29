@@ -2,6 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { launch, sessionWindow, SHELL_ENV } from './agent-helpers.ts';
 import { newShell, test, tempDataDir } from './launch.ts';
 import { openSettings, settingsSection } from './settings-helpers.ts';
+import { clickPopOut } from './agent-helpers';
 
 // Settings › Simplified design: off by default, and every open window switches at once when it is turned on or off,
 // with no reload. Under it a theme pack shows in the Simplified design's shapes and type, and follows a pick at once.
@@ -26,7 +27,7 @@ test('turning on the Simplified design in Settings switches the board and a popp
   try {
     await newShell(window);
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-    const [popped] = await Promise.all([app.waitForEvent('window'), window.getByRole('button', { name: 'Pop out session window' }).click()]);
+    const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
     await expect(sessionWindow(popped)).toHaveAttribute('data-state', 'attached');
 
     // Classic leaves no mark on either window.

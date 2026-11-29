@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, cutText, plural } from '../src/text-words.ts';
+import { ago, cutText, plural, tildify } from '../src/text-words.ts';
 
 describe('plural', () => {
   it('adds an s except for one', () => {
@@ -53,5 +53,14 @@ describe('cutText', () => {
   it('keeps a family or flag emoji whole: one character as the reader sees it', () => {
     expect(cutText('👨‍👩‍👧 and 🇬🇧 here', 3)).toBe('👨‍👩‍👧…');
     expect(cutText('ab🇬🇧cd', 4)).toBe('ab🇬🇧…');
+  });
+});
+
+describe('tildify', () => {
+  it('writes the home folder as ~', () => {
+    expect(tildify('/Users/g', '/Users/g')).toBe('~');
+    expect(tildify('/Users/g/code/x', '/Users/g')).toBe('~/code/x');
+    expect(tildify('/Users/gx/code', '/Users/g')).toBe('/Users/gx/code');
+    expect(tildify('/tmp', undefined)).toBe('/tmp');
   });
 });

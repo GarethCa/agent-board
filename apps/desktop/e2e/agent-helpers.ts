@@ -56,14 +56,14 @@ export async function serveLinearFixtures(edit?: (interactions: HttpInteraction[
 export const agents = (page: Page): Promise<Agent[]> => page.evaluate(() => window.agentBoard.agents.list());
 export const zones = (page: Page): Promise<Zone[]> => page.evaluate(() => window.agentBoard.zones.list());
 /**
- * Pops the session window in `scope` out into a window of its own: Classic's header button, or the Simplified header's
- * ⋯ menu, Open in its own window. A shell's window keeps Classic's header under both designs.
+ * Pops the session window in `scope` out into a window of its own: a shell's window's header button, or an agent's ⋯
+ * menu, Pop out, as its pop-up has it.
  */
 export async function clickPopOut(scope: Locator): Promise<void> {
   const button = scope.getByRole('button', { name: 'Pop out session window' });
   if (await button.count()) return button.click();
   await scope.getByRole('button', { name: 'More', exact: true }).click();
-  await scope.page().getByRole('menuitem', { name: 'Open in its own window' }).click();
+  await scope.page().getByRole('menuitem', { name: 'Pop out', exact: true }).click();
 }
 
 /**

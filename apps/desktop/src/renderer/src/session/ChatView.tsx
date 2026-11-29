@@ -10,7 +10,7 @@ import { liveCallId, liveState } from './chat-live';
 import { stillFollowing } from './chat-follow';
 import { ChatSettingContext, MessageText, useChatSetting, type ChatSetting } from './chat-parts';
 import { useChatStyle, type ChatStyle } from './chat-style';
-import { ChatStream, LiveCard, RailLive, StatusLine } from './ChatStreams';
+import { ChatLiveLine, ChatStream, LiveCard, RailLive } from './ChatStreams';
 import { TimelineLive, TimelineRail } from './TimelineRail';
 import { sentLabel, sentMessages, settle, useSentMessages, type SentMessage } from './sent-messages';
 import { useLiveAgents } from './use-live-board';
@@ -200,7 +200,7 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
         {transcript?.earlier && <p className="chat-turn-notice">Earlier messages are in the terminal.</p>}
         {style === 'timeline' && !rail ? <div className="chat-rail">{stream}</div> : stream}
       </div>
-      {liveProps && style === 'status-line' && <StatusLine {...liveProps} />}
+      {liveProps && style === 'status-line' && <ChatLiveLine {...liveProps} />}
     </div>
   );
 }

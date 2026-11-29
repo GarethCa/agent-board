@@ -143,6 +143,22 @@ export async function launchGallery(dataDir: string, theme: string, scheme: 'lig
   return launched;
 }
 
+/**
+ * The gallery's hash that shows the section with test id `section` alone, every other section hidden (Gallery.tsx), so
+ * no section above it, growing, moves its shots.
+ */
+export function gallerySection(section: string) {
+  return `#gallery?section=${encodeURIComponent(section)}`;
+}
+
+/** Shows the gallery's section with test id `section` alone, in a gallery already open, and waits for it to be drawn so. */
+export async function showSection(window: Page, section: string) {
+  await window.evaluate((hash) => (location.hash = hash), gallerySection(section));
+  await expect(window.locator('.gallery')).toHaveAttribute('data-section', section);
+  await expect(window.getByTestId(section)).toBeVisible();
+  await window.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+}
+
 /** The text of the Simplified shot's note with a line budget. */
 const BUDGETED_TEXT = '**ENG-199 · round 2 of 3**\n\n- Implementer: fixing findings, `2 of 3` done\n- Reviewer: idle until `R2` arrives\n- Then the gate, and I merge **#185**';
 
@@ -243,6 +259,8 @@ export async function shootSimplifiedNotes(appearanceTheme: string, scheme: 'lig
  */
 export async function expectWatermarkShows(window: Page, frosted: Locator): Promise<void> {
   const watermark = frosted.locator('.tile-frost-watermark').first();
+  // The clip is the window's, so the tile must be in it: a section shown alone can leave it below the fold.
+  await frosted.scrollIntoViewIfNeeded();
   const corner = async () => {
     const box = (await frosted.boundingBox())!;
     return window.screenshot({ clip: { x: box.x + box.width - 64, y: box.y + box.height - 64, width: 56, height: 56 } });

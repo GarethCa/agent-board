@@ -1,5 +1,5 @@
 /** The design system's primitives (docs/adr/0008-design-system.md). Their look is ui.css, on tokens.css. */
-export { Button, Chip, IconButton, Spinner, type ButtonProps, type ChipProps, type ButtonVariant, type IconButtonProps } from './Button';
+export { Button, Chip, CloseButton, IconButton, PopOutButton, Spinner, type CloseButtonProps, type PopOutButtonProps, type ButtonProps, type ChipProps, type ButtonVariant, type IconButtonProps } from './Button';
 export { Dialog, takeHeldOpener } from './Dialog';
 export { EditableName, MENU_FOCUS_RETURN_MS, RenameButton, useRenaming, type Renaming } from './EditableName';
 export { useSlowClickRename } from './slow-click';
@@ -14,6 +14,7 @@ export { Island, IslandSeparator, ToolButton } from './Island';
 export { PanelRow } from './PanelRow';
 export { Section } from './Section';
 export { Segmented, type SegmentedOption } from './Segmented';
-export { Tabs, type Tab } from './Tabs';
+export { Tabs, useRovingTabs, type Tab } from './Tabs';
 export { Truncate } from './Truncate';
 export { useSidewaysScroll } from './use-sideways-scroll';
+export { usePendingAction } from './use-pending-action';

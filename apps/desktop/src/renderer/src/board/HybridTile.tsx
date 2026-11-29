@@ -1,5 +1,5 @@
 import { useBoardCommands } from './commands';
-import { memo, useContext, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useContext, type CSSProperties, type ReactNode } from 'react';
 import {
   shortIssueId,
   statusLine,
@@ -28,7 +28,7 @@ import { useNow, useNowForSince } from '../inbox/use-now';
 import { clockBadge } from './schedule';
 import { commandLine } from './command-row';
 import { BellOff, Brain, Check, ClipboardList, Clock, Coins, Expand, FileCheck, FileText, Folder, GitBranch, Hammer, Network, Pause, PenLine, Play, RefreshCw, Search, ShieldCheck, Timer, TriangleAlert } from 'lucide-react';
-import { Button, Chip, EditableName, FlowPill, HoverCard, RenameButton, Spinner, StatusPill, Tag, useRenaming, useSlowClickRename } from '../ui';
+import { Button, Chip, EditableName, FlowPill, HoverCard, RenameButton, Spinner, StatusPill, Tag, usePendingAction } from '../ui';
 import { useCharacterStyle } from './characters';
 import { TileCharacter } from './TileCharacter';
 import { PortholeTile } from './PortholeTile';
@@ -49,7 +49,6 @@ import { SubagentPerch } from './SubagentPerch';
 import { HandPlacedMark } from './HandPlacedMark';
 import { ShellsChip } from './ShellsChip';
 import { windowShells } from '../session/tabs';
-import { useRenameRequest } from './rename';
 import { CrewViewContext } from './crew-chip';
 import { useFittedLines } from './use-fitted-lines';
 import { splitReviewerName } from './tile-name';
@@ -80,7 +79,8 @@ import { TileDialogAsk } from './DialogQuickAsk';
 import { pillShowsAge, sinceLabel, stateAge, tileDetails, tileHistory, tileProgress, timeToGo, type TileShows } from './tile-shows';
 import { useTileShows } from './view-settings';
 import { FLAT_STATES, reviewablePr, tileAbout, tileMark, footerFoldKey, tileNow, tileSince, tileTime, tileWord, type TileButton as OneButton } from './tile-headline';
-import { askOf, HooksSilentRow, lastMessageCard, nameClass, stopPropagation, TileButton, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
+import { askOf, HooksSilentRow, lastMessageCard, nameClass, stopPropagation, TileButton, TileHead, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
+import { useTileRename } from './use-tile-rename';
 
 /** How tall an agent's character stands at the leading edge of its tile's body, in px. */
 const TILE_CHARACTER_HEIGHT = 34;
@@ -146,7 +146,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const head = helpers === undefined ? undefined : ticketHead(agent);
   const split = agent.reviewOf === null ? { name: head?.name ?? agent.name } : splitReviewerName(agent.name);
   const shownName = starting && split.subtitle !== undefined ? { name: `${split.subtitle} · ${split.name}` } : split;
-  const renaming = useRenaming(agent.name, (name) => rename({ kind: 'agent', sessionId: agent.sessionId }, name));
+  const { renaming, clicks } = useTileRename(id, agent.name, (name) => rename({ kind: 'agent', sessionId: agent.sessionId }, name), selected);
   const menu = useAgentTileMenu(id, agent, { from, implementer }, renaming.startSoon);
   // A ticket's chat: its ⋯ menu leads with the ticket's own items (its board, Watches…, its pull request, what kind of
   // chat it is), and ends with Close ticket…, the one place a ticket closes.
@@ -154,8 +154,6 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const switchView = useSwitchTicketView(id, agent.sessionId);
   const { entries: menuEntries, watches } = useTicketChatMenu(agent, helpers, viewRows(ticketView, switchView), menu.entries, head?.id ?? split.name);
   useMenuBarSection('agent', selected, menuBarAgentEntries(menuEntries));
-  useRenameRequest(id, renaming);
-  const nameClicks = useSlowClickRename(renaming, selected);
   const handoffs = useContext(HandoffsContext);
   const shells = windowShells({ kind: 'agent', agent }, tabs ?? []);
   const held = useHeldJobs(agent.sessionId);
@@ -392,25 +390,28 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
           CAPTAIN
         </span>
       )}
-      <div className="hybrid-tile-head">
-        {startup !== null && !startup.failed ? <Spinner /> : <HarnessMark className="hybrid-tile-icon" harness={agent.harness} />}
-        <EditableName className={nameClass(shownName.name)} value={agent.name} title={agent.name} shown={shownName.name} renaming={renaming} clicks={nameClicks} label="Agent name" />
+      <TileHead
+        mark={startup !== null && !startup.failed ? <Spinner /> : <HarnessMark className="hybrid-tile-icon" harness={agent.harness} />}
+        name={<EditableName className={nameClass(shownName.name)} value={agent.name} title={agent.name} shown={shownName.name} renaming={renaming} clicks={clicks} label="Agent name" />}
+        // The same corner on every tile: Expand and ⋯, which holds the rest (Pop out, Wake, Rename and the like).
+        controls={
+          <>
+            <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={() => expand(id)} />
+            {/* Done with its changes open, its footer's button is Review: Wake is here, as it is in ⋯. */}
+            {wakeAct(agent) === 'restart' && reviewablePr(agent) !== undefined && (
+              <TileButton className="hybrid-tile-minor" icon={<Play />} aria-label="Wake" title={WAKE_ENDED_HINT} onClick={() => void wakeAgent(agent)} />
+            )}
+            <TileMenu entries={menuEntries} onOpen={menu.reread} />
+            {watches}
+          </>
+        }
+      >
         <FrostMark agent={agent} />
         {/* With the corner always shown, the pencil sits beside the name; on hover, Rename is in ⋯, so the name takes the whole head at rest. */}
         {look.cornerAlways && <RenameButton renaming={renaming} />}
         {!look.mutedInFooter && agent.muted && <MutedBell />}
         <HandPlacedMark nodeId={id} />
-        {/* The same corner on every tile: Expand and ⋯, which holds the rest (Pop out, Wake, Rename and the like). */}
-        <TileCorner>
-          <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={() => expand(id)} />
-          {/* Done with its changes open, its footer's button is Review: Wake is here, as it is in ⋯. */}
-          {wakeAct(agent) === 'restart' && reviewablePr(agent) !== undefined && (
-            <TileButton className="hybrid-tile-minor" icon={<Play />} aria-label="Wake" title={WAKE_ENDED_HINT} onClick={() => void wakeAgent(agent)} />
-          )}
-          <TileMenu entries={menuEntries} onOpen={menu.reread} />
-          {watches}
-        </TileCorner>
-      </div>
+      </TileHead>
       {crew !== undefined && (
         <span className="hybrid-tile-crew-count" data-testid="crew-count" title={`It started ${crew} agent${crew === 1 ? '' : 's'} on the board`}>
           {crew}
@@ -768,10 +769,8 @@ function ShellTile({ id, shell, selected }: { id: string; shell: Shell; selected
   const tileActions = useContext(TileActionsContext);
   const { expand, openShell, resumeShell, rename } = tileActions;
   const clickOpens = useContext(ClickOpensContext);
-  const renaming = useRenaming(shell.name, (name) => rename({ kind: 'shell', shellId: shell.id }, name));
+  const { renaming, clicks } = useTileRename(id, shell.name, (name) => rename({ kind: 'shell', shellId: shell.id }, name), selected);
   const dropOver = dropOverValue.use();
-  useRenameRequest(id, renaming);
-  const nameClicks = useSlowClickRename(renaming, selected);
   const panes = paneIds(shell.layout).length;
   const live = panes - shell.endedPanes.length;
   const stopped = shell.stoppedPanes.length;
@@ -791,16 +790,19 @@ function ShellTile({ id, shell, selected }: { id: string; shell: Shell; selected
       title={clickOpens !== 'expand' ? 'Double-click to open its terminal window' : 'Double-click to expand it here'}
       onDoubleClick={() => (clickOpens !== 'expand' ? openShell(shell) : expand(id))}
     >
-      <div className="hybrid-tile-head">
-        <HarnessMark className="hybrid-tile-icon" harness="shell" />
-        <EditableName className={nameClass(shell.name)} value={shell.name} title={shell.name} renaming={renaming} clicks={nameClicks} label="Shell name" />
+      <TileHead
+        mark={<HarnessMark className="hybrid-tile-icon" harness="shell" />}
+        name={<EditableName className={nameClass(shell.name)} value={shell.name} title={shell.name} renaming={renaming} clicks={clicks} label="Shell name" />}
+        controls={
+          <>
+            <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its panes" onClick={() => expand(id)} />
+            <TileMenu entries={shellMenu({ nodeId: id, shell, clickOpens, rename: renaming.startSoon, actions: tileActions })} />
+          </>
+        }
+      >
         {look.cornerAlways && <RenameButton renaming={renaming} />}
         <HandPlacedMark nodeId={id} />
-        <TileCorner>
-          <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its panes" onClick={() => expand(id)} />
-          <TileMenu entries={shellMenu({ nodeId: id, shell, clickOpens, rename: renaming.startSoon, actions: tileActions })} />
-        </TileCorner>
-      </div>
+      </TileHead>
       <ShellFolderChip shell={shell} />
       <span className="hybrid-tile-footer">
         <Tag className="hybrid-tile-state" data-testid="shell-tile-panes">
@@ -819,7 +821,7 @@ function ShellTile({ id, shell, selected }: { id: string; shell: Shell; selected
  * its usage limit stops it, and pressed only by the user.
  */
 function ContinueButton({ onContinue }: { onContinue(): Promise<void> }) {
-  const [pending, setPending] = useState(false);
+  const { pending, run } = usePendingAction();
   return (
     <TileButton
       className="hybrid-tile-continue"
@@ -828,10 +830,7 @@ function ContinueButton({ onContinue }: { onContinue(): Promise<void> }) {
       aria-label="Continue on credits"
       title="Continue on credits: resume its turn, for your usage credits to pay for"
       disabled={pending}
-      onClick={() => {
-        setPending(true);
-        void onContinue().finally(() => setPending(false));
-      }}
+      onClick={() => void run(onContinue)}
     />
   );
 }
@@ -896,14 +895,16 @@ function ExternalTile({ id, session }: { id: string; session: ExternalSession })
       title={`Started outside agent-board in ${session.cwd}. Double-click for its details.`}
       onDoubleClick={() => expand(id)}
     >
-      <div className="hybrid-tile-head">
-        <HarnessMark className="hybrid-tile-icon" harness={session.harness} />
-        <span className="hybrid-tile-name">{session.name}</span>
-        <TileCorner>
-          <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its details" onClick={() => expand(id)} />
-          <TileMenu entries={externalMenu(session, tileActions)} />
-        </TileCorner>
-      </div>
+      <TileHead
+        mark={<HarnessMark className="hybrid-tile-icon" harness={session.harness} />}
+        name={<span className="hybrid-tile-name">{session.name}</span>}
+        controls={
+          <>
+            <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its details" onClick={() => expand(id)} />
+            <TileMenu entries={externalMenu(session, tileActions)} />
+          </>
+        }
+      />
       <span className="hybrid-tile-branch" title={session.worktree ?? session.cwd}>
         {session.branch ?? session.cwd}
       </span>
@@ -927,19 +928,6 @@ function ExternalTile({ id, session }: { id: string; session: ExternalSession })
       </span>
       <SubagentPerch harness={session.harness} subagents={session.subagents} />
     </div>
-  );
-}
-
-/**
- * The corner of a tile's head: its actions. On the quiet tile they are laid over the end of its head and hidden at
- * rest, shown when the tile is hovered or holds the focus; with the corner always shown they sit beside the name.
- * Only their opacity changes, so nothing on the tile moves; the state lives in the footer.
- */
-function TileCorner({ children }: { children: ReactNode }) {
-  return (
-    <span className="hybrid-tile-corner">
-      <span className="hybrid-tile-actions">{children}</span>
-    </span>
   );
 }
 

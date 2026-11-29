@@ -1,12 +1,14 @@
 import { GhError, runGh, type GhOptions } from './gh.ts';
 import { listOf, nodesOf, objectOf, parseJson, stringOf } from './shape.ts';
 import { shortIssueId } from './providers.ts';
+import { ghAuthor, ghTrusted } from './pull-request-watch.ts';
 import {
   issueBranchName,
   TrackerError,
   type IssueFilters,
   type IssueListOptions,
   type Tracker,
+  type TrackerComment,
   type TrackerIssue,
   type TrackerMilestone,
   type TrackerScope,
@@ -235,6 +237,13 @@ export function createGitHubTracker(options: GitHubTrackerOptions = {}): Tracker
       if (ref === undefined) throw new TrackerError('rejected', `${id} is not a GitHub issue ID (owner/repo#number)`);
       await runGh(['issue', 'comment', ref.number, '--repo', ref.repo, '--body-file', '-'], { ...options, input: body });
     },
+    async comments(id) {
+      const ref = parseIssueId(id);
+      if (ref === undefined) throw new TrackerError('rejected', `${id} is not a GitHub issue ID (owner/repo#number)`);
+      const issue = objectOf(await gh<unknown>(['issue', 'view', ref.number, '--repo', ref.repo, '--json', 'comments']), 'the issue', 'GitHub');
+      // gh gives them oldest first.
+      return listOf<Record<string, unknown>>(issue.comments, 'the comments', 'GitHub').map(toComment);
+    },
     // `#34` with the `gh` prefix: `gh-34-short-title`.
     branchName: (issue) => issueBranchName({ ...issue, id: shortIssueId(issue) }, 'gh'),
   };
@@ -259,5 +268,17 @@ function toIssue(issue: GhIssue): TrackerIssue {
     description: issue.body ?? '',
     url: issue.url,
     state: issue.state.charAt(0) + issue.state.slice(1).toLowerCase(),
+  };
+}
+
+function toComment(comment: Record<string, unknown>): TrackerComment {
+  const { login, bot } = ghAuthor(comment.author);
+  return {
+    id: stringOf(comment, 'id', 'a comment id', 'GitHub'),
+    author: login,
+    body: typeof comment.body === 'string' ? comment.body : '',
+    at: stringOf(comment, 'createdAt', 'a comment time', 'GitHub'),
+    bot,
+    trusted: ghTrusted(comment.authorAssociation),
   };
 }

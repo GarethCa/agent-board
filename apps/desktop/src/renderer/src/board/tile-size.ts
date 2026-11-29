@@ -1,7 +1,7 @@
 // How big each compact session tile is once the user has resized it, by node id. Pure, so every rule is
 // unit-tested. The board holds the sizes in one state, saved in the daemon's view state so the tiles are the same size
 // after a restart. A tile never resized is `AGENT_TILE_SIZE` and has no entry.
-import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
+import { AGENT_TILE_SIZE, clamp } from '@agent-board/daemon/board-layout';
 
 export type TileSize = { width: number; height: number };
 
@@ -19,7 +19,7 @@ const TILE_SIZE_STEP = 8;
 
 /** `size` snapped to the step, then within the least and most a tile can be. */
 export function clampTileSize(size: TileSize): TileSize {
-  const fit = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value / TILE_SIZE_STEP) * TILE_SIZE_STEP));
+  const fit = (value: number, min: number, max: number) => clamp(Math.round(value / TILE_SIZE_STEP) * TILE_SIZE_STEP, min, max);
   return { width: fit(size.width, TILE_MIN_SIZE.width, TILE_MAX_SIZE.width), height: fit(size.height, TILE_MIN_SIZE.height, TILE_MAX_SIZE.height) };
 }
 

@@ -2046,7 +2046,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       return announced(sessionId);
     },
 
-    flag(sessionId, reason, via) {
+    flag(sessionId, reason, via, forUser) {
       const row = requireRow(sessionId);
       if (row.ended_at !== null) throw invalidParams(`${row.name} has ended`);
       const text = oneLine(reason);
@@ -2055,7 +2055,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       // Its new flag stands in place of its last, which a folding may still carry: none puts that one back.
       const earlier = underFoldings(sessionId);
       if (earlier !== undefined) unfold(sessionId, earlier.id, undefined);
-      flags.set(sessionId, { id: ++lastFlagId, reason: text, at: new Date().toISOString(), via });
+      flags.set(sessionId, { id: ++lastFlagId, reason: text, at: new Date().toISOString(), via, ...(forUser === true ? { forUser } : {}) });
       return announced(sessionId);
     },
 

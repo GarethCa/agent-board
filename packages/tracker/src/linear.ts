@@ -3,6 +3,7 @@ import {
   TrackerError,
   type IssueListOptions,
   type Tracker,
+  type TrackerComment,
   type TrackerIssue,
   type TrackerMilestone,
   type TrackerProject,
@@ -53,6 +54,9 @@ const QUERIES = {
     searchIssues(term: $term, filter: $filter, first: $first) { nodes { ${ISSUE_FIELDS} } }
   }`,
   issue: `query Issue($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} } }`,
+  comments: `query IssueComments($id: String!) {
+    issue(id: $id) { comments(first: ${MAX_PAGE}) { nodes { id body createdAt user { name displayName } botActor { name } } } }
+  }`,
   labels: 'query IssueLabels($id: String!) { issue(id: $id) { labels { nodes { name } } } }',
   link: `mutation LinkUrl($issueId: String!, $url: String!, $title: String) {
     attachmentLinkURL(issueId: $issueId, url: $url, title: $title) { success }
@@ -178,6 +182,13 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
         throw error;
       }
     },
+    async comments(id) {
+      const issue = objectOf(objectOf(await request<unknown>(QUERIES.comments, { id }), 'the issue', SOURCE).issue, 'the issue', SOURCE);
+      // Linear pages newest first by default: sorted here, whichever way it answers.
+      return nodesOf(issue, 'comments', SOURCE)
+        .map(toComment)
+        .sort((a, b) => a.at.localeCompare(b.at));
+    },
     async link(id, { url, title }) {
       await mutate(request<{ attachmentLinkURL: { success: boolean } }>(QUERIES.link, { issueId: id, url, title }));
     },
@@ -235,5 +246,23 @@ function toIssue(node: unknown): TrackerIssue {
     url: stringOf(issue, 'url', 'an issue url', SOURCE),
     state: stringOf(objectOf(issue.state, 'an issue state', SOURCE), 'name', 'an issue state', SOURCE),
     ...(project === undefined ? {} : { project: stringOf(project, 'id', 'an issue project', SOURCE) }),
+  };
+}
+
+/** A comment: a person's, by their full name (or display name), or a bot's or integration's, which has no user. */
+function toComment(node: unknown): TrackerComment {
+  const comment = objectOf(node, 'a comment', SOURCE);
+  const user = comment.user == null ? undefined : objectOf(comment.user, 'a comment author', SOURCE);
+  const botActor = comment.botActor == null ? undefined : objectOf(comment.botActor, 'a comment bot', SOURCE);
+  const named = (fields: Record<string, unknown> | undefined, key: string) =>
+    typeof fields?.[key] === 'string' && fields[key] !== '' ? (fields[key] as string) : undefined;
+  return {
+    id: stringOf(comment, 'id', 'a comment id', SOURCE),
+    author: named(user, 'name') ?? named(user, 'displayName') ?? named(botActor, 'name') ?? 'Linear',
+    body: typeof comment.body === 'string' ? comment.body : '',
+    at: stringOf(comment, 'createdAt', 'a comment time', SOURCE),
+    bot: user === undefined || botActor !== undefined,
+    // Only the workspace's own members and integrations can comment.
+    trusted: true,
   };
 }

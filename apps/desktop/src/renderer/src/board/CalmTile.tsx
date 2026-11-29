@@ -1,7 +1,7 @@
-import { useContext, useState, type CSSProperties } from 'react';
+import { useContext, type CSSProperties } from 'react';
 import { Expand } from 'lucide-react';
 import { needsYouNow, waitsForYou, type Agent } from '@agent-board/daemon/protocol';
-import { Button, EditableName, HoverCard, Spinner, useRenaming, useSlowClickRename } from '../ui';
+import { Button, EditableName, HoverCard, Spinner, usePendingAction } from '../ui';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { dropKey, dropOver as dropOverValue } from '../session/shell-moves';
 import { calmFace, technicalLine, type CalmAction } from './calm-tile';
@@ -18,14 +18,14 @@ import { useTicketChatMenu } from './use-ticket-chat-menu';
 import { useMenuBarSection } from '../keys/menu-bar-bridge';
 import { useNowForSince, useNowToward } from '../inbox/use-now';
 import { calmTimes, QUIET_TILE, tileProgress, type TileShows } from './tile-shows';
-import { useRenameRequest } from './rename';
 import { StatusMark } from './StatusMark';
 import { lookShown } from '@agent-board/daemon/character';
 import { poseOfStatus } from './tile-pose';
 import { SubagentPerch } from './SubagentPerch';
 import { ClickOpensContext, TileActionsContext, type TileActions, type TileData } from './tile';
 import { agentTileTip, answerTicket, openAgentTile } from './click-opens';
-import { lastMessageCard, nameClass, stopPropagation, TileButton, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
+import { lastMessageCard, nameClass, stopPropagation, TileButton, TileHead, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
+import { useTileRename } from './use-tile-rename';
 import { useFittedLines } from './use-fitted-lines';
 import { quickAskOf, tileDialogOf } from './quick-ask';
 import { TileQuickAsk } from './TileQuickAsk';
@@ -51,13 +51,11 @@ export function CalmTile({ id, selected, agent, repo, from, crew, crewFlags, imp
   const dropOver = dropOverValue.use();
   const jobDrop = useJobDropOver() === agent.sessionId;
   const handoffs = useContext(HandoffsContext);
-  const renaming = useRenaming(agent.name, (name) => rename({ kind: 'agent', sessionId: agent.sessionId }, name));
+  const { renaming, clicks } = useTileRename(id, agent.name, (name) => rename({ kind: 'agent', sessionId: agent.sessionId }, name), selected);
   const menu = useAgentTileMenu(id, agent, { from, implementer }, renaming.startSoon);
   // A ticket's chat: the ticket's own items lead its ⋯ menu, and Close ticket… ends it, the one place a ticket closes.
   const ticket = useTicketChatMenu(agent, helpers, [], menu.entries, ticketHead(agent).id ?? agent.name);
   useMenuBarSection('agent', selected, ticket.entries);
-  useRenameRequest(id, renaming);
-  const nameClicks = useSlowClickRename(renaming, selected);
   const fitted = useFittedLines();
   const held = useHeldJobs(agent.sessionId);
   const commands = useBoardCommands();
@@ -117,18 +115,22 @@ export function CalmTile({ id, selected, agent, repo, from, crew, crewFlags, imp
         onDoubleClick={open}
       >
         <FrostWatermark agent={agent} />
-        <div className="hybrid-tile-head calm-tile-head">
-          {startup !== null && !startup.failed && <Spinner />}
-          <EditableName className={nameClass(agent.name)} value={agent.name} title={agent.name} renaming={renaming} clicks={nameClicks} label="Agent name" />
+        <TileHead
+          look="calm"
+          mark={startup !== null && !startup.failed && <Spinner />}
+          name={<EditableName className={nameClass(agent.name)} value={agent.name} title={agent.name} renaming={renaming} clicks={clicks} label="Agent name" />}
+          // The same corner on every tile: Expand and ⋯, which holds the rest (Pop out, Fold, Rename, Stop and the like).
+          controls={
+            <>
+              <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={() => expand(id)} />
+              <TileMenu entries={ticket.entries} onOpen={menu.reread} />
+              {ticket.watches}
+            </>
+          }
+        >
           <FrostMark agent={agent} />
           <HandPlacedMark nodeId={id} />
-          {/* The same corner on every tile: Expand and ⋯, which holds the rest (Pop out, Fold, Rename, Stop and the like). */}
-          <span className="calm-tile-controls" data-testid="tile-controls">
-            <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={() => expand(id)} />
-            <TileMenu entries={ticket.entries} onOpen={menu.reread} />
-            {ticket.watches}
-          </span>
-        </div>
+        </TileHead>
         {crew !== undefined && (
           <span className="hybrid-tile-crew-count" data-testid="crew-count" title={`It started ${crew} agent${crew === 1 ? '' : 's'} on the board`}>
             {crew}
@@ -238,11 +240,7 @@ export function TicketAskButton({ chat, own, button, actions, className }: { cha
 
 /** The calm tile's one button, doing what its kind says; disabled while what it started is under way. A glance tile draws it too. */
 export function CalmButton({ action, agent, actions, open, className = 'calm-tile-action' }: { action: CalmAction; agent: Agent; actions: TileActions; open(): void; className?: string }) {
-  const [pending, setPending] = useState(false);
-  const run = (act: () => Promise<void>) => {
-    setPending(true);
-    void act().finally(() => setPending(false));
-  };
+  const { pending, run } = usePendingAction();
   const press = () => {
     switch (action.kind) {
       case 'open':
@@ -256,9 +254,9 @@ export function CalmButton({ action, agent, actions, open, className = 'calm-til
       case 'retry':
         return actions.retryAgentStart(agent.sessionId);
       case 'wake':
-        return run(() => actions.wakeAgent(agent));
+        return void run(() => actions.wakeAgent(agent));
       case 'credits':
-        return run(() => actions.continueOnCredits(agent.sessionId));
+        return void run(() => actions.continueOnCredits(agent.sessionId));
     }
   };
   return (

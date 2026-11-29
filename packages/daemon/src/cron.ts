@@ -1,7 +1,7 @@
 // Cron expressions for schedules: the standard five fields, in the daemon's local time. Pure and free of Node imports,
 // so the app's schedule editor can check an expression and show its next run as it is typed.
 
-import { STILL_WORKING, STUCK_CLOCK_SKIPS, WAITING_FOR_YOU, type ClockSkips, type ClockStatus } from './protocol.ts';
+import { STILL_WORKING, STUCK_CLOCK_SKIPS, WAITING_FOR_YOU, type ClockSkips, type ClockStatus, type ScheduleRun } from './protocol.ts';
 
 /** A cron expression that can't be used, with a message that says why. */
 export class CronError extends Error {
@@ -294,6 +294,67 @@ export function stuckFlagReason(name: string, skips: ClockSkips, now: Date): str
   const hours = Math.floor(minutes / 60);
   const lasted = hours === 0 ? `${minutes}m` : `${hours}h ${minutes % 60}m`;
   return `${name} has been working for at least ${lasted} without a turn ending; its check-ins are being skipped (×${skips.count} since ${sinceWords(new Date(skips.since), now)})`;
+}
+
+/** A clock's latest skips in a row as its agent waited for you: how many, and when the first fired. */
+export interface WaitingSkips {
+  count: number;
+  since: string;
+}
+
+/** The key a clock keeps once the wait on you it flagged is over, within that run of skips (`clockFlagStep`). */
+const WAIT_OVER = 'wait over';
+
+/**
+ * What a clock that messages its agent does about its flag on it after a fire (`clockFlagStep`). It takes down the flag
+ * it raised in that run of skips, if any, keeps `key` for the run, and then raises a flag, for the reason `why`:
+ *
+ * - `held`, for the user, as the agent's wait on them holds its check-ins;
+ * - `stuck`, as its turn looks stuck over `skips`;
+ * - none (null), once the wait it flagged is over.
+ */
+export type ClockFlagStep =
+  | { raise: 'held'; key: string; waiting: WaitingSkips; why: string }
+  | { raise: 'stuck'; key: 'stuck'; skips: ClockSkips; why: string }
+  | { raise: null; key: typeof WAIT_OVER };
+
+/**
+ * The step a clock that messages its agent takes after a fire (`ClockFlagStep`), or null for none: from its skips in a
+ * row (`skips`), its latest runs (`runs`, newest first), the latest of its skips as the agent waited for you, however
+ * many (`waiting`), and the key it keeps for that run of skips (`kept`).
+ *
+ * - `STUCK_CLOCK_SKIPS` or more waiting skips, the latest, raise a flag for that wait, once: no check-in reaches the
+ *   agent until you answer its question, permission prompt or plan, which a typed check-in must never answer. A stuck
+ *   turn's flag before it gives way to it.
+ * - Once that wait is over (answered, it works on), its flag goes. Only the skips after it count towards a stuck turn:
+ *   one that goes on after your answer has been stuck no longer than that. A new wait raises its own flag.
+ * - Otherwise skips that look stuck (`looksStuck`) raise one flag for the run.
+ */
+export function clockFlagStep(skips: ClockSkips | null, runs: readonly ScheduleRun[], waiting: WaitingSkips | null, kept: string | undefined): ClockFlagStep | null {
+  if (skips === null) return null;
+  if (waiting !== null && waiting.count >= STUCK_CLOCK_SKIPS) {
+    const key = `held:${waiting.since}`;
+    return key === kept ? null : { raise: 'held', key, waiting, why: `waiting for you, ${waiting.count} times in a row` };
+  }
+  if (kept?.startsWith('held:') === true) return { raise: null, key: WAIT_OVER };
+  if (kept !== undefined && kept !== WAIT_OVER) return null;
+  const counted = kept === WAIT_OVER ? skipsAfterWait(runs) : skips;
+  if (!looksStuck(counted)) return null;
+  return { raise: 'stuck', key: 'stuck', skips: counted!, why: `${counted!.count} times in a row while it was mid-turn` };
+}
+
+/** A clock's latest skips in a row after the last it skipped as its agent waited for you, from its runs, newest first. */
+function skipsAfterWait(runs: readonly ScheduleRun[]): ClockSkips | null {
+  let count = 0;
+  while (count < runs.length && runs[count]!.outcome === 'skipped' && runs[count]!.reason !== WAITING_FOR_YOU) count++;
+  if (count === 0) return null;
+  const reasons = [...new Set(runs.slice(0, count).map((run) => run.reason ?? ''))];
+  return { count, since: runs[count - 1]!.firedAt, reasons };
+}
+
+/** What the flag on an agent whose check-ins wait on your answer says: how many were skipped, since when. */
+export function heldFlagReason(name: string, waiting: WaitingSkips, now: Date): string {
+  return `${name} is waiting for your answer; its check-ins are being skipped until you give one (×${waiting.count} since ${sinceWords(new Date(waiting.since), now)})`;
 }
 
 /** How a clock's last run went, for `schedule list`: `last started`, or its skips in a row; undefined before its first. */

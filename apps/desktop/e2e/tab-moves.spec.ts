@@ -231,7 +231,7 @@ test("a pane of a shell tile's split drags out onto the board as a shell tile of
     await setClickOpens(window, 'Expand in place');
     await newShellInZone(window);
     await expect(shellTiles(window)).toHaveCount(1);
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: /^(Close session window|Done, close)/u }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
     await shellTiles(window).dblclick();
     const tileWindow = window.getByTestId('expanded-tile');
     // Its own panes split from its details, tmux-style.
@@ -284,9 +284,10 @@ test("a shell tab drags out of an agent's session window onto the board beside i
     // Not zoomed out to make room: a click on the board's chrome would minimise the window.
     const beside = await bareBoardInView(window, { x: 20, y: 12 });
     expect(beside).toBeDefined();
-    await dragTo(tabNamed(implWindow, 'sh'), beside!);
+    await dragTo(tabNamed(implWindow, 'Shell'), beside!);
     await expect(shellTiles(window)).toHaveCount(1);
-    await expect(tabsOf(implWindow)).toHaveCount(1);
+    // Alone again, the agent has no row.
+    await expect(tabsOf(implWindow)).toHaveCount(0);
     await expect(implWindow).toBeVisible();
     expect(await running(window, pane)).toBe(true);
 
@@ -320,20 +321,16 @@ test("a window's tabs drag onto a pane's edge to split it and onto another pane'
     await expect(agentView).toContainText('Which database should I use', { timeout: TURN_MS });
     // Its terminal is tagged, to tell that the moves keep it, attached, rather than mounting it afresh.
     await agentView.locator('.xterm').evaluate((element) => ((element as HTMLElement).dataset.kept = 'yes'));
-    // The agent's own tab, alone, let go in the middle of its pane, stays where it is, and nothing throws.
-    const errors: string[] = [];
-    window.on('pageerror', (error) => errors.push(error.message));
-    await dragTo(tabNamed(win, tabText('claude')), await middleOf(agentView));
-    await expect(tabsOf(win)).toHaveText([tabText('claude')]);
-    expect(errors).toEqual([]);
+    // Alone, the agent has no row; with shells beside it, its own tab is named for its view.
+    await expect(tabsOf(win)).toHaveCount(0);
     await window.keyboard.press(windowKey('t'));
     await window.keyboard.press(windowKey('t'));
-    await expect(tabsOf(win)).toHaveText([tabText('claude'), 'sh', 'sh 2']);
+    await expect(tabsOf(win)).toHaveText(['Terminal', 'sh', 'sh 2']);
     // A tab dropped back where it is stays: let go on its own strip or in the middle of its pane.
     await dragTo(tabNamed(win, 'sh 2'), await middleOf(shownViews(win)));
-    await expect(tabsOf(win)).toHaveText([tabText('claude'), 'sh', 'sh 2']);
+    await expect(tabsOf(win)).toHaveText(['Terminal', 'sh', 'sh 2']);
     // The agent's own tab has no ×; every other does.
-    await expect(tabNamed(win, tabText('claude')).getByRole('button', { name: `Close ${tabText('claude')}` })).toHaveCount(0);
+    await expect(tabNamed(win, 'Terminal').getByRole('button', { name: 'Close Terminal' })).toHaveCount(0);
 
     // Onto the right edge of its pane: a new pane there, holding and showing it.
     await dragTo(tabNamed(win, 'sh 2'), await nearEdge(shownViews(win), 'right'));
@@ -353,9 +350,10 @@ test("a window's tabs drag onto a pane's edge to split it and onto another pane'
     await expect(panesOf(win).nth(0).getByTestId('session-tab')).toHaveText([tabText('claude')]);
     await expect(panesOf(win).nth(1).getByTestId('session-tab')).toHaveText(['sh 2', 'sh']);
     await dragTo(tabNamed(win, tabText('claude')), await middleOf(panesOf(win).nth(1).getByTestId('session-tabs')));
+    // One pane again, its tabs are the row's: the agent's own first, as a row has it, then its shells as the pane holds them.
     await expect(panesOf(win)).toHaveCount(0);
-    await expect(tabsOf(win)).toHaveText(['sh 2', 'sh', tabText('claude')]);
-    await expect(tabNamed(win, tabText('claude'))).toHaveAttribute('data-active', 'true');
+    await expect(tabsOf(win)).toHaveText(['Terminal', 'sh 2', 'sh']);
+    await expect(tabNamed(win, 'Terminal')).toHaveAttribute('data-active', 'true');
     await expect(agentView.locator('.xterm[data-kept="yes"]')).toHaveCount(1);
 
     // + shows another agent's session as a tab, its own still: × only takes the tab away.
@@ -465,7 +463,7 @@ test("a window whose shells can't be listed, or whose layout can't be read, says
     await expect(tabsOf(win)).toHaveCount(2);
     await window.keyboard.press(windowKey('d'));
     await expect(panesOf(win)).toHaveCount(2);
-    await win.getByRole('button', { name: /^(Close session window|Done, close)/u }).click();
+    await win.getByRole('button', { name: 'Close session window' }).click();
     const owner = { kind: 'agent', id: impl!.sessionId } as const;
     const kept = await window.evaluate((owner) => globalThis.window.agentBoard.shells.windowLayout(owner), owner);
     expect(kept).not.toBeNull();
@@ -489,7 +487,7 @@ test("a window whose shells can't be listed, or whose layout can't be read, says
     await window.waitForTimeout(1500);
     expect(await saves()).toBe(0);
     await expect(win.getByTestId('session-window-status')).toContainText('could not list the shells');
-    await win.getByRole('button', { name: /^(Close session window|Done, close)/u }).click();
+    await win.getByRole('button', { name: 'Close session window' }).click();
 
     // Its layout can't be read either: it says so, and still saves nothing.
     await app.evaluate(({ ipcMain }) => {

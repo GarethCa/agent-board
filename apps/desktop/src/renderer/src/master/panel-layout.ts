@@ -1,6 +1,7 @@
 // How the Captain's panel is sized (ADR-0019): its width, dragged on its left edge, the height of its For you list,
 // dragged on the line under it, and which sections are folded. Each is one preference for every window of the app,
 // kept in localStorage, so a reload or a restart finds the panel as it was left.
+import { clamp } from '@agent-board/daemon/board-layout';
 import { useSyncExternalStore } from 'react';
 import { storedValue } from '../stored-value';
 
@@ -26,14 +27,14 @@ export const maxPanelWidth = (boardWidth: number, taken = 0): number =>
 /** The width clamped to the limits, or the default if it isn't a number. */
 export function clampPanelWidth(width: number, boardWidth: number, taken = 0): number {
   if (!Number.isFinite(width)) return DEFAULT_PANEL_WIDTH;
-  return Math.min(maxPanelWidth(boardWidth, taken), Math.max(MIN_PANEL_WIDTH, Math.round(width)));
+  return clamp(Math.round(width), MIN_PANEL_WIDTH, maxPanelWidth(boardWidth, taken));
 }
 
 /** The most the For you list takes of a panel this tall: the rest keeps the header, the other sections and a chat. */
 export const maxForYouHeight = (panelHeight: number, others: number): number => Math.max(MIN_FOR_YOU_HEIGHT, panelHeight - others - MIN_CHAT_HEIGHT);
 
 export function clampForYouHeight(height: number, max: number): number {
-  return Math.min(max, Math.max(MIN_FOR_YOU_HEIGHT, Math.round(height)));
+  return clamp(Math.round(height), MIN_FOR_YOU_HEIGHT, max);
 }
 
 /** The panel is never shorter than this when its bottom edge is dragged up. */

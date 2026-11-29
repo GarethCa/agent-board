@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { LibraryPrefab, Zone, ZoneTracker } from '@agent-board/daemon/protocol';
-import { crewStartBlock, takesTicket, ticketLookupHint, ticketStartBlock } from './start-checks';
+import type { BoardItem, LibraryPrefab, Zone, ZoneTracker } from '@agent-board/daemon/protocol';
+import { crewQueues, crewStartBlock, runsAgain, takesQueue, takesTicket, ticketLookupHint, ticketStartBlock } from './start-checks';
 
 const zone = (fields: Partial<Zone> = {}): Zone => ({ id: 'z1', name: 'web', repoRoot: '/code/web', defaultRepo: null, tracker: null, ...fields }) as Zone;
 const group = zone({ id: 'g1', name: 'Local Banking', repoRoot: null });
@@ -23,16 +23,57 @@ describe('the crew prompt’s Start', () => {
     expect(crewStartBlock({ zones: [zone()], zone: zone(), repo: undefined, prompt: '  ', ticket: undefined })).toEqual({ box: 'work', reason: 'Say what it should do.' });
   });
 
-  it('starts a prefab that takes a ticket on its ticket alone, with no tracker linked', () => {
+  it('starts a prefab that takes a ticket on its ticket alone, with no tracker linked, and never without it', () => {
     expect(crewStartBlock({ zones: [zone()], zone: zone(), repo: undefined, prompt: '', ticket: 'ABC-12' })).toBeUndefined();
-    expect(crewStartBlock({ zones: [zone()], zone: zone(), repo: undefined, prompt: '', ticket: '' })).toEqual({
-      box: 'work',
-      reason: 'Give it its ticket, or say what it should do.',
-    });
+    const noTicket = { box: 'work', reason: 'Give it its ticket.' };
+    expect(crewStartBlock({ zones: [zone()], zone: zone(), repo: undefined, prompt: '', ticket: '' })).toEqual(noTicket);
+    // Its ticket is its work: a prompt doesn't stand in for it, nor do a clock's ticks.
+    expect(crewStartBlock({ zones: [zone()], zone: zone(), repo: undefined, prompt: 'Add a footer', ticket: ' ' })).toEqual(noTicket);
+    expect(crewStartBlock({ zones: [zone()], zone: zone(), repo: undefined, prompt: '', ticket: '', runsAgain: true })).toEqual(noTicket);
   });
 
   it('asks for a zone when the board has none', () => {
     expect(crewStartBlock({ zones: [], zone: undefined, repo: undefined, prompt: 'Add a footer', ticket: undefined })?.box).toBe('zone');
+  });
+});
+
+describe('a prefab that takes a queue', () => {
+  const item = (id: string, zoneId: string | null, data: Record<string, unknown>) => ({ id, kind: 'queue', zoneId, data }) as unknown as BoardItem;
+  const items = [
+    item('q1', 'z1', { title: 'web jobs', audience: 'agents' }),
+    item('q2', 'z1', { title: 'To look at', audience: 'user' }),
+    item('q3', 'z2', { title: 'api jobs', audience: 'agents' }),
+    item('q4', 'z1', { title: 'Paused', audience: 'agents', noAgents: true }),
+    { ...item('n1', 'z1', {}), kind: 'sticky' } as BoardItem,
+  ];
+
+  it('knows a queue or a clock makes a crew that runs again', () => {
+    expect(takesQueue({ inputs: [{ id: 'jobs', kind: 'queue' }] } as Pick<LibraryPrefab, 'inputs'>)).toBe(true);
+    expect(takesQueue({ inputs: [{ id: 'issue', kind: 'ticket' }] } as Pick<LibraryPrefab, 'inputs'>)).toBe(false);
+    expect(runsAgain({ inputs: [{ id: 'morning', kind: 'clock' }] } as Pick<LibraryPrefab, 'inputs'>)).toBe(true);
+    expect(runsAgain({ inputs: [{ id: 'jobs', kind: 'queue' }] } as Pick<LibraryPrefab, 'inputs'>)).toBe(true);
+    expect(runsAgain({ inputs: [{ id: 'issue', kind: 'ticket' }] } as Pick<LibraryPrefab, 'inputs'>)).toBe(false);
+  });
+
+  it('offers the agents’ queues in its zone', () => {
+    expect(crewQueues(items, 'z1')).toEqual([{ id: 'q1', title: 'web jobs' }]);
+    expect(crewQueues(items, 'z2')).toEqual([{ id: 'q3', title: 'api jobs' }]);
+    expect(crewQueues(items, undefined)).toEqual([]);
+  });
+
+  it('starts with its queue picked and no prompt: its jobs are its work', () => {
+    expect(crewStartBlock({ zones: [zone()], zone: zone(), repo: undefined, prompt: '', ticket: undefined, queue: 'q1', runsAgain: true })).toBeUndefined();
+  });
+
+  it('says to add a queue when its zone has none for agents', () => {
+    expect(crewStartBlock({ zones: [zone()], zone: zone(), repo: undefined, prompt: 'Triage', ticket: undefined, queue: null, runsAgain: true })).toEqual({
+      box: 'queue',
+      reason: 'web has no queue for agents: add one first.',
+    });
+  });
+
+  it('starts a crew with a clock on no prompt', () => {
+    expect(crewStartBlock({ zones: [zone()], zone: zone(), repo: undefined, prompt: '', ticket: undefined, runsAgain: true })).toBeUndefined();
   });
 });
 

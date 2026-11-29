@@ -9,7 +9,7 @@ import {
   ORCHESTRATOR_ROLE,
   type CrewPrefab,
   type Effort,
-  type Harness,
+  HARNESS_LABELS,
   type LibraryPrefab,
   type PrefabMember,
   type PrefabStart,
@@ -23,7 +23,6 @@ import { PrefabIcon, RoleIcon } from './icons';
 import { DECISION, draftProblems, MAX_PREFAB_NAME, modelChoice, readModelChoice, flowLayout, flowSentence, memberLabel, memberModel, newMember, NODE, promptMember, type FlowNode } from './prefab-flow';
 import { graphFields } from './prefab-board';
 
-const HARNESS_NAMES: Record<Harness, string> = { claude: 'Claude', codex: 'Codex' };
 /** Reasoning, short enough for one segmented row. */
 const EFFORT_SHORT: Record<Effort, string> = { ...EFFORT_LABELS, xhigh: 'X-high' };
 /** What the Starts row says the picked start means. */
@@ -425,11 +424,11 @@ function Inspector({ member, draft, onChange, onRemove }: { member: PrefabMember
             }}
           >
             {(['claude', 'codex'] as const).map((harness) => (
-              <optgroup key={harness} label={HARNESS_NAMES[harness]}>
-                <option value={modelChoice(harness, null)}>{HARNESS_NAMES[harness]} · its default</option>
+              <optgroup key={harness} label={HARNESS_LABELS[harness]}>
+                <option value={modelChoice(harness, null)}>{HARNESS_LABELS[harness]} · its default</option>
                 {[...MODELS[harness], ...(harness === member.harness ? models.filter((model) => !MODELS[harness].includes(model)) : [])].map((model) => (
                   <option key={model} value={modelChoice(harness, model)}>
-                    {HARNESS_NAMES[harness]} · {model}
+                    {HARNESS_LABELS[harness]} · {model}
                   </option>
                 ))}
               </optgroup>

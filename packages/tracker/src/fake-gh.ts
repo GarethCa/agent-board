@@ -329,6 +329,12 @@ function issueJson(issue: FakeGitHubIssue) {
     ...issue,
     url: `https://github.com/${issue.repo}/issues/${issue.number}`,
     labels: (issue.labels ?? []).map((name) => ({ name })),
+    comments: (issue.comments ?? []).map(({ author, bot = false, association = 'MEMBER', ...comment }, index) => ({
+      ...comment,
+      id: `IC_fake${issue.number}_${index + 1}`,
+      author: { login: author, is_bot: bot },
+      authorAssociation: association,
+    })),
   };
 }
 

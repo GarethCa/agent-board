@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { launch, setClickOpens, SHELL_ENV, zoneNamed, zones } from './agent-helpers.ts';
+import { viewSettled } from './board-helpers.ts';
 import { removeDataDir, tempDataDir, test } from './launch.ts';
 
 /** The gap the board's arrange keeps between zones (Roomy). */
@@ -109,9 +110,14 @@ test('Arrange the board keeps a zone at its own size while a tile in it is expan
     await expect(window.getByTestId('expanded-tile')).toHaveCount(1);
     // Drawn round the expanded tile, the zone is bigger than its saved size.
     await expect.poll(async () => (await zoneNamed(window, 'small').boundingBox())!.width).toBeGreaterThan(400);
+    // Opened, the tile may take the view with it: a right-click at a fixed point could then land on its zone, whose menu
+    // has no Arrange. The board menu is where it is, however the view moved.
+    await viewSettled(window);
 
-    await window.locator('.react-flow__pane').click({ button: 'right', position: { x: 60, y: 700 } });
-    await window.getByRole('menuitem', { name: 'Arrange the board' }).click();
+    await window.getByRole('button', { name: 'Board menu' }).click();
+    await window.getByRole('button', { name: 'Arrange the board' }).click();
+    // Still expanded, so the zone is still drawn bigger than its saved size: what the sizes below are checked against.
+    await expect(window.getByTestId('expanded-tile')).toHaveCount(1);
     await expect.poll(async () => (await zoneLayouts(window)).beside!.x).not.toBe(before.beside!.x);
     for (const [name, rect] of Object.entries(await zoneLayouts(window))) {
       expect({ width: rect.width, height: rect.height }).toEqual({ width: before[name]!.width, height: before[name]!.height });

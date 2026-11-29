@@ -6,6 +6,7 @@ export {
   type IssueLink,
   type IssueListOptions,
   type Tracker,
+  type TrackerComment,
   type TrackerErrorKind,
   type TrackerIssue,
   type TrackerMilestone,

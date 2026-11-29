@@ -40,7 +40,7 @@ import { folderPath } from './repo-zone.ts';
 import { boardCaller, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
 import type { OrchestratorAccess } from './orchestrator-types.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
-import { cronWords, looksStuck, sinceWords, stuckFlagReason } from './cron.ts';
+import { clockFlagStep, cronWords, heldFlagReason, sinceWords, stuckFlagReason } from './cron.ts';
 import { createScheduleHost, type FiringClock, type Fired, type OpenRun, type RunPatch, type ScheduleHost } from './schedules.ts';
 import { clockName, markClock } from './sender-marker.ts';
 import { cutText } from './text-words.ts';
@@ -294,30 +294,30 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
   const selectMadeBy = options.db.prepare("SELECT made_by FROM board_items WHERE kind = 'clock' AND id = ?");
   const markMadeBy = options.db.prepare('UPDATE board_items SET made_by = ? WHERE id = ?');
   /**
-   * The flag each clock raised on its agent, whose turn looked stuck, and the run of skips it raised it for: by the
-   * flag's id (null when the agent had a flag already), so one the agent has since replaced stays, and by the run's
-   * start, so that run never raises it again.
+   * The flag each clock raised on its agent, whose turn looked stuck or whose wait on you held its check-ins, and the run
+   * of skips it raised it for: by the flag's id (null when the agent had a flag already), so one the agent has since
+   * replaced stays, by the run's start, and by what it was for (`key`), so that run never raises it again for the same.
    */
-  const stuckFlags = new Map<string, { sessionId: string; flagId: number | null; since: string }>();
+  const clockFlags = new Map<string, { sessionId: string; flagId: number | null; since: string; key: string }>();
   /** Takes down the flag a clock raised, unless the agent or the user has replaced or cleared it since. */
-  const lowerStuck = (clockId: string) => {
-    const raised = stuckFlags.get(clockId);
+  const lowerClockFlag = (clockId: string) => {
+    const raised = clockFlags.get(clockId);
     if (raised === undefined) return;
     const agent = agents.get(raised.sessionId);
     if (raised.flagId !== null && agent?.endedAt === null && agent.flag?.id === raised.flagId) agents.clearFlag(raised.sessionId);
   };
   /** A clock that no longer messages the agent it flagged (deleted, turned off, joined to another) takes its flag down. */
-  const dropStuck = (clockId: string) => {
-    const raised = stuckFlags.get(clockId);
+  const dropClockFlag = (clockId: string) => {
+    const raised = clockFlags.get(clockId);
     if (raised === undefined) return;
     const data = clockOf(clockId)?.data;
     if (data !== undefined && data.enabled && data.does === 'message' && data.agent === raised.sessionId) return;
-    lowerStuck(clockId);
-    stuckFlags.delete(clockId);
+    lowerClockFlag(clockId);
+    clockFlags.delete(clockId);
   };
   /**
    * The reason the agent flagged you for a look while `run` went on, if it did: its own flag, raised since the run went
-   * off, and not one a clock raised for a stuck turn.
+   * off, and not one a clock raised (`clockFlagStep`).
    */
   const runFlag = (agent: Agent | undefined, run: OpenRun): string | null => {
     const flag = agent?.flag;
@@ -325,35 +325,41 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     // After a restart, which forgets the flag it had as the run fired, one raised before the run isn't the run's.
     const before = flagAtFire.get(run.runId);
     if (before === undefined ? flag.at < run.firedAt : flag.id === before) return null;
-    for (const raised of stuckFlags.values()) if (raised.flagId === flag.id) return null;
+    for (const raised of clockFlags.values()) if (raised.flagId === flag.id) return null;
     return flag.reason;
   };
 
   /**
-   * A clock that messages its agent flags it once its skips in a row look stuck (`looksStuck`): no check-in can reach
-   * it. A flag the agent already has is left as it is. The flag goes once a check-in reaches the agent again, or its
-   * turn ends, unless the agent or the user has replaced or cleared it; that run of skips doesn't raise it again.
+   * A clock that messages its agent flags it once no check-in can reach it (`clockFlagStep`): for the user, as its
+   * latest skips in a row waited for you, on its own question, permission prompt or plan, which a typed check-in must
+   * never answer, and which only the user can answer, though it has an orchestrator; or as its skips in a row look stuck
+   * mid-turn. Either way the flag is a new request in the needs-you inbox, which the app raises a notification for, so a
+   * wait nobody answers doesn't hold the clock unseen. A flag the agent already has is left as it is. The flag goes once
+   * a check-in reaches the agent again, its turn ends or the wait it was for is over, unless the agent or the user has
+   * replaced or cleared it; that run of skips doesn't raise it again for the same.
    */
   const afterFire = (firing: FiringClock, status: ClockStatus) => {
     const sessionId = firing.data.does === 'message' ? firing.data.agent : null;
     if (sessionId === null) return;
     const skips = status.skips;
-    const raised = stuckFlags.get(firing.id);
+    const raised = clockFlags.get(firing.id);
     if (raised !== undefined && raised.since !== skips?.since) {
-      lowerStuck(firing.id);
-      stuckFlags.delete(firing.id);
+      lowerClockFlag(firing.id);
+      clockFlags.delete(firing.id);
     }
-    if (!looksStuck(skips) || stuckFlags.has(firing.id)) return;
+    const step = clockFlagStep(skips, status.runs, schedules.waitingSkips(firing.id), clockFlags.get(firing.id)?.key);
+    if (step === null) return;
+    lowerClockFlag(firing.id);
+    const kept = { sessionId, flagId: null, since: skips!.since, key: step.key };
+    clockFlags.set(firing.id, kept);
     const agent = agents.get(sessionId);
-    if (agent === undefined || agent.endedAt !== null) return;
     // A flag it already has asks for a look as it is: that run of skips is not news again once the user has looked.
-    if (agent.flag !== null) {
-      stuckFlags.set(firing.id, { sessionId, flagId: null, since: skips!.since });
-      return;
-    }
-    const flagged = agents.flag(sessionId, stuckFlagReason(agent.name, skips!, new Date(options.clock.now())), null);
-    if (flagged.flag !== null) stuckFlags.set(firing.id, { sessionId, flagId: flagged.flag.id, since: skips!.since });
-    log(`clock ${firing.id} flagged ${sessionId}: skipped ${skips!.count} times in a row while it was mid-turn`);
+    if (step.raise === null || agent === undefined || agent.endedAt !== null || agent.flag !== null) return;
+    const now = new Date(options.clock.now());
+    const reason = step.raise === 'held' ? heldFlagReason(agent.name, step.waiting, now) : stuckFlagReason(agent.name, step.skips, now);
+    const flagged = agents.flag(sessionId, reason, null, step.raise === 'held');
+    if (flagged.flag !== null) clockFlags.set(firing.id, { ...kept, flagId: flagged.flag.id });
+    log(`clock ${firing.id} flagged ${sessionId}: skipped ${step.why}`);
   };
 
   const schedules = createScheduleHost({
@@ -515,7 +521,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
 
   function turnEnded(sessionId: string) {
     // A stuck turn that ends is no longer stuck.
-    for (const [clockId, raised] of stuckFlags) if (raised.sessionId === sessionId) lowerStuck(clockId);
+    for (const [clockId, raised] of clockFlags) if (raised.sessionId === sessionId) lowerClockFlag(clockId);
     const run = schedules.runOf(sessionId);
     if (run === undefined || finishing.has(sessionId)) return;
     // A turn that ended asking the user something isn't the end of its work: it waits for them, its run going on.
@@ -539,7 +545,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
    * perhaps the user's own, settles it, nor hibernates its agent after it.
    */
   function turnCut(sessionId: string, why: string) {
-    for (const [clockId, raised] of stuckFlags) if (raised.sessionId === sessionId) lowerStuck(clockId);
+    for (const [clockId, raised] of clockFlags) if (raised.sessionId === sessionId) lowerClockFlag(clockId);
     const run = schedules.runOf(sessionId);
     if (run === undefined || (run.fresh && !ownsRun(run, sessionId))) return;
     schedules.updateRun(run.runId, { outcome: 'failed', reason: why, finishedAt: now() });
@@ -822,10 +828,10 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     onEvent(event) {
       if (event.type === 'item.updated' && event.item.kind === 'clock') {
         schedules.replan(event.item.id);
-        dropStuck(event.item.id);
+        dropClockFlag(event.item.id);
       } else if (event.type === 'item.removed') {
         schedules.replan(event.id);
-        dropStuck(event.id);
+        dropClockFlag(event.id);
       }
       else if (event.type === 'agent.updated') {
         noteFlag(event.agent);

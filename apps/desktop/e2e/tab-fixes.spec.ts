@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { launch, sessionWindow, showTerminalView, spawnAgent, tile, TURN_MS, windowKey } from './agent-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, classicOnly, test, tabText } from './launch.ts';
+import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 const tabs = (page: Page) => sessionWindow(page).getByTestId('session-tab');
@@ -24,34 +24,37 @@ async function openAgent(page: Page, app: Parameters<typeof pickFolderNext>[0], 
   await expect(shownScreen(page)).toContainText('Which database should I use', { timeout: TURN_MS });
 }
 
-test("Chat picked while a shell tab shows brings the agent's own tab forward in its chat, and its shell tabs stay terminals", async () => {
-  // About Classic's Terminal / Chat switch in the pane strip; the Simplified window's header switch has its own spec.
-  classicOnly();
+test("Chat picked in the header while a shell tab shows turns the agent's own tab to its chat, and its shell tabs stay terminals", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
   try {
     await openAgent(window, app, repo);
     await window.keyboard.press(windowKey('t'));
-    await expect(tabNamed(window, 'sh')).toHaveAttribute('data-active', 'true');
+    await expect(tabNamed(window, 'Shell')).toHaveAttribute('data-active', 'true');
 
+    // The header's switch is for the agent: the shell tab stays on, a terminal, and the agent's own tab is now its chat.
     const chat = sessionWindow(window).getByTestId('chat-view');
     const composer = sessionWindow(window).getByLabel('Message to the agent');
-    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
-    await expect(tabNamed(window, tabText('claude'))).toHaveAttribute('data-active', 'true');
+    await sessionWindow(window).locator('.session-window-head').getByRole('group', { name: 'View of every agent in this pop-up' }).getByRole('button', { name: 'Chat' }).click();
+    await expect(tabNamed(window, 'Shell')).toHaveAttribute('data-active', 'true');
+    await expect(tabNamed(window, 'Chat')).toHaveCount(1);
+    await expect(chat).toBeHidden();
+    await expect(shown(window).locator('.xterm')).toBeVisible();
+    // A shell tab has no message box or chat actions for the agent under it.
+    await expect(composer).toHaveCount(0);
+    await expect(sessionWindow(window).getByRole('button', { name: 'Expand all' })).toHaveCount(0);
+
+    await tabNamed(window, 'Chat').getByRole('tab').click();
     await expect(chat).toBeVisible();
     await expect(chat.getByTestId('chat-assistant')).toHaveText(['Which database should I use, Postgres or SQLite?']);
     await expect(composer).toBeVisible();
 
-    // A shell tab stays a terminal, with no message box or chat actions for the agent under it.
-    await tabNamed(window, 'sh').getByRole('tab').click();
+    // Its shell, a terminal again, and back on the agent's tab, its chat.
+    await tabNamed(window, 'Shell').getByRole('tab').click();
     await expect(chat).toBeHidden();
-    await expect(shown(window).locator('.xterm')).toBeVisible();
     await expect(composer).toHaveCount(0);
-    await expect(sessionWindow(window).getByRole('button', { name: 'Expand all' })).toHaveCount(0);
-
-    // Back on the agent's tab, its chat again.
-    await tabNamed(window, tabText('claude')).getByRole('tab').click();
+    await tabNamed(window, 'Chat').getByRole('tab').click();
     await expect(chat).toBeVisible();
     await expect(composer).toBeVisible();
   } finally {
@@ -69,12 +72,13 @@ test('a shell tab closes by ⌘W, a middle-click or its ×, asking first while i
     await openAgent(window, app, repo);
     const ask = window.getByRole('alertdialog', { name: 'Close tab?' });
 
-    // The agent's own tab has no close.
-    await expect(tabNamed(window, tabText('claude')).getByRole('button', { name: /^Close/ })).toHaveCount(0);
+    // Alone, the agent has no row, so no tab to close.
+    await expect(tabs(window)).toHaveCount(0);
 
-    // ⌘W on a live shell asks; Cancel keeps it.
+    // ⌘W on a live shell asks; Cancel keeps it. Beside it, the agent's own tab has no ×.
     await window.keyboard.press(windowKey('t'));
-    await expect(tabNamed(window, 'sh')).toHaveAttribute('data-active', 'true');
+    await expect(tabNamed(window, 'Shell')).toHaveAttribute('data-active', 'true');
+    await expect(tabNamed(window, 'Terminal').getByRole('button', { name: /^Close/ })).toHaveCount(0);
     const first = await shown(window).getByTestId('shell-pane').getAttribute('data-session-id');
     await window.keyboard.press(windowKey('w'));
     await expect(ask).toBeVisible();
@@ -83,12 +87,12 @@ test('a shell tab closes by ⌘W, a middle-click or its ×, asking first while i
     await expect(tabs(window)).toHaveCount(2);
     await expect(paneInput(window)).toBeFocused();
 
-    // Asked again and confirmed, the tab goes, its shell ends, and the agent's tab shows.
+    // Asked again and confirmed, the tab goes, its shell ends, and the agent shows alone again, with no row.
     await window.keyboard.press(windowKey('w'));
     await ask.getByRole('button', { name: 'Close tab' }).click();
-    await expect(tabs(window)).toHaveCount(1);
+    await expect(tabs(window)).toHaveCount(0);
     await expect.poll(async () => (await liveSessions(window)).some((session) => session.id === first)).toBe(false);
-    await expect(tabNamed(window, tabText('claude'))).toHaveAttribute('data-active', 'true');
+    await expect(shownScreen(window)).toContainText('Which database should I use');
     // The keyboard goes to the tab now showing, so the window's shortcuts still work.
     await expect(paneInput(window)).toBeFocused();
 
@@ -99,25 +103,26 @@ test('a shell tab closes by ⌘W, a middle-click or its ×, asking first while i
     expect(window.isClosed()).toBe(false);
     await expect(tile(window)).toHaveCount(1);
     await tile(window).dblclick();
-    await expect(tabs(window)).toHaveCount(1);
+    // Alone again, the agent has no row.
+    await expect(tabs(window)).toHaveCount(0);
 
     // A middle-click asks too.
     await window.keyboard.press(windowKey('t'));
-    await expect(tabNamed(window, 'sh')).toHaveAttribute('data-active', 'true');
-    await tabNamed(window, 'sh').getByRole('tab').click({ button: 'middle' });
+    await expect(tabNamed(window, 'Shell')).toHaveAttribute('data-active', 'true');
+    await tabNamed(window, 'Shell').getByRole('tab').click({ button: 'middle' });
     await ask.getByRole('button', { name: 'Close tab' }).click();
-    await expect(tabs(window)).toHaveCount(1);
+    await expect(tabs(window)).toHaveCount(0);
 
     // A tab whose shell has ended closes at once, by its ×.
     await window.keyboard.press(windowKey('t'));
-    await expect(tabNamed(window, 'sh')).toHaveAttribute('data-active', 'true');
+    await expect(tabNamed(window, 'Shell')).toHaveAttribute('data-active', 'true');
     await shown(window).getByTestId('session-terminal').click();
     await window.keyboard.type('exit');
     await window.keyboard.press('Enter');
     await expect(sessionWindow(window).getByTestId('session-window-status')).toContainText('exited');
-    await tabNamed(window, 'sh').getByRole('button', { name: 'Close sh' }).click();
+    await tabNamed(window, 'Shell').getByRole('button', { name: 'Close Shell' }).click();
     await expect(ask).toHaveCount(0);
-    await expect(tabs(window)).toHaveCount(1);
+    await expect(tabs(window)).toHaveCount(0);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

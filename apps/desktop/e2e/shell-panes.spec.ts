@@ -5,6 +5,7 @@ import { launch, sessionWindow, SHELL_ENV, tileAction } from './agent-helpers.ts
 import { test, connectedDaemonPid, launchApp, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { clickClosing } from './windows.ts';
+import { clickPopOut } from './agent-helpers';
 
 const panes = (page: Page) => page.getByTestId('shell-pane');
 const controls = (page: Page) => sessionWindow(page).getByRole('navigation', { name: 'Session controls' });
@@ -107,7 +108,7 @@ test('a split shell pops out with its panes and back in, and deleting a tile wit
     // Popped out, its own OS window lays out both panes, and the focused one takes input.
     const [popped] = await Promise.all([
       app.waitForEvent('window'),
-      window.getByRole('button', { name: 'Pop out session window' }).click(),
+      clickPopOut(sessionWindow(window)),
     ]);
     await expect(panes(popped)).toHaveCount(2);
     await expect(sessionWindow(popped)).toHaveAttribute('data-state', 'attached');

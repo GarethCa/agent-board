@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, needsBaselines, THEMES, launchGallery } from './shared.ts';
+import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -10,7 +10,7 @@ for (const { theme, suffix } of THEMES) {
   test(`a ticket's watches: a new review its one ask with Read, news told to its chat, checks failing, all four on, and its Watches menu, ${theme}`, async () => {
     needsBaselines(`ticket-watches${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme);
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('ticket-watch-gallery'));
     try {
       const gallery = window.getByTestId('ticket-watch-gallery');
       await expect(gallery.locator('[data-ticket-tile]')).toHaveCount(4);

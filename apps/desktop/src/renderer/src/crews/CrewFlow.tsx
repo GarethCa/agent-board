@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { CrewPrefab, LibraryPrefab, Zone } from '@agent-board/daemon/protocol';
+import type { BoardItem, CrewPrefab, LibraryPrefab, Zone } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { useToast } from '../ui';
 import { CrewPromptDialog } from './CrewPromptDialog';
@@ -27,6 +27,8 @@ interface CrewFlowProps {
   start: CrewFlowStart;
   /** The zones a crew can start in. */
   zones: readonly Zone[];
+  /** The board's queues, for a prefab that takes jobs from one. */
+  queues?: readonly BoardItem[];
   /** The agents on the board that may draft a crew described. */
   agents?: readonly DrafterChoice[];
   /** The crew started: its first member's session. */
@@ -49,7 +51,7 @@ export function editStart(prefab: LibraryPrefab | null, imported?: CrewPrefab): 
  * The crew dialogs, one at a time: the library and a prefab's prompt box. From the library, each goes back to it; opened
  * on a prompt box, closing it closes them all. Changing a prefab opens it on its own board, closing them.
  */
-export function CrewFlow({ start, zones, agents = [], onStarted, onClose, onAddZone, onEdit }: CrewFlowProps) {
+export function CrewFlow({ start, zones, queues = [], agents = [], onStarted, onClose, onAddZone, onEdit }: CrewFlowProps) {
   const [step, setStep] = useState<Step>(start.kind === 'prompt' ? { kind: 'prompt', prefab: start.prefab } : start.kind === 'library' ? { kind: 'library' } : { kind: start.kind });
   const toasts = useToast();
   const back = () => (start.kind === 'library' ? setStep({ kind: 'library' }) : onClose());
@@ -74,7 +76,7 @@ export function CrewFlow({ start, zones, agents = [], onStarted, onClose, onAddZ
     return <DescribeCrewDialog zones={zones} {...(start.zone === undefined ? {} : { zone: start.zone })} {...(start.suggested === undefined ? {} : { suggested: start.suggested })} agents={agents} onClose={back} />;
   }
   if (step.kind === 'prompt') {
-    return <CrewPromptDialog prefab={step.prefab} zones={zones} zone={start.zone} suggested={start.suggested} onAddZone={onAddZone} onStarted={onStarted} onCancel={back} />;
+    return <CrewPromptDialog prefab={step.prefab} zones={zones} zone={start.zone} suggested={start.suggested} queues={queues} onAddZone={onAddZone} onStarted={onStarted} onCancel={back} />;
   }
   const importFile = () => {
     window.agentBoard.orchestrators.importPrefab().then(

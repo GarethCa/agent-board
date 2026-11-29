@@ -1,0 +1,80 @@
+// Which place each ⋯ asks `agentMenuEntries` for: each component is drawn, and the rows it hands its menu are read.
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Agent, PullRequest } from '@agent-board/daemon/protocol';
+import { menuIds, type ModelEntry } from './menu-model';
+import { galleryAgent } from './TileGallery';
+
+/** The rows the last menu drawn was handed, whether a ⋯ or a right-click menu. */
+const drawn = vi.hoisted(() => ({ entries: [] as readonly unknown[] }));
+const design = vi.hoisted(() => ({ simplified: false }));
+
+vi.mock('./MoreMenu', () => ({
+  MoreMenu: ({ entries }: { entries: readonly unknown[] }) => {
+    drawn.entries = entries;
+    return null;
+  },
+}));
+vi.mock('../ui', async (original) => ({
+  ...(await original<object>()),
+  ContextMenu: ({ entries }: { entries: readonly unknown[] }) => {
+    drawn.entries = entries;
+    return null;
+  },
+}));
+vi.mock('./TicketWatches', () => ({ TicketWatchesPopover: () => null }));
+vi.mock('../design', async (original) => ({ ...(await original<object>()), useSimplified: () => design.simplified }));
+
+const { AgentViewMenu, NO_MENU_HOOKS, TabContextMenu, TabMoreMenu, TicketMoreMenu } = await import('./agent-view/AgentViewMenu');
+const { AgentContextMenu } = await import('./agent-tile-menu');
+
+const pr: PullRequest = { number: 7, title: 'Fix it', url: 'https://github.com/o/r/pull/7', state: 'open', checks: 'passing' };
+const agent: Agent = { ...galleryAgent('running'), name: 'Builder', worktree: '/w/builder', pullRequests: [pr] };
+const chat: Agent = { ...agent, ticketChat: true, chatKind: 'implementer' };
+
+/** The ids of the rows a component hands its menu as it draws. */
+function rowsOf(element: ReturnType<typeof createElement>): string[] {
+  drawn.entries = [];
+  renderToStaticMarkup(element);
+  return menuIds(drawn.entries as ModelEntry[]);
+}
+
+const top = (ids: readonly string[]) => ids.filter((id) => !id.includes('/'));
+
+beforeEach(() => {
+  design.simplified = false;
+});
+
+describe("each agent ⋯ asks for its own place's rows", () => {
+  it("a pop-up tab's ⋯ and right-click: its name and run, with no pull-request rows", () => {
+    const tab = rowsOf(createElement(TabMoreMenu, { agent, nodeId: 'n1', menu: NO_MENU_HOOKS() }));
+    expect(tab.some((id) => id.startsWith('pr-'))).toBe(false);
+    expect(top(tab).slice(0, 2)).toEqual(['pause', 'run-gate']);
+    expect(rowsOf(createElement(TabContextMenu, { agent, nodeId: 'n1', menu: NO_MENU_HOOKS(), at: { x: 0, y: 0 }, onClose: () => {} }))).toEqual(tab);
+  });
+
+  it("a lone agent's header ⋯: its pull requests and a separator, then its tab's rows", () => {
+    const header = rowsOf(createElement(AgentViewMenu, { agent, nodeId: 'n1', menu: NO_MENU_HOOKS() }));
+    expect(drawn.entries.slice(0, 2)).toMatchObject([{ id: 'pr-7' }, 'separator']);
+    expect(header).toEqual(['pr-7', ...rowsOf(createElement(TabMoreMenu, { agent, nodeId: 'n1', menu: NO_MENU_HOOKS() }))]);
+  });
+
+  it("a ticket's pop-up ⋯: the ticket's rows, and the chat's own without Open, Pop out or Rename", () => {
+    const ids = top(rowsOf(createElement(TicketMoreMenu, { chat, helpers: [], nodeId: 'n1', name: 'T-1' })));
+    expect(ids[0]).toBe('ticket-board');
+    expect(ids.at(-1)).toBe('close-ticket');
+    for (const own of ['open', 'pop-out', 'rename', 'expand']) expect(ids).not.toContain(own);
+  });
+
+  it("an agent tile's menu follows the design: Classic's, or Simplified's", () => {
+    const tile = () => top(rowsOf(createElement(AgentContextMenu, { nodeId: 'n1', agent, links: {}, at: { x: 0, y: 0 }, rename: () => {}, onClose: () => {} })));
+    const classic = tile();
+    expect(classic).toContain('agent');
+    expect(classic).not.toContain('settings');
+    design.simplified = true;
+    const simplified = tile();
+    expect(simplified).toContain('settings');
+    expect(simplified).not.toContain('agent');
+  });
+});

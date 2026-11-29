@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { GLANCE_STATES } from '../../src/renderer/src/board/glance-tile.ts';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, needsBaselines, THEMES, launchGallery } from './shared.ts';
+import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -39,7 +39,7 @@ for (const { theme, suffix } of THEMES) {
       ...ICONS.map((state) => `porthole-tile-${state}-icons${suffix}`),
     );
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme);
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('porthole-tile-gallery'));
     try {
       const gallery = window.getByTestId('porthole-tile-gallery');
       await expect(gallery.getByTestId('agent-tile')).toHaveCount(GLANCE_STATES.length + 3);
@@ -120,7 +120,7 @@ for (const { theme, suffix } of THEMES) {
   test(`an agent's tile in the Porthole design under Simplified: the whole of a line at the cap, and a long command, ${theme}`, async () => {
     needsBaselines(`porthole-tile-long-simplified${suffix}`, `porthole-tile-permission-simplified${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' });
+    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' }, gallerySection('porthole-tile-gallery'));
     try {
       await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
       const gallery = window.getByTestId('porthole-tile-gallery');

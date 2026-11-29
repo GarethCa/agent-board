@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createFolderRefresher, insideWorktree, tildify } from './live-folder';
+import { createFolderRefresher, insideWorktree } from './live-folder';
 
 describe('the live folder refresher', () => {
   let visible = true;
@@ -60,15 +60,6 @@ describe('the live folder refresher', () => {
     refresher.stop();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(fetch).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('tildify', () => {
-  it('writes the home folder as ~', () => {
-    expect(tildify('/Users/g', '/Users/g')).toBe('~');
-    expect(tildify('/Users/g/code/x', '/Users/g')).toBe('~/code/x');
-    expect(tildify('/Users/gx/code', '/Users/g')).toBe('/Users/gx/code');
-    expect(tildify('/tmp', undefined)).toBe('/tmp');
   });
 });
 

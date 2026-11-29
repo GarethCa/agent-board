@@ -1,3 +1,4 @@
+import { clamp } from '@agent-board/daemon/board-layout';
 import {
   FILL_SLOT_COLORS,
   SLOT_COLORS,
@@ -37,7 +38,7 @@ const slot = <Slot extends string>(colors: Record<Slot, string>, value: unknown,
 
 /** A font size kept within what a text item may have. */
 export const clampFontSize = (px: number): number =>
-  Math.min(MAX_TEXT_FONT_SIZE, Math.max(MIN_TEXT_FONT_SIZE, Math.round(px)));
+  clamp(Math.round(px), MIN_TEXT_FONT_SIZE, MAX_TEXT_FONT_SIZE);
 
 /** The font size a step up (`1`) or down (`-1`) from `px` lands on: the next preset that way, else the limit. */
 export function stepFontSize(px: number, direction: 1 | -1): number {

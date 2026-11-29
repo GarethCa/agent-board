@@ -1,6 +1,7 @@
 // What a running crew keeps of where it is in its prefab's graph (`Run`, the `crews.run` column), and the graph as the
 // crew loop routes it (`CrewPlan`): which lines carry work, who decides each loop gate, where its again line goes, and
 // which members wait for all their inputs. Pure: the crew loop (`crew-loop.ts`) does the reading, starting and sending.
+import type { TrackerProvider } from '@agent-board/tracker';
 import type { CrewBranch } from './crew-branches.ts';
 import { graphOf, type PrefabGraph } from './prefab-graph.ts';
 import { defaultFresh, REVIEWER_ROLES, type CrewClash, type CrewPrefab, type CrewRecord, type PrefabGate, type PrefabInput, type PrefabLine, type PrefabMember } from './protocol.ts';
@@ -21,6 +22,11 @@ export interface Item {
   approved?: true;
   /** What the user said with Go on at Your OK: typed as the board's own message, never inside the sender's mark. */
   note?: string;
+  /**
+   * Set for work from outside (a clock's line, a queue's job, a ticket's text): typed at a running member as the board's
+   * own message, or a new member's prompt as it is, never under a sender's mark. Its text frames anyone else's words.
+   */
+  board?: true;
 }
 
 /** A member as the crew runs it: its agent now, and since when a hand-off of its counts as new. */
@@ -39,6 +45,8 @@ export interface Word {
 /** A loop gate as the crew runs it. */
 export interface GateRun {
   round: number;
+  /** A recurring crew's first round of this run, as its rounds go on from the last run's; 1 when left out. */
+  from?: number;
   /** Its limit now: its cap, or its rounds, raised by `crew round` at its cap; null for none. */
   limit: number | null;
   /** When this round's work first reached a decider; null before. */
@@ -121,6 +129,27 @@ export interface Run {
   lost?: string[];
   /** A ready end the shared crew worktree kept from ready, with its work: `crew round` tries it again. */
   unready?: { input: string; item: Item };
+  /** For a crew fed from outside (a clock, a queue or a ticket): its runs, and where each feed is. */
+  feeds?: FeedsRun;
+}
+
+/** What a crew fed from outside keeps of its feeds. */
+export interface FeedsRun {
+  /** The runs ended: each reached an end, and the crew waited for its next. */
+  runs: number;
+  /** When the last run ended; null while one is under way. */
+  doneAt: string | null;
+  /** The weekly usage percent it was held at, as it last tried to start a run; null when it wasn't. */
+  held: number | null;
+  /** Each clock's next tick, by its input. */
+  clocks: Record<string, string>;
+  /** The queue item its queue input takes jobs from. */
+  queue?: string;
+  /**
+   * The ticket its ticket input reads: its id as typed, its provider once its tracker has read it, the comments seen
+   * (null before the first read: those already on it are not news), and when it is read next.
+   */
+  ticket?: { id: string; provider?: TrackerProvider; seen: string[] | null; next: string };
 }
 
 /** A merge into the crew branch held for the shared crew worktree, and the work that goes on once it is made. */
@@ -144,6 +173,15 @@ export const emptyRun = (): Run => ({ members: {}, gates: {}, joins: {}, waits: 
 const gateLimit = (gate: PrefabGate): number | null => (gate.rule === 'rounds' ? gate.rounds : gate.cap);
 
 export const newGateRun = (gate: PrefabGate): GateRun => ({ round: 1, limit: gateLimit(gate), openedAt: null, announced: false, words: {}, late: {} });
+
+/**
+ * A loop gate as a recurring crew's next run starts: its rounds go on from the last run's, so no decider of an earlier
+ * run counts for this one, and its limit is as many rounds again.
+ */
+export const nextGateRun = (gate: PrefabGate, last: GateRun): GateRun => {
+  const limit = gateLimit(gate);
+  return { ...newGateRun(gate), round: last.round + 1, from: last.round + 1, limit: limit === null ? null : limit + last.round };
+};
 
 /** The graph of a running crew's prefab, as the loop routes work along it. */
 export interface CrewPlan {
@@ -177,6 +215,18 @@ export interface CrewPlan {
 }
 
 const FROM_OUTSIDE = new Set<PrefabInput['kind']>(['prompt', 'ticket', 'queue', 'clock']);
+
+/** Whether a crew of `prefab` runs again once a run ends: it has a clock or a queue, which bring the next. */
+export const recurs = (prefab: CrewPrefab): boolean => graphOf(prefab).inputs.some((input) => input.kind === 'clock' || input.kind === 'queue');
+
+/**
+ * Whether a crew of `prefab` is fed from a ticket, which it then can't start without. A ticket tile's ticket input is
+ * the tile's own ticket, which its chat has as its issue and the tile watches itself: the tile may start without one.
+ */
+export const fedFromTicket = (prefab: CrewPrefab): boolean => prefab.onBoard !== 'ticket' && graphOf(prefab).inputs.some((input) => input.kind === 'ticket');
+
+/** Whether work comes into a crew of `prefab` from outside, past its prompt: a clock, a queue or a ticket. */
+export const fedFromOutside = (prefab: CrewPrefab): boolean => recurs(prefab) || fedFromTicket(prefab);
 
 export function planOf(prefab: CrewPrefab): CrewPlan {
   const graph = graphOf(prefab);

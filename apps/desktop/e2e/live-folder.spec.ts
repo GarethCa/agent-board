@@ -72,7 +72,8 @@ test("an agent window's shelves follow its live folder, into the shell it droppe
     // Quit claude: the pane drops into a shell, which cds out of the worktree.
     await sessionWindow(window).getByTestId('session-terminal').click();
     await window.keyboard.press('Control+D');
-    await expect(sessionWindow(window).getByTestId('session-window-status')).toHaveText('ended · shell');
+    await expect(sessionWindow(window).getByTestId('agent-exit-banner')).toContainText('Done. Wake carries on this conversation.');
+    await expect.poll(async () => (await agents(window))[0]?.shellSessionId ?? null).not.toBeNull();
     await sessionWindow(window).getByTestId('session-terminal').click();
     await window.keyboard.type(`cd ${elsewhere}`);
     await window.keyboard.press('Enter');

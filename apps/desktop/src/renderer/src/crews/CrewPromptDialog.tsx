@@ -1,6 +1,6 @@
 import { Users } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { isOrchestratorRole, MAX_REVIEW_CAP, type LibraryPrefab, type Zone } from '@agent-board/daemon/protocol';
+import { isOrchestratorRole, MAX_REVIEW_CAP, type BoardItem, type LibraryPrefab, type Zone } from '@agent-board/daemon/protocol';
 import { Button, Dialog, ErrorText, Field, Hint, Input, Kbd, Select, Tag, Textarea, Truncate } from '../ui';
 import { ZoneName } from '../board/ZoneName';
 import { keyText } from '../keys/registry';
@@ -11,7 +11,7 @@ import { useTechnicalDetails } from '../technical';
 import { RoleIcon } from './icons';
 import { memberLabel, memberRun, promptMember } from './prefab-flow';
 import { RepoField } from './RepoField';
-import { crewStartBlock, needsRepo, takesTicket, ticketLookupHint, type StartBox } from './start-checks';
+import { crewQueues, crewStartBlock, needsRepo, runsAgain, takesQueue, takesTicket, ticketLookupHint, type StartBox } from './start-checks';
 
 interface CrewPromptDialogProps {
   prefab: LibraryPrefab;
@@ -20,6 +20,8 @@ interface CrewPromptDialogProps {
   /** The zone it starts in, named in its head. Without, it asks, starting on `suggested`. */
   zone: Zone | undefined;
   suggested?: Zone;
+  /** The board's queues: a prefab that takes jobs from one asks which of its zone's. */
+  queues?: readonly Pick<BoardItem, 'id' | 'kind' | 'zoneId' | 'data'>[];
   /** No zone to start in: offered in its place. */
   onAddZone(): void;
   onStarted(sessionId: string): void;
@@ -33,7 +35,7 @@ interface CrewPromptDialogProps {
  * rounds this crew runs (the prefab keeps its own), and the prompt, which its first member gets. Nothing runs until
  * Start crew, and only that first member starts then.
  */
-export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, onAddZone, onStarted, onCancel, inline = false }: CrewPromptDialogProps) {
+export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, queues = [], onAddZone, onStarted, onCancel, inline = false }: CrewPromptDialogProps) {
   const technical = useTechnicalDetails();
   const [prompt, setPrompt] = useState('');
   const [issue, setIssue] = useState('');
@@ -48,7 +50,20 @@ export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, onAddZ
   const first = promptMember(prefab);
   // A prefab drafted with a ticket input asks for its ticket, which may stand in for the prompt.
   const ticketWanted = takesTicket(prefab);
-  const blocked = crewStartBlock({ zones, zone, repo: repoWanted ? repo : undefined, prompt, ticket: ticketWanted ? issue : undefined });
+  // A prefab with a queue input asks which of its zone's queues it takes jobs from: the first, unless another is picked.
+  const queueWanted = takesQueue(prefab);
+  const queueChoices = crewQueues(queues, zoneId);
+  const [pickedQueue, setQueue] = useState<string>();
+  const queueId = queueChoices.find((each) => each.id === pickedQueue)?.id ?? queueChoices[0]?.id ?? null;
+  const blocked = crewStartBlock({
+    zones,
+    zone,
+    repo: repoWanted ? repo : undefined,
+    prompt,
+    ticket: ticketWanted ? issue : undefined,
+    ...(queueWanted ? { queue: queueId } : {}),
+    runsAgain: runsAgain(prefab),
+  });
   const ready = blocked === undefined && zone !== undefined;
   /** Why Start is greyed, said next to the box that holds it back. */
   const why = (box: StartBox) => blocked?.box === box && <Hint data-testid="start-blocked">{blocked.reason}</Hint>;
@@ -69,6 +84,7 @@ export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, onAddZ
             ...(prompt.trim() === '' ? {} : { prompt: prompt.trim() }),
             zoneId: zone.id,
             ...(ticketWanted && issue.trim() !== '' ? { issueId: issue.trim() } : {}),
+            ...(queueWanted && queueId !== null ? { queueId } : {}),
             ...(repoWanted && repo !== undefined ? { repo } : {}),
             ...(roundLimit === prefab.roundLimit ? {} : { roundLimit }),
           })
@@ -205,6 +221,18 @@ export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, onAddZ
           </Field>
         )}
         {lookup !== undefined && <Hint>{lookup}</Hint>}
+        {queueWanted && queueChoices.length > 0 && (
+          <Field label="Queue">
+            <Select aria-label="Queue" value={queueId ?? ''} onChange={(event) => setQueue(event.target.value)}>
+              {queueChoices.map((each) => (
+                <option key={each.id} value={each.id}>
+                  {each.title}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        {zones.length > 0 && why('queue')}
         <Textarea
           aria-label="Prompt"
           rows={4}

@@ -310,6 +310,8 @@ describe('zone-less agents', () => {
     expect(spawned).toMatchObject({ zoneId: board.id, issue: { id: 'ACME-12' } });
     expect(started).toMatchObject({ zoneId: board.id, issue: { id: 'ACME-16' } });
     expect(ticket.started[0]).toMatchObject({ zoneId: board.id, issue: { id: 'ACME-2' } });
+    // A ticket tile's ticket is its chat's own issue: the tile watches it itself, so no crew runs on it.
+    expect(ticket.crew).toBeNull();
     expect(github.asked).toEqual([]);
   });
 

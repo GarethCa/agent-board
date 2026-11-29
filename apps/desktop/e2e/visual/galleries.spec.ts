@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { settledBox } from '../board-helpers.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, expectWatermarkShows, needsBaselines, THEMES, launchGallery } from './shared.ts';
+import { SHOT, expectWatermarkShows, needsBaselines, THEMES, launchGallery, gallerySection, showSection } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -16,10 +16,11 @@ for (const { theme, suffix } of THEMES) {
       await pinFonts(window);
       await ignorePointer(window);
       await settle(window);
+      await showSection(window, 'tile-gallery');
       await expect.soft(window.getByTestId('tile-gallery')).toHaveScreenshot(`tile-states${suffix}.png`, SHOT);
-      await expect.soft(window.getByTestId('character-gallery')).toHaveScreenshot(`character-gallery${suffix}.png`, SHOT);
-
       await expectWatermarkShows(window, window.getByTestId('tile-gallery').locator('.tile-frosted:has(.tile-frost-watermark)').first());
+      await showSection(window, 'character-gallery');
+      await expect.soft(window.getByTestId('character-gallery')).toHaveScreenshot(`character-gallery${suffix}.png`, SHOT);
     } finally {
       await app.close();
       await removeDataDir(dataDir);
@@ -35,7 +36,7 @@ for (const { theme, scheme } of [
   test(`a paused tile, frosted with a snowflake by its name, over a theme pack, ${theme}`, async () => {
     needsBaselines(`tile-paused-${theme}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, scheme);
+    const { app, window } = await launchGallery(dataDir, theme, scheme, {}, gallerySection('tile-gallery'));
     try {
       const paused = window.getByTestId('tile-gallery').locator('.tile-frosted[data-state="hibernated"]').first();
       await expect(paused).toBeVisible();
@@ -57,7 +58,7 @@ for (const { theme, suffix } of THEMES) {
     test(`every look of a steps card: the steps gallery, ${design}, ${theme}`, async () => {
       needsBaselines(shot);
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('steps-gallery'));
       try {
         const gallery = window.getByTestId('steps-gallery');
         await expect(gallery).toBeVisible();
@@ -133,7 +134,7 @@ for (const { theme, suffix } of THEMES) {
     test(`the chip on an asking tile and the ask it opens: the quick ask gallery, ${design}, ${theme}`, async () => {
       needsBaselines(shot);
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('quick-ask-gallery'));
       try {
         const gallery = window.getByTestId('quick-ask-gallery');
         await expect(gallery).toBeVisible();
@@ -156,7 +157,7 @@ for (const { theme, suffix } of THEMES) {
     test(`Claude's question dialog and plan approval on the quick ask: the quick ask dialog gallery, ${design}, ${theme}`, async () => {
       needsBaselines(shot);
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('quick-ask-dialog-gallery'));
       try {
         const gallery = window.getByTestId('quick-ask-dialog-gallery');
         await expect(gallery).toBeVisible();
@@ -204,7 +205,7 @@ for (const { theme, suffix } of THEMES) {
     test(`a crew prefab's flow editor: the prefab gallery, ${design}, ${theme}`, async () => {
       needsBaselines(shot);
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('prefab-gallery'));
       try {
         const gallery = window.getByTestId('prefab-gallery');
         await gallery.scrollIntoViewIfNeeded();
@@ -229,7 +230,7 @@ for (const { theme, suffix } of THEMES) {
     test(`a prefab's own board as a graph: the prefab board gallery, ${design}, ${theme}`, async () => {
       needsBaselines(shot);
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('prefab-board-gallery'));
       try {
         const gallery = window.getByTestId('prefab-board-gallery');
         await gallery.scrollIntoViewIfNeeded();
@@ -254,7 +255,7 @@ for (const { theme, suffix } of THEMES) {
     test(`the crew library's cards and a crew's prompt box: the crew gallery, ${design}, ${theme}`, async () => {
       needsBaselines(shot);
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('crew-gallery'));
       try {
         const gallery = window.getByTestId('crew-gallery');
         await gallery.scrollIntoViewIfNeeded();
@@ -303,7 +304,7 @@ for (const { theme, suffix } of THEMES) {
       const shot = `${design === 'simplified' ? 'simplified-' : ''}orchestrator-tile-crowded${suffix}`;
       needsBaselines(...(design === 'classic' ? [shot, `${shot}-list`] : [shot]));
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {});
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('crowded-orchestrator-gallery'));
       try {
         const gallery = window.getByTestId('crowded-orchestrator-gallery');
         await expect(gallery).toBeVisible();
@@ -363,7 +364,7 @@ for (const theme of ['catppuccin-mocha', 'gruvbox-dark']) {
   test(`shapes in every theme colour and a fixed one: the shape colours gallery, ${theme}`, async () => {
     needsBaselines(`gallery-shape-colours-${theme}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, 'dark');
+    const { app, window } = await launchGallery(dataDir, theme, 'dark', {}, gallerySection('gallery-shape-colours'));
     try {
       const gallery = window.getByTestId('gallery-shape-colours');
       await expect(gallery).toBeVisible();
@@ -397,6 +398,7 @@ for (const { theme, suffix } of THEMES) {
       await ignorePointer(window);
       await settle(window);
       for (const section of GALLERY_SECTIONS) {
+        await showSection(window, `gallery-${section}`);
         await expect.soft(window.getByTestId(`gallery-${section}`)).toHaveScreenshot(`gallery-${section}${suffix}.png`, SHOT);
       }
     } finally {
@@ -405,6 +407,65 @@ for (const { theme, suffix } of THEMES) {
     }
   });
 }
+
+// A section that grows moves no other section's shot: each is shot with its section shown alone, so nothing sits above
+// it. No baseline: the shots are compared with themselves, before and after the Buttons section grows a row.
+test('a taller gallery section leaves the other sections\' shots as they were', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launchGallery(dataDir, 'light');
+  try {
+    await expect(window.getByTestId('component-gallery')).toBeVisible();
+    await window.evaluate(() => document.fonts.ready);
+    await ignorePointer(window);
+    await settle(window);
+    const others = ['gallery-fields', 'gallery-readouts', 'tile-gallery', 'character-gallery'];
+    const shoot = async () => {
+      const shots: Buffer[] = [];
+      for (const name of others) {
+        await showSection(window, name);
+        shots.push(await window.getByTestId(name).screenshot({ animations: 'disabled', caret: 'hide' }));
+      }
+      return shots;
+    };
+    const before = await shoot();
+
+    await showSection(window, 'gallery-buttons');
+    const buttons = window.getByTestId('gallery-buttons');
+    const height = async () => (await buttons.boundingBox())!.height;
+    const short = await height();
+    await buttons.evaluate((section) => {
+      const row = document.createElement('div');
+      row.style.height = '37.3px';
+      section.append(row);
+    });
+    await expect.poll(height, 'the Buttons section grew').toBeGreaterThan(short + 37);
+
+    const after = await shoot();
+    for (const [index, shot] of after.entries()) expect.soft(shot.equals(before[index]!), `${others[index]} drew the same`).toBe(true);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+// The whole gallery, for people: with no section in its hash, every section shows.
+test('the gallery shows every section with none picked, and one alone with one picked', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launchGallery(dataDir, 'light');
+  try {
+    for (const id of ['component-gallery', 'gallery-buttons', 'gallery-fields', 'tile-gallery']) await expect(window.getByTestId(id)).toBeVisible();
+    await showSection(window, 'gallery-fields');
+    await expect(window.getByTestId('component-gallery')).toBeVisible();
+    for (const id of ['gallery-buttons', 'tile-gallery']) await expect(window.getByTestId(id)).toBeHidden();
+    const shown = await window.evaluate(() =>
+      [...document.querySelectorAll('.component-gallery > *')].filter((section) => getComputedStyle(section).display !== 'none').map((section) => section.getAttribute('data-testid')),
+    );
+    expect(shown, 'the Fields section is the only one of the component gallery shown').toEqual(['gallery-fields']);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
 
 // The Simplified design's first baselines, `simplified-` before each name: the same primitives restyled by its tokens.
 // Its type is the system's (SF Pro and SF Mono on macOS), so these shots are as machine-bound as the system's fonts.
@@ -422,6 +483,7 @@ for (const { theme, suffix } of THEMES) {
       await ignorePointer(window);
       await settle(window);
       for (const section of GALLERY_SECTIONS) {
+        await showSection(window, `gallery-${section}`);
         await expect.soft(window.getByTestId(`gallery-${section}`)).toHaveScreenshot(`simplified-gallery-${section}${suffix}.png`, SHOT);
       }
     } finally {
@@ -436,7 +498,7 @@ for (const { theme, suffix } of THEMES) {
   test(`every character pose and the Captain in the Simplified design: the character gallery, ${theme}`, async () => {
     needsBaselines(`simplified-character-gallery${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' });
+    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' }, gallerySection('character-gallery'));
     try {
       await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
       const gallery = window.getByTestId('character-gallery');
@@ -457,7 +519,7 @@ for (const { theme, suffix } of THEMES) {
   test(`every status, as icons and words and as characters, in the Simplified design: the status marks, ${theme}`, async () => {
     needsBaselines(`simplified-status-marks${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' });
+    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' }, gallerySection('status-marks'));
     try {
       await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
       const marks = window.getByTestId('status-marks');
@@ -487,7 +549,7 @@ for (const design of ['classic', 'simplified'] as const) {
     test(`a queue open as a card for agents, for you and empty, folded to its ticket icon, and its peek: the queue gallery, ${design}, ${theme}`, async () => {
       needsBaselines(...QUEUE_SHOTS.map(named));
       const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, { design });
+      const { app, window } = await launchGallery(dataDir, theme, undefined, { design }, gallerySection('queue-gallery'));
       try {
         const gallery = window.getByTestId('queue-gallery');
         await expect(gallery).toBeVisible();

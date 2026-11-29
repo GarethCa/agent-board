@@ -34,7 +34,8 @@ export function requestPopUpReview(sessionId: string): void {
 
 /** How many times the implementer's session window was asked for its Review tab: 0 until it first is. */
 export function useReviewTabRequests(sessionId: string | undefined): number {
-  return useSyncExternalStore(windowAsks.subscribe, () => (sessionId === undefined ? 0 : (windowAsks.now().get(sessionId) ?? 0)));
+  const count = () => (sessionId === undefined ? 0 : (windowAsks.now().get(sessionId) ?? 0));
+  return useSyncExternalStore(windowAsks.subscribe, count, count);
 }
 
 /** Where a tile's Open review goes: the window the implementer is popped out in, the board's pop-up that holds it, or its session window. */

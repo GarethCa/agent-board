@@ -12,6 +12,11 @@ import { openSettings, settingsSection } from './settings-helpers.ts';
 
 /** The tile of the agent named `name`. */
 const agentTile = (window: Page, name: string) => tile(window).filter({ has: window.getByTitle(name, { exact: true }) });
+/** Opens the Activity view of the agent shown in the session window, from its New tab menu, as its pop-up has it. */
+const openActivity = async (window: Page) => {
+  await sessionWindow(window).getByRole('button', { name: 'New tab' }).click();
+  await window.getByRole('menuitem', { name: /^Activity/ }).click();
+};
 
 test('an orchestrator in any zone starts two workers: hovering, selecting or typing in it changes no other tile, and its Activity tab lists them', async () => {
   const { dir, repo, env } = scratch('orchestrate');
@@ -92,7 +97,7 @@ test('an orchestrator in any zone starts two workers: hovering, selecting or typ
     await settings.close();
 
     await lead.dblclick();
-    await sessionWindow(window).getByRole('tab', { name: 'Activity' }).click();
+    await openActivity(window);
     const lines = sessionWindow(window).getByTestId('activity-line');
     await expect(lines).toHaveCount(2);
     await expect(lines.nth(0)).toContainText('started worker two');
@@ -139,7 +144,7 @@ test('an orchestrator wires itself to its worker and hands off along the edge: i
 
     // Its Activity tab lists the worker it started, the edge it made and the hand-off.
     await agentTile(window, lead).dblclick();
-    await sessionWindow(window).getByRole('tab', { name: 'Activity' }).click();
+    await openActivity(window);
     const lines = sessionWindow(window).getByTestId('activity-line');
     await expect(lines).toHaveCount(3);
     await expect(lines.nth(0)).toContainText('handed off to worker');
@@ -194,7 +199,7 @@ test('an orchestrator scatters its crew about its zone, then arranges it: itself
 
     // Its Activity tab lists the moves and the arrange, newest first.
     await agentTile(window, lead).dblclick();
-    await sessionWindow(window).getByRole('tab', { name: 'Activity' }).click();
+    await openActivity(window);
     const lines = sessionWindow(window).getByTestId('activity-line');
     await expect(lines.nth(0)).toContainText('arranged monorepo');
     await expect(lines.filter({ hasText: /^.*moved impl/ })).toHaveCount(1);

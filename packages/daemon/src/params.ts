@@ -35,7 +35,7 @@ const BOARD_MARKS = /^\s*\[agent-board\]|[⟨⟩]/i;
  * characters, no sender-mark brackets and no `[agent-board]` lead, trimmed. Names are typed into other agents' prompts
  * (a crew member's flag, a reply's trailer), where any of these could make one pass for the board's own words.
  */
-function foldedName(text: string): string {
+export function foldedName(text: string): string {
   return withoutControls(text.replace(/\s+/g, ' '))
     .replace(/[⟨⟩]/g, '')
     .replace(/^\s*(\[agent-board\]\s*)+/i, '')

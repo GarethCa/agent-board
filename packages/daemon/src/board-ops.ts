@@ -73,7 +73,7 @@ import {
   restsFinished,
 } from './protocol.ts';
 import { ticketWatchOf, watchesSummary } from './ticket-watches.ts';
-import { cutText, plural } from './text-words.ts';
+import { cutText, plural, tildify } from './text-words.ts';
 import { characterReading, type CharacterReading, type CharacterSet } from './character.ts';
 import { WORK_CATEGORY_LABELS, workCategory } from './work-category.ts';
 import { parsePrefab, prefabFile, prefabFileName } from './crew-prefabs.ts';
@@ -384,8 +384,7 @@ export interface BoardView {
 
 /** `~` for the home directory at the start of a path. */
 function tilde(path: string): string {
-  const home = homedir();
-  return path === home ? '~' : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+  return tildify(path, homedir());
 }
 
 function cut(text: string, length: number): string {

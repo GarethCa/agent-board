@@ -4,11 +4,12 @@ import { agents, launch, listFinishedTurns, sessionWindow, setClickOpens, SHELL_
 import { runDesign, test, addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { serveWebPages } from './web-server.ts';
+import { clickPopOut } from './agent-helpers';
 
 const spotlight = (page: Page) => page.getByRole('dialog', { name: 'Jump to a session, zone or setting' });
 const field = (page: Page) => spotlight(page).getByRole('combobox', { name: 'Jump to a session, zone or setting' });
 /** The button that closes a session window: Classic's Close, the Simplified header's Done. */
-const closeWindow = (page: Page) => page.getByRole('button', { name: /^(Close session window|Done, close )/ });
+const closeWindow = (page: Page) => page.getByRole('button', { name: 'Close session window' });
 const agentTile = (page: Page, name: string) => tile(page).filter({ hasText: name });
 const shellTile = (page: Page, name: string) => page.getByTestId('shell-tile').filter({ hasText: name });
 
@@ -470,7 +471,7 @@ test('a popped-out window has the switcher too: ↵ shows the session picked in 
     const charlie = await shellAt(window, 'charlie', zone.id, { x: 20, y: 240 });
 
     await shellTile(window, 'alpha').dblclick();
-    const [popped] = await Promise.all([app.waitForEvent('window'), sessionWindow(window).getByRole('button', { name: 'Pop out session window' }).click()]);
+    const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
     const poppedWindow = popped.getByTestId('session-window');
     await expect(poppedWindow.getByRole('heading')).toHaveText('alpha');
     await popped.getByTestId('shell-pane').first().click();

@@ -16,6 +16,7 @@ const rail = (window: Page) => sessionWindow(window).getByTestId('agent-shelves-
 const peek = (window: Page) => sessionWindow(window).getByTestId('agent-shelves-peek');
 const tabs = (window: Page) => shelves(window).getByRole('tablist', { name: 'Shelves' });
 const handle = (window: Page) => sessionWindow(window).getByTestId('details-handle');
+/** The header's shelves toggle, which neither design draws now: the rail brings the shelves back. */
 const toggle = (window: Page) => sessionWindow(window).locator('.session-window-head').getByRole('button', { name: /^(Show|Collapse) the shelves$/ });
 const width = async (window: Page) => Math.round((await shelves(window).boundingBox())!.width);
 
@@ -47,8 +48,8 @@ test("an agent's shelves open at the window's leading edge, resize on their hand
     await tile(window).dblclick();
 
     // Open at first, with its handle and none of Classic's details strip: at the leading edge, on the board's Now: who
-    // started it, and what the page is for.
-    await expect(toggle(window)).toHaveAttribute('aria-pressed', 'true');
+    // started it, and what the page is for. One header for both designs, with no toggle: the rail brings them back.
+    await expect(toggle(window)).toHaveCount(0);
     await expect(handle(window)).toBeVisible();
     await expect(sessionWindow(window).locator('.session-details')).toHaveCount(0);
     await expect(shelves(window)).toBeVisible();
@@ -79,7 +80,6 @@ test("an agent's shelves open at the window's leading edge, resize on their hand
     await dragHandle(window, -2000);
     await expect(shelves(window)).toHaveCount(0);
     await expect(rail(window)).toBeVisible();
-    await expect(toggle(window)).toHaveAttribute('aria-pressed', 'false');
     await window.keyboard.press(windowKey('i'));
     await expect(shelves(window)).toBeVisible();
     await expect.poll(() => width(window)).toBe(316);
@@ -96,7 +96,6 @@ test("an agent's shelves open at the window's leading edge, resize on their hand
     await dragHandle(window, 300);
     await expect(shelves(window)).toBeVisible();
     await expect.poll(() => width(window)).toBe(354);
-    await expect(toggle(window)).toHaveAttribute('aria-pressed', 'true');
 
     // Stepped below its minimum from the keyboard it collapses too, keeping the focus, and the right arrow opens it again.
     await dragHandle(window, -154);
@@ -108,16 +107,17 @@ test("an agent's shelves open at the window's leading edge, resize on their hand
     await window.keyboard.press('ArrowRight');
     await expect(shelves(window)).toBeVisible();
     await expect.poll(() => width(window)).toBe(200);
-    // The header's toggle still collapses and opens it.
-    await toggle(window).click();
+    // Its own button collapses it, and the rail's opens it again, at the same width.
+    await shelves(window).getByRole('button', { name: 'Collapse to the rail' }).click();
     await expect(shelves(window)).toHaveCount(0);
-    await toggle(window).click();
+    await rail(window).getByRole('button', { name: 'Show the shelves' }).click();
     await expect(shelves(window)).toBeVisible();
+    await expect.poll(() => width(window)).toBe(200);
     await handle(window).dblclick();
     await expect.poll(() => width(window)).toBe(316);
 
     // Open when the window closes, it is open when the next one opens.
-    await sessionWindow(window).getByRole('button', { name: /^Done, close / }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
     await tile(window).dblclick();
     await expect(shelves(window)).toBeVisible();
@@ -163,7 +163,7 @@ test("an agent's shelves open at the window's leading edge, resize on their hand
 
     // Collapsed when the window closes, it is collapsed when the next one opens; and a peek's first button opens the
     // shelves on its shelf.
-    await sessionWindow(window).getByRole('button', { name: /^Done, close / }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
     await tile(window).dblclick();
     await expect(rail(window)).toBeVisible();
@@ -291,8 +291,8 @@ test("Classic opens agents on the shelves rather than the details strip, which r
     await spawnAgent(window, 'monorepo', 'Pick a database');
     await tile(window).dblclick();
 
-    // The shelves, shown, with where it works in Setup, and the window's controls in the header: one state
-    // button, and Stop under ⋯. No details strip.
+    // The shelves, shown, with where it works in Setup, and the agent's controls in the header's ⋯, Stop session
+    // among them. No details strip.
     await expect(shelves(window)).toBeVisible();
     await expect(sessionWindow(window).locator('.session-details')).toHaveCount(0);
     // Its rail brings it back, so Classic's header needs no toggle.
@@ -300,15 +300,16 @@ test("Classic opens agents on the shelves rather than the details strip, which r
     await expect(shelves(window).getByTestId('page-now')).toBeVisible();
     await tabs(window).getByRole('tab', { name: 'Setup' }).click();
     await expect(shelves(window).getByRole('region', { name: 'Where it works' })).toBeVisible();
-    const controls = sessionWindow(window).locator('.session-window-head').getByTestId('shelf-controls');
-    await expect(controls.getByRole('button', { name: /^(Interrupt|Pause)$/ })).toBeVisible();
-    await controls.getByRole('button', { name: 'More controls' }).click();
-    await expect(window.getByRole('menuitem', { name: /^Stop/ })).toBeEnabled();
+    const head = sessionWindow(window).locator('.session-window-head');
+    const more = head.getByRole('button', { name: 'More', exact: true });
+    await more.click();
+    await expect(window.getByRole('menuitem', { name: /^Stop session/ })).toBeEnabled();
     await window.keyboard.press('Escape');
-    // Paused from the state button, the header's one button is Wake.
+    // Paused from its ⋯, the header's one button is Wake.
     await expect(tile(window)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
-    await controls.getByRole('button', { name: 'Pause' }).click();
-    await expect(controls.getByRole('button', { name: 'Wake' })).toBeVisible({ timeout: TURN_MS });
+    await more.click();
+    await window.getByRole('menuitem', { name: /^Pause/ }).click();
+    await expect(head.getByRole('button', { name: 'Wake' })).toBeVisible({ timeout: TURN_MS });
 
     // It resizes on its handle as the Simplified design's does, and collapses to its rail.
     await expect.poll(() => width(window)).toBe(316);
@@ -316,15 +317,11 @@ test("Classic opens agents on the shelves rather than the details strip, which r
     await expect.poll(() => width(window)).toBe(396);
     await handle(window).dblclick();
     await expect.poll(() => width(window)).toBe(316);
-    // The footer says its branch while it shows; on the rail, the header says it, so it is never out of sight.
-    const where = sessionWindow(window).locator('.session-window-where');
-    await expect(where).toHaveCount(0);
+    // Collapsed to its rail, the rail opens it again.
     await shelves(window).getByRole('button', { name: 'Collapse to the rail' }).click();
     await expect(shelves(window)).toHaveCount(0);
-    await expect(where).toBeVisible();
     await rail(window).getByRole('button', { name: 'Show the shelves' }).click();
     await expect(shelves(window)).toBeVisible();
-    await expect(where).toHaveCount(0);
 
     // A sidebar saved by a version that offered the full details strip reads as the shelves: the window open as the
     // app quit opens again with them, and no strip.
@@ -525,7 +522,7 @@ test("a section of the shelves folds to its heading by mouse or keyboard, and st
     await windowHead.click();
     await expect(windowHead).toHaveAttribute('aria-expanded', 'true');
     await expect(inWindow.getByTestId('setup-folder')).toBeVisible();
-    await sessionWindow(window).getByRole('button', { name: /^Done, close / }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
   } finally {
     await app.close();

@@ -10,9 +10,15 @@ import { scratch } from './scratch.ts';
 
 const RESUME = 'Resume this session with';
 
-/** The window header's one state button, Pause or Wake, among its controls. */
-const controls = (window: Page) => sessionWindow(window).locator('.session-window-head').getByTestId('shelf-controls');
-const status = (window: Page) => window.getByTestId('session-window-status');
+/** The window's header: Wake there while the agent is paused, and Pause under its ⋯. */
+const head = (window: Page) => sessionWindow(window).locator('.session-window-head');
+
+async function pause(window: Page): Promise<void> {
+  await head(window).getByRole('button', { name: 'More', exact: true }).click();
+  await window.getByRole('menuitem', { name: /^Pause/ }).click();
+}
+/** The header's Wake, its one action while the agent is paused. */
+const wake = (window: Page) => head(window).getByRole('button', { name: 'Wake' });
 
 async function openWindow(window: Page): Promise<void> {
   await tile(window).dblclick();
@@ -38,8 +44,8 @@ test("a paused agent's window shows the last screen it drew, after a restart too
     await expect(tile(window)).toHaveAttribute('data-state', 'idle');
 
     // Paused, its session ends; its window keeps the screen it had, read-only, with the line on how to resume under it.
-    await controls(window).getByRole('button', { name: 'Pause' }).click();
-    await expect(status(window)).toHaveText('paused');
+    await pause(window);
+    await expect(wake(window)).toBeVisible();
     await expect(screen(window)).toContainText(RESUME);
     await expect(screen(window)).toContainText('> Run the tests');
     await expect(screen(window)).toContainText('All tests pass.');
@@ -50,15 +56,14 @@ test("a paused agent's window shows the last screen it drew, after a restart too
     await stopDaemon(dataDir);
     ({ app, window } = await launch(dataDir, fullscreen));
     await expect(sessionWindow(window)).toBeVisible();
-    await expect(status(window)).toHaveText('paused');
+    await expect(wake(window)).toBeVisible();
     await expect(screen(window)).toContainText(RESUME);
     await expect(screen(window)).toContainText('All tests pass.');
 
     // Woken, the live session takes the window: its terminal starts afresh, so the frozen screen's line on how to
     // resume goes, and the conversation it draws again shows once, not under the frozen one, and stays once.
-    await controls(window).getByRole('button', { name: 'Wake' }).click();
-    await expect(status(window)).not.toHaveText('paused');
-    await expect(controls(window).getByRole('button', { name: 'Pause' })).toBeVisible();
+    await wake(window).click();
+    await expect(wake(window)).toHaveCount(0);
     await expect(screen(window)).not.toContainText(RESUME);
     await expect(screen(window)).toContainText('All tests pass.');
     await window.waitForTimeout(1_000);

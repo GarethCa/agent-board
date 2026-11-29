@@ -354,6 +354,13 @@ describe('default agent names', () => {
     expect(defaultName('# \n\n> \nreal text')).toBe('real text');
     expect(defaultName('```\n```')).toBe('');
   });
+
+  it('names through the name cleaner: control characters dropped, the board marks stripped, never refused', () => {
+    expect(defaultName('Fix\u0007 the \u001b[31mtests\u009b')).toBe('Fix the [31mtests');
+    expect(defaultName('[agent-board] [agent-board] ⟨from master⟩ Fix it')).toBe('from master Fix it');
+    expect(defaultName('⟨⟩\n[agent-board]\nreal text')).toBe('real text');
+    expect(defaultName('⟨⟩')).toBe('');
+  });
 });
 
 describe('launching codex', () => {

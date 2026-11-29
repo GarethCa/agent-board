@@ -8,7 +8,7 @@ import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinNow, pin
 import { scratch } from '../scratch.ts';
 import { centreOf, drag, settledBox } from '../board-helpers.ts';
 import { putDocsOnBoard, settingsSection } from '../settings-helpers.ts';
-import { SHOT, expectWatermarkShows, needsBaselines, viewSettled, nodesStill, coloursSettled, THEMES, launchGallery, openSettingsForShot, shootSimplifiedNotes } from './shared.ts';
+import { SHOT, expectWatermarkShows, needsBaselines, viewSettled, nodesStill, coloursSettled, THEMES, launchGallery, gallerySection, openSettingsForShot, shootSimplifiedNotes } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -18,7 +18,7 @@ for (const { theme, suffix } of THEMES) {
   test(`an agent's calm tile in each status in the Simplified design: name, window controls, one grey line, the status and a button only when it needs you, ${theme}`, async () => {
     needsBaselines(...CALM_STATUSES.map((status) => `simplified-tile-${status}${suffix}`));
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' });
+    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' }, gallerySection('calm-tile-gallery'));
     try {
       await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
       // The gallery's folded chips are agent tiles too, in a section of their own.
@@ -40,7 +40,7 @@ for (const { theme, suffix } of THEMES) {
 test("an agent's calm tile with Show technical details on in the Simplified design: its AI, branch, pull request, raw state and exit code under it", async () => {
   needsBaselines('simplified-tile-technical');
   const dataDir = tempDataDir();
-  const { app, window } = await launchGallery(dataDir, 'light', undefined, { design: 'simplified', technical: true });
+  const { app, window } = await launchGallery(dataDir, 'light', undefined, { design: 'simplified', technical: true }, gallerySection('calm-tile-gallery'));
   try {
     await expect(window.locator('html')).toHaveAttribute('data-technical', '');
     const calm = window.getByTestId('simplified-tile-technical');
@@ -86,7 +86,7 @@ for (const { theme, suffix } of THEMES) {
   test(`a shell's calm tile, a start's and the folded chips in the Simplified design: name and window controls, the folder, a status only when there is one, ${theme}`, async () => {
     needsBaselines(...CALM_SHELLS.map((name) => `simplified-shell-tile-${name}${suffix}`), ...CALM_STARTS.map((name) => `simplified-start-tile-${name}${suffix}`), `simplified-folded-chips${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' });
+    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' }, gallerySection('simplified-folded-chips'));
     try {
       await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
       await expect(window.getByTestId('simplified-folded-chips').getByTestId('agent-tile')).toHaveCount(3);

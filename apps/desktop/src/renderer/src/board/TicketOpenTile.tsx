@@ -1,12 +1,13 @@
 import { useContext, useRef, type ReactNode } from 'react';
 import { NodeResizeControl, ResizeControlVariant, type ControlPosition } from '@xyflow/react';
-import { ChevronLeft, ChevronRight, GitMerge, GitPullRequest, Hammer, Ticket } from 'lucide-react';
+import { ChevronLeft, ChevronRight, GitMerge, GitPullRequest, Hammer } from 'lucide-react';
 import { chatBuilds } from '@agent-board/daemon/ticket-tiles';
 import type { Agent, PullRequest } from '@agent-board/daemon/protocol';
 import { useLeaveKeys } from '../keys/escape-hatch';
 import { useSimplified } from '../design';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { SessionBody } from '../session/SessionBody';
+import { WindowHead } from '../session/WindowHead';
 import { Chip } from '../ui';
 import { useAgentTileMenu } from './agent-tile-menu';
 import { BackToTileButton } from './BackToTile';
@@ -102,18 +103,11 @@ function TicketOpenTileShown({ id, tile, parent, standIn }: TicketOpenTileProps)
       // Not for the board: a double-click in the terminal selects a word.
       onDoubleClick={stopPropagation}
     >
-      <header className="session-window-head expanded-tile-head ticket-open-head">
-        {face.ticketId !== undefined && (
-          <span className="ticket-tile-id" data-testid="ticket-id">
-            <Ticket aria-hidden />
-            {face.ticketId}
-          </span>
-        )}
-        {/* Not `nameClass`: its long variant keeps room for a rename pencil, which this header has none of. */}
-        <span className="hybrid-tile-name ticket-open-title" title={face.title}>
-          {face.title}
-        </span>
-        <span className="session-window-head-fill" />
+      <WindowHead
+        className="expanded-tile-head ticket-open-head"
+        // Not `nameClass`: its long variant keeps room for a rename pencil, which this header has none of.
+        identity={{ kind: 'ticket', id: face.ticketId, title: face.title, titleClassName: 'hybrid-tile-name ticket-open-title' }}
+      >
         {/* As the mock groups them: who builds it, then what it watches (its pull request and its watches), the view switch and the rest. */}
         {chatBuilds(chat) && (
           <span className="ticket-tile-builds" data-testid="ticket-builds" title="This chat builds the ticket: it writes the code">
@@ -134,7 +128,7 @@ function TicketOpenTileShown({ id, tile, parent, standIn }: TicketOpenTileProps)
           <TileMenu entries={entries} onOpen={menu.reread} />
         </span>
         {!terminal && <BackToTileButton from={root} leave={() => collapse(id, 'button')} label="Collapse" />}
-      </header>
+      </WindowHead>
       {helper !== undefined && <Breadcrumb helper={helper} onBack={() => show(undefined)} kind={face.helpers.find((each) => each.sessionId === helper.sessionId)?.kind} />}
       <div className="ticket-open-main" data-view={view}>
         <div className="expanded-tile-body ticket-open-body nodrag nowheel nopan">
@@ -152,8 +146,6 @@ function TicketOpenTileShown({ id, tile, parent, standIn }: TicketOpenTileProps)
               detailsCollapsed
               onDetailsCollapsed={noop}
               autoFocus={false}
-              chatControlsSlot={null}
-              compactControls
               // The tile shows only the terminal or the chat: no shelves.
               shelves={false}
               view={terminal ? 'terminal' : 'chat'}

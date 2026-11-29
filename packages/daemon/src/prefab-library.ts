@@ -3,10 +3,11 @@
 // an orchestrator starts.
 import type { DatabaseSync } from 'node:sqlite';
 import type { BoardConnection } from './board.ts';
-import { sharerNote } from './crew-loop.ts';
+import { sharerNote, type CrewFeedsFrom } from './crew-loop.ts';
+import { fedFromTicket } from './crew-run.ts';
 import { BUILT_IN_PREFABS, parsePrefab, prefabFile } from './crew-prefabs.ts';
 import { withTicketChat } from './ticket-tiles.ts';
-import { unrunnable } from './prefab-graph.ts';
+import { graphOf, unrunnable } from './prefab-graph.ts';
 import type { ActivityEntry, OrchestratorAccess } from './orchestrator-types.ts';
 import { invalidParams, optionalBooleanParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
 import {
@@ -68,7 +69,9 @@ export interface PrefabLibraryOptions<Context> {
   /** Starts an agent as `orchestrator.spawn` does, for the caller on `connection`. */
   spawn(params: { token?: string } & OrchestratorSpawnParams, connection: Context): Promise<OrchestratorSpawned>;
   /** Starts the crew's loop around the agent `builder`, if the prefab has reviewers at the hand-off: its id, else null. */
-  startCrew(prefab: CrewPrefab, builder: string, startedBy: string | null, prompt: string): string | null;
+  startCrew(prefab: CrewPrefab, builder: string, startedBy: string | null, prompt: string, from: CrewFeedsFrom): string | null;
+  /** The queue a crew takes its jobs from: `queueId`, else zone `zoneId`'s one queue for agents (not set to No agents); refused for none or several. */
+  crewQueue(queueId: string | undefined, zoneId: string | undefined): Promise<string>;
 }
 
 const builtIn = (prefab: CrewPrefab): LibraryPrefab => ({ ...prefab, builtIn: true, editedAt: null });
@@ -160,7 +163,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
   };
 
   return {
-    handlers<Context extends BoardConnection>({ access, spawn, startCrew }: PrefabLibraryOptions<Context>): RpcHandlers<PrefabMethods, Context> {
+    handlers<Context extends BoardConnection>({ access, spawn, startCrew, crewQueue }: PrefabLibraryOptions<Context>): RpcHandlers<PrefabMethods, Context> {
       const logged = (name: string) => ({ id: `prefab:${name}`, name });
       /** The prefab `name`, else why not. */
       const startable = (name: string): LibraryPrefab => {
@@ -216,6 +219,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
           const me = access.caller('orchestrator.startPrefab', fields, connection);
           const zoneId = optionalStringParam(fields, 'zoneId');
           let prefab: LibraryPrefab;
+          const from: CrewFeedsFrom = {};
           try {
             prefab = startable(stringParam(fields, 'name'));
             const later = unrunnable(prefab);
@@ -233,6 +237,16 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
             if (kind !== undefined && !TICKET_CHAT_KINDS.includes(kind as never)) throw invalidParams(`a ticket's chat is ${TICKET_CHAT_KINDS.join(' or ')}`);
             if (kind !== undefined && prefab.onBoard !== 'ticket') throw invalidParams(`${prefab.name} starts no ticket tile: only a ticket's chat has a kind`);
             if (prefab.onBoard === 'ticket') prefab = { ...prefab, ...withTicketChat(prefab, (kind as TicketChatKind | undefined) ?? prefab.ticketChat ?? DEFAULT_TICKET_CHAT_KIND) };
+            // Checked before any agent starts: the queue its jobs come from.
+            const queueId = optionalStringParam(fields, 'queueId');
+            if (graphOf(prefab).inputs.some((input) => input.kind === 'queue')) from.queue = await crewQueue(queueId, zoneId);
+            else if (queueId !== undefined) throw invalidParams(`${prefab.name} takes no jobs from a queue: only a prefab with a queue input has a queueId`);
+            // The ticket it reads: its text and its comments from people.
+            if (fedFromTicket(prefab)) {
+              const issueId = optionalStringParam(fields, 'issueId');
+              if (issueId === undefined) throw invalidParams(`${prefab.name} reads a ticket: name it with issueId`);
+              from.issue = issueId;
+            }
           } catch (error) {
             // Refused before any agent is asked for: logged as a refused start, as `spawn` logs its own refusals.
             const name = typeof fields.name === 'string' ? fields.name.trim() : '';
@@ -276,7 +290,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
           return {
             prefab: prefab.name,
             started: [{ ...agent, member: first.id }],
-            crew: startCrew(prefab, agent.sessionId, me.agent?.sessionId ?? null, prompt),
+            crew: startCrew(prefab, agent.sessionId, me.agent?.sessionId ?? null, prompt, from),
             // The crew starts its reviewers at the hand-off, and a lead its own crew: each with the command that starts it.
             later: prefab.members.flatMap((member) =>
               member.starts === 'prompt' ? [] : [{ member: member.id, starts: member.starts, command: memberCommand(member, crewBuilder(prefab)) }],

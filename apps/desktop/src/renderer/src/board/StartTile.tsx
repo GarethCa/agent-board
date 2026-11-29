@@ -3,12 +3,13 @@ import { Check, RotateCcw, Trash2, X } from 'lucide-react';
 import type { Agent, Harness, StartStep } from '@agent-board/daemon/protocol';
 import { HARNESSES } from '../harness';
 import { useSimplified } from '../design';
-import { Button, EditableName, IconButton, RenameButton, Spinner, StatusPill, Tag, useRenaming } from '../ui';
+import { Button, EditableName, IconButton, RenameButton, Spinner, StatusPill, Tag } from '../ui';
 import { HarnessMark } from './HarnessMark';
 import { StatusMark } from './StatusMark';
 import { modelLabel } from './AgentSetup';
 import { TileActionsContext } from './tile';
-import { useRenameRequest } from './rename';
+import { TileHead } from './tile-parts';
+import { useTileRename } from './use-tile-rename';
 import type { ShownStart } from './use-agent-starts';
 
 /** A step of a start as its tile lists it: what it is doing, or did, or failed at. */
@@ -125,8 +126,7 @@ export function StartTile({ id, start }: { id: string; start: ShownStart }) {
   const { retryStart, dismissStart, renameStart } = useContext(TileActionsContext);
   const simplified = useSimplified();
   const failed = start.error !== null;
-  const renaming = useRenaming(start.name, (name) => renameStart(start.sessionId, name));
-  useRenameRequest(id, renaming);
+  const { renaming } = useTileRename(id, start.name, (name) => renameStart(start.sessionId, name), false);
   return (
     <div
       className={simplified ? 'hybrid-tile hybrid-tile-agent calm-tile' : 'hybrid-tile hybrid-tile-agent'}
@@ -137,14 +137,19 @@ export function StartTile({ id, start }: { id: string; start: ShownStart }) {
       data-session-id={start.sessionId}
       data-zone={start.zoneId ?? ''}
     >
-      <div className="hybrid-tile-head">
-        {!failed ? <Spinner /> : simplified ? null : <HarnessMark className="hybrid-tile-icon" harness={start.harness} />}
-        <EditableName className="hybrid-tile-name" value={start.name} title={start.name} renaming={renaming} label="Agent name" />
+      <TileHead
+        look={simplified ? 'calm' : 'classic'}
+        mark={!failed ? <Spinner /> : simplified ? null : <HarnessMark className="hybrid-tile-icon" harness={start.harness} />}
+        name={<EditableName className="hybrid-tile-name" value={start.name} title={start.name} renaming={renaming} label="Agent name" />}
+        // Stopping a start: a plain 24 px button in the calm tile's controls, or Classic's softer one in its corner.
+        controls={
+          failed ? undefined : (
+            <IconButton size="xs" className="nodrag" icon={<X />} aria-label="Stop starting it" onClick={() => dismissStart(start.sessionId)} onDoubleClick={(event) => event.stopPropagation()} />
+          )
+        }
+      >
         <RenameButton renaming={renaming} />
-        {!failed && (
-          <StopStarting simplified={simplified} onStop={() => dismissStart(start.sessionId)} />
-        )}
-      </div>
+      </TileHead>
       <StartSteps lines={start.steps.map((step) => stepLine(step, start.harness))} />
       {failed ? <StartOutput output={start.confirm ? 'This repo has its own Codex config: confirm to start.' : start.error} failed /> : null}
       {failed ? (
@@ -161,17 +166,5 @@ export function StartTile({ id, start }: { id: string; start: ShownStart }) {
         </span>
       )}
     </div>
-  );
-}
-
-/** The control that stops a start: a plain 24 px button in the calm tile's controls, or Classic's softer one in its corner. */
-function StopStarting({ simplified, onStop }: { simplified: boolean; onStop(): void }) {
-  const stop = <IconButton size="xs" className="nodrag" icon={<X />} aria-label="Stop starting it" onClick={onStop} onDoubleClick={(event) => event.stopPropagation()} />;
-  return simplified ? (
-    <span className="calm-tile-controls">{stop}</span>
-  ) : (
-    <span className="hybrid-tile-corner">
-      <span className="hybrid-tile-actions">{stop}</span>
-    </span>
   );
 }

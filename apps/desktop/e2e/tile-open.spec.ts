@@ -95,7 +95,8 @@ test('a click selects a tile and a double-click opens it, as the setting says; a
     await expect(sessionWindow(window)).toBeHidden();
     await expandedTile(window).getByRole('button', { name: 'Maximise' }).click();
     await expect(sessionWindow(window)).toBeVisible();
-    await sessionWindow(window).getByTestId('session-window-status').click();
+    // A click on plain text in it, its shelves' foot, gives the window the keyboard.
+    await sessionWindow(window).getByTestId('shelves-footer').locator('.agent-shelves-footer-sub').click();
     await window.keyboard.press('Enter');
     await expect(sessionWindow(window)).toHaveCount(1);
     await expect(expandedTile(window)).toHaveCount(0);

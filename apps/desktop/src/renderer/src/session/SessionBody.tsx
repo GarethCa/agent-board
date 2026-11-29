@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
-import { ClipboardList, FileCheck, FileText, GitPullRequest, Globe, SquareCheckBig, SquareTerminal } from 'lucide-react';
+import { ClipboardList, FileCheck, FileText, GitPullRequest, Globe, SquareCheckBig } from 'lucide-react';
 import type { PaneLayout } from '@agent-board/daemon/pane-layout';
 import { OWN_SURFACE } from '@agent-board/daemon/window-layout';
 import type { Agent, PullRequest, Shell, ShellOwner } from '@agent-board/daemon/protocol';
@@ -10,11 +9,12 @@ import { useAction } from '../use-action';
 import { errorMessage } from '../../../shared/errors';
 import { SessionDetails } from './SessionDetails';
 import { DetailsHandle } from './DetailsHandle';
-import { LiveShelves, ShelfControls } from './LiveShelves';
+import { LiveShelves } from './LiveShelves';
 import type { ShelfViews } from './AgentShelves';
 import { showsShelves } from './agent-sidebar';
 import { KeptChatView } from './KeptChatView';
-import { openingView, useConversationAs } from './conversation-as';
+import { useConversationAs, useOpeningView } from './conversation-as';
+import { hearsTerminalToggle, terminalToggleTarget, viewSeen } from './terminal-toggle';
 import { Composer } from './Composer';
 import { watchPastePane } from './paste-pane';
 import { PaneDecisions } from './PaneDecision';
@@ -25,9 +25,11 @@ import type { RunsChoice, RunsMode } from './chat';
 import { useChatTheme } from './chat-theme';
 import { ChatControls } from './ChatControls';
 import { viewKeyOf } from '../board/agent-popup';
+import { rowPaneTabs } from '../board/popup-tab-row';
 import { useChatRunsShow } from '../board/view-settings';
 import { ShellPanes } from './ShellPanes';
-import { ownPaneShown, stripShown } from './strip-shown';
+import { ownPaneShown, stripPane, stripShown } from './strip-shown';
+import { windowPaneKey } from './window-keys';
 import { TerminalPane, type AttachState, type PaneStatus } from './TerminalPane';
 import { composerBlock } from './composer-block';
 import { canRestart, endedShellLabel, exitText, RestartAgent } from './RestartAgent';
@@ -37,7 +39,6 @@ import type { StripTab, TabAdds } from './TabStrip';
 import { useWindowPanes, type WindowPanesControl } from './use-window-panes';
 import { PaneStrip, paneAdds, WindowPanes } from './WindowPanes';
 import { bodyViewKey, chosenView, paneShows, useSessionView, type SessionView } from './session-view';
-import { useOpensOn } from './opens-on';
 import { pressed } from '../keys/registry';
 import { PullRequestTab } from './PullRequestTab';
 import { WebTab } from './WebTab';
@@ -74,46 +75,42 @@ interface SessionBodyProps {
   onAttachState?(state: AttachState): void;
   /** Whether the terminal takes the keyboard as it opens. True by default. */
   autoFocus?: boolean;
-  /** Whether the window shows this body at all: false while its Review or Activity tab covers it. True by default. */
-  shown?: boolean;
   /**
-   * Where an agent's Chat | Timeline | Terminal switch goes: the session window's header, under the Simplified design,
-   * which also gives ⌥⌘T to it (null until the header is drawn). Without one, a Terminal | Chat switch ends the pane's strip.
+   * Whether the window shows this body at all: false while another of its tabs shows, its Review or Activity among them.
+   * True by default. A `cover` over it hides its view too: `viewSeen` takes both.
    */
-  viewSlot?: HTMLElement | null;
-  /** Set to what ⌥⌘T does, with the switch in the header, for the header's menu to do too. */
-  terminalToggle?: RefObject<(() => void) | null>;
+  shown?: boolean;
   /**
    * Whether an agent's details are its shelves, on the left and collapsed to their rail, rather than the details
    * strip: in an agent's session window and its expanded tile, under either design. Left out, it follows `showsShelves`.
    */
   shelves?: boolean;
-  /** Where in the header the shelves' window controls go (null until the header is drawn): Classic's window and the expanded tile have one. */
-  controlsSlot?: HTMLElement | null;
-  /** The controls in that slot take no more room than icons: an expanded tile's header, which is as narrow as 640 px. */
-  compactControls?: boolean;
   /**
-   * Where the chat's controls go while it shows (its style, whose messages, Expand all and Collapse all): the window's
-   * tab row, or its header (null until it is drawn). Under Simplified the header's is the view slot, where they go
-   * before the Chat | Timeline | Terminal switch.
+   * The one view an agent's own pane shows, with no switch to another: its live terminal, its chat, or its Timeline
+   * where `timeline` has it. A ticket's tile opened in place names one, and shows no details beside it; a split's
+   * second pane, its first's; anywhere else the view is the one picked for the session.
    */
-  chatControlsSlot: HTMLElement | null;
-  /**
-   * The one view an agent's own pane shows, with no switch to another: its live terminal, or its chat. A ticket's tile
-   * opened in place names one, and shows no details beside it; anywhere else the view is the one picked for the session.
-   */
-  view?: 'terminal' | 'chat';
+  view?: SessionView;
   /**
    * Whether it draws its own strip over its pane, naming the pane and holding its + and Split, and its Terminal | Chat
    * switch: false straight under a pop-up's row of tabs, which holds its shell tabs (`onRow`) and whose header has the
    * one switch, and which then draws a strip only for what is amiss. True by default.
    */
   ownStrip?: boolean;
+  /** Its view's row of tabs, drawn over the terminal's column (and any view covering it), beside the shelves. */
+  row?: ReactNode;
   /**
    * What its Terminal | Chat pick is kept under: a ticket's pop-up's one for all its agents; unless given, its ticket's
    * for a ticket's chat, else its session's own.
    */
   viewKey?: string;
+  /** Whether the switch over it, in its view's header, has the Timeline, as the Simplified design's has: the chat drawn as its rail. */
+  timeline?: boolean;
+  /**
+   * Whether it is an agent's own window under the Simplified design, its switch in its view's header: it opens on the
+   * view Settings names, and ⌥⌘T goes to its terminal and back.
+   */
+  agentWindow?: boolean;
   /** Hears its shell tabs and what they do, for a pop-up's row to draw them, as they change. */
   onRow?(row: PaneRow): void;
   /** A pop-up's views, listed first in its sidebar, each opening as a tab of the pop-up's row. */
@@ -138,15 +135,13 @@ export function SessionBody({
   onAttachState,
   autoFocus = true,
   shown = true,
-  viewSlot,
-  terminalToggle,
   shelves = showsShelves(content),
-  controlsSlot,
-  chatControlsSlot,
-  compactControls = false,
   view,
   ownStrip = true,
+  row,
   viewKey,
+  timeline = false,
+  agentWindow = false,
   onRow,
   views,
   cover,
@@ -194,7 +189,7 @@ export function SessionBody({
   const own = (shell && tabFocus !== undefined && paneStatuses[tabFocus]) || single;
   // What the strip says: the focused pane, a shell pane in an agent's tab or another session shown here too.
   const otherFocused = !ownFocused && anyFocus !== undefined;
-  const pane = (ownStrip && ((otherFocused && paneStatuses[anyFocus]) || (tabShellFocused && paneStatuses[tabFocus]))) || own;
+  const pane = stripPane(own, tabShellFocused ? paneStatuses[tabFocus] : undefined, otherFocused ? paneStatuses[anyFocus] : undefined, !ownStrip);
   // A shell tile not listed yet has no pane for its controls to act on.
   const controlSession = content.kind === 'session' ? content.sessionId : tabFocus;
   const live = controlSession !== undefined && own.state !== 'exited' && own.state !== 'unavailable';
@@ -212,16 +207,13 @@ export function SessionBody({
   // The agent the shelves are of, when its details are its shelves.
   const shelvesAgent = shelves ? agent : undefined;
   // The chat is picked for the agent's own pane: a shell tab stays a terminal, with no message box or chat actions under it.
-  // The Timeline is the chat drawn as its rail, in the Simplified design's window, whose header has the switch and which
-  // opens on the view its settings name: the terminal, or the conversation as it is shown. Anywhere else (Classic, an
-  // expanded tile) a Timeline pick shows as the chat, in the chat's own style, and the terminal is what shows until a
-  // view is picked.
-  const headerSwitch = viewSlot !== undefined;
-  const opensOn = useOpensOn();
+  // The Timeline is the chat drawn as its rail, where its view's header has it (`timeline`): anywhere else a Timeline
+  // pick shows as the chat, in the chat's own style. An agent's own window under Simplified opens on the view its settings
+  // name; anywhere else the terminal shows until a view is picked.
   const simplified = useSimplified();
   const deferredIds = useDeferredDecisions();
   const conversationAs = useConversationAs();
-  const windowOpensOn = headerSwitch ? openingView(opensOn, conversationAs) : 'terminal';
+  const windowOpensOn = useOpeningView(agentWindow);
   // A ticket's chat, in its pop-out or expanded, follows its ticket's pop-up's switch.
   const viewOf = bodyViewKey(viewKey ?? (agent && viewKeyOf(agent, [agent])), agent?.sessionId);
   const [savedView, pickView] = useSessionView(viewOf, windowOpensOn);
@@ -254,15 +246,12 @@ export function SessionBody({
     // window opens (a row of the shells chip) still shows.
     if (next !== 'terminal' && ownStrip) select?.(OWN_SURFACE);
   };
-  // ⌥⌘T, with the switch in the header: the terminal, and from it back to the chat or timeline last shown, or to the
-  // conversation as it is shown when neither has shown yet.
+  // ⌥⌘T, in an agent's own window under Simplified: the terminal, and from it back to the chat or timeline last shown.
   const lastConversation = useRef<SessionView | undefined>(undefined);
   if (pickedView !== 'terminal') lastConversation.current = pickedView;
   const toggleTerminal = useRef(() => {});
-  toggleTerminal.current = () => switchView(chat ? 'terminal' : (lastConversation.current ?? conversationAs));
-  if (terminalToggle) terminalToggle.current = () => toggleTerminal.current();
-  // Not while the window's Review or Activity tab covers the body: the switch it would change can't be seen.
-  const listening = headerSwitch && agent !== undefined && shown;
+  toggleTerminal.current = () => switchView(terminalToggleTarget(chat, lastConversation.current, conversationAs));
+  const listening = hearsTerminalToggle({ agentWindow, hasAgent: agent !== undefined, seen: viewSeen({ shown, covered: cover !== undefined }) });
   useEffect(() => {
     if (!listening) return;
     // Before the terminal, which would otherwise take the key, and wherever the focus is in the window.
@@ -304,7 +293,7 @@ export function SessionBody({
             runs={runs}
             onOpenLink={openLink}
             onOpenPlan={panes && (() => panes.open(planSurfaceOf(agent.sessionId)))}
-            rail={headerSwitch && pickedView === 'timeline'}
+            rail={timeline && pickedView === 'timeline'}
           />
         </div>
       )}
@@ -313,24 +302,11 @@ export function SessionBody({
 
   // How the agent's pane shows it, over the pane it changes: the same in a session window and an expanded tile. Over a
   // shell tab it reads Terminal, which is what shows; pressing Chat brings the agent's own tab forward.
-  const viewSwitch = agent && ownStrip && !headerSwitch && view === undefined && <Segmented<SessionView> className="session-view-switch" aria-label="View" value={chat ? 'chat' : 'terminal'} onChange={switchView} options={VIEW_OPTIONS} />;
-  // In the header, the three views, always there: Terminal reads as picked while a shell tab shows, as it is what shows.
-  // The chat's controls, while it shows. The style switch is the header's Chat | Timeline | Terminal under Simplified.
+  const viewSwitch = agent && ownStrip && view === undefined && <Segmented<SessionView> className="session-view-switch" aria-label="View" value={chat ? 'chat' : 'terminal'} onChange={switchView} options={VIEW_OPTIONS} />;
+  // The chat's controls, while it shows: its style switch, unless its view's header has the Timeline, and Expand all
+  // and Collapse all.
   const runsShow = useChatRunsShow();
-  const chatControls = chat && agent && <ChatControls sessionId={agent.sessionId} styleSwitch={!headerSwitch} runsShow={runsShow} onRuns={pressRuns} />;
-  // Under Simplified, set to show on hover and with no tab row, they share the view slot, before the switch, in one
-  // portal so their order holds.
-  const chatInViewSlot = viewSlot != null && chatControlsSlot === viewSlot;
-  const headerViewSwitch =
-    agent && viewSlot
-      ? createPortal(
-          <>
-            {chatInViewSlot && chatControls}
-            <Segmented<SessionView> className="session-header-view-switch" aria-label="View" value={chat ? pickedView : 'terminal'} onChange={switchView} options={HEADER_VIEW_OPTIONS} />
-          </>,
-          viewSlot,
-        )
-      : null;
+  const chatControls = chat && agent && <ChatControls sessionId={agent.sessionId} styleSwitch={!timeline} runsShow={runsShow} onRuns={pressRuns} />;
   // A split window's panes have strips of their own; the switch ends the one holding the agent's own tab.
   const split = panes !== undefined && panes.panes.length > 1;
   const strip = stripShown(split, Boolean(astray), problem !== undefined, pane, agent !== undefined && !tabShellFocused && !otherFocused, !ownStrip);
@@ -356,7 +332,7 @@ export function SessionBody({
     const dot = agent && surface.key === OWN_SURFACE ? (dots === 'failed' ? 'failed' : single.state) : (dots ?? 'idle');
     return { ...base, dot, closeHint: 'Close the tab, ending its shells' };
   };
-  usePaneRow(onRow, panes, here, panes?.surfaces.filter((surface) => surface.key !== OWN_SURFACE).map(stripTabOf) ?? []);
+  usePaneRow(onRow, panes, here, panes === undefined ? [] : rowPaneTabs(panes.panes.map((pane) => pane.surfaces.filter((surface) => surface.key !== OWN_SURFACE).map(stripTabOf))));
   const renderSurface = (surface: WindowSurface, visible: boolean) =>
     panes === undefined ? null : (
       <SurfaceView
@@ -411,20 +387,9 @@ export function SessionBody({
           <DetailsHandle collapsed={detailsCollapsed} onCollapsed={onDetailsCollapsed} />
         </>
       )}
-      {/* Where the header offers a slot (Classic's window, and the expanded tile) it holds the window's controls while the shelves are its sidebar. */}
-      {shelvesAgent && controlsSlot && createPortal(
-          <ShelfControls
-            agent={shelvesAgent}
-            live={live}
-            compact={compactControls}
-            onSplit={panes?.splitFromDetails}
-            shell={panes?.focusedPane.active.kind === 'tab' ? panes.focusedPane.active.tab.shell : undefined}
-            focusedPane={tabFocus}
-            onFocusPane={panes?.focus}
-            onProblem={setProblem}
-          />,
-          controlsSlot,
-        )}
+      {/* The terminal's column, under the view's row of tabs when it has one: the shelves run the body's full height. */}
+      <div className="session-window-column">
+      {row}
       {cover !== undefined && (
         <div ref={coverRef} className="session-window-cover" data-testid="session-window-cover" tabIndex={-1}>
           {cover}
@@ -459,7 +424,7 @@ export function SessionBody({
           </div>
         )}
         {/* Under a pop-up's row, whose header has no room for them, the chat's controls sit at its top. */}
-        {!ownStrip && chatControls && chatControlsSlot === null && <div className="session-chat-top">{chatControls}</div>}
+        {!ownStrip && chatControls && <div className="session-chat-top">{chatControls}</div>}
         {notice}
         {agent && !(simplified && chat && paneDecision(agent, deferredIds)?.kind === 'permission' && agent.permissions.every(inPane)) && <BlockedBanner agent={agent} chat={chat} onShowTerminal={onShowTerminal} />}
         {agent && canRestart(agent) && (
@@ -487,9 +452,8 @@ export function SessionBody({
         )}
         {agent && chat && <Composer agent={agent} chatTheme={chatTheme} />}
       </div>
+      </div>
       {panes?.closing && <CloseTabDialog surface={panes.closing} onAnswer={panes.confirmClose} />}
-      {headerViewSwitch}
-      {chatControlsSlot && !chatInViewSlot && chatControls && createPortal(chatControls, chatControlsSlot)}
     </div>
     </WebLinkContext.Provider>
   );
@@ -509,6 +473,8 @@ export interface PaneRow {
   split(): void;
   /** What one of its tabs drags as, onto the board, a tile or another window: undefined for one that stays put. */
   dragOf(key: string): TabDrag | undefined;
+  /** Does what one of the window's own keys asks of the focused pane, pressed in the header or row: false for any other key. */
+  key(event: KeyboardEvent): boolean;
 }
 
 /** A + with nothing to act on: a body not drawn yet. */
@@ -542,6 +508,13 @@ function usePaneRow(onRow: ((row: PaneRow) => void) | undefined, panes: WindowPa
         const surface = now?.panes.flatMap((pane) => pane.surfaces).find((each) => each.key === key);
         return now === undefined || surface === undefined ? undefined : now.dragOf(surface);
       },
+      key: (event) => {
+        const now = latest.current.panes;
+        if (now === undefined) return false;
+        // A held key opens one tab or split, as in the body.
+        if (event.repeat) return windowPaneKey(event) !== undefined;
+        return now.paneKey(now.focusedPane.id, event);
+      },
     });
     // `said` is what the row shows; the handlers read the latest panes when they run.
   }, [said]);
@@ -564,13 +537,6 @@ function useCoverFocus(covered: boolean, coverRef: RefObject<HTMLElement | null>
 const VIEW_OPTIONS: SegmentedOption<SessionView>[] = [
   { id: 'terminal', label: 'Terminal' },
   { id: 'chat', label: 'Chat' },
-];
-
-/** The Simplified design's header switch: the conversation first, then the harness's own screen. */
-const HEADER_VIEW_OPTIONS: SegmentedOption<SessionView>[] = [
-  { id: 'chat', label: 'Chat' },
-  { id: 'timeline', label: 'Timeline' },
-  { id: 'terminal', label: 'Terminal', icon: <SquareTerminal /> },
 ];
 
 /**

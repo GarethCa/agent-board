@@ -2,8 +2,8 @@ import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { launch, screen, sessionWindow, spawnAgent, tile, windowKey } from './agent-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test, tabText } from './launch.ts';
+import { clickPopOut, launch, screen, sessionWindow, spawnAgent, tile, windowKey } from './agent-helpers.ts';
+import { browseForZone, OWN_TAB, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { serveWebPages } from './web-server.ts';
 import { putDocsOnBoard, showTileParts } from './settings-helpers.ts';
@@ -161,7 +161,7 @@ test('a plan opens in a Plan tab from the inbox, changes requested there come ba
     await item(window, agent).getByRole('button', { name: `Approve plan v2 for ${agent.name}` }).click();
     await expect(item(window, agent)).toHaveCount(0);
     await expect(planView(window).getByTestId('plan-version').first()).toContainText('Approved');
-    await sessionWindow(window).getByRole('tab', { name: tabText('claude'), exact: true }).click();
+    await sessionWindow(window).getByRole('tab', { name: OWN_TAB }).click();
     await expect(screen(window)).toContainText('The user approved plan v2. Go ahead with it.');
   });
 });
@@ -226,7 +226,7 @@ test('a plan shown on the board is a card beside its agent, decided from Review 
 
     expect(readFileSync(join((await latest(window, agent)).worktree, 'docs/migration.md'), 'utf8')).toContain('- Backfill from the board file, with a down step');
     await card.dispatchEvent('dblclick');
-    await sessionWindow(window).getByRole('tab', { name: tabText('claude'), exact: true }).click();
+    await sessionWindow(window).getByRole('tab', { name: OWN_TAB }).click();
     await expect(screen(window)).toContainText('The user approved plan v2, their edit of your v1.');
   });
 });
@@ -242,7 +242,7 @@ test('an unsaved edit in a popped-out Plan tab holds the decision on the boardâ€
     await expect(planView(window)).toBeVisible();
 
     // The Plan tab goes to a window of its own, and the draft is made there.
-    const [popped] = await Promise.all([app.waitForEvent('window'), sessionWindow(window).getByRole('button', { name: 'Pop out session window' }).click()]);
+    const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
     const tab = planView(popped);
     await tab.getByRole('button', { name: 'Edit' }).click();
     await tab.getByLabel('Markdown of Zone id migration').fill('# Zone id migration\n\n## Steps\n\n- Add zone_id\n');
@@ -303,7 +303,7 @@ test('an HTML plan runs its script in a view of its own, and reaches neither the
 
       // Still waiting on the user: only their click decides it.
       await planView(window).getByRole('button', { name: `Reject plan v1 for ${agent.name}` }).click();
-      await sessionWindow(window).getByRole('tab', { name: tabText('claude'), exact: true }).click();
+      await sessionWindow(window).getByRole('tab', { name: OWN_TAB }).click();
       await expect(screen(window)).toContainText("The user rejected plan v1. Don't carry it out.");
     });
   } finally {

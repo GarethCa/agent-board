@@ -5,6 +5,7 @@ export {
   FAKE_MILESTONES,
   FAKE_PROJECTS,
   FAKE_SCOPES,
+  FAKE_TRACKER_USER,
   type FakeTracker,
 } from './fake.ts';
 export {

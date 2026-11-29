@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterClose, closedView, foldRow, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, shellDragOf, soloRow, steppedTab, viewRow, withKeptOrder } from './popup-tab-row';
+import { afterClose, closedView, foldRow, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, loneShell, rowPaneTabs, shellDragOf, soloRow, steppedTab, viewRow, withKeptOrder, rowBesideShelves } from './popup-tab-row';
 
 const tab = (key: string, kind: 'view' | 'agent' | 'shell' = 'agent') => ({ key, kind });
 const keys = (tabs: readonly { key: string }[]) => tabs.map(({ key }) => key);
@@ -191,5 +191,44 @@ describe("one agent's row", () => {
   it('goes back to no row once the last other tab closes', () => {
     const open = closedView(openedView([], 'activity'), 'activity');
     expect(soloRow([tab('a1'), ...open.map((key) => tab(key, 'view'))]).shows).toBe(false);
+  });
+});
+
+describe("one agent's shell tab", () => {
+  it('is named "Shell" when it is its only shell, beside a gate, a pull request or a page', () => {
+    expect(loneShell(['shell:s1'])).toBe('shell:s1');
+    expect(loneShell(['gate:a1', 'shell:s1', 'pr:acme/app#4'])).toBe('shell:s1');
+  });
+
+  it("names none for a gate, a pull request, a page or another agent's session alone, nor for two shells, which keep their names", () => {
+    expect(loneShell(['gate:a1'])).toBeUndefined();
+    expect(loneShell(['session:agent:a2'])).toBeUndefined();
+    expect(loneShell(['session:agent:a2', 'shell:s1'])).toBe('shell:s1');
+    expect(loneShell(['pr:acme/app#4', 'web:w1'])).toBeUndefined();
+    expect(loneShell(['shell:s1', 'shell:s2'])).toBeUndefined();
+  });
+});
+
+describe("the row's pane tabs", () => {
+  const panes = ['shell:s1', 'pr:acme/app#4'];
+
+  it("are the one pane's tabs, in its strip's order, while the body has one pane, whose strip the row is", () => {
+    expect(rowPaneTabs([panes])).toEqual(panes);
+    expect(rowPaneTabs([[...panes].reverse()])).toEqual(['pr:acme/app#4', 'shell:s1']);
+  });
+
+  it('are none while the body is split into panes, each with its own strip, so no tab shows twice', () => {
+    expect(rowPaneTabs([panes.slice(0, 1), panes.slice(1)])).toEqual([]);
+    expect(rowPaneTabs([panes, [], []])).toEqual([]);
+  });
+});
+
+describe("where the row's tabs are drawn", () => {
+  it("over the terminal's column, beside the shelves, so the shelves run the body's full height", () => {
+    expect(rowBesideShelves(false, false)).toBe(true);
+  });
+  it('above the whole body while it is split with another agent, whose tabs are both on, or stands in for one', () => {
+    expect(rowBesideShelves(true, false)).toBe(false);
+    expect(rowBesideShelves(false, true)).toBe(false);
   });
 });

@@ -12,11 +12,12 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { shortIssueId } from '@agent-board/tracker';
+import { shortIssueId, type TrackerComment, type TrackerIssue, type TrackerProvider } from '@agent-board/tracker';
 import type { SpawnUsed } from './agent-spawns.ts';
 import type { FolderPlace } from './agent-types.ts';
 import type { BoardConnection } from './board.ts';
 import { systemClock, type Clock } from './clock.ts';
+import { nextRun, parseCron } from './cron.ts';
 import { upstreamMakers, type CrewBranch, type CrewBranches, type CrewKept } from './crew-branches.ts';
 import { TURN_STATES, type CrewNewsKind } from './crew-events.ts';
 import { ownerOf, ownsPath, type SharedWorktree, type Sharer } from './crew-worktree.ts';
@@ -26,11 +27,15 @@ import {
   AS_THE_USER_SAID,
   decide,
   emptyRun,
+  fedFromOutside,
+  fedFromTicket,
   headed,
   listed,
   missingLine,
   newGateRun,
+  nextGateRun,
   planOf,
+  recurs,
   type CrewPlan,
   type GateRun,
   type Item,
@@ -51,6 +56,8 @@ import {
   type Agent,
   type Crew,
   type CrewCardData,
+  type CrewFeeds,
+  DEFAULT_CREW_USAGE_HOLD,
   type CrewPrefab,
   type CrewReviewer,
   type CrewStop,
@@ -61,6 +68,7 @@ import {
   type SpawnAgentParams,
 } from './protocol.ts';
 import { handOffMessage, sentLine } from './handoff-text.ts';
+import { BOARD_LEAD } from './sender-marker.ts';
 import { openFindings, parseReviewDoc } from './review-doc.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import type { RunStart } from './schedules.ts';
@@ -78,6 +86,8 @@ const REVIEW = join('.agent-board', 'review.md');
 const REVIEWER_SIZE = { cols: 120, rows: 40 };
 
 const MINUTE = 60_000;
+/** The longest a crew's timer is set for: a clock's tick may be days off, past what a timer holds. */
+const LONGEST_TIMER = 60 * MINUTE;
 
 interface CrewRow {
   id: string;
@@ -150,15 +160,63 @@ export interface CrewLoopOptions {
   openPullRequest?(crew: CrewBranch, builder: string, title: string, body: string): Promise<string>;
   /** Times its timeouts: a wait-for-all member's, a loop gate's. */
   clock?: Clock;
+  /** The queues a crew takes jobs from, for a prefab with a queue input. */
+  queues?: CrewQueues;
+  /** The tickets a crew reads, for a prefab with a ticket input. */
+  tickets?: CrewTickets;
+  /** The weekly usage window's used percent, null when it isn't known or is stale. */
+  usage?(): number | null;
+  /** The weekly usage percent at which a fed crew starts no new work: 90 without. */
+  usageHold?(): number;
   now?: () => Date;
 }
+
+/** What a crew fed from a queue asks of its queue. */
+export interface CrewQueues {
+  /** The queue's next waiting job agents may take, taken for agent `sessionId`, with the brief that hands it over; undefined for none. */
+  crewJob(itemId: string, sessionId: string): Promise<{ job: string; brief: string } | undefined>;
+  /** Whether agent `sessionId` holds a job of queue `itemId` not yet done. */
+  holds(itemId: string, sessionId: string): boolean;
+}
+
+/** What a crew fed from a ticket asks of its tracker. */
+export interface CrewTickets {
+  /** The ticket `issueId` from the tracker of zone `zoneId`. */
+  issue(zoneId: string | null, issueId: string): Promise<TrackerIssue>;
+  /** The ticket's comments, oldest first. */
+  comments(issue: { provider: TrackerProvider; id: string }): Promise<TrackerComment[]>;
+}
+
+/** Where a crew fed from outside takes its work from, as it starts. */
+export interface CrewFeedsFrom {
+  /** The queue item its queue input takes jobs from. */
+  queue?: string;
+  /** The ticket its ticket input reads, as typed. */
+  issue?: string;
+}
+
+/** How often a crew fed from a ticket reads its comments. */
+const TICKET_EVERY = 5 * 60_000;
+
+/** Someone else's words, each line quoted, so none of them reads as the board's own. */
+const quoted = (text: string) =>
+  text
+    .trim()
+    .split('\n')
+    .map((line) => `> ${line}`.trimEnd())
+    .join('\n');
 
 export interface CrewLoop {
   /**
    * Starts a crew around the agent `builder`, just started from `prefab` with `prompt` by `startedBy` (null for the
-   * user); null for a prefab with no member after its first and no Your OK.
+   * user), fed from `from`; null for a prefab with no member after its first and no Your OK.
    */
-  start(prefab: CrewPrefab, builder: string, startedBy: string | null, prompt: string): Crew | null;
+  start(prefab: CrewPrefab, builder: string, startedBy: string | null, prompt: string, from?: CrewFeedsFrom): Crew | null;
+  /**
+   * Moves on the running crews fed from outside that may start work now: those fed from queue `queueId` as it changes,
+   * or every one without, as the usage reading changes.
+   */
+  fed(queueId?: string): void;
   /** Hears an agent as it is now: a crew it is in may move on. */
   observe(agent: Agent): void;
   /** Hears the files (absolute) an agent's harness says it just edited: one outside its own paths is a clash. */
@@ -451,6 +509,8 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       if (gate?.timeout != null && open(state) && state.openedAt !== null) at.push(Date.parse(state.openedAt) + gate.timeout * MINUTE);
     }
     for (const merging of run.merges ?? []) if (merging.asked !== true) at.push(mergeDeadline(plan, merging));
+    for (const tick of Object.values(run.feeds?.clocks ?? {})) at.push(Date.parse(tick));
+    if (run.feeds?.ticket !== undefined) at.push(Date.parse(run.feeds.ticket.next));
     return at;
   };
 
@@ -491,7 +551,11 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
   const view = (crew: CrewRow): Crew => {
     const plan = planFor(crew);
     const run = runOf(crew);
-    const reviewers = reviewersOf(crew.id);
+    // A recurring crew's rounds go on from run to run: it shows this run's, from 1, and its reviewers.
+    const first = plan.graph.gates[0];
+    const before = (state: GateRun | undefined) => (state?.from ?? 1) - 1;
+    const shift = before(first === undefined ? undefined : run.gates[first.id]);
+    const reviewers = reviewersOf(crew.id).filter((reviewer) => reviewer.round > shift);
     const current = reviewers.filter((reviewer) => reviewer.round === crew.round).map((reviewer) => reviewer.session_id);
     const sessions = new Set([crew.builder, ...(crew.phase === 'reviewing' ? current : []), ...Object.values(run.members).map((member) => member.session)]);
     const members = [...sessions].map((id) => options.agent(id));
@@ -502,8 +566,8 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       zoneId: crew.zone_id,
       startedBy: crew.started_by,
       builder: crew.builder,
-      round: crew.round,
-      roundLimit: crew.round_limit,
+      round: crew.round - shift,
+      roundLimit: crew.round_limit === 0 ? 0 : crew.round_limit - shift,
       phase: crew.stopped === null ? crew.phase : 'stopped',
       needsYou:
         crew.stopped === null && (Object.keys(run.waits).length > 0 || members.some((agent) => agent !== undefined && needsYou(agent, crew.prefab))),
@@ -515,19 +579,25 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
           member: reviewer.member,
           sessionId: reviewer.session_id,
           name: nameOf(reviewer.session_id),
-          round: reviewer.round,
+          round: reviewer.round - shift,
           verdict: reviewer.verdict,
           blockers: reviewer.blockers,
         }),
       ),
       gates: plan.graph.gates.map((gate) => {
         const state = run.gates[gate.id] ?? newGateRun(gate);
-        return { id: gate.id, round: state.round, limit: state.limit, openedAt: state.openedAt };
+        return { id: gate.id, round: state.round - before(state), limit: state.limit === null ? null : state.limit - before(state), openedAt: state.openedAt };
       }),
       waiting,
       ...(run.clashes === undefined || run.clashes.length === 0 ? {} : { clashes: run.clashes }),
       ...(run.records === undefined || run.records.length === 0 ? {} : { record: recordOf(run.records.at(-1)!) }),
+      ...(run.feeds === undefined || !recurs(plan.prefab) ? {} : { feeds: feedsOf(run.feeds) }),
     };
+  };
+
+  const feedsOf = (feeds: NonNullable<Run['feeds']>): CrewFeeds => {
+    const ticks = Object.values(feeds.clocks).sort();
+    return { runs: feeds.runs, doneAt: feeds.doneAt, nextRun: ticks[0] ?? null, heldAt: feeds.held, queue: feeds.queue ?? null };
   };
 
   const recordOf = ({ at, why, files }: NonNullable<Run['records']>[number]) => ({ at, why, files });
@@ -648,6 +718,10 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       if (input.as === 'ready') opened = await openCrewPullRequest(step, run.crewBranch);
     }
     delete run.unready;
+    if (recurs(step.plan.prefab)) {
+      await endRun(step, input, item, opened);
+      return;
+    }
     step.stopped = true;
     save(step);
     if (input.as === 'ready') {
@@ -657,6 +731,145 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     }
     stop(crew, 'done', `${item.why}, so the crew closed its agents`);
     await closeAll(crew, run, `its crew's work is done`, 'once its work was done', true);
+  };
+
+  /**
+   * A recurring crew's run at an end: the crew waits for its next, its agents kept for it but its fresh members, which
+   * close as they would at a crew's end (the next run starts its own). A ready end still flags its builder ready to
+   * merge, once a run; neither end stops the crew, which only `crew stop` does.
+   */
+  const endRun = async (step: Step, input: Extract<PrefabInput, { kind: 'end' }>, item: Item, opened: string) => {
+    const { crew, plan, run } = step;
+    const feeds = (run.feeds ??= newFeeds(plan.prefab));
+    feeds.runs += 1;
+    feeds.doneAt = now().toISOString();
+    for (const gate of plan.graph.gates) run.gates[gate.id] = nextGateRun(gate, run.gates[gate.id] ?? newGateRun(gate));
+    run.joins = {};
+    run.waits = {};
+    run.outbox = [];
+    delete run.atLimit;
+    save(step);
+    if (input.as === 'ready') options.flag(crew.builder, `${crewFlag(crew.prefab)}is ready to merge: ${item.why}${item.approved === true ? ', with no blocker open' : ''}${opened}`);
+    options.news(crew.builder, 'crew-waiting', `run ${feeds.runs} reached the ${input.as} end (${item.why}): the crew waits for its next`);
+    const fresh = new Set([
+      ...reviewersOf(crew.id).filter((each) => plan.fresh(each.member)).map((each) => each.session_id),
+      ...Object.entries(run.members).flatMap(([member, { session }]) => (plan.fresh(member) ? [session] : [])),
+    ]);
+    fresh.delete(crew.builder);
+    for (const session of fresh) {
+      if (options.agent(session) === undefined) continue;
+      await options.close(session, `its crew's run ${feeds.runs} is done`).catch((error: Error) => options.log(error.message));
+    }
+  };
+
+  /** A fed crew's feeds as it starts: no run ended, each clock's first tick from now. */
+  const newFeeds = (prefab: CrewPrefab): NonNullable<Run['feeds']> => {
+    const clocks: Record<string, string> = {};
+    for (const input of planOf(prefab).graph.inputs) if (input.kind === 'clock') clocks[input.id] = nextRun(parseCron(input.schedule), now()).toISOString();
+    return { runs: 0, doneAt: null, held: null, clocks };
+  };
+
+  /**
+   * Work from outside, `text`, sent from `input` to each member on its lines but those in `skip`, as the board's own
+   * message: a new run, if the crew was between runs. A newer one from the input replaces one not yet sent, unless each
+   * has its own `tag`: a clock's missed tick is no news, a second comment is.
+   */
+  const feed = (step: Step, input: string, name: string, text: string, { skip = new Set(), tag }: { skip?: ReadonlySet<string>; tag?: string } = {}) => {
+    const { crew, plan, run } = step;
+    if (run.feeds !== undefined) run.feeds.doneAt = null;
+    for (const line of plan.outs(input)) {
+      if (plan.member(line.to) === undefined || skip.has(line.to)) continue;
+      const session = line.to === plan.first.id ? crew.builder : run.members[line.to]?.session;
+      const agent = session === undefined || plan.fresh(line.to) ? undefined : options.agent(session);
+      const item: Item = { from: crew.builder, source: input, name, text, why: `${plan.label(input)} sent it`, back: agent?.sessionId ?? crew.builder, board: true };
+      queue(step, { key: `${input}>${line.to}${tag === undefined ? '' : `:${tag}`}`, to: line.to, item, ...(agent === undefined ? {} : { tell: true as const }) });
+    }
+  };
+
+  /** The weekly usage percent a fed crew is held at now; null when it may start work. */
+  const heldAt = (): number | null => {
+    const used = options.usage?.() ?? null;
+    return used !== null && used >= (options.usageHold?.() ?? DEFAULT_CREW_USAGE_HOLD) ? Math.round(used) : null;
+  };
+
+  /** Held from new work at `used` percent: said once, as the hold begins. */
+  const holdFeeds = (step: Step, used: number) => {
+    const feeds = step.run.feeds!;
+    if (feeds.held === used) return;
+    feeds.held = used;
+    options.news(step.crew.builder, 'crew-waiting', `held: weekly usage at ${used}%`);
+  };
+
+  /**
+   * Each feed due: a clock's tick sends its line, and a queue's member, free between runs, is handed the queue's next
+   * job. Over the usage hold neither starts work: a tick is skipped, and the job waits. A tick during a run is skipped too.
+   */
+  const takeFeeds = async (step: Step) => {
+    const { crew, plan, run } = step;
+    const feeds = run.feeds;
+    if (feeds === undefined) return;
+    const at = now();
+    const used = heldAt();
+    if (used === null) feeds.held = null;
+    for (const input of plan.graph.inputs) {
+      if (input.kind !== 'clock') continue;
+      const tick = feeds.clocks[input.id];
+      if (tick === undefined || Date.parse(tick) > at.getTime()) continue;
+      feeds.clocks[input.id] = nextRun(parseCron(input.schedule), at).toISOString();
+      if (used !== null) holdFeeds(step, used);
+      // A run still under way takes no second one into its rounds: the tick is skipped, as a held one is.
+      else if (feeds.doneAt === null) options.news(crew.builder, 'crew-waiting', `${plan.label(input.id)} ticked during run ${feeds.runs + 1}: skipped, as the run goes on`);
+      else feed(step, input.id, 'clock line', input.line);
+    }
+    await readTicket(step, at);
+    const input = plan.graph.inputs.find((each) => each.kind === 'queue');
+    if (input === undefined || feeds.queue === undefined || feeds.doneAt === null || options.queues === undefined) return;
+    // The member the queue's line goes to: a job is taken for its agent, which marks it done itself.
+    const to = plan.outs(input.id).find((line) => plan.member(line.to) !== undefined)?.to;
+    const session = to === undefined ? undefined : to === plan.first.id ? crew.builder : run.members[to]?.session;
+    const agent = session === undefined ? undefined : options.agent(session);
+    if (agent === undefined || agent.endedAt !== null || !turnOver(agent) || options.queues.holds(feeds.queue, agent.sessionId)) return;
+    if (used !== null) return holdFeeds(step, used);
+    const job = await options.queues.crewJob(feeds.queue, agent.sessionId);
+    if (job !== undefined) feed(step, input.id, 'queue job', job.brief);
+  };
+
+  /**
+   * A ticket's read, when it is due: at the first, its text goes to the members on its lines that the prompt didn't
+   * start (those it did have it as their issue); after, each new comment by a person goes to every member on them. A
+   * read that fails is tried again at the next.
+   */
+  const readTicket = async (step: Step, at: Date) => {
+    const { crew, plan } = step;
+    const ticket = step.run.feeds?.ticket;
+    const input = plan.graph.inputs.find((each) => each.kind === 'ticket');
+    if (ticket === undefined || input === undefined || options.tickets === undefined || Date.parse(ticket.next) > at.getTime()) return;
+    ticket.next = new Date(at.getTime() + TICKET_EVERY).toISOString();
+    try {
+      if (ticket.provider === undefined) {
+        const issue = await options.tickets.issue(crew.zone_id, ticket.id);
+        ticket.provider = issue.provider;
+        ticket.id = issue.id;
+        const prompted = new Set(plan.graph.inputs.filter((each) => each.kind === 'prompt').flatMap((each) => plan.outs(each.id).map((line) => line.to)));
+        const text = [issue.title, issue.description].filter((part) => part.trim() !== '').join('\n\n');
+        feed(step, input.id, 'ticket', `${BOARD_LEAD}Your work is the ticket ${issue.id} (${issue.url}), as its tracker has it:\n\n${quoted(text)}`, { skip: prompted });
+      }
+      const comments = await options.tickets.comments({ provider: ticket.provider, id: ticket.id });
+      const seen = new Set(ticket.seen ?? comments.map((comment) => comment.id));
+      for (const comment of comments) {
+        if (seen.has(comment.id)) continue;
+        seen.add(comment.id);
+        if (comment.bot) continue;
+        // Anyone may comment on a public repo: one from outside it is only named, as the pull request watches do, never what it says.
+        const said = comment.trusted
+          ? `:\n\n${quoted(comment.body)}`
+          : `, from outside the repo. What it says isn't passed on: read it on the ticket if it matters.`;
+        feed(step, input.id, 'ticket comment', `${BOARD_LEAD}A new comment on the ticket ${ticket.id}, by ${comment.author}${said}`, { tag: comment.id });
+      }
+      ticket.seen = [...seen];
+    } catch (error) {
+      options.log(`crew ${crew.id}: couldn't read the ticket ${ticket.id} (${(error as Error).message}): tried again in a few minutes`);
+    }
   };
 
   /** Opens the one pull request of the crew branch, once: what the ready flag says of it. */
@@ -1303,6 +1516,8 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
    */
   const takeHandOffs = async (step: Step) => {
     const { plan, run } = step;
+    // Between runs, a recurring crew waits for its feeds: nothing its agents do starts the next.
+    if (run.feeds !== undefined && run.feeds.doneAt !== null) return;
     for (const [member, state] of Object.entries(run.members)) {
       if (step.stopped) return;
       if (plan.decides(member) !== undefined) continue;
@@ -1466,7 +1681,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     const shares = crewBranch?.made === true && sharing(plan, member.id);
     const place: FolderPlace | undefined = shares ? { cwd: crewBranch.worktree, repoRoot: crewBranch.repoRoot, readOnly: false } : undefined;
     // A reviewer starts from the crew's prompt and reads the work on its branch; any other member is handed it too.
-    const work = round !== null && plan.reviews(member.id) ? undefined : markedWork(send.item);
+    const work = round !== null && plan.reviews(member.id) ? undefined : send.item.board === true ? send.item.text : markedWork(send.item);
     // The crew's prompt is its starter's words: an agent's goes on one line under its mark (ADR-0023), so no line of it
     // can pass for the board's; the user's is as they wrote it.
     const starter = crew.started_by;
@@ -1800,7 +2015,8 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     const ownMerged = builder?.pullRequests.some((pr) => pr.state === 'merged') === true;
     const recorded = builder === undefined ? [] : [...(builder.recordedPullRequests ?? []), ...(builder.pushedPullRequests ?? [])];
     const crewMerged = crewBranch?.pr !== undefined && recorded.some((pr) => pr.url === crewBranch.pr && pr.state === 'merged');
-    const closable = builder !== undefined && crew.stopped !== 'stopped' && crew.stopped !== 'merged' && crew.stopped !== 'done';
+    // A recurring crew goes on past a merge: the next run brings more work.
+    const closable = builder !== undefined && crew.stopped !== 'stopped' && crew.stopped !== 'merged' && crew.stopped !== 'done' && !recurs(planFor(crew).prefab);
     if (closable && (crewBranch === undefined ? ownMerged : crewMerged)) {
       stop(crew, 'merged', `${builder.name}'s pull request was merged, so the crew closed its agents`);
       await closeAll(crew, run, `its crew's pull request was merged`, 'after the merge', false);
@@ -1842,6 +2058,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     if (!step.stopped) await readWords(step);
     if (!step.stopped) await takeHandOffs(step);
     if (!step.stopped) await joinTimeouts(step);
+    if (!step.stopped) await takeFeeds(step);
     if (!step.stopped) await sendAll(step);
     if (step.stopped) return;
     save(step);
@@ -1900,7 +2117,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     if (crew === undefined || crew.stopped !== null) return;
     const at = Math.min(...deadlines(planFor(crew), runOf(crew)).filter((each) => each > now().getTime()));
     if (at === Infinity) return;
-    timers.set(id, clock.setTimer(() => void move(id), at - now().getTime()));
+    timers.set(id, clock.setTimer(() => void move(id), Math.min(at - now().getTime(), LONGEST_TIMER)));
   };
 
   // One step at a time for each crew. An update heard meanwhile (often of the crew's own doing: a start, a hand-off
@@ -1958,17 +2175,23 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       if (reviewer === undefined || crew === undefined) return undefined;
       return { round: reviewer.round, previous: lastReviewOf(crew, reviewer.member, reviewer.round) };
     },
-    start(prefab, builderId, startedBy, prompt) {
+    start(prefab, builderId, startedBy, prompt, from = {}) {
       const builder = options.agent(builderId);
       if (builder === undefined) return null;
       const plan = planOf(prefab);
-      if (!prefab.members.some((member) => member.starts === 'handoff') && !plan.graph.inputs.some((input) => input.kind === 'user')) return null;
+      if (!prefab.members.some((member) => member.starts === 'handoff') && !plan.graph.inputs.some((input) => input.kind === 'user') && !fedFromOutside(prefab)) return null;
       const id = randomBytes(4).toString('hex');
       const at = now().toISOString();
       names.set(builder.sessionId, builder.name);
       const run = emptyRun();
       run.members[plan.first.id] = { session: builder.sessionId, since: at };
       for (const gate of plan.graph.gates) run.gates[gate.id] = newGateRun(gate);
+      if (fedFromOutside(prefab)) {
+        run.feeds = { ...newFeeds(prefab), ...(from.queue === undefined ? {} : { queue: from.queue }) };
+        // With no prompt there is no first run: its first tick or job starts one.
+        if (recurs(prefab) && prompt.trim() === '') run.feeds.doneAt = at;
+        if (from.issue !== undefined && fedFromTicket(prefab)) run.feeds.ticket = { id: from.issue, seen: null, next: at };
+      }
       const first = plan.graph.gates[0];
       const limit = first === undefined ? 0 : (run.gates[first.id]!.limit ?? 0);
       insertCrew.run(id, prefab.name, prefabFile(prefab), builder.zoneId, startedBy, builder.sessionId, prompt, limit, at, at, JSON.stringify(run));
@@ -1976,6 +2199,14 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       // A builder sharing the crew worktree is at work already: its crew branch and first record are taken at once.
       if (sharing(plan, plan.first.id)) void move(id);
       return view(row(id)!);
+    },
+
+    fed(queueId) {
+      if (closing) return;
+      for (const crew of selectRunning.all() as unknown as CrewRow[]) {
+        const feeds = runOf(crew).feeds;
+        if (crew.stopped === null && feeds !== undefined && (queueId === undefined || feeds.queue === queueId)) void move(crew.id);
+      }
     },
 
     observe(agent) {

@@ -2,7 +2,7 @@ import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { rmSync } from 'node:fs';
 import { agents, launch, sessionWindow, spawnAgent, tile, windowKey } from './agent-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test, type LaunchOptions } from './launch.ts';
+import { browseForZone, OWN_TAB, pickFolderNext, removeDataDir, tempDataDir, test, type LaunchOptions } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 // Under the Simplified design an agent's question or plan shows above its pane's composer and is answered there. The
@@ -65,7 +65,7 @@ test('a question shows above the composer with the keyboard on it, Esc puts it o
     await window.getByTestId('inbox-count').dispatchEvent('click');
 
     // Closed and opened again, the window keeps it put off.
-    await sessionWindow(window).getByRole('button', { name: 'Done' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
     await tile(window).dblclick();
     await expect(later(window)).toBeVisible();
@@ -111,7 +111,7 @@ test('a plan shows above the composer with Reject leading and Approve trailing, 
     await frame.getByRole('button', { name: 'Read the plan ›' }).click();
     await expect(sessionWindow(window).getByTestId('plan-view')).toBeVisible();
     // The card is the chat's: back on it, the plan is decided there.
-    await sessionWindow(window).getByRole('tab', { name: 'Chat', exact: true }).click();
+    await sessionWindow(window).getByRole('tab', { name: OWN_TAB }).click();
     await expect(comments).toBeFocused();
 
     // Its comments take the keyboard, Return is a new line in them, and ⌘↵ approves.

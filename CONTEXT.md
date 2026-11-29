@@ -535,6 +535,10 @@ _Avoid_: edge, wire
 **Prefab input**:
 What in a **crew prefab**'s graph is neither a member nor a **loop gate**: Your prompt, Your OK, a queue, a ticket, a clock (a schedule and the line it delivers) and an end (ready to merge, or done). Every member is reached from one; a crew without a clock or a queue has a line to an end.
 
+**Recurring crew**:
+A running crew whose **crew prefab** has a clock or a queue **prefab input**: at an end its run ends but the crew waits, its agents kept (its fresh reviewers aside, which each run starts anew), for the next tick or job, until it is stopped. While the weekly usage is over the crews' usage hold (Settings, 90% by default) it starts no new run, and its card says it is held.
+_Avoid_: repeating crew, scheduled crew
+
 **Join**:
 How a **crew prefab**'s member takes the work its **prefab lines** bring: wait for all of a round's (the default, with an optional timeout of 5 to 480 minutes) or each as it comes.
 

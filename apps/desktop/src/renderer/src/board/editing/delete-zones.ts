@@ -1,3 +1,4 @@
+import { tildify } from '@agent-board/daemon/text-words';
 import type { Zone } from '@agent-board/daemon/protocol';
 import { keyText } from '../../keys/registry';
 
@@ -8,11 +9,6 @@ export interface ZoneToDelete {
   tiles: number;
   /** The connectors on the zone itself, which go with it. */
   connectors: number;
-}
-
-/** `path` with the home folder written `~`. */
-function shown(path: string, home: string | undefined): string {
-  return home !== undefined && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path;
 }
 
 /** Spells out `names` as "A, B and C". */
@@ -41,7 +37,7 @@ export function zoneDeleteText(zones: ZoneToDelete[], home?: string): { title: s
   if (connectors) lines.push(`The connectors on ${many ? 'them go with them' : 'it go with it'}.`);
   if (bound || tiles > 0) lines.push(`No session, worktree or branch is deleted, and ${bound ? "the repo's folder isn't touched" : 'nothing else is touched'}.`);
   lines[lines.length - 1] += ` ${keyText('edit.undo')} brings ${many ? 'them' : 'it'} back.`;
-  const where = clones.map(({ zone }) => `${clones.length > 1 ? `${zone.name}: ` : ''}${shown(zone.repoRoot!, home)}`);
+  const where = clones.map(({ zone }) => `${clones.length > 1 ? `${zone.name}: ` : ''}${tildify(zone.repoRoot!, home)}`);
   const cloneLabel =
     clones.length === 0 ? undefined : `Also delete the clone${clones.length > 1 ? 's' : ''} in ${where.join(', ')} (${keyText('edit.undo')} can't bring it back)`;
   return { title: many ? `Delete ${zones.length} zones?` : `Delete zone ${names[0]}?`, lines, cloneLabel };

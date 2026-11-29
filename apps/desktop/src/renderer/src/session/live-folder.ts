@@ -80,13 +80,6 @@ export function useLiveFolder(sessionId: string | undefined): string | undefined
   return answer?.sessionId === sessionId ? answer?.folder : undefined;
 }
 
-/** `path` with the home folder written as `~`. */
-export function tildify(path: string, home: string | undefined): string {
-  if (home === undefined) return path;
-  if (path === home) return '~';
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
-}
-
 /** Whether `folder` is the worktree or inside it. */
 export function insideWorktree(folder: string, worktree: string): boolean {
   return folder === worktree || folder.startsWith(`${worktree.replace(/\/$/, '')}/`);

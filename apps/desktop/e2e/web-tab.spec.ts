@@ -403,7 +403,7 @@ async function closeWebTab(app: ElectronApplication, window: Page, host: string)
  * data (Clear browsing data… or the switch turned off), then opens the board's session window again, its web tab loaded afresh.
  */
 async function confirmClear(window: Page, action: (webTabs: Locator) => Promise<void>): Promise<void> {
-  await window.getByRole('button', { name: /^(Close session window|Done, close)/u }).click();
+  await window.getByRole('button', { name: 'Close session window' }).click();
   await expect(sessionWindow(window)).toBeHidden();
   const settings = await openSettings(window, 'advanced.webTabs');
   await action(settingsSection(settings, 'Web tabs'));

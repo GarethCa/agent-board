@@ -277,7 +277,7 @@ test('a Claude agent tile expands in place with its details and live terminal, m
     await expect(terminals(window)).toHaveCount(1);
     if (simplified) {
       // The Simplified design has no dock: Done closes the window, giving the tile back as it was, expanded at the same size.
-      await window.getByRole('button', { name: 'Done, close Pick a database' }).click();
+      await window.getByRole('button', { name: 'Close session window' }).click();
     } else {
       // Minimise still docks it.
       await window.getByRole('button', { name: 'Minimise session window' }).click();
@@ -305,7 +305,7 @@ test('a Claude agent tile expands in place with its details and live terminal, m
       // Back to board is in its header, as in the Classic design, and Done closes the window it comes back to.
       await clickClosing(popped, popped.getByRole('button', { name: 'Back to board' }));
       await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-      await window.getByRole('button', { name: 'Done, close Pick a database' }).click();
+      await window.getByRole('button', { name: 'Close session window' }).click();
     } else {
       await clickClosing(popped, popped.getByRole('button', { name: 'Back to board' }));
       await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');

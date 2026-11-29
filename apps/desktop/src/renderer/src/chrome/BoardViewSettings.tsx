@@ -139,7 +139,7 @@ export function TicketTilesOpenAsSetting() {
   );
 }
 
-/** Settings › Board › Agent tiles: whether the chat's Expand all and Collapse all always show, or only while the pointer is over the header or tab row they sit in. */
+/** Settings › Board › Agent tiles: whether the chat's Expand all and Collapse all always show, or only while the pointer is over the chat. */
 export function ChatRunsShowSetting() {
   const { chatRunsShow } = useViewSettings();
   return (
@@ -153,7 +153,7 @@ export function ChatRunsShowSetting() {
         value={chatRunsShow}
         onChange={(value) => setViewSetting('chatRunsShow', value)}
       />
-      <Hint>In an agent&apos;s window and its expanded tile, while the chat shows. On hover, they wait until the pointer is over the header or tab row that holds them.</Hint>
+      <Hint>In an agent&apos;s window and its expanded tile, while the chat shows. On hover, they wait until the pointer is over the chat.</Hint>
     </Fieldset>
   );
 }

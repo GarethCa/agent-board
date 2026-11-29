@@ -233,9 +233,10 @@ export interface AgentHost {
   markSeen(sessionId: string, opened?: boolean): Agent;
   /**
    * Flags the live agent for a look (`Agent.flag`), replacing any flag it had: `reason` trimmed to one line, at most
-   * `MAX_FLAG_LENGTH`; `via` the crew member an orchestrator passes on, by name.
+   * `MAX_FLAG_LENGTH`; `via` the crew member an orchestrator passes on, by name. `forUser` sends it to the user even
+   * while the agent's orchestrator is live, for what only the user can answer.
    */
-  flag(sessionId: string, reason: string, via: string | null): Agent;
+  flag(sessionId: string, reason: string, via: string | null, forUser?: boolean): Agent;
   /** Drops the agent's flag, if it has one. */
   clearFlag(sessionId: string): Agent;
   /**

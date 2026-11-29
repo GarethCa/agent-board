@@ -2,7 +2,7 @@ import { useContext, type CSSProperties, type ReactNode } from 'react';
 import { needsYouNow, shortIssueId, TRACKER_PROVIDERS, waitsForYou, type Agent, type Harness } from '@agent-board/daemon/protocol';
 import type { HumanStatus } from '@agent-board/daemon/human-status';
 import { lookShown, type CharacterLook } from '@agent-board/daemon/character';
-import { Chip, EditableName, HoverCard, Spinner, useRenaming, useSlowClickRename } from '../ui';
+import { Chip, EditableName, HoverCard, Spinner } from '../ui';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { dropKey, dropOver as dropOverValue } from '../session/shell-moves';
 import { askColour, CalmButton, TicketAskButton } from './CalmTile';
@@ -18,14 +18,14 @@ import { useAgentTileMenu } from './agent-tile-menu';
 import { useMenuBarSection } from '../keys/menu-bar-bridge';
 import { useNowForSince, useNowToward } from '../inbox/use-now';
 import { calmTimes, QUIET_TILE, tileProgress } from './tile-shows';
-import { useRenameRequest } from './rename';
 import { ReviewerMark } from './ReviewerMark';
 import { poseOfStatus } from './tile-pose';
 import { PullRequestChip } from './PullRequestChip';
 import { SubagentPerch } from './SubagentPerch';
 import { ClickOpensContext, TileActionsContext, type TileData } from './tile';
 import { agentTileTip, answerTicket, openAgentTile } from './click-opens';
-import { lastMessageCard, stopPropagation, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
+import { lastMessageCard, stopPropagation, TileHead, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
+import { useTileRename } from './use-tile-rename';
 import { useFittedLines } from './use-fitted-lines';
 import { quickAskOf, tileDialogOf } from './quick-ask';
 import { TileQuickAsk } from './TileQuickAsk';
@@ -46,8 +46,8 @@ export interface GlanceParts {
   ask: 'merge' | 'new' | undefined;
   /** Its character's look, as its status and its own pose say. */
   look: CharacterLook & { harness: Harness };
-  /** Its name, which a slow click renames, with its starting spinner and its marks. */
-  name: ReactNode;
+  /** Its head row: its name, which a slow click renames, with its starting spinner and its marks. */
+  head: ReactNode;
   /** A reviewer's mark, which follows its state word: nothing for an agent that reviews nothing. */
   reviewer: ReactNode;
   /** Its ⋯ menu. */
@@ -86,7 +86,7 @@ export function GlanceTileFrame({
   helpers,
   design,
   children,
-}: GlanceTileProps & { design: string; children(parts: GlanceParts): ReactNode }) {
+}: GlanceTileProps & { design: 'porthole' | 'shelf'; children(parts: GlanceParts): ReactNode }) {
   const shows = useNeedsYouShows();
   const tileActions = useContext(TileActionsContext);
   const { expand, rename, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered } = tileActions;
@@ -94,13 +94,11 @@ export function GlanceTileFrame({
   const dropOver = dropOverValue.use();
   const jobDrop = useJobDropOver() === agent.sessionId;
   const handoffs = useContext(HandoffsContext);
-  const renaming = useRenaming(agent.name, (name) => rename({ kind: 'agent', sessionId: agent.sessionId }, name));
+  const { renaming, clicks } = useTileRename(id, agent.name, (name) => rename({ kind: 'agent', sessionId: agent.sessionId }, name), selected);
   const menu = useAgentTileMenu(id, agent, { from, implementer }, renaming.startSoon);
   // A ticket's chat: the ticket's own items lead its ⋯ menu, and Close ticket… ends it, as on every tile design.
   const ticket = useTicketChatMenu(agent, helpers, [], menu.entries, ticketHead(agent).id ?? agent.name);
   useMenuBarSection('agent', selected, ticket.entries);
-  useRenameRequest(id, renaming);
-  const nameClicks = useSlowClickRename(renaming, selected);
   const fitted = useFittedLines();
   const held = useHeldJobs(agent.sessionId);
   const commands = useBoardCommands();
@@ -131,13 +129,15 @@ export function GlanceTileFrame({
     status,
     ask: askColour(own),
     look: { harness: agent.harness, ...(sending ? { pose: 'handing-off' } : lookShown(poseOfStatus(status, agent), agent)) },
-    name: (
-      <>
-        {startup !== null && !startup.failed && <Spinner />}
-        <EditableName className="hybrid-tile-name glance-tile-name" value={agent.name} title={agent.name} renaming={renaming} clicks={nameClicks} label="Agent name" />
+    head: (
+      <TileHead
+        look={design}
+        mark={startup !== null && !startup.failed && <Spinner />}
+        name={<EditableName className="hybrid-tile-name glance-tile-name" value={agent.name} title={agent.name} renaming={renaming} clicks={clicks} label="Agent name" />}
+      >
         <FrostMark agent={agent} />
         <HandPlacedMark nodeId={id} />
-      </>
+      </TileHead>
     ),
     reviewer: <ReviewerMark agent={agent} implementer={implementer} />,
     menu: (

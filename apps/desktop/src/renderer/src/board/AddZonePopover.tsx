@@ -15,7 +15,7 @@ import {
 import { errorMessage } from '../../../shared/errors';
 import { AnchoredPopover, takeHeldOpener, Button, Checkbox, ErrorText, Hint, Input, Kbd, Select, SwatchRadio, Tabs } from '../ui';
 import type { ZoneSource } from '../chrome/zones';
-import { tildify } from '../session/live-folder';
+import { tildify } from '@agent-board/daemon/text-words';
 import { useHomeDir } from '../session/SessionDetails';
 import { matches, type PopoverPlacement } from './add-zone';
 import { apiKeyHint, GhLoginHelp, LINEAR_KEY_PLACEHOLDER } from './tracker-help';

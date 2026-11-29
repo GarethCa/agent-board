@@ -353,7 +353,8 @@ describe('a paused tile is frosted', () => {
   it('frosts an expanded tile too, its terminal and chat included, which stay usable', () => {
     const source = readFileSync(join(import.meta.dirname, 'ExpandedTile.tsx'), 'utf8');
     expect(source).toContain("className={agent ? frostedClasses('expanded-tile', agent, shows) : 'expanded-tile'}");
-    expect(source).toContain('<FrostMark agent={agent} />');
+    // Its head's status carries the frost mark (`AgentStatus` with `frost`).
+    expect(source).toContain('<AgentStatus agent={agent} frost />');
     const body = /\.expanded-tile\.tile-frosted \.expanded-tile-body::after \{([^}]*)\}/.exec(css)?.[1] ?? '';
     expect(body).toContain('pointer-events: none');
     expect(body).toContain('var(--frost)');

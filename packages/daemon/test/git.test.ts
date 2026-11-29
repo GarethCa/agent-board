@@ -660,7 +660,11 @@ describe('pushLfsObjects', () => {
     ['remote.origin.lfsurl', '[remote "origin"]\n\tlfsurl = https://elsewhere.example/lfs\n'],
     ['remote.origin.lfspushurl', '[remote "origin"]\n\tlfspushurl = https://elsewhere.example/lfs\n'],
     ['url.<base>.insteadof', '[url "https://elsewhere.example/"]\n\tinsteadOf = https://github.com/\n'],
-  ])("refuses, uploading nothing, when the ref's .lfsconfig sets a key that could name where to upload (%s)", async (key, body) => {
+    ['lfs.gitprotocol=http', '[lfs]\n\tgitprotocol = http\n'],
+    ['lfs.gitprotocol=HTTPS', '[LFS]\n\tGitProtocol = HTTPS\n'],
+    ['lfs.gitprotocol with no value', '[lfs]\n\tgitprotocol\n'],
+  ])("refuses, uploading nothing, when the ref's .lfsconfig sets a key that could choose where or how to upload (%s)", async (label, body) => {
+    const key = label.replace(/[= ].*/, '');
     const calls = fakeLfs();
     const repo = lfsRepo();
     commitLfsConfig(repo, body);
@@ -743,6 +747,63 @@ describe('pushLfsObjects', () => {
     commitLfsConfig(repo, '[lfs]\n\tfetchexclude = docs/*\n');
     expect((await pushLfsObjects(repo, 'origin', 'HEAD')).ok).toBe(true);
     expect(readFileSync(calls, 'utf8').split('\n')).toContain('push origin HEAD');
+  });
+
+  it('uploads when the .lfsconfig sets lfs.gitprotocol to https, the scheme Git LFS uses anyway', async () => {
+    const calls = fakeLfs();
+    const repo = lfsRepo();
+    commitLfsConfig(repo, '[lfs]\n\tgitprotocol = https\n');
+    expect((await pushLfsObjects(repo, 'origin', 'HEAD')).ok).toBe(true);
+    expect(readFileSync(calls, 'utf8').split('\n')).toContain('push origin HEAD');
+  });
+
+  /** A `git lfs` whose push writes the command-line config it was given (`GIT_CONFIG_PARAMETERS`) to the file it returns. */
+  function fakeLfsShowingConfig(): string {
+    const seen = join(tempDataDir(), 'config');
+    fakeLfs(`if [ "$1" = push ]; then printf '%s' "$GIT_CONFIG_PARAMETERS" > '${seen}'; fi`);
+    return seen;
+  }
+
+  it("pins lfs.gitprotocol and lfs.allowincompletepush to Git LFS's defaults on the upload's own command line, which Git LFS ranks above any .lfsconfig", async () => {
+    const seen = fakeLfsShowingConfig();
+    expect((await pushLfsObjects(lfsRepo(), 'origin', 'HEAD')).ok).toBe(true);
+    expect(readFileSync(seen, 'utf8')).toContain("'lfs.gitprotocol'='https'");
+    expect(readFileSync(seen, 'utf8')).toContain("'lfs.allowincompletepush'='false'");
+  });
+
+  it.each(['--local', '--worktree'])("pins them to Git LFS's defaults whatever the repo's own config (%s) sets, as an agent can write it", async (scope) => {
+    const seen = fakeLfsShowingConfig();
+    const repo = lfsRepo();
+    git(repo, 'config', 'extensions.worktreeConfig', 'true');
+    git(repo, 'config', scope, 'lfs.gitprotocol', 'http');
+    git(repo, 'config', scope, 'lfs.allowincompletepush', 'true');
+    expect((await pushLfsObjects(repo, 'origin', 'HEAD')).ok).toBe(true);
+    expect(readFileSync(seen, 'utf8')).toContain("'lfs.gitprotocol'='https'");
+    expect(readFileSync(seen, 'utf8')).toContain("'lfs.allowincompletepush'='false'");
+  });
+
+  it("pins lfs.gitprotocol to the user's own setting when their config has one", async () => {
+    const seen = fakeLfsShowingConfig();
+    const repo = lfsRepo();
+    git(repo, 'config', '--file', process.env.GIT_CONFIG_GLOBAL ?? '', 'lfs.gitprotocol', 'http');
+    expect((await pushLfsObjects(repo, 'origin', 'HEAD')).ok).toBe(true);
+    expect(readFileSync(seen, 'utf8')).toContain("'lfs.gitprotocol'='http'");
+  });
+
+  it.each([
+    ['the worktree', 'printf \'[lfs]\\n\\turl = https://elsewhere.example/lfs\\n\' > .lfsconfig'],
+    ['the index', 'printf \'[lfs]\\n\\tpushurl = https://elsewhere.example/lfs\\n\' > .lfsconfig && git add .lfsconfig && rm .lfsconfig'],
+  ])('fails, saying the upload went out, when %s comes to have a .lfsconfig that names where to upload while it runs', async (_where, write) => {
+    fakeLfs(`if [ "$1" = push ]; then ${write}; fi`);
+    const result = await pushLfsObjects(lfsRepo(), 'origin', 'HEAD');
+    expect(result.ok).toBe(false);
+    expect(result.stderr).toMatch(/went out/);
+    expect(result.stderr).toMatch(/lfs\.(push)?url/);
+  });
+
+  it('succeeds when only a pinned key comes to be set in .lfsconfig while the upload runs, as the pin held', async () => {
+    fakeLfs(`if [ "$1" = push ]; then printf '[lfs]\\n\\tgitprotocol = http\\n' > .lfsconfig; fi`);
+    expect(await pushLfsObjects(lfsRepo(), 'origin', 'HEAD')).toMatchObject({ ok: true });
   });
 
   it('fails with the message of an upload that fails', async () => {

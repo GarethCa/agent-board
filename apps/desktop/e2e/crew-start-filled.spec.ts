@@ -71,7 +71,7 @@ test('every crew dialog starts once each box it shows is filled in, and says why
     await expect(box.getByRole('combobox', { name: 'Repo' })).not.toHaveValue('');
     const start = box.getByRole('button', { name: /^Start/ });
     await expect(start).toBeDisabled();
-    await expect(box.getByTestId('start-blocked')).toHaveText('Give it its ticket, or say what it should do.');
+    await expect(box.getByTestId('start-blocked')).toHaveText('Give it its ticket.');
     await box.getByRole('textbox', { name: 'Ticket' }).fill('ABC-12');
     await expect(box).toContainText('looks it up itself');
     await expect(box.getByTestId('start-blocked')).toHaveCount(0);
@@ -97,7 +97,7 @@ test('every crew dialog starts once each box it shows is filled in, and says why
     if (await library.isVisible()) await library.getByRole('button', { name: 'Done' }).click();
     if (await sheet.isVisible()) await sheet.getByRole('button', { name: 'Cancel' }).click();
 
-    // ⌘K, its zone changed to the group: a prompt alone starts it there.
+    // ⌘K, its zone changed to the group: with its ticket and a prompt, it starts there.
     await window.keyboard.press(windowKey('k'));
     await window.getByRole('dialog', { name: 'Jump to a session, zone or setting' }).getByRole('combobox', { name: 'Jump to a session, zone or setting' }).fill('drafted');
     await window.keyboard.press('Enter');
@@ -105,6 +105,8 @@ test('every crew dialog starts once each box it shows is filled in, and says why
     // The group asks for a repo, and a recent one is picked for it once the list has loaded.
     await expect(box.getByRole('combobox', { name: 'Repo' })).not.toHaveValue('');
     await box.getByRole('textbox', { name: 'Prompt' }).fill('Tidy the docs');
+    await expect(box.getByTestId('start-blocked')).toHaveText('Give it its ticket.');
+    await box.getByRole('textbox', { name: 'Ticket' }).fill('ABC-15');
     await startsIn(() => box.getByRole('textbox', { name: 'Prompt' }).press('ControlOrMeta+Enter'), 'Bank');
     await expect(box).toBeHidden();
 

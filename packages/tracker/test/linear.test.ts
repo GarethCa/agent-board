@@ -226,6 +226,27 @@ describe('the Linear tracker', () => {
     expect(await missing.issueLabels!('ACME-404')).toBeUndefined();
   });
 
+  it("reads an issue's comments oldest first, a bot's or an app's as a bot's", async () => {
+    const nodes = [
+      { id: 'c3', body: 'Synced from GitHub', createdAt: '2026-11-03T09:00:00.000Z', user: null, botActor: { name: 'GitHub' } },
+      { id: 'c1', body: 'Use the CDN', createdAt: '2026-11-01T09:00:00.000Z', user: { name: 'Sam Rivera', displayName: 'sam' }, botActor: null },
+      { id: 'c2', body: 'Agreed', createdAt: '2026-11-02T09:00:00.000Z', user: { name: '', displayName: 'robin' } },
+    ];
+    const { tracker, sent } = recording({ data: { issue: { comments: { nodes } } } });
+    expect(await tracker.comments('ACME-8')).toEqual([
+      { id: 'c1', author: 'Sam Rivera', body: 'Use the CDN', at: '2026-11-01T09:00:00.000Z', bot: false, trusted: true },
+      { id: 'c2', author: 'robin', body: 'Agreed', at: '2026-11-02T09:00:00.000Z', bot: false, trusted: true },
+      { id: 'c3', author: 'GitHub', body: 'Synced from GitHub', at: '2026-11-03T09:00:00.000Z', bot: true, trusted: true },
+    ]);
+    expect(sent[0]?.query).toContain('botActor { name }');
+    expect(sent[0]?.variables).toMatchObject({ id: 'ACME-8' });
+  });
+
+  it("fails as rejected for the comments of an issue it can't find", async () => {
+    const missing = answering({ errors: [{ message: 'Entity not found: Issue' }], data: null });
+    await expect(missing.comments('ACME-404')).rejects.toMatchObject({ kind: 'rejected' });
+  });
+
   it('sends a personal API key as is, and an OAuth token as a bearer token', async () => {
     const apiKey = replayed('lin_api_abc');
     await apiKey.tracker.scopes();

@@ -61,6 +61,8 @@ export interface FakeGitHubIssue {
   labels?: string[];
   /** The number of its repo's milestone it is in; none when left out. */
   milestone?: number;
+  /** Its comments, oldest first; none when left out. `bot` marks a bot's or app's, as gh's `is_bot` does; each author a `MEMBER` unless set. */
+  comments?: { author: string; body: string; createdAt: string; bot?: boolean; association?: string }[];
 }
 
 export interface FakeGitHubPullRequest {

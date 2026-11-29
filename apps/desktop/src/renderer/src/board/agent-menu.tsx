@@ -1,0 +1,45 @@
+// An agent's ⋯ menu, for each place it is drawn: one function picks the rows each place has, from the builders in
+// `menu-model` and `ticket-chat-menu`, so a row added to an agent's menu reaches every place that shows it.
+import { agentMenu, agentTileMenu, popUpAgentMenu, pullRequestEntries, stateTileMenu, type AgentMenuInput, type AgentTileMenuInput, type ModelEntry, type PopUpAgentMenuInput } from './menu-model';
+import { tileMenuEntries, type TicketChatMenuInput } from './ticket-chat-menu';
+import type { TileActions } from './tile';
+
+/**
+ * The rows of an agent's menu its pop-up has of its own: Open is the pop-up itself, Expand and Pop out are in its
+ * header, and its name renames on a double-click or its pencil.
+ */
+const POP_UP_OWN = new Set(['open', 'expand', 'pop-out', 'rename']);
+
+/** Where an agent's ⋯ menu is drawn, with what that place's menu is drawn from. */
+export type AgentMenuPlace =
+  /** Its tab's ⋯ in a pop-up, and a right-click on the tab: `popUpAgentMenu`. */
+  | { place: 'pop-up-tab'; input: PopUpAgentMenuInput }
+  /** A lone agent's pop-up header ⋯: its pull requests with their checks, then the same rows as its tab's ⋯. */
+  | { place: 'pop-up-header'; input: PopUpAgentMenuInput & { actions: Pick<TileActions, 'openPullRequest'> } }
+  /** A ticket's pop-up, its chat's own rows: the agent's menu less the rows the pop-up has of its own. */
+  | { place: 'ticket-pop-up'; input: AgentMenuInput }
+  /** Its tile's ⋯ and a right-click on the tile: Simplified's menu, or Classic's. */
+  | { place: 'tile'; simplified: boolean; input: AgentTileMenuInput }
+  /**
+   * A ticket's chat ⋯: the ticket's rows around the chat's own (`own`), which this place doesn't build: they come from
+   * the `tile` place on a tile, or `ticket-pop-up` in a pop-up. A plain agent (`helpers` undefined) has `own` alone.
+   */
+  | { place: 'ticket'; input: TicketChatMenuInput };
+
+/** The rows of an agent's ⋯ menu in a place. */
+export function agentMenuEntries(at: AgentMenuPlace): ModelEntry[] {
+  switch (at.place) {
+    case 'pop-up-tab':
+      return popUpAgentMenu(at.input);
+    case 'pop-up-header': {
+      const prs = pullRequestEntries(at.input.agent, at.input.actions);
+      return [...prs, ...(prs.length > 0 ? ['separator' as const] : []), ...popUpAgentMenu(at.input)];
+    }
+    case 'ticket-pop-up':
+      return agentMenu(at.input).filter((entry) => entry === 'separator' || !('id' in entry) || !POP_UP_OWN.has(entry.id));
+    case 'tile':
+      return (at.simplified ? agentTileMenu : stateTileMenu)(at.input);
+    case 'ticket':
+      return tileMenuEntries(at.input);
+  }
+}

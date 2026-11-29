@@ -412,6 +412,8 @@ export class FakeSession {
       quietTerminal();
       this.printLines(demo.welcome(harness, { cwd, model, version, home: shellEnv.HOME }));
     }
+    // Its board token on its screen only, for a test to act as the agent with: no tool call, so its chat never shows it.
+    if (process.env.FAKE_HARNESS_PRINT_IDENTITY === '1' && !this.resumed) this.print(`identity:${shellEnv.AGENT_BOARD_IDENTITY ?? ''}:end\n`);
     if (this.resumed) {
       // The Codex TUI draws each past prompt after the glyph its composer has (`› fix the tests`), and each reply after
       // a bullet: a screen its composer is read from must not take either for it.
@@ -458,7 +460,7 @@ export class FakeSession {
       this.printLines(codexStartScreen(screen, this.dialect.cwd));
       if ((await this.readTypedLine()) === undefined) return;
     }
-    this.printLines(codexComposer(this.dialect.model, this.dialect.cwd, this.dialect.effort));
+    this.printLines(codexComposer(this.dialect.model, demo.shownPath(this.dialect.cwd, this.dialect.shellEnv.HOME), this.dialect.effort));
   }
 
   private async fireSessionStart(): Promise<void> {
@@ -482,7 +484,7 @@ export class FakeSession {
     if (this.dialect.demo) this.printLines(demo.userPrompt(this.dialect.harness, shown));
     else this.print(`> ${shown}\n`);
     // The Codex TUI keeps its composer and status line drawn through a turn, under what the turn prints.
-    if (this.dialect.harness === 'codex' && this.dialect.interactive && !this.dialect.demo) this.printLines(codexComposer(this.dialect.model, this.dialect.cwd, this.dialect.effort));
+    if (this.dialect.harness === 'codex' && this.dialect.interactive && !this.dialect.demo) this.printLines(codexComposer(this.dialect.model, demo.shownPath(this.dialect.cwd, this.dialect.shellEnv.HOME), this.dialect.effort));
     this.dialect.transcript.userPrompt(prompt, this.turnId);
     const lost = this.promptTyped && this.promptHooksToLose > 0;
     this.promptTyped = false;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { ChevronDown, ChevronUp, X } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { FindResult, FindStep } from '../../../preload/api';
-import { IconButton, Input } from '../ui';
+import { CloseButton, IconButton, Input } from '../ui';
 import type { Finder } from './dom-find';
 
 interface FindBarProps {
@@ -74,7 +74,7 @@ export function FindBar({ finder, focusSignal, onClose }: FindBarProps) {
       </span>
       <IconButton icon={<ChevronUp />} aria-label="Previous match" size="xs" disabled={result.total === 0} onClick={() => step('previous')} />
       <IconButton icon={<ChevronDown />} aria-label="Next match" size="xs" disabled={result.total === 0} onClick={() => step('next')} />
-      <IconButton icon={<X />} aria-label="Close find" size="xs" onClick={close} />
+      <CloseButton aria-label="Close find" size="xs" onClick={close} />
     </div>
   );
 }

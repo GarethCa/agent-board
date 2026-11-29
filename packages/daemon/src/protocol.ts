@@ -1513,6 +1513,10 @@ export interface UpdateFlowEdgeParams extends Partial<FlowEdgeShape> {
 export const HELD_PAYLOAD_STORAGE = ['copy', 'path'] as const;
 export type HeldPayloadStorage = (typeof HELD_PAYLOAD_STORAGE)[number];
 
+/** The weekly usage, in percent, a crew fed by a queue or a clock starts no new run at, until it is changed; and its range. */
+export const DEFAULT_CREW_USAGE_HOLD = 90;
+export const CREW_USAGE_HOLD_RANGE = { min: 50, max: 100 } as const;
+
 /** The smallest and largest compact window Claude Code accepts for `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, in tokens. */
 export const COMPACT_WINDOW_RANGE = { min: 100_000, max: 1_000_000 } as const;
 
@@ -1576,6 +1580,11 @@ export interface DaemonSettings {
    * none of the user's own MCP servers or claude.ai connectors, whose tool lists every turn re-reads. None by default.
    */
   boardToolsOnly: string[];
+  /**
+   * The weekly usage window's used percent (as `agent-board usage` reads it) at which a crew fed by a queue or a clock
+   * starts no new run: a tick or a job waits until the reading drops. 90 by default, a whole number from 50 to 100.
+   */
+  crewUsageHold: number;
 }
 
 /** The settings notifications follow: what Needs you lists, whether and when it notifies, and whether an agent's alert raises a banner. */
@@ -1672,6 +1681,9 @@ export interface TileMove {
 export const HARNESSES = ['claude', 'codex'] as const;
 export type Harness = (typeof HARNESSES)[number];
 
+/** Each harness's name, as the app and the daemon's messages show it. */
+export const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', codex: 'Codex' };
+
 /**
  * How hard an agent's model thinks before it answers: its reasoning effort, lowest first. Claude Code takes every
  * level (`--effort`, and `/effort` at its prompt); Codex all but `max` (`model_reasoning_effort`).
@@ -1737,7 +1749,7 @@ export const effortOn = (harness: Harness, effort: Effort | null): Effort | null
 export function effortRefusal(harness: Harness, effort: unknown): string | undefined {
   const takes = HARNESS_EFFORTS[harness];
   if (takes.includes(effort as Effort)) return undefined;
-  return `${harness === 'claude' ? 'Claude' : 'Codex'} takes a reasoning effort of ${takes.slice(0, -1).join(', ')} or ${takes.at(-1)}`;
+  return `${HARNESS_LABELS[harness]} takes a reasoning effort of ${takes.slice(0, -1).join(', ')} or ${takes.at(-1)}`;
 }
 
 /** A session as clients see it. Shell sessions have no harness. */
@@ -2870,8 +2882,8 @@ export interface ClockSkips {
 }
 
 /**
- * How many skips in a row, because its agent was still working (or, between those, waiting for you), make a clock that
- * messages it flag the agent: its turn looks stuck, and its check-ins can't reach it.
+ * How many skips in a row make a clock that messages its agent flag it for the user, its check-ins unable to reach it:
+ * as it was still working (or, between those, waiting for you), its turn looking stuck; or all as it waited for you.
  */
 export const STUCK_CLOCK_SKIPS = 3;
 
@@ -5264,6 +5276,8 @@ export interface Crew {
   waiting?: CrewWait[];
   /** Changes in its crew worktree outside the paths of the member that made them, while open. */
   clashes?: CrewClash[];
+  /** What feeds it from outside, for a crew with a clock or a queue: absent for one that ends at its end. */
+  feeds?: CrewFeeds;
   /** The last record of its crew worktree's uncommitted work, which Restore puts back; absent for none. */
   record?: CrewRecord;
 }
@@ -5278,6 +5292,20 @@ export interface CrewClash {
   by: string | null;
   owner: string | null;
   at: string;
+}
+
+/**
+ * A recurring crew's runs: a crew whose prefab has a clock or a queue isn't stopped at its end, which ends a run.
+ * `runs` counts the runs ended; `doneAt` is when the last one ended, null while the first goes on or a run is under way;
+ * `nextRun` is its clock's next tick, null with no clock; `heldAt` the weekly usage percent it is held at, null when it
+ * isn't held; `queue` the queue item it takes jobs from, null with none.
+ */
+export interface CrewFeeds {
+  runs: number;
+  doneAt: string | null;
+  nextRun: string | null;
+  heldAt: number | null;
+  queue: string | null;
 }
 
 /** A record of a crew worktree's uncommitted work: when, at what, and the files it held. */
@@ -6454,6 +6482,11 @@ export interface DaemonMethods {
       roundLimit?: number;
       /** For a `ticket` prefab, the kind of chat this ticket starts with, in place of the prefab's (`CrewPrefab.ticketChat`). */
       ticketChat?: TicketChatKind;
+      /**
+       * The queue item a prefab with a queue input takes its jobs from. Without it, the queue of the crew's zone's own
+       * agents; with none there, or several, the start is refused, naming the choice.
+       */
+      queueId?: string;
     };
     result: PrefabStarted;
   };

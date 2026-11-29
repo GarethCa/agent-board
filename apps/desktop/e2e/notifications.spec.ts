@@ -8,6 +8,7 @@ import { launch, listFinishedTurns, screen, spawnAgent, tile, tileAction } from 
 import { test, type LaunchOptions, pickFolderNext, removeDataDir, stopDaemon, tempDataDir, browseForZone } from './launch.ts';
 import type { FakeScenario } from '@agent-board/fake-harness';
 import { scratch } from './scratch.ts';
+import { clickPopOut, sessionWindow } from './agent-helpers';
 
 /** The notifications the app raised so far, from its fake notifier (`AGENT_BOARD_FAKE_NOTIFICATIONS`). */
 const notifications = (app: ElectronApplication): Promise<AppNotification[]> =>
@@ -289,7 +290,7 @@ test("clicking the notification of an agent whose session window is popped out b
     await spawn(page, 'Pick a database');
     await expect.poll(async () => (await notifications(app)).length).toBe(1);
     await clickNotification(app, 0);
-    await Promise.all([app.waitForEvent('window'), page.getByRole('button', { name: 'Pop out session window' }).click()]);
+    await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(page))]);
     const poppedOutMinimised = async () => (await poppedOut(app)).evaluate((window) => window?.isMinimized());
     if (process.env.AGENT_BOARD_HEADED === '1') {
       // Shown once it has loaded; a hidden window can't be minimised.

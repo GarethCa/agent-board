@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OWN_SURFACE } from '@agent-board/daemon/window-layout';
-import { ownPaneShown, stripShown } from './strip-shown';
+import { ownPaneShown, stripPane, stripShown } from './strip-shown';
 
 describe('stripShown', () => {
   it('always draws the row of a single-pane window, with the pane state', () => {
@@ -39,5 +39,17 @@ describe('ownPaneShown', () => {
     expect(ownPaneShown(undefined)).toBe(true);
     expect(ownPaneShown(showing(OWN_SURFACE))).toBe(true);
     expect(ownPaneShown(showing('shell-1'))).toBe(false);
+  });
+});
+
+describe('stripPane', () => {
+  it("says a shell tab's pane with the keyboard, under a row of tabs too, so its exit shows there", () => {
+    expect(stripPane('own', 'shell', undefined, false)).toBe('shell');
+    expect(stripPane('own', 'shell', undefined, true)).toBe('shell');
+  });
+  it('says another session shown here on its own strip only, and else its own', () => {
+    expect(stripPane('own', undefined, 'other', false)).toBe('other');
+    expect(stripPane('own', undefined, 'other', true)).toBe('own');
+    expect(stripPane('own', undefined, undefined, false)).toBe('own');
   });
 });

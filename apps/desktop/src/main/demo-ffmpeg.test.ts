@@ -2,8 +2,8 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ffmpegEnv } from './demo-capture';
-import { packagedBinary, pickEncoder } from './demo-ffmpeg';
+import { pickEncoder } from './demo-ffmpeg';
+import { ffmpegEnv, packagedBinary } from './packaged-binary';
 
 const dir = mkdtempSync(join(tmpdir(), 'demo-ffmpeg-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

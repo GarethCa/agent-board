@@ -72,7 +72,7 @@ test("a permission answered from the list reaches the harness: it reads as the p
     await window.keyboard.press('Enter');
     await expect(sessionWindow(window)).toBeVisible();
     expect((await latest(window, agent)).permissions).toHaveLength(1);
-    await sessionWindow(window).getByRole('button', { name: `Done, close ${agent.name}` }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
 
     await openList(window);
@@ -238,7 +238,7 @@ test('an agent that crashed is listed under Problems, saying so, until it is dis
     await expect(problem.getByTestId('inbox-problem-line')).toHaveText(/^It stopped with an error/);
     await problem.getByRole('button', { name: 'Open', exact: true }).click();
     await expect(sessionWindow(window)).toBeVisible();
-    await sessionWindow(window).getByRole('button', { name: `Done, close ${agent.name}` }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
     // Nothing here gets it going again, so it can be dismissed.
     await openList(window);
     await problem.getByRole('button', { name: `Dismiss ${agent.name}'s problem` }).click();

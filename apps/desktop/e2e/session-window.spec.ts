@@ -5,6 +5,7 @@ import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, newShe
 import { viewSettled } from './board-helpers.ts';
 import { clickClosing } from './windows.ts';
 import { scratch } from './scratch.ts';
+import { clickPopOut } from './agent-helpers';
 
 const dockItem = (page: Page) => page.getByTestId('dock-item');
 
@@ -37,7 +38,7 @@ test('a session window minimises to the dock and restores, pops out into its own
     // Pop out: its own OS window shows the same terminal and takes input; the board keeps it in the dock as out.
     const [popped] = await Promise.all([
       app.waitForEvent('window'),
-      window.getByRole('button', { name: 'Pop out session window' }).click(),
+      clickPopOut(sessionWindow(window)),
     ]);
     await expect(sessionWindow(popped)).toHaveAttribute('data-state', 'attached');
     await expect(screen(popped)).toContainText('before-42');
@@ -56,7 +57,7 @@ test('a session window minimises to the dock and restores, pops out into its own
     // Closing a popped-out OS window closes the session window; the session keeps running.
     const [again] = await Promise.all([
       app.waitForEvent('window'),
-      window.getByRole('button', { name: 'Pop out session window' }).click(),
+      clickPopOut(sessionWindow(window)),
     ]);
     await expect(sessionWindow(again)).toHaveAttribute('data-state', 'attached');
     await again.getByRole('button', { name: 'More' }).click();
@@ -69,7 +70,7 @@ test('a session window minimises to the dock and restores, pops out into its own
     await (await sessionItems(window)).getByRole('button', { name: 'Open' }).click();
     const [last] = await Promise.all([
       app.waitForEvent('window'),
-      window.getByRole('button', { name: 'Pop out session window' }).click(),
+      clickPopOut(sessionWindow(window)),
     ]);
     await expect(sessionWindow(last)).toHaveAttribute('data-state', 'attached');
     await window.close();
@@ -132,37 +133,31 @@ for (const harness of ['Claude', 'Codex'] as const) {
       await spawnAgent(window, 'monorepo', 'Run the tests', { harness });
       await expect(tile(window)).toHaveCount(1);
       await tile(window).dblclick();
-      // The window's controls are in its header, beside the shelves: one state button, and the rest under ⋯.
-      const controls = sessionWindow(window).locator('.session-window-head').getByTestId('shelf-controls');
+      // Its header has the one button for what it is doing now, Stop while it works; the rest is under its ⋯.
+      const head = sessionWindow(window).locator('.session-window-head');
+      const stop = head.getByRole('button', { name: 'Stop', exact: true });
       const more = async (label: RegExp) => {
-        await controls.getByRole('button', { name: 'More controls' }).click();
+        await head.getByRole('button', { name: 'More', exact: true }).click();
         return window.getByRole('menuitem', { name: label });
       };
       // Only controls that work: nothing says "Not built yet", and no Connections placeholder.
       await expect(sessionWindow(window)).not.toContainText('Not built yet');
       await expect(sessionWindow(window)).not.toContainText('Flows between agents come with M2');
 
-      // Interrupt mid-turn: the turn stops short and the agent is idle at its prompt. The fake echoes the prompt once
-      // its turn is under way; a Ctrl-C before that reaches it at its prompt and is lost, however enabled Interrupt looks.
+      // Stop mid-turn: the turn stops short and the agent is idle at its prompt. The fake echoes the prompt once its
+      // turn is under way; a Ctrl-C before that reaches it at its prompt and is lost, however enabled Stop looks.
       await expect(screen(window)).toContainText('> Run the tests');
-      await expect(controls.getByRole('button', { name: 'Interrupt' })).toBeEnabled();
-      await controls.getByRole('button', { name: 'Interrupt' }).click();
+      await expect(stop).toBeEnabled();
+      await stop.click();
       await expect(screen(window)).toContainText('Interrupted');
       await expect(tile(window)).toHaveAttribute('data-state', 'idle');
       await expect(screen(window)).not.toContainText('All tests pass.');
-      // Between turns, its state button is Pause.
-      await expect(controls.getByRole('button', { name: 'Interrupt' })).toHaveCount(0);
-      await expect(controls.getByRole('button', { name: 'Pause' })).toBeEnabled();
-
-      // ⋯ holds only controls that work: no Hand off or Fork. Close pane shows only while a shell split into the tab has the focus.
-      await expect(await more(/^Split horizontally/)).toBeEnabled();
-      for (const later of [/^Hand off/, /^Fork/, /^Close pane/]) await expect(window.getByRole('menuitem', { name: later })).toHaveCount(0);
-      await window.getByRole('menuitem', { name: /^Split horizontally/ }).click();
-      const shellPane = sessionWindow(window).locator('[data-testid="shell-pane"]:not([data-agent])');
-      await expect(shellPane).toHaveCount(1);
-      await shellPane.click();
-      await (await more(/^Close pane/)).click();
-      await expect(shellPane).toHaveCount(0);
+      // Between turns the header has no Stop, and its ⋯ has Pause.
+      await expect(stop).toHaveCount(0);
+      await expect(await more(/^Pause/)).toBeEnabled();
+      // ⋯ holds only controls that work: no Hand off or Fork.
+      for (const later of [/^Hand off/, /^Fork/]) await expect(window.getByRole('menuitem', { name: later })).toHaveCount(0);
+      await window.keyboard.press('Escape');
 
       // The composer sends the next message, and another while the agent works on that one, which it takes next.
       const view = sessionWindow(window).getByRole('group', { name: 'View' });
@@ -181,10 +176,12 @@ for (const harness of ['Claude', 'Codex'] as const) {
       await expect(screen(window)).toContainText('carry on.', { timeout: 30_000 });
       await expect(screen(window)).toContainText('Done: and then this.', { timeout: 30_000 });
 
-      // Stop ends its session as done; its worktree stays, and its pane drops into a shell there.
-      await (await more(/^Stop/)).click();
+      // Stop session asks first, then ends its session as done; its worktree stays, and the exit banner says how to carry on.
+      await (await more(/^Stop session/)).click();
+      const ask = window.getByRole('alertdialog', { name: 'Stop agent?' });
+      await ask.getByRole('button', { name: 'Stop agent' }).click();
+      await expect(ask).toHaveCount(0);
       await expect(tile(window)).toHaveAttribute('data-state', 'done');
-      await expect(window.getByTestId('session-window-status')).toHaveText('ended · shell');
       await expect(sessionWindow(window).getByTestId('agent-exit-banner')).toContainText('Done. Wake carries on this conversation.');
       // The terminal view has no composer; the exit banner offers Wake, and the chat's composer says a message wakes it too.
       await expect(composer).toHaveCount(0);
@@ -193,13 +190,13 @@ for (const harness of ['Claude', 'Codex'] as const) {
       await expect(composer).toBeEnabled();
       await expect(composer).toHaveAttribute('placeholder', 'Done. Wake carries on this conversation.');
       await view.getByRole('button', { name: 'Terminal' }).click();
-      await expect(await more(/^Stop/)).toBeDisabled();
+      await expect(await more(/^Stop session/)).toHaveCount(0);
       await window.keyboard.press('Escape');
 
       // Deleting the agent closes its window, popped out or not.
       const [popped] = await Promise.all([
         app.waitForEvent('window'),
-        window.getByRole('button', { name: 'Pop out session window' }).click(),
+        clickPopOut(sessionWindow(window)),
       ]);
       await expect(sessionWindow(popped)).toBeVisible();
       await tileAction(tile(window), 'Delete agent');

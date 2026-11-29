@@ -1,6 +1,7 @@
 // The width of the session details strip, one preference for every session window, pop-out and expanded tile: dragged
 // on the handle between the strip and the terminal, or stepped with the arrow keys; double-click resets it.
 
+import { clamp } from '@agent-board/daemon/board-layout';
 import { storedValue } from '../stored-value';
 
 export const MIN_DETAILS_WIDTH = 200;
@@ -24,7 +25,7 @@ export function maxDetailsWidth(windowWidth: number): number {
 /** The width clamped to the limits, or the default if it isn't a number. */
 export function clampDetailsWidth(width: number, windowWidth: number): number {
   if (!Number.isFinite(width)) return DEFAULT_DETAILS_WIDTH;
-  return Math.min(maxDetailsWidth(windowWidth), Math.max(MIN_DETAILS_WIDTH, width));
+  return clamp(width, MIN_DETAILS_WIDTH, maxDetailsWidth(windowWidth));
 }
 
 /** Where a drag to this width leaves the strip: pulled below the minimum it snaps to the rail. */

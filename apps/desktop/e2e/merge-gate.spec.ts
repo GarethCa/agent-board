@@ -5,7 +5,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agents, launch, sessionWindow, spawnAgent, tile, tileAction, TURN_MS, zoneNamed } from './agent-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
+import { browseForZone, OWN_TAB, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { showTileParts } from './settings-helpers.ts';
 
@@ -13,7 +13,7 @@ import { showTileParts } from './settings-helpers.ts';
 const FAKE_GATE = fileURLToPath(new URL('../../../fixtures/gate/fake-gate.sh', import.meta.url));
 const gateCommand = (mode: string) => `sh '${FAKE_GATE}' ${mode}`;
 
-const tabNamed = (page: Page, name: string) => sessionWindow(page).getByTestId('session-tab').filter({ has: page.getByRole('tab', { name, exact: true }) });
+const tabNamed = (page: Page, name: string | RegExp) => sessionWindow(page).getByTestId('session-tab').filter({ has: page.getByRole('tab', { name, exact: true }) });
 const gateView = (page: Page) => sessionWindow(page).getByTestId('gate-view');
 const header = (page: Page) => sessionWindow(page).getByRole('group', { name: 'Merge gate' });
 
@@ -83,7 +83,7 @@ test("an agent's merge gate: run in its worktree into a Gate tab, its failure se
 
     // Send failure pastes it at the agent's prompt, unsent, and shows the agent's own tab.
     await gateView(window).getByTestId('gate-send-failure').click();
-    await expect(tabNamed(window, 'claude')).toHaveAttribute('data-active', 'true');
+    await expect(tabNamed(window, OWN_TAB)).toHaveAttribute('data-active', 'true');
     await expect(sessionWindow(window).getByTestId('session-terminal')).toContainText('failed on', { timeout: TURN_MS });
 
     // Passing now (the zone's command changed behind the window), run from the tile's More menu.

@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, needsBaselines, THEMES, launchGallery } from './shared.ts';
+import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -36,7 +36,7 @@ for (const { design, tag } of DESIGNS) {
         const shot = `character-tile-${style}${tag}${suffix}`;
         needsBaselines(shot);
         const dataDir = tempDataDir();
-        const { app, window } = await launchGallery(dataDir, theme, undefined, { design });
+        const { app, window } = await launchGallery(dataDir, theme, undefined, { design }, gallerySection(design === 'simplified' ? 'calm-tile-gallery' : 'tile-gallery'));
         try {
           await window.evaluate((picked) => {
             localStorage.setItem('agent-board.character-style', picked);

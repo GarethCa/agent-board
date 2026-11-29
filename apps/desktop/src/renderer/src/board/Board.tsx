@@ -4385,6 +4385,7 @@ function BoardView() {
               key={`${crewFlow.kind}:${crewFlow.kind === 'prompt' ? crewFlow.prefab.name : ''}:${crewFlow.zone?.id ?? ''}:${crewFlow.suggested?.id ?? ''}`}
               start={crewFlow}
               zones={nodes.filter(isZone).map((node) => node.data.zone).filter((zone) => zone.clone === null)}
+              queues={queues}
               agents={agentsRef.current.filter((agent) => agent.endedAt === null).map(({ sessionId, name, zoneId }) => ({ sessionId, name, zoneId }))}
               onStarted={(sessionId) => {
                 setCrewFlow(undefined);

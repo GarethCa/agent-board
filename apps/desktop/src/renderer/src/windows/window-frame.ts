@@ -1,6 +1,7 @@
 // The size and place of the session window shown on the board: one global "last frame", kept in the view
 // state, resized from any edge or corner and maximised or restored. Pure, so the geometry is unit-tested.
 
+import { clamp } from '@agent-board/daemon/board-layout';
 import { POPUP_CAP } from '../board/popup-size';
 
 /** The window's place and size in the board's pixels, from the board's top-left. */
@@ -89,10 +90,10 @@ export function frameFrom(saved: unknown): SavedFrame | undefined {
 
 /** The frame kept inside the board and at least the least size (or the board's, if that is smaller). */
 export function clampFrame(frame: Frame, bounds: Bounds): Frame {
-  const width = Math.min(Math.max(frame.width, Math.min(MIN_WIDTH, bounds.width)), bounds.width);
+  const width = clamp(frame.width, MIN_WIDTH, bounds.width);
   const top = bounds.top ?? 0;
   const room = bounds.height - top;
-  const height = Math.min(Math.max(frame.height, Math.min(MIN_HEIGHT, room)), room);
+  const height = clamp(frame.height, MIN_HEIGHT, room);
   return {
     width,
     height,

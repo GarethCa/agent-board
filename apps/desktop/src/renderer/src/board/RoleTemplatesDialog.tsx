@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { AGENT_ROLES, TEMPLATE_VARIABLES, type AgentRole, type RoleTemplate, type Zone } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
-import { Button, Dialog, ErrorText, Hint, Textarea } from '../ui';
+import { Button, Dialog, ErrorText, Hint, Tabs, Textarea } from '../ui';
 import { useAction } from '../use-action';
 import { ROLE_LABELS } from './AgentSetup';
 
 /** When a template was saved, as its footer line says it. */
 const editedAt = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** The roles' list draws as a column of its own, not the shared row of tabs. */
+const ROLE_TAB_CLASSES = { list: 'role-templates-roles', tab: 'role-templates-role' };
 
 /** A built-in role, as against a custom role's name. */
 const isBuiltIn = (role: string): role is AgentRole => AGENT_ROLES.includes(role as AgentRole);
@@ -26,6 +29,7 @@ export function RoleTemplatesDialog({ zone, onClose }: { zone: Zone; onClose(): 
   const [picked, setPicked] = useState<string>('implementer');
   const [drafts, setDrafts] = useState<Partial<Record<string, string>>>({});
   const editor = useRef<HTMLTextAreaElement>(null);
+  const ids = useId();
   const { busy, error, run } = useAction();
 
   useEffect(() => {
@@ -101,22 +105,20 @@ export function RoleTemplatesDialog({ zone, onClose }: { zone: Zone; onClose(): 
         loadError === undefined ? <Hint>Loading…</Hint> : <ErrorText>{loadError}</ErrorText>
       ) : (
         <div className="role-templates-body">
-          <div className="role-templates-roles" role="tablist" aria-label="Roles" aria-orientation="vertical">
-            {templates.map(({ role }) => (
-              <button
-                key={role}
-                type="button"
-                role="tab"
-                className="role-templates-role"
-                aria-selected={role === picked}
-                onClick={() => setPicked(role)}
-              >
-                {roleLabel(role)}
-                {drafts[role] !== undefined && drafts[role] !== templates.find((each) => each.role === role)?.body && ' •'}
-              </button>
-            ))}
-          </div>
-          <div className="role-templates-editor" role="tabpanel" aria-label={roleName(picked)}>
+          <Tabs
+            aria-label="Roles"
+            orientation="vertical"
+            classes={ROLE_TAB_CLASSES}
+            ids={{ tab: (role) => `${ids}-role-${encodeURIComponent(role)}`, panel: `${ids}-panel` }}
+            value={picked}
+            onChange={setPicked}
+            tabs={templates.map((each) => ({
+              id: each.role,
+              label: roleLabel(each.role),
+              marks: drafts[each.role] !== undefined && drafts[each.role] !== each.body && ' •',
+            }))}
+          />
+          <div className="role-templates-editor" role="tabpanel" id={`${ids}-panel`} aria-label={roleName(picked)}>
             <div className="role-templates-insert">
               <span className="role-templates-insert-label">Insert:</span>
               {TEMPLATE_VARIABLES.map((name) => (

@@ -90,6 +90,14 @@ describe('fake claude', () => {
     for (const entry of entries) expect(entry).toMatchObject({ sessionId: recorder.events[0]!.session_id, cwd: result.cwd });
   });
 
+  it('prints its board token on its screen only with FAKE_HARNESS_PRINT_IDENTITY, never in its transcript', async () => {
+    const env = { FAKE_HARNESS_PRINT_IDENTITY: '1', AGENT_BOARD_IDENTITY: 'tok-en_1' };
+    const result = await runFake('claude', { scenario: 'output', args: ['-p', '--settings', settings(), 'fix the tests'], env });
+
+    expect(result.stdout).toContain('identity:tok-en_1:end');
+    expect(readFileSync(recorder.events[0]!.transcript_path as string, 'utf8')).not.toContain('tok-en_1');
+  });
+
   it('waiting: stops, raises an idle_prompt notification and takes the next prompt from stdin', async () => {
     const result = await runFake('claude', { scenario: 'waiting', args: ['--settings', settings(), 'set up storage'], input: ['SQLite'] });
 

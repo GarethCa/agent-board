@@ -3,7 +3,7 @@ import type { Agent } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { restartsInPlace, WAKE_ENDED_HINT, wakeBusyText } from '../board/paused';
 import { WakeButton } from '../board/WakeButton';
-import { Button, ErrorText } from '../ui';
+import { Button, ErrorText, usePendingAction } from '../ui';
 
 export { canRestart } from '../board/paused';
 
@@ -62,22 +62,20 @@ export function RestartAgent({
   hint?: string;
   testId?: string;
 }) {
-  const [pending, setPending] = useState(false);
+  const { pending, run } = usePendingAction();
   const [busy, setBusy] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const restart = (force: boolean): Promise<void> => {
-    setPending(true);
     setProblem(undefined);
     return window.agentBoard.agents
       .restart(agent.sessionId, force)
       .then(
         (result) => setBusy(result.status === 'busy' ? result.message : undefined),
         (error: unknown) => setProblem(`Could not wake it: ${errorMessage(error)}`),
-      )
-      .finally(() => setPending(false));
+      );
   };
   if (busy !== undefined) {
-    return <WakeBusyConfirm message={busy} pending={pending} className={className} onWake={() => void restart(true)} onCancel={() => setBusy(undefined)} />;
+    return <WakeBusyConfirm message={busy} pending={pending} className={className} onWake={() => void run(() => restart(true))} onCancel={() => setBusy(undefined)} />;
   }
   return (
     <span className={`restart-agent ${className ?? ''}`}>

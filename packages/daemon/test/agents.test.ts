@@ -2769,11 +2769,13 @@ describe('long-lived agents', () => {
     // The fake answers `Done: <prompt>.`, the clock's mark heading the prompt.
     await recorder.waitForText(agent.sessionId, ' Check the nightly build.');
     await untilState(recorder, agent.sessionId, 'thinking', fired);
-    const after = await untilState(recorder, agent.sessionId, 'scheduled', recorder.events.length);
+    // The run settles just after the turn's end is saved: wait for its own update rather than the first `scheduled`.
+    const after = await untilAgent(recorder, agent.sessionId, (a) => a.schedule?.lastRun?.outcome === 'done', fired);
     expect(statesOf(recorder.events.slice(fired), agent.sessionId)).toEqual(['scheduled', 'thinking', 'scheduled']);
+    expect(after).toMatchObject({ state: 'scheduled' });
     expect(after.schedule).toMatchObject({
       nextRunAt: new Date(2026, 9, 11, 9, 0).toISOString(),
-      lastRun: { dueAt: nineOClock.toISOString(), firedAt: nineOClock.toISOString(), outcome: 'started', reason: null },
+      lastRun: { dueAt: nineOClock.toISOString(), firedAt: nineOClock.toISOString(), outcome: 'done', reason: null },
     });
   });
 

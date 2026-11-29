@@ -17,7 +17,7 @@ import { FORCED_HYPERLINK_ENV, userForcedHyperlink } from './hyperlink-env.ts';
 import { isEmptyLaunchSettings, launchSettingNamesColumn, launchSettingsParam, removeLaunchSettingsFile, withOwnSettings, writeLaunchSettingsFile } from './launch-settings.ts';
 import { keyedQueue } from './keyed-queue.ts';
 import { loginShellKind } from './login-path.ts';
-import { invalidParams } from './params.ts';
+import { foldedName, invalidParams } from './params.ts';
 import { ASKING_PERMISSION_HOLD_MS } from './permissions.ts';
 import {
   AGENT_ERROR,
@@ -67,10 +67,10 @@ const notConnected = (error: unknown): boolean => error instanceof RpcMethodErro
 
 /**
  * A ticket as typed, short enough to name a tile and branch: a link's issue key (`ABC-12`) or number (`#34`), else the
- * link without its scheme; anything else as it is.
+ * link without its scheme; anything else as it is. Cleaned by `foldedName`, as every name is: empty when only marks.
  */
 const ticketLabel = (issue: string): string => {
-  const typed = oneLine(issue).trim();
+  const typed = foldedName(issue);
   const link = /^https?:\/\/[^/]+(\/.*)?$/i.exec(typed);
   if (link === null) return typed;
   const path = link[1] ?? '';
@@ -706,7 +706,7 @@ export function createAgentSpawns(
     const shownName =
       name?.trim() ||
       (issueId !== undefined
-        ? ticketLabel(issueId)
+        ? ticketLabel(issueId) || freeAgentName('ticket')
         : params.ticketChat === true
           ? defaultName(params.purpose ?? '') || freeAgentName('ticket')
           : defaultName(prompt) || freeAgentName());
@@ -809,7 +809,7 @@ export function createAgentSpawns(
         ? progress.start.name
         : name?.trim() ||
           (fromIssue
-            ? cutName(`${shortIssueId(fromIssue.issue)}: ${fromIssue.issue.title}`)
+            ? issueName(shortIssueId(fromIssue.issue), fromIssue.issue.title)
             : typed !== undefined
               ? // Passed on as typed: named after its ticket, and what it was asked, never the line telling it to look it up.
                 params.ticketChat === true || defaultName(prompt) === ''
@@ -1376,19 +1376,29 @@ export function harnessLaunch(
 
 /**
  * A tile name from a prompt: its first line with any text once its Markdown is gone (emphasis, code marks and fences,
- * a heading's, quote's or list item's mark, a link's address), as `cutName` cuts it. Empty when no line has any.
+ * a heading's, quote's or list item's mark, a link's address) and `foldedName` has cleaned it, as `cutName` cuts it.
+ * Empty when no line has any.
  */
 export function defaultName(prompt: string): string {
   for (const line of prompt.split('\n')) {
-    const text = plainText(line).replace(/\s+/g, ' ').trim();
+    const text = foldedName(plainText(line));
     if (text !== '') return cutName(text);
   }
   return '';
 }
 
-/** A line as a tile name, as it is (an issue's title is text, not Markdown): cut at a word boundary to at most `MAX_DEFAULT_NAME_LENGTH`. */
+/** A tile name from an issue: its id and title, or its id alone when the title cleans to nothing. */
+function issueName(id: string, title: string): string {
+  const text = foldedName(title);
+  return cutName(text === '' ? id : `${id}: ${text}`);
+}
+
+/**
+ * A line as a tile name (an issue's title is text, not Markdown): cleaned by `foldedName`, as every name is, and cut at
+ * a word boundary to at most `MAX_DEFAULT_NAME_LENGTH`.
+ */
 function cutName(text: string): string {
-  const line = text.replace(/\s+/g, ' ').trim();
+  const line = foldedName(text);
   if (line.length <= MAX_DEFAULT_NAME_LENGTH) return line;
   const cut = line.slice(0, MAX_DEFAULT_NAME_LENGTH);
   const space = cut.lastIndexOf(' ');

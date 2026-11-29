@@ -4,7 +4,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { storedValue } from '../stored-value';
-import type { OpensOn } from './opens-on';
+import { useOpensOn, type OpensOn } from './opens-on';
 import type { SessionView } from './session-view';
 
 /** The views the conversation can be shown as: the chat, or the timeline rail. */
@@ -36,4 +36,16 @@ export function useConversationAs(): ConversationAs {
 /** The view an agent's window opens on until one is picked: the terminal, or the conversation as it is shown. */
 export function openingView(opensOn: OpensOn, conversationAs: ConversationAs): SessionView {
   return opensOn === 'terminal' ? 'terminal' : conversationAs;
+}
+
+/** The view a body opens on until one is picked: in an agent's window under the Simplified design, the one Settings names; else the terminal. */
+export function useOpeningView(agentWindow: boolean): SessionView {
+  const opensOn = useOpensOn();
+  const conversationAs = useConversationAs();
+  return bodyOpeningView(agentWindow, opensOn, conversationAs);
+}
+
+/** The view a body opens on, from the two settings: in an agent's window under the Simplified design, theirs; else the terminal. */
+export function bodyOpeningView(agentWindow: boolean, opensOn: OpensOn, conversationAs: ConversationAs): SessionView {
+  return agentWindow ? openingView(opensOn, conversationAs) : 'terminal';
 }

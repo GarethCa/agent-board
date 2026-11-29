@@ -5163,6 +5163,11 @@ kbd {
   color: var(--text);
 }
 
+/* An agent's is its view's, which its pop-up draws: on the same panel. */
+.session-window-agent {
+  background: var(--panel);
+}
+
 .session-window-scrim {
   position: absolute;
   inset: 0;
@@ -5234,7 +5239,10 @@ kbd {
      the header. Still short of room, it ellipsises rather than push the header's buttons, which never shrink, out of
      the window, the expanded tile or the pop-up. */
   flex: 0 1 auto;
-  min-width: 0;
+  /* Its first few letters stay, once the chips and the state pill have given way: the header still says whose it is.
+     Never wider than the name itself, so a short one keeps its own width. The floor narrows with the header, so in one
+     too narrow even for it (a pop-up dragged small) it is less likely to push the buttons out. */
+  min-width: calc-size(max-content, min(size, var(--size-header-name-min), 10cqi));
   /* Its limit, far wider than the chips'; past it, it ellipsises. */
   max-width: 60%;
   margin: 0;
@@ -5330,6 +5338,19 @@ kbd {
 .session-nav-preview-muted {
   opacity: 0.7;
   font-weight: var(--weight-medium);
+}
+
+/* The status, laid out as the header's own items. */
+.session-window-head-status {
+  display: contents;
+}
+
+/* The state pill gives way as the chips do, before the name: its word ellipsises, its dot or mark stays. Never wider
+   than the pill itself, so a short state ("idle") keeps its own width. */
+.session-window-head-status > .ui-pill {
+  flex: 0 100 auto;
+  min-width: calc-size(max-content, min(size, var(--size-header-chip-min)));
+  overflow: hidden;
 }
 
 .session-window-head-fill {
@@ -5719,13 +5740,22 @@ kbd {
   overflow-wrap: anywhere;
 }
 
-/* The terminal column, dark in every theme */
+/* The terminal column, dark in every theme, under its view's row of tabs (when it has one) and beside the shelves */
+
+.session-window-column {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
 
 .session-window-main {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   background: var(--window-bg);
   color: var(--window-ink);
 }
@@ -6818,12 +6848,8 @@ kbd {
   align-items: center;
 }
 
-.session-window-chat-controls {
-  display: contents;
-}
-
-/* Under a pop-up's row, the chat's controls at its top, its header having none of them. */
-/* The chat's own controls, as a line at its top: no bar of their own, no rule under them. */
+/* Under a pop-up's row, the chat's controls as a line at its top, its header having none of them: no bar of their own,
+   no rule under them. */
 .session-chat-top {
   display: flex;
   flex: none;
@@ -6831,37 +6857,21 @@ kbd {
   padding: 0 var(--space-2);
 }
 
-.session-window-chat-controls .chat-style-switch {
-  margin-left: 0;
-  border-color: var(--border);
-}
-
-.session-window-chat-controls .chat-style-switch button {
-  color: var(--muted);
-}
-
-.session-window-chat-controls .chat-style-switch button:hover,
-.session-window-chat-controls .chat-style-switch button[aria-pressed='true'] {
-  color: var(--text);
-}
-
-.session-window-chat-controls .chat-style-switch button[aria-pressed='true'] {
-  background: var(--hover);
-}
-
 .chat-runs-actions {
   display: flex;
   gap: var(--space-1);
 }
 
-/* Set to show on hover (Settings › Board › Agent tiles), they wait for the pointer, or the focus, in the header or
-   tab row that holds them; they always show by default. */
+/* Set to show on hover (Settings › Board › Agent tiles), they wait for the pointer over the chat's pane, or the focus in
+   the line at its top that holds them: a line that, under the Simplified design, holds nothing else. They always show
+   by default. */
 .chat-runs-actions[data-shows='hover'] {
   opacity: 0;
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
-:is(.session-window-head, .session-window-tab-row, .expanded-tile-head):is(:hover, :focus-within) .chat-runs-actions[data-shows='hover'] {
+.session-window-main:hover > .session-chat-top .chat-runs-actions[data-shows='hover'],
+.session-chat-top:focus-within .chat-runs-actions[data-shows='hover'] {
   opacity: 1;
 }
 
@@ -6869,41 +6879,6 @@ kbd {
   .chat-runs-actions[data-shows='hover'] {
     opacity: 1;
   }
-}
-
-/* The tab row: its tabs, and the chat's controls at its end. */
-.session-window-tab-row {
-  container-type: inline-size;
-  display: flex;
-  flex: none;
-  gap: var(--space-2);
-  align-items: center;
-  padding: var(--space-1-5) var(--space-3);
-  border-bottom: 1px solid var(--separator);
-  background: var(--panel);
-}
-
-.session-window-tab-row > .session-window-chat-controls[hidden] {
-  display: none;
-}
-
-/* A row short of room folds Expand all and Collapse all to their icons, which keep their tooltips and names. A header,
-   with its own controls beside them, folds them as it folds Minimise and Pop out (under 1400 px); an expanded tile's
-   header, as narrow as 640 px, always. */
-@container (max-width: 640px) {
-  .session-window-tab-row .chat-runs-label {
-    display: none;
-  }
-}
-
-@container (max-width: 1400px) {
-  .session-window-head .chat-runs-label {
-    display: none;
-  }
-}
-
-.expanded-tile-head .chat-runs-label {
-  display: none;
 }
 
 /* The chat and, under it in the status-line style, its live line over the message box. */
@@ -12513,14 +12488,6 @@ h4) {
   container-type: inline-size;
 }
 
-/* With the merge gate's controls or the chat's in it, a header short of room folds Minimise and Pop
-   out to their icons, which keep their tooltips and names; Delete and Close keep their words. */
-@container (max-width: 1400px) {
-  .session-window-head:has(.gate-controls, .chat-controls) .session-window-folding-label {
-    display: none;
-  }
-}
-
 .shell-pane-head {
   --rename-gap: var(--space-1);
 }
@@ -13024,13 +12991,6 @@ h4) {
 .hybrid-tile-plan[data-pending] {
   --chip: var(--state-waiting-soft);
   --chip-ink: var(--state-waiting-ink);
-}
-
-.session-window-tabs {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border-bottom: 0;
 }
 
 .session-window-view {
@@ -15073,10 +15033,7 @@ tr[data-status='running'] .gate-step-icon {
   display: none !important;
 }
 
-/*
- * An agent's window header under the Simplified design (SimplifiedHeader.tsx): the zone pop-up, name and status, then
- * the one action, the Chat | Timeline | Terminal switch, the details toggle, ⋯ and Done. Only that header draws these.
- */
+/* A session window's zone pop-up under the Simplified design (window-chrome.tsx), at its header's start, and its merge gate. */
 .session-window-zone {
   flex: 0 1 auto;
   min-width: 0;
@@ -15090,13 +15047,8 @@ tr[data-status='running'] .gate-step-icon {
   opacity: 0.6;
 }
 
-.session-window-view-slot,
 .session-window-gate {
   display: contents;
-}
-
-.ui-segmented.session-header-view-switch {
-  flex: none;
 }
 
 /* The composer under the Simplified design: a "+" menu at the field's start, a round send button at its end, and the
@@ -16498,20 +16450,8 @@ button.agent-shelves-row:hover {
   overflow-y: auto;
   padding: var(--space-1);
 }
-/* Under Classic, the shelves' window controls in the header: one state button and ⋯. */
-.session-window-shelf-controls,
-.shelf-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-/*
- * The Simplified agent window's header gives the name the room: it shrinks only when the window is narrow (its full text
- * is the tooltip). The controls lie over the header's trailing edge, so they take none of the name's room, and show
- * while the pointer is over the header or the focus is anywhere in it, or a menu from one is open. They fade rather than
- * reflow, so the header keeps its height, and stay focusable while faded, so Tab shows and reaches each. Touch, with no
- * hover, always shows them, in the row.
- */
+/* The Simplified agent view's header gives the name the room: it shrinks only when the header is narrow (its full text
+   is the tooltip). */
 :root[data-design='simplified'] .session-window-head {
   position: relative;
 }
@@ -16519,37 +16459,6 @@ button.agent-shelves-row:hover {
 :root[data-design='simplified'] .session-window-head .session-window-name {
   flex: 0 1 auto;
   max-width: none;
-}
-
-.session-window-controls {
-  display: flex;
-  flex: none;
-  gap: var(--space-2-5);
-  align-items: center;
-}
-
-:root[data-design='simplified'] .session-window-head .session-window-controls {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
-  padding: 0 var(--space-3) 0 var(--space-6);
-  background: linear-gradient(to right, transparent, var(--panel) var(--space-6));
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-
-:root[data-design='simplified'] .session-window-head:is(:hover, :focus-within) .session-window-controls,
-:root[data-design='simplified'] .session-window-head:has([aria-expanded='true']) .session-window-controls {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  :root[data-design='simplified'] .session-window-head .session-window-controls {
-    position: static;
-    padding: 0;
-    background: none;
-    opacity: 1;
-  }
 }
 
 /*

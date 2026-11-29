@@ -1,5 +1,5 @@
-// The small words the daemon, the app and the CLI all write the same way: a count with its noun, how long ago, and a
-// text cut short. Pure, no Node APIs, so the app's windows can load it.
+// The small words the daemon, the app and the CLI all write the same way: a count with its noun, how long ago, a
+// text cut short, and a path with the home folder as `~`. Pure, no Node APIs, so the app's windows can load it.
 
 /** `n` with its noun: `1 task`, `2 tasks`; `many` for an irregular plural (`1 entry`, `2 entries`). */
 export function plural(n: number, one: string, many = `${one}s`): string {
@@ -38,4 +38,11 @@ export function cutText(text: string, length: number): string {
   const characters = Array.from(graphemes.segment(text), (segment) => segment.segment);
   if (characters.length <= length) return text;
   return `${characters.slice(0, Math.max(0, length - 1)).join('').trimEnd()}…`;
+}
+
+/** `path` with the home folder (`home`) written as `~`; as it is outside it, or with no home known. */
+export function tildify(path: string, home: string | undefined): string {
+  if (home === undefined) return path;
+  if (path === home) return '~';
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
