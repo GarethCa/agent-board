@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { settledBox } from '../board-helpers.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, expectWatermarkShows, needsBaselines, THEMES, launchGallery, gallerySection, showSection } from './shared.ts';
+import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection, showSection } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -18,7 +18,6 @@ for (const { theme, suffix } of THEMES) {
       await settle(window);
       await showSection(window, 'tile-gallery');
       await expect.soft(window.getByTestId('tile-gallery')).toHaveScreenshot(`tile-states${suffix}.png`, SHOT);
-      await expectWatermarkShows(window, window.getByTestId('tile-gallery').locator('.tile-frosted:has(.tile-frost-watermark)').first());
       await showSection(window, 'character-gallery');
       await expect.soft(window.getByTestId('character-gallery')).toHaveScreenshot(`character-gallery${suffix}.png`, SHOT);
     } finally {

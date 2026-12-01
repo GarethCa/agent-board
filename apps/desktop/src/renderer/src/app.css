@@ -1079,13 +1079,12 @@ kbd {
 }
 
 /* Each kind of frozen agent tints the same frost its own way (tokens.css): scheduled slate-blue, done grey, exited grey
-   warmed with clay. Paused keeps the slate. Its edge, its corners' frost, its mark and its watermark follow. */
+   warmed with clay. Paused keeps the slate. Its edge, its corners' frost and its mark follow. */
 .tile-frost-scheduled {
   --frost-fill: var(--frost-scheduled-fill);
   --frost: var(--frost-scheduled);
   --frost-edge: var(--frost-scheduled-edge);
   --frost-mark: var(--frost-scheduled-mark);
-  --frost-watermark: var(--state-scheduled);
 }
 
 .tile-frost-done {
@@ -1093,7 +1092,6 @@ kbd {
   --frost: var(--frost-done);
   --frost-edge: var(--frost-done-edge);
   --frost-mark: var(--frost-done-mark);
-  --frost-watermark: var(--frost-done-mark);
 }
 
 .tile-frost-exited {
@@ -1101,34 +1099,12 @@ kbd {
   --frost: var(--frost-exited);
   --frost-edge: var(--frost-exited-edge);
   --frost-mark: var(--frost-exited-mark);
-  --frost-watermark: var(--frost-exited-watermark);
 }
 
-/* A frozen tile is its own stacking context, so its watermark and corner frost, below everything else in it, still
-   paint over its background rather than under it. */
+/* A frozen tile is its own stacking context, so its corner frost, below everything else in it, still paints over its
+   background rather than under it. */
 .tile-frosted {
   isolation: isolate;
-}
-
-/* Its kind's glyph, large and faint in the bottom-right corner, overhanging and clipped by the tile, under its text.
-   No motion, no outline. */
-.tile-frost-watermark {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  overflow: hidden;
-  border-radius: inherit;
-  color: var(--frost-watermark);
-  opacity: var(--frost-watermark-opacity);
-  pointer-events: none;
-}
-
-.tile-frost-watermark svg {
-  position: absolute;
-  right: calc(-1 * var(--space-3-5));
-  bottom: calc(-1 * var(--space-3-5));
-  width: var(--frost-watermark-size);
-  height: var(--frost-watermark-size);
 }
 
 /* An agent's pop-up: its session over the board, dimmed but still there under it. A click on the dimmed board closes it. */

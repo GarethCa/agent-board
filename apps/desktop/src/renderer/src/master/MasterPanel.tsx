@@ -164,7 +164,7 @@ export function MasterPanel({ agents, zones, items, side, focusRequest, onSettin
             {master !== undefined && <ChatStyleButton />}
             {master !== undefined && <ChatAgentsButton sessionId={master.sessionId} />}
             {master !== undefined && <ToolButton size="sm" icon={<Crosshair />} label="Show on board" onClick={() => onShowAgent(master.sessionId)} />}
-            {master !== undefined && <ToolButton size="sm" icon={<SquareArrowOutUpRight />} label="Open its session window" onClick={() => onOpenAgent(master)} />}
+            {master !== undefined && <ToolButton size="sm" icon={<SquareArrowOutUpRight />} label="Open" onClick={() => onOpenAgent(master)} />}
             <ToolButton size="sm" icon={<X />} label="Close" hint="Close the panel: the Captain keeps running" onClick={onClose} />
           </span>
         </header>

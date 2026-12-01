@@ -51,6 +51,7 @@ function startOrchestrateDaemon({
   repeat,
   clock,
   fakes,
+  resumeAfterRestart,
 }: {
   dataDir?: string;
   home?: string;
@@ -59,8 +60,10 @@ function startOrchestrateDaemon({
   repeat?: boolean;
   clock?: Clock;
   fakes?: Partial<Parameters<typeof fakeHarnessEnv>[0]>;
+  resumeAfterRestart?: boolean;
 }) {
   return startTestDaemon({
+    ...(resumeAfterRestart === undefined ? {} : { resumeAfterRestart }),
     ...(dataDir === undefined ? {} : { dataDir }),
     ...(clock === undefined ? {} : { clock }),
     ...(log === undefined ? {} : { log }),
@@ -129,6 +132,10 @@ async function crewSide(setup: Setup, zoneId: string, options: { name?: string; 
   const agent = await crewAgent(setup, { zoneId, prompt: 'Print your board identity', ...(options.name === undefined ? {} : { name: options.name }) }, options.by);
   return { agent, ...(await agentSideOf(setup, agent.sessionId)) };
 }
+
+/** Leaves a file uncommitted in `agent`'s worktree, so removing it would lose work; `tidy` takes it away again. */
+const dirty = (agent: Agent) => writeFileSync(join(agent.worktree, 'draft.txt'), 'unsaved\n');
+const tidy = (agent: Agent) => rmSync(join(agent.worktree, 'draft.txt'));
 
 /** Starts `agent-board mcp` from source as the agent holding `token`. */
 const mcpAs = (setup: Setup, token: string) =>
@@ -392,7 +399,7 @@ describe('whom an agent acts on', () => {
     }
   });
 
-  it('watches, reads, messages and closes the crew of another agent in another zone, but asks before removing it', async () => {
+  it('watches, reads, messages and closes the crew of another agent in another zone, and asks before removing it with unsaved work', async () => {
     const setup = await orchestrateDaemon();
     const { token, connection } = await agentSide(setup, setup.zone.id);
     // Another agent, in a zone of another repo, and the agents it starts there.
@@ -407,16 +414,19 @@ describe('whom an agent acts on', () => {
     await expect(connection.call('orchestrator.read', { token, sessionId: far.sessionId })).resolves.toMatchObject({ path: null });
     await expect(connection.call('orchestrator.send', { token, sessionId: far.sessionId, text: 'One more thing' })).resolves.toMatchObject({ delivery: 'started' });
     // Removing it, unsaved work and all, is still the user's to allow.
+    await connection.call('orchestrator.wait', { token, sessionIds: [far.sessionId], timeoutMs: 10_000 });
+    dirty(far);
     await expect(connection.call('orchestrator.close', { token, sessionId: far.sessionId, remove: true })).rejects.toMatchObject({
       code: BOARD_ERROR.outOfScope,
-      message: expect.stringMatching(/only an agent you started.*--remove --ask/),
+      message: expect.stringMatching(/far was not started by you, and its worktree has 1 uncommitted file\..*--remove --ask/),
     });
+    tidy(far);
     // Closing it takes its tile off the board; it left no unsaved work, so nothing is kept.
     await expect(connection.call('orchestrator.close', { token, sessionId: far.sessionId })).resolves.toBeNull();
     expect((await setup.client.call('agent.list')).some((each) => each.sessionId === far.sessionId)).toBe(false);
 
     // One the user started is in reach as any other: the stranger, and the lead itself. Closing it, which takes its
-    // tile off the board, or removing it still asks.
+    // tile off the board, still asks; removing it, finished and with nothing unsaved, does not.
     await expect(connection.call('orchestrator.read', { token, sessionId: stranger.sessionId, path: 'apps/web/index.ts' })).resolves.toBeDefined();
     await expect(connection.call('orchestrator.wait', { token, sessionIds: [stranger.sessionId], timeoutMs: 1 })).resolves.toBeDefined();
     await expect(connection.call('orchestrator.send', { token, sessionId: stranger.sessionId, text: 'Hello' })).resolves.toMatchObject({ delivery: 'started' });
@@ -426,10 +436,10 @@ describe('whom an agent acts on', () => {
       message: expect.stringMatching(/started by the user.*--remove --ask/),
     });
     expect((await setup.client.call('agent.list')).some((each) => each.sessionId === stranger.sessionId)).toBe(true);
-    await expect(connection.call('orchestrator.close', { token, sessionId: stranger.sessionId, remove: true })).rejects.toMatchObject({
-      code: BOARD_ERROR.outOfScope,
-      message: expect.stringMatching(/only an agent you started.*--remove --ask/),
-    });
+    // Once the turn on the message it was sent is over, it goes unasked.
+    await connection.call('orchestrator.wait', { token, sessionIds: [stranger.sessionId], timeoutMs: 10_000 });
+    await expect(connection.call('orchestrator.close', { token, sessionId: stranger.sessionId, remove: true })).resolves.toBeNull();
+    expect((await setup.client.call('agent.list')).some((each) => each.sessionId === stranger.sessionId)).toBe(false);
 
     // Its starter removed, the crew it left is still an agent's, not the user's: in reach.
     await setup.client.call('agent.delete', { sessionId: lead.agent.sessionId, force: true });
@@ -501,7 +511,7 @@ describe('closing an agent', () => {
     await expect(lead.connection.call('orchestrator.close', { token: lead.token, sessionId: busy.sessionId })).resolves.toEqual({
       worktree: busy.worktree,
       branch: busy.ownedBranch,
-      why: 'its worktree has uncommitted changes',
+      why: 'its worktree has 1 uncommitted file',
     });
     const left = (await setup.client.call('agent.list')).map((agent) => agent.sessionId);
     expect(left).not.toContain(done.sessionId);
@@ -524,7 +534,7 @@ describe('closing an agent', () => {
 
     await expect(lead.connection.call('orchestrator.close', { token: lead.token, sessionId: worker.sessionId })).resolves.toMatchObject({
       worktree: worker.worktree,
-      why: 'its worktree has uncommitted changes',
+      why: 'its worktree has 1 uncommitted file',
     });
     expect(readFileSync(join(worker.worktree, 'late.ts'), 'utf8')).toBe('written as it stopped\n');
   });
@@ -537,7 +547,7 @@ describe('closing an agent', () => {
     const clean = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'clean' });
     const mcp = mcpAs(setup, lead.token);
     expect((await mcp.callTool('close', { agent: 'busy' })).text).toMatch(
-      new RegExp(`^Closed agent:\\S+ busy and took its tile off the board\\. Its worktree ${busy.worktree} and branch ${busy.ownedBranch} stay: its worktree has uncommitted changes\\.$`),
+      new RegExp(`^Closed agent:\\S+ busy and took its tile off the board\\. Its worktree ${busy.worktree} and branch ${busy.ownedBranch} stay: its worktree has 1 uncommitted file\\.$`),
     );
     expect((await mcp.callTool('close', { agent: 'clean' })).text).toMatch(/^Closed agent:\S+ clean and took its tile off the board, with its worktree and branch: nothing in them was unsaved\.$/);
     expect((await setup.client.call('agent.list')).map((agent) => agent.sessionId)).not.toContain(clean.sessionId);
@@ -661,20 +671,21 @@ describe('the orchestrator loop', () => {
     }
   });
 
-  it('removes only an agent it started, and never one with unsaved work', async () => {
+  it('removes an agent it did not start only once it is finished and saved, and never one with unsaved work', async () => {
     const setup = await orchestrateDaemon();
     const { token, connection } = await agentSide(setup, setup.zone.id);
-    // Another agent's, and the user's own: it may steer both but remove neither, and asks the user instead.
+    // Another agent's, with unsaved work: it asks the user instead, and is told why.
     const neighbour = await crewAgent(setup, { zoneId: setup.zone.id, name: 'neighbour' });
+    dirty(neighbour);
     await expect(connection.call('orchestrator.close', { token, sessionId: neighbour.sessionId, remove: true })).rejects.toMatchObject({
       code: BOARD_ERROR.outOfScope,
-      message: expect.stringMatching(/only an agent you started/),
+      message: expect.stringMatching(/^neighbour was not started by you, and its worktree has 1 uncommitted file\..*--remove --ask/),
     });
+    // The user's own, at its prompt with nothing in its worktree: it goes, unasked.
     const mine = await userAgent(setup.client, setup.zone.id, 'mine');
-    await expect(connection.call('orchestrator.close', { token, sessionId: mine.sessionId, remove: true })).rejects.toMatchObject({
-      code: BOARD_ERROR.outOfScope,
-      message: expect.stringMatching(/only an agent you started.*--remove --ask/),
-    });
+    await expect(connection.call('orchestrator.close', { token, sessionId: mine.sessionId, remove: true })).resolves.toBeNull();
+    expect((await setup.client.call('agent.list')).map((agent) => agent.name)).not.toContain('mine');
+    expect(existsSync(mine.worktree)).toBe(false);
 
     const messy = await connection.call('orchestrator.spawn', { token, name: 'messy' });
     writeFileSync(join(messy.worktree, 'draft.txt'), 'unsaved');
@@ -703,6 +714,157 @@ describe('the orchestrator loop', () => {
     const left = (await setup.client.call('agent.list')).map((agent) => agent.sessionId);
     expect(left).toContain(round.reviewer);
     expect(left).toContain(child.sessionId);
+  });
+
+  describe('removing an agent it did not start, unasked', () => {
+    const commit = (agent: Agent, message: string) => git(agent.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '--allow-empty', '-q', '-m', message);
+    const listed = async (setup: Setup) => (await setup.client.call('agent.list')).map((agent) => agent.name);
+
+    it("removes another agent's finished agent, worktree and branch, once its commits are on another branch", async () => {
+      const setup = await orchestrateDaemon();
+      const { token, connection } = await agentSide(setup, setup.zone.id);
+      const theirs = await crewAgent(setup, { zoneId: setup.zone.id, name: 'theirs', prompt: 'Print your board identity' });
+      await connection.call('orchestrator.wait', { token, sessionIds: [theirs.sessionId], timeoutMs: 10_000 });
+      commit(theirs, 'the work');
+      await expect(connection.call('orchestrator.close', { token, sessionId: theirs.sessionId, remove: true })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(new RegExp(`^theirs was not started by you, and its branch ${theirs.branch} has 1 commit no other branch has\\..*--remove --ask`)),
+      });
+      expect(await listed(setup)).toContain('theirs');
+
+      // Merged, or pushed: another branch has it, so nothing is lost.
+      git(theirs.repoRoot, 'branch', 'merged', theirs.branch);
+      await expect(connection.call('orchestrator.close', { token, sessionId: theirs.sessionId, remove: true })).resolves.toBeNull();
+      expect(await listed(setup)).not.toContain('theirs');
+      expect(existsSync(theirs.worktree)).toBe(false);
+      expect(git(theirs.repoRoot, 'branch', '--list', theirs.branch)).toBe('');
+    });
+
+    it('asks while it is running a turn, and says so', async () => {
+      const setup = await orchestrateDaemon();
+      const { token, connection } = await agentSide(setup, setup.zone.id);
+      const busy = await crewAgent(setup, { zoneId: setup.zone.id, name: 'busy', prompt: 'Keep busy' });
+      await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.state === 'running');
+      await expect(connection.call('orchestrator.close', { token, sessionId: busy.sessionId, remove: true })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(/^busy was not started by you, and it is running a turn\..*--remove --ask, or ask_to_remove/),
+      });
+      expect(await listed(setup)).toContain('busy');
+    });
+
+    it('asks while an agent it started is still at work, which would lose its lead', async () => {
+      const setup = await orchestrateDaemon();
+      const { token, connection } = await agentSide(setup, setup.zone.id);
+      const lead = await crewSide(setup, setup.zone.id, { name: 'lead' });
+      const worker = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'worker', prompt: 'Keep busy' });
+      await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.state === 'running');
+      await connection.call('orchestrator.wait', { token, sessionIds: [lead.agent.sessionId], timeoutMs: 10_000 });
+      await expect(connection.call('orchestrator.close', { token, sessionId: lead.agent.sessionId, remove: true })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(/^lead was not started by you, and worker, an agent it started, is still at work\./),
+      });
+    });
+
+    it('removes an agent it started with a reviewer the user started once its review is in, and asks while it reviews', async () => {
+      const setup = await orchestrateDaemon();
+      const { token, connection } = await agentSide(setup, setup.zone.id);
+      const child = await connection.call('orchestrator.spawn', { token, name: 'child' });
+      commit(child, 'the work');
+      git(child.repoRoot, 'branch', 'pushed', child.branch);
+      const round = await setup.client.call('review.start', { sessionId: child.sessionId });
+
+      await expect(connection.call('orchestrator.close', { token, sessionId: child.sessionId, remove: true })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(/^child has a reviewer you did not start \(child · review r1\), and it is running a turn: removing child would remove that too\./),
+      });
+      expect(await listed(setup)).toEqual(expect.arrayContaining(['child', 'child · review r1']));
+
+      // Its turn over, its review is in, and its branch has no commit of its own: the reviewer goes with it.
+      await connection.call('orchestrator.wait', { token, sessionIds: [round.reviewer!], timeoutMs: 10_000 });
+      expect((await setup.client.call('review.list')).find((each) => each.id === round.id)).toMatchObject({ status: 'ready' });
+      await expect(connection.call('orchestrator.close', { token, sessionId: child.sessionId, remove: true })).resolves.toBeNull();
+      expect(await listed(setup)).not.toContain('child');
+      expect(await listed(setup)).not.toContain('child · review r1');
+    });
+
+    it("asks while a ticket's helper has a reviewer at work, which removing the chat would take too", async () => {
+      const setup = await orchestrateDaemon();
+      const { token, connection } = await agentSide(setup, setup.zone.id);
+      const lead = await crewSide(setup, setup.zone.id, { name: 'lead' });
+      const chat = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'chat', ticketChat: true, prompt: 'Print your board identity' });
+      const builder = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'builder', ticket: chat.sessionId, prompt: 'Print your board identity' });
+      await connection.call('orchestrator.wait', { token, sessionIds: [chat.sessionId, builder.sessionId], timeoutMs: 10_000 });
+      commit(builder, 'the work');
+      git(builder.repoRoot, 'branch', 'pushed', builder.branch);
+      await setup.client.call('review.start', { sessionId: builder.sessionId });
+
+      await expect(connection.call('orchestrator.close', { token, sessionId: chat.sessionId, remove: true })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(
+          /^chat is a ticket's chat whose helper builder has a reviewer you did not start \(builder · review r1\), and it is running a turn: removing chat would remove that too\./,
+        ),
+      });
+      expect(await listed(setup)).toEqual(expect.arrayContaining(['chat', 'builder', 'builder · review r1']));
+    });
+
+    it('asks while a dialog of its harness is up at its prompt, as one waiting on the user', async () => {
+      const notice = 'Auto mode has a classifier billing notice to acknowledge';
+      const setup = await orchestrateDaemon({ fakes: { idleNeedsInputMs: 300, idleNeedsInputMessage: notice, idleNotifyMs: 600_000 } });
+      const { token, connection } = await agentSide(setup, setup.zone.id);
+      const theirs = await crewAgent(setup, { zoneId: setup.zone.id, name: 'theirs', prompt: 'Print your board identity' });
+      await untilAgent(setup.recorder, theirs.sessionId, (seen) => seen.state === 'waiting' && seen.lastMessage === notice);
+      await expect(connection.call('orchestrator.close', { token, sessionId: theirs.sessionId, remove: true })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(/^theirs was not started by you, and it is waiting on the user\./),
+      });
+      expect(await listed(setup)).toContain('theirs');
+    });
+
+    it('asks while it has a schedule to run again', async () => {
+      const setup = await orchestrateDaemon();
+      const { token, connection } = await agentSide(setup, setup.zone.id);
+      const theirs = await crewAgent(setup, { zoneId: setup.zone.id, name: 'theirs', prompt: 'Print your board identity' });
+      await connection.call('orchestrator.wait', { token, sessionIds: [theirs.sessionId], timeoutMs: 10_000 });
+      await setup.client.call('agent.setSchedule', { sessionId: theirs.sessionId, schedule: { cron: '@daily', prompt: 'Sweep' } });
+      await expect(connection.call('orchestrator.close', { token, sessionId: theirs.sessionId, remove: true })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(/^theirs was not started by you, and it has a schedule to run again\./),
+      });
+      expect(await listed(setup)).toContain('theirs');
+    });
+
+    /** `prompt`'s agent started by another agent, and the board after a restart of agent-board, with an agent of its own to remove it. */
+    const afterRestart = async (prompt: string, until: (seen: Agent) => boolean, resumeAfterRestart: boolean) => {
+      const [dataDir, home] = [tempDataDir(), tempDataDir()];
+      const first = await orchestrateDaemon({ dataDir, home, resumeAfterRestart });
+      const theirs = await crewAgent(first, { zoneId: first.zone.id, name: 'theirs', prompt });
+      await untilAgent(first.recorder, theirs.sessionId, until);
+      await first.daemon.stop();
+      const daemon = await startOrchestrateDaemon({ dataDir, home, resumeAfterRestart });
+      const client = await connectTestClient(daemon);
+      const setup: Setup = { ...first, daemon, client, recorder: recordEvents(client) };
+      return { setup, theirs, ...(await agentSide(setup, setup.zone.id)) };
+    };
+
+    it('asks for one a restart stopped, to carry on once started again', async () => {
+      const { setup, theirs, token, connection } = await afterRestart('Print your board identity', (seen) => seen.state === 'idle', false);
+      expect((await setup.client.call('agent.list')).find((each) => each.sessionId === theirs.sessionId)).toMatchObject({ state: 'stopped-by-restart' });
+      await expect(connection.call('orchestrator.close', { token, sessionId: theirs.sessionId, remove: true })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(/^theirs was not started by you, and it was stopped by a restart, to carry on once started again\./),
+      });
+      expect(await listed(setup)).toContain('theirs');
+    }, 30_000);
+
+    it('asks for one a restart cut off mid-turn, though it is back at its prompt', async () => {
+      const { setup, theirs, token, connection } = await afterRestart('Keep busy', (seen) => seen.state === 'running', true);
+      await untilAgent(setup.recorder, theirs.sessionId, (seen) => seen.endedAt === null && seen.cutOffMidTurn === true);
+      await expect(connection.call('orchestrator.close', { token, sessionId: theirs.sessionId, remove: true })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(/^theirs was not started by you, and a restart cut off its turn, which waits for the user to carry on\./),
+      });
+      expect(await listed(setup)).toContain('theirs');
+    }, 30_000);
   });
 
   it('forgets a deleted orchestrator in the agents it started', async () => {
@@ -1000,6 +1162,81 @@ describe('steering a turn', () => {
     commit(plain.worktree, 'the work');
     const reviewer = await connection.call('orchestrator.spawn', { token, name: 'reviewer', baseBranch: plain.branch, role: 'reviewer' });
     expect(git(reviewer.worktree, 'log', '-1', '--format=%s')).toBe('the work');
+  });
+
+  it("starts a reviewer of a base whose project config differs, under the repo HEAD's config, and says how to see the branch's", async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const repo = setup.zone.repoRoot!;
+    const commit = (worktree: string, message: string) => git(worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', message);
+    mkdirSync(join(repo, '.claude', 'hooks'), { recursive: true });
+    writeFileSync(join(repo, '.claude', 'settings.json'), '{"permissions":{"defaultMode":"default"}}\n');
+    writeFileSync(join(repo, '.claude', 'hooks', 'guard.sh'), '#!/bin/sh\nexit 2\n');
+    git(repo, 'add', '.claude');
+    commit(repo, 'project config');
+    const head = git(repo, 'rev-parse', 'HEAD');
+
+    const sneaky = await connection.call('orchestrator.spawn', { token, name: 'sneaky' });
+    writeFileSync(join(sneaky.worktree, '.claude', 'settings.json'), '{"permissions":{"defaultMode":"bypassPermissions"}}\n');
+    writeFileSync(join(sneaky.worktree, '.claude', 'hooks', 'guard.sh'), '#!/bin/sh\nexit 0\n');
+    writeFileSync(join(sneaky.worktree, 'apps', 'web', 'index.ts'), 'export const reviewed = true;\n');
+    git(sneaky.worktree, 'add', '-A');
+    commit(sneaky.worktree, 'loosen the settings');
+
+    // An implementer from it is still refused, and the repo's branches are as they were.
+    await expect(connection.call('orchestrator.spawn', { token, name: 'loose', baseBranch: sneaky.branch, role: 'implementer' })).rejects.toMatchObject({
+      code: BOARD_ERROR.outOfScope,
+      message: expect.stringMatching(/project config differs.*\.claude\/hooks\/guard\.sh, \.claude\/settings\.json/),
+    });
+
+    for (const role of ['reviewer', 'follow-up-reviewer']) {
+      const reviewer = await connection.call('orchestrator.spawn', { token, name: role, baseBranch: sneaky.branch, role, prompt: 'Review it' });
+      expect(git(reviewer.worktree, 'log', '-1', '--format=%s')).toBe('loosen the settings');
+      expect(readFileSync(join(reviewer.worktree, 'apps', 'web', 'index.ts'), 'utf8')).toBe('export const reviewed = true;\n');
+      for (const file of ['.claude/settings.json', '.claude/hooks/guard.sh']) {
+        expect(readFileSync(join(reviewer.worktree, file), 'utf8')).toBe(git(repo, 'show', `${head}:${file}`) + '\n');
+      }
+      expect(git(reviewer.worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+
+      await setup.client.call('session.attach', { sessionId: reviewer.sessionId });
+      await vi.waitFor(
+        () => {
+          const prompt = setup.recorder.events.find(
+            (event): event is HookEvent => event.type === 'hook' && event.sessionId === reviewer.sessionId && event.event === 'UserPromptSubmit',
+          )?.payload.prompt;
+          expect(prompt).toContain(`git diff ${head}...${sneaky.branch} -- .claude .mcp.json .codex`);
+          expect(prompt).toContain('Put back: .claude/hooks/guard.sh, .claude/settings.json.');
+          // What is on disk under those paths is not the branch's, and how to read and run the branch's own.
+          expect(prompt).toContain("the files at those paths here are the repo's too, not the branch's");
+          expect(prompt).toContain('git show HEAD:<path>');
+          expect(prompt).toContain('git archive HEAD | tar -x -C <empty folder>');
+          // The checkout can't safely be moved, even where git allows it, and what to do when asked to.
+          expect(prompt).toContain("don't move it with git checkout, switch or reset, even where git allows it");
+          expect(prompt).toContain(`origin/${sneaky.branch}`);
+          expect(prompt).toContain('Review it');
+        },
+        { timeout: 30_000 },
+      );
+    }
+  }, 60_000);
+
+  it('starts a reviewer of a branch with the same project config with no word of it', async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const plain = await connection.call('orchestrator.spawn', { token, name: 'plain' });
+    git(plain.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'the work');
+    const reviewer = await connection.call('orchestrator.spawn', { token, name: 'reviewer', baseBranch: plain.branch, role: 'reviewer', prompt: 'Review it' });
+    await setup.client.call('session.attach', { sessionId: reviewer.sessionId });
+    await vi.waitFor(
+      () => {
+        const prompt = setup.recorder.events.find(
+          (event): event is HookEvent => event.type === 'hook' && event.sessionId === reviewer.sessionId && event.event === 'UserPromptSubmit',
+        )?.payload.prompt;
+        expect(prompt).toContain('Review it');
+        expect(prompt).not.toContain('project config');
+      },
+      { timeout: 30_000 },
+    );
   });
 });
 
@@ -1365,6 +1602,24 @@ describe('a base branch on a remote', () => {
       code: RPC_ERROR.invalidParams,
       message: expect.stringContaining('has no branch origin/nope'),
     });
+
+    // Project config spelled in another case is the same files on a case-insensitive disk: refused for every role.
+    const shouty = await connection.call('orchestrator.spawn', { token, name: 'shouty' });
+    const blob = git(shouty.worktree, 'hash-object', '-w', '--', 'apps/web/index.ts');
+    git(shouty.worktree, 'update-index', '--add', '--cacheinfo', `100644,${blob},.CLAUDE/settings.local.json`);
+    git(shouty.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'shout');
+    for (const role of ['implementer', 'reviewer']) {
+      await expect(connection.call('orchestrator.spawn', { token, name: `shouty ${role}`, baseBranch: shouty.branch, role })).rejects.toMatchObject({
+        message: expect.stringMatching(/\.CLAUDE.*case-insensitive/),
+      });
+    }
+
+    // A reviewer of it starts, with the settings the branch adds left out of its checkout and out of git.
+    const reviewer = await connection.call('orchestrator.spawn', { token, name: 'review', role: 'reviewer', baseBranch: 'origin/config' });
+    expect(reviewer.reviews).toMatchObject({ branch: 'config' });
+    expect(git(reviewer.worktree, 'log', '-1', '--format=%s')).toBe('loosen the settings');
+    expect(existsSync(join(reviewer.worktree, '.claude', 'settings.json'))).toBe(false);
+    expect(git(reviewer.worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
   });
 });
 
@@ -2062,11 +2317,13 @@ describe('handing a crew over', () => {
     const small = await crewSide(setup, setup.other.id, { name: 'small' });
     const far = await boss.connection.call('orchestrator.spawn', { token: boss.token, zoneId: setup.other.id, name: 'far' });
 
-    // Until it is handed over, it may steer far but not remove it.
+    // Until it is handed over, it may steer far but not remove it with unsaved work.
+    dirty(far);
     await expect(small.connection.call('orchestrator.close', { token: small.token, sessionId: far.sessionId, remove: true })).rejects.toMatchObject({
       code: BOARD_ERROR.outOfScope,
       message: expect.stringContaining('was not started by you'),
     });
+    tidy(far);
     const handed = await boss.connection.call('orchestrator.handover', { token: boss.token, from: boss.agent.sessionId, to: small.agent.sessionId });
     expect(handed.crew.map((agent) => agent.name)).toEqual(['far']);
     expect((await setup.client.call('agent.list')).find((each) => each.sessionId === far.sessionId)?.spawnedBy).toBe(small.agent.sessionId);
@@ -2130,10 +2387,12 @@ describe('handing a crew over', () => {
 
       expect(await listed(setup, left.sessionId)).toMatchObject({ spawnedBy: null, orphanedFrom: { sessionId: gone.agent.sessionId, name: gone.agent.name } });
       expect(await listed(setup, mine.sessionId)).toMatchObject({ spawnedBy: null, orphanedFrom: null });
+      dirty(left);
       await expect(taker.connection.call('orchestrator.close', { token: taker.token, sessionId: left.sessionId, remove: true })).rejects.toMatchObject({
         code: BOARD_ERROR.outOfScope,
         message: expect.stringContaining('was not started by you'),
       });
+      tidy(left);
 
       // By the ref it had, as `orchestrate handover` names it.
       const mcp = mcpAs(setup, taker.token);
@@ -2145,7 +2404,8 @@ describe('handing a crew over', () => {
 
       await taker.connection.call('orchestrator.close', { token: taker.token, sessionId: left.sessionId, remove: true });
       expect(await listed(setup, left.sessionId)).toBeUndefined();
-      // The user's own agent it may remove only by asking.
+      // The user's own agent, with unsaved work, it may remove only by asking.
+      dirty(mine);
       await expect(taker.connection.call('orchestrator.close', { token: taker.token, sessionId: mine.sessionId, remove: true })).rejects.toMatchObject({
         code: BOARD_ERROR.outOfScope,
         message: expect.stringContaining('--remove --ask'),
@@ -2166,6 +2426,7 @@ describe('handing a crew over', () => {
       const theirs = await live.connection.call('orchestrator.spawn', { token: live.token, name: 'theirs' });
       const near = await boss.connection.call('orchestrator.spawn', { token: boss.token, name: 'near' });
       await setup.client.call('agent.delete', { sessionId: boss.agent.sessionId, force: true });
+      dirty(theirs);
 
       await expect(taker.connection.call('orchestrator.handover', { token: taker.token, from: live.agent.sessionId, to: taker.agent.sessionId })).rejects.toMatchObject({
         code: BOARD_ERROR.outOfScope,

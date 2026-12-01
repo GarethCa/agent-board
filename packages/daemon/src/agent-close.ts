@@ -33,6 +33,11 @@ export interface CloseHow {
   helpers?: 'refuse' | 'as-agent';
   /** Its reviewers' unsaved work refuses it too. Else they go, work and all, as their reviews are kept. */
   checkReviewers?: boolean;
+  /**
+   * Called with each agent that goes, fresh, after the last look at its unsaved work and just before it goes (with
+   * `checkReviewers`, its reviewers too): it throws to keep it, and the agents still to go with it.
+   */
+  recheck?: (agent: Agent) => void;
 }
 
 /** A close refused by unsaved work: which agent holds it, and why. */
@@ -72,6 +77,8 @@ export interface AgentCloserDeps {
 export interface AgentCloser {
   /** Closes or deletes `sessionId` as `how` says, or refuses before any agent goes. What a `keep` close kept, else null. */
   closeAgent(sessionId: string, how: CloseHow): Promise<ClosedKept | null>;
+  /** What deleting `agent`'s worktree and branch would lose, by the one rule, or undefined: nothing, or it owns none. */
+  unsaved(agent: Agent): Promise<string | undefined>;
 }
 
 export function createAgentCloser(deps: AgentCloserDeps): AgentCloser {
@@ -113,6 +120,10 @@ export function createAgentCloser(deps: AgentCloserDeps): AgentCloser {
     if (how.ends !== true && refuses(how) && agent !== undefined) {
       const reviewers = how.checkReviewers === true ? reviews.reviewersOf(sessionId).flatMap((id) => agents.get(id) ?? []) : [];
       await refuse([...reviewers, agent]);
+      for (const each of [...reviewers, agent]) {
+        const now = agents.get(each.sessionId);
+        if (now !== undefined) how.recheck?.(now);
+      }
     }
     // Checked by this close's own rule: never again by another.
     await reviews.deleteAgent(sessionId, how.why, () => agents.delete(sessionId, how.why, true, keep.worktree, keep.branch).then(() => null));
@@ -120,12 +131,20 @@ export function createAgentCloser(deps: AgentCloserDeps): AgentCloser {
   };
 
   return {
+    unsaved,
+
     async closeAgent(sessionId, how) {
       const agent = agents.get(sessionId);
       const helperHow: CloseHow =
         how.helpers === 'as-agent'
           ? how
-          : { why: how.why, ...(how.ends === true ? { ends: true } : {}), ...(how.checkReviewers === true ? { checkReviewers: true } : {}), unsaved: 'refuse' };
+          : {
+              why: how.why,
+              ...(how.ends === true ? { ends: true } : {}),
+              ...(how.checkReviewers === true ? { checkReviewers: true } : {}),
+              ...(how.recheck === undefined ? {} : { recheck: how.recheck }),
+              unsaved: 'refuse',
+            };
       // Its own reviewers go as reviewers, after the helpers.
       const helpers = agent === undefined ? [] : helpersOf(agents.list(), sessionId).filter((helper) => helper.reviewOf !== sessionId);
       const reviewers =

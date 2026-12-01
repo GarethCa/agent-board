@@ -1,6 +1,7 @@
 import type { Ref } from 'react';
 import type { Agent, Shell, Zone } from '@agent-board/daemon/protocol';
 import { useBoardCommands, type TileRef } from '../board/commands';
+import { useViewSettings } from '../board/view-settings';
 import { shownWindow } from '../windows/session-windows';
 import { useSessionWindows } from '../windows/SessionWindows';
 import { requestTab } from '../session/tab-request';
@@ -8,7 +9,7 @@ import { rowKeyOf, Spotlight, surfaceOfSubject, windowTargetOf, type SpotlightHa
 import type { BoardSubject } from './spotlight-results';
 import { useTicketItems } from './ticket-items';
 
-import { boardPlace, expandedPlace, popUpPick, popUpPlace, tabHostOf, type BoardContext } from './board-spotlight';
+import { boardPlace, expandedPlace, pickLanding, popUpPick, popUpPlace, tabHostOf, type BoardContext } from './board-spotlight';
 
 /** The tile a session row is about, or undefined for a zone. */
 const tileOf = (subject: BoardSubject): TileRef | undefined =>
@@ -21,11 +22,13 @@ const tileOf = (subject: BoardSubject): TileRef | undefined =>
  * popped out into an OS window of its own comes forward there. A zone, or an item on a ticket's board, is brought into
  * view, out of the session window. A pull request or page opens as a tab of the session window or expanded tile, or
  * from the board in its agent's window, else a window of its own; ⇧↵ opens a session, pull request or page beside the
- * session in view, in a pane of its own.
+ * session in view, in a pane of its own. Under the pop-up setting (the default) a Windows group row of an agent is its
+ * own row, so a pick off a session window never opens the agent's window; in a session window, a pick switches it.
  */
 export function BoardSpotlight({ ref, agents, shells, zones }: { ref?: Ref<SpotlightHandle>; agents: readonly Agent[]; shells: readonly Shell[] | undefined; zones: readonly Zone[] }) {
   const sessionWindows = useSessionWindows();
   const board = useBoardCommands();
+  const { clickOpens } = useViewSettings();
   const ticketItems = useTicketItems(agents);
 
   const placeOf = (at: Element | null): SpotlightPlace<BoardContext> => {
@@ -41,7 +44,8 @@ export function BoardSpotlight({ ref, agents, shells, zones }: { ref?: Ref<Spotl
     return expandedPlace(nodeId, id);
   };
 
-  const onPick = (context: BoardContext, subject: BoardSubject, open: boolean, windowed: boolean, beside: boolean): boolean => {
+  const onPick = (context: BoardContext, subject: BoardSubject, open: boolean, windowedRow: boolean, beside: boolean): boolean => {
+    const { windowed } = pickLanding(clickOpens, context.kind, { agent: subject.kind === 'agent', windowedRow });
     if (context.kind === 'popup') {
       const agent = popUpPick(subject, windowed);
       if (agent !== undefined && board.popUpIn({ kind: 'agent', id: agent })) return true;

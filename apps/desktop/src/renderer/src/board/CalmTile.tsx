@@ -31,8 +31,9 @@ import { quickAskOf, tileDialogOf } from './quick-ask';
 import { TileQuickAsk } from './TileQuickAsk';
 import { TileDialogAsk } from './DialogQuickAsk';
 import { HandPlacedMark } from './HandPlacedMark';
-import { FrostMark, FrostWatermark } from './FrostMark';
+import { FrostMark } from './FrostMark';
 import { frostedClasses } from './paused';
+import { tileNodeId } from './tiles';
 
 type CalmTileProps = { id: string; selected: boolean; agent: Agent } & Pick<TileData, 'repo' | 'from' | 'crew' | 'crewFlags' | 'implementer' | 'helpers'>;
 
@@ -114,7 +115,6 @@ export function CalmTile({ id, selected, agent, repo, from, crew, crewFlags, imp
         title={card !== undefined ? undefined : agentTileTip(clickOpens)}
         onDoubleClick={open}
       >
-        <FrostWatermark agent={agent} />
         <TileHead
           look="calm"
           mark={startup !== null && !startup.failed && <Spinner />}
@@ -193,10 +193,10 @@ export function CalmTile({ id, selected, agent, repo, from, crew, crewFlags, imp
           {quick !== undefined ? (
             <TileQuickAsk sessionId={asker.sessionId} name={asker.name} ask={quick} />
           ) : dialog !== undefined ? (
-            <TileDialogAsk sessionId={asker.sessionId} name={asker.name} prompt={dialog} onOpen={() => answerTicket(clickOpens, tileActions, agent, asker)} />
+            <TileDialogAsk sessionId={asker.sessionId} name={asker.name} prompt={dialog} onOpen={() => answerTicket(clickOpens, tileActions, id, agent, asker)} />
           ) : action !== null ? (
             // The chat's own ask (its Answer) comes before the ticket's button, which shows while the chat asks nothing.
-            <CalmButton action={action} agent={asker} actions={tileActions} open={asker === agent ? open : () => answerTicket(clickOpens, tileActions, agent, asker)} />
+            <CalmButton action={action} agent={asker} actions={tileActions} open={asker === agent ? open : () => answerTicket(clickOpens, tileActions, id, agent, asker)} />
           ) : (
             own?.button !== undefined && <TicketAskButton chat={agent} own={own} button={own.button} actions={tileActions} className="calm-tile-action" />
           )}
@@ -230,7 +230,7 @@ export function TicketAskButton({ chat, own, button, actions, className }: { cha
     <TicketOneButton
       button={button}
       className={className}
-      onOpen={() => answerTicket(clickOpens, actions, chat, own.asker)}
+      onOpen={() => answerTicket(clickOpens, actions, tileNodeId('agent', chat.sessionId), chat, own.asker)}
       onMerge={() => own.pullRequest !== undefined && actions.openPullRequest(own.pullRequest.owner, own.pullRequest.pr)}
       onWake={() => actions.resumeAgent(own.asker.sessionId)}
       onRead={() => actions.readWatches(own.asker.sessionId)}

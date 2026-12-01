@@ -424,6 +424,9 @@ export function layoutClusters(input: Omit<ShelfInput, 'footOf' | 'open'>): Clus
   let rowHeight = 0;
   let right = padding;
   let bottom = top;
+  // Every row keeps an outline's padding and label's room above its tiles while any cluster has an outline, so a lone
+  // tile's top lines up with the framed tiles beside it and the rows stay evenly spaced: an outline grows up into it.
+  const lead = clusters.some((cluster) => !cluster.solo) ? CLUSTER_PADDING + CLUSTER_LABEL_ROOM : 0;
   const place = (cluster: ShelfCluster, drawn: boolean) => {
     // A solo tile has no outline to pad, and no label.
     const pad = cluster.solo ? 0 : CLUSTER_PADDING;
@@ -452,8 +455,10 @@ export function layoutClusters(input: Omit<ShelfInput, 'footOf' | 'open'>): Clus
       y += rowHeight + gap;
       rowHeight = 0;
     }
+    // Where its own outline starts: a lone tile, with none, starts below the room the row keeps for one.
+    const offset = lead - pad - label;
     cluster.tiles = [];
-    let tileY = y + pad + label;
+    let tileY = y + offset + pad + label;
     for (const row of rows) {
       let tileX = x + pad;
       for (const at of row) {
@@ -462,12 +467,12 @@ export function layoutClusters(input: Omit<ShelfInput, 'footOf' | 'open'>): Clus
       }
       tileY += rowTall(row) + step;
     }
-    Object.assign(cluster, { x, y, width, height, placed: drawn });
+    Object.assign(cluster, { x, y: y + offset, width, height, placed: drawn });
     x += width + gap;
-    rowHeight = Math.max(rowHeight, height);
+    rowHeight = Math.max(rowHeight, offset + height);
     if (!drawn) return;
     right = Math.max(right, x - gap);
-    bottom = Math.max(bottom, y + height);
+    bottom = Math.max(bottom, y + offset + height);
   };
   const done = clusters.filter((cluster) => cluster.stage === 'done' && !cluster.needsYou);
   for (const cluster of clusters) if (!done.includes(cluster)) place(cluster, true);

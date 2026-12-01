@@ -57,6 +57,7 @@ import {
   freeTypedBranch,
   freeWorktreePath,
   localBaseBranch,
+  PROJECT_CONFIG_PATHS,
   removeWorktree,
 } from './worktrees.ts';
 import { nameSlug } from './work-units.ts';
@@ -248,6 +249,28 @@ function cutPurpose(text: string): string {
     kept += segment;
   }
   return `${kept.trimEnd()}…`;
+}
+
+/**
+ * What a reviewer's first message says when its checkout has the project config of commit `from` (the repo's HEAD)
+ * in place of the branch's: which files, that they are kept out of git, that what is on disk there is not the branch's
+ * and how to read and run the branch's own, and that the checkout can't be moved to another commit.
+ */
+function projectConfigNote(from: string, branch: string, paths: string[]): string {
+  const listed = paths.length > 5 ? `${paths.slice(0, 5).join(', ')} and ${paths.length - 5} more` : paths.join(', ');
+  // Short lines: a harness may take one very long line of a typed message badly.
+  return [
+    `This checkout is ${branch}'s code, but its project config (${PROJECT_CONFIG_PATHS.join(', ')}) is the repo's own, as at ${from}:`,
+    `- You run under the repo's settings, not the branch's, and the files at those paths here are the repo's too, not the branch's.`,
+    `  Reading them, or running the branch's tests of them (a hook's, say), shows the repo's code.`,
+    `- Put back: ${listed}. Those files are kept out of git here: don't commit them.`,
+    `- To review what the branch changes there, run: git diff ${from}...${branch} -- ${PROJECT_CONFIG_PATHS.join(' ')}`,
+    `- To read the branch's version of one: git show HEAD:<path>. To run the branch's own, copy its commit out of this checkout`,
+    `  with git archive HEAD | tar -x -C <empty folder>, and run it there (never claude or codex).`,
+    `- This checkout stays at its commit: don't move it with git checkout, switch or reset, even where git allows it.`,
+    `  A move can put that commit's config here without a word from git. Asked to check out another commit (origin/${branch}, say),`,
+    `  read it with git diff, git log and git show instead, or ask for a new reviewer at it.`,
+  ].join('\n');
 }
 
 /**
@@ -698,6 +721,10 @@ export function createAgentSpawns(
     if (mainCheckout && (reviewer || params.branch !== undefined || params.baseBranch !== undefined)) {
       throw invalidParams("an agent in the repo's own checkout takes no branch, base branch or reviewer role: it works on the branch checked out there");
     }
+    // Only a reviewer's own detached checkout of its base can have another commit's project config put in it.
+    if (used?.configFrom !== undefined && (!reviewer || params.baseBranch === undefined || at !== undefined || mainCheckout)) {
+      throw invalidParams("only a reviewer of a base branch, in a worktree of its own, starts under the repo's own project config");
+    }
     const fromZone = issueId === undefined ? undefined : issueZone({ ...params, issueId }, zone, spawnedBy);
     const id = randomUUID();
     // Named for now by what it was given; one started from an issue is named after it once the issue is read.
@@ -827,6 +854,8 @@ export function createAgentSpawns(
           : { repoRoot: place.repoRoot, folder: '', undo: undefined };
       if (undoRepo !== undefined) undo.unshift(undoRepo);
       stillWanted();
+      // What its first message says of the project config put back in a reviewer's checkout, when any was.
+      let configNote: string | undefined;
       // Timed inside the repo's queue, so a step that gives up frees it for the next start in the repo. `owns` is whether
       // a worktree and branch were made for it, which deleting it removes.
       const { branch, worktree, baseCommit, reviews, owns } = place !== undefined ? { branch: '', worktree: place.cwd, baseCommit: null, reviews: null, owns: false } : mainCheckout ? { ...(await within(inMainCheckout(repoRoot), 'reading the checkout')), owns: false } : await inRepoQueue(repoRoot, () => within((async () => {
@@ -835,8 +864,9 @@ export function createAgentSpawns(
         if (reviewer) {
           const reviewed = baseBranch ?? (await checkedOutBranch(repoRoot).catch(wrapInvalid));
           const worktree = freeWorktreePath(agentWorktreePath(options.worktreesDir, repoRoot, `${reviewed}-review`));
-          const head = await addDetachedWorktree(repoRoot, worktree, reviewed).catch(wrapInvalid);
-          return { branch: '', worktree, baseCommit: head, reviews: { branch: reviewed, head }, owns: true };
+          const made = await addDetachedWorktree(repoRoot, worktree, reviewed, used?.configFrom).catch(wrapInvalid);
+          if (made.configPutBack.length > 0) configNote = projectConfigNote(used!.configFrom!, reviewed, made.configPutBack);
+          return { branch: '', worktree, baseCommit: made.commit, reviews: { branch: reviewed, head: made.commit }, owns: true };
         }
         const branch =
           typedBranch !== undefined
@@ -895,7 +925,7 @@ export function createAgentSpawns(
               ? `the crew prefab's ${choice!.name} template`
               : options.roleTemplates.describe(templateZone, repoRoot, choice!);
       }
-      const firstMessage = [template, task].filter(Boolean).join('\n\n');
+      const firstMessage = [template, configNote, task].filter(Boolean).join('\n\n');
       const bypassHookTrust = zoneBypassHookTrust(zoneId, repoRoot);
       const roleName = choice?.name ?? null;
 

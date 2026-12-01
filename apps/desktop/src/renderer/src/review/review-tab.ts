@@ -27,9 +27,26 @@ export function requestReviewTab(sessionId: string): void {
   windowAsks.ask(sessionId);
 }
 
-/** Asks the open pop-up that shows the implementer to open its Review view, or go to it. */
-export function requestPopUpReview(sessionId: string): void {
+/** Implementers whose pop-up (or tile expanded in place) was asked for its Review as it opens, and hasn't shown it yet. */
+let askedAtOpen: ReadonlySet<string> = new Set();
+
+/**
+ * Asks the open pop-up that shows the implementer to open its Review view, or go to it. `opening`: the pop-up (or the
+ * tile expanded in place) is opening on it now, and goes to its Review once it is up.
+ */
+export function requestPopUpReview(sessionId: string, options?: { opening?: boolean }): void {
+  if (options?.opening === true) askedAtOpen = new Set(askedAtOpen).add(sessionId);
   popUpAsks.ask(sessionId);
+}
+
+/** The one of `ids` asked for as its view opened, if any, taken so it is heard once. */
+export function takeAskedAtOpen(ids: readonly string[]): string | undefined {
+  const asked = ids.findLast((id) => askedAtOpen.has(id));
+  if (asked === undefined) return undefined;
+  const rest = new Set(askedAtOpen);
+  for (const id of ids) rest.delete(id);
+  askedAtOpen = rest;
+  return asked;
 }
 
 /** How many times the implementer's session window was asked for its Review tab: 0 until it first is. */
@@ -50,8 +67,9 @@ export function newlyAsked(seen: ReadonlyMap<string, number>, now: ReadonlyMap<s
 }
 
 /**
- * Calls `onAsked` with the one of `ids` whose Review a pop-up is asked for, each time one is after the pop-up mounts:
- * what was asked before it opened is left to the window it was asked of.
+ * Calls `onAsked` with the one of `ids` whose Review a pop-up is asked for, each time one is after the pop-up mounts, or
+ * as it mounts when it was asked for as it opened: what else was asked before it opened is left to the window it was
+ * asked of.
  */
 export function useReviewTabAsked(ids: readonly string[], onAsked: (sessionId: string) => void): void {
   const now = useSyncExternalStore(popUpAsks.subscribe, popUpAsks.now, popUpAsks.now);
@@ -60,7 +78,9 @@ export function useReviewTabAsked(ids: readonly string[], onAsked: (sessionId: s
   latest.current = onAsked;
   const key = ids.join(' ');
   useEffect(() => {
-    const asked = newlyAsked(seen.current, now, key.split(' '));
+    const ids = key.split(' ');
+    const atOpen = takeAskedAtOpen(ids);
+    const asked = newlyAsked(seen.current, now, ids) ?? atOpen;
     seen.current = now;
     if (asked !== undefined) latest.current(asked);
   }, [now, key]);

@@ -271,12 +271,12 @@ describe('a message to the Captain', () => {
     expect(setup.recorder.screenText(master.sessionId)).toContain(`[agent-board] From kobo lead (agent:${lead.sessionId.slice(0, 8)})`);
     expect(await connection.call('orchestrator.send', { token, sessionId: master.sessionId, text: 'One more thing' })).toMatchObject({ delivery: 'started' });
     await until(client, master.sessionId, atPrompt);
-    // It reads the Captain as any agent, and removes it only by asking the user.
+    // It reads the Captain as any agent, and removes it only by asking the user, finished or not.
     const id = { token, sessionId: master.sessionId };
     await expect(connection.call('orchestrator.read', id)).resolves.toBeDefined();
     await expect(connection.call('orchestrator.close', { ...id, remove: true })).rejects.toMatchObject({
       code: BOARD_ERROR.outOfScope,
-      message: expect.stringContaining('--remove --ask'),
+      message: expect.stringMatching(/was not started by you, and it is the Captain\..*--remove --ask/),
     });
   }, 60_000);
 });

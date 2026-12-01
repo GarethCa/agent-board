@@ -489,7 +489,7 @@ How the board CLI names a thing: `<kind>:<start of its id>` (`zone:4f2a`, `agent
 A session's own token, in its env as `AGENT_BOARD_IDENTITY`, which tells the daemon which session a CLI or MCP call comes from. Unlike the hook token it can't post hook events, so the model may see it.
 
 **Orchestrator**:
-An agent leading others: one with the orchestrator role, the **Captain**, or any agent while it starts, messages, watches and closes other agents through the board CLI and MCP (`agent-board new|send|wait|read|interrupt|restart|close`), joins them with **edges** (`agent-board edge add|remove`), and lays out the board (`agent-board move|arrange|zone|note`). Every agent may, in its own live session, with no role, in any zone or none: there is no setting to turn on and no rank between agents. It acts on any agent on the board but itself, **hand-started agents** included; removing a tile it didn't start asks the user first (a **remove ask**). From a shell on the board, or a terminal outside it, the same commands act for the user (the **user's side**), on any agent (ADR-0011).
+An agent leading others: one with the orchestrator role, the **Captain**, or any agent while it starts, messages, watches and closes other agents through the board CLI and MCP (`agent-board new|send|wait|read|interrupt|restart|close`), joins them with **edges** (`agent-board edge add|remove`), and lays out the board (`agent-board move|arrange|zone|note`). Every agent may, in its own live session, with no role, in any zone or none: there is no setting to turn on and no rank between agents. It acts on any agent on the board but itself, **hand-started agents** included; removing a tile it didn't start asks the user first (a **remove ask**), unless the tile is finished and holds nothing unsaved. From a shell on the board, or a terminal outside it, the same commands act for the user (the **user's side**), on any agent (ADR-0011).
 _Avoid_: master (that is the **Captain**), lead (fine in prose, not as the term)
 
 **Captain**:
@@ -601,7 +601,7 @@ _Avoid_: audit log (fine in prose)
 What agents ask of the user, oldest first, each row tagged with its kind: a permission prompt (any agent's, a crew member's too), and an orchestrator's or a top-level agent's **question**, **plan** or **flag** (a crew member's go to its orchestrator while that one is live). An orchestrator's **remove ask** is a row too. A **steps card** an agent waits on is a row too: **Steps**, a set it made of questions the user answers, until they are sent; **To-do**, a to-do of the user's it waits on, until it is ticked. A list the user made never is. Answerable without opening their shell; a flag has nothing to answer, only Open. A turn ending is none of these: only with Settings › Alerts › Notifications › **Needs you shows** set to explicit requests and finished turns does every agent `waiting` at its prompt count too. The pill, the dock badge and **notifications** follow the same list. Under the Simplified design the list is in sections: Continues the work (permission prompts, plans and to-dos), Reaching out to you (questions, steps to answer, flags and finished turns), then two that aren't requests and so count toward nothing: Ready for you to accept (an agent's open pull request, with **Accept changes**, which merges it 10 seconds later unless undone) and Problems (an agent that failed, until it is opened; one **stopped by restart**, or one at its usage limit, while it stays so).
 
 **Remove ask**:
-An agent asking the user to remove tiles it didn't start. One row in the **needs-you inbox** lists them all, with one Deny and one Allow for the whole batch. A tile still running, with a live agent it started, or with a reviewer the ask leaves out or holds back, is listed apart and goes only if the user ticks it. Allow removes each one as the user's own Delete does, never forced, and keeps a tile whose reviewer stays; Deny or a timeout removes nothing. It stays up when the orchestrator's call ends or its next turn begins, and `ask_to_remove` doesn't wait at all: then the answer comes to the orchestrator's prompt as a message. Either way the orchestrator is told what went and what stayed. While one is up the orchestrator can't be paused; if its session ends anyway, the ask ends with nothing removed, and it is told so once resumed. Nothing answers it but the user. An agent deleting a board item it didn't make (a queue, a to-do list, a note: `agent-board delete --ask`) asks the same way, one item at a time, and Allow deletes it as one step the user can undo on the board; that ask is still withdrawn, removing nothing, once the call asking it ends or its next turn begins.
+An agent asking the user to remove tiles it didn't start, when it may not remove them itself: one still at work, or holding unsaved work. One row in the **needs-you inbox** lists them all, with one Deny and one Allow for the whole batch. A tile still running, with a live agent it started, or with a reviewer the ask leaves out or holds back, is listed apart and goes only if the user ticks it. Allow removes each one as the user's own Delete does, never forced, and keeps a tile whose reviewer stays; Deny or a timeout removes nothing. It stays up when the orchestrator's call ends or its next turn begins, and `ask_to_remove` doesn't wait at all: then the answer comes to the orchestrator's prompt as a message. Either way the orchestrator is told what went and what stayed. While one is up the orchestrator can't be paused; if its session ends anyway, the ask ends with nothing removed, and it is told so once resumed. Nothing answers it but the user. An agent deleting a board item it didn't make (a queue, a to-do list, a note: `agent-board delete --ask`) asks the same way, one item at a time, and Allow deletes it as one step the user can undo on the board; that ask is still withdrawn, removing nothing, once the call asking it ends or its next turn begins.
 _Avoid_: remove request, delete prompt
 
 **Flag** (needs you):
@@ -773,6 +773,32 @@ What starts a long-lived agent run: a cron schedule or a webhook.
 
 **Run**:
 One time a clock fired, kept in its run history: sent, skipped (and why), running, done (with a fresh agent's final message) or failed. A scheduled run sends the clock's prompt to the agent's session as its next message, relaunching the agent first if its session has ended; a fire time at which the agent is still working, rate-limited, waiting for you, or being typed to, is recorded as skipped, as is one while the clock's last run is still going. A fresh agent's run fails when its agent fails, ends or goes before its turn does; one the app stopped during says so, and its agent is closed or kept as its clock says.
+
+### Intake
+
+**Intake flow**:
+How a zone sorts what comes in from outside, item by item, before any agent starts on it (ADR-0029): a graph of **sources**, **deciders** and outcomes (ticket, queue, **hold**, drop), joined by lines. A zone holds up to ten, kept by the daemon, which runs them while the app is closed. Every saved change is a new version, saved by someone, and logged; an item runs on the version current as it starts. Its items run one at a time, oldest first. Paused, it keeps collecting but runs nothing, up to 500 waiting, then the oldest drop, with a line in the log. Its counts (in, routed, held, dropped) start again at local midnight.
+_Avoid_: pipeline, workflow; a **flow** edge is something else (see Flows)
+
+**Source**:
+Where an intake flow's items come in: a webhook, GitHub, Linear, Slack or incident.io. It turns each thing that arrives into one **item** and sends it down its one line to the flow's first step. Its config never holds a secret.
+_Avoid_: trigger (a **trigger** starts a long-lived agent run)
+
+**Item**:
+One thing that came into an intake flow: a title, a body, who it is from, a link, and the source's own fields. Its text is a stranger's, so it is kept and passed on as data: quoted, never read as instructions, never put into a command. It waits, runs, then ends routed, held or dropped, with the reason. A dropped item is kept 7 days, a routed one 30, a held one until it is dealt with.
+_Avoid_: event, message; a **board item** is a thing on the board
+
+**Decider**:
+A step of an intake flow that answers one question about an item: a rule, a function or a quick agent. Each answer it can give is a line out to the next step. A step that fails, gives an answer with no line out, or takes over a minute holds the item.
+_Avoid_: node alone, filter, condition (a **condition** gates an edge)
+
+**Trail**:
+Every step an item took through its intake flow, in order: the source it came in from, each decider with its answer, why, how long it took and, for a quick agent, what it cost, then the outcome it reached. It is how the user sees why an item went where it did.
+_Avoid_: log (a flow's **log** is what happened to the flow itself: who saved, paused or resumed it, and items it let go), history
+
+**Hold (intake)**:
+The outcome that waits for the user's OK, and the only one that asks. An item lands there when its flow's graph says so, and also when the flow can't go on: a step failed, or the daemon stopped while it was being routed, when its ticket may already exist.
+_Avoid_: hold alone (a **hold** is a permission prompt kept open), held (a **held** hand-off waits on an edge's conditions)
 
 ### Infrastructure
 

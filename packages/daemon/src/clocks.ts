@@ -19,6 +19,7 @@ import {
   type Agent,
   type BoardItem,
   type BoardPlace,
+  type TileSide,
   type ClockData,
   type ClockPlace,
   type DaemonEvent,
@@ -46,9 +47,8 @@ import { clockName, markClock } from './sender-marker.ts';
 import { cutText } from './text-words.ts';
 import { isObject } from './json.ts';
 import { asksSomething } from './hook-states.ts';
-import { AGENT_TILE_SIZE } from './board-layout.ts';
-import { spotOnTicketBoard } from './ticket-board.ts';
-import { ownTicketBoard } from './ticket-tiles.ts';
+import { AGENT_TILE_SIZE, type Point, type Size } from './board-layout.ts';
+import type { PlacementTurn } from './orchestrator-layout.ts';
 
 type ClockMethods = Pick<DaemonMethods, 'clock.list' | 'clock.runNow' | 'clock.add' | 'clock.setOnlyIf' | 'agent.setSchedule'>;
 type OrchestratorClockMethods = Pick<DaemonMethods, 'orchestrator.addClock' | 'orchestrator.removeClock'>;
@@ -107,6 +107,15 @@ export interface ClockHostOptions {
   call: DaemonCall;
   /** Starts a fresh agent with `start` where its tile goes in its clock's zone, as every new agent's goes: one at a time in a zone. */
   placeAgent<T>(zoneId: string | null, start: (position: { x: number; y: number }) => Promise<T>): Promise<T>;
+  /**
+   * Where a new clock of `size` goes beside the agent's tile, clear of what is there: `gap` from it on the first of
+   * `sides` with room. Undefined for an agent with no tile.
+   */
+  placeBeside(sessionId: string, size: Size, sides: readonly TileSide[], gap: number): Promise<BoardPlace | undefined>;
+  /** Where a new clock of `size` goes in `zoneId` near nothing, clear of what is there. Undefined for a zone that has gone. */
+  placeIn(zoneId: string, size: Size): Promise<Point | undefined>;
+  /** Runs `place` in `zoneId`'s placement turn, shared with new agents' tiles: one placement at a time in each zone. */
+  placementTurn: PlacementTurn;
   /** Closes a fresh agent as every close goes, its helpers and reviewers first; refused, before any goes, by unsaved work of its own or its helpers'. */
   close(sessionId: string, why: string): Promise<void>;
   broadcast(event: DaemonEvent): void;
@@ -577,18 +586,24 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
 
 
   /**
-   * Where a new clock goes beside an agent's tile: on its left, in its zone, or on its right without room there. A
-   * helper's goes on its ticket's own board, clear of what is there.
+   * Where a new clock goes beside an agent's tile: on its left, in its zone, or on its right without room there; with
+   * neither clear, the nearest spot clear of every tile and item there. A helper's goes on its ticket's own board,
+   * clear of what is there.
    */
   const besideTile = async (sessionId: string): Promise<BoardPlace> => {
     const agent = agents.get(sessionId);
     if (agent === undefined) throw invalidParams(`no agent ${sessionId}`);
-    const ticket = ownTicketBoard(agent, agents.list());
-    if (ticket !== null) return spotOnTicketBoard(call, ticket, CLOCK_SIZE);
+    const placed = await options.placeBeside(sessionId, CLOCK_SIZE, ['left', 'right'], CLOCK_GAP);
+    if (placed !== undefined) return placed;
     const tile = agent.position ?? { x: 0, y: 0 };
-    const left = tile.x - CLOCK_GAP - CLOCK_SIZE.width;
-    const x = left >= 16 || agent.zoneId === null ? left : tile.x + AGENT_TILE_SIZE.width + CLOCK_GAP;
-    return { zoneId: agent.zoneId, x, y: tile.y };
+    return { zoneId: agent.zoneId, x: tile.x + AGENT_TILE_SIZE.width + CLOCK_GAP, y: tile.y };
+  };
+
+  /** Where a new clock goes in `zoneId` beside no tile: the first spot clear of every tile and item there. */
+  const inZone = async (zoneId: string): Promise<BoardPlace> => {
+    const spot = await options.placeIn(zoneId, CLOCK_SIZE);
+    if (spot === undefined) throw invalidParams(`no zone ${zoneId}`);
+    return { zoneId, ...spot };
   };
 
   /** `data` over the template `p.template` names, if it names one. */
@@ -599,10 +614,18 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     return { ...options.templates.dataOf(ref), ...data };
   };
 
-  const add = async (data: Partial<ClockData>, place: ClockPlace): Promise<BoardItem> => {
-    const spot = 'beside' in place ? await besideTile(place.beside) : place;
-    const joined = 'beside' in place ? { agent: place.beside } : {};
-    return call('item.create', { kind: 'clock', ...spot, ...CLOCK_SIZE, data: { ...newClockData(), ...joined, ...data } });
+  /**
+   * Puts a new clock on the board at `place`: beside an agent's tile, at a spot given, or (`freeIn`) in a zone's first
+   * free spot. Its spot is read and the clock made in its zone's placement turn, so clocks and tiles placed together
+   * never take the same spot.
+   */
+  const add = async (data: Partial<ClockData>, place: ClockPlace | { freeIn: string }): Promise<BoardItem> => {
+    const zoneId = 'beside' in place ? (agents.get(place.beside)?.zoneId ?? null) : 'freeIn' in place ? place.freeIn : place.zoneId;
+    return options.placementTurn(zoneId, async () => {
+      const spot = 'beside' in place ? await besideTile(place.beside) : 'freeIn' in place ? await inZone(place.freeIn) : place;
+      const joined = 'beside' in place ? { agent: place.beside } : {};
+      return call('item.create', { kind: 'clock', ...spot, ...CLOCK_SIZE, data: { ...newClockData(), ...joined, ...data } });
+    });
   };
 
   /** The agent's own schedule, as `agent.setSchedule` sets it: the clock that messages it. */
@@ -767,7 +790,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
               // Zones are only groups: its fresh agents may start in any of them, as `orchestrator.spawn`'s do.
               // Beside the caller's own tile in that zone, else at the zone's top-left.
               const own = me.agent !== null && me.agent.zoneId === zone.id ? me.agent.sessionId : undefined;
-              item = own === undefined ? await add({ ...data, agent: null }, { zoneId: zone.id, x: CLOCK_GAP, y: CLOCK_GAP }) : await add({ ...data, agent: null }, { beside: own });
+              item = own === undefined ? await add({ ...data, agent: null }, { freeIn: zone.id }) : await add({ ...data, agent: null }, { beside: own });
               entry.detail = `${cronWords(data.cron)}, starting ${data.does === 'fresh' ? 'a fresh agent' : 'its agent'} in ${zone.name}`;
             }
             markMadeBy.run(me.agent?.sessionId ?? null, item.id);

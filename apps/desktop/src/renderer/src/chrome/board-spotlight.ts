@@ -1,4 +1,5 @@
 import type { Surface } from '@agent-board/daemon/window-layout';
+import type { ClickOpens } from '../board/click-opens';
 import type { SpotlightPlace } from './Spotlight';
 import type { BoardSubject } from './spotlight-results';
 
@@ -42,3 +43,32 @@ export const expandedPlace = (nodeId: string, id: string): SpotlightPlace<BoardC
  * None on the board, nor in the pop-up, whose tabs it can't ask for.
  */
 export const tabHostOf = (context: BoardContext): string | undefined => (context.kind === 'board' || context.kind === 'popup' ? undefined : context.id);
+
+/** Where an agent picked in ⌘K lands: see `pickLanding`. */
+export type AgentPickLands = 'board' | 'popup' | 'switch' | 'window';
+
+/**
+ * Where a pick in ⌘K lands, under the click setting, from where ⌘K was pressed, and whether it is taken as a row of the
+ * Windows group (`windowed`), which brings its window back. An agent picked on the board or in an expanded tile lands
+ * on the board (↵ shows its tile, ⌘↵ opens it as a double-click does); in the pop-up, in the pop-up, switched to it; in
+ * the session window shown on the board, in that window, switched to it, under every setting (one out in an OS window of
+ * its own is brought forward there instead). Under the pop-up setting a Windows group row of an agent is the agent's own
+ * row: a pick off a session window never opens the agent's window.
+ * Anything else picked is taken as its row says.
+ */
+export function pickLanding(
+  setting: ClickOpens,
+  context: BoardContext['kind'],
+  pick: { agent: boolean; windowedRow: boolean },
+): { lands?: AgentPickLands; windowed: boolean } {
+  if (!pick.agent) return { windowed: pick.windowedRow };
+  const lands = agentPickLands(setting, context, pick.windowedRow);
+  return { lands, windowed: lands === 'window' };
+}
+
+function agentPickLands(setting: ClickOpens, context: BoardContext['kind'], windowedRow: boolean): AgentPickLands {
+  if (windowedRow && setting !== 'popup') return 'window';
+  if (context === 'popup') return 'popup';
+  if (context === 'window') return 'switch';
+  return 'board';
+}

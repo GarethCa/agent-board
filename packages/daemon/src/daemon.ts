@@ -31,7 +31,7 @@ import { boardMcpHandlers } from './board-mcp.ts';
 import { openBoardSession } from './board-ops.ts';
 import { createCaptureHost } from './zone-captures.ts';
 import { createLayoutMeasures } from './layout-measures.ts';
-import { layoutHandlers, newAgentPlacer, spotBesideAgent } from './orchestrator-layout.ts';
+import { freeSpotIn, layoutHandlers, newAgentPlacer, placementTurns, spotBesideAgent } from './orchestrator-layout.ts';
 import { createTodoHost } from './todos.ts';
 import { REMOVE_MEMORIES, saveRemovedMemories, tellRemovedMemories } from './removed-memories.ts';
 import { agentNoteAuthor } from './agent-notes.ts';
@@ -104,6 +104,8 @@ import { editedFiles, gitSharedWorktree } from './crew-worktree.ts';
 import { createCrewLoop } from './crew-loop.ts';
 import { createAgentCloser, UnsavedWorkError } from './agent-close.ts';
 import { createPrefabDrafts } from './prefab-drafts.ts';
+import { createIntakeEngine } from './intake-engine.ts';
+import { createIntakeStore, intakeHandlers } from './intake-flows.ts';
 import { createPrefabLibrary } from './prefab-library.ts';
 import { createRoleTemplates } from './role-templates.ts';
 import { createReviewHost } from './reviews.ts';
@@ -589,11 +591,16 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       log,
     });
     // A clock's and a queue's new agents, one at a time in a zone; `call` is made below, before a clock first fires.
-    const placeNewAgent = newAgentPlacer((method, params) => call(method, params));
+    // One placement at a time in each zone, a new agent's and a clock's alike, so neither lands on the other.
+    const placementTurn = placementTurns();
+    const placeNewAgent = newAgentPlacer((method, params) => call(method, params), placementTurn);
     const clockTemplates = createClockTemplateHost({ db, clock: options.clock ?? systemClock, broadcast });
     // `agents` and `handlers` are made below; a clock first fires from a timer, once they exist.
     const clocks = createClockHost({
       db,
+      placeBeside: (sessionId, size, sides, gap) => spotBesideAgent(call, sessionId, size, sides, gap),
+      placeIn: (zoneId, size) => freeSpotIn(call, zoneId, size),
+      placementTurn,
       clock: options.clock ?? systemClock,
       agents: {
         get: (sessionId) => agents.get(sessionId),
@@ -670,6 +677,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const roleTemplates = createRoleTemplates(db);
     const prefabs = createPrefabLibrary(db);
     const prefabDrafts = createPrefabDrafts(db);
+    // Intake flows (ADR-0029): no kind of step or outcome is registered yet, so an item reaching one is held.
+    const intakeStore = createIntakeStore(db, options.clock ?? systemClock);
+    const intake = createIntakeEngine({ store: intakeStore, clock: options.clock ?? systemClock, broadcast: (event) => broadcast(event), log });
     // An agent's questions and plans: it is `waiting` while one waits on the user.
     const asks = createAskHost({
       db,
@@ -915,10 +925,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       zones: () => zoneTable.list(),
       flowEdges,
       // As `agent.delete` without force; its reviewers' unsaved work refuses it too when `forceReviewers` is false.
-      deleteAgent: (sessionId, why, forceReviewers) =>
-        closer.closeAgent(sessionId, { why, unsaved: 'refuse', checkReviewers: forceReviewers === false }).then(() => {}),
+      deleteAgent: (sessionId, why, forceReviewers, recheck) =>
+        closer.closeAgent(sessionId, { why, unsaved: 'refuse', checkReviewers: forceReviewers === false, ...(recheck === undefined ? {} : { recheck }) }).then(() => {}),
       // Unsaved work in its own worktree keeps the worktree and branch, and the close says so.
       closeAgent: (sessionId, why) => closer.closeAgent(sessionId, { why, ends: true, unsaved: 'keep' }),
+      // What a remove that asks no one checks: the one rule for unsaved work, and a review not in yet.
+      unsavedWork: (agent) => closer.unsaved(agent),
+      inReview: (sessionId) => reviews.inReview(sessionId),
       removeAsks,
       broadcast,
       log,
@@ -1059,7 +1072,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       agents,
       shells,
       call: (method, params) => call(method, params),
-      place: (sessionId, size) => spotBesideAgent(call, sessionId, size, 'below'),
+      place: (sessionId, size) => spotBesideAgent(call, sessionId, size, ['below']),
     });
     late.visibleItems = (list, connection) => todos.visible(crewCards.visible(queueHost.visible(steps.visible(list, connection), connection), connection), connection);
     const captures = createCaptureHost({ ...(options.captureTimeoutMs === undefined ? {} : { timeoutMs: options.captureTimeoutMs }) });
@@ -1237,6 +1250,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         close: async (params, connection) => orchestratorHandlers['orchestrator.close'](params as never, connection),
       }),
       ...asks.handlers<SessionSubscriber & BoardConnection>({ sessions, agents, shells }),
+      ...intakeHandlers<SessionSubscriber & BoardConnection>({ store: intakeStore, runner: intake, broadcast: (event) => broadcast(event) }),
       ...removeAsks.handlers<SessionSubscriber & BoardConnection>(),
       ...documents.handlers<SessionSubscriber & BoardConnection>({ sessions, agents, shells }),
       ...selectionAsks.handlers<SessionSubscriber & BoardConnection>(),
@@ -1343,6 +1357,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // A zone with a layout rule is laid out by it again whenever what it holds changes.
     const zoneRules = createZoneRules({ call, zones: zoneTable, clock: options.clock ?? systemClock, log });
     listeners.push((event) => zoneRules.onEvent(event));
+    // A zone's flows go with it, by cascade: the engine lets go of their steps, which may be paying for a model.
+    listeners.push((event) => intake.onEvent(event));
     void zoneRules.start().catch((error: unknown) => log(`could not lay out the zones by their rules: ${(error as Error).message}`));
     // A deleted agent's jobs go back: one paused or stopped by a restart kept them, and has no exit to come.
     listeners.push((event) => {
@@ -1414,6 +1430,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       if (event.type === 'agent.updated') documents.observe(event.agent);
     });
     documents.start();
+    // Items the daemon stopped in the middle of go on, and the waiting ones start.
+    intake.start();
     // Plans left with the command line, and what their agents were not told yet of them, from before a restart.
     asks.resume();
 
@@ -1494,6 +1512,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         gates.stop();
         sweeper.stop();
         clocks.close();
+        // An item in the middle of a step goes on from there at the next start. Bounded, as an outcome may hang.
+        await Promise.race([intake.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
         usage.close();
         stopFollowingTimeZone();
         // A clone the daemon can't see through is cancelled, and its zone and folder go with it.

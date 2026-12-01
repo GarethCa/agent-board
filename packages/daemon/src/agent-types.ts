@@ -661,4 +661,10 @@ export interface FolderPlace {
 export interface SpawnUsed {
   template: string | null;
   crewReview?: { round: number; previous: string | null };
+  /**
+   * For a reviewer of a base branch an orchestrator started: the commit (the repo's HEAD, when it was asked) whose
+   * project config its checkout gets in place of the branch's, so it never runs under settings the branch chose.
+   * Refused for any other start.
+   */
+  configFrom?: string;
 }

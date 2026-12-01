@@ -114,6 +114,8 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
     },
     deleteAgent: async () => {},
     closeAgent: async () => null,
+    unsavedWork: async () => undefined,
+    inReview: () => false,
     removeAsks: { ask: () => Promise.reject(new Error('not here')) },
     broadcast: () => {},
     log: () => {},

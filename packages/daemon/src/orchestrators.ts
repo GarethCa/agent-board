@@ -10,7 +10,9 @@ import { MESSAGE_RULES, planMessage, type MessagePlan } from './message-plan.ts'
 import { agentTarget, boardCaller, sessionCaller, type ActivityLogger, type BoardCallerSources, type BoardConnection } from './board.ts';
 import type { FlowEdgeHost } from './flow-edges.ts';
 import { runGit } from './git.ts';
-import { checkedBranchName, localBaseBranch } from './worktrees.ts';
+import { checkedBranchName, configSpellingRefusal, localBaseBranch, PROJECT_CONFIG_PATHS } from './worktrees.ts';
+import { roleChoice } from './role-templates.ts';
+import type { SpawnUsed } from './agent-types.ts';
 import type { ActivityEntry, Orchestrator, OrchestratorAccess } from './orchestrator-types.ts';
 import { chainUp } from './crew-chain.ts';
 import { createCrewEventLog, type CrewNewsKind, type LoggedEvent } from './crew-events.ts';
@@ -34,6 +36,7 @@ import {
   MAX_ORCHESTRATOR_READ_BYTES,
   MAX_ORCHESTRATOR_WAIT_MS,
   orchestratorTextRefusal,
+  REVIEWER_ROLES,
   waitsOnUser,
   SETTLED_STATES,
   WAIT_STATES,
@@ -70,6 +73,7 @@ import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import { keptAll, type RemoveAskEnd, type RemoveAskStore } from './remove-asks.ts';
 import { flagLeadOf, helpersOf } from './ticket-tiles.ts';
 import { isWorking } from './turn-status.ts';
+import { unfinishedWhy } from './remove-unasked.ts';
 import { checkAgentLaunchSettings } from './launch-settings.ts';
 
 /** Launch settings an agent gave, refused if they hold any an agent may not set; their shape is checked as it starts. */
@@ -120,12 +124,6 @@ const MAX_DETAIL_LENGTH = 500;
  * Any other update (a rename, a status, the state it was sent in) is no sign of it.
  */
 const TURN_STATES: ReadonlySet<AgentState> = new Set<AgentState>(['running', 'thinking', 'needs-permission', 'handing-off']);
-
-/**
- * A repo's project config, which sets an agent's permission mode, allowed tools, hooks and MCP servers: an
- * orchestrator may not start an agent from a base whose config differs from the repo's HEAD.
- */
-const PROJECT_CONFIG_PATHS = ['.claude', '.mcp.json', '.codex'];
 
 /** The control methods' actions in the log; a wait or a read changes nothing, so neither is logged. */
 const LOGGED_METHODS: Partial<Record<DaemonMethod, OrchestratorAction>> = {
@@ -229,13 +227,21 @@ export interface OrchestratorHostOptions extends BoardCallerSources {
   /**
    * Deletes the agent with its worktree and branch, as `agent.delete` without `force` does. Its reviewers go first,
    * forced as the user's Delete takes them, unless `forceReviewers` is false: then one with unsaved work refuses it.
+   * `recheck` is called with each of them and the agent, fresh, just before it goes, and throws to keep it.
    */
-  deleteAgent(sessionId: string, why: string, forceReviewers?: boolean): Promise<void>;
+  deleteAgent(sessionId: string, why: string, forceReviewers?: boolean, recheck?: (agent: Agent) => void): Promise<void>;
   /**
    * Takes the agent off the board, its reviewers first, as a close does: its worktree and branch go with it unless
    * they hold unsaved work, the board's own files aside. Resolves with what stayed and why, or null if nothing did.
    */
   closeAgent(sessionId: string, why: string): Promise<ClosedKept | null>;
+  /**
+   * What removing the agent's worktree and branch would lose, or undefined if nothing: unsaved work by the one rule a
+   * close uses (`unsavedWork`, the board's own files aside). A remove that asks no one needs none.
+   */
+  unsavedWork(agent: Agent): Promise<string | undefined>;
+  /** Whether the agent reviews a round that has no review from it yet: removing it loses that review. */
+  inReview(sessionId: string): boolean;
   /** The remove asks orchestrators wait on the user for. */
   removeAsks: Pick<RemoveAskStore, 'ask'>;
   /** The tickets' watches on their pull requests, which `orchestrator.setWatches` changes. */
@@ -275,6 +281,15 @@ export interface OrchestratorHost {
   handlers<Context extends BoardConnection>(): RpcHandlers<OrchestratorMethods, Context>;
   /** Answers every wait as timed out. */
   close(): void;
+}
+
+/** An agent a remove takes that the remover did not start: the one named, or a reviewer or helper going with it. */
+/** An agent a remove or close takes that its caller did not start, and what it is to the one named. */
+interface UnaskedRemove {
+  agent: Agent;
+  as: 'self' | 'reviewer' | 'helper';
+  /** For a reviewer: the agent it reviews, the one named or one of its helpers. */
+  of?: Agent;
 }
 
 interface ActivityRow {
@@ -563,6 +578,52 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
   };
 
   /**
+   * Why `agent` is not finished, for a remove that asks no one (`unfinishedWhy`), or undefined if it is: nor is one with
+   * an agent it started still at work, which would lose its lead. `all` is the board's agents.
+   */
+  const unfinishedRefusal = (agent: Agent, all: readonly Agent[]): string | undefined => {
+    const finished = (each: Agent) => unfinishedWhy(each, { userTyping: agents.userTyping(each.sessionId), waitsAtPrompt: agents.waitsAtPrompt(each.sessionId) });
+    const why = finished(agent);
+    if (why !== undefined) return why;
+    // Its whole crew, any depth: one at work under a finished agent it started would lose its lead all the same.
+    const busy = all.find((each) => each.sessionId !== agent.sessionId && inCrewOf(agent, each.spawnedBy) && finished(each) !== undefined);
+    if (busy === undefined) return undefined;
+    return `${busy.name}, ${busy.spawnedBy === agent.sessionId ? 'an agent it started' : 'an agent of its crew'}, is still at work`;
+  };
+
+  /**
+   * Every agent removing `agent` takes, with what each is to it: itself, the reviewers of it and of its helpers, and a
+   * ticket's chat's helpers. `all` is the board's agents.
+   */
+  const takenByRemove = (agent: Agent, all: readonly Agent[]): UnaskedRemove[] => {
+    const helpers = helpersOf(all, agent.sessionId).filter((each) => each.reviewOf !== agent.sessionId);
+    const reviewed = [agent, ...helpers];
+    const reviewers = all.flatMap((each): UnaskedRemove[] => {
+      const of = reviewed.find((one) => one.sessionId === each.reviewOf);
+      return of === undefined ? [] : [{ agent: each, as: 'reviewer', of }];
+    });
+    const helping = helpers.filter((each) => !reviewers.some((reviewer) => reviewer.agent.sessionId === each.sessionId));
+    return [{ agent, as: 'self' }, ...reviewers, ...helping.map((each): UnaskedRemove => ({ agent: each, as: 'helper' }))];
+  };
+
+  /** Why a remove that asks no one is refused for `of`, `agent` or one that goes with it, with `why`, and what to do. */
+  const unaskedRefusal = (agent: Agent, of: UnaskedRemove, why: string): string => {
+    const which =
+      of.as === 'self'
+        ? `${agent.name} was not started by you, and ${why}`
+        : of.as === 'reviewer' && of.of !== undefined && of.of.sessionId !== agent.sessionId
+          ? `${agent.name} is a ticket's chat whose helper ${of.of.name} has a reviewer you did not start (${of.agent.name}), and ${why}: removing ${agent.name} would remove that too`
+          : of.as === 'reviewer'
+            ? `${agent.name} has a reviewer you did not start (${of.agent.name}), and ${why}: removing ${agent.name} would remove that too`
+            : `${agent.name} is a ticket's chat with a helper you did not start (${of.agent.name}), and ${why}: removing ${agent.name} would remove that too`;
+    return (
+      `${which}. An agent removes one it did not start only once it is finished and holds nothing unsaved. Wait for it, or ` +
+      'save its work, or ask the user to remove it instead (agent-board close <ref…> --remove --ask, or ask_to_remove): ' +
+      'they allow or deny it.'
+    );
+  };
+
+  /**
    * Why a remove ask holds `agent` back for itself, or null: it is still running, or an agent it started that `batch`
    * leaves out is. `all` is the board's agents, listed once per ask or decision.
    */
@@ -741,18 +802,36 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
    * ref of that name), or, for a remote's, by `refs/remotes/<remote>/<branch>` before the local branch is made or moved
    * there; and reaches git only as a checked branch name after `--end-of-options`, so no name is ever read as an option.
    * Anything git can't answer refuses the spawn.
+   *
+   * A `reviewer`'s base is never refused for its config: it answers, too, the repo HEAD's commit, whose project config
+   * the reviewer's checkout gets in place of the branch's (`addDetachedWorktree`), so it reads the branch's code under
+   * the repo's own settings. A repo with no commits has no such config to put back: its reviewers are checked as others.
+   * Either way a base whose config a case-insensitive disk would read by a name git doesn't check is refused
+   * (`configSpellingRefusal`).
    */
-  const checkBaseConfig = async (repoRoot: string, base: string): Promise<string> => {
+  const checkBaseConfig = async (repoRoot: string, base: string, reviewer: boolean): Promise<{ name: string; configFrom?: string }> => {
     const asked = await checkedBranchName(base).catch(() => {
       throw invalidParams(`${JSON.stringify(base)} is not a branch name`);
     });
+    const repoHead = await runGit(repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+    // A repo with no commits yet has no HEAD to compare with: against the empty tree, any project config differs.
+    const head = repoHead.ok ? repoHead.stdout : (await runGit(repoRoot, ['hash-object', '-t', 'tree', '/dev/null'])).stdout;
+    // Config the disk opens by a name git doesn't check (`.CLAUDE/…` on macOS) refuses every role: none is put back.
+    const spelledAsGit = async (ref: string, name: string) => {
+      const why = await configSpellingRefusal(repoRoot, [head, ref]);
+      if (why !== undefined) throw outOfScope(`${name} can't be checked for project config: ${why}. Ask the user to start it.`);
+    };
+    if (reviewer && repoHead.ok) {
+      const name = await localBaseBranch(repoRoot, asked, spelledAsGit).catch((error: unknown) => {
+        if (error instanceof RpcMethodError) throw error;
+        throw invalidParams(error instanceof Error ? error.message : String(error));
+      });
+      return { name, configFrom: head };
+    }
     // The base's config is checked at the commit the branch will be at, before a branch of a remote is made or moved
     // to it, so a refused base leaves the repo's branches as they were.
     const sameConfigAsHead = async (ref: string, name: string) => {
-      // A repo with no commits yet has no HEAD to compare with: against the empty tree, any project config differs.
-      const head = (await runGit(repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).ok
-        ? 'HEAD'
-        : (await runGit(repoRoot, ['hash-object', '-t', 'tree', '/dev/null'])).stdout;
+      await spelledAsGit(ref, name);
       const diff = await runGit(repoRoot, ['diff', '--name-only', '--end-of-options', head, ref, '--', ...PROJECT_CONFIG_PATHS]);
       if (!diff.ok) throw invalidParams(`could not compare ${name} with the repo's HEAD: ${diff.stderr.trim()}`);
       if (diff.stdout.trim() !== '') {
@@ -766,7 +845,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
       if (error instanceof RpcMethodError) throw error;
       throw invalidParams(error instanceof Error ? error.message : String(error));
     });
-    return name;
+    return { name };
   };
 
   const notifyWaiters = () => {
@@ -885,19 +964,23 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             const edgesParam = p.edges === undefined ? undefined : oneOf(p, 'edges', ['auto', 'manual'] as const);
             if (edgesParam !== undefined && askedBase === undefined) throw invalidParams('--edges joins a reviewer to the agent whose branch it reviews: give --base');
             const repoRoot = repo ?? zone.repoRoot ?? zone.defaultRepo;
+            const role = optionalStringParam(p, 'role');
             let baseBranch: string | undefined;
+            const used: SpawnUsed = { template: null };
             if (askedBase !== undefined) {
               if (repoRoot === null) throw invalidParams(`${zone.name} has no repo to cut a branch from`);
-              baseBranch = await checkBaseConfig(repoRoot, askedBase);
+              const reviewer = role !== undefined && REVIEWER_ROLES.includes(roleChoice(role).role);
+              const base = await checkBaseConfig(repoRoot, askedBase, reviewer);
+              baseBranch = base.name;
+              if (base.configFrom !== undefined) used.configFrom = base.configFrom;
             }
-            const used: { template: string | null } = { template: null };
             const agent = await agents.spawn(
               {
                 zoneId,
                 harness: harness as Harness,
                 model: optionalStringParam(p, 'model'),
                 effort: optionalStringParam(p, 'effort') as Effort | undefined,
-                role: optionalStringParam(p, 'role'),
+                role,
                 noTemplate: optionalBooleanParam(p, 'noTemplate'),
                 template: optionalStringParam(p, 'template'),
                 name: startNameParam(p, 'name'),
@@ -1439,30 +1522,25 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
               await options.deleteAgent(agent.sessionId, actedBy(me, 'remove'));
               return null;
             }
-            if (!startedBy(me, agent)) {
-              throw outOfScope(
-                `${agent.name} was not started by you: an orchestrator removes only an agent you started. Ask the user to ` +
-                  'remove it instead (agent-board close <ref…> --remove --ask, or ask_to_remove): they allow or deny it.',
-              );
+            // Removing an agent removes its reviewers first, and a ticket's chat its helpers. Each of these, and the agent,
+            // that `me` did not start goes unasked only when nothing would be lost (`unaskedRefusal`); else the user decides.
+            const all = agents.list();
+            const checked = takenByRemove(agent, all).filter((each) => !startedBy(me, each.agent));
+            for (const each of checked) {
+              const why =
+                unfinishedRefusal(each.agent, all) ??
+                (options.inReview(each.agent.sessionId) ? 'its review is not in yet' : await options.unsavedWork(each.agent));
+              if (why !== undefined) throw outOfScope(unaskedRefusal(agent, each, why));
             }
-            // Removing an agent removes its reviewers first, unasked: never one the user started.
-            const reviewers = agents.list().filter((each) => each.reviewOf === agent.sessionId && !startedBy(me, each));
-            if (reviewers.length > 0) {
-              throw outOfScope(
-                `${agent.name} has a reviewer you did not start (${reviewers.map((each) => each.name).join(', ')}): ` +
-                  'removing it would remove that too. Close it instead, and leave removing it to the user.',
-              );
-            }
-            // A ticket's chat takes its helpers with it, as it does its reviewers: only ones you started yourself.
-            const helpers = helpersOf(agents.list(), agent.sessionId).filter((each) => !startedBy(me, each));
-            if (helpers.length > 0) {
-              throw outOfScope(
-                `${agent.name} is a ticket's chat with a helper you did not start (${helpers.map((each) => each.name).join(', ')}): ` +
-                  'removing it would remove that too. Ask the user to remove it instead (agent-board close <ref…> --remove ' +
-                  '--ask, or ask_to_remove): they allow or deny it, and its helpers with it.',
-              );
-            }
-            await options.deleteAgent(agent.sessionId, actedBy(me, 'remove'));
+            // Each is looked at once more just before it goes, after git was asked and the ones before it went: a message
+            // may have started a turn meanwhile.
+            const recheck = (now: Agent) => {
+              const each = checked.find((one) => one.agent.sessionId === now.sessionId);
+              const why = each === undefined ? undefined : (unfinishedRefusal(now, agents.list()) ?? (options.inReview(now.sessionId) ? 'its review is not in yet' : undefined));
+              if (why !== undefined) throw outOfScope(unaskedRefusal(agent, { ...each!, agent: now }, why));
+            };
+            // A reviewer it didn't start is checked again for unsaved work as it goes; its own go forced, as before.
+            await options.deleteAgent(agent.sessionId, actedBy(me, 'remove'), !checked.some((each) => each.as === 'reviewer'), recheck);
             return null;
           });
         },

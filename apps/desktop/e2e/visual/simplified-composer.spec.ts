@@ -373,7 +373,10 @@ for (const { theme, suffix } of THEMES) {
       // The chat's turn ends before the Captain's tile and the pill hear it waits on the user, its question asked: both
       // are in the shot, the tile's button as Open rather than the Answer of a question still being put.
       await expect(window.getByTestId('inbox-count')).toHaveAttribute('data-count', '2', { timeout: TURN_MS });
-      await expect(window.locator('.board').getByRole('button', { name: 'Open', exact: true })).toHaveCount(2);
+      // One Open on each tile, and the pane's own, which opens the Captain's session window.
+      const open = { name: 'Open', exact: true } as const;
+      await expect(panel.getByRole('button', open)).toHaveCount(1);
+      await expect(window.locator('.board').getByRole('button', open).and(window.locator(':not(.master-panel *)'))).toHaveCount(2);
       await pinChatTimes(window);
       await pinRandomText(window);
       restorePointer = await ignorePointer(window);

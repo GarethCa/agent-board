@@ -8,6 +8,8 @@ import { CalmShellTile } from './CalmShellTile';
 import { CalmTile } from './CalmTile';
 import { clockHands, FrozenChip, FrozenOr } from './FrostMark';
 import { HybridTile } from './HybridTile';
+import { PortholeTile } from './PortholeTile';
+import { ShelfTile } from './ShelfTile';
 import { lastMessageCard } from './tile-parts';
 import { galleryAgent, SHELL } from './TileGallery';
 import { QUIET_TILE } from './tile-shows';
@@ -361,13 +363,33 @@ describe('a paused tile is frosted', () => {
     expect(body).not.toMatch(/animation|transition/);
   });
 
-  it("keeps its mark and watermark from a screen reader, as the tile's status and line say why already", () => {
+  it("keeps its mark from a screen reader, as the tile's status and line say why already", () => {
     const html = render(galleryAgent('hibernated'));
     expect(html).toMatch(/<span class="tile-frost-mark" data-testid="tile-frost-mark" data-kind="paused" aria-hidden="true"/);
-    expect(html).toMatch(/<span class="tile-frost-watermark" data-testid="tile-frost-watermark" data-kind="paused" aria-hidden="true"/);
   });
 
-  it('gives a scheduled, a done and an exited agent a frost of its own, with its mark and watermark, in Classic and Simplified', () => {
+  it('draws no big glyph in the background of a frozen tile, in every design: its kind\'s glyph only in the mark by its name', () => {
+    const ENDED = '2026-10-23T18:02:00Z';
+    const glance = (design: typeof PortholeTile | typeof ShelfTile) => (agent: Agent) => renderToStaticMarkup(createElement(design, { id: 't1', selected: false, agent } as never));
+    // Each kind's glyph, as the mark draws it: a snowflake, a clock with its hands set, a tick, a warning.
+    const kinds: [string, Agent, RegExp][] = [
+      ['paused', galleryAgent('hibernated'), /lucide-snowflake/g],
+      ['scheduled', galleryAgent('scheduled'), /<line x1="12" y1="12" x2="12" y2="7" transform="rotate\(/g],
+      ['done', { ...galleryAgent('done'), endedAt: ENDED, schedule: null, pullRequests: [] }, /lucide-check/g],
+      ['exited', { ...galleryAgent('failed'), endedAt: ENDED, exitCode: 1, schedule: null }, /lucide-triangle-alert/g],
+    ];
+    for (const draw of [render, calm, glance(PortholeTile), glance(ShelfTile)]) {
+      for (const [kind, agent, glyph] of kinds) {
+        const html = draw(agent);
+        const mark = /<span class="tile-frost-mark"[^>]*>.*?<\/span>/.exec(html)?.[0] ?? '';
+        expect(mark, kind).toContain(`data-kind="${kind}"`);
+        expect(mark.match(glyph), kind).toHaveLength(1);
+        expect(html.match(glyph), kind).toHaveLength(1);
+      }
+    }
+  });
+
+  it('gives a scheduled, a done and an exited agent a frost of its own, with its mark, in Classic and Simplified', () => {
     const ENDED = '2026-10-23T18:02:00Z';
     const scheduled = galleryAgent('scheduled');
     const kinds: [string, Agent][] = [
@@ -381,7 +403,6 @@ describe('a paused tile is frosted', () => {
         const html = draw(agent);
         expect(rootClass(html).split(' ')).toEqual(expect.arrayContaining(['tile-frosted', `tile-frost-${kind}`]));
         expect(html).toContain(`data-testid="tile-frost-mark" data-kind="${kind}"`);
-        expect(html).toContain(`data-testid="tile-frost-watermark" data-kind="${kind}"`);
       }
     }
   });
@@ -415,7 +436,6 @@ describe('a paused tile is frosted', () => {
         const html = draw(agent);
         expect(rootClass(html).split(' ')).not.toContain('tile-frosted');
         expect(html).not.toContain('tile-frost-mark');
-        expect(html).not.toContain('tile-frost-watermark');
       }
     }
   });
@@ -427,14 +447,5 @@ describe('a paused tile is frosted', () => {
     expect(clockHands('2026-10-23T09:00:00')).toEqual({ hour: 270, minute: 0 });
     expect(clockHands(null)).toEqual({ hour: 300, minute: 60 });
     expect(clockHands('not a time')).toEqual({ hour: 300, minute: 60 });
-  });
-
-  it('draws the watermark under the text, clipped by the tile, faint and still', () => {
-    const mark = /\.tile-frost-watermark \{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(mark).toContain('z-index: -1');
-    expect(mark).toContain('overflow: hidden');
-    expect(mark).toContain('var(--frost-watermark-opacity)');
-    expect(mark).toContain('pointer-events: none');
-    expect(mark).not.toMatch(/animation|transition|outline/);
   });
 });

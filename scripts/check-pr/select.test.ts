@@ -470,6 +470,7 @@ const WORKS_ON_TEMP_COPIES: Record<string, string> = {
   'packages/daemon/test/images-and-links.test.ts': 'lists the daemon data dir it made',
   'scripts/gate-stamp/check-local.test.ts': 'runs scripts/check-local.sh, a full gate',
   'scripts/release-public/release.test.ts': 'lists the clone it made',
+  'packages/daemon/test/worktrees.test.ts': 'lists the temp repos and worktrees it made',
 };
 const REPO = join(import.meta.dirname, '../..');
 /** A checkout without release/ may lack some of its tests too; selectChecks skips a missing test. */

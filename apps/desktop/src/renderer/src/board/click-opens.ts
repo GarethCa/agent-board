@@ -5,8 +5,9 @@
 import type { WindowPath } from './expanded';
 
 /**
- * What opening a tile in its window (a double-click, Enter, ⌘K ↵, under a window setting) asks for it as: the way the sessions list does, so a
- * tile pinned expanded is brought forward rather than put in its window. Only its header's Maximise opens that.
+ * What opening a tile (a double-click, Enter, ⌘K ⌘↵, a notification, an Open button) asks for it as: the way the
+ * sessions list does, so a tile pinned expanded is brought forward rather than put in its window or the pop-up. Only its
+ * header's Maximise opens that.
  */
 export const OPEN_TILE_WINDOW_PATH: WindowPath = 'openAgent';
 
@@ -42,12 +43,17 @@ export function tileOpenAction(setting: ClickOpens, tile: { hasWindow: boolean; 
   return setting === 'popup' && tile.agent ? 'popup' : 'window';
 }
 
-/** Opens an agent's tile as the setting says: its pop-up, its session window, or expanded in place. */
-export function openAgentTile<A>(setting: ClickOpens, actions: { popUp(agent: A): void; openAgent(agent: A): void; expand(nodeId: string): void }, nodeId: string, agent: A): void {
+/**
+ * Opens an agent's tile as the setting says: its pop-up, its session window, or expanded in place. Every way into an
+ * agent goes through here, as a double-click does: a notification, the inbox, the sessions list, ⌘K ⌘↵, an Open
+ * button. Says which it did.
+ */
+export function openAgentTile<A>(setting: ClickOpens, actions: { popUp(agent: A): unknown; openAgent(agent: A): void; expand(nodeId: string): void }, nodeId: string, agent: A): 'popup' | 'window' | 'expand' {
   const opens = tileOpenAction(setting, { hasWindow: true, agent: true });
   if (opens === 'popup') actions.popUp(agent);
   else if (opens === 'window') actions.openAgent(agent);
   else actions.expand(nodeId);
+  return opens;
 }
 
 /** What an agent tile's tooltip says a double-click does, under the setting. */
@@ -56,10 +62,27 @@ export function agentTileTip(setting: ClickOpens): string {
 }
 
 /**
- * What a ticket tile's Answer does, for the agent `asker` of its ticket that asks: under the pop-up setting, the
- * ticket's pop-up opened on that agent's tab (on its chat, when the chat asks); else the asker's session window.
+ * Where opening an agent from anywhere but its own tile goes: a notification, Needs you, the sessions list, ⌘K ⌘↵, a
+ * card's or a tile's Open, a tab asked for. As a double-click on its tile goes, under the setting; but a helper shown on
+ * its ticket's board has no tile on the main board to pop up or expand, and opens in its window there.
  */
-export function answerTicket<A>(setting: ClickOpens, actions: { popUp(agent: A, path?: undefined, on?: string): void; openAgent(agent: A): void }, chat: A & { sessionId: string }, asker: A & { sessionId: string }): void {
+export function agentOpenRoute(setting: ClickOpens, place: { onTicketBoard: boolean }): 'ticket-window' | 'popup' | 'window' | 'expand' {
+  return place.onTicketBoard ? 'ticket-window' : tileOpenAction(setting, { hasWindow: true, agent: true });
+}
+
+/**
+ * What a ticket tile's Answer does, for the agent `asker` of its ticket that asks, as a double-click on the ticket's
+ * tile does: under the pop-up setting, the ticket's pop-up opened on that agent's tab (on its chat, when the chat
+ * asks); under the expand setting, the ticket's tile (`ticketNodeId`) expanded in place; else the asker's session window.
+ */
+export function answerTicket<A>(
+  setting: ClickOpens,
+  actions: { popUp(agent: A, path?: undefined, on?: string): void; openAgent(agent: A): void; expand(nodeId: string): void },
+  ticketNodeId: string,
+  chat: A & { sessionId: string },
+  asker: A & { sessionId: string },
+): void {
+  if (setting === 'expand') return actions.expand(ticketNodeId);
   if (setting !== 'popup') return actions.openAgent(asker);
   if (asker.sessionId === chat.sessionId) actions.popUp(chat);
   else actions.popUp(chat, undefined, asker.sessionId);

@@ -54,6 +54,8 @@ export interface ReviewHost {
   deleteAgent(sessionId: string, why: string, remove: () => Promise<null>): Promise<null>;
   /** The reviewers of `sessionId`'s rounds still on the board. */
   reviewersOf(sessionId: string): string[];
+  /** Whether `sessionId` reviews a round it has left no review for yet, which deleting it would fail. */
+  inReview(sessionId: string): boolean;
   handlers<Context>(): RpcHandlers<ReviewMethods, Context>;
 }
 
@@ -222,6 +224,8 @@ export function createReviewHost(options: ReviewHostOptions): ReviewHost {
     },
 
     reviewersOf: (sessionId) => roundsOf(sessionId).flatMap((round) => (round.reviewer !== null && agents.get(round.reviewer) !== undefined ? [round.reviewer] : [])),
+
+    inReview: (sessionId) => reviewing(sessionId) !== undefined,
 
     async deleteAgent(sessionId, why, removeAgent) {
       for (const round of roundsOf(sessionId)) {

@@ -1,6 +1,6 @@
 // Ticket tiles: a ticket's chat starts its helpers into its ticket, `ls` lists them under it, their asks go to the chat,
 // an arrange and a stage board leave them to the ticket, removing a ticket asks about them, and closing one closes them.
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, onTestFinished } from 'vitest';
@@ -238,7 +238,7 @@ describe('removing a ticket', () => {
     expect((await setup.client.call('agent.list')).map((agent) => agent.name)).toEqual(['tidier']);
   });
 
-  it('refuses an agent’s close --remove of a chat it started, with a helper it did not start itself', async () => {
+  it('removes a chat it started with a helper it did not start itself only once that helper holds nothing unsaved', async () => {
     const setup = await setUp();
     const lead = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'lead', prompt: 'Print your board identity', ...SIZE });
     const leadToken = await tokenOf(setup, lead.sessionId);
@@ -249,11 +249,18 @@ describe('removing a ticket', () => {
       ticketChat: true,
       prompt: 'Print your board identity',
     });
-    await helper(setup, await tokenOf(setup, chat.sessionId), 'builder');
+    const builder = await helper(setup, await tokenOf(setup, chat.sessionId), 'builder');
+    await untilAgent(setup, builder.sessionId, (agent) => agent.state === 'idle');
+    writeFileSync(join(builder.worktree!, 'draft.txt'), 'unsaved');
     await expect((await asAgent(setup)).call('orchestrator.close', { token: leadToken, sessionId: chat.sessionId, remove: true })).rejects.toThrow(
-      /a ticket's chat with a helper you did not start \(builder\)/,
+      /^chat is a ticket's chat with a helper you did not start \(builder\), and its worktree has 1 uncommitted file: .*--remove --ask/,
     );
     expect((await setup.client.call('agent.list')).map((agent) => agent.name).sort()).toEqual(['builder', 'chat', 'lead']);
+
+    // Saved, it goes with its chat, unasked.
+    rmSync(join(builder.worktree!, 'draft.txt'));
+    await expect((await asAgent(setup)).call('orchestrator.close', { token: leadToken, sessionId: chat.sessionId, remove: true })).resolves.toBeNull();
+    expect((await setup.client.call('agent.list')).map((agent) => agent.name)).toEqual(['lead']);
   });
 
   it('removes nothing when the app deletes a chat whose helper has unsaved work', async () => {

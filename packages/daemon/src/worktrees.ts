@@ -1,6 +1,6 @@
 // Agent worktrees (ADR-0007): one git worktree and branch per agent, outside the repo.
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -166,7 +166,7 @@ export async function localBaseBranch(repoRoot: string, base: string, check?: (r
  * removed, with `made`, the branch the add made, and throws saying why; so is one whose config named a program no pin
  * held by the time it was checked out. A failed add throws with git's words.
  */
-export async function addCheckedWorktree(repoRoot: string, path: string, add: string[], made?: string): Promise<void> {
+export async function addCheckedWorktree(repoRoot: string, path: string, add: string[], made?: string, then?: CheckoutStep): Promise<void> {
   const what = `could not create a worktree for ${basename(repoRoot)}`;
   const added = await runGit(repoRoot, ['worktree', 'add', '--no-checkout', ...add]);
   if (!added.ok) throw new Error(`${what}: ${added.stderr}`);
@@ -181,10 +181,12 @@ export async function addCheckedWorktree(repoRoot: string, path: string, add: st
   // At its commit, not HEAD: the branch could move on before the checkout, to a tree whose attributes weren't read.
   const head = await runGit(path, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
   const commit = head.ok ? head.stdout : 'HEAD';
-  const checked = await checkCheckoutConfig(path, 'make a worktree', { trees: [commit] });
+  const checked = await checkCheckoutConfig(path, 'make a worktree', { trees: then === undefined ? [commit] : [commit, then.tree] });
   if ('refused' in checked) return undo(checked.refused);
   const checkedOut = await runGit(path, ['reset', '--quiet', '--hard', commit], undefined, checked.env);
   if (!checkedOut.ok) return undo(checkedOut.stderr);
+  const refused = await then?.run(path, checked.env);
+  if (refused !== undefined) return undo(refused);
   const changed = await checked.after();
   if (changed !== undefined) return undo(changed);
 }
@@ -241,13 +243,166 @@ export async function addWorktree(repoRoot: string, path: string, branch: string
 /**
  * Checks out the tip of the repo's branch `branch`, detached, in a new worktree at `path` (a reviewer's): no
  * branch of its own, so it can't push. Resolves to the commit it checked out. Refused as `addWorktree` is.
+ *
+ * With `configFrom`, a commit, its project config is that commit's (`putBackProjectConfig`), whatever the branch's
+ * is: the agent there runs under the settings that commit has. Resolves, too, to the paths put back (none when the
+ * branch's config is that commit's already). Refused, leaving no worktree, when they can't all be put back.
  */
-export async function addDetachedWorktree(repoRoot: string, path: string, branch: string): Promise<string> {
+export async function addDetachedWorktree(
+  repoRoot: string,
+  path: string,
+  branch: string,
+  configFrom?: string,
+): Promise<{ commit: string; configPutBack: string[] }> {
   const found = await runGit(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]);
   if (!found.ok) throw new Error(await noBranchWhy(repoRoot, branch));
   mkdirSync(dirname(path), { recursive: true });
-  await addCheckedWorktree(repoRoot, path, ['--detach', path, found.stdout]);
-  return found.stdout;
+  let configPutBack: string[] = [];
+  const putBack: CheckoutStep | undefined =
+    configFrom === undefined
+      ? undefined
+      : {
+          tree: configFrom,
+          run: async (worktree, env) => {
+            const put = await putBackProjectConfig(worktree, configFrom, env);
+            if ('refused' in put) return put.refused;
+            configPutBack = put.paths;
+            return undefined;
+          },
+        };
+  await addCheckedWorktree(repoRoot, path, ['--detach', path, found.stdout], undefined, putBack);
+  return { commit: found.stdout, configPutBack };
+}
+
+/**
+ * A repo's project config, which sets an agent's permission mode, allowed tools, hooks and MCP servers: an agent cut
+ * from a branch whose config differs from the repo's HEAD would run under settings whoever made the branch chose.
+ */
+export const PROJECT_CONFIG_PATHS = ['.claude', '.mcp.json', '.codex'];
+
+/** Characters HFS+ leaves out when it compares names, as git's own guard for `.git` lists them. */
+const HFS_IGNORED = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g;
+
+/**
+ * A path as a case- and normalization-insensitive disk (macOS's by default) compares it, each part without the
+ * trailing dots and spaces Windows drops from a name.
+ */
+function diskFold(path: string): string {
+  const folded = path.normalize('NFD').replace(HFS_IGNORED, '').toUpperCase().toLowerCase().normalize('NFD');
+  return folded
+    .split('/')
+    .map((part) => part.replace(/[. ]+$/, ''))
+    .join('/');
+}
+
+/**
+ * Why trees `trees` (read in `dir`) hold project config git and the disk can disagree on, else nothing. The config is
+ * found by git by its exact spelling, but macOS opens `.CLAUDE/settings.local.json` or `.MCP.json` as
+ * `.claude/settings.local.json` or `.mcp.json`. So it refuses a top-level name the disk takes for a
+ * `PROJECT_CONFIG_PATHS` one but spelled another way, and two paths in their config the disk takes for one file or
+ * folder (`.claude/Settings.json` beside `.claude/settings.json`, in one tree or across them). Anything git can't
+ * answer refuses too.
+ */
+export async function configSpellingRefusal(dir: string, trees: string[], env: Record<string, string> = {}): Promise<string | undefined> {
+  const literal = { ...env, GIT_LITERAL_PATHSPECS: '1' };
+  const exact = new Set(PROJECT_CONFIG_PATHS);
+  const spellings = new Map<string, Set<string>>();
+  for (const tree of trees) {
+    const top = await runGit(dir, ['ls-tree', '-z', '--name-only', '--end-of-options', tree], undefined, literal);
+    if (!top.ok) return `could not list ${tree}: ${top.stderr}`;
+    const misspelled = top.stdout.split('\0').find((name) => !exact.has(name) && exact.has(diskFold(name)));
+    if (misspelled !== undefined) {
+      return `${JSON.stringify(misspelled)} is project config to a case-insensitive disk (as ${diskFold(misspelled)}), which git doesn't check by that name`;
+    }
+    const config = await runGit(dir, ['ls-tree', '-r', '-z', '--name-only', '--end-of-options', tree, '--', ...PROJECT_CONFIG_PATHS], undefined, literal);
+    if (!config.ok) return `could not list the project config of ${tree}: ${config.stderr}`;
+    for (const path of config.stdout.split('\0').filter((each) => each !== '')) {
+      const parts = path.split('/');
+      for (let end = 1; end <= parts.length; end++) {
+        const prefix = parts.slice(0, end).join('/');
+        const key = diskFold(prefix);
+        spellings.set(key, (spellings.get(key) ?? new Set()).add(prefix));
+      }
+    }
+  }
+  for (const names of spellings.values()) {
+    if (names.size > 1) return `the project config has ${[...names].map((name) => JSON.stringify(name)).join(' and ')}, one path to a case-insensitive disk`;
+  }
+  return undefined;
+}
+
+/** A step `addCheckedWorktree` runs once a worktree's files are checked out, with the checkout's pins: why it refuses, or nothing. */
+interface CheckoutStep {
+  /** A tree it reads files from, whose attributes are checked as the checkout's are. */
+  tree: string;
+  run(worktree: string, env: Record<string, string>): Promise<string | undefined>;
+}
+
+/** The first line of a root `.gitignore` written to keep the project config put back out of `git status`. */
+const PUT_BACK_IGNORE_HEADER = "# The repo HEAD's project config, put back in this checkout: not the branch's.";
+
+/**
+ * Puts `from`'s project config (`PROJECT_CONFIG_PATHS`) into the freshly checked-out `worktree`, whose files are
+ * otherwise its HEAD's: each file the two differ on is written as `from` has it, or deleted where `from` has none.
+ * Nothing of it is staged, and the checkout stays clean, so no commit made there carries it and removing the worktree
+ * finds nothing unsaved: a file its HEAD has is marked skip-worktree; one only `from` has is ignored, by a line in a
+ * root `.gitignore` (the one its HEAD has, marked skip-worktree too, else a new one that ignores itself). Refuses a
+ * submodule in either's config, a path git's ignore patterns can't hold, config the disk reads by a name git doesn't
+ * check (`configSpellingRefusal`), and anything git can't answer. Answers the paths put back.
+ */
+async function putBackProjectConfig(worktree: string, from: string, env: Record<string, string>): Promise<{ refused: string } | { paths: string[] }> {
+  if (!/^[0-9a-f]{40,64}$/.test(from)) return { refused: `${from} is not a commit id` };
+  // Every path below reaches git as itself, never as pathspec magic (`:(exclude)…`).
+  const literal = { ...env, GIT_LITERAL_PATHSPECS: '1' };
+  const git = (args: string[]) => runGit(worktree, args, undefined, literal);
+  const misspelled = await configSpellingRefusal(worktree, [from, 'HEAD'], env);
+  if (misspelled !== undefined) return { refused: misspelled };
+  const diff = await git(['diff', '--raw', '-z', '--no-renames', '--end-of-options', from, 'HEAD', '--', ...PROJECT_CONFIG_PATHS]);
+  if (!diff.ok) return { refused: `could not compare its project config with ${from}: ${diff.stderr}` };
+  // Each record is `:<old mode> <new mode> <old id> <new id> <status>`, then its path.
+  const fields = diff.stdout.split('\0');
+  const entries: { inHead: boolean; submodule: boolean; path: string }[] = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [fromMode, headMode] = fields[i]!.slice(1).split(' ');
+    entries.push({ inHead: headMode !== '000000', submodule: fromMode === '160000' || headMode === '160000', path: fields[i + 1]! });
+  }
+  if (entries.length === 0) return { paths: [] };
+  if (entries.some((entry) => entry.submodule)) return { refused: 'its project config holds a submodule, which is never put back' };
+  if (entries.some((entry) => /[\n\r]/.test(entry.path))) return { refused: 'its project config has a file whose name holds a line break' };
+  const paths = entries.map((entry) => entry.path);
+  const restored = await git(['restore', `--source=${from}`, '--worktree', '--', ...paths]);
+  if (!restored.ok) return { refused: `could not put back its project config: ${restored.stderr}` };
+  const tracked = entries.filter((entry) => entry.inHead).map((entry) => entry.path);
+  const untracked = entries.filter((entry) => !entry.inHead).map((entry) => entry.path);
+  const hidden = [...tracked];
+  if (untracked.length > 0) {
+    // Anchored to the root, with every character a pattern could read as more than itself escaped.
+    const lines = untracked.map((path) => `/${path.replace(/[^A-Za-z0-9/._-]/gu, (char) => `\\${char}`)}`);
+    const listed = await git(['ls-files', '--stage', '-z', '--', '.gitignore']);
+    if (!listed.ok) return { refused: `could not read its .gitignore: ${listed.stderr}` };
+    const entry = listed.stdout.split('\0').filter((line) => line !== '');
+    const ignoreFile = join(worktree, '.gitignore');
+    if (entry.length === 0) {
+      writeFileSync(ignoreFile, [PUT_BACK_IGNORE_HEADER, '/.gitignore', ...lines, ''].join('\n'));
+    } else if (entry.length === 1 && /^100(644|755) [0-9a-f]+ 0\t\.gitignore$/.test(entry[0]!)) {
+      const kept = readFileSync(ignoreFile, 'utf8');
+      writeFileSync(ignoreFile, `${kept}${kept === '' || kept.endsWith('\n') ? '' : '\n'}${[PUT_BACK_IGNORE_HEADER, ...lines, ''].join('\n')}`);
+      hidden.push('.gitignore');
+    } else {
+      return { refused: 'its .gitignore is not a plain file, so the project config put back could not be kept out of git' };
+    }
+  }
+  if (hidden.length > 0) {
+    const marked = await git(['update-index', '--skip-worktree', '--', ...hidden]);
+    if (!marked.ok) return { refused: `could not keep its project config out of git: ${marked.stderr}` };
+  }
+  const status = await runGit(worktree, ['status', '--porcelain', '-z', '--untracked-files=all', '--', ...PROJECT_CONFIG_PATHS, '.gitignore'], undefined, literal, {
+    repoFiltersOff: true,
+  });
+  if (!status.ok || status.stdout !== '') {
+    return { refused: `its project config, put back, still shows in git: ${status.ok ? status.stdout.split('\0').filter(Boolean).join(', ') : status.stderr}` };
+  }
+  return { paths };
 }
 
 /** `path`, or the first of `path-2`, `path-3`… that nothing is at yet. */
@@ -299,7 +454,7 @@ export async function unsavedWork(repoRoot: string, worktree: string, branch: st
     // Each line is a status code and a path (`?? .agent-board/review.md`), however its leading space was trimmed.
     const boardFile = (line: string) => /^"?\.agent-board\//.test(line.replace(/^\s*\S{1,2}\s+/, ''));
     const kept = options.ignoreBoardFiles === true ? changes.filter((line) => !boardFile(line)) : changes;
-    if (kept.length > 0) return 'its worktree has uncommitted changes';
+    if (kept.length > 0) return `its worktree has ${plural(kept.length, 'uncommitted file')}`;
     const detached = await runGit(worktree, ['rev-list', '--count', 'HEAD', '--not', '--branches', '--remotes']);
     const count = detached.ok ? Number(detached.stdout) : 0;
     if (count > 0) return `its worktree's HEAD has ${plural(count, 'commit')} that no branch has`;

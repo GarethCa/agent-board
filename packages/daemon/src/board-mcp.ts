@@ -193,7 +193,8 @@ export const BOARD_MCP_INSTRUCTIONS =
 export const ORCHESTRATOR_INSTRUCTIONS =
   'You may start, message, watch and close other agents, join them with edges, and keep the board tidy (move tiles, ' +
   'arrange a crew, notes), with the tools below or the same commands in `agent-board help orchestrate`. You reach ' +
-  "every agent anywhere on the board, the ones the user started by hand too; to remove a tile you didn't start, `ask_to_remove` it, and the user decides. " +
+  "every agent anywhere on the board, the ones the user started by hand too. You may remove one you didn't start once it is finished and holds nothing " +
+  'unsaved (ended, or at its prompt with its turn over and asking the user nothing; no uncommitted files, no commits only it has); for any other, `ask_to_remove` it, and the user decides. ' +
   'A reviewer started from an agent\'s branch gets no edge to that agent: it and its implementer talk through `send` (findings back, next round), and the user presses no Send ' +
   'button. Ask for a line between them only with `new` `edges` (`auto` hands the findings back by itself, the way ' +
   'back manual; `manual` leaves both for the user), never an edge to your own tile, and keep one of a pair manual, ' +
@@ -1594,8 +1595,11 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
       'branch go too, unless they hold unsaved work, which stays (the answer says where). One the user started by hand ' +
       "only by asking them (ask_to_remove). A ticket's chat closes with its helpers: as an agent, only when you " +
       'started each helper yourself. With remove, delete it with ' +
-      'its worktree and branch, keeping nothing: only an agent you started, with nothing unsaved; to remove others, ' +
-      'use ask_to_remove.',
+      'its worktree and branch, keeping nothing, and never with unsaved work: one you did not start (or a reviewer or ' +
+      'helper of it you did not start) only once it is finished (ended, or at its prompt with its turn over, asking ' +
+      'the user nothing; not paused or stopped by a restart, no schedule, none of its crew at work, a reviewer\'s ' +
+      'review in) and its worktree and branch hold nothing unsaved. Else the answer says which check failed: wait ' +
+      'for it or save that, or use ask_to_remove. A close without remove of one the user started still asks.',
     inputSchema: {
       type: 'object',
       properties: { agent: AGENT_REF, remove: { type: 'boolean' } },
@@ -1606,7 +1610,8 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
   {
     name: 'ask_to_remove',
     description:
-      'Ask the user to remove agents you may close but did not start, each with its tile, worktree and branch: ' +
+      'Ask the user to remove agents you may close but did not start, each with its tile, worktree and branch, ' +
+      'when close with remove would not (one still at work, or with unsaved work): ' +
       'they get one Allow/Deny prompt for the whole list, and nothing goes unless they press Allow. One still running, ' +
       'or with an agent it started still running, stays unless they tick it. Returns at once: the ask stays up until ' +
       `they answer or the wait runs out (${DEFAULT_ASK_WAIT_MS / 60_000} minutes by default), and their answer comes ` +

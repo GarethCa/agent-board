@@ -1,0 +1,595 @@
+// Intake flows (ADR-0029), backed by the `intake_*` tables: a zone's flows, each a graph of sources, deciders and
+// outcomes saved as a new version at every change; the items that came in, each with the trail of its steps; and the
+// flow's log. This module checks graphs, keeps the store and serves the `intake.*` methods; the engine
+// (`intake-engine.ts`) runs the items.
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { Clock } from './clock.ts';
+import { invalidParams, optionalBooleanParam, optionalCountParam, optionalStringParam, paramsObject, plainLine, stringParam } from './params.ts';
+import { HIDDEN } from './prefab-paths.ts';
+import {
+  INTAKE_DECIDER_KINDS,
+  INTAKE_DROPPED_KEEP_MS,
+  INTAKE_LOG_KEEP_MS,
+  INTAKE_OUTCOME_KINDS,
+  INTAKE_SOURCE_KINDS,
+  MAX_INTAKE_FLOWS_PER_ZONE,
+  MAX_INTAKE_NODES,
+  MAX_INTAKE_SOURCES,
+  type DaemonEvent,
+  type DaemonMethods,
+  type IntakeCounts,
+  type IntakeDeciderKind,
+  type IntakeFlow,
+  type IntakeGraph,
+  type IntakeItem,
+  type IntakeItemInput,
+  type IntakeItemStatus,
+  type IntakeItemSummary,
+  type IntakeLogKind,
+  type IntakeLogLine,
+  type IntakeNode,
+  type IntakeOutcomeKind,
+  type IntakeSource,
+  type IntakeTrailStep,
+  type IntakeWho,
+} from './protocol.ts';
+import type { RpcHandlers } from './rpc.ts';
+
+type IntakeMethods = Pick<
+  DaemonMethods,
+  'intake.list' | 'intake.get' | 'intake.save' | 'intake.delete' | 'intake.pause' | 'intake.items' | 'intake.trail' | 'intake.counts' | 'intake.log'
+>;
+
+/** A graph id: a source's or a node's, unique in its flow. */
+const GRAPH_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
+const MAX_GRAPH_NAME = 80;
+const MAX_ANSWER = 40;
+const MAX_CONFIG_BYTES = 16 * 1024;
+/** What an item may carry: its title, sender and link are cut to fit; a body or fields past their cap are refused. */
+const MAX_ITEM_TITLE = 200;
+const MAX_ITEM_FROM = 200;
+const MAX_ITEM_LINK = 2000;
+const MAX_ITEM_BODY_BYTES = 64 * 1024;
+const MAX_ITEM_FIELDS_BYTES = 64 * 1024;
+/** A decider's reason, as the trail keeps it. */
+const MAX_REASON = 300;
+/** The versions kept of one flow, newest first; older ones go unless an item still runs on them. */
+const MAX_VERSIONS = 100;
+const LIST_LIMIT = 50;
+const MAX_LIST_LIMIT = 200;
+const USER: IntakeWho = { kind: 'user' };
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+/** A name in a graph: one line, no control characters and none of the board's ⟨ ⟩ marks, 1 to 80 characters. */
+function graphName(value: unknown, what: string): string {
+  if (typeof value !== 'string') throw invalidParams(`${what} needs a name`);
+  if (/[⟨⟩]/.test(value)) throw invalidParams(`${what}'s name must not hold ⟨ or ⟩: those mark the board's own lines`);
+  const name = plainLine(value);
+  if (name === '') throw invalidParams(`${what} needs a name`);
+  if (name.length > MAX_GRAPH_NAME) throw invalidParams(`${what}'s name is at most ${MAX_GRAPH_NAME} characters`);
+  return name;
+}
+
+function graphId(value: unknown, what: string, seen: Set<string>): string {
+  if (typeof value !== 'string' || !GRAPH_ID.test(value)) throw invalidParams(`${what} needs an id of letters, digits, - and _, at most 40`);
+  if (seen.has(value)) throw invalidParams(`two of the flow's sources and steps share the id ${value}`);
+  seen.add(value);
+  return value;
+}
+
+function config(value: unknown, what: string): Record<string, unknown> {
+  if (value === undefined) return {};
+  if (!isObject(value)) throw invalidParams(`${what}'s config must be an object`);
+  if (bytes(value) > MAX_CONFIG_BYTES) throw invalidParams(`${what}'s config is at most ${MAX_CONFIG_BYTES / 1024} KB`);
+  return value;
+}
+
+function oneOfList<T extends string>(value: unknown, options: readonly T[], what: string): T {
+  if (!options.includes(value as T)) throw invalidParams(`${what} must be one of ${options.join(', ')}`);
+  return value as T;
+}
+
+/**
+ * `raw` as a flow's graph, checked whole: unique ids, every source and line going to a node of the flow, deciders
+ * with at least one line out and outcomes with none, and no loop, so every item ends. Anything else is refused,
+ * saying why. A node's config is its kind's to read: only its size is checked here.
+ */
+export function parseIntakeGraph(raw: unknown): IntakeGraph {
+  if (!isObject(raw)) throw invalidParams('graph must be an object of sources and nodes');
+  if (!Array.isArray(raw.sources) || !Array.isArray(raw.nodes)) throw invalidParams('graph needs a list of sources and a list of nodes');
+  if (raw.sources.length > MAX_INTAKE_SOURCES) throw invalidParams(`a flow has at most ${MAX_INTAKE_SOURCES} sources`);
+  if (raw.nodes.length > MAX_INTAKE_NODES) throw invalidParams(`a flow has at most ${MAX_INTAKE_NODES} steps`);
+  const seen = new Set<string>();
+  const nodes: IntakeNode[] = raw.nodes.map((each: unknown, index) => {
+    if (!isObject(each)) throw invalidParams(`step ${index + 1} must be an object`);
+    const id = graphId(each.id, `step ${index + 1}`, seen);
+    const what = `step ${id}`;
+    const name = graphName(each.name, what);
+    if (each.kind === 'outcome') {
+      if (each.next !== undefined) throw invalidParams(`${what} is an outcome: it has no lines out`);
+      return { id, kind: 'outcome', name, outcome: oneOfList(each.outcome, INTAKE_OUTCOME_KINDS, `${what}'s outcome`), config: config(each.config, what) };
+    }
+    const kind = oneOfList(each.kind, [...INTAKE_DECIDER_KINDS, 'outcome'], `${what}'s kind`) as IntakeDeciderKind;
+    if (!isObject(each.next)) throw invalidParams(`${what} needs at least one line out: an answer and the step it goes to`);
+    const next: Record<string, string> = {};
+    for (const [answer, to] of Object.entries(each.next)) {
+      if (answer.trim() !== answer || answer === '' || answer.length > MAX_ANSWER || HIDDEN.test(answer)) {
+        throw invalidParams(`${what}'s answers are one line each, at most ${MAX_ANSWER} characters`);
+      }
+      // Set on a plain object, it would change the object's prototype and be no line at all.
+      if (answer === '__proto__') throw invalidParams(`${what} can't have an answer named __proto__`);
+      if (typeof to !== 'string') throw invalidParams(`${what}'s line "${answer}" must name the step it goes to`);
+      next[answer] = to;
+    }
+    if (Object.keys(next).length === 0) throw invalidParams(`${what} needs at least one line out: an answer and the step it goes to`);
+    return { id, kind, name, config: config(each.config, what), next };
+  });
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const goesTo = (to: string, from: string) => {
+    if (!byId.has(to)) throw invalidParams(`${from} goes to ${JSON.stringify(to).slice(0, 50)}, which is no step of the flow`);
+  };
+  const sources: IntakeSource[] = raw.sources.map((each: unknown, index) => {
+    if (!isObject(each)) throw invalidParams(`source ${index + 1} must be an object`);
+    const id = graphId(each.id, `source ${index + 1}`, seen);
+    const what = `source ${id}`;
+    const name = graphName(each.name, what);
+    const kind = oneOfList(each.kind, INTAKE_SOURCE_KINDS, `${what}'s kind`);
+    if (typeof each.next !== 'string') throw invalidParams(`${what} must name the step its items go to first`);
+    goesTo(each.next, what);
+    return { id, kind, name, next: each.next, config: config(each.config, what) };
+  });
+  for (const node of nodes) if (node.kind !== 'outcome') for (const [answer, to] of Object.entries(node.next)) goesTo(to, `step ${node.id}'s line "${answer}"`);
+  // No loop: walked depth first, a step met again while still on the path closes one.
+  const state = new Map<string, 'on' | 'done'>();
+  const walk = (node: IntakeNode, path: string[]) => {
+    if (state.get(node.id) === 'done') return;
+    if (state.get(node.id) === 'on') throw invalidParams(`the flow loops: ${[...path.slice(path.indexOf(node.id)), node.id].join(' → ')}; every item must end`);
+    state.set(node.id, 'on');
+    if (node.kind !== 'outcome') for (const to of Object.values(node.next)) walk(byId.get(to)!, [...path, node.id]);
+    state.set(node.id, 'done');
+  };
+  for (const node of nodes) walk(node, []);
+  return { sources, nodes };
+}
+
+/** Untrusted text kept as data: one line for a title or sender (cut to fit), the body as it came minus control characters. */
+const oneLine = (value: string, max: number) => plainLine(value).slice(0, max);
+const bodyText = (value: string) => value.replace(/\r\n?/g, '\n').replace(/[^\P{C}\n\t]/gu, '');
+
+/** What a source made of something that came in, checked and cleaned for the store. */
+export function intakeItemInput(raw: IntakeItemInput): IntakeItemInput {
+  if (typeof raw.title !== 'string' || typeof raw.body !== 'string' || typeof raw.from !== 'string') throw new Error('an item needs a title, a body and who it is from');
+  const body = bodyText(raw.body);
+  if (Buffer.byteLength(body) > MAX_ITEM_BODY_BYTES) throw new Error(`an item's body is at most ${MAX_ITEM_BODY_BYTES / 1024} KB`);
+  const fields = raw.fields ?? {};
+  if (!isObject(fields)) throw new Error("an item's fields must be an object");
+  if (bytes(fields) > MAX_ITEM_FIELDS_BYTES) throw new Error(`an item's fields are at most ${MAX_ITEM_FIELDS_BYTES / 1024} KB`);
+  const link = raw.link === null || raw.link === undefined ? null : oneLine(String(raw.link), MAX_ITEM_LINK) || null;
+  return { title: oneLine(raw.title, MAX_ITEM_TITLE) || '(no title)', body, from: oneLine(raw.from, MAX_ITEM_FROM), link, fields };
+}
+
+/** A decider's reason as the trail keeps it: one line, at most 300 characters. */
+export const trailReason = (reason: string) => plainLine(reason).slice(0, MAX_REASON);
+
+interface FlowRow {
+  id: string;
+  zone_id: string;
+  name: string;
+  version: number;
+  paused: number;
+  created_at: number;
+  updated_at: number;
+  graph: string;
+  saved_at: number;
+  saved_by: string;
+}
+
+interface ItemRow {
+  id: string;
+  flow_id: string;
+  source_id: string;
+  version: number | null;
+  status: IntakeItemStatus;
+  at_node: string | null;
+  title: string;
+  body: string;
+  sender: string;
+  link: string | null;
+  fields: string;
+  outcome: IntakeOutcomeKind | null;
+  reason: string | null;
+  received_at: number;
+  ended_at: number | null;
+}
+
+interface StepRow {
+  seq: number;
+  node_id: string;
+  node_name: string;
+  kind: IntakeTrailStep['kind'];
+  answer: string | null;
+  reason: string;
+  at: number;
+  ms: number;
+  cost: number | null;
+}
+
+interface LogRow {
+  id: number;
+  at: number;
+  kind: IntakeLogKind;
+  by: string | null;
+  detail: string;
+}
+
+/** A step for an item's trail, its time as the clock gives it. */
+type IntakeStepInput = Omit<IntakeTrailStep, 'seq' | 'at'> & { at: number };
+type IntakeEndStatus = 'routed' | 'held' | 'dropped';
+
+/** An item where the engine left it: its flow version and the node it is at, while it runs. */
+export interface IntakeItemPlace {
+  item: IntakeItem;
+  atNode: string | null;
+}
+
+const FLOW_COLUMNS = 'f.*, v.graph, v.saved_at, v.saved_by';
+
+const flowOf = (row: FlowRow): IntakeFlow => ({
+  id: row.id,
+  zoneId: row.zone_id,
+  name: row.name,
+  version: row.version,
+  paused: row.paused === 1,
+  graph: JSON.parse(row.graph) as IntakeGraph,
+  createdAt: iso(row.created_at),
+  updatedAt: iso(row.updated_at),
+  savedBy: JSON.parse(row.saved_by) as IntakeWho,
+  savedAt: iso(row.saved_at),
+});
+
+const summaryOf = (row: ItemRow): IntakeItemSummary => ({
+  id: row.id,
+  flowId: row.flow_id,
+  sourceId: row.source_id,
+  title: row.title,
+  from: row.sender,
+  link: row.link,
+  status: row.status,
+  version: row.version,
+  outcome: row.outcome,
+  reason: row.reason,
+  receivedAt: iso(row.received_at),
+  endedAt: row.ended_at === null ? null : iso(row.ended_at),
+});
+
+const itemOf = (row: ItemRow): IntakeItem => ({ ...summaryOf(row), body: row.body, fields: JSON.parse(row.fields) as Record<string, unknown> });
+
+const stepOf = (row: StepRow): IntakeTrailStep => ({
+  seq: row.seq,
+  nodeId: row.node_id,
+  name: row.node_name,
+  kind: row.kind,
+  answer: row.answer,
+  reason: row.reason,
+  at: iso(row.at),
+  ms: row.ms,
+  cost: row.cost,
+});
+
+/** Local midnight before `now`, when today's counts start. */
+function startOfDay(now: number): number {
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  return day.getTime();
+}
+
+export function createIntakeStore(db: DatabaseSync, clock: Clock) {
+  const flowJoin = `FROM intake_flows f JOIN intake_flow_versions v ON v.flow_id = f.id AND v.version = f.version`;
+  const selectFlow = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} WHERE f.id = ?`);
+  const selectFlows = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} ORDER BY f.created_at, f.id`);
+  const selectZoneFlows = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} WHERE f.zone_id = ? ORDER BY f.created_at, f.id`);
+  const selectVersion = db.prepare(`SELECT f.*, v.graph, v.saved_at, v.saved_by FROM intake_flows f JOIN intake_flow_versions v ON v.flow_id = f.id WHERE f.id = ? AND v.version = ?`);
+  const selectGraph = db.prepare('SELECT graph FROM intake_flow_versions WHERE flow_id = ? AND version = ?');
+  const zoneFlowCount = db.prepare('SELECT COUNT(*) AS n FROM intake_flows WHERE zone_id = ?');
+  const zoneExists = db.prepare('SELECT 1 FROM zones WHERE id = ?');
+  const insertFlow = db.prepare('INSERT INTO intake_flows (id, zone_id, name, version, paused, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)');
+  const insertVersion = db.prepare('INSERT INTO intake_flow_versions (flow_id, version, graph, saved_at, saved_by) VALUES (?, ?, ?, ?, ?)');
+  const bumpFlow = db.prepare('UPDATE intake_flows SET name = ?, version = ?, updated_at = ? WHERE id = ? AND version = ?');
+  const pruneVersions = db.prepare(
+    `DELETE FROM intake_flow_versions WHERE flow_id = ? AND version <= ?
+       AND version NOT IN (SELECT version FROM intake_items WHERE flow_id = ? AND status = 'running' AND version IS NOT NULL)`,
+  );
+  const setPaused = db.prepare('UPDATE intake_flows SET paused = ?, updated_at = ? WHERE id = ?');
+  const deleteFlow = db.prepare('DELETE FROM intake_flows WHERE id = ?');
+  const insertLog = db.prepare('INSERT INTO intake_log (flow_id, at, kind, by, detail) VALUES (?, ?, ?, ?, ?)');
+  const selectLog = db.prepare('SELECT id, at, kind, by, detail FROM intake_log WHERE flow_id = ? ORDER BY id DESC LIMIT ?');
+
+  const insertItem = db.prepare(
+    `INSERT INTO intake_items (id, flow_id, source_id, status, title, body, sender, link, fields, received_at)
+     VALUES (?, ?, ?, 'waiting', ?, ?, ?, ?, ?, ?) RETURNING *`,
+  );
+  const selectItem = db.prepare('SELECT * FROM intake_items WHERE id = ?');
+  // A running item first: one the daemon stopped in the middle of; then the oldest waiting.
+  const selectNext = db.prepare(
+    `SELECT * FROM intake_items WHERE flow_id = ? AND status IN ('running', 'waiting')
+     ORDER BY status = 'running' DESC, received_at, rowid LIMIT 1`,
+  );
+  const selectOldestWaiting = db.prepare("SELECT * FROM intake_items WHERE flow_id = ? AND status = 'waiting' ORDER BY received_at, rowid LIMIT 1");
+  const waitingCount = db.prepare("SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND status = 'waiting'");
+  const flowsWithWork = db.prepare("SELECT DISTINCT flow_id FROM intake_items WHERE status IN ('running', 'waiting')");
+  const startItem = db.prepare("UPDATE intake_items SET status = 'running', version = ?, at_node = ? WHERE id = ? RETURNING *");
+  const moveItem = db.prepare('UPDATE intake_items SET at_node = ? WHERE id = ?');
+  const endItemRow = db.prepare('UPDATE intake_items SET status = ?, outcome = ?, reason = ?, at_node = NULL, ended_at = ? WHERE id = ? RETURNING *');
+  const insertStep = db.prepare(
+    `INSERT INTO intake_trail (item_id, seq, node_id, node_name, kind, answer, reason, at, ms, cost)
+     VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM intake_trail WHERE item_id = ?), ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const selectSteps = db.prepare('SELECT * FROM intake_trail WHERE item_id = ? ORDER BY seq');
+  const countIn = db.prepare('SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND received_at >= ?');
+  const countEnded = db.prepare('SELECT status, COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND ended_at >= ? GROUP BY status');
+  const countWaiting = db.prepare("SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND status IN ('waiting', 'running')");
+  const sweepDropped = db.prepare("DELETE FROM intake_items WHERE status = 'dropped' AND ended_at < ?");
+  const sweepRouted = db.prepare("DELETE FROM intake_items WHERE status = 'routed' AND ended_at < ?");
+  const sweepLog = db.prepare('DELETE FROM intake_log WHERE at < ?');
+
+  const flowRow = (id: string) => selectFlow.get(id) as FlowRow | undefined;
+  const mustFlow = (id: string): FlowRow => {
+    const row = flowRow(id);
+    if (row === undefined) throw invalidParams(`there is no intake flow ${id}: it was deleted`);
+    return row;
+  };
+  const log = (flowId: string, kind: IntakeLogKind, by: IntakeWho | null, detail: string) =>
+    insertLog.run(flowId, clock.now(), kind, by === null ? null : JSON.stringify(by), detail);
+  const transaction = <T>(run: () => T): T => {
+    db.exec('BEGIN');
+    try {
+      const result = run();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  };
+  const endItem = (id: string, status: IntakeEndStatus, outcome: IntakeOutcomeKind, reason: string): IntakeItemSummary | undefined => {
+    const row = endItemRow.get(status, outcome, reason, clock.now(), id) as ItemRow | undefined;
+    return row === undefined ? undefined : summaryOf(row);
+  };
+  const addStep = (itemId: string, step: IntakeStepInput) =>
+    void insertStep.run(itemId, itemId, step.nodeId, step.name, step.kind, step.answer, step.reason, step.at, step.ms, step.cost);
+  const whoName = (who: IntakeWho) => (who.kind === 'user' ? 'you' : who.name);
+
+  return {
+    flow: (id: string): IntakeFlow | undefined => {
+      const row = flowRow(id);
+      return row === undefined ? undefined : flowOf(row);
+    },
+    mustFlow: (id: string): IntakeFlow => flowOf(mustFlow(id)),
+    flowAt(id: string, version: number): IntakeFlow {
+      const row = selectVersion.get(id, version) as FlowRow | undefined;
+      if (row === undefined) throw invalidParams(`intake flow ${id} has no version ${version} kept`);
+      return { ...flowOf(row), version };
+    },
+    /** The graph of `flowId` at `version`, while that version is kept. */
+    graphAt(flowId: string, version: number): IntakeGraph | undefined {
+      const row = selectGraph.get(flowId, version) as { graph: string } | undefined;
+      return row === undefined ? undefined : (JSON.parse(row.graph) as IntakeGraph);
+    },
+    list: (zoneId?: string): IntakeFlow[] => ((zoneId === undefined ? selectFlows.all() : selectZoneFlows.all(zoneId)) as unknown as FlowRow[]).map(flowOf),
+
+    create(zoneId: string, name: string, graph: IntakeGraph, by: IntakeWho): IntakeFlow {
+      if (zoneExists.get(zoneId) === undefined) throw invalidParams(`there is no zone ${zoneId}`);
+      if ((zoneFlowCount.get(zoneId) as { n: number }).n >= MAX_INTAKE_FLOWS_PER_ZONE) throw invalidParams(`a zone holds at most ${MAX_INTAKE_FLOWS_PER_ZONE} intake flows`);
+      const id = `intake:${randomUUID()}`;
+      const now = clock.now();
+      transaction(() => {
+        insertFlow.run(id, zoneId, name, now, now);
+        insertVersion.run(id, 1, JSON.stringify(graph), now, JSON.stringify(by));
+        log(id, 'created', by, `${whoName(by)} made the flow ${name}`);
+      });
+      return flowOf(mustFlow(id));
+    },
+
+    /** Saves `graph` as the next version of flow `id`, if its latest is still `baseVersion`. */
+    save(id: string, baseVersion: number, name: string, graph: IntakeGraph, by: IntakeWho): IntakeFlow {
+      const current = mustFlow(id);
+      if (current.version !== baseVersion) {
+        throw invalidParams(`intake flow ${id} is at version ${current.version}, not ${baseVersion}: read it again and make the change there`, 'conflict');
+      }
+      const version = baseVersion + 1;
+      const now = clock.now();
+      transaction(() => {
+        insertVersion.run(id, version, JSON.stringify(graph), now, JSON.stringify(by));
+        bumpFlow.run(name, version, now, id, baseVersion);
+        pruneVersions.run(id, version - MAX_VERSIONS, id);
+        log(id, 'saved', by, `${whoName(by)} saved version ${version}`);
+      });
+      return flowOf(mustFlow(id));
+    },
+
+    setPaused(id: string, paused: boolean, by: IntakeWho): IntakeFlow {
+      const current = mustFlow(id);
+      if ((current.paused === 1) === paused) return flowOf(current);
+      transaction(() => {
+        setPaused.run(paused ? 1 : 0, clock.now(), id);
+        log(id, paused ? 'paused' : 'resumed', by, `${whoName(by)} ${paused ? 'paused' : 'resumed'} the flow`);
+      });
+      return flowOf(mustFlow(id));
+    },
+
+    remove(id: string): void {
+      if (deleteFlow.run(id).changes === 0) throw invalidParams(`there is no intake flow ${id}: it was deleted`);
+    },
+
+    log,
+    logLines: (flowId: string, limit: number): IntakeLogLine[] =>
+      (selectLog.all(flowId, limit) as unknown as LogRow[]).map((row) => ({
+        id: row.id,
+        at: iso(row.at),
+        kind: row.kind,
+        by: row.by === null ? null : (JSON.parse(row.by) as IntakeWho),
+        detail: row.detail,
+      })),
+
+    /** Adds an item to wait its turn, with `firstStep` (its source's) in its trail: both or neither. */
+    addItem(flowId: string, sourceId: string, input: IntakeItemInput, firstStep?: IntakeStepInput): IntakeItemSummary {
+      return transaction(() => {
+        const row = insertItem.get(`intake-item:${randomUUID()}`, flowId, sourceId, input.title, input.body, input.from, input.link, JSON.stringify(input.fields), clock.now()) as unknown as ItemRow;
+        if (firstStep !== undefined) addStep(row.id, firstStep);
+        return summaryOf(row);
+      });
+    },
+    item(id: string): IntakeItem | undefined {
+      const row = selectItem.get(id) as ItemRow | undefined;
+      return row === undefined ? undefined : itemOf(row);
+    },
+    /** The item the flow runs next: one it was in the middle of, else its oldest waiting. */
+    next(flowId: string): IntakeItemPlace | undefined {
+      const row = selectNext.get(flowId) as ItemRow | undefined;
+      return row === undefined ? undefined : { item: itemOf(row), atNode: row.at_node };
+    },
+    oldestWaiting(flowId: string): IntakeItemSummary | undefined {
+      const row = selectOldestWaiting.get(flowId) as ItemRow | undefined;
+      return row === undefined ? undefined : summaryOf(row);
+    },
+    waitingCount: (flowId: string): number => (waitingCount.get(flowId) as { n: number }).n,
+    flowsWithWork: (): string[] => (flowsWithWork.all() as { flow_id: string }[]).map((row) => row.flow_id),
+    startItem: (id: string, version: number, atNode: string): IntakeItemSummary => summaryOf(startItem.get(version, atNode, id) as unknown as ItemRow),
+    endItem,
+    addStep,
+    /** Writes a step to the trail and moves the item on to `to` (null: it stays), both or neither. */
+    recordStep(itemId: string, step: IntakeStepInput, to: string | null): void {
+      transaction(() => {
+        addStep(itemId, step);
+        if (to !== null) moveItem.run(to, itemId);
+      });
+    },
+    /** Writes the step the item ended on and ends it there, both or neither. */
+    endWithStep(itemId: string, step: IntakeStepInput, status: IntakeEndStatus, outcome: IntakeOutcomeKind, reason: string): IntakeItemSummary | undefined {
+      return transaction(() => {
+        addStep(itemId, step);
+        return endItem(itemId, status, outcome, reason);
+      });
+    },
+    steps: (itemId: string): IntakeTrailStep[] => (selectSteps.all(itemId) as unknown as StepRow[]).map(stepOf),
+    items(flowId: string, filter: { status?: IntakeItemStatus; before?: number; limit: number }): IntakeItemSummary[] {
+      const where = ['flow_id = ?'];
+      const args: (string | number)[] = [flowId];
+      if (filter.status !== undefined) {
+        where.push('status = ?');
+        args.push(filter.status);
+      }
+      if (filter.before !== undefined) {
+        where.push('received_at < ?');
+        args.push(filter.before);
+      }
+      const rows = db.prepare(`SELECT * FROM intake_items WHERE ${where.join(' AND ')} ORDER BY received_at DESC, rowid DESC LIMIT ?`).all(...args, filter.limit);
+      return (rows as unknown as ItemRow[]).map(summaryOf);
+    },
+    counts(flowId: string): IntakeCounts {
+      const since = startOfDay(clock.now());
+      const result: IntakeCounts = {
+        since: iso(since),
+        in: (countIn.get(flowId, since) as { n: number }).n,
+        routed: 0,
+        held: 0,
+        dropped: 0,
+        waiting: (countWaiting.get(flowId) as { n: number }).n,
+      };
+      for (const { status, n } of countEnded.all(flowId, since) as { status: 'routed' | 'held' | 'dropped'; n: number }[]) result[status] = n;
+      return result;
+    },
+    /** Lets go of what is kept no longer: drops after 7 days, routed items and log lines after 30. */
+    sweep() {
+      const now = clock.now();
+      sweepDropped.run(now - INTAKE_DROPPED_KEEP_MS);
+      sweepRouted.run(now - INTAKE_LOG_KEEP_MS);
+      sweepLog.run(now - INTAKE_LOG_KEEP_MS);
+    },
+  };
+}
+
+export type IntakeStore = ReturnType<typeof createIntakeStore>;
+
+/** What the handlers ask of the engine: to run a flow's items, or to stop running them. */
+export interface IntakeRunner {
+  /** Runs the flow's waiting items, if it is not paused and not running them already. */
+  wake(flowId: string): void;
+  /** Stops running the flow's items: it was deleted. */
+  forget(flowId: string): void;
+}
+
+export interface IntakeHandlerOptions {
+  store: IntakeStore;
+  runner: IntakeRunner;
+  broadcast(event: DaemonEvent): void;
+}
+
+const limitParam = (fields: Record<string, unknown>) => Math.min(optionalCountParam(fields, 'limit') ?? LIST_LIMIT, MAX_LIST_LIMIT) || LIST_LIMIT;
+
+/** The `intake.*` methods. Every change is the user's, who calls them from the app. */
+export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandlers<IntakeMethods, Context> {
+  const { store, runner, broadcast } = options;
+  const updated = (flow: IntakeFlow) => {
+    broadcast({ type: 'intake.updated', flowId: flow.id, flow });
+    return flow;
+  };
+  return {
+    'intake.list': (params) => ({ flows: store.list(optionalStringParam(paramsObject(params ?? {}), 'zoneId')) }),
+    'intake.get': (params) => {
+      const fields = paramsObject(params);
+      const id = stringParam(fields, 'id');
+      const version = optionalCountParam(fields, 'version');
+      return version === undefined ? store.mustFlow(id) : store.flowAt(id, version);
+    },
+    'intake.save': (params) => {
+      const fields = paramsObject(params);
+      const name = graphName(fields.name, 'the flow');
+      const graph = parseIntakeGraph(fields.graph);
+      const id = optionalStringParam(fields, 'id');
+      if (id === undefined) return updated(store.create(stringParam(fields, 'zoneId'), name, graph, USER));
+      const baseVersion = optionalCountParam(fields, 'baseVersion');
+      if (baseVersion === undefined) throw invalidParams('baseVersion must be the version the change was made to');
+      return updated(store.save(id, baseVersion, name, graph, USER));
+    },
+    'intake.delete': (params) => {
+      const id = stringParam(paramsObject(params), 'id');
+      store.remove(id);
+      runner.forget(id);
+      broadcast({ type: 'intake.updated', flowId: id, flow: null });
+      return null;
+    },
+    'intake.pause': (params) => {
+      const fields = paramsObject(params);
+      const paused = optionalBooleanParam(fields, 'paused');
+      if (paused === undefined) throw invalidParams('paused must be true or false');
+      const flow = updated(store.setPaused(stringParam(fields, 'id'), paused, USER));
+      if (!paused) runner.wake(flow.id);
+      return flow;
+    },
+    'intake.items': (params) => {
+      const fields = paramsObject(params);
+      const flowId = store.mustFlow(stringParam(fields, 'flowId')).id;
+      const status = fields.status === undefined ? undefined : oneOfList(fields.status, ['waiting', 'running', 'routed', 'held', 'dropped'] as const, 'status');
+      const before = optionalStringParam(fields, 'before');
+      const beforeMs = before === undefined ? undefined : Date.parse(before);
+      if (beforeMs !== undefined && Number.isNaN(beforeMs)) throw invalidParams('before must be a time, as an item gives it');
+      return { items: store.items(flowId, { status, before: beforeMs, limit: limitParam(fields) }) };
+    },
+    'intake.trail': (params) => {
+      const itemId = stringParam(paramsObject(params), 'itemId');
+      const item = store.item(itemId);
+      if (item === undefined) throw invalidParams(`there is no intake item ${itemId}: it was let go, or its flow deleted`);
+      return { item, steps: store.steps(itemId) };
+    },
+    'intake.counts': (params) => store.counts(store.mustFlow(stringParam(paramsObject(params), 'flowId')).id),
+    'intake.log': (params) => {
+      const fields = paramsObject(params);
+      return { lines: store.logLines(store.mustFlow(stringParam(fields, 'flowId')).id, limitParam(fields)) };
+    },
+  };
+}

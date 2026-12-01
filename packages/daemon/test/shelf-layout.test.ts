@@ -340,12 +340,42 @@ describe('layoutClusters', () => {
     expect(Math.min(...layout.clusters.filter((cluster) => cluster.placed).map((cluster) => cluster.y))).toBe(44 + 136 + 40);
   });
 
+  it("lines a framed cluster's tiles up with the lone tiles in its row: its outline and label grow up, and every row keeps their room", () => {
+    // Narrow enough that the clusters wrap onto three rows: ACME-2 and ACME-1, then impl-3 and impl-4, then Done.
+    const layout = layoutClusters(clusterInput(crew(), { pinned: new Set(['lead']), width: 900, doneShown: true }));
+    const placed = layout.clusters.filter((cluster) => cluster.placed);
+    const tops = (cluster: (typeof placed)[number]) => cluster.tiles.map((tile) => tile.y);
+    const rows = Map.groupBy(placed, (cluster) => Math.min(...tops(cluster)));
+    // Each row's tiles share one top, framed or lone.
+    for (const row of rows.values()) expect(new Set(row.flatMap(tops)).size).toBe(1);
+    const framed = placed.find((cluster) => cluster.key === 'issue:ACME-1')!;
+    const alone = placed.find((cluster) => cluster.key === 'agent:impl-3')!;
+    const doneTile = placed.find((cluster) => cluster.stage === 'done')!;
+    expect(new Set(placed.map((cluster) => cluster.y)).size).toBeGreaterThan(2);
+    // The outline starts its padding and label's height above its tiles' perch; a lone tile has none of its own.
+    expect(framed.tiles[0]!.y - framed.y).toBe(CLUSTER_PADDING + 16 + 24);
+    expect(alone.tiles[0]!.y - alone.y).toBe(24);
+    // Rows of lone tiles keep the label's room too, so the rows stay evenly spaced.
+    const [first, second, third] = [...rows.keys()];
+    expect(second! - first!).toBe(framed.height + 40);
+    // A row of lone tiles is as tall as the room it keeps and its tallest tile, so Done's line comes a gap under it.
+    const lead = CLUSTER_PADDING + 16;
+    expect(layout.doneLine!.y).toBe(second! - lead - 24 + lead + alone.height + 40);
+    expect(third!).toBe(layout.doneLine!.y + layout.doneLine!.height + CARD_GAP + lead + 24);
+    expect(doneTile.tiles[0]!.y).toBe(third!);
+    // Nothing overlaps: no outline reaches into the head row or another cluster.
+    expect(Math.min(...placed.map((cluster) => cluster.y))).toBe(44 + 136 + 40);
+    for (const [at, a] of placed.entries()) {
+      for (const b of placed.slice(at + 1)) expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+    }
+  });
+
   it('packs clusters in rows within the zone, never one over another, well apart, and grows the zone only downwards', () => {
     const layout = layoutClusters(clusterInput(crew(), { pinned: new Set(['lead']), width: 900 }));
     const placed = layout.clusters.filter((cluster) => cluster.placed);
     // Clusters stand further apart than a cluster's tiles do: 40 at the least.
     const [first, second] = placed;
-    if (first!.y === second!.y) expect(second!.x - (first!.x + first!.width)).toBe(40);
+    if (first!.tiles[0]!.y === second!.tiles[0]!.y) expect(second!.x - (first!.x + first!.width)).toBe(40);
     else expect(second!.y - (first!.y + first!.height)).toBeGreaterThanOrEqual(40);
     for (const cluster of placed) expect(cluster.x + cluster.width).toBeLessThanOrEqual(900 - 20);
     for (const [at, a] of placed.entries()) {

@@ -313,11 +313,12 @@ ORCHESTRATING
   close <ref> [--remove]
                         End an agent's session and take its tile off the board; its worktree
                         and branch stay only if they hold unsaved work. --remove deletes it
-                        with its worktree and branch: only an agent you started (any, from a
-                        shell), with nothing unsaved.
+                        with its worktree and branch, with nothing unsaved: one you did not
+                        start only once it is finished (any, from a shell).
   close <ref…> --remove --ask [--timeout <duration>]
-                        Ask the user to remove agents you did not start: one Allow/Deny
-                        prompt for them all. Waits for the answer; nothing goes unless Allow.
+                        Ask the user to remove agents you did not start and may not remove
+                        yourself: one Allow/Deny prompt for them all. Waits for the answer;
+                        nothing goes unless Allow.
   edge add <from> <to> --carries message|handover|json
                         Join two agents (or you) with an edge, marked as made by you.
   edge list             Every edge (as \`edges\`).
@@ -833,8 +834,9 @@ What it can't do: answer a permission prompt (the user does), approve an edge's 
 script, change a permission mode, a model or a setting, send a harness command (a prompt or
 message starting with ! or a /command; a plugin's namespaced /plugin:command is fine) or any
 control character, start an agent from a base whose project config (.claude, .mcp.json,
-.codex) differs from the repo's HEAD, remove an agent it didn't start unless the user allows
-it (close --remove --ask), or remove an edge its crew didn't make. An agent it starts works
+.codex) differs from the repo's HEAD, remove an agent it didn't start that is still at work or
+holds unsaved work unless the user allows it (close --remove --ask), or remove an edge its crew
+didn't make. An agent it starts works
 in its own worktree and branch, as any agent does.
 
   --json            Print the agent as JSON.`,
@@ -1211,15 +1213,21 @@ As an agent, close one the user started by hand only by asking them (--remove --
 A ticket's chat closes with its helpers, and none closes while a helper holds unsaved work; as
 an agent, only when you started each helper yourself.
 
-  --remove   Delete it with its worktree and branch, keeping nothing: as an agent, only one you
-             started, and never one with a reviewer the user started; in a shell, or outside
-             agent-board, any. Never one with uncommitted changes or commits no other branch
-             has, even under .agent-board/.
+  --remove   Delete it with its worktree and branch, keeping nothing: in a shell, or outside
+             agent-board, any. As an agent, one you did not start, or with a reviewer or
+             helper you did not start, only once each of those is finished and holds nothing
+             unsaved. Finished: ended, or at its prompt with its turn over; asking the user
+             nothing, no dialog up, not paused, stopped or cut off by a restart, no schedule,
+             no agent of its crew still at work, a reviewer's review in. Unsaved: uncommitted
+             changes, or commits no other branch has; the board's own files under .agent-board/
+             (a handover, a review) aside, which go with it. Else it says which check failed,
+             such as "its worktree has 1 uncommitted file". A close without --remove of one the
+             user started still asks, finished or not: --remove it once it is finished.
   --ask      With --remove, as an orchestrator: ask the user to remove agents you did not
-             start. They get one Allow/Deny prompt for every ref you give, and
-             nothing goes unless they press Allow; one still running, or with an agent it
-             started still running, stays unless they tick it. Waits for the answer and says
-             what was removed and what stayed, and why.
+             start that --remove alone refuses. They get one Allow/Deny prompt for every ref
+             you give, and nothing goes unless they press Allow; one still running, or with an
+             agent it started still running, stays unless they tick it. Waits for the answer,
+             and says what was removed and what stayed, and why.
   --timeout  With --ask: how long to wait, such as 30m (30 minutes by default, 4h at most).
              No answer by then removes nothing. The ask stays up if the command ends first,
              or your next turn begins: then the user's answer comes to your prompt as a

@@ -885,7 +885,7 @@ describe.each(LOOKS)('text contrast in the $id look', ({ stack }) => {
   });
 
   // Toned down, the four frosts still differ by more than their glyphs: each pair of fills is apart to the eye side by
-  // side (ΔE 1.5; the dimmest dark packs leave the blue no more room and keep AA), as well as by glyph, edge and watermark.
+  // side (ΔE 1.5; the dimmest dark packs leave the blue no more room and keep AA), as well as by glyph and edge.
   it('tells the four frosts apart by their fills', () => {
     const fills = ['--frost-fill', '--frost-scheduled-fill', '--frost-done-fill', '--frost-exited-fill'].map((fill) => [fill, hexOf(fill, stack)] as const);
     for (const [i, [a, one]] of fills.entries()) {
