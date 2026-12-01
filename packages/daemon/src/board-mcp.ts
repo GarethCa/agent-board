@@ -139,7 +139,6 @@ import {
   MAX_QUESTION_LENGTH,
   FLOW_CONDITION_KINDS,
   FLOW_EDGE_TRIGGERS,
-  DEFAULT_ORCHESTRATOR_WAIT_MS,
   MAX_ORCHESTRATOR_WAIT_MS,
   CLOCK_MODES,
   CLOCK_RESULTS,
@@ -206,8 +205,13 @@ export const ORCHESTRATOR_INSTRUCTIONS =
   'and `via`. Only its permission prompts reach the user directly. When your crew has room, `queue_update` take the next ' +
   "item from your zone's queue, and mark it done when it is.";
 
-/** How long the `wait` tool waits by default, in seconds. */
-const MCP_WAIT_SECONDS = DEFAULT_ORCHESTRATOR_WAIT_MS / 1000;
+/**
+ * How long the `wait` tool waits by default, in seconds: 20 minutes, so waiting on a long-running crew member is one
+ * model turn, not dozens. An MCP tool call may run that long (Codex's `tool_timeout_sec` is `BOARD_MCP_TOOL_TIMEOUT_SEC`,
+ * the longest ask wait plus a minute, and the HTTP transport sends a keep-alive every 15 s); the CLI keeps `DEFAULT_ORCHESTRATOR_WAIT_MS`, as Claude's Bash tool stops
+ * a command after 2 minutes.
+ */
+const MCP_WAIT_SECONDS = 20 * 60;
 
 export interface Tool {
   name: string;
@@ -993,7 +997,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
       'send. until finished waits until it says its work is finished. A crew ref (crew:<id>) alone waits until that ' +
       'crew stops. With since, it waits instead for what happens to them next, each as a line, and answers with a ' +
       `cursor to pass as since next time ("now" the first time). Gives up after ${MCP_WAIT_SECONDS} s by default ` +
-      "(the result's timedOut is true): then call it again.",
+      "(the result's timedOut is true): then call it again. It ends early, not timed out, when a message waits for you: end your turn to receive it.",
     inputSchema: {
       type: 'object',
       properties: {

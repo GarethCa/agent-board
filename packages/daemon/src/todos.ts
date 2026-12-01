@@ -228,7 +228,7 @@ export function createTodoHost(options: TodoHostOptions): TodoHost {
           const change = agentTodoChange(p.change);
           return one(async () => {
             const item = await ownList(me.sessionId);
-            if (item === undefined) throw invalidParams('you have no to-do list yet: `agent-board remind "<text>"` makes one');
+            if (item === undefined) throw invalidParams('you have no to-do list yet: `remind` (`agent-board remind "<text>"`) makes one');
             const line = dataOf(item).lines.find((each) => each.id === change.line);
             if (line === undefined) throw invalidParams(`your to-do list has no line ${change.line}`);
             if (!isAgentWho(line.by, me.sessionId)) throw new RpcMethodError(BOARD_ERROR.outOfScope, "the user wrote that line: it is theirs to tick or take off");

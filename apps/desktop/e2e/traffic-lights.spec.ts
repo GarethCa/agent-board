@@ -148,7 +148,9 @@ for (const design of ['classic', 'simplified'] as const) {
       for (const size of BOARD_SIZES) {
         await sizeWindow(window, size);
         // The board has drawn a frame at its new size, so its top row has folded for it (chrome-folds.ts runs on resize,
-        // before the frame is drawn). The full screen below checks without this: there the toolbar stays clear before then too.
+        // before the frame is drawn). This waits for the folds on purpose: the toolbar's clamp, which keeps it clear of the
+        // lights before they are measured, is pinned by traffic-lights-zone.test.ts.
+        // The full screen below checks without this wait: there the toolbar stays clear before then too.
         await window.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
         expect(await underTheLights(window, 'board'), `the board at ${size.width} wide`).toEqual([]);
 

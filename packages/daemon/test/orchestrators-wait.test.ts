@@ -215,6 +215,32 @@ describe('waiting for the turn an orchestrator caused', () => {
   });
 });
 
+describe("a wait and its caller's own messages", () => {
+  it('ends once a message waits for the caller, which its turn would not otherwise receive until the wait ended', async () => {
+    const { handlers, update } = host();
+    update('running');
+    const waited = handlers['orchestrator.wait']({ token: 'me-token', sessionIds: ['worker'], states: ['idle'], timeoutMs: 600_000 }, {});
+    update('running', { messagesWaiting: 1 }, 'me');
+    expect(await waited).toMatchObject({ timedOut: false, agents: [{ state: 'running' }] });
+  });
+
+  it('ends a wait for events too, and at once when one already waits', async () => {
+    const { handlers, update } = host();
+    update('running', { messagesWaiting: 2 }, 'me');
+    expect(await handlers['orchestrator.wait']({ token: 'me-token', crew: true, since: 'now', timeoutMs: 600_000 }, {})).toMatchObject({ timedOut: false });
+    expect(await handlers['orchestrator.wait']({ token: 'me-token', sessionIds: ['worker'], states: ['finished'], timeoutMs: 600_000 }, {})).toMatchObject({
+      timedOut: false,
+    });
+  });
+
+  it('keeps waiting while none waits', async () => {
+    const { handlers } = host();
+    expect(await handlers['orchestrator.wait']({ token: 'me-token', sessionIds: ['worker'], states: ['finished'], timeoutMs: 30 }, {})).toMatchObject({
+      timedOut: true,
+    });
+  });
+});
+
 describe('crew events', () => {
   it("hears an agent finish once, not each turn it ends while its background work runs, nor its idle prompt", async () => {
     const { update, heard, handlers } = host();

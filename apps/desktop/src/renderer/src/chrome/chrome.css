@@ -22,7 +22,7 @@
 
 /* Clear of the traffic lights' safe zone, which is 0 unless they float over the board. */
 .island-top-left {
-  left: max(var(--island-inset), calc(var(--traffic-lights-right) + var(--space-2)));
+  left: var(--island-start);
   transition: left var(--motion-base) var(--ease-out);
 }
 
@@ -38,8 +38,8 @@
  * at the left edge rather than reach under the traffic lights.
  */
 .create-toolbar.island-top-centre {
-  right: calc(var(--captain-push, 0px) - 2 * var(--toolbar-shift, 0px) + max(var(--island-inset), calc(var(--traffic-lights-right) + var(--space-2))));
-  left: max(var(--island-inset), calc(var(--traffic-lights-right) + var(--space-2)));
+  right: calc(var(--captain-push, 0px) - 2 * var(--toolbar-shift, 0px) + var(--island-start));
+  left: var(--island-start);
   width: max-content;
   margin-inline: auto;
   translate: none;

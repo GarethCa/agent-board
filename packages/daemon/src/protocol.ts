@@ -4658,9 +4658,9 @@ export interface DiagramConnectorFields {
 }
 
 /**
- * How long `orchestrator.wait` waits at most, and by default: under the 60 s Codex gives an MCP tool call
- * (`tool_timeout_sec`) and the 2 minutes Claude's Bash tool gives a command, so a wait answers, timed out if need be,
- * before the harness gives up on it.
+ * How long `orchestrator.wait` waits at most (far under what Codex gives an MCP tool call: `BOARD_MCP_TOOL_TIMEOUT_SEC`, the longest ask wait plus a minute),
+ * and by default: under the 2 minutes Claude's Bash tool gives a command, so a CLI wait answers, timed out if need be,
+ * before the harness gives up on it. The MCP `wait` tool has a longer default of its own (`MCP_WAIT_SECONDS`).
  */
 export const MAX_ORCHESTRATOR_WAIT_MS = 30 * 60_000;
 export const DEFAULT_ORCHESTRATOR_WAIT_MS = 50_000;

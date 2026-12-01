@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { COMMAND_HELP, COMMAND_OPTIONS, runBoardCommand, TOOL_COMMANDS } from '../src/board-cli.ts';
-import { BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_MCP_TOOLS } from '../src/board-mcp.ts';
-import { PAGE_ICONS, type Agent, type AgentUpdatedEvent, type DaemonEvent, type Harness } from '../src/protocol.ts';
+import { waitForAgents } from '../src/board-ops.ts';
+import { boardMcpHandlers, BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_MCP_TOOLS } from '../src/board-mcp.ts';
+import { DEFAULT_ORCHESTRATOR_WAIT_MS, PAGE_ICONS, type Agent, type AgentUpdatedEvent, type DaemonEvent, type Harness } from '../src/protocol.ts';
 import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
@@ -143,6 +144,28 @@ describe("the board MCP server's instructions", () => {
     expect(BOARD_MCP_INSTRUCTIONS).toContain('`agent-board help <tool name>`');
     const schemas = [...BOARD_MCP_TOOLS, ...ORCHESTRATOR_MCP_TOOLS].map((tool) => JSON.stringify(tool));
     expect(schemas.filter((schema) => /As `(agent-board|status|--)/.test(schema) || / As --/.test(schema))).toEqual([]);
+  });
+
+  // One call must outlast a long crew member without a model turn every minute; the CLI keeps its shorter default.
+  it("send the daemon a 20 minute wait from the wait tool, and the CLI's 50 seconds from the command", async () => {
+    const calls: Array<{ method: string; params: Record<string, unknown> | undefined }> = [];
+    const client = {
+      call: async (method: string, params?: Record<string, unknown>) => {
+        calls.push({ method, params });
+        return method === 'orchestrator.wait' ? { agents: [], timedOut: true, events: [], cursor: '0', missed: false } : [];
+      },
+    };
+    const session = { client, caller: null, token: 'tok', close: () => {} } as never;
+    const handlers = boardMcpHandlers({ openSession: async () => session, cwd: () => process.cwd() });
+    const signal = { signal: new AbortController().signal } as never;
+    const waits = () => calls.filter((call) => call.method === 'orchestrator.wait').map((call) => call.params?.timeoutMs);
+
+    await handlers['tools/call']({ name: 'wait', arguments: { crew: true } }, signal);
+    await handlers['tools/call']({ name: 'wait', arguments: { crew: true, timeout_seconds: 30 } }, signal);
+    expect(waits()).toEqual([1_200_000, 30_000]);
+
+    await waitForAgents(session, [], { crew: true, timeoutMs: DEFAULT_ORCHESTRATOR_WAIT_MS });
+    expect(waits().at(-1)).toBe(50_000);
   });
 
   it("list a page's icons once, on its tab's icon", () => {

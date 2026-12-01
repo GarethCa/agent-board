@@ -2,12 +2,12 @@ import { ticketViewsFrom, type TicketViews } from './ticket-view';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { Viewport } from '@xyflow/react';
 import type { Agent, Connector, ExternalSession, Shell } from '@agent-board/daemon/protocol';
-import type { ConnectorChange, ItemChange, ShellChange, ZoneChange } from '../../../preload/api';
+import type { ItemChange, ShellChange, ZoneChange } from '../../../preload/api';
 import { VIEW_KEYS } from '../../../shared/view-saver';
 import { useToast } from '../ui';
 import { changeBacklog } from './change-backlog';
 import { clickOpensFrom, type ClickOpens } from './click-opens';
-import { withConnectorChange } from './connectors/endpoints';
+import { connectorsAfterLoad, withConnectorChange, type ConnectorLoadChange } from './connectors/endpoints';
 import { connectionsViewFrom, type ConnectionsView } from './connections-view';
 import { agentNoteLookFrom, type AgentNoteLook } from './items/agent-note-look';
 import { expandedFrom, overlapsFrom, sizesFrom, type ExpandedSizes, type ExpandedTiles, type OverlapsAllowed } from './expanded';
@@ -107,7 +107,7 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
    */
   const itemBacklog = useRef(changeBacklog<ItemChange>()).current;
   const zoneBacklog = useRef(changeBacklog<ZoneChange>()).current;
-  const connectorBacklog = useRef(changeBacklog<ConnectorChange>()).current;
+  const connectorBacklog = useRef(changeBacklog<ConnectorLoadChange>()).current;
   /** Shell changes heard while the list is in flight, to replay over it; kept only while a list is. */
   const shellBacklog = useRef(changeBacklog<ShellChange>({ keeping: false })).current;
 
@@ -148,6 +148,8 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
   useEffect(
     () =>
       window.agentBoard.items.onChanged((change) => {
+        // The daemon says nothing of the connectors an item's removal takes, so the connector backlog keeps it, in order with their changes.
+        if (change.type === 'item.removed') connectorBacklog.hold(change);
         if (!itemBacklog.hold(change)) setNodes((current) => withItemChange(current, change));
       }),
     [setNodes],
@@ -235,7 +237,7 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
           ...placeholderTiles(placeholderCount(search, 'placeholders')),
           ...placeholderStickies(placeholderCount(search, 'stickies')),
         ], withItemChange);
-        setConnectors(connectorBacklog.replayOver(listedConnectors, withConnectorChange));
+        setConnectors(connectorsAfterLoad(listedConnectors, connectorBacklog));
         setNodes(loadedNodes);
         setAgents(loadedAgents);
         setExternals(loadedExternals);

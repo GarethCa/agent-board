@@ -1034,7 +1034,7 @@ describe('clock templates', () => {
     for (let n = 0; n < MAX_CLOCK_TEMPLATES_PER_AGENT; n += 1) await save(`Mine ${n}`);
     await expect(save('One more')).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
-      message: `you have saved ${MAX_CLOCK_TEMPLATES_PER_AGENT} clock templates, the most an agent may: remove one with \`agent-board schedule template remove <name>\`, or save over one of yours`,
+      message: `you have saved ${MAX_CLOCK_TEMPLATES_PER_AGENT} clock templates, the most an agent may: remove one with \`remove_clock_template\` (\`agent-board schedule template remove <name>\`), or save over one of yours`,
     });
     await save('Mine 0');
 

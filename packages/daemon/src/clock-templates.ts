@@ -91,7 +91,7 @@ export function createClockTemplateHost(options: ClockTemplateHostOptions): Cloc
   };
   /** Throws if one more template would be too many: of the agent's (`madeBy`), or of all. */
   const roomFor = (madeBy: string | null) => {
-    const removeOne = 'remove one with `agent-board schedule template remove <name>`, or save over one of yours';
+    const removeOne = 'remove one with `remove_clock_template` (`agent-board schedule template remove <name>`), or save over one of yours';
     if (madeBy !== null) {
       const mine = (countBy.get(madeBy) as { n: number }).n;
       if (mine >= MAX_CLOCK_TEMPLATES_PER_AGENT) throw invalidParams(`you have saved ${mine} clock templates, the most an agent may: ${removeOne}`);

@@ -47,27 +47,27 @@ import { ownTicketBoard } from './ticket-tiles.ts';
 /** A point as typed: `x,y`. Throws `BoardError` for anything else. */
 export function pointOf(text: string, what: string): { x: number; y: number } {
   const match = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(text);
-  if (match === null) throw new BoardError(`${what} is x,y, such as 40,120`);
+  if (match === null) throw BoardError.flagged(`${what} is x,y, such as 40,120`);
   return { x: Number(match[1]), y: Number(match[2]) };
 }
 
 /** A size as typed: `width,height`, each at least 1. */
 export function sizeOf(text: string): { width: number; height: number } {
   const match = /^\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*$/.exec(text);
-  if (match === null || Number(match[1]) < 1 || Number(match[2]) < 1) throw new BoardError('--size is width,height, such as 720,480');
+  if (match === null || Number(match[1]) < 1 || Number(match[2]) < 1) throw BoardError.flagged('--size is width,height, such as 720,480');
   return { width: Number(match[1]), height: Number(match[2]) };
 }
 
 /** An agent note's size as typed: `<width>x<height>` (or `width,height`), between the least and the most a note can be resized to. */
 export function noteSizeOf(text: string): { width: number; height: number } {
   const match = /^\s*(\d+(?:\.\d+)?)\s*[x,×]\s*(\d+(?:\.\d+)?)\s*$/i.exec(text);
-  if (match === null) throw new BoardError('--size is <width>x<height>, such as 360x240');
+  if (match === null) throw BoardError.flagged('--size is <width>x<height>, such as 360x240');
   const size = { width: Number(match[1]), height: Number(match[2]) };
   if (size.width < MIN_AGENT_NOTE_SIZE.width || size.height < MIN_AGENT_NOTE_SIZE.height) {
-    throw new BoardError(`--size is at least ${MIN_AGENT_NOTE_SIZE.width}x${MIN_AGENT_NOTE_SIZE.height}`);
+    throw BoardError.flagged(`--size is at least ${MIN_AGENT_NOTE_SIZE.width}x${MIN_AGENT_NOTE_SIZE.height}`);
   }
   if (size.width > MAX_AGENT_NOTE_SIZE.width || size.height > MAX_AGENT_NOTE_SIZE.height) {
-    throw new BoardError(`--size is at most ${MAX_AGENT_NOTE_SIZE.width}x${MAX_AGENT_NOTE_SIZE.height}`);
+    throw BoardError.flagged(`--size is at most ${MAX_AGENT_NOTE_SIZE.width}x${MAX_AGENT_NOTE_SIZE.height}`);
   }
   return size;
 }
@@ -77,7 +77,7 @@ export function noteLinesOf(value: string | number, clears: boolean): number {
   const lines = typeof value === 'number' ? value : /^\s*\d+\s*$/.test(value) ? Number(value) : Number.NaN;
   if (clears && lines === 0) return 0;
   if (!isLineBudget(lines)) {
-    throw new BoardError(`--lines is a whole number from 1 to ${MAX_AGENT_NOTE_LINES}${clears ? ', or 0 for none' : ''}`);
+    throw BoardError.flagged(`--lines is a whole number from 1 to ${MAX_AGENT_NOTE_LINES}${clears ? ', or 0 for none' : ''}`);
   }
   return lines;
 }
@@ -96,9 +96,9 @@ export interface PlaceOptions {
 /** Checks a place's options before anything connects: throws `BoardError` for a bad one. */
 export function checkPlace(options: PlaceOptions): void {
   if (options.at !== undefined) pointOf(options.at, '--at');
-  if (options.at !== undefined && options.near !== undefined) throw new BoardError('give --at or --near, not both');
-  if (options.side !== undefined && options.near === undefined) throw new BoardError('--side is only with --near');
-  if (options.side !== undefined && !TILE_SIDES.includes(options.side as TileSide)) throw new BoardError(`--side must be ${TILE_SIDES.join(', ')}`);
+  if (options.at !== undefined && options.near !== undefined) throw BoardError.flagged('give --at or --near, not both');
+  if (options.side !== undefined && options.near === undefined) throw BoardError.flagged('--side is only with --near');
+  if (options.side !== undefined && !TILE_SIDES.includes(options.side as TileSide)) throw BoardError.flagged(`--side must be ${TILE_SIDES.join(', ')}`);
 }
 
 /** The tile or note `text` names: an agent, a shell or an item. */
@@ -189,7 +189,7 @@ export function placeOption(value: string): Record<string, string> {
       .filter((pair) => pair !== '')
       .map((pair) => {
         const [kind, placement, ...rest] = pair.split('=').map((part) => part.trim());
-        if (kind === undefined || placement === undefined || kind === '' || placement === '' || rest.length > 0) throw new BoardError(`--place takes kind=placement pairs, as notes=sidebar,clocks=top: not ${pair}`);
+        if (kind === undefined || placement === undefined || kind === '' || placement === '' || rest.length > 0) throw BoardError.flagged(`--place takes kind=placement pairs, as notes=sidebar,clocks=top: not ${pair}`, `\`placements\` takes kind=placement pairs, as notes=sidebar,clocks=top: not ${pair}`);
         return [kind, placement] as const;
       }),
   );
@@ -197,13 +197,13 @@ export function placeOption(value: string): Record<string, string> {
 
 /** Checks `arrange`'s options before anything connects. */
 export function checkArrange(options: ArrangeOptions): void {
-  if (options.by !== undefined && !(ARRANGE_BYS as readonly string[]).includes(options.by)) throw new BoardError(`--by must be ${ARRANGE_BYS.join(', ')}`);
+  if (options.by !== undefined && !(ARRANGE_BYS as readonly string[]).includes(options.by)) throw BoardError.flagged(`--by must be ${ARRANGE_BYS.join(', ')}`);
   if (options.layout !== undefined && !(ARRANGE_LAYOUTS as readonly string[]).includes(options.layout)) {
-    throw new BoardError(`--layout must be ${ARRANGE_LAYOUTS.join(', ')}`);
+    throw BoardError.flagged(`--layout must be ${ARRANGE_LAYOUTS.join(', ')}`);
   }
-  if (options.auto !== undefined && options.auto !== 'on' && options.auto !== 'off') throw new BoardError('--auto must be on or off');
-  checkPlacements(options.place ?? {}, '--place', (message) => new BoardError(message));
-  if (options.once === true && options.place === undefined) throw new BoardError('--once is for --place: give where to place each kind for this arrange only');
+  if (options.auto !== undefined && options.auto !== 'on' && options.auto !== 'off') throw BoardError.flagged('--auto must be on or off');
+  checkPlacements(options.place ?? {}, '--place', (message) => BoardError.flagged(message));
+  if (options.once === true && options.place === undefined) throw BoardError.flagged('--once is for --place: give where to place each kind for this arrange only');
 }
 
 /** The ref of a map's thing, by its key (`agent:<id>`, `item:<id>`); one of no ref kind as it is. */
@@ -495,11 +495,11 @@ export interface NoteOptions extends PlaceOptions {
 /** Checks `note add`'s options before anything connects. */
 export function checkNote(options: Omit<NoteOptions, 'text'>): void {
   checkPlace(options);
-  if (options.kind !== undefined && !(NOTE_KINDS as readonly string[]).includes(options.kind)) throw new BoardError(`--kind must be ${NOTE_KINDS.join(' or ')}`);
+  if (options.kind !== undefined && !(NOTE_KINDS as readonly string[]).includes(options.kind)) throw BoardError.flagged(`--kind must be ${NOTE_KINDS.join(' or ')}`);
   if (options.lines !== undefined) {
     noteLinesOf(options.lines, false);
     // Any kind given makes a sticky or a text, not an agent note.
-    if (options.kind !== undefined) throw new BoardError('--lines is only for an agent note');
+    if (options.kind !== undefined) throw BoardError.flagged('--lines is only for an agent note');
   }
 }
 
@@ -539,7 +539,7 @@ function noteId(refs: BoardRefs, text: string, caller: BoardCaller | null): stri
 /** `note edit`: the text, colour, size (`<w>x<h>`) or line budget (`0` for none) of a note the caller (or its crew) made; size and lines are an agent note's. */
 export async function editNote(session: BoardSession, ref: string, options: { text?: string; color?: string; size?: string; lines?: string | number }): Promise<BoardView> {
   const { size, lines, ...fields } = options;
-  if (size !== undefined && lines !== undefined) throw new BoardError('give --size or --lines, not both');
+  if (size !== undefined && lines !== undefined) throw BoardError.flagged('give --size or --lines, not both');
   const budget = lines === undefined ? undefined : noteLinesOf(lines, true);
   const refs = new BoardRefs(await readEveryBoard(session.client));
   const item = await session.client.call('orchestrator.editNote', {
@@ -567,7 +567,7 @@ export async function removeNote(session: BoardSession, ref: string): Promise<Bo
 export async function deleteItem(session: BoardSession, ref: string, options: { force?: boolean; ask?: boolean; timeoutMs?: number }): Promise<BoardView> {
   const refs = new BoardRefs(await readEveryBoard(session.client));
   const object = refs.resolve(ref, session.caller);
-  if (object.kind !== 'item') throw new BoardError(`${ref} is a ${object.kind}, not a board item${object.kind === 'agent' ? ': close --remove removes a tile' : ''}`);
+  if (object.kind !== 'item') throw BoardError.flagged(`${ref} is a ${object.kind}, not a board item${object.kind === 'agent' ? ': close --remove removes a tile' : ''}`, `${ref} is a ${object.kind}, not a board item${object.kind === 'agent' ? ': `close` with `remove: true` removes a tile' : ''}`);
   const result = await session.client.call('orchestrator.deleteItem', {
     token: session.token,
     id: object.item.id,
@@ -783,7 +783,7 @@ export async function removeConnector(session: BoardSession, ref: string): Promi
  * cards there, which stay put; nothing on the main board moves. It takes none of a zone's arrange options.
  */
 async function arrangeTicket(session: BoardSession, refs: BoardRefs, ticket: string, options: ArrangeOptions): Promise<BoardView> {
-  if (Object.values(options).some((value) => value !== undefined)) throw new BoardError("arrange of a ticket's board takes no --by, --layout, --auto, --place, --once or --all: they are a zone's");
+  if (Object.values(options).some((value) => value !== undefined)) throw BoardError.flagged("arrange of a ticket's board takes no --by, --layout, --auto, --place, --once or --all: they are a zone's");
   const result = await session.client.call('orchestrator.arrangeTicket', { token: session.token, ticket });
   const name = ticketBoardName(refs, ticket);
   const moved = result.moved.map((each) => `  ${label(refs, { kind: 'agent', id: each.sessionId })} ${where(each.x, each.y)}`);
@@ -798,7 +798,7 @@ async function arrangeTicket(session: BoardSession, refs: BoardRefs, ticket: str
  * for an orchestrator of the whole board. It takes none of a zone's arrange options.
  */
 async function arrangeWholeBoard(session: BoardSession, options: ArrangeOptions): Promise<BoardView> {
-  if (Object.values(options).some((value) => value !== undefined)) throw new BoardError('arrange board takes no --by, --layout, --auto, --place, --once or --all: they are a zone\'s');
+  if (Object.values(options).some((value) => value !== undefined)) throw BoardError.flagged('arrange board takes no --by, --layout, --auto, --place, --once or --all: they are a zone\'s');
   const result = await session.client.call('orchestrator.arrangeBoard', { token: session.token });
   const refs = new BoardRefs(await readEveryBoard(session.client));
   const zones = result.zones.map((each) => `  ${refs.of('zone', each.zoneId)} ${refs.board.zones.find((zone) => zone.id === each.zoneId)?.name ?? ''} ${where(each.x, each.y)}`);
