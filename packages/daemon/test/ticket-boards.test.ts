@@ -1,5 +1,6 @@
 // A ticket's board: board items that sit on a ticket tile's own board, not the main board. Listed per level, moved in
 // and out, read by the ticket's agents, and gone with the ticket's chat.
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
@@ -203,12 +204,14 @@ describe("a ticket's board when its chat goes", () => {
     const leadToken = await tokenOf(setup, lead.sessionId);
     const asLead = await connectTestClient(setup.daemon);
     const chat = await asLead.call('orchestrator.spawn', { token: leadToken, zoneId: setup.zone.id, name: 'chat', ticketChat: true });
-    // A helper the lead did not start holds the close back.
-    await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'builder', ticket: chat.sessionId, ...SIZE });
+    // A helper the lead did not start, with unsaved work, holds the close back.
+    const builder = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'builder', ticket: chat.sessionId, ...SIZE });
+    writeFileSync(join(builder.worktree, 'draft.txt'), 'unsaved');
     const nested = await setup.client.call('item.create', { ...NOTE, zoneId: null, ticket: chat.sessionId, x: 0, y: 0 });
-    await expect(asLead.call('orchestrator.close', { token: leadToken, sessionId: chat.sessionId, remove: true })).rejects.toThrow(/a helper you did not start/);
+    await expect(asLead.call('orchestrator.close', { token: leadToken, sessionId: chat.sessionId, remove: true })).rejects.toThrow(/a helper you did not start \(builder\), and its worktree has 1 uncommitted file/);
     expect(ids(await setup.client.call('item.list', { ticket: chat.sessionId }))).toEqual([nested.id]);
 
+    rmSync(join(builder.worktree, 'draft.txt'));
     await setup.client.call('orchestrator.close', { sessionId: chat.sessionId });
     await gone(setup, nested.id);
     expect(await setup.client.call('item.list', { ticket: chat.sessionId })).toEqual([]);

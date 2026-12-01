@@ -23,7 +23,7 @@ export interface BoardCommands {
    * the tile once it is there, if nothing else has it then (⌘K's pick, for Esc to be the tile's, not the board's).
    */
   showTile(tile: TileRef, options?: { focus?: boolean }): boolean;
-  /** Opens the tile as Enter on it does once selected: its session window, or expanded in place, as the setting says. */
+  /** Opens the tile as a double-click on it does: an agent's pop-up, its session window, or expanded in place, as the setting says. */
   openTile(tile: TileRef): boolean;
   /**
    * Pops the agent's tile up in the pop-up's place, or brings its window forward if it is popped out. False for what

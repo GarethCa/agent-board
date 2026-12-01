@@ -177,8 +177,6 @@
   --frost: color-mix(in srgb, var(--state-hibernated) 8%, transparent);
   --frost-mark: var(--state-hibernated-ink);
   --frost-edge: color-mix(in srgb, var(--state-hibernated) 70%, var(--border));
-  --frost-watermark: var(--state-hibernated);
-  --frost-watermark-opacity: 0.05; /* the big glyph in a frozen tile's corner: faint, under its text */
   /* The other frozen kinds, each its own soft tint of the same frost, its edge kept near grey, its mark in its own
      ink (held to 3:1, its text to AA, as above). Scheduled comes back by itself: the slate with a little blue, a clock.
      Done is over: a plain grey from the muted text, a tick (not the restart-stopped slate, which is Paused, nor the
@@ -197,7 +195,6 @@
   --frost-exited-fill: color-mix(in srgb, var(--warning-soft) 45%, var(--frost-exited-base));
   --frost-exited: color-mix(in srgb, var(--warning) 6%, transparent);
   --frost-exited-edge: color-mix(in srgb, var(--warning) 14%, var(--frost-done-edge));
-  --frost-exited-watermark: var(--warning);
   /* Its warning glyph in the failed red, not its ink: a glyph needs 3:1, and the ink, kept for its words, is darker. */
   --frost-exited-mark: var(--state-failed);
   /* An exited tile's red word and error line: the failed ink taken towards the text, so it reads at AA on the clay in
@@ -1008,7 +1005,6 @@
   --icon-sm: 14px; /* in a button or menu row */
   --icon-md: 16px; /* in a medium icon button, or on its own */
   --icon-lg: 18px; /* on a toolbar tool */
-  --frost-watermark-size: 94px; /* a frozen tile's faint glyph in its corner */
   --size-check: 16px; /* a checkbox or radio */
   --size-switch: 30px; /* a switch's track width */
   --size-switch-height: 18px;
@@ -1403,7 +1399,6 @@
   --state-hibernated: #9fb0e6;
   --state-hibernated-ink: #9fb0e6;
   --state-hibernated-soft: #262b3d;
-  --frost-watermark-opacity: 0.07;
   /* On the dark, the blue lightens what it tints: a lighter share, so its text keeps AA in the dimmest packs. */
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);

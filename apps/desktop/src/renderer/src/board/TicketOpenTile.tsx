@@ -16,7 +16,9 @@ import { EXPANDED_MAX_SIZE, EXPANDED_MIN_SIZE, resizeAllowed, type ExpandedParen
 import { FrostMark } from './FrostMark';
 import { withoutRename } from './menu-model';
 import { frostedClasses } from './paused';
-import { TileActionsContext, type TileProps } from './tile';
+import { ClickOpensContext, TileActionsContext, type TileProps } from './tile';
+import { openAgentTile } from './click-opens';
+import { tileNodeId } from './tiles';
 import { stopPropagation, TileMenu } from './tile-parts';
 import { ticketFace } from './ticket-tile';
 import { HELPER_ICONS, HelperCard, OneButton, TicketViewSwitch, useSwitchTicketView, useTicketView, viewRows } from './ticket-parts';
@@ -52,7 +54,11 @@ export function TicketOpenTile(props: TicketOpenTileProps) {
 function TicketOpenTileShown({ id, tile, parent, standIn }: TicketOpenTileProps) {
   const chat = tile.agent!;
   const helpers = tile.helpers ?? [];
-  const { collapse, expand, resizeExpanded, openAgent, openPullRequest, wakeAgent, setTicketView, readWatches } = useContext(TileActionsContext);
+  const tileActions = useContext(TileActionsContext);
+  const { collapse, expand, resizeExpanded, openAgent, openPullRequest, wakeAgent, setTicketView, readWatches } = tileActions;
+  const clickOpens = useContext(ClickOpensContext);
+  /** One that asks from outside the ticket opens as a double-click on its tile does: its pop-up by default. */
+  const openAsClicked = (agent: Agent) => openAgentTile(clickOpens, tileActions, tileNodeId('agent', agent.sessionId), agent);
   const shows = useNeedsYouShows();
   const face = ticketFace(chat, helpers, shows, { simplified: useSimplified() });
   const view = useTicketView(id);
@@ -163,7 +169,7 @@ function TicketOpenTileShown({ id, tile, parent, standIn }: TicketOpenTileProps)
         {face.button !== undefined && (
           <OneButton
             button={face.button}
-            onOpen={() => (face.asker === chat ? show(undefined) : showOrOpen(face.asker, helpers, show, openAgent))}
+            onOpen={() => (face.asker === chat ? show(undefined) : showOrOpen(face.asker, helpers, show, openAsClicked))}
             onMerge={() => face.pr !== undefined && openPr(face.pr)}
             onWake={() => wakeAgent(face.asker)}
             onRead={() => readWatches(chat.sessionId)}
@@ -195,9 +201,9 @@ function TicketOpenTileShown({ id, tile, parent, standIn }: TicketOpenTileProps)
 }
 
 /** What the one button opens for a helper that asks: that helper, shown in the tile. */
-function showOrOpen(asker: Agent, helpers: readonly Agent[], show: (sessionId: string) => void, openAgent: (agent: Agent) => void) {
+function showOrOpen(asker: Agent, helpers: readonly Agent[], show: (sessionId: string) => void, open: (agent: Agent) => void) {
   if (helpers.includes(asker)) show(asker.sessionId);
-  else openAgent(asker);
+  else open(asker);
 }
 
 /** The line over a helper shown in place of the chat: back to the ticket's chat, then the helper's name. */

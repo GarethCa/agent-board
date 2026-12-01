@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.7.7 (2026-12-01)
+
+- The release check is green again: the open-route guard is a listed scanner, and the Simplified pane counts the tiles' Open buttons
+- A group's tiles line up with the tiles beside them in a zone in clusters
+- Every way into an agent opens it as a double-click does; ⌘K moves the board, or switches the pop-up
+- A frozen tile loses its big background glyph, keeps the small mark by its name
+- A reviewer of a branch that changes project config starts under the repo's own config
+- An agent removes a finished, saved agent it didn't start without asking, and says which check failed when it must ask
+- A clock never lands on a tile: placed in its zone's turn with new agents, beside its agent on the first free side, a zone's own in its first free spot
+- Intake flows run in the daemon, item by item, each keeping a trail of why
+
 ## v0.7.6 (2026-11-29)
 
 - Ticket tiles start without an issue again, and specs broken by the agent view move to it

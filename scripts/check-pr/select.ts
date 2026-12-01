@@ -33,6 +33,7 @@ export const SCANNERS: ReadonlyArray<{ tests: readonly string[]; globs: readonly
       'apps/desktop/src/renderer/src/chrome/traffic-lights-zone.test.ts',
       'apps/desktop/src/renderer/src/demo/demo-mode.test.ts',
       'apps/desktop/src/renderer/src/board/board-background.test.ts',
+      'apps/desktop/src/renderer/src/board/click-opens.test.ts',
       'apps/desktop/src/renderer/src/board/hybrid-tile-body.test.ts',
       'apps/desktop/src/renderer/src/board/popup-view-switch.test.ts',
       'apps/desktop/src/renderer/src/board/use-shrinking-line.test.ts',

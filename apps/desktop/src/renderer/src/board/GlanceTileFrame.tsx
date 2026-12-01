@@ -31,7 +31,7 @@ import { quickAskOf, tileDialogOf } from './quick-ask';
 import { TileQuickAsk } from './TileQuickAsk';
 import { TileDialogAsk } from './DialogQuickAsk';
 import { HandPlacedMark } from './HandPlacedMark';
-import { FrostMark, FrostWatermark } from './FrostMark';
+import { FrostMark } from './FrostMark';
 import { frostedClasses } from './paused';
 
 export type GlanceTileProps = { id: string; selected: boolean; agent: Agent } & Pick<TileData, 'repo' | 'from' | 'crew' | 'crewFlags' | 'implementer' | 'helpers'>;
@@ -162,10 +162,10 @@ export function GlanceTileFrame({
       quick !== undefined ? (
         <TileQuickAsk sessionId={asker.sessionId} name={asker.name} ask={quick} />
       ) : dialog !== undefined ? (
-        <TileDialogAsk sessionId={asker.sessionId} name={asker.name} prompt={dialog} onOpen={() => answerTicket(clickOpens, tileActions, agent, asker)} />
+        <TileDialogAsk sessionId={asker.sessionId} name={asker.name} prompt={dialog} onOpen={() => answerTicket(clickOpens, tileActions, id, agent, asker)} />
       ) : face.action !== null ? (
         // The chat's own ask (its Answer) comes before the ticket's button, which shows while the chat asks nothing.
-        <CalmButton action={face.action} agent={asker} actions={tileActions} open={asker === agent ? open : () => answerTicket(clickOpens, tileActions, agent, asker)} className="glance-tile-action" />
+        <CalmButton action={face.action} agent={asker} actions={tileActions} open={asker === agent ? open : () => answerTicket(clickOpens, tileActions, id, agent, asker)} className="glance-tile-action" />
       ) : own?.button !== undefined ? (
         <TicketAskButton chat={agent} own={own} button={own.button} actions={tileActions} className="glance-tile-action" />
       ) : null,
@@ -230,7 +230,6 @@ export function GlanceTileFrame({
         title={card !== undefined ? undefined : agentTileTip(clickOpens)}
         onDoubleClick={open}
       >
-        <FrostWatermark agent={agent} />
         {children(parts)}
         {crew !== undefined && (
           <span className="hybrid-tile-crew-count" data-testid="crew-count" title={`It started ${crew} agent${crew === 1 ? '' : 's'} on the board`}>

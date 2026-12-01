@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { answerTicket, clickOpensFrom, defaultClickOpens, OPEN_TILE_WINDOW_PATH, openAgentTile, tileOpenAction } from './click-opens';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { agentOpenRoute, answerTicket, clickOpensFrom, defaultClickOpens, OPEN_TILE_WINDOW_PATH, openAgentTile, tileOpenAction } from './click-opens';
 import { expandTile, keptOnBoard } from './expanded';
 
 describe('the click setting', () => {
@@ -68,7 +71,12 @@ describe("opening an agent's tile", () => {
     expect(calls).toEqual(['popUp s1', 'openAgent s1', 'openAgent s1', 'expand agent:s1']);
   });
 
-  it('brings a tile pinned expanded forward, not into its window or pop-up, when opening it (Enter, ⌘K ↵)', () => {
+  it('says what it opened, for a caller with a tab or a Review to ask of it', () => {
+    const agent = { sessionId: 's1' };
+    expect((['popup', 'window', 'maximised', 'expand'] as const).map((setting) => openAgentTile(setting, actions, 'agent:s1', agent))).toEqual(['popup', 'window', 'window', 'expand']);
+  });
+
+  it('brings a tile pinned expanded forward, not into its window or pop-up, when opening it (Enter, ⌘K ⌘↵, a notification)', () => {
     expect(keptOnBoard('pinned', new Set(['pinned']), expandTile([], 'pinned'), OPEN_TILE_WINDOW_PATH)).toBe(true);
   });
 });
@@ -78,26 +86,74 @@ describe("a ticket tile's Answer", () => {
   const actions = {
     popUp: (agent: { sessionId: string }, _path?: undefined, on?: string) => calls.push(on === undefined ? `popUp ${agent.sessionId}` : `popUp ${agent.sessionId} on ${on}`),
     openAgent: (agent: { sessionId: string }) => calls.push(`openAgent ${agent.sessionId}`),
+    expand: (nodeId: string) => calls.push(`expand ${nodeId}`),
   };
   const chat = { sessionId: 'chat' };
   const helper = { sessionId: 'builder' };
 
   it('opens the pop-up on the helper that asks, under the pop-up setting', () => {
     calls.length = 0;
-    answerTicket('popup', actions, chat, helper);
+    answerTicket('popup', actions, 'agent:chat', chat, helper);
     expect(calls).toEqual(['popUp chat on builder']);
   });
 
   it('opens the pop-up on its chat when the chat is the one that asks', () => {
     calls.length = 0;
-    answerTicket('popup', actions, chat, chat);
+    answerTicket('popup', actions, 'agent:chat', chat, chat);
     expect(calls).toEqual(['popUp chat']);
   });
 
-  it("opens the asker's session window under the other settings", () => {
+  it("opens the asker's session window under the window settings, and expands the ticket's tile under the expand one", () => {
     calls.length = 0;
-    answerTicket('window', actions, chat, helper);
-    answerTicket('expand', actions, chat, helper);
-    expect(calls).toEqual(['openAgent builder', 'openAgent builder']);
+    answerTicket('window', actions, 'agent:chat', chat, helper);
+    answerTicket('maximised', actions, 'agent:chat', chat, helper);
+    answerTicket('expand', actions, 'agent:chat', chat, helper);
+    expect(calls).toEqual(['openAgent builder', 'openAgent builder', 'expand agent:chat']);
+  });
+});
+
+describe('opening an agent from outside its tile', () => {
+  it('goes where a double-click on its tile goes, under each setting', () => {
+    const routes = (['popup', 'window', 'maximised', 'expand'] as const).map((setting) => agentOpenRoute(setting, { onTicketBoard: false }));
+    expect(routes).toEqual(['popup', 'window', 'window', 'expand']);
+  });
+
+  it("opens a helper shown on its ticket's board in its window there, under any setting", () => {
+    for (const setting of ['popup', 'window', 'maximised', 'expand'] as const) expect(agentOpenRoute(setting, { onTicketBoard: true })).toBe('ticket-window');
+  });
+
+  // Every other way in (a notification, Needs you, the sessions list, ⌘K ⌘↵, the cards, an Open button, a tab asked
+  // for) goes through the board's one way in, which follows `agentOpenRoute`: a call of an agent's session window,
+  // straight is one of these, each an explicit ask for the window or one that already goes the board's way.
+  it("opens an agent's session window straight, or hands that on, only where it is asked for", () => {
+    const allowed: Record<string, number> = {
+      // The board's one way in: its window route, a helper on its ticket's board (and its ticket's board's own Open), and
+      // one popped out brought forward.
+      'board/Board.tsx': 4,
+      // `openAgentTile`'s and a ticket's Answer's window route, under the window settings.
+      'board/click-opens.ts': 2,
+      // ⌥-click on a helper's card, and on a helper's tab: the window asked for. A helper out in its own window, brought
+      // forward.
+      'board/TicketOpenTile.tsx': 1,
+      'board/agent-view/AgentView.tsx': 2,
+      // ⋯'s Open window, under the expand setting.
+      'board/menu-model.tsx': 1,
+      // The board's own, which opens as set.
+      'board/items/QueueGoThrough.tsx': 1,
+      'board/items/QueueNode.tsx': 1,
+      'board/items/CrewCardNode.tsx': 1,
+      'board/items/StagesNode.tsx': 1,
+    };
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const found: Record<string, number> = {};
+    for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) continue;
+      const path = join(entry.parentPath, entry.name);
+      // A call, not a declaration of one (`openAgent(agent: Agent): void`), or one handed on (`onOpen={openAgent}`).
+      const text = readFileSync(path, 'utf8');
+      const calls = (text.match(/\bopenAgent\((?!\w+: )/g)?.length ?? 0) + (text.match(/(?:=\{|\w: )openAgent\b(?!\()/g)?.length ?? 0);
+      if (calls > 0) found[relative(root, path)] = calls;
+    }
+    expect(found).toEqual(allowed);
   });
 });

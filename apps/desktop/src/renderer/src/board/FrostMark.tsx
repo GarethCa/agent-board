@@ -11,11 +11,11 @@ const MARK_TITLE: Record<FrozenKind, string> = {
   exited: 'Exited on an error: Wake, or a message, starts it again',
 };
 
-/** A clock face with its hands at `at` (a wake time), for the head's mark and the watermark. */
-function ClockFace({ at, className }: { at: string | null; className?: string }) {
+/** A clock face with its hands at `at` (a wake time), for the head's mark. */
+function ClockFace({ at }: { at: string | null }) {
   const { hour, minute } = clockHands(at);
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
       <circle cx="12" cy="12" r="10" />
       <line x1="12" y1="12" x2="12" y2="7" transform={`rotate(${hour} 12 12)`} />
       <line x1="12" y1="12" x2="12" y2="5" transform={`rotate(${minute} 12 12)`} />
@@ -35,10 +35,10 @@ export function clockHands(at: string | null): { hour: number; minute: number } 
 }
 
 /** The kind's glyph: a snowflake, a clock at its wake time, a tick or a warning. */
-function KindGlyph({ kind, at, className }: { kind: FrozenKind; at: string | null; className?: string }) {
-  if (kind === 'scheduled') return <ClockFace className={className} at={at} />;
+function KindGlyph({ kind, at }: { kind: FrozenKind; at: string | null }) {
+  if (kind === 'scheduled') return <ClockFace at={at} />;
   const Glyph = kind === 'paused' ? Snowflake : kind === 'done' ? Check : TriangleAlert;
-  return <Glyph className={className} aria-hidden />;
+  return <Glyph aria-hidden />;
 }
 
 /**
@@ -52,20 +52,6 @@ export function FrostMark({ agent }: { agent: FrostFacts }) {
   const title = kind === 'paused' && agent.state === 'stopped-by-restart' ? 'Stopped by a restart: Wake starts it again' : MARK_TITLE[kind];
   return (
     <span className="tile-frost-mark" data-testid="tile-frost-mark" data-kind={kind} aria-hidden title={title}>
-      <KindGlyph kind={kind} at={agent.schedule?.nextRunAt ?? null} />
-    </span>
-  );
-}
-
-/**
- * A frozen agent's watermark: its kind's glyph, large and faint in the tile's bottom-right corner, under its text and
- * clipped by the tile. It never moves and takes no pointer.
- */
-export function FrostWatermark({ agent }: { agent: FrostFacts }) {
-  const kind = frozenKind(agent, useNeedsYouShows());
-  if (kind === undefined) return null;
-  return (
-    <span className="tile-frost-watermark" data-testid="tile-frost-watermark" data-kind={kind} aria-hidden>
       <KindGlyph kind={kind} at={agent.schedule?.nextRunAt ?? null} />
     </span>
   );

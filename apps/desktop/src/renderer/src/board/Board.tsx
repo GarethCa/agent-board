@@ -190,7 +190,7 @@ import { useSnapping } from './editing/use-snapping';
 import { keptOnBoard as keptOnBoardOf, tidySize, VIEW_FOLLOW_DELAY_MS } from './expanded';
 import { expandedTrace, FIT_NOTED_MS } from './expanded-trace';
 import { movingLayer } from './moving-layer';
-import { OPEN_TILE_WINDOW_PATH, tileOpenAction } from './click-opens';
+import { agentOpenRoute, OPEN_TILE_WINDOW_PATH, tileOpenAction } from './click-opens';
 import { AgentPopup } from './AgentPopup';
 import { poppedOutOf, popUpEnded, popUpHelpers, popUpPlan, popUpShown } from './agent-popup';
 import { focusTile, pulseTile } from './tile-attention';
@@ -334,6 +334,9 @@ const DRAFTED_TOAST_MS = 15000;
 
 /** How long a tile's hidden connections stay shown after the pointer leaves it, to reach one. */
 const HOVER_GRACE_MS = 400;
+/** What opening an agent from outside its tile opened: nothing, when the pop-up refused or a folded zone was shown instead. */
+type AgentOpened = 'popup' | 'window' | 'expand' | 'none';
+
 const edgeTypes: EdgeTypes = { connector: ConnectorEdge, [BRIEF_EDGE_TYPE]: BriefEdge, [FLOW_EDGE_TYPE]: AgentFlowEdge, [TETHER_EDGE_TYPE]: TetherEdge };
 
 /**
@@ -554,6 +557,8 @@ function BoardView() {
   usePrefabs();
   /** Set once the expanded tiles are: a pinned expanded agent's tile is shown in place of its session window. */
   const keptOnBoard = useRef<KeptOnBoard>(() => false);
+  /** Set once the board's commands are: opens an agent as a double-click on its tile does (`openAgentAsSet`). */
+  const openAsSet = useRef<(agent: Agent) => AgentOpened>(() => 'none');
   const { windows, windowsRestored, windowsRef, showWindow, closeWindow, minimiseWindow, popOut, popOutTabWindow, openShell, openAgent, poppedOut, onShellChange } = useBoardWindows(keptOnBoard);
   // Read when ⌘K opens a reviewer beside its pull request.
   const rounds = useReviews();
@@ -957,14 +962,14 @@ function BoardView() {
   // A line cut short on a queue or a steps card shows whole, laid over it, while it is pointed at or focused.
   useEffect(() => (container.current === null ? undefined : installWholeLines(container.current)), []);
 
-  // A notification's click opens its agent's session window, or brings it forward if it is popped out.
+  // A notification's click opens its agent as a double-click on its tile does, or brings it forward if it is popped out.
   useEffect(() => window.agentBoard.agents.onOpenRequested(setOpenRequest), []);
   useEffect(() => {
     if (!loaded || openRequest === undefined) return;
     const agent = agents.find((known) => known.sessionId === openRequest);
-    if (agent !== undefined) openAgent(agent);
+    if (agent !== undefined) openAsSet.current(agent);
     setOpenRequest(undefined);
-  }, [loaded, agents, openRequest, openAgent]);
+  }, [loaded, agents, openRequest]);
 
   // The resizer reports its last size around when the layout is saved, so a zone left smaller than its tiles is grown
   // again once the resize is over.
@@ -1352,13 +1357,16 @@ function BoardView() {
         const route = reviewRoute(implementer, popUpHolds.current, poppedOut(implementer));
         if (route === 'pop-out') return void window.agentBoard.windows.askReview(implementer);
         if (route === 'pop-up') return requestPopUpReview(implementer);
-        requestReviewTab(implementer);
-        openAgent(agent);
+        // Opened as a double-click opens it: the window, the pop-up or the tile expanded goes to its Review once it is
+        // up. Nothing opened (a folded zone shown instead), nothing is asked.
+        const opened = openAsSet.current(agent);
+        if (opened === 'window') requestReviewTab(implementer);
+        else if (opened !== 'none') requestPopUpReview(implementer, { opening: true });
       },
       openTab(agent, tab) {
         const show = (tabId: string) => {
           if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, tabSurface(tabId));
-          openAgent(agent);
+          openAsSet.current(agent);
         };
         if (tab !== undefined) return show(tab);
         window.agentBoard.shells.createTab({ kind: 'agent', id: agent.sessionId }).then((shell) => show(shell.id), report('open a shell'));
@@ -1369,20 +1377,20 @@ function BoardView() {
         if (surface === undefined) return void window.agentBoard.trackers.openLink(pr.url).catch(report('open the link'));
         if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, surface);
         // Its expanded tile shows its tabs as its window would, and takes the request there.
-        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAgent(agent);
+        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
       },
       openGate(agent, run) {
         if (run) void window.agentBoard.gates.run(agent.sessionId).catch(report('run the gate'));
         if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, gateSurfaceOf(agent.sessionId));
-        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAgent(agent);
+        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
       },
       openPlan(agent) {
         if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, planSurfaceOf(agent.sessionId));
-        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAgent(agent);
+        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
       },
       openDoc(agent, document) {
         if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, documentSurfaceOf(document));
-        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAgent(agent);
+        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
       },
       retryStart(start) {
         if (start.confirm) return setConfirmingStart(start);
@@ -3374,13 +3382,46 @@ function BoardView() {
     },
     [editing.selection],
   );
+  /**
+   * Opens the agent as a double-click on its tile does, where `agentOpenRoute` says: its pop-up by default, else its
+   * session window or its tile expanded, as the setting says; a helper on a ticket's board in its window there. Every
+   * way into an agent comes here: a notification, Needs you, the running count, the sessions list, the master's panel,
+   * ⌘K ⌘↵, a card's Open, a tab asked for. Says what opened.
+   */
+  const openAgentAsSet = useCallback(
+    (agent: Agent): AgentOpened => {
+      const level = levelOf(agent.sessionId, agentsRef.current, levelRef.current, zoomsIn);
+      const route = agentOpenRoute(clickOpens, { onTicketBoard: level !== null });
+      if (route === 'ticket-window' && level !== null) {
+        showOnTicket(level, memberNodeId(agent.sessionId));
+        openAgent(agent);
+        return 'window';
+      }
+      toMainBoard();
+      if (route === 'window') {
+        openAgent(agent);
+        return 'window';
+      }
+      // The pop-up and the tile expanded are on the board, over the tile, selected: a helper its ticket holds is drawn
+      // on its ticket's tile, which pops up on its tab.
+      const nodeId = tileNodeId('agent', drawnIn(agentsRef.current, agent.sessionId));
+      if (getInternalNode(nodeId) !== undefined) selectOnly(new Set([nodeId]));
+      if (route === 'popup') return tileActions.popUp(agent, OPEN_TILE_WINDOW_PATH) ? 'popup' : 'none';
+      // A tile in a folded zone is not there to expand: its zone is shown.
+      if (showFoldedHome(nodeId, flyTo)) return 'none';
+      tileActions.expand(nodeId);
+      return 'expand';
+    },
+    [clickOpens, tileActions, openAgent, showOnTicket, toMainBoard, zoomsIn, getInternalNode, selectOnly, flyTo],
+  );
+  openAsSet.current = openAgentAsSet;
   const boardCommands = useMemo<BoardCommands>(
     () => ({
       openSession(sessionId) {
         const shell = shellWithPane(shellsRef.current, sessionId);
         const agent = agentsRef.current.find((known) => known.sessionId === sessionId);
         if (shell !== undefined) openShell(shell);
-        else if (agent !== undefined) openAgent(agent);
+        else if (agent !== undefined) openAgentAsSet(agent);
         return shell !== undefined || agent !== undefined;
       },
       selectNode(nodeId) {
@@ -3440,12 +3481,9 @@ function BoardView() {
         return true;
       },
       openTile({ kind, id }) {
-        // A helper on a ticket's board opens in its window there: it has no tile here to expand.
         const agent = kind === 'agent' ? agentsRef.current.find((known) => known.sessionId === id) : undefined;
-        const level = agent !== undefined ? levelOf(id, agentsRef.current, levelRef.current, zoomsIn) : null;
-        if (agent !== undefined && level !== null) {
-          showOnTicket(level, memberNodeId(id));
-          openAgent(agent);
+        if (agent !== undefined) {
+          openAgentAsSet(agent);
           return true;
         }
         toMainBoard();
@@ -3468,7 +3506,7 @@ function BoardView() {
       openSurface(surface, beside) {
         const opening = boardOpening(surface, switcherBoard(beside), poppedOut);
         if (opening.opens === 'window') {
-          openAgent(opening.host);
+          openAgentAsSet(opening.host);
           requestTab(opening.host.sessionId, opening.surface, { beside });
           return true;
         }
@@ -3507,19 +3545,9 @@ function BoardView() {
         if (prefab !== undefined) setCrewFlow({ kind: 'prompt', prefab, suggested });
       },
     }),
-    [getNodes, getInternalNode, zoneLayouts, openShell, openAgent, report, selectOnly, bringIntoView, flyTo, clickOpens, tileActions, collapse, boardCentre, unfoldStack, showOnTicket, toMainBoard, zoomsIn, switcherBoard, poppedOut, moveTab, popOutTabWindow],
+    [getNodes, getInternalNode, zoneLayouts, openShell, openAgentAsSet, report, selectOnly, bringIntoView, flyTo, clickOpens, tileActions, collapse, boardCentre, unfoldStack, showOnTicket, toMainBoard, zoomsIn, switcherBoard, poppedOut, moveTab, popOutTabWindow],
   );
   useProvideBoardCommands(loaded ? boardCommands : undefined);
-  /** Opens the agent's window from Needs you, the running count or the master's panel, on the level it is on. */
-  const goToAgent = useCallback(
-    (agent: Agent) => {
-      const level = levelOf(agent.sessionId, agentsRef.current, levelRef.current, zoomsIn);
-      if (level === null) toMainBoard();
-      else showOnTicket(level, memberNodeId(agent.sessionId));
-      openAgent(agent);
-    },
-    [openAgent, showOnTicket, toMainBoard, zoomsIn],
-  );
 
   // A crew may start in a zone out of view, and its builder's tile is all there is of it yet: shown once it is there.
   useEffect(() => {
@@ -3544,8 +3572,14 @@ function BoardView() {
     else if (boardRequest.kind === 'agent') {
       const agent = agentsRef.current.find((known) => known.sessionId === boardRequest.sessionId);
       if (agent !== undefined) doBoardAgentAction(tileActions, agent, boardRequest.action);
-    } else showWindow(boardRequest.target);
-  }, [loaded, boardRequest, boardCommands, showWindow, crewFlow, openPrefab, openDraftById, tileActions]);
+    } else {
+      // An agent picked in a tab window's ⌘K opens as a double-click on its tile does; any other window as it is.
+      const { target } = boardRequest;
+      const agent = target.kind === 'session' ? agentsRef.current.find((known) => known.sessionId === target.id) : undefined;
+      if (agent !== undefined) openAgentAsSet(agent);
+      else showWindow(target);
+    }
+  }, [loaded, boardRequest, boardCommands, showWindow, crewFlow, openPrefab, openDraftById, tileActions, openAgentAsSet]);
 
   /** How an agent starts from the issue card `item`: the New agent dialog, the repo picker, or not now. */
   const issueStartOf = useCallback((item: BoardItem, card: IssueCardData) => {
@@ -3626,8 +3660,8 @@ function BoardView() {
 
   /** What clocks draw from: their statuses, the agents' names, and their editor. */
   const queueBoard = useMemo<QueueBoard>(
-    () => ({ agents, openAgent, openLink: (url) => void window.agentBoard.trackers.openLink(url).catch(report('open the link')) }),
-    [agents, openAgent, report],
+    () => ({ agents, openAgent: openAgentAsSet, openLink: (url) => void window.agentBoard.trackers.openLink(url).catch(report('open the link')) }),
+    [agents, openAgentAsSet, report],
   );
   /** What crew cards draw from: the agents as they are now, how to open what a card points at, and its crew's stop. */
   const crewCardBoard = useMemo<CrewCardBoard>(() => {
@@ -3637,11 +3671,11 @@ function BoardView() {
     };
     return {
       agents,
-      openAgent: (sessionId) => withAgent(sessionId, openAgent),
+      openAgent: (sessionId) => withAgent(sessionId, openAgentAsSet),
       openPullRequest: (sessionId, pr) => withAgent(sessionId, (agent) => tileActions.openPullRequest(agent, pr)),
       stop: (card) => askStopCrew(card),
     };
-  }, [agents, openAgent, tileActions, askStopCrew]);
+  }, [agents, openAgentAsSet, tileActions, askStopCrew]);
   const queues = useMemo(() => boardItems.filter((item) => item.kind === 'queue'), [boardItems]);
   // A queue going through its things stops once it is gone from the board, or no longer the user's.
   useEffect(() => stopGoingThroughUnless(queues.filter((item) => queueData(item.data).audience === 'user').map((item) => item.id)), [queues]);
@@ -4242,7 +4276,7 @@ function BoardView() {
               setCurrentZone(zone.id);
             }}
             currentZone={currentZone}
-            onOpenAgent={goToAgent}
+            onOpenAgent={openAgentAsSet}
             onError={report}
             minimapColor={minimapColor}
             minimapMarked={minimapMarked}
@@ -4272,7 +4306,7 @@ function BoardView() {
               onSettings={openSettings}
               onShowAgent={(sessionId) => boardCommands.showTile({ kind: 'agent', id: sessionId })}
               onShowZone={(zoneId) => boardCommands.showZone(zoneId)}
-              onOpenAgent={goToAgent}
+              onOpenAgent={openAgentAsSet}
               onOpenPlan={(agent) => tileActions.openPlan(agent)}
               onOpenLink={(url) => void window.agentBoard.trackers.openLink(url).catch(report('open the link'))}
             />

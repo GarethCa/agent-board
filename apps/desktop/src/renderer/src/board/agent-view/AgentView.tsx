@@ -20,7 +20,9 @@ import { rowBesideShelves, soloRow } from '../popup-tab-row';
 import { TicketBoard } from '../TicketBoard';
 import { BackToTileButton } from '../BackToTile';
 import { ticketFace } from '../ticket-tile';
-import { TileActionsContext } from '../tile';
+import { ClickOpensContext, TileActionsContext } from '../tile';
+import { openAgentTile } from '../click-opens';
+import { drawnIn, tileNodeId } from '../tiles';
 import { PopupViewSwitch, SplitButton, PopupPlus, AgentViewHeader } from './AgentViewHeader';
 import { PopupPanes } from './AgentViewPanes';
 import { PANEL_ID, AgentViewTabs } from './AgentViewTabs';
@@ -120,7 +122,9 @@ const TICKET_ROW: ReturnType<typeof soloRow> = { shows: true, ownLabel: undefine
  * a window of its own or its expanded tile, the same, with the frame's own buttons in its header.
  */
 export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId, onClose, root, splitting, frame }: AgentViewProps) {
-  const { expand, popOutAgent, openAgent, openPullRequest } = useContext(TileActionsContext);
+  const tileActions = useContext(TileActionsContext);
+  const { expand, popOutAgent, openAgent, openPullRequest } = tileActions;
+  const clickOpens = useContext(ClickOpensContext);
   const toast = useToast();
   const shows = useNeedsYouShows();
   const simplified = useSimplified();
@@ -306,8 +310,12 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
                       setAsked(undefined);
                       row.close(REVIEW_TAB);
                     },
-                    // A member of the ticket's row opens on its tab; anything else in its own window.
-                    onOpenAgent: (agent) => (order.includes(agent.sessionId) ? tabs.select(agent.sessionId) : openAgent(agent)),
+                    // A member of the ticket's row opens on its tab; anything else as a double-click on its tile opens it (a
+                    // helper its ticket holds, on its ticket's tile).
+                    onOpenAgent: (agent) =>
+                      order.includes(agent.sessionId)
+                        ? tabs.select(agent.sessionId)
+                        : openAgentTile(clickOpens, tileActions, tileNodeId('agent', drawnIn(board?.agents ?? [], agent.sessionId)), agent),
                   })
             }
           />

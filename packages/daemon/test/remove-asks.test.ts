@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
@@ -287,19 +287,22 @@ describe('asking the user to remove tiles', () => {
     expect(await names(setup)).toEqual(expect.arrayContaining(['mine', 'far']));
   });
 
-  it('asks for a tile another orchestrator started in another zone, as for any tile it did not start', async () => {
+  it('asks for a tile another orchestrator started in another zone, as for any tile it did not start with unsaved work', async () => {
     const setup = await setUp();
     const { agent: me, token, connection } = await orchestratorIn(setup, setup.zone.id);
     const lead = await orchestratorIn(setup, setup.other.id);
     const far = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'far' });
     await setup.client.call('agent.stop', { sessionId: far.sessionId });
     await untilAgent(setup, far.sessionId, (seen) => seen.endedAt !== null);
+    writeFileSync(join(far.worktree, 'draft.txt'), 'unsaved');
 
     await expect(connection.call('orchestrator.close', { token, sessionId: far.sessionId, remove: true })).rejects.toMatchObject({
       code: BOARD_ERROR.outOfScope,
-      message: expect.stringMatching(/--remove --ask/),
+      message: expect.stringMatching(/its worktree has 1 uncommitted file.*--remove --ask/),
     });
     expect(await names(setup)).toContain('far');
+    // Saved after all, which the user's yes removes.
+    rmSync(join(far.worktree, 'draft.txt'));
     const answer = connection.call('orchestrator.askRemove', { token, sessionIds: [far.sessionId] });
     const ask = await askOf(setup, me.sessionId);
     expect(ask.tiles).toEqual([{ sessionId: far.sessionId, name: 'far', held: null }]);

@@ -335,6 +335,22 @@ describe('launching a harness', () => {
   });
 });
 
+describe("starting under the repo's own project config", () => {
+  const configFrom = 'a'.repeat(40);
+
+  it.each([
+    ['an implementer', { role: 'implementer', baseBranch: 'feat' }, undefined],
+    ['a reviewer with no base branch', { role: 'reviewer' }, undefined],
+    ['a reviewer in a place it was given', { role: 'reviewer', baseBranch: 'feat' }, { cwd: '/repo', repoRoot: '/repo', readOnly: true }],
+  ])('refuses it for %s', async (_, params, place) => {
+    const { spawns, started } = setup({ id: 'z', name: 'Repo', repo_root: '/repo' });
+    await expect(spawns.spawn({ zoneId: 'z', cols: 100, rows: 30, ...params }, undefined, place, { template: null, configFrom })).rejects.toThrow(
+      "only a reviewer of a base branch, in a worktree of its own, starts under the repo's own project config",
+    );
+    expect(started).toEqual([]);
+  });
+});
+
 describe('default agent names', () => {
   it('uses a short prompt as it is, first line only', () => {
     expect(defaultName('Fix the flaky tests\nThey fail on CI')).toBe('Fix the flaky tests');

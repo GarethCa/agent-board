@@ -134,10 +134,11 @@ describe('the board MCP over HTTP', () => {
     expect(await client.call('clockTemplate.list', {})).toEqual([]);
   });
 
-  it('keeps an agent to what its session may do: removing an agent it did not start is refused', async () => {
+  it('keeps an agent to what its session may do: removing an agent it did not start, with unsaved work, is refused', async () => {
     const { client, agentWithToken, post } = await httpDaemon();
     const { token } = await agentWithToken('one');
     const two = await agentWithToken('two');
+    writeFileSync(join(two.agent.worktree, 'draft.txt'), 'unsaved');
 
     const called = await post(
       { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'close', arguments: { agent: `agent:${two.agent.sessionId.slice(0, 4)}`, remove: true } } },

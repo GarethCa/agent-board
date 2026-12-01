@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { boardPlace, expandedPlace, popUpPick, popUpPlace, tabHostOf } from './board-spotlight';
+import { boardPlace, expandedPlace, pickLanding, popUpPick, popUpPlace, tabHostOf, type BoardContext } from './board-spotlight';
+import type { ClickOpens } from '../board/click-opens';
 import type { BoardSubject } from './spotlight-results';
 
 describe('⌘K in an expanded tile', () => {
@@ -41,5 +42,39 @@ describe('⌘K on the board', () => {
   it('shows the tile picked, ⇧↵ opening its view; a pull request opens beside as the board says', () => {
     const opens = () => true;
     expect(boardPlace(opens)).toEqual({ context: { kind: 'board' }, mode: 'show', shiftOpens: true, opensBeside: opens });
+  });
+});
+
+describe('where a pick in ⌘K lands', () => {
+  const agent = (windowedRow = false) => ({ agent: true, windowedRow });
+  const lands = (setting: ClickOpens, context: BoardContext['kind'], pick = agent()) => pickLanding(setting, context, pick);
+
+  it('on the board, or in an expanded tile, the board: ↵ moves the view to its tile, ⌘↵ opens it as a double-click does', () => {
+    for (const setting of ['popup', 'window', 'maximised', 'expand'] as const) {
+      expect(lands(setting, 'board')).toEqual({ lands: 'board', windowed: false });
+      expect(lands(setting, 'expanded')).toEqual({ lands: 'board', windowed: false });
+    }
+  });
+
+  it('in the pop-up, the pop-up, switched to the agent picked', () => {
+    expect(lands('popup', 'popup')).toEqual({ lands: 'popup', windowed: false });
+    expect(lands('window', 'popup')).toEqual({ lands: 'popup', windowed: false });
+  });
+
+  it('in the session window, that window switched to the agent picked, under every setting', () => {
+    for (const setting of ['popup', 'window', 'maximised', 'expand'] as const) expect(lands(setting, 'window')).toEqual({ lands: 'switch', windowed: false });
+  });
+
+  it("under the pop-up setting, a Windows group row of an agent is the agent's own row: off a session window it never opens one, in one it switches it", () => {
+    expect(lands('popup', 'board', agent(true))).toEqual({ lands: 'board', windowed: false });
+    expect(lands('popup', 'popup', agent(true))).toEqual({ lands: 'popup', windowed: false });
+    expect(lands('popup', 'window', agent(true))).toEqual({ lands: 'switch', windowed: false });
+    expect(lands('window', 'board', agent(true))).toEqual({ lands: 'window', windowed: true });
+    expect(lands('maximised', 'popup', agent(true))).toEqual({ lands: 'window', windowed: true });
+  });
+
+  it('anything but an agent is taken as its row says', () => {
+    expect(pickLanding('popup', 'board', { agent: false, windowedRow: true })).toEqual({ windowed: true });
+    expect(pickLanding('popup', 'window', { agent: false, windowedRow: false })).toEqual({ windowed: false });
   });
 });

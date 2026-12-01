@@ -268,7 +268,6 @@
   --state-hibernated: #99acde;
   --state-hibernated-ink: #adbde5;
   --state-hibernated-soft: #454c64;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -478,7 +477,6 @@
   --state-hibernated: #98ade0;
   --state-hibernated-ink: #9aafe1;
   --state-hibernated-soft: #3b425b;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -688,7 +686,6 @@
   --state-hibernated: #98b1e1;
   --state-hibernated-ink: #98b1e1;
   --state-hibernated-soft: #363b52;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -1094,7 +1091,6 @@
   --state-hibernated: #61809d;
   --state-hibernated-ink: #849cb3;
   --state-hibernated-soft: #2c3144;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -1498,7 +1494,6 @@
   --state-hibernated: #9083cf;
   --state-hibernated-ink: #ada3db;
   --state-hibernated-soft: #3d3c55;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -1708,7 +1703,6 @@
   --state-hibernated: #9bb0cb;
   --state-hibernated-ink: #c3d0e0;
   --state-hibernated-soft: #4e586a;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -2112,7 +2106,6 @@
   --state-hibernated: #969f8e;
   --state-hibernated-ink: #a7aea0;
   --state-hibernated-soft: #3e403c;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -2518,7 +2511,6 @@
   --state-hibernated: #5590b4;
   --state-hibernated-ink: #8bb4cc;
   --state-hibernated-soft: #174859;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -2923,7 +2915,6 @@
   --state-hibernated: #8aa4e3;
   --state-hibernated-ink: #8aa4e3;
   --state-hibernated-soft: #30364c;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -3329,7 +3320,6 @@
   --state-hibernated: #729cc3;
   --state-hibernated-ink: #91b2d0;
   --state-hibernated-soft: #374251;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -3736,7 +3726,6 @@
   --state-hibernated: #8eb2aa;
   --state-hibernated-ink: #a5c1bb;
   --state-hibernated-soft: #404e51;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -4142,7 +4131,6 @@
   --state-hibernated: #a3aeb6;
   --state-hibernated-ink: #a3aeb6;
   --state-hibernated-soft: #393c44;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -4545,7 +4533,6 @@
   --state-hibernated: #80afc9;
   --state-hibernated-ink: #80afc9;
   --state-hibernated-soft: #323b40;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -4948,7 +4935,6 @@
   --state-hibernated: #5ba2d6;
   --state-hibernated-ink: #5ba2d6;
   --state-hibernated-soft: #26343e;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
@@ -5351,7 +5337,6 @@
   --state-hibernated: #86a8e3;
   --state-hibernated-ink: #8dade5;
   --state-hibernated-soft: #39404c;
-  --frost-watermark-opacity: 0.07;
   --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
   --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));

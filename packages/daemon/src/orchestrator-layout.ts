@@ -904,23 +904,46 @@ async function newAgentSpot(call: DaemonCall, zoneId: string | null): Promise<Po
 export type PlaceNewAgent = <T>(zoneId: string | null, start: (position: Point) => Promise<T>) => Promise<T>;
 
 /**
- * Places new agents one at a time in each zone: each spot is read once the tile started before it is on the board, so
- * two agents starting together never get the same one.
+ * Runs `place` in `zoneId`'s turn (loose, with null): one placement at a time in each zone, so what one puts there is on
+ * the board before the next reads where to go.
  */
-export function newAgentPlacer(call: DaemonCall): PlaceNewAgent {
+export type PlacementTurn = <T>(zoneId: string | null, place: () => Promise<T>) => Promise<T>;
+
+/** A fresh `PlacementTurn`: what shares one places one thing at a time in each zone. */
+export function placementTurns(): PlacementTurn {
   const placing = keyedQueue();
-  return (zoneId, start) => placing(zoneId ?? '', async () => start(await newAgentSpot(call, zoneId)));
+  return (zoneId, place) => placing(zoneId ?? '', place);
+}
+
+/**
+ * Places new agents one at a time in each zone, in `turn` (shared with whatever else places things there, such as
+ * clocks): each spot is read once the tile started before it is on the board, so two agents starting together never
+ * get the same one.
+ */
+export function newAgentPlacer(call: DaemonCall, turn: PlacementTurn = placementTurns()): PlaceNewAgent {
+  return (zoneId, start) => turn(zoneId, async () => start(await newAgentSpot(call, zoneId)));
 }
 
 /** The space a zone's spacing keeps between its edge and what it holds. */
 const paddingOf = (zone: Pick<Zone, 'spacing'>): number => SPACING_GAPS[zone.spacing].padding;
 
 /**
- * Where something of `size` goes beside the agent's tile, in its zone (or loose with it): to its right (or `side`),
- * else the nearest spot clear of everything else there. A helper's goes on its ticket's own board, clear of what is
- * there. Undefined for an agent with no tile.
+ * Where something of `size` goes in `zoneId` near nothing: the first free spot a new note takes there, clear of every
+ * tile and item in it. Undefined for a zone that has gone.
  */
-export async function spotBesideAgent(call: DaemonCall, sessionId: string, size: Size, side: 'right' | 'below' = 'right'): Promise<BoardPlace | undefined> {
+export async function freeSpotIn(call: DaemonCall, zoneId: string, size: Size): Promise<Point | undefined> {
+  const board = await readLayoutBoard(call);
+  const zone = board.zones.find((each) => each.id === zoneId);
+  return zone === undefined ? undefined : spotFor(board, zone, size, {}, null, true, { drawn: () => undefined });
+}
+
+/**
+ * Where something of `size` goes beside the agent's tile, in its zone (or loose with it): `gap` (a tile gap without)
+ * from it on the first of `sides` (its right without) where it is clear of everything there and inside the zone, else
+ * the nearest spot clear of everything there to the last of them. A helper's goes on its ticket's own board, clear of
+ * what is there. Undefined for an agent with no tile.
+ */
+export async function spotBesideAgent(call: DaemonCall, sessionId: string, size: Size, sides: readonly TileSide[] = ['right'], gap = TILE_GAP): Promise<BoardPlace | undefined> {
   const board = await readLayoutBoard(call);
   const agent = board.agents.find((each) => each.sessionId === sessionId);
   const ticket = agent === undefined ? null : ownTicketBoard(agent, board.agents);
@@ -934,8 +957,24 @@ export async function spotBesideAgent(call: DaemonCall, sessionId: string, size:
   if (zone === undefined) blocking.push(...zoneRooms(board));
   const region =
     zone === undefined ? { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity } : { left: paddingOf(zone), top: paddingOf(zone), right: Infinity, bottom: Infinity };
-  const spot = nearestFreeSpot(besideSpot(tile.rect, side, size), blocking, region, size)!;
+  const tried = sides.map((side) => spaced(besideSpot(tile.rect, side, size), side, gap - TILE_GAP));
+  const inside = (spot: Point) => spot.x >= region.left && spot.y >= region.top;
+  const spot = tried.find((each) => inside(each) && blocking.every((rect) => !overlaps({ ...each, ...size }, rect))) ?? nearestFreeSpot(tried.at(-1)!, blocking, region, size)!;
   return { zoneId: tile.zoneId, x: spot.x, y: spot.y };
+}
+
+/** `spot`, beside a tile on `side`, moved `extra` further from it. */
+function spaced(spot: Point, side: TileSide, extra: number): Point {
+  switch (side) {
+    case 'right':
+      return { x: spot.x + extra, y: spot.y };
+    case 'left':
+      return { x: spot.x - extra, y: spot.y };
+    case 'below':
+      return { x: spot.x, y: spot.y + extra };
+    case 'above':
+      return { x: spot.x, y: spot.y - extra };
+  }
 }
 
 export function layoutHandlers<Context extends BoardConnection>({

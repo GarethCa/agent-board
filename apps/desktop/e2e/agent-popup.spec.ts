@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { agents, launch, sessionWindow, spawnAgent, tile, tileAction } from './agent-helpers.ts';
+import { agents, launch, sessionWindow, spawnAgent, tile, tileAction, windowKey } from './agent-helpers.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings } from './settings-helpers.ts';
@@ -450,6 +450,57 @@ test("on a laptop-size board the pop-up opens as wide as the board less its marg
     await expect.poll(async () => Math.round((await popup.boundingBox())?.width ?? 0)).toBeLessThan(Math.round(board.width - 300));
     await drag(600);
     await expect.poll(async () => Math.round((await popup.boundingBox())?.width ?? 0)).toBe(Math.round(board.width - 32));
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test("a notification's click opens the agent's pop-up; ⌘K on the board moves the view, ⌘↵ pops it up, and ⌘K in the pop-up switches it at its size", async () => {
+  const { repo, env } = scratch('orchestrate');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
+  try {
+    await window.emulateMedia({ reducedMotion: 'reduce' });
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await spawnAgent(window, 'monorepo', 'Write the handover', { name: 'Alpha' });
+    await spawnAgent(window, 'monorepo', 'Flag: PR #12 is ready for review.', { name: 'Bravo' });
+    const popup = window.getByTestId('agent-popup');
+    const spotlight = window.getByTestId('spotlight');
+    const pick = async (name: string, key: string) => {
+      await window.keyboard.press(windowKey('k'));
+      await spotlight.getByRole('combobox').fill(name);
+      await expect(spotlight.getByTestId('spotlight-row').first()).toContainText(name);
+      await window.keyboard.press(key);
+      await expect(spotlight).toBeHidden();
+    };
+
+    // The notification opens Bravo's pop-up, never its session window.
+    await expect.poll(() => app.evaluate(() => (globalThis.agentBoardNotifications ?? []).length)).toBe(1);
+    await app.evaluate(() => globalThis.agentBoardNotifications![0]!.click());
+    await expect(popup.locator('.session-window-head')).toContainText('Bravo');
+    await expect(sessionWindow(window)).toHaveCount(0);
+    await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
+    await expect(popup).toHaveCount(0);
+
+    // ⌘K on the board: ↵ only moves the view to Alpha's tile and selects it; ⌘↵ opens it as a double-click does.
+    await pick('Alpha', 'Enter');
+    await expect(window.locator('.react-flow__node.selected')).toContainText('Alpha');
+    await expect(popup).toHaveCount(0);
+    await expect(sessionWindow(window)).toHaveCount(0);
+    await pick('Alpha', process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
+    await expect(popup.locator('.session-window-head')).toContainText('Alpha');
+    await expect(sessionWindow(window)).toHaveCount(0);
+
+    // ⌘K in the pop-up switches it to Bravo, at the size it had.
+    const size = await settledBox(popup);
+    await pick('Bravo', 'Enter');
+    await expect(popup.locator('.session-window-head')).toContainText('Bravo');
+    const switched = await settledBox(popup);
+    expect(Math.abs(switched.width - size.width)).toBeLessThan(2);
+    expect(Math.abs(switched.height - size.height)).toBeLessThan(2);
+    await expect(sessionWindow(window)).toHaveCount(0);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

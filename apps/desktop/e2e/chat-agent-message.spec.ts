@@ -120,7 +120,7 @@ test("the Captain's panel shows a message an agent sent as a bubble, has its fil
     await expect(bubble).toHaveCount(1);
 
     // The Captain's session window holds the same chat as the panel.
-    await panel.getByRole('button', { name: 'Open its session window' }).click();
+    await panel.getByRole('button', { name: 'Open', exact: true }).click();
     await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
     await expect(sessionWindow(window).getByRole('button', { name: 'Only my messages' })).toBeVisible();
     // The window covers the board, so the panel's Close is reached by its label, not through the page's roles.

@@ -60,7 +60,7 @@ import { useReviews } from '../review/ReviewsProvider';
 import { roundsOf } from '../review/reviews';
 import { dropKey, dropOver as dropOverValue } from '../session/shell-moves';
 import { frostedClasses, pausedLine, shellWakeLabel, WAKE_ENDED_HINT, WAKE_HINT, WAKE_NOW_HINT, wakeAct } from './paused';
-import { FrostMark, FrostWatermark } from './FrostMark';
+import { FrostMark } from './FrostMark';
 import { externalMenu, menuBarAgentEntries, shellMenu } from './menu-model';
 import { useAgentTileMenu } from './agent-tile-menu';
 import { useMenuBarSection } from '../keys/menu-bar-bridge';
@@ -130,11 +130,13 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const crewView = useContext(CrewViewContext);
   const chip = from !== undefined && !crewView.framed.has(agent.sessionId);
   const tileActions = useContext(TileActionsContext);
-  const { expand, openAgent, deleteAgent, openLink, openPullRequest, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered, restartAgent, wakeAgent, rename, openReview, openGate, openPlan, openDoc, retryAgentStart, continueOnCredits, readWatches } =
+  const { expand, deleteAgent, openLink, openPullRequest, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered, restartAgent, wakeAgent, rename, openReview, openGate, openPlan, openDoc, retryAgentStart, continueOnCredits, readWatches } =
     tileActions;
   const commands = useBoardCommands();
   const gate = useGateRun(agent.sessionId);
   const clickOpens = useContext(ClickOpensContext);
+  /** Opens it as a double-click does: its pop-up by default. */
+  const openAsClicked = () => openAgentTile(clickOpens, tileActions, id, agent);
   const dropOver = dropOverValue.use();
   const jobDrop = useJobDropOver() === agent.sessionId;
   const rounds = roundsOf(useReviews(), agent.sessionId);
@@ -382,9 +384,8 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       data-master={agent.master || undefined}
       title={hoverCard !== undefined ? undefined : agentTileTip(clickOpens)}
       // In the board view, a double-click on a ticket takes the user into its board.
-      onDoubleClick={() => (helpers !== undefined && ticketView === 'board' ? tileActions.openTicketBoard(agent.sessionId) : openAgentTile(clickOpens, tileActions, id, agent))}
+      onDoubleClick={() => (helpers !== undefined && ticketView === 'board' ? tileActions.openTicketBoard(agent.sessionId) : openAsClicked())}
     >
-      <FrostWatermark agent={agent} />
       {agent.master && (
         <span className="hybrid-tile-master-badge" data-testid="master-badge">
           CAPTAIN
@@ -500,7 +501,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
             // Once its task is typed: before what it asks, its flag and notice: with no hooks, none of them can be trusted.
             <HooksSilentRow
               fitted={fitted}
-              onOpen={() => openAgent(agent)}
+              onOpen={openAsClicked}
               onRestart={canRestartLive(agent) ? () => restartAgent(agent.sessionId) : undefined}
             />
           ) : // Before what it asks: the answer is what sits unsent at its prompt.
@@ -521,7 +522,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
               )}
               {dialog !== undefined && (
                 <span className="quick-ask-row">
-                  <TileDialogAsk sessionId={agent.sessionId} name={agent.name} prompt={dialog} onOpen={() => openAgent(agent)} />
+                  <TileDialogAsk sessionId={agent.sessionId} name={agent.name} prompt={dialog} onOpen={openAsClicked} />
                 </span>
               )}
               <span ref={fitted} className="hybrid-tile-body hybrid-tile-ask" data-testid="tile-ask" data-question={ask.question} title={ask.title ?? ask.text}>
@@ -703,7 +704,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
             {rolled?.button !== undefined && (
               <TicketOneButton
                 button={rolled.button}
-                onOpen={() => answerTicket(clickOpens, tileActions, agent, asker)}
+                onOpen={() => answerTicket(clickOpens, tileActions, id, agent, asker)}
                 onMerge={() => rolled.pullRequest !== undefined && openPullRequest(rolled.pullRequest.owner, rolled.pullRequest.pr)}
                 onWake={() => wakeAgent(asker)}
                 onRead={() => readWatches(agent.sessionId)}
@@ -712,7 +713,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
             {rolled === undefined && mark.button !== undefined && (
               <OneTileButton
                 button={mark.button}
-                onOpen={() => openAgent(asker)}
+                onOpen={openAsClicked}
                 onReview={() => {
                   const pr = reviewablePr(agent);
                   if (pr !== undefined) openPullRequest(agent, pr);

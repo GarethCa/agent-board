@@ -3125,7 +3125,7 @@ export interface RemoveAskLeft {
 export interface ClosedKept {
   worktree: string;
   branch: string;
-  /** Why they stay: "its worktree has uncommitted changes". */
+  /** Why they stay: "its worktree has 2 uncommitted files". */
   why: string;
 }
 
@@ -5535,6 +5535,168 @@ export interface AfterRestart {
   notResumed: { name: string; message: string }[];
 }
 
+// Intake flows (ADR-0029): a zone's flows sort what comes in from outside, item by item, before any agent starts.
+
+/** Where an intake flow's items come from. Each kind turns what comes in into an item (`IntakeItemInput`). */
+export const INTAKE_SOURCE_KINDS = ['webhook', 'github', 'linear', 'slack', 'incidentio'] as const;
+export type IntakeSourceKind = (typeof INTAKE_SOURCE_KINDS)[number];
+
+/** The kinds of decider: a rule on the item's fields, a function (code, no model) or a quick agent asked one question. */
+export const INTAKE_DECIDER_KINDS = ['rule', 'function', 'quickAgent'] as const;
+export type IntakeDeciderKind = (typeof INTAKE_DECIDER_KINDS)[number];
+
+/** How an item ends: a new ticket tile, a row on a queue, a hold for the user's OK, or a drop. */
+export const INTAKE_OUTCOME_KINDS = ['ticket', 'queue', 'hold', 'drop'] as const;
+export type IntakeOutcomeKind = (typeof INTAKE_OUTCOME_KINDS)[number];
+
+/** A source of a flow: where items come in, and the node each goes to first. Its config never holds a secret. */
+export interface IntakeSource {
+  id: string;
+  kind: IntakeSourceKind;
+  name: string;
+  /** The id of the node every item from it goes to first. */
+  next: string;
+  config: Record<string, unknown>;
+}
+
+/** A step that decides: it answers each item with one of its lines out, and why. */
+export interface IntakeDeciderNode {
+  id: string;
+  kind: IntakeDeciderKind;
+  name: string;
+  /** What the node decides by, as its kind reads it. */
+  config: Record<string, unknown>;
+  /** Its lines out: each answer it may give, to the id of the node an item so answered goes to next. */
+  next: Record<string, string>;
+}
+
+/** Where an item ends. It has no lines out. */
+export interface IntakeOutcomeNode {
+  id: string;
+  kind: 'outcome';
+  name: string;
+  outcome: IntakeOutcomeKind;
+  /** What the outcome needs (the lane, the queue), as its kind reads it. */
+  config: Record<string, unknown>;
+}
+
+export type IntakeNode = IntakeDeciderNode | IntakeOutcomeNode;
+
+/** A flow's graph: sources, then nodes joined by their lines out, with no loop, ending at outcomes. */
+export interface IntakeGraph {
+  sources: IntakeSource[];
+  nodes: IntakeNode[];
+}
+
+/** Who changed a flow: the user, or an agent. */
+export type IntakeWho = { kind: 'user' } | { kind: 'agent'; sessionId: string; name: string };
+
+/** An intake flow: a zone's, at its latest version. */
+export interface IntakeFlow {
+  id: string;
+  zoneId: string;
+  name: string;
+  /** Counts up from 1 with each saved change; every version is kept (`intake.get` with `version`). */
+  version: number;
+  /** A paused flow keeps taking items in, up to `MAX_INTAKE_WAITING`, and moves none on. */
+  paused: boolean;
+  graph: IntakeGraph;
+  createdAt: string;
+  updatedAt: string;
+  /** Who saved this version, and when. */
+  savedBy: IntakeWho;
+  savedAt: string;
+}
+
+/** What a source makes of what came in. A stranger's text: kept and shown as data, never read as instructions. */
+export interface IntakeItemInput {
+  title: string;
+  body: string;
+  /** Who or what it is from, as the source names it. */
+  from: string;
+  link: string | null;
+  /** The rest of what came in, for rules to test. */
+  fields: Record<string, unknown>;
+}
+
+/** Waiting its turn in its flow, running through its steps, or ended as one of the last three. */
+export type IntakeItemStatus = 'waiting' | 'running' | 'routed' | 'held' | 'dropped';
+
+/** An item as the flow's log lists it: no body or fields (`intake.trail` has them). */
+export interface IntakeItemSummary {
+  id: string;
+  flowId: string;
+  sourceId: string;
+  title: string;
+  from: string;
+  link: string | null;
+  status: IntakeItemStatus;
+  /** The flow's version it ran on: null while it waits. */
+  version: number | null;
+  /** How it ended, and why; null until it has. */
+  outcome: IntakeOutcomeKind | null;
+  reason: string | null;
+  receivedAt: string;
+  endedAt: string | null;
+}
+
+export interface IntakeItem extends IntakeItemSummary {
+  body: string;
+  fields: Record<string, unknown>;
+}
+
+/** One step of an item's trail: the node it passed, what it answered and why. */
+export interface IntakeTrailStep {
+  seq: number;
+  /** The source or node the step was at; '' for a hold or a drop the flow made itself, when a step could not go on. */
+  nodeId: string;
+  name: string;
+  kind: 'source' | IntakeDeciderKind | 'outcome';
+  /** The decider's answer, or the outcome's kind; null for the source, and for a step that failed. */
+  answer: string | null;
+  reason: string;
+  at: string;
+  /** How long the step took. */
+  ms: number;
+  /** What it cost in dollars, for a step that called a model. */
+  cost: number | null;
+}
+
+/**
+ * A flow's day so far, from local midnight (`since`): the items that came in, and those that ended, by how; `waiting`
+ * is every item still to run now, whatever day it came in.
+ */
+export interface IntakeCounts {
+  since: string;
+  in: number;
+  routed: number;
+  held: number;
+  dropped: number;
+  waiting: number;
+}
+
+export type IntakeLogKind = 'created' | 'saved' | 'paused' | 'resumed' | 'overflow' | 'interrupted';
+
+/** A line of a flow's log: a change to the flow, by who, or something it did by itself (`by` null). */
+export interface IntakeLogLine {
+  id: number;
+  at: string;
+  kind: IntakeLogKind;
+  by: IntakeWho | null;
+  detail: string;
+}
+
+/** The most flows one zone holds. */
+export const MAX_INTAKE_FLOWS_PER_ZONE = 10;
+/** The most sources, and nodes, one flow holds. */
+export const MAX_INTAKE_SOURCES = 20;
+export const MAX_INTAKE_NODES = 100;
+/** The most items waiting in one flow (paused, or behind a slow step); past it the oldest is dropped. */
+export const MAX_INTAKE_WAITING = 500;
+/** Dropped items are kept this long; routed ones and the log, `INTAKE_LOG_KEEP_MS`. Held ones wait for the user. */
+export const INTAKE_DROPPED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+export const INTAKE_LOG_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
 export interface DaemonMethods {
   'daemon.health': { params: undefined; result: DaemonHealth };
   /**
@@ -6458,6 +6620,28 @@ export interface DaemonMethods {
    * draft is opened. The user's alone.
    */
   'prefabDraft.describe': { params: { description: string; drafter?: string; zoneId?: string }; result: { sessionId: string; name: string; started: boolean } };
+  /** The intake flows, oldest first: a zone's, or every zone's. The user's alone. */
+  'intake.list': { params: { zoneId?: string }; result: { flows: IntakeFlow[] } };
+  /** A flow at its latest version, or at `version`, one it was saved at. */
+  'intake.get': { params: { id: string; version?: number }; result: IntakeFlow };
+  /**
+   * Saves a flow: a new one in `zoneId` without `id`, or a new version of flow `id`, whose latest must be
+   * `baseVersion` (else a conflict: read it again). The graph is checked whole; an item already running carries on
+   * at the version it started on. `intake.updated` tells every client. The user's alone.
+   */
+  'intake.save': { params: { id?: string; zoneId?: string; baseVersion?: number; name: string; graph: IntakeGraph }; result: IntakeFlow };
+  /** Deletes a flow, with its versions, items, trails and log. The user's alone. */
+  'intake.delete': { params: { id: string }; result: null };
+  /** Pauses a flow (items wait, `MAX_INTAKE_WAITING` at most) or resumes it (they run, oldest first). The user's alone. */
+  'intake.pause': { params: { id: string; paused: boolean }; result: IntakeFlow };
+  /** A flow's items, newest first: `limit` of them (50; 200 at most), those with `status`, received before `before`. */
+  'intake.items': { params: { flowId: string; status?: IntakeItemStatus; limit?: number; before?: string }; result: { items: IntakeItemSummary[] } };
+  /** An item whole, with its trail: every step it took, in order, and why. */
+  'intake.trail': { params: { itemId: string }; result: { item: IntakeItem; steps: IntakeTrailStep[] } };
+  /** Today's counts of a flow's items: those that came in since local midnight, by where they are now. */
+  'intake.counts': { params: { flowId: string }; result: IntakeCounts };
+  /** A flow's log, newest first: `limit` lines (50; 200 at most). */
+  'intake.log': { params: { flowId: string; limit?: number }; result: { lines: IntakeLogLine[] } };
   /** Removes a saved crew prefab. A built-in can't be removed; one with no such name fails. */
   'orchestrator.removePrefab': { params: { token?: string; name: string }; result: null };
   /**
@@ -7448,6 +7632,19 @@ export interface PrefabDraftRemovedEvent {
   id: string;
 }
 
+/** Sent to every client when an intake flow is saved, paused or resumed (`flow`), or deleted (`flow` null). */
+export interface IntakeUpdatedEvent {
+  type: 'intake.updated';
+  flowId: string;
+  flow: IntakeFlow | null;
+}
+
+/** Sent to every client when an item comes into a flow, starts its steps, or ends. */
+export interface IntakeItemEvent {
+  type: 'intake.item';
+  item: IntakeItemSummary;
+}
+
 /** Sent to every client when a connector is created or changed. */
 export interface ConnectorUpdatedEvent {
   type: 'connector.updated';
@@ -7627,6 +7824,8 @@ export type DaemonEvent =
   | OrchestratorActivityEvent
   | PrefabDraftAddedEvent
   | PrefabDraftRemovedEvent
+  | IntakeUpdatedEvent
+  | IntakeItemEvent
   | OverlapsFreedEvent
   | CaptureRequestedEvent;
 

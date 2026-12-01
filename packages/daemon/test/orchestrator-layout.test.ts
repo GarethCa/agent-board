@@ -2118,6 +2118,61 @@ function overlapping(a: Zone, b: Zone): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
+describe('a clock and a tile never cover each other', () => {
+  /** The tiles of `zoneId` (with the room above them for their characters) and its clocks, each named. */
+  async function tilesAndClocks(client: DaemonClient, zoneId: string): Promise<Map<string, Rect>> {
+    const [agents, items] = await Promise.all([client.call('agent.list'), client.call('item.list')]);
+    const rects = new Map<string, Rect>();
+    for (const agent of agents) if (agent.zoneId === zoneId && agent.position !== null) rects.set(agent.name, sizedFootprint(agent.position, AGENT_TILE_SIZE));
+    for (const item of items) if (item.zoneId === zoneId && item.kind === 'clock') rects.set(`clock ${String(item.data.prompt)}`, { x: item.x, y: item.y, width: item.width, height: item.height });
+    return rects;
+  }
+  /** A tile the user started in `zoneId`, saved at grid slot `column`. */
+  const tileAt = (client: DaemonClient, zoneId: string, name: string, column: number) => client.call('agent.spawn', { zoneId, name, position: gridPoint(column, 0), ...SIZE });
+  const expectNothingCovered = (rects: Map<string, Rect>) => {
+    const all = [...rects];
+    expect(all.flatMap(([name, rect], index) => all.slice(index + 1).filter(([, other]) => rectsOverlap(rect, other)).map(([other]) => `${name} / ${other}`))).toEqual([]);
+  };
+
+  it("puts a zone's clock clear of the tiles at the zone's top-left", async () => {
+    const setup = await layoutDaemon();
+    await tileAt(setup.client, setup.zone.id, 'first', 0);
+    await tileAt(setup.client, setup.zone.id, 'second', 1);
+    const me = await lead(setup, setup.other.id);
+    await me.connection.call('orchestrator.addClock', { token: me.token, zoneId: setup.zone.id, data: { cron: '*/30 * * * *', does: 'fresh', prompt: 'Sweep' } });
+    await me.connection.call('orchestrator.addClock', { token: me.token, zoneId: setup.zone.id, data: { cron: '0 18 * * 1-5', does: 'fresh', prompt: 'Report' } });
+    expectNothingCovered(await tilesAndClocks(setup.client, setup.zone.id));
+  });
+
+  it("puts a clock beside its agent's tile clear of the tiles on its left and, with no room there, on its right", async () => {
+    const setup = await layoutDaemon();
+    const first = await tileAt(setup.client, setup.zone.id, 'first', 0);
+    await tileAt(setup.client, setup.zone.id, 'second', 1);
+    const third = await tileAt(setup.client, setup.zone.id, 'third', 2);
+    await setup.client.call('clock.add', { place: { beside: third.sessionId }, data: { cron: '*/30 * * * *', prompt: 'Check in' } });
+    await setup.client.call('clock.add', { place: { beside: first.sessionId }, data: { cron: '0 18 * * 1-5', prompt: 'Report' } });
+    expectNothingCovered(await tilesAndClocks(setup.client, setup.zone.id));
+  });
+
+  it('puts clocks added at the same moment, and a tile started with them, each in a spot of its own', async () => {
+    const setup = await layoutDaemon();
+    const first = await tileAt(setup.client, setup.zone.id, 'first', 0);
+    const me = await lead(setup, setup.other.id);
+    const zoneClock = (prompt: string) => me.connection.call('orchestrator.addClock', { token: me.token, zoneId: setup.zone.id, data: { cron: '@hourly', does: 'fresh', prompt } });
+    const besideClock = (prompt: string) => setup.client.call('clock.add', { place: { beside: first.sessionId }, data: { cron: '@hourly', prompt } });
+    await Promise.all([zoneClock('A'), zoneClock('B'), zoneClock('C'), besideClock('D'), besideClock('E'), me.connection.call('orchestrator.spawn', { token: me.token, zoneId: setup.zone.id, name: 'started' })]);
+    expectNothingCovered(await tilesAndClocks(setup.client, setup.zone.id));
+  });
+
+  it('puts a new tile clear of a clock on the free slot it would take', async () => {
+    const setup = await layoutDaemon();
+    await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, ...gridPoint(0, 0) }, data: { cron: '*/30 * * * *', prompt: 'Check in' } });
+    await userAgent(setup.client, setup.zone.id, 'first');
+    await userAgent(setup.client, setup.zone.id, 'second');
+    expectNothingCovered(await tilesAndClocks(setup.client, setup.zone.id));
+  });
+});
+
 describe('orchestrator.addClock and removeClock', () => {
   it("puts a clock on the board, marked as its own: messaging a worker beside its tile, or starting fresh agents in any zone, or messaging one the user started; messaging one that is gone is refused, and logged", async () => {
     const setup = await layoutDaemon();

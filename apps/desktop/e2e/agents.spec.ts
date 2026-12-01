@@ -293,14 +293,14 @@ test('a folder zone agent starts in the folder, and deleting a live agent or one
     writeFileSync(join(agent!.cwd, 'notes.md'), 'unsaved\n');
     await tileAction(tile(window), 'Delete agent');
     await confirm.getByRole('button', { name: 'Delete anyway' }).click();
-    await expect(confirm).toContainText('uncommitted changes');
+    await expect(confirm).toContainText('its worktree has 1 uncommitted file');
     await confirm.getByRole('button', { name: 'Cancel' }).click();
     await expect(tile(window)).toHaveCount(1);
     expect(existsSync(agent!.worktree)).toBe(true);
 
     await tileAction(tile(window), 'Delete agent');
     await confirm.getByRole('button', { name: 'Delete anyway' }).click();
-    await expect(confirm).toContainText('uncommitted changes');
+    await expect(confirm).toContainText('its worktree has 1 uncommitted file');
     await confirm.getByRole('button', { name: 'Delete anyway' }).click();
     await expect(tile(window)).toHaveCount(0);
     expect(existsSync(agent!.worktree)).toBe(false);

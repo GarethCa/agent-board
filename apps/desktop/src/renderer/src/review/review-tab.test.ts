@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { newlyAsked, reviewRoute } from './review-tab';
+import { newlyAsked, requestPopUpReview, reviewRoute, takeAskedAtOpen } from './review-tab';
 
 describe('newlyAsked', () => {
   const seen = new Map([['coder', 1]]);
@@ -21,5 +21,19 @@ describe('reviewRoute', () => {
   it("goes to the board's pop-up when it holds the implementer, else to its session window", () => {
     expect(reviewRoute('coder', ['chat', 'coder'], false)).toBe('pop-up');
     expect(reviewRoute('coder', ['chat'], false)).toBe('window');
+  });
+});
+
+describe('a Review asked for as the pop-up opens', () => {
+  it('is heard once, by the view that opens on one of its ids', () => {
+    requestPopUpReview('coder', { opening: true });
+    expect(takeAskedAtOpen(['chat'])).toBeUndefined();
+    expect(takeAskedAtOpen(['chat', 'coder'])).toBe('coder');
+    expect(takeAskedAtOpen(['chat', 'coder'])).toBeUndefined();
+  });
+
+  it('is not kept for an ask of a pop-up already open', () => {
+    requestPopUpReview('coder');
+    expect(takeAskedAtOpen(['coder'])).toBeUndefined();
   });
 });
