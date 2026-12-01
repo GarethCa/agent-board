@@ -123,7 +123,7 @@ describe('the board MCP over HTTP', () => {
     });
     expect(await mcp.callTool('save_clock_template', { name: 'Fresh', cron: '@daily', prompt: 'Go', after: 'close', result: 'handoff' })).toMatchObject({
       isError: true,
-      text: expect.stringContaining('--result must be history or note'),
+      text: expect.stringContaining('`result` must be history or note'),
     });
     expect(await mcp.callTool('list_clock_templates', {})).toEqual({ text: expect.stringMatching(/^"PR watch" .+ saved by one\n {4}"Check the PRs"$/), isError: false });
     expect(await mcp.callTool('clock_add', { template: 'pr watch' })).toMatchObject({ isError: false, text: expect.stringContaining('hibernating it after each run') });

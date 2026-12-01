@@ -159,6 +159,12 @@ describe('to-do lists', () => {
     expect((await cli(env, 'remind', 'rm', '5')).err).toContain('give a line from 1 to 1');
   });
 
+  it('tells an agent with no list to make one, naming the tool and its command', async () => {
+    const { start } = await boardDaemon();
+    const { connection, token } = await start('Steps: One ;; Two');
+    await expect(connection.call('board.changeTodo', { token, change: { action: 'tick', line: 'a', done: true } })).rejects.toThrow('you have no to-do list yet: `remind` (`agent-board remind "<text>"`) makes one');
+  });
+
   it("keeps a list to its scope: another zone's agent neither reads it nor hears of it", async () => {
     const { client, recorder, start, lists } = await boardDaemon();
     const { agent } = await start('Remind: Send the PR');

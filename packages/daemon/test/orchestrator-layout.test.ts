@@ -1984,7 +1984,7 @@ describe('the layout tools and commands', () => {
     // So are once and all: a word or a number is refused, never read as no.
     expect(await mcp.callTool('arrange', { placements: { notes: 'top' }, once: 'yes' })).toMatchObject({ isError: true, text: expect.stringContaining('once must be true or false') });
     expect(await mcp.callTool('arrange', { all: 1 })).toMatchObject({ isError: true, text: expect.stringContaining('all must be true or false') });
-    expect(await mcp.callTool('arrange', { once: true })).toMatchObject({ isError: true, text: expect.stringContaining('--once is for --place') });
+    expect(await mcp.callTool('arrange', { once: true })).toMatchObject({ isError: true, text: expect.stringContaining('`once` is for `placements`') });
     expect(await mcp.callTool('map', {})).toMatchObject({ isError: false, text: expect.stringContaining('auto-arrange on') });
     expect(await mcp.callTool('arrange', { auto: false })).toMatchObject({ isError: false, text: expect.stringContaining('auto-arrange off') });
     expect(await mcp.callTool('move', { tile: 'worker', near: 'me', side: 'right' })).toMatchObject({
@@ -2015,7 +2015,7 @@ describe('the layout tools and commands', () => {
       text: expect.stringContaining('their size wins over a line budget, so the budget was ignored'),
     });
     expect((await setup.client.call('item.list')).find((item) => item.id === note.id)!.data.lines ?? null).toBeNull();
-    expect(await mcp.callTool('edit_note', { note: `item:${note.id}`, size: 'big' })).toMatchObject({ isError: true, text: expect.stringContaining('--size is <width>x<height>') });
+    expect(await mcp.callTool('edit_note', { note: `item:${note.id}`, size: 'big' })).toMatchObject({ isError: true, text: expect.stringContaining('`size` is <width>x<height>') });
     expect(await mcp.callTool('edit_note', { note: `item:${note.id}`, size: '100x50' })).toMatchObject({ isError: true, text: expect.stringContaining('at least 238x96') });
     expect(await mcp.callTool('edit_note', { note: `item:${note.id}`, size: '9000x9000' })).toMatchObject({ isError: true, text: expect.stringContaining('at most 1200x1440') });
     expect((await setup.client.call('item.list')).find((item) => item.id === note.id)).toMatchObject({ width: 400, height: 300 });
@@ -2442,7 +2442,7 @@ describe('orchestrator.arrangeBoard', () => {
     const space = Math.max(kept.x - (other.x + other.width), other.x - (kept.x + kept.width), kept.y - (other.y + other.height), other.y - (kept.y + kept.height));
     expect(space).toBeGreaterThanOrEqual(BOARD_ARRANGE_GAP);
     expect(await mcp.callTool('arrange', { zone: 'board' })).toMatchObject({ isError: false, text: 'The board was arranged already: nothing moved.' });
-    expect(await mcp.callTool('arrange', { zone: 'board', by: 'role' })).toMatchObject({ isError: true, text: expect.stringContaining('arrange board takes no --by') });
+    expect(await mcp.callTool('arrange', { zone: 'board', by: 'role' })).toMatchObject({ isError: true, text: expect.stringContaining('arrange board takes no `by`') });
   });
 
   it('ends the saved overlaps and put-downs of the tiles it moves, as the app’s Arrange board does, and keeps the rest', async () => {

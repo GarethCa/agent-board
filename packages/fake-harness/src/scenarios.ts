@@ -4,7 +4,7 @@ import { demoScripts } from './demo-scenarios.ts';
 import { PLAN_TOOL, type FakeSession } from './session.ts';
 
 /** The scripted runs every fake harness can replay. Pick one with FAKE_HARNESS_SCENARIO. */
-export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'background', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex'] as const;
+export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'background', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex', 'demo-migration'] as const;
 export type FakeScenario = (typeof SCENARIOS)[number];
 
 export function isScenario(name: string): name is FakeScenario {

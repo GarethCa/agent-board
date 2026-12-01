@@ -27,7 +27,7 @@ const QUIET: CrewPrefab = {
   ],
 };
 
-async function crewDaemon(dataDir = tempDataDir()) {
+async function crewDaemon(dataDir = tempDataDir(), place: { x: number; y: number; width?: number; height?: number; name: string } = { x: 0, y: 0, name: 'web' }) {
   const daemon = await startTestDaemon({
     dataDir,
     worktreesDir: tempDataDir(),
@@ -35,7 +35,7 @@ async function crewDaemon(dataDir = tempDataDir()) {
   });
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
-  const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
+  const zone = await client.call('zone.add', { path: tempRepo(), ...place });
   return { daemon, dataDir, client, recorder, zone };
 }
 
@@ -114,6 +114,23 @@ describe('a crew’s card', () => {
     // `agent-board tree` names it by what its crew was asked.
     const refs = new BoardRefs(await readBoard(setup.client));
     expect(itemLine(refs, cards[0]!)).toBe(`${refs.of('item', made.id)}  crew  "Add a footer"`);
+  });
+
+  it('lands whole inside a narrow zone that has a column free beside where its builder goes', async () => {
+    // Two columns of tiles, the zone's agents side by side across its top: the builder takes the left column's next
+    // row, and its card the column to its right.
+    const setup = await crewDaemon(undefined, { x: 600, y: 0, width: 640, height: 1150, name: 'billing-api' });
+    const { client, zone } = setup;
+    for (const [name, position] of [['Stop double refunds', { x: 40, y: 70 }], ['Retry failed webhooks', { x: 320, y: 70 }]] as const) {
+      await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Go', name, position, cols: 100, rows: 30 });
+    }
+    const card = await cardOf(setup, (await start(setup, 'Add CSV exports')).crew);
+    // Placed in the zone's own coordinates.
+    expect(card.zoneId).toBe(zone.id);
+    expect(card.x).toBeGreaterThanOrEqual(0);
+    expect(card.y).toBeGreaterThanOrEqual(0);
+    expect(card.x + card.width).toBeLessThanOrEqual(zone.width);
+    expect(card.y + card.height).toBeLessThanOrEqual(zone.height);
   });
 
   it('says only what its crew did, whatever a client writes: only its place, its size and its tiles are the user’s', async () => {

@@ -80,6 +80,9 @@ import { parsePrefab, prefabFile, prefabFileName } from './crew-prefabs.ts';
 import { minutes, planDecisionText } from './plan-told.ts';
 import { removeAskLeftText, removeAskText } from './remove-ask-told.ts';
 
+/** The flags whose MCP argument is named otherwise: `arrange`'s `--place` is `placements`. */
+const FLAG_ARGUMENTS: Readonly<Record<string, string>> = { place: 'placements' };
+
 /** A failure to show the user as it is: a bad ref, no daemon, an unknown token. */
 /**
  * A refusal or failure to show the caller. `message` is the CLI's; `mcp` is what an MCP tool answers, the same but
@@ -96,6 +99,15 @@ export class BoardError extends Error {
   /** A failure that says `say` around its hint, the command on the CLI and the tool in an MCP answer. */
   static hinted(hint: Hint, say: (hint: string) => string): BoardError {
     return new BoardError(say(hint.cli), say(hint.mcp));
+  }
+
+  /**
+   * A failure whose text names CLI flags (`--size`): an MCP tool's words name the argument instead, `size`
+   * (`--handoff-to` is `handoff_to`). For a flag whose argument is named otherwise, give `mcp` too.
+   */
+  static flagged(message: string, mcp?: string): BoardError {
+    const argument = (name: string) => `\`${FLAG_ARGUMENTS[name] ?? name.replaceAll('-', '_')}\``;
+    return new BoardError(message, mcp ?? message.replace(/(?<![\w-])--([a-z]+(?:-[a-z]+)*)/g, (_, name: string) => argument(name)));
   }
 
   /** What `error` says to a caller on `face`: an MCP tool's words for a `BoardError`, else its message. */
@@ -1446,7 +1458,7 @@ export async function newAgent(session: BoardSession, options: NewAgentOptions):
   if (baseBranch !== undefined && /^agent:|^me$/.test(baseBranch)) {
     const agent = resolveAgent(refs, baseBranch, caller);
     if (agent.detached) {
-      throw new BoardError(`${options.base} is on a detached HEAD (last on ${agent.branch}): check a branch out there to start from, or name a branch with --base`);
+      throw BoardError.flagged(`${options.base} is on a detached HEAD (last on ${agent.branch}): check a branch out there to start from, or name a branch with --base`, `${options.base} is on a detached HEAD (last on ${agent.branch}): check a branch out there to start from, or name a branch with \`base\``);
     }
     baseBranch = agent.reviews?.branch ?? agent.branch;
     if (baseBranch === '') throw new BoardError(`${options.base} has no branch to start from: it works outside git, or on a detached HEAD`);
@@ -1984,7 +1996,7 @@ export async function setAgentEffort(session: BoardSession, ref: string, effort:
  * it): either or both. The last rename wins; the tile's hover card says who made it and when.
  */
 export async function renameAgent(session: BoardSession, ref: string, change: { name?: string | undefined; description?: string | undefined }): Promise<BoardView> {
-  if (change.name === undefined && change.description === undefined) throw new BoardError('give a new name, a --description, or both');
+  if (change.name === undefined && change.description === undefined) throw BoardError.flagged('give a new name, a --description, or both');
   const { token, agent } = await orchestratorTarget(session, ref);
   await session.client.call('orchestrator.rename', {
     token,

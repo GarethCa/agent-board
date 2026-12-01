@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.7.8 (2026-12-01)
+
+- MCP errors name the tool's argument, not the CLI flag; daemon hints name the tool
+- A new tile keeps the grid's gap and perch room from notes, never from tiles' rooms
+- A connector whose item is removed while the board loads is not drawn
+- The MCP wait lasts 20 minutes by default; the CLI keeps 50 seconds
+- Name the toolbar's left edge once and pin its traffic-light clamp with a unit test
+
 ## v0.7.7 (2026-12-01)
 
 - The release check is green again: the open-route guard is a listed scanner, and the Simplified pane counts the tiles' Open buttons

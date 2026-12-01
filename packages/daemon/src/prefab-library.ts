@@ -168,7 +168,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
       /** The prefab `name`, else why not. */
       const startable = (name: string): LibraryPrefab => {
         const prefab = get(name);
-        if (prefab === undefined) throw invalidParams(`the library has no crew prefab named ${name.trim()}: agent-board prefab ls lists them`);
+        if (prefab === undefined) throw invalidParams(`the library has no crew prefab named ${name.trim()}: \`prefabs\` (\`agent-board prefab ls\`) lists them`);
         return prefab;
       };
       return {

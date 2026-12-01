@@ -1171,6 +1171,8 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             const waiter = {
               check() {
                 try {
+                  // A message for the caller waits for its turn to end: a long wait would hold it, so the wait ends instead.
+                  if (me.agent !== null && (agents.get(me.agent.sessionId)?.messagesWaiting ?? 0) > 0) return waiter.finish(false);
                   if (since !== undefined) {
                     if (news().events.length > 0) waiter.finish(false);
                     return;

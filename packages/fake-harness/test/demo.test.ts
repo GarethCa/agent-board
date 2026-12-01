@@ -75,7 +75,7 @@ describe('demo renderer', () => {
   });
 
   it('asks permission in a box naming the command', () => {
-    const box = permissionPrompt('claude', { command: 'rm -rf dist', description: 'Remove the stale build' }, '/r').map(plain);
+    const box = permissionPrompt('claude', { command: 'rm -rf dist', description: 'Clear out the old build' }, '/r').map(plain);
     expect(box).toEqual(expect.arrayContaining([expect.stringContaining('rm -rf dist'), expect.stringContaining('Do you want to proceed?'), expect.stringContaining('❯ 1. Yes')]));
   });
 });
@@ -165,13 +165,24 @@ describe('demo scenarios on the fake claude', () => {
 
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('set_status {"summary":"Reading the diff","description":"Reviews #12: discount codes"}');
-    expect(result.stdout).toContain('set_status {"summary":"Checking the fixes to #12","description":"Reviews #12: discount codes"}');
+    expect(result.stdout).toContain('set_status {"summary":"Checking the fixes on #12","description":"Reviews #12: discount codes"}');
   });
 
   it('demo-review: takes the round its prompt names', async () => {
     await runFake('claude', { scenario: 'demo-review', args: ['-p', '--settings', settings(), 'You are the reviewer for round 2 of ACME-12'] });
 
     expect(finals()[0]).toMatch(/Verdict: Approve/);
+  });
+
+  it('demo-migration: writes its migration plan and leaves it on the board as a plan card', async () => {
+    const server = join(import.meta.dirname, 'fixtures', 'mcp', 'echo-server.mjs');
+    const config = { mcpServers: { 'agent-board': { type: 'stdio', command: process.execPath, args: [server] } } };
+    const result = await runFake('claude', { scenario: 'demo-migration', args: ['-p', '--settings', settings(), '--mcp-config', JSON.stringify(config), 'Plan the payouts migration'] });
+
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    expect(readFileSync(join(result.cwd, 'docs/migration.md'), 'utf8')).toContain('# Payouts migration\n\n## Steps\n\n- Add currency, nullable\n- Backfill from old payouts\n- Make it NOT NULL\n');
+    expect(finals()[0]).toMatch(/^show_doc \{"path":"docs\/migration\.md","plan":true,"on_board":true\}/);
   });
 
   it('types a character at a time with FAKE_HARNESS_TYPE_MS, each one written on its own', async () => {

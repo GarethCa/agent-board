@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONNECTOR_LOOK, type Connector } from '@agent-board/daemon/protocol';
-import { autoEnds, autoSides, connectorEdges, createParamsOf, endOfNode, withConnectorParams, nearestSide, newEndAt, nodeIdOf, shapeOf, withConnector, withConnectorChange, withoutConnectorsOn } from './endpoints';
+import { autoEnds, autoSides, connectorEdges, createParamsOf, endOfNode, withConnectorParams, nearestSide, newEndAt, nodeIdOf, shapeOf, withConnector, withConnectorChange, withoutConnectorsOn, connectorsAfterLoad, type ConnectorLoadChange } from './endpoints';
+import { changeBacklog } from '../change-backlog';
 
 const connector = (overrides: Partial<Connector> = {}): Connector => ({
   id: 'c1',
@@ -203,5 +204,31 @@ describe('withoutConnectorsOn', () => {
   it('gives the same list when no connector ends on the item, and an agent or zone of that id is no item', () => {
     const list = [connector({ id: 'c1', from: { type: 'zone', id: 'gone', side: 'right' }, to: { type: 'agent', id: 'gone', side: 'left' } })];
     expect(withoutConnectorsOn(list, 'gone')).toBe(list);
+  });
+});
+
+describe('connectorsAfterLoad', () => {
+  const onGone = connector({ id: 'c1', from: { type: 'item', id: 'gone', side: 'right' }, to: { type: 'item', id: 'b', side: 'left' } });
+  const kept = connector({ id: 'c2', from: { type: 'item', id: 'a', side: 'right' }, to: { type: 'item', id: 'b', side: 'left' } });
+  const removed = { type: 'item.removed', id: 'gone', ticket: null } as const;
+
+  it('drops the connectors of an item removed while the list was loading', () => {
+    const backlog = changeBacklog<ConnectorLoadChange>();
+    expect(backlog.hold(removed)).toBe(true);
+    expect(connectorsAfterLoad([onGone, kept], backlog)).toEqual([kept]);
+  });
+
+  it('keeps a connector made again after its item was removed and restored, in the order heard', () => {
+    const backlog = changeBacklog<ConnectorLoadChange>();
+    backlog.hold(removed);
+    backlog.hold({ type: 'connector.updated', connector: onGone });
+    expect(connectorsAfterLoad([onGone, kept], backlog)).toEqual([kept, onGone]);
+  });
+
+  it('applies connector removals and leaves the list alone with nothing kept', () => {
+    const backlog = changeBacklog<ConnectorLoadChange>();
+    backlog.hold({ type: 'connector.removed', id: 'c2' });
+    expect(connectorsAfterLoad([onGone, kept], backlog)).toEqual([onGone]);
+    expect(connectorsAfterLoad([kept], changeBacklog<ConnectorLoadChange>())).toEqual([kept]);
   });
 });

@@ -612,7 +612,7 @@ describe('starting a crew from a prefab', () => {
   it('refuses a prefab the library hasn’t got', async () => {
     const { client, zone } = await prefabDaemon();
     await expect(client.call('orchestrator.startPrefab', { name: 'Nope', zoneId: zone.id })).rejects.toMatchObject({
-      message: 'the library has no crew prefab named Nope: agent-board prefab ls lists them',
+      message: 'the library has no crew prefab named Nope: `prefabs` (`agent-board prefab ls`) lists them',
     });
   });
 });

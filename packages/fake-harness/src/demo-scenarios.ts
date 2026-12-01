@@ -4,9 +4,9 @@ import type { FakeSession } from './session.ts';
 /**
  * The `demo-*` scenarios: one story told across a board's agents, drawn as the real TUIs look (`demo.ts`), for videos
  * and screenshots. A planner writes `plan.md`; an implementer codes, tests and opens a pull request; a reviewer asks
- * for changes in round 1 and approves in round 2; a Codex agent works on a second repo. The repos, issue and people are
- * made up. Nothing runs but the files they write (`plan.md`, `.agent-board/handover.md`): every other tool's answer is
- * canned.
+ * for changes in round 1 and approves in round 2; a Codex agent works on a second repo, beside a planner that leaves
+ * its migration plan on the board. The repos, issue and people are made up. Nothing runs but the files they write
+ * (`plan.md`, `docs/migration.md`, `.agent-board/handover.md`): every other tool's answer is canned.
  */
 
 type DemoScript = (session: FakeSession, prompt: string) => Promise<void>;
@@ -24,6 +24,15 @@ const PLAN = `# ACME-12: Apply discount codes at checkout
 ## Out of scope
 
 - Codes that stack. One code per cart for now.
+`;
+
+const MIGRATION = `# Payouts migration
+
+## Steps
+
+- Add currency, nullable
+- Backfill from old payouts
+- Make it NOT NULL
 `;
 
 const CART_TOTAL = `import { sum, withTax, type Cart, type Money } from './money';
@@ -121,7 +130,7 @@ async function everyTurn(session: FakeSession, prompt: string, turn: (prompt: st
   }
 }
 
-export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' | 'demo-codex', DemoScript> = {
+export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' | 'demo-codex' | 'demo-migration', DemoScript> = {
   /** A planner: reads the cart code, lists its steps and writes them to `plan.md` for real. */
   async 'demo-plan'(session, prompt) {
     await session.submit(prompt);
@@ -173,8 +182,8 @@ export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' 
       await session.edit('src/cart/total.ts', TOTAL_HUNK);
       await session.updateTodos(todos(2));
       await session.runTool(session.shellTool, { command: 'npm test', description: 'Run the tests' }, OK('12 passed'));
-      await session.say('All 12 pass. The build folder is stale, so I need to clear it before building.');
-      const cleared = await session.runTool(session.shellTool, { command: 'rm -rf dist', description: 'Remove the stale build' }, OK(''), true);
+      await session.say("All 12 pass. The build folder's out of date, so I'll clear it first.");
+      const cleared = await session.runTool(session.shellTool, { command: 'rm -rf dist', description: 'Clear out the old build' }, OK(''), true);
       if (cleared) await session.runTool(session.shellTool, { command: 'npm run build', description: 'Build' }, OK('built in 1.4s'));
       await session.updateTodos(todos(3));
       await session.runTool(session.shellTool, { command: 'git push -u origin acme-12-discount-codes', description: 'Push the branch' }, OK("branch 'acme-12-discount-codes' set up to track 'origin/acme-12-discount-codes'."));
@@ -201,7 +210,7 @@ export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' 
     await everyTurn(session, prompt, async (text, count) => {
       const round = Number(/reviewer for round (\d+)/.exec(text)?.[1] ?? count);
       await session.submit(text);
-      await session.callMcpTool('agent-board', 'set_status', { summary: round > 1 ? 'Checking the fixes to #12' : 'Reading the diff', description: 'Reviews #12: discount codes' });
+      await session.callMcpTool('agent-board', 'set_status', { summary: round > 1 ? 'Checking the fixes on #12' : 'Reading the diff', description: 'Reviews #12: discount codes' });
       await session.think();
       await session.runTool(session.shellTool, { command: 'gh pr diff 12 --name-only', description: 'List the changed files' }, OK(['src/cart/discount.ts', 'src/cart/total.ts', 'src/cart/total.test.ts'].join('\n')));
       if (round > 1) {
@@ -244,7 +253,20 @@ export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' 
       { content: 'Store an idempotency key per refund', status: 'completed' },
       { content: 'Run the tests', status: 'completed' },
     ]);
-    await session.say('Refunds now take an Idempotency-Key: a retried request gets the first refund back. 8 passed.');
+    await session.say('Refunds now take an Idempotency-Key, so a retry gets the first refund back. All 8 tests pass.');
+    await session.stop();
+  },
+
+  /**
+   * A planner in the second repo: writes its migration plan to `docs/migration.md` and leaves it on the board as a plan
+   * card (the board's `show_doc`), then says what the board answered. Without the board's MCP server it only writes it.
+   */
+  async 'demo-migration'(session, prompt) {
+    await session.submit(prompt);
+    await session.think();
+    await session.writeFile('docs/migration.md', MIGRATION);
+    const shown = await session.callMcpTool('agent-board', 'show_doc', { path: 'docs/migration.md', plan: true, on_board: true });
+    await session.say(shown?.text ?? 'The plan is in docs/migration.md.');
     await session.stop();
   },
 };

@@ -157,7 +157,8 @@ export interface PatchHunk {
 
 /** The lines under a tool call once it has run: its output, folded after a few lines, a todo list or a diff. */
 export function toolResult(harness: HarnessName, name: string, input: Record<string, unknown>, response: unknown, cwd: string): string[] {
-  const todos = (input.todos ?? input.plan) as (Todo | { step: string; status: Todo['status'] })[] | undefined;
+  // Codex's plan is its to-do list; a board tool's `plan` (show_doc's) is a flag.
+  const todos = [input.todos, input.plan].find(Array.isArray) as (Todo | { step: string; status: Todo['status'] })[] | undefined;
   if (todos !== undefined) return under(harness, todos.map((todo) => todoLine(harness, 'content' in todo ? todo.content : todo.step, todo.status)));
   const patch = (response as { structuredPatch?: PatchHunk[] } | undefined)?.structuredPatch;
   if (patch !== undefined) {

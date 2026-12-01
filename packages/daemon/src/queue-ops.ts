@@ -308,7 +308,7 @@ export async function updateQueue(session: BoardSession, ref: string, update: Qu
   if (update.action === 'add') {
     const lines = jobsFrom(update.text);
     if (lines.length === 0) throw new BoardError('give the jobs to queue, one a line');
-    if (update.link !== undefined && lines.length > 1) throw new BoardError('--link is for one job: put " -> link" at the end of each line instead');
+    if (update.link !== undefined && lines.length > 1) throw BoardError.flagged('--link is for one job: put " -> link" at the end of each line instead');
     // Put at the front in the order given: the last line first.
     const ordered = update.front === true ? [...lines].reverse() : lines;
     const added: QueueJob[] = [];

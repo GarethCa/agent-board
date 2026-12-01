@@ -51,16 +51,16 @@ export function checkSchedule(options: ScheduleOptions): void {
   if (!template || options.cron.trim() !== '') checkCron(options.cron);
   if (!template && options.prompt.trim() === '') throw new BoardError('give the schedule its prompt: what it sends, or a fresh agent its task');
   const targets = [options.to !== undefined, options.fresh === true, options.self === true].filter(Boolean).length;
-  if (targets > 1 || (targets === 0 && !template)) throw new BoardError('give --to <agent> to message one, --self to message you, or --fresh to start one each run');
-  if (options.after !== undefined && options.self !== true) throw new BoardError('--after is only for --self: `schedule set` changes a clock you have');
+  if (targets > 1 || (targets === 0 && !template)) throw new BoardError('give --to <agent> to message one, --self to message you, or --fresh to start one each run', 'give `to` (an agent) to message one, or `fresh` to start one each run: a clock of your own is `clock_add`');
+  if (options.after !== undefined && options.self !== true) throw new BoardError('--after is only for --self: `schedule set` changes a clock you have', '`after` is only for a clock of your own: `clock_set` changes a clock you have');
   if (options.after !== undefined && options.after !== 'hibernate' && options.after !== 'idle') throw new BoardError('--after must be hibernate or idle: a clock of your own messages you', '`after` must be hibernate or idle: a clock of your own messages you');
   // A template's own clock, with no --to, --self or --fresh, goes in a zone too: a fresh agent's, or one it starts.
   const zoned = template && targets === 0;
   const freshOnly = (['zone', 'harness', 'model', 'role', 'keep', 'result', 'handoffTo'] as const).find((key) => options[key] !== undefined && !(key === 'zone' && zoned));
-  if (options.fresh !== true && freshOnly !== undefined) throw new BoardError(`--${freshOnly === 'handoffTo' ? 'handoff-to' : freshOnly} is only for --fresh`);
-  if (options.harness !== undefined && !(HARNESSES as readonly string[]).includes(options.harness)) throw new BoardError(`--harness must be ${HARNESSES.join(' or ')}`);
-  if (options.result !== undefined && !(CLOCK_RESULTS as readonly string[]).includes(options.result)) throw new BoardError(`--result must be ${CLOCK_RESULTS.join(', ')}`);
-  if ((options.result === 'handoff') !== (options.handoffTo !== undefined)) throw new BoardError('--result handoff goes with --handoff-to <agent>');
+  if (options.fresh !== true && freshOnly !== undefined) throw BoardError.flagged(`--${freshOnly === 'handoffTo' ? 'handoff-to' : freshOnly} is only for --fresh`);
+  if (options.harness !== undefined && !(HARNESSES as readonly string[]).includes(options.harness)) throw BoardError.flagged(`--harness must be ${HARNESSES.join(' or ')}`);
+  if (options.result !== undefined && !(CLOCK_RESULTS as readonly string[]).includes(options.result)) throw BoardError.flagged(`--result must be ${CLOCK_RESULTS.join(', ')}`);
+  if ((options.result === 'handoff') !== (options.handoffTo !== undefined)) throw BoardError.flagged('--result handoff goes with --handoff-to <agent>');
 }
 
 function checkCron(cron: string): void {
@@ -225,16 +225,16 @@ export function checkTemplate(options: TemplateOptions): void {
   if (options.name.trim() === '') throw new BoardError('give the template a name');
   const fields = (['after', 'harness', 'model', 'role', 'keep', 'result'] as const).find((key) => options[key] !== undefined);
   if (options.from !== undefined) {
-    if (options.cron !== '' || options.prompt.trim() !== '' || fields !== undefined) throw new BoardError('give --from <clock>, or the template\'s cron, prompt and options, not both');
+    if (options.cron !== '' || options.prompt.trim() !== '' || fields !== undefined) throw BoardError.flagged('give --from <clock>, or the template\'s cron, prompt and options, not both');
     return;
   }
   checkCron(options.cron);
   if (options.prompt.trim() === '') throw new BoardError('give the template its prompt: what it sends, or a fresh agent its task');
   if (options.after !== undefined && !(CLOCK_MODES as readonly string[]).includes(options.after)) throw new BoardError(`--after must be ${CLOCK_MODES.join(', ')}`, `\`after\` must be ${CLOCK_MODES.join(', ')}`);
   const freshOnly = (['harness', 'model', 'role', 'keep', 'result'] as const).find((key) => options[key] !== undefined);
-  if (freshOnly !== undefined && options.after !== 'close') throw new BoardError(`--${freshOnly} is only for --after close: a fresh agent each run`);
-  if (options.harness !== undefined && !(HARNESSES as readonly string[]).includes(options.harness)) throw new BoardError(`--harness must be ${HARNESSES.join(' or ')}`);
-  if (options.result !== undefined && options.result !== 'history' && options.result !== 'note') throw new BoardError('a template\'s --result must be history or note: it names no agent to hand off to');
+  if (freshOnly !== undefined && options.after !== 'close') throw BoardError.flagged(`--${freshOnly} is only for --after close: a fresh agent each run`);
+  if (options.harness !== undefined && !(HARNESSES as readonly string[]).includes(options.harness)) throw BoardError.flagged(`--harness must be ${HARNESSES.join(' or ')}`);
+  if (options.result !== undefined && options.result !== 'history' && options.result !== 'note') throw BoardError.flagged('a template\'s --result must be history or note: it names no agent to hand off to');
 }
 
 /** `text` with A to Z folded to lower case, and no other letter: as the daemon's names are matched (SQLite's NOCASE). */

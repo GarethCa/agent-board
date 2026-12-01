@@ -1,8 +1,9 @@
 import type { Edge } from '@xyflow/react';
 import type { Connector, ConnectorEnd, ConnectorEndType, ConnectorSide, CreateConnectorParams, EdgePoint, FlowEdgeShape, FlowEdgeSide, UpdateConnectorParams } from '@agent-board/daemon/protocol';
-import type { ConnectorChange } from '../../../../preload/api';
+import type { ConnectorChange, ItemChange } from '../../../../preload/api';
 import { ITEM_NODE_PREFIX } from '../items/items';
 import { AGENT_NODE_PREFIX, EXTERNAL_NODE_PREFIX, SHELL_NODE_PREFIX } from '../tiles';
+import type { ChangeBacklog } from '../change-backlog';
 import type { Rect } from '../../geometry';
 
 /** The React Flow edge type of a connector, apart from the flow edges (M2) the board will draw. */
@@ -124,6 +125,17 @@ export const withConnectorChange = (connectors: readonly Connector[], change: Co
   change.type === 'connector.updated'
     ? withConnector(connectors, change.connector)
     : connectors.filter((c) => c.id !== change.id);
+
+/** What the load keeps for the connector list: connector changes, and the removals of items, which take their connectors without the daemon saying so. */
+export type ConnectorLoadChange = ConnectorChange | Extract<ItemChange, { type: 'item.removed' }>;
+
+/** `connectors` with a change heard during the load applied: an item's removal drops its connectors, as the daemon does. */
+const withConnectorLoadChange = (connectors: Connector[], change: ConnectorLoadChange): Connector[] =>
+  change.type === 'item.removed' ? withoutConnectorsOn(connectors, change.id) : withConnectorChange(connectors, change);
+
+/** The listed connectors with every change kept during the load applied in the order heard, so a connector restored after its item's removal stays. */
+export const connectorsAfterLoad = (listed: Connector[], backlog: ChangeBacklog<ConnectorLoadChange>): Connector[] =>
+  backlog.replayOver(listed, withConnectorLoadChange);
 
 /** The side of `rect` that `point` is nearest, measured in the rectangle's own proportions so a wide one isn't all top and bottom. */
 export function nearestSide(rect: Rect, point: { x: number; y: number }): ConnectorSide {

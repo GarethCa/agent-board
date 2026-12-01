@@ -23,7 +23,17 @@ describe('the traffic lights’ safe zone in the stylesheets', () => {
   });
 
   it('keeps the board’s top-left island past it', () => {
-    expect(rule('.island-top-left').left).toBe('max(var(--island-inset), calc(var(--traffic-lights-right) + var(--space-2)))');
+    expect(rule(':root')['--island-start']).toBe('max(var(--island-inset), calc(var(--traffic-lights-right) + var(--space-2)))');
+    expect(rule('.island-top-left').left).toBe('var(--island-start)');
+  });
+
+  it('keeps the creation toolbar’s left edge at the island’s start, centred by its margins, not a translate', () => {
+    const toolbar = rule('.create-toolbar.island-top-centre');
+    expect(toolbar.left).toBe('var(--island-start)');
+    expect(toolbar['margin-inline']).toBe('auto');
+    expect(toolbar.width).toBe('max-content');
+    expect(toolbar.translate).toBe('none');
+    expect(toolbar.right).toBe('calc(var(--captain-push, 0px) - 2 * var(--toolbar-shift, 0px) + var(--island-start))');
   });
 
   it('keeps a popped-out window’s header past it', () => {
