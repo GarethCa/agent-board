@@ -8,6 +8,7 @@ describe('the Settings window’s groups', () => {
       'Board',
       'Agents',
       'Prefabs',
+      'Intake',
       'Alerts',
       'Usage',
       'Accounts',
@@ -40,6 +41,7 @@ describe('the Settings window’s groups', () => {
       'dock',
       'agentNoteLook',
       // Added since: whether docs agents show are put on the board.
+      'newAgentsOn',
       'placeDocTiles',
       'needsYouShows',
       'osNotifications',
@@ -70,8 +72,8 @@ describe('the Settings window’s groups', () => {
       'chatRunsShow',
       // Added since, in place of how a crew shows: whether the board draws its tethers.
       'tethers',
-      // Added since: whether a ticket's tile opens as its card or its terminal.
-      'ticketTilesOpenAs',
+      // Added since: whether a huddle opens as its card or its terminal.
+      'huddlesOpenAs',
       // Added since: which design draws an agent's tile.
       'tileDesign',
       // Added since: the crew prefabs, to open, duplicate, export or delete, and to make or import one.
@@ -80,6 +82,8 @@ describe('the Settings window’s groups', () => {
       'boardToolsOnly',
       // Added since: whether an agent that rests is paused as its turn ends.
       'agentsRest',
+      // Added since: the model a new intake flow drafter runs on.
+      'flowDrafter',
     ];
     const ids = SETTINGS_CONTROLS.map((control) => control.id);
     expect(new Set(ids).size).toBe(ids.length);

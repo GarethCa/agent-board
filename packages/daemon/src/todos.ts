@@ -185,7 +185,7 @@ export function createTodoHost(options: TodoHostOptions): TodoHost {
       const by = agentWho(me);
       let item = await ownList(me.sessionId);
       if (item === undefined) {
-        const spot = (await options.place(me.sessionId, TODO_CARD_SIZE)) ?? { zoneId: me.zoneId, x: 0, y: 0 };
+        const spot = (await options.place(me.sessionId, TODO_CARD_SIZE)) ?? { zoneId: me.zoneId, x: 0, y: 0, boardId: me.boardId };
         const data: TodoData = { owner: by, lines: [] };
         item = await options.call('item.create', { kind: 'todo', ...spot, ...TODO_CARD_SIZE, data: { ...data } });
       }

@@ -41,7 +41,7 @@ const TabEndSlot = () => <span className="agent-popup-tab-end-slot" aria-hidden 
  * The row of tabs: the Board, then each agent with its character, its name, "chat" on the chat's, and its status dot,
  * whose tooltip says since when, then the shown agent's shells. The tab that is on ends in ⋯ (its agent's menu, which a
  * right-click on any agent's tab opens too) or, on a view or a shell, ×. The views and agents drag along it into any
- * order. What doesn't fit folds into "+n ▾", from the right, but never the tab that is on nor one that asks; + ends the
+ * order. What doesn't fit folds into "+n ▾", from the right, the tabs that ask last and never the tab that is on; + ends the
  * row: a new shell, the views to open, and Open beside….
  */
 export function AgentViewTabs({
@@ -106,19 +106,20 @@ export function AgentViewTabs({
 }) {
   const shows = useNeedsYouShows();
   const style = useCharacterStyle();
-  const tabs: StripTab[] = row.map(({ key, agent, view, chat: isChat }) => {
+  const tabs: StripTab[] = row.map(({ key, agent, view, chat: isChat, helper }) => {
     if (agent === undefined)
       return {
         id: key,
         label: view?.label ?? key,
         icon: viewIcon(view?.key ?? BOARD_TAB),
-        closable: key === active,
+        // A huddle's Board stays: its helpers are opened from it.
+        closable: key === active && key !== BOARD_TAB,
         closeHint: `Close ${view?.label ?? key}`,
         // Its slot exactly while no × is drawn.
-        ...(key === active ? {} : { mark: <TabEndSlot /> }),
+        ...(key === active && key !== BOARD_TAB ? {} : { mark: <TabEndSlot /> }),
       };
-    // One agent alone has one agent tab: its own, named for its view.
-    if (ownLabel !== undefined)
+    // Its own tab is named for its view, under one agent alone and in a huddle's row; a helper's keeps its name.
+    if (ownLabel !== undefined && !helper)
       return { id: key, label: ownLabel, icon: ownLabel === 'Chat' ? <MessageSquare /> : <SquareTerminal />, title: agent.name, closable: false, closeHint: '' };
     const status = humanStatus(agent, shows).status;
     const side = sides?.left === key ? 'left' : sides?.right === key ? 'right' : undefined;
@@ -126,8 +127,9 @@ export function AgentViewTabs({
       id: key,
       label: agent.name,
       beside: side !== undefined,
-      closable: false,
-      closeHint: '',
+      // A huddle's helper, opened from its Board, closes again with × while it is on.
+      closable: helper && key === active,
+      closeHint: helper ? `Close ${agent.name}` : '',
       lead:
         style === 'off' ? (
           <HarnessMark harness={agent.harness} />
@@ -139,6 +141,8 @@ export function AgentViewTabs({
         <>
           <TabDot status={status} since={agent.stateSince} />
           {key === active || side !== undefined ? <TabMoreMenu agent={agent} nodeId={nodeId} menu={menuOf(agent)} /> : <TabEndSlot />}
+          {/* A helper's × slot while it is off, so turning it on moves no tab. */}
+          {helper && key !== active ? <TabEndSlot /> : null}
         </>
       ),
       ask: status === 'needs-you',
@@ -158,7 +162,7 @@ export function AgentViewTabs({
     });
   const [context, setContext] = useState<{ agent: Agent; at: { x: number; y: number } }>();
   const box = useRef<HTMLDivElement>(null);
-  const folded = useFold(box, tabs, active);
+  const { folded, asking: moreAsks } = useFold(box, tabs, active);
   const showing = tabs.filter((tab) => !folded.includes(tab.id));
   const order = tabs.map((tab) => tab.id);
   // A drop among the tabs showing, at the place of the tab there in the whole row, or after the last one showing.
@@ -169,7 +173,7 @@ export function AgentViewTabs({
   const agentOf = (key: string) => row.find((each) => each.key === key)?.agent;
   const more: MenuEntry[] = tabs
     .filter((tab) => folded.includes(tab.id))
-    .map((tab) => ({ label: tab.label, onSelect: () => onSelect(tab.id) }));
+    .map((tab) => ({ label: tab.label, onSelect: () => onSelect(tab.id), ...(tab.ask ? { detail: 'asks' } : {}) }));
   const rowKeys = new Set(row.map((each) => each.key));
   return (
     <div
@@ -209,8 +213,14 @@ export function AgentViewTabs({
           <span className="agent-popup-row-end">
             {more.length > 0 && (
               <Menu align="end" entries={more}>
-                <button type="button" className="agent-popup-more" data-testid="agent-popup-more" title="The tabs that don't fit">
-                  +{more.length}
+                <button
+                  type="button"
+                  className="agent-popup-more"
+                  data-testid="agent-popup-more"
+                  data-ask={moreAsks || undefined}
+                  title={moreAsks ? "The tabs that don't fit; some ask for you" : "The tabs that don't fit"}
+                >
+                  {moreAsks && <span className="agent-popup-more-ask" data-testid="agent-popup-more-ask" aria-hidden />}+{more.length}
                   <ChevronDown aria-hidden />
                 </button>
               </Menu>
@@ -226,10 +236,10 @@ export function AgentViewTabs({
 
 /**
  * Which of the row's tabs fold into "+n ▾": each tab measured as drawn (a folded one keeps the width it had), against
- * the room the row has beside its end, measured again as the pop-up is resized.
+ * the room the row has beside its end, measured again as the pop-up is resized; and whether a folded tab asks.
  */
-function useFold(row: RefObject<HTMLElement | null>, tabs: readonly StripTab[], active: string): string[] {
-  const [folded, setFolded] = useState<string[]>([]);
+function useFold(row: RefObject<HTMLElement | null>, tabs: readonly StripTab[], active: string): { folded: string[]; asking: boolean } {
+  const [fold, setFold] = useState<{ folded: string[]; asking: boolean }>({ folded: [], asking: false });
   const widths = useRef(new Map<string, number>());
   const [, remeasure] = useState(0);
   useEffect(() => {
@@ -253,14 +263,14 @@ function useFold(row: RefObject<HTMLElement | null>, tabs: readonly StripTab[], 
     const plus = box.querySelector('.agent-popup-plus')?.getBoundingClientRect().width ?? 0;
     const more = box.querySelector('.agent-popup-more')?.getBoundingClientRect().width ?? MORE_GUESS;
     const inner = box.clientWidth - parseFloat(getComputedStyle(box).paddingLeft) - parseFloat(getComputedStyle(box).paddingRight);
-    const keep = new Set([active, ...tabs.filter((tab) => tab.ask).map((tab) => tab.id)]);
+    const asks = new Set(tabs.filter((tab) => tab.ask).map((tab) => tab.id));
     const next = foldRow(
       tabs.map((tab) => ({ key: tab.id, width: widths.current.get(tab.id) ?? TAB_GUESS })),
-      { room: inner - plus - gapOf('.session-tabs'), more: more + gapOf('.agent-popup-row-end'), keep },
-    ).folded;
-    if (next.join('\n') !== folded.join('\n')) setFolded(next);
+      { room: inner - plus - gapOf('.session-tabs'), more: more + gapOf('.agent-popup-row-end'), on: active, asks },
+    );
+    if (next.folded.join('\n') !== fold.folded.join('\n') || next.asking !== fold.asking) setFold({ folded: next.folded, asking: next.asking });
   });
-  return folded;
+  return fold;
 }
 
 /** A tab's status dot; its tooltip says since when, kept current as the time goes by. */

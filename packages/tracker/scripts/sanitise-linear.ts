@@ -69,19 +69,24 @@ function objects(value: unknown): Record<string, unknown>[] {
 /**
  * What in a recording is private, one line each: an issue but the known one, a team but the one under test, a
  * workspace slug in a URL. Empty for a sanitised recording. The fixture tests and the public release's leak check use it.
+ * A fixture written by hand says so (`"handWritten": true`) in place of a `subject`: its issues and teams are made up,
+ * so only its UUIDs and slugs are checked. A file with neither is named as a leak, not passed.
  */
 export function recordingLeaks(text: string): string[] {
-  const recording = JSON.parse(text) as LinearRecording;
-  const { scope, knownIssue } = recording.subject;
-  const all = objects(recording.interactions.map((i) => i.response.body));
-  const issues = all.flatMap((o) => (typeof o.identifier === 'string' && o.identifier !== knownIssue.id ? [o.identifier] : []));
-  const teams = recording.interactions.flatMap(({ response }) => {
+  const recording = JSON.parse(text) as Omit<LinearRecording, 'subject'> & { subject?: LinearRecording['subject']; handWritten?: boolean };
+  const subject = recording.subject;
+  const unmarked = subject === undefined && recording.handWritten !== true ? ['no subject, and not marked as written by hand'] : [];
+  const all = subject === undefined ? [] : objects(recording.interactions.map((i) => i.response.body));
+  const issues = all.flatMap((o) => (typeof o.identifier === 'string' && o.identifier !== subject?.knownIssue.id ? [o.identifier] : []));
+  const scope = subject?.scope;
+  const teams = subject === undefined ? [] : recording.interactions.flatMap(({ response }) => {
     const data = (response.body as { data?: { teams?: { nodes: { key: string }[] } } } | null)?.data;
     return data?.teams?.nodes.map((team) => team.key).filter((key) => key !== scope) ?? [];
   });
   const slugs = [...text.matchAll(/https:\/\/linear\.app\/([^/"\s]+)\//g)].flatMap((match) => (match[1] === REDACTED_WORKSPACE ? [] : [match[1]]));
   const uuids = (text.match(UUID) ?? []).filter((id) => !FAKE_UUID.test(id));
   return [
+    ...unmarked,
     ...new Set([...uuids.map((id) => `uuid ${id}`), ...issues.map((id) => `issue ${id}`), ...teams.map((key) => `team ${key}`), ...slugs.map((slug) => `workspace slug ${slug}`)]),
   ];
 }

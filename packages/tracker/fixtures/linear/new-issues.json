@@ -1,0 +1,396 @@
+{
+  "handWritten": true,
+  "_about": "Linear GraphQL answers for an intake flow's Linear source, hand-written in the shape Linear's API gives the NewIssues query: one team's issues made since a time, newest first, a page at a time. ENG: ENG-6 before the source starts, ENG-7 and ENG-8 after, then ENG-9 in the same millisecond as ENG-8. BUSY is rate-limited.",
+  "interactions": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.linear.app/graphql",
+        "body": {
+          "query": "query NewIssues($filter: IssueFilter, $first: Int, $after: String) { issues(filter: $filter, first: $first, after: $after, orderBy: createdAt) { pageInfo { hasNextPage endCursor } nodes { identifier title description url createdAt state { name } team { key } creator { name displayName } labels { nodes { name } } } } }",
+          "variables": {
+            "filter": {
+              "team": {
+                "key": {
+                  "eq": "ENG"
+                }
+              },
+              "createdAt": {
+                "gte": "2026-12-02T08:50:00.000Z"
+              }
+            },
+            "first": 100
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "issues": {
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "cursor-0"
+              },
+              "nodes": [
+                {
+                  "identifier": "ENG-6",
+                  "title": "Typo on the welcome page",
+                  "description": "It says Wellcome.",
+                  "url": "https://linear.app/workspace/issue/ENG-6/typo-on-the-welcome-page",
+                  "createdAt": "2026-12-02T08:55:00.000Z",
+                  "state": {
+                    "name": "Done"
+                  },
+                  "team": {
+                    "key": "ENG"
+                  },
+                  "creator": {
+                    "name": "Grace Hopper",
+                    "displayName": "grace"
+                  },
+                  "labels": {
+                    "nodes": []
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.linear.app/graphql",
+        "body": {
+          "query": "query NewIssues($filter: IssueFilter, $first: Int, $after: String) { issues(filter: $filter, first: $first, after: $after, orderBy: createdAt) { pageInfo { hasNextPage endCursor } nodes { identifier title description url createdAt state { name } team { key } creator { name displayName } labels { nodes { name } } } } }",
+          "variables": {
+            "filter": {
+              "team": {
+                "key": {
+                  "eq": "ENG"
+                }
+              },
+              "createdAt": {
+                "gte": "2026-12-02T08:55:00.000Z"
+              }
+            },
+            "first": 100
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "issues": {
+              "pageInfo": {
+                "hasNextPage": true,
+                "endCursor": "cursor-1"
+              },
+              "nodes": [
+                {
+                  "identifier": "ENG-8",
+                  "title": "Export to CSV times out",
+                  "description": "Large boards never finish exporting.",
+                  "url": "https://linear.app/workspace/issue/ENG-8/export-to-csv-times-out",
+                  "createdAt": "2026-12-02T09:03:00.000Z",
+                  "state": {
+                    "name": "Triage"
+                  },
+                  "team": {
+                    "key": "ENG"
+                  },
+                  "creator": {
+                    "name": "Ada Lovelace",
+                    "displayName": "ada"
+                  },
+                  "labels": {
+                    "nodes": [
+                      {
+                        "name": "Bug"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.linear.app/graphql",
+        "body": {
+          "query": "query NewIssues($filter: IssueFilter, $first: Int, $after: String) { issues(filter: $filter, first: $first, after: $after, orderBy: createdAt) { pageInfo { hasNextPage endCursor } nodes { identifier title description url createdAt state { name } team { key } creator { name displayName } labels { nodes { name } } } } }",
+          "variables": {
+            "filter": {
+              "team": {
+                "key": {
+                  "eq": "ENG"
+                }
+              },
+              "createdAt": {
+                "gte": "2026-12-02T08:55:00.000Z"
+              }
+            },
+            "first": 100,
+            "after": "cursor-1"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "issues": {
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "cursor-2"
+              },
+              "nodes": [
+                {
+                  "identifier": "ENG-7",
+                  "title": "Add a dark theme",
+                  "description": null,
+                  "url": "https://linear.app/workspace/issue/ENG-7/add-a-dark-theme",
+                  "createdAt": "2026-12-02T09:00:00.000Z",
+                  "state": {
+                    "name": "Backlog"
+                  },
+                  "team": {
+                    "key": "ENG"
+                  },
+                  "creator": null,
+                  "labels": {
+                    "nodes": []
+                  }
+                },
+                {
+                  "identifier": "ENG-6",
+                  "title": "Typo on the welcome page",
+                  "description": "It says Wellcome.",
+                  "url": "https://linear.app/workspace/issue/ENG-6/typo-on-the-welcome-page",
+                  "createdAt": "2026-12-02T08:55:00.000Z",
+                  "state": {
+                    "name": "Done"
+                  },
+                  "team": {
+                    "key": "ENG"
+                  },
+                  "creator": {
+                    "name": "Grace Hopper",
+                    "displayName": "grace"
+                  },
+                  "labels": {
+                    "nodes": []
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.linear.app/graphql",
+        "body": {
+          "query": "query NewIssues($filter: IssueFilter, $first: Int, $after: String) { issues(filter: $filter, first: $first, after: $after, orderBy: createdAt) { pageInfo { hasNextPage endCursor } nodes { identifier title description url createdAt state { name } team { key } creator { name displayName } labels { nodes { name } } } } }",
+          "variables": {
+            "filter": {
+              "team": {
+                "key": {
+                  "eq": "ENG"
+                }
+              },
+              "createdAt": {
+                "gte": "2026-12-02T08:55:00.000Z"
+              },
+              "labels": {
+                "some": {
+                  "name": {
+                    "in": [
+                      "Bug"
+                    ]
+                  }
+                }
+              },
+              "state": {
+                "name": {
+                  "in": [
+                    "Triage"
+                  ]
+                }
+              }
+            },
+            "first": 100
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "issues": {
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "cursor-3"
+              },
+              "nodes": [
+                {
+                  "identifier": "ENG-8",
+                  "title": "Export to CSV times out",
+                  "description": "Large boards never finish exporting.",
+                  "url": "https://linear.app/workspace/issue/ENG-8/export-to-csv-times-out",
+                  "createdAt": "2026-12-02T09:03:00.000Z",
+                  "state": {
+                    "name": "Triage"
+                  },
+                  "team": {
+                    "key": "ENG"
+                  },
+                  "creator": {
+                    "name": "Ada Lovelace",
+                    "displayName": "ada"
+                  },
+                  "labels": {
+                    "nodes": [
+                      {
+                        "name": "Bug"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.linear.app/graphql",
+        "body": {
+          "query": "query NewIssues($filter: IssueFilter, $first: Int, $after: String) { issues(filter: $filter, first: $first, after: $after, orderBy: createdAt) { pageInfo { hasNextPage endCursor } nodes { identifier title description url createdAt state { name } team { key } creator { name displayName } labels { nodes { name } } } } }",
+          "variables": {
+            "filter": {
+              "team": {
+                "key": {
+                  "eq": "ENG"
+                }
+              },
+              "createdAt": {
+                "gte": "2026-12-02T09:03:00.000Z"
+              }
+            },
+            "first": 100
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "issues": {
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "cursor-4"
+              },
+              "nodes": [
+                {
+                  "identifier": "ENG-9",
+                  "title": "Search misses archived boards",
+                  "description": "Archived boards never show up in search.",
+                  "url": "https://linear.app/workspace/issue/ENG-9/search-misses-archived-boards",
+                  "createdAt": "2026-12-02T09:03:00.000Z",
+                  "state": {
+                    "name": "Triage"
+                  },
+                  "team": {
+                    "key": "ENG"
+                  },
+                  "creator": {
+                    "name": "Ada Lovelace",
+                    "displayName": "ada"
+                  },
+                  "labels": {
+                    "nodes": [
+                      {
+                        "name": "Bug"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "identifier": "ENG-8",
+                  "title": "Export to CSV times out",
+                  "description": "Large boards never finish exporting.",
+                  "url": "https://linear.app/workspace/issue/ENG-8/export-to-csv-times-out",
+                  "createdAt": "2026-12-02T09:03:00.000Z",
+                  "state": {
+                    "name": "Triage"
+                  },
+                  "team": {
+                    "key": "ENG"
+                  },
+                  "creator": {
+                    "name": "Ada Lovelace",
+                    "displayName": "ada"
+                  },
+                  "labels": {
+                    "nodes": [
+                      {
+                        "name": "Bug"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.linear.app/graphql",
+        "body": {
+          "query": "query NewIssues($filter: IssueFilter, $first: Int, $after: String) { issues(filter: $filter, first: $first, after: $after, orderBy: createdAt) { pageInfo { hasNextPage endCursor } nodes { identifier title description url createdAt state { name } team { key } creator { name displayName } labels { nodes { name } } } } }",
+          "variables": {
+            "filter": {
+              "team": {
+                "key": {
+                  "eq": "BUSY"
+                }
+              },
+              "createdAt": {
+                "gte": "2026-12-02T08:50:00.000Z"
+              }
+            },
+            "first": 100
+          }
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "errors": [
+            {
+              "message": "Rate limit exceeded",
+              "extensions": {
+                "code": "RATELIMITED"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

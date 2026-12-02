@@ -5,7 +5,7 @@ import { DEFAULT_CONNECTOR_LOOK, type BoardItem, type Connector, type ConnectorE
 import type { Rect } from '../../geometry';
 import { nodeIdOf } from '../connectors/endpoints';
 import { agentNoteData } from '../items/agent-note';
-import { boundsOnBoard, isItemNode, placeOnBoard } from '../items/items';
+import { boundsOnBoard, isItemNode, placeOnBoard, UNSAVED_BOARD } from '../items/items';
 import { ShapeParts } from '../items/shapes/ShapeArt';
 import { newShapeData } from '../items/text-style';
 import { chipAt, sideMiddle, suggestionPlan, withoutSuggestions, type SuggestionPlan } from './suggestions';
@@ -69,7 +69,7 @@ export function useSuggestionCommands({ item, rectOf, putItem, putConnector, upd
           for (const shape of plan.shapes) {
             const size = { width: shape.rect.width, height: shape.rect.height };
             const data = { ...newShapeData(shape.shape), text: shape.text };
-            putItem({ id: shape.id, kind: 'shape', ticket: null, ...placeOnBoard(shape.rect, size, layouts), ...size, z: ++z, rotation: 0, data, createdAt: '', updatedAt: '' });
+            putItem({ id: shape.id, kind: 'shape', huddle: null, boardId: UNSAVED_BOARD, ...placeOnBoard(shape.rect, size, layouts), ...size, z: ++z, rotation: 0, data, createdAt: '', updatedAt: '' });
           }
           for (const { id, from, to, label } of plan.connectors) {
             putConnector({ id, from, to, ...DEFAULT_CONNECTOR_LOOK, label, points: [], createdAt: '', updatedAt: '' });

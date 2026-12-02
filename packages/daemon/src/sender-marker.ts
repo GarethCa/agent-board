@@ -10,7 +10,9 @@ import { cutText } from './text-words.ts';
  * The angle brackets are U+27E8 and U+27E9, which no harness reads as markup and nothing typed strips.
  *
  * A clock's run is marked the same way, as the clock's (`⟨clock from Master check-in · item:…⟩ …`, `markClock`), and
- * the board's own notices are read by the lead they already have (`[agent-board] …`): neither is the user's.
+ * the board's own notices are read by the lead they already have (`[agent-board] …`): neither is the user's. An item
+ * an intake flow starts a huddle from is marked as the flow's, by the source it came in from
+ * (`⟨intake from Slack #bugs · flow:…⟩ …`, `markIntake`): text from outside, never the user's words.
  */
 
 /** The longest sender name a mark carries. */
@@ -19,7 +21,10 @@ const MAX_MARK_NAME = 80;
 /** The most characters of its prompt's first line a clock is named by in its mark. */
 const MAX_CLOCK_NAME = 32;
 
-const MARK = /^⟨(send|reply|hand-off|clock) from ([^⟨⟩\n]+) · ((agent|item):[A-Za-z0-9_-]+)⟩ ?/;
+const MARK = /^⟨(send|reply|hand-off|clock|intake) from ([^⟨⟩\n]+) · ((agent|item|flow):[A-Za-z0-9_-]+)⟩ ?/;
+
+/** The kind of ref each kind of mark carries: a clock its item's, an intake flow's item its flow's, a message an agent's. */
+const REF_KINDS: Record<MessageKind, string> = { send: 'agent', reply: 'agent', 'hand-off': 'agent', clock: 'item', intake: 'flow', board: '' };
 
 /** What leads each notice the board types at an agent's prompt for itself. */
 export const BOARD_LEAD = '[agent-board] ';
@@ -57,6 +62,41 @@ export function markClock(name: string, itemId: string, text: string): string {
 }
 
 /**
+ * `text`, an item the intake flow `flowId` (`intake:…`) took in from the source `sourceName`, headed with the flow's
+ * mark.
+ */
+export function markIntake(sourceName: string, flowId: string, text: string): string {
+  return `⟨intake from ${markName(sourceName, 'an intake source')} · flow:${flowId.replace(/^intake:/, '').replace(/[^A-Za-z0-9_-]/g, '')}⟩ ${text}`;
+}
+
+/**
+ * Set on a start's params by the daemon alone: the mark its prompt starts with is the daemon's own (an intake flow's
+ * item, a clock's run). A symbol, which no params read from JSON can carry, so no caller over the socket or the door
+ * sets it.
+ */
+export const OWN_MARK: unique symbol = Symbol('the daemon’s own sender mark');
+
+/** A copy of `params` flagged as starting on the daemon's own mark (`OWN_MARK`); `params` is left as it was. */
+export function withOwnMark<T extends object>(params: T): T {
+  return { ...params, [OWN_MARK]: true };
+}
+
+/** Whether `params` carry the daemon's `OWN_MARK` flag: set only by the daemon's own calls. */
+export const hasOwnMark = (params: unknown): boolean => typeof params === 'object' && params !== null && (params as { [OWN_MARK]?: unknown })[OWN_MARK] === true;
+
+/**
+ * The daemon's own mark `text` starts with (an intake flow's or a clock's, where `params` carry `OWN_MARK`), with the
+ * space after it, or '' with none. A prompt the board puts more in front of (a role's template, a prefab's brief) moves
+ * this to the very head, where alone it is read. Any other caller's mark is never moved: it stays where the caller put
+ * it, under the template or brief, so the chat never shows the board's words as another sender's.
+ */
+export function ownLeadingMark(params: unknown, text: string): string {
+  if (!hasOwnMark(params)) return '';
+  const mark = MARK.exec(text);
+  return mark !== null && (mark[1] === 'intake' || mark[1] === 'clock') && REF_KINDS[mark[1] as MessageKind] === mark[4] ? mark[0] : '';
+}
+
+/**
  * The sender a user message's mark names, and its text without the mark. A hand-off's payload is read from its head
  * (`Hand-off from impl (its plan.md): `) as `payload`; the head, and a send's closing line on who it is from
  * (`[agent-board] From …`), stay in the text until the chat says so itself. A clock's mark names it, and a message led
@@ -68,9 +108,9 @@ export function readSender(text: string): { text: string; from?: MessageSender }
   const plain = unwrapped === text ? text : unwrapped.trimStart();
   const mark = MARK.exec(plain);
   if (mark === null) return plain.startsWith(BOARD_LEAD) ? { text: plain.slice(BOARD_LEAD.length), from: BOARD } : { text };
-  const [whole, kind, name, ref, refKind] = mark as unknown as [string, MessageKind, string, string, 'agent' | 'item'];
-  // A clock's ref is its item's, an agent's message an agent's: a mark that mixes them is no one's.
-  if ((kind === 'clock') !== (refKind === 'item')) return { text };
+  const [whole, kind, name, ref, refKind] = mark as unknown as [string, MessageKind, string, string, string];
+  // A clock's ref is its item's, a flow's its flow's, an agent's message an agent's: a mark that mixes them is no one's.
+  if (REF_KINDS[kind] !== refKind) return { text };
   const body = plain.slice(whole.length);
   const from: MessageSender = { ref, name, kind };
   // Found by its shape, not the mark's name: a name the mark had to clean (brackets, a long one) is the head's as it was.

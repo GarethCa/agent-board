@@ -9,6 +9,10 @@ export type { Migration };
  * checksum in `test/migration-checksums.json`), add a new one, with its line in that file. Each new one
  * starts with a line saying whether an older daemon may open the database after it: `-- backward-safe: <why>` or
  * `-- not backward-safe: <why>` (see `schema-rollback.ts`).
+ *
+ * A migration that rebuilds a table (make a new one, copy, drop, rename) drops the old table's triggers with it, so it
+ * must make them again. Zones, agents, shells and board_items carry the triggers that keep every row on a board (ADR
+ * 0030); a test holds them on the latest schema.
  */
 export const MIGRATIONS: readonly Migration[] = Object.entries(
   import.meta.glob('./migrations/*.sql', { query: '?raw', import: 'default', eager: true }),

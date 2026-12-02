@@ -8,6 +8,7 @@ import { runGit } from './git.ts';
 import { keyedQueue } from './keyed-queue.ts';
 import { freeTile, lanesInside } from './shelf-layout.ts';
 import { folderPath } from './repo-zone.ts';
+import { boardPlacer } from './boards.ts';
 import { finiteNumberParam, invalidParams, oneOf, optionalBooleanParam, optionalStringParam, paramsObject, placementsParam, stringParam } from './params.ts';
 import {
   ARRANGE_SPACINGS,
@@ -89,6 +90,7 @@ interface ZoneRow {
   default_repo: string | null;
   /** A group's folder of the user's, outside git (`Zone.groupFolder`); null for the one the app makes, and a bound zone. */
   group_folder: string | null;
+  board_id: string;
   created_at: string;
 }
 
@@ -96,6 +98,8 @@ interface ZoneRow {
 export interface NewZone extends ZoneLayout {
   /** Its id; made up if not given. */
   id?: string;
+  /** The board it goes on; the board last opened if not given. */
+  boardId?: string;
   repoRoot: string | null;
   folder: string;
   name: string;
@@ -226,8 +230,8 @@ export function createZoneTable(
   const deleteFreeIn = db.prepare('DELETE FROM zone_free_tiles WHERE zone_id = ?');
   const insert = db.prepare(
     `INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, tracker_provider, tracker_scope,
-       tracker_project, clone_repo, clone_path, clone_made_folder, clone_made_owner, spacing, group_folder, trusts_folder)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       tracker_project, clone_repo, clone_path, clone_made_folder, clone_made_owner, spacing, group_folder, trusts_folder, board_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   // A bound zone's repo is its own: binding drops a group's default repo, and its folder.
   // Only a zone with a repo trusts its folder (`Zone.trustsFolder`), and only the one it was opted in for: a zone
@@ -243,7 +247,8 @@ export function createZoneTable(
   const clearClone = db.prepare(
     'UPDATE zones SET clone_repo = NULL, clone_path = NULL, clone_made_folder = NULL, clone_made_owner = NULL, trusts_folder = 0 WHERE id = ?',
   );
-  const remove = db.prepare('DELETE FROM zones WHERE id = ?');
+  const remove = db.prepare('DELETE FROM zones WHERE id = ? RETURNING board_id');
+  const boardFor = boardPlacer(db);
   const colorUse = db.prepare('SELECT color, count(*) AS n FROM zones GROUP BY color');
   const sessionsIn = db.prepare(
     'SELECT (SELECT count(*) FROM agents WHERE zone_id = ?1) + (SELECT count(*) FROM shells WHERE zone_id = ?1) AS n',
@@ -255,6 +260,7 @@ export function createZoneTable(
 
   const toZone = (row: ZoneRow): Zone => ({
     id: row.id,
+    boardId: row.board_id,
     kind: row.repo_root === null ? 'unbound' : row.folder === '' ? 'repo' : 'folder',
     repoRoot: row.repo_root,
     folder: row.folder,
@@ -333,6 +339,7 @@ export function createZoneTable(
         // The folder the app would make for it is kept as none: it is found again from the zone's id.
         zone.groupFolder == null || zone.groupFolder === groupFolder(groupsDir, id) ? null : zone.groupFolder,
         zone.trustsFolder === true ? 1 : 0,
+        boardFor({ boardId: zone.boardId }),
       );
       if (zone.repoRoot !== null) rememberFolder(folderPath(zone.repoRoot, zone.folder));
       announce(id);
@@ -351,8 +358,9 @@ export function createZoneTable(
       return { madeFolder: row?.clone_made_folder === 1, madeOwner: row?.clone_made_owner === 1 };
     },
     remove(id, extra = {}) {
-      if (remove.run(id).changes === 0) return false;
-      broadcast({ type: 'zone.removed', id, ...extra });
+      const gone = remove.get(id) as { board_id: string } | undefined;
+      if (gone === undefined) return false;
+      broadcast({ type: 'zone.removed', id, boardId: gone.board_id, ...extra });
       return true;
     },
     holdsSessions: (id) => (sessionsIn.get(id) as { n: number }).n > 0,
@@ -413,6 +421,7 @@ export function zoneHandlers<Context>(
   onRemoving: (zoneId: string) => void = () => {},
 ): RpcHandlers<ZoneMethods, Context> {
   const updateLayout = db.prepare('UPDATE zones SET x = ?, y = ?, width = ?, height = ? WHERE id = ?');
+  const boardThere = db.prepare('SELECT 1 FROM boards WHERE id = ?');
   const updateLanes = db.prepare('UPDATE zones SET lanes_x = ?, lanes_y = ?, lanes_width = ?, lanes_height = ? WHERE id = ?');
   const updateName = db.prepare('UPDATE zones SET name = ? WHERE id = ?');
   const updateColor = db.prepare('UPDATE zones SET color = ? WHERE id = ?');
@@ -655,7 +664,10 @@ export function zoneHandlers<Context>(
         // A group's folder of the user's comes back while it is still a folder outside git; else the app's is used.
         const plain = ownFolder === null || bound !== null ? null : await zoneFolder(ownFolder).catch(() => null);
         const kept = plain?.repoRoot === null ? plain.path : null;
-        zones.insert({ ...layout, id, name, color, repoRoot: bound?.repoRoot ?? null, folder: bound?.folder ?? '', tracker, spacing, groupFolder: kept });
+        // Its board, unless that board has gone since: then where a new zone goes.
+        const boardId = optionalStringParam(fields, 'boardId');
+        const onBoard = boardId !== undefined && boardThere.get(boardId) !== undefined ? boardId : undefined;
+        zones.insert({ ...layout, id, boardId: onBoard, name, color, repoRoot: bound?.repoRoot ?? null, folder: bound?.folder ?? '', tracker, spacing, groupFolder: kept });
         updateFillOpacity.run(fillOpacity, id);
         updateLayoutMode.run(layoutRule === 'off' ? layoutMode : 'free', id);
         updateLayoutRule.run(layoutRule, id);
@@ -686,7 +698,7 @@ export function zoneHandlers<Context>(
 export function newZoneParams(
   fields: Record<string, unknown>,
   zones: Pick<ZoneTable, 'leastUsedColor'>,
-): ZoneLayout & { name: string | undefined; color: string; trustsFolder: boolean } {
+): ZoneLayout & { name: string | undefined; color: string; trustsFolder: boolean; boardId: string | undefined } {
   const layout = layoutParams({
     x: fields.x,
     y: fields.y,
@@ -697,7 +709,7 @@ export function newZoneParams(
   if (name === '') throw invalidParams('name must not be blank');
   const color = fields.color === undefined ? zones.leastUsedColor() : stringParam(fields, 'color').toLowerCase();
   if (!/^#[0-9a-f]{6}$/.test(color)) throw invalidParams(`color must be #rrggbb, got ${color}`);
-  return { ...layout, name, color, trustsFolder: optionalBooleanParam(fields, 'trustsFolder') === true };
+  return { ...layout, name, color, trustsFolder: optionalBooleanParam(fields, 'trustsFolder') === true, boardId: optionalStringParam(fields, 'boardId') };
 }
 
 /** The tracker a new zone asks for, checked with the tracker, or null for none. */

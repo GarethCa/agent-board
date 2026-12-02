@@ -197,6 +197,11 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
           lastTop.current = element.scrollTop;
         }}
       >
+        {transcript?.notice !== undefined && (
+          <p className="chat-turn-notice" data-testid="chat-format-notice">
+            {transcript.notice}
+          </p>
+        )}
         {transcript?.earlier && <p className="chat-turn-notice">Earlier messages are in the terminal.</p>}
         {style === 'timeline' && !rail ? <div className="chat-rail">{stream}</div> : stream}
       </div>

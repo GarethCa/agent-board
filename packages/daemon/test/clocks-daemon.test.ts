@@ -126,6 +126,17 @@ describe('clocks', () => {
     expect(entries.find((entry) => entry.kind === 'user')).toMatchObject({ text: 'Check the deps', from: { kind: 'clock', name: 'Check the deps', ref: `item:${made.id}` } });
   });
 
+  it('keeps the clock’s mark ahead of a fresh agent’s role template, so its whole first prompt is the clock’s', async () => {
+    const { client, recorder, clock, zone } = await clockDaemon();
+    const made = await freshClock(client, zone.id, { fresh: { harness: 'claude', model: null, role: 'implementer', closeWhenDone: false } });
+    clock.advanceTo(EIGHT);
+    const done = await untilStatus(recorder, made.id, (status) => status.runs[0]?.outcome === 'done');
+    const { entries } = await client.call('agent.transcript', { sessionId: done.runs[0]!.sessionId! });
+    const prompt = entries.find((entry) => entry.kind === 'user')!;
+    expect(prompt.from).toMatchObject({ kind: 'clock', ref: `item:${made.id}` });
+    expect(prompt.text).toMatch(/^You are the implementer[\s\S]*\n\nCheck the deps$/);
+  });
+
   it("hands the fresh agent's final message to another agent", async () => {
     const { client, recorder, clock, zone } = await clockDaemon();
     const reader = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Read the reports', ...SIZE });

@@ -6,7 +6,7 @@ import { connectTestClient, startTestDaemon, tempDataDir } from './helpers.ts';
 
 const OFF_BOARD = MIGRATIONS.findIndex((migration) => migration.name === 'doc_cards_off_board');
 
-/** A board's database as it was before docs were kept off the board: a document card, a plan card on a ticket's board, a sticky, and a connector from the document card to the sticky. */
+/** A board's database as it was before docs were kept off the board: a document card, a plan card on a huddle's board, a sticky, and a connector from the document card to the sticky. */
 function boardBefore(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: false });
   migrate(db, MIGRATIONS.slice(0, OFF_BOARD));
@@ -23,7 +23,7 @@ function boardBefore(path: string): DatabaseSync {
 const ids = (db: DatabaseSync, table: string) => (db.prepare(`SELECT id FROM ${table} ORDER BY id`).all() as { id: string }[]).map((row) => row.id);
 
 describe('taking document and plan cards off the board', () => {
-  it('deletes every document and plan card, on ticket boards too, with the connectors drawn to them, and nothing else', () => {
+  it('deletes every document and plan card, on huddle boards too, with the connectors drawn to them, and nothing else', () => {
     const db = boardBefore(join(tempDataDir(), 'agent-board.db'));
     onTestFinished(() => db.close());
     expect(ids(db, 'board_items')).toEqual(['doc', 'note', 'plan']);

@@ -319,16 +319,16 @@ describe('the shipped migrations', () => {
     expect(db.prepare('SELECT zone_id FROM shells').all()).toEqual([{ zone_id: 'z' }]);
     expect(db.prepare("SELECT kind, zone_id, json_extract(data, '$.agent') AS agent FROM board_items").all()).toEqual([{ kind: 'clock', zone_id: 'z', agent: 's' }]);
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-    db.exec(`INSERT INTO zones (id, repo_root, name, color, x, y, width, height)
-      VALUES ('u', NULL, 'Ideas', '#12b886', 0, 0, 300, 200)`);
+    db.exec(`INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id)
+      VALUES ('u', NULL, 'Ideas', '#12b886', 0, 0, 300, 200, (SELECT id FROM boards))`);
     expect(() =>
-      db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
-        VALUES ('v', NULL, 'apps', 'Bad', '#12b886', 0, 0, 300, 200)`),
+      db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, board_id)
+        VALUES ('v', NULL, 'apps', 'Bad', '#12b886', 0, 0, 300, 200, (SELECT id FROM boards))`),
     ).toThrow(/CHECK/);
-    expect(() => db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout) VALUES ('sh2', 'nope', 'S', '/', '{}')")).toThrow(
+    expect(() => db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, board_id) VALUES ('sh2', 'nope', 'S', '/', '{}', (SELECT id FROM boards))")).toThrow(
       /FOREIGN KEY/,
     );
-    expect(() => db.exec("INSERT INTO agents (session_id, zone_id, repo_root, name, description, branch, worktree, state) VALUES ('s2', 'nope', '/code/app', 'a', 'b', 'c', 'd', 'idle')")).toThrow(/FOREIGN KEY|NOT NULL/);
+    expect(() => db.exec("INSERT INTO agents (session_id, zone_id, repo_root, name, description, branch, worktree, state, board_id) VALUES ('s2', 'nope', '/code/app', 'a', 'b', 'c', 'd', 'idle', (SELECT id FROM boards))")).toThrow(/FOREIGN KEY|NOT NULL/);
   });
 });
 
@@ -359,9 +359,9 @@ describe('the movable tiles migration', () => {
       { id: 'claude:e', position_zone_id: null, x: null, y: null, z: null },
     ]);
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-    db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, x, y, z) VALUES ('loose', NULL, 'Shell 1', '/home', '{}', 5, 6, 1)");
-    expect(() => db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout) VALUES ('sh2', 'nope', 'S', '/', '{}')")).toThrow(/FOREIGN KEY/);
-    expect(() => db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, x) VALUES ('sh3', NULL, 'S', '/', '{}', 1)")).toThrow(/CHECK/);
+    db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, x, y, z, board_id) VALUES ('loose', NULL, 'Shell 1', '/home', '{}', 5, 6, 1, (SELECT id FROM boards))");
+    expect(() => db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, board_id) VALUES ('sh2', 'nope', 'S', '/', '{}', (SELECT id FROM boards))")).toThrow(/FOREIGN KEY/);
+    expect(() => db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, x, board_id) VALUES ('sh3', NULL, 'S', '/', '{}', 1, (SELECT id FROM boards))")).toThrow(/CHECK/);
   });
 });
 
@@ -458,9 +458,9 @@ describe('the shell tile tabs migration', () => {
       { id: 'tile', zone_id: null, name: 'Shell 1', cwd: '/home', layout: '{"type":"pane","sessionId":"p"}', created_at: '2026-01-01T00:00:00.000Z', x: 5, y: 6, z: 1, owner_kind: null, owner_id: null },
       { id: 'tab', zone_id: null, name: 'zsh', cwd: '/w', layout: '{}', created_at: expect.any(String), x: null, y: null, z: null, owner_kind: 'agent', owner_id: 'a' },
     ]);
-    db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, owner_kind, owner_id) VALUES ('tile-tab', NULL, 'zsh', '/home', '{}', 'shell', 'tile')");
-    expect(() => db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, owner_kind, owner_id) VALUES ('x', NULL, 'S', '/', '{}', 'zone', 'z')")).toThrow(/CHECK/);
-    expect(() => db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, owner_kind) VALUES ('y', NULL, 'S', '/', '{}', 'shell')")).toThrow(/CHECK/);
+    db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, owner_kind, owner_id, board_id) VALUES ('tile-tab', NULL, 'zsh', '/home', '{}', 'shell', 'tile', (SELECT id FROM boards))");
+    expect(() => db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, owner_kind, owner_id, board_id) VALUES ('x', NULL, 'S', '/', '{}', 'zone', 'z', (SELECT id FROM boards))")).toThrow(/CHECK/);
+    expect(() => db.exec("INSERT INTO shells (id, zone_id, name, cwd, layout, owner_kind, board_id) VALUES ('y', NULL, 'S', '/', '{}', 'shell', (SELECT id FROM boards))")).toThrow(/CHECK/);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'shells' AND name = 'shells_owner'").all()).toHaveLength(1);
     db.exec("DELETE FROM shells WHERE id = 'tile'");
     expect(db.prepare('SELECT id FROM connectors').all()).toEqual([]);

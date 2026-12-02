@@ -9,10 +9,13 @@ import {
   DEFAULT_CREW_USAGE_HOLD,
   DEFAULT_ARRANGE_SPACING,
   EFFORTS,
+  FLOW_DRAFTER_MODELS,
   HARNESS_EFFORTS,
   HELD_PAYLOAD_STORAGE,
   NEEDS_YOU_SHOWS,
   NOTIFICATION_DEFAULTS,
+  DEFAULT_NEW_AGENTS_ON,
+  NEW_AGENTS_ON,
   type DaemonMethods,
   type DaemonSettings,
   type Effort,
@@ -39,6 +42,8 @@ const DEFAULT_SETTINGS: DaemonSettings = {
   roleEfforts: {},
   boardToolsOnly: [],
   crewUsageHold: DEFAULT_CREW_USAGE_HOLD,
+  flowDrafterModel: 'sonnet',
+  newAgentsOn: DEFAULT_NEW_AGENTS_ON,
 };
 
 /** The settings that are switches. */
@@ -67,6 +72,8 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
       if ((key === 'claudePath' || key === 'codexPath') && typeof JSON.parse(value) === 'string') settings[key] = JSON.parse(value);
       if (key === 'needsYouShows' && NEEDS_YOU_SHOWS.includes(JSON.parse(value))) settings.needsYouShows = JSON.parse(value);
       if (key === 'arrangeSpacing' && ARRANGE_SPACINGS.includes(JSON.parse(value))) settings.arrangeSpacing = JSON.parse(value);
+      if (key === 'flowDrafterModel' && FLOW_DRAFTER_MODELS.includes(JSON.parse(value))) settings.flowDrafterModel = JSON.parse(value);
+      if (key === 'newAgentsOn' && NEW_AGENTS_ON.includes(JSON.parse(value))) settings.newAgentsOn = JSON.parse(value);
       for (const name of SWITCHES) if (key === name && typeof JSON.parse(value) === 'boolean') settings[name] = JSON.parse(value);
       if (key === 'defaultEffort' && EFFORTS.includes(JSON.parse(value))) settings.defaultEffort = JSON.parse(value);
       if (key === 'roleEfforts') settings.roleEfforts = savedRoleEfforts(JSON.parse(value));
@@ -95,6 +102,8 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
         if (fields.crewUsageHold !== undefined) upsert.run('crewUsageHold', JSON.stringify(crewUsageHoldParam(fields)));
         if (fields.needsYouShows !== undefined) upsert.run('needsYouShows', JSON.stringify(oneOf(fields, 'needsYouShows', NEEDS_YOU_SHOWS)));
         if (fields.arrangeSpacing !== undefined) upsert.run('arrangeSpacing', JSON.stringify(oneOf(fields, 'arrangeSpacing', ARRANGE_SPACINGS)));
+        if (fields.flowDrafterModel !== undefined) upsert.run('flowDrafterModel', JSON.stringify(oneOf(fields, 'flowDrafterModel', FLOW_DRAFTER_MODELS)));
+        if (fields.newAgentsOn !== undefined) upsert.run('newAgentsOn', JSON.stringify(oneOf(fields, 'newAgentsOn', NEW_AGENTS_ON)));
         for (const name of SWITCHES) {
           const on = optionalBooleanParam(fields, name);
           if (on !== undefined) upsert.run(name, JSON.stringify(on));

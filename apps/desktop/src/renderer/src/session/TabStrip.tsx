@@ -3,7 +3,7 @@ import { Columns2, EyeOff, FolderOpen, GitPullRequest, Globe, PanelsTopLeft, Pla
 import type { PackageScripts } from '@agent-board/daemon/protocol';
 import { useSimplified } from '../design';
 import { binding, chordText, keyText } from '../keys/registry';
-import { Button, CloseButton, IconButton, Kbd, Menu, useRovingTabs, type MenuEntry } from '../ui';
+import { Button, CloseButton, IconButton, Kbd, Menu, scrollIntoTrack, useRovingTabs, type MenuEntry } from '../ui';
 import type { AttachState } from './TerminalPane';
 import type { ShellState } from './tabs';
 
@@ -26,7 +26,7 @@ export interface StripTab {
   closeHint: string;
   /** What leads it, before its label, in place of its dot: an agent's character. */
   lead?: ReactNode;
-  /** A word in a pill after its label: a ticket's chat's "chat", or the side of a split it shows on. */
+  /** A word in a pill after its label: a huddle's chat's "chat", or the side of a split it shows on. */
   pill?: string;
   /** On as well as the tab that is, in the other pane of a split. */
   beside?: boolean;
@@ -57,7 +57,7 @@ interface TabStripProps {
   label?: string;
   /**
    * What + (⌘T) offers, and Split (⌘D): new shells, scripts, other sessions. Undefined for a strip of a fixed set of
-   * tabs, a ticket's pop-up's, which has neither, and whose tabs name no ⌘1–9.
+   * tabs, a huddle's pop-up's, which has neither, and whose tabs name no ⌘1–9.
    */
   adds?: TabAdds;
   /** Whatever sits at the strip's right end, after Split: the agent's Terminal / Chat switch. */
@@ -135,10 +135,10 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
     });
     return at === -1 ? placed.length : at;
   };
-  // The tab showing is scrolled into view, however it was picked (⌘9, a chip's row).
+  // The tab showing is scrolled into view, however it was picked (⌘9, a chip's row): in the list only. scrollIntoView
+  // would scroll the boxes round it too, `overflow: hidden` ones as well, and push a pop-up's body out of view.
   useEffect(() => {
-    // A block, not an expression: Chromium's scrollIntoView returns a promise, which React would take for a cleanup.
-    void list.current?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (list.current !== null) scrollIntoTrack(list.current, list.current.querySelector('[data-active]'));
   }, [active]);
   /** ← → Home End move between the tabs, picking each, as a tab list's keys do; one tab is a Tab stop. */
   const move = useRovingTabs({ list, ids: tabs.map((tab) => tab.id), value: active, onChange: onSelect });

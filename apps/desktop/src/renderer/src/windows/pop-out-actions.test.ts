@@ -16,7 +16,7 @@ function parts() {
     items: { update: resolved() },
     trackers: { openLink: resolved() },
     windows: { requestBoard: resolved(), popOut: resolved() },
-    orchestrators: { setTicketChat: resolved() },
+    orchestrators: { setHuddleChat: resolved(), setNewAgentsOn: resolved() },
   };
   const given = { api, sessionId: 'coder', requestTab: vi.fn(), requestReviewTab: vi.fn(), report: vi.fn(() => () => {}) } satisfies PopOutParts;
   return { ...given, actions: popOutActions(NO_TILE_ACTIONS, given) };
@@ -50,14 +50,14 @@ describe('popOutActions', () => {
     actions.restartAgent('coder');
     actions.restartWith(agent);
     actions.scheduleAgent(agent);
-    actions.closeTicket('coder');
+    actions.closeHuddle('coder');
     expect(api.windows.requestBoard.mock.calls.map(([request]) => request)).toEqual([
       { kind: 'agent', sessionId: 'coder', action: 'delete' },
       { kind: 'agent', sessionId: 'coder', action: 'stop' },
       { kind: 'agent', sessionId: 'coder', action: 'restart' },
       { kind: 'agent', sessionId: 'coder', action: 'restart-with' },
       { kind: 'agent', sessionId: 'coder', action: 'schedule' },
-      { kind: 'agent', sessionId: 'coder', action: 'close-ticket' },
+      { kind: 'agent', sessionId: 'coder', action: 'close-huddle' },
     ]);
   });
 

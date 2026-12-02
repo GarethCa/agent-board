@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { finiteNumberParam, invalidParams, optionalBooleanParam, paramsObject, stringParam } from './params.ts';
+import { boardPlacer } from './boards.ts';
+import { finiteNumberParam, invalidParams, optionalBooleanParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
 import { itemConnectors } from './connectors.ts';
 import type { ImageStore } from './image-store.ts';
 import { imagesOf, type ImageSweeper } from './image-sweeper.ts';
@@ -301,7 +302,10 @@ interface ItemRow {
   id: string;
   kind: BoardItemKind;
   zone_id: string | null;
-  ticket: string | null;
+  huddle: string | null;
+  board_id: string | null;
+  /** Its board: its own, or on a huddle's board its huddle chat's. */
+  on_board: string;
   x: number;
   y: number;
   width: number;
@@ -312,6 +316,13 @@ interface ItemRow {
   created_at: string;
   updated_at: string;
 }
+
+/**
+ * An item's columns, with the board it is on: its own, or on a huddle's board its huddle chat's. An item whose chat is
+ * gone is about to go with it, and meanwhile reports the first board.
+ */
+const ITEM_COLUMNS = `*, coalesce(board_id, (SELECT a.board_id FROM agents a WHERE a.session_id = board_items.huddle),
+  (SELECT id FROM boards ORDER BY position, rowid LIMIT 1)) AS on_board`;
 
 export interface ItemHandlerOptions {
   images: ImageStore;
@@ -331,22 +342,23 @@ export function itemHandlers<Context>(
   broadcast: (event: DaemonEvent, about?: BoardItem) => void,
   { images, sweeper, linkCards, log }: ItemHandlerOptions,
 ): RpcHandlers<ItemMethods, Context> {
-  const selectAll = db.prepare('SELECT * FROM board_items ORDER BY z, rowid');
-  const selectMain = db.prepare('SELECT * FROM board_items WHERE ticket IS NULL ORDER BY z, rowid');
-  const selectOnTicket = db.prepare('SELECT * FROM board_items WHERE ticket = ? ORDER BY z, rowid');
-  const selectOne = db.prepare('SELECT * FROM board_items WHERE id = ?');
+  const selectAll = db.prepare(`SELECT ${ITEM_COLUMNS} FROM board_items ORDER BY z, rowid`);
+  const selectMain = db.prepare(`SELECT ${ITEM_COLUMNS} FROM board_items WHERE huddle IS NULL ORDER BY z, rowid`);
+  const selectOnHuddle = db.prepare(`SELECT ${ITEM_COLUMNS} FROM board_items WHERE huddle = ? ORDER BY z, rowid`);
+  const selectOne = db.prepare(`SELECT ${ITEM_COLUMNS} FROM board_items WHERE id = ?`);
   const insert = db.prepare(
-    `INSERT INTO board_items (id, kind, zone_id, ticket, x, y, width, height, z, rotation, data)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT coalesce(max(z), 0) + 1 FROM board_items), ?, ?)`,
+    `INSERT INTO board_items (id, kind, zone_id, huddle, board_id, x, y, width, height, z, rotation, data)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT coalesce(max(z), 0) + 1 FROM board_items), ?, ?)`,
   );
   const update = db.prepare(
-    `UPDATE board_items SET zone_id = ?, ticket = ?, x = ?, y = ?, width = ?, height = ?, z = ?, rotation = ?, data = ?,
+    `UPDATE board_items SET zone_id = ?, huddle = ?, board_id = ?, x = ?, y = ?, width = ?, height = ?, z = ?, rotation = ?, data = ?,
      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
   );
-  const ticketChat = db.prepare('SELECT ticket_chat FROM agents WHERE session_id = ?');
+  const huddleChat = db.prepare('SELECT huddle_chat FROM agents WHERE session_id = ?');
   const connectorOn = db.prepare("SELECT 1 FROM connectors WHERE (from_type = 'item' AND from_id = ?1) OR (to_type = 'item' AND to_id = ?1) LIMIT 1");
   const remove = db.prepare('DELETE FROM board_items WHERE id = ?');
   const connectorsOn = itemConnectors(db);
+  const boardFor = boardPlacer(db);
   const unenrichedLinks = db.prepare("SELECT id FROM board_items WHERE kind = 'link' AND json_extract(data, '$.domain') IS NULL");
   const zoneOrigin = db.prepare('SELECT x, y FROM zones WHERE id = ?');
   const stageBoardIn = db.prepare('SELECT id FROM board_items WHERE kind = ? AND zone_id = ? AND id != ?');
@@ -365,11 +377,11 @@ export function itemHandlers<Context>(
     return zone;
   };
 
-  /** Checks an item may go on `ticket`'s board: a ticket chat's, and in no zone there. */
-  const checkTicketPlace = (ticket: string, zoneId: string | null) => {
-    const row = ticketChat.get(ticket) as { ticket_chat: number } | undefined;
-    if (row?.ticket_chat !== 1) throw invalidParams(`${ticket} is no ticket's chat: only a ticket's chat has a board of its own`);
-    if (zoneId !== null) throw invalidParams("an item on a ticket's board is in no zone: give zoneId null");
+  /** Checks an item may go on `huddle`'s board: a huddle chat's, and in no zone there. */
+  const checkHuddlePlace = (huddle: string, zoneId: string | null) => {
+    const row = huddleChat.get(huddle) as { huddle_chat: number } | undefined;
+    if (row?.huddle_chat !== 1) throw invalidParams(`${huddle} is no huddle's chat: only a huddle's chat has a board of its own`);
+    if (zoneId !== null) throw invalidParams("an item on a huddle's board is in no zone: give zoneId null");
   };
 
   /** Checks a stage board goes in a zone, and in one that has none yet: a zone has at most one. */
@@ -399,7 +411,7 @@ export function itemHandlers<Context>(
 
   const writeData = (item: BoardItem, patch: Record<string, unknown>): BoardItem => {
     const data = checkedData(item.kind, { ...item.data, ...patch });
-    update.run(item.zoneId, item.ticket, item.x, item.y, item.width, item.height, item.z, item.rotation, data, item.id);
+    update.run(item.zoneId, item.huddle, item.huddle === null ? item.boardId : null, item.x, item.y, item.width, item.height, item.z, item.rotation, data, item.id);
     return get(item.id);
   };
 
@@ -418,7 +430,7 @@ export function itemHandlers<Context>(
     'item.list': (params) => {
       const fields = params === undefined || params === null ? {} : paramsObject(params);
       const rows =
-        fields.allBoards === true ? selectAll.all() : fields.ticket === undefined ? selectMain.all() : selectOnTicket.all(stringParam(fields, 'ticket'));
+        fields.allBoards === true ? selectAll.all() : fields.huddle === undefined ? selectMain.all() : selectOnHuddle.all(stringParam(fields, 'huddle'));
       return (rows as unknown as ItemRow[]).map(toItem);
     },
     'item.create': (params) => {
@@ -427,8 +439,8 @@ export function itemHandlers<Context>(
       if (!BOARD_ITEM_KINDS.includes(kind as BoardItemKind)) throw invalidParams(`unknown board item kind ${String(kind)}`);
       const zoneId = zoneIdParam(fields);
       originOf(zoneId);
-      const ticket = ticketParam(fields);
-      if (ticket !== null) checkTicketPlace(ticket, zoneId);
+      const huddle = huddleParam(fields);
+      if (huddle !== null) checkHuddlePlace(huddle, zoneId);
       const data = dataParam(fields);
       checkedData(kind as BoardItemKind, data);
       checkImagesStored(data);
@@ -436,11 +448,14 @@ export function itemHandlers<Context>(
       if (!CLIENT_ID.test(id)) throw invalidParams('an item id is letters, digits and -, at most 64');
       if (selectOne.get(id) !== undefined) throw invalidParams(`board item ${id} already exists`);
       if (kind === STAGE_BOARD_KIND) checkStageBoardPlace(id, zoneId);
+      // On a huddle's board it is on its chat's; elsewhere on the board given, its zone's, or the one last opened.
+      const boardId = huddle !== null ? null : boardFor({ boardId: optionalStringParam(fields, 'boardId'), zoneId });
       insert.run(
         id,
         kind as BoardItemKind,
         zoneId,
-        ticket,
+        huddle,
+        boardId,
         finiteNumberParam(fields, 'x'),
         finiteNumberParam(fields, 'y'),
         sizeParam(fields, 'width'),
@@ -457,11 +472,11 @@ export function itemHandlers<Context>(
       const item = get(stringParam(fields, 'id'));
       const has = (name: string) => fields[name] !== undefined;
       let { x, y } = item;
-      const ticket = fields.ticket === undefined ? item.ticket : ticketParam(fields);
-      // Onto a ticket's board, it leaves its zone: that board has none.
-      const zoneId = has('zoneId') ? zoneIdParam(fields) : ticket !== null ? null : item.zoneId;
-      if (ticket !== null) checkTicketPlace(ticket, zoneId);
-      if (ticket !== item.ticket) {
+      const huddle = fields.huddle === undefined ? item.huddle : huddleParam(fields);
+      // Onto a huddle's board, it leaves its zone: that board has none.
+      const zoneId = has('zoneId') ? zoneIdParam(fields) : huddle !== null ? null : item.zoneId;
+      if (huddle !== null) checkHuddlePlace(huddle, zoneId);
+      if (huddle !== item.huddle) {
         // Another level: its place on the board it goes to, as one board's positions mean nothing on another's.
         if (!has('x') || !has('y')) throw invalidParams("moving an item to another board takes its x and y there");
         if (connectorOn.get(item.id) !== undefined) throw invalidParams("that item is joined by a connector to an object on its board: remove the connector first");
@@ -491,9 +506,13 @@ export function itemHandlers<Context>(
         checkedData(item.kind, { ...data, shape: 'rectangle' });
         encoded = JSON.stringify(data);
       } else if (patch !== undefined) encoded = checkedData(item.kind, data);
+      // Off a huddle's board, it stays on its board: a zone on another is refused, as moving board is `boards.moveItems`.
+      // Off its huddle's board into a zone, it goes on that zone's.
+      const boardId = huddle !== null ? null : boardFor(item.huddle !== null && zoneId !== null ? { zoneId } : { boardId: item.boardId, zoneId });
       update.run(
         zoneId,
-        ticket,
+        huddle,
+        boardId,
         x,
         y,
         has('width') ? sizeParam(fields, 'width') : item.width,
@@ -517,7 +536,7 @@ export function itemHandlers<Context>(
       // Its images stay through the grace period, so undoing the delete can make it again.
       for (const sha256 of imagesOf(doomed.data)) images.spare(sha256);
       remove.run(id);
-      broadcast({ type: 'item.removed', id, ticket: doomed.ticket, ...(undo === undefined ? {} : { undo }) }, doomed);
+      broadcast({ type: 'item.removed', id, huddle: doomed.huddle, boardId: doomed.boardId, ...(undo === undefined ? {} : { undo }) }, doomed);
       sweeper.sweep();
       return null;
     },
@@ -528,19 +547,27 @@ export function itemHandlers<Context>(
  * Runs `remove`, which removes the zone, then tells every client about the items it held: the
  * `board_items_leave_removed_zone` trigger moves them onto the board, inside the zone's own delete.
  */
+/** Tells clients about the items again, as they are now: those that are gone are passed over. */
+export function itemAnnouncer(db: DatabaseSync, broadcast: (event: DaemonEvent) => void): (ids: readonly string[]) => void {
+  const selectOne = db.prepare(`SELECT ${ITEM_COLUMNS} FROM board_items WHERE id = ?`);
+  return (ids) => {
+    for (const id of ids) {
+      const row = selectOne.get(id) as ItemRow | undefined;
+      if (row !== undefined) broadcast({ type: 'item.updated', item: toItem(row) });
+    }
+  };
+}
+
 export function itemsLeavingZone(
   db: DatabaseSync,
   broadcast: (event: DaemonEvent) => void,
 ): <T>(zoneId: string | undefined, remove: () => T | Promise<T>) => Promise<T> {
   const inZone = db.prepare('SELECT id FROM board_items WHERE zone_id = ?');
-  const selectOne = db.prepare('SELECT * FROM board_items WHERE id = ?');
+  const announce = itemAnnouncer(db, broadcast);
   return async (zoneId, remove) => {
     const ids = zoneId === undefined ? [] : (inZone.all(zoneId) as { id: string }[]).map((row) => row.id);
     const result = await remove();
-    for (const id of ids) {
-      const row = selectOne.get(id) as ItemRow | undefined;
-      if (row !== undefined) broadcast({ type: 'item.updated', item: toItem(row) });
-    }
+    announce(ids);
     return result;
   };
 }
@@ -550,7 +577,8 @@ function toItem(row: ItemRow): BoardItem {
     id: row.id,
     kind: row.kind,
     zoneId: row.zone_id,
-    ticket: row.ticket,
+    huddle: row.huddle,
+    boardId: row.on_board,
     x: row.x,
     y: row.y,
     width: row.width,
@@ -575,9 +603,9 @@ function rotationParam(fields: Record<string, unknown>): number {
   return normalisedAngle(finiteNumberParam(fields, 'rotation'));
 }
 
-/** The level an item goes on: a ticket chat's session id, or null (or none) for the main board. */
-function ticketParam(fields: Record<string, unknown>): string | null {
-  return fields.ticket === undefined || fields.ticket === null ? null : stringParam(fields, 'ticket');
+/** The level an item goes on: a huddle chat's session id, or null (or none) for the main board. */
+function huddleParam(fields: Record<string, unknown>): string | null {
+  return fields.huddle === undefined || fields.huddle === null ? null : stringParam(fields, 'huddle');
 }
 
 function dataParam(fields: Record<string, unknown>): Record<string, unknown> {

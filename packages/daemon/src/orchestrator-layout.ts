@@ -117,8 +117,8 @@ import {
   type DaemonMethods,
   type ExternalSession,
   type LayoutMoved,
-  type TicketArrangeResult,
-  type TicketBoardPlace,
+  type HuddleArrangeResult,
+  type HuddleBoardPlace,
   type LayoutPlace,
   type LayoutTarget,
   type NoteKind,
@@ -143,8 +143,8 @@ import {
 } from './protocol.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import { cutText, plural } from './text-words.ts';
-import { spotOnTicketBoard } from './ticket-board.ts';
-import { arrangeTicketBoard, heldByTicket, helpersOf, ownTicketBoard } from './ticket-tiles.ts';
+import { spotOnHuddleBoard } from './huddle-board.ts';
+import { arrangeHuddleBoard, heldByHuddle, helpersOf, ownHuddleBoard } from './huddles.ts';
 import { reviewedBy, workTilesOf } from './work-units.ts';
 import { STAGE_BOARD_KIND, stageBoardData, stageBoardMembers } from './stage-board.ts';
 import { buildZoneMap } from './zone-map.ts';
@@ -160,7 +160,7 @@ export type LayoutMethods = Pick<
   | 'orchestrator.move'
   | 'orchestrator.arrange'
   | 'orchestrator.arrangeBoard'
-  | 'orchestrator.arrangeTicket'
+  | 'orchestrator.arrangeHuddle'
   | 'orchestrator.map'
   | 'orchestrator.screenshot'
   | 'orchestrator.addZone'
@@ -745,9 +745,9 @@ function placeParams(fields: Record<string, unknown>): LayoutPlace {
     if (fields.zoneId !== null && typeof fields.zoneId !== 'string') throw invalidParams('zoneId must be a string or null');
     place.zoneId = fields.zoneId;
   }
-  if (fields.ticket !== undefined) {
-    if (fields.ticket !== null && typeof fields.ticket !== 'string') throw invalidParams('ticket must be a string or null');
-    place.ticket = fields.ticket;
+  if (fields.huddle !== undefined) {
+    if (fields.huddle !== null && typeof fields.huddle !== 'string') throw invalidParams('huddle must be a string or null');
+    place.huddle = fields.huddle;
   }
   if (fields.at !== undefined) {
     const at = paramsObject(fields.at);
@@ -883,7 +883,11 @@ export function spotFor(board: Board, zone: Zone | undefined, size: Size, place:
     return freeZoneSpot({ x: 0, y: 0 }, size, [...zoneRooms(board), ...here.map((each) => each.rect)]);
   } else {
     const taken = here.map((each) => each.rect);
-    return isNote ? freeItemSpot(zone.width, size, taken) : freeTileSlot(zone.width, taken, size, zoneGrid(zone.spacing));
+    if (isNote) return freeItemSpot(zone.width, size, taken);
+    const tiles = here.filter((each) => each.kind !== 'item').map((each) => each.rect);
+    // A turned item by the upright box round it, as the board slots round it.
+    const items = here.filter((each) => each.kind === 'item').map(takenBy);
+    return freeTileSlot(zone.width, tiles, size, zoneGrid(zone.spacing), items);
   }
   // The region has no right or bottom edge, so a clear spot is always found.
   return nearestFreeSpot(wanted, blocking, region, size)!;
@@ -940,14 +944,14 @@ export async function freeSpotIn(call: DaemonCall, zoneId: string, size: Size): 
 /**
  * Where something of `size` goes beside the agent's tile, in its zone (or loose with it): `gap` (a tile gap without)
  * from it on the first of `sides` (its right without) where it is clear of everything there and inside the zone, else
- * the nearest spot clear of everything there to the last of them. A helper's goes on its ticket's own board, clear of
+ * the nearest spot clear of everything there to the last of them. A helper's goes on its huddle's own board, clear of
  * what is there. Undefined for an agent with no tile.
  */
 export async function spotBesideAgent(call: DaemonCall, sessionId: string, size: Size, sides: readonly TileSide[] = ['right'], gap = TILE_GAP): Promise<BoardPlace | undefined> {
   const board = await readLayoutBoard(call);
   const agent = board.agents.find((each) => each.sessionId === sessionId);
-  const ticket = agent === undefined ? null : ownTicketBoard(agent, board.agents);
-  if (ticket !== null) return spotOnTicketBoard(call, ticket, size);
+  const huddle = agent === undefined ? null : ownHuddleBoard(agent, board.agents);
+  if (huddle !== null) return spotOnHuddleBoard(call, huddle, size);
   const tile = placedOf(board).find((each) => each.kind === 'agent' && each.id === sessionId);
   if (tile === undefined) return undefined;
   const zone = board.zones.find((each) => each.id === tile.zoneId);
@@ -960,8 +964,11 @@ export async function spotBesideAgent(call: DaemonCall, sessionId: string, size:
   const tried = sides.map((side) => spaced(besideSpot(tile.rect, side, size), side, gap - TILE_GAP));
   const inside = (spot: Point) => spot.x >= region.left && spot.y >= region.top;
   const spot = tried.find((each) => inside(each) && blocking.every((rect) => !overlaps({ ...each, ...size }, rect))) ?? nearestFreeSpot(tried.at(-1)!, blocking, region, size)!;
-  return { zoneId: tile.zoneId, x: spot.x, y: spot.y };
+  return { zoneId: tile.zoneId, x: spot.x, y: spot.y, ...(agent === undefined ? {} : { boardId: agent.boardId }) };
 }
+
+/** The board of what `me` makes loose (`zoneId` null): its own, not the board last opened. One in a zone is on the zone's. */
+const ownBoard = (me: Orchestrator, zoneId: string | null): { boardId?: string } => (zoneId === null && me.agent !== null ? { boardId: me.agent.boardId } : {});
 
 /** `spot`, beside a tile on `side`, moved `extra` further from it. */
 function spaced(spot: Point, side: TileSide, extra: number): Point {
@@ -1127,65 +1134,65 @@ export function layoutHandlers<Context extends BoardConnection>({
     }
   };
 
-  /** Moves the tile or item to `zoneId` at `spot`, as the board's drag does; an item, onto the ticket's own board `ticket` names (null, the main board). */
-  const moveTo = async (placed: Pick<Placed, 'kind' | 'id'>, zoneId: string | null, spot: Point, ticket: string | null = null) => {
+  /** Moves the tile or item to `zoneId` at `spot`, as the board's drag does; an item, onto the huddle's own board `huddle` names (null, the main board). */
+  const moveTo = async (placed: Pick<Placed, 'kind' | 'id'>, zoneId: string | null, spot: Point, huddle: string | null = null) => {
     const move = { zoneId, x: spot.x, y: spot.y };
     if (placed.kind === 'agent') await call('agent.move', { sessionId: placed.id, ...move });
     else if (placed.kind === 'shell') await call('shell.move', { shellId: placed.id, ...move });
     else if (placed.kind === 'external') await call('external.move', { id: placed.id, ...move });
-    else await call('item.update', { id: placed.id, ...move, ticket });
+    else await call('item.update', { id: placed.id, ...move, huddle });
   };
 
-  /** Every item, on the main board and every ticket's own board: what an item's id is looked for in. */
+  /** Every item, on the main board and every huddle's own board: what an item's id is looked for in. */
   const everyItem = () => call('item.list', { allBoards: true });
 
   /**
-   * The item `id` on any board, for `connection`: undefined if there is none. A card on a ticket's board that
+   * The item `id` on any board, for `connection`: undefined if there is none. A card on a huddle's board that
    * `connection` doesn't read is refused, as its own methods refuse it, so no command reaches it through its id.
    */
   const findItem = async (id: string, connection: BoardConnection): Promise<BoardItem | undefined> => {
     const item = (await everyItem()).find((each) => each.id === id);
-    if (item !== undefined && typeof item.ticket === 'string' && visible([item], connection).length === 0) {
+    if (item !== undefined && typeof item.huddle === 'string' && visible([item], connection).length === 0) {
       throw outOfScope(notReadBecause(`that ${SCOPED_NAMES[item.kind] ?? item.kind}`, item));
     }
     return item;
   };
 
-  /** The ticket's chat `ticket` names, which has a board of its own. */
-  const checkTicket = (board: Board, ticket: string): Agent => {
-    const chat = board.agents.find((each) => each.sessionId === ticket);
-    if (chat?.ticketChat !== true) throw invalidParams(`${chat?.name ?? ticket} is no ticket's chat: only a ticket's chat has a board of its own`);
+  /** The huddle's chat `huddle` names, which has a board of its own. */
+  const checkHuddle = (board: Board, huddle: string): Agent => {
+    const chat = board.agents.find((each) => each.sessionId === huddle);
+    if (chat?.huddleChat !== true) throw invalidParams(`${chat?.name ?? huddle} is no huddle's chat: only a huddle's chat has a board of its own`);
     return chat;
   };
 
-  /** The board a layout puts things on: the main board (null), or a ticket's own, which holds items and no zone or tile. */
-  const boardAt = async (board: Board, ticket: string | null): Promise<Board> =>
-    ticket === null ? board : { ...board, zones: [], agents: [], shells: [], externals: [], items: await call('item.list', { ticket }) };
+  /** The board a layout puts things on: the main board (null), or a huddle's own, which holds items and no zone or tile. */
+  const boardAt = async (board: Board, huddle: string | null): Promise<Board> =>
+    huddle === null ? board : { ...board, zones: [], agents: [], shells: [], externals: [], items: await call('item.list', { huddle }) };
 
-  /** What a layout command's reply and log call a board: the ticket's, by its chat's name, or the zone's (`zone`), or the main board. */
-  const boardName = (board: Board, ticket: string | null, zone: Zone | undefined): string =>
-    ticket !== null ? `${board.agents.find((each) => each.sessionId === ticket)?.name ?? ticket}'s ticket board` : (zone?.name ?? 'the board');
+  /** What a layout command's reply and log call a board: the huddle's, by its chat's name, or the zone's (`zone`), or the main board. */
+  const boardName = (board: Board, huddle: string | null, zone: Zone | undefined): string =>
+    huddle !== null ? `${board.agents.find((each) => each.sessionId === huddle)?.name ?? huddle}'s huddle board` : (zone?.name ?? 'the board');
 
   /**
-   * The ticket whose own board `place` puts things on (null, the main board), once checked: the one it names; else
-   * the main board, for a zone it names; else `near`'s; else `fallback`. A ticket's board has no zones, and `near` is on
+   * The huddle whose own board `place` puts things on (null, the main board), once checked: the one it names; else
+   * the main board, for a zone it names; else `near`'s; else `fallback`. A huddle's board has no zones, and `near` is on
    * the board named.
    */
-  const ticketOfPlace = async (board: Board, place: LayoutPlace, fallback: string | null, connection: BoardConnection): Promise<string | null> => {
-    const near = place.near === undefined ? undefined : place.near.kind === 'item' ? ((await findItem(place.near.id, connection))?.ticket ?? null) : null;
-    if (place.ticket !== undefined && place.ticket !== null && place.zoneId !== undefined && place.zoneId !== null) {
-      throw invalidParams("a ticket's board has no zones: name the ticket's board or a zone, not both");
+  const huddleOfPlace = async (board: Board, place: LayoutPlace, fallback: string | null, connection: BoardConnection): Promise<string | null> => {
+    const near = place.near === undefined ? undefined : place.near.kind === 'item' ? ((await findItem(place.near.id, connection))?.huddle ?? null) : null;
+    if (place.huddle !== undefined && place.huddle !== null && place.zoneId !== undefined && place.zoneId !== null) {
+      throw invalidParams("a huddle's board has no zones: name the huddle's board or a zone, not both");
     }
-    // The board named (a ticket's, or the main board for a zone or `board`), if one is.
-    const named = place.ticket !== undefined && place.ticket !== null ? place.ticket : place.ticket === null || place.zoneId !== undefined ? null : undefined;
+    // The board named (a huddle's, or the main board for a zone or `board`), if one is.
+    const named = place.huddle !== undefined && place.huddle !== null ? place.huddle : place.huddle === null || place.zoneId !== undefined ? null : undefined;
     if (near !== undefined && named !== undefined && near !== named) throw invalidParams('what it is to go near is on another board than the one named');
-    const ticket = place.ticket !== undefined ? place.ticket : near !== undefined ? near : place.zoneId !== undefined ? null : fallback;
-    if (ticket !== null) checkTicket(board, ticket);
-    return ticket;
+    const huddle = place.huddle !== undefined ? place.huddle : near !== undefined ? near : place.zoneId !== undefined ? null : fallback;
+    if (huddle !== null) checkHuddle(board, huddle);
+    return huddle;
   };
 
-  /** The ticket whose own board `me`'s notes go on when it names no place: a helper's ticket's, while its ticket holds it. */
-  const ownTicketOf = (me: Orchestrator, board: Board): string | null => (me.agent === null ? null : ownTicketBoard(me.agent, board.agents));
+  /** The huddle whose own board `me`'s notes go on when it names no place: a helper's huddle's, while its huddle holds it. */
+  const ownHuddleOf = (me: Orchestrator, board: Board): string | null => (me.agent === null ? null : ownHuddleBoard(me.agent, board.agents));
 
   /** The group `id`, which `me` may change: a group, made by it or its crew (any, on the user's side). */
   const ownGroup = (me: Orchestrator, board: Board, id: string): Zone => {
@@ -1459,6 +1466,8 @@ export function layoutHandlers<Context extends BoardConnection>({
     const zoneId = reviewer.zoneId;
     if (zoneId === null || (reviewer.reviewOf === null && reviewer.reviews === null)) return reviewer;
     try {
+      // Inside a huddle, with its chat, it is on the huddle's own board: the zone's clusters are none of its business.
+      if (heldByHuddle(reviewer, await call('agent.list', undefined))) return reviewer;
       // In a zone with a rule, the rule puts it beside its implementer.
       const rule = (await call('zone.list', undefined)).find((zone) => zone.id === zoneId)?.layoutRule;
       if (rule !== undefined && rule !== 'off') return reviewer;
@@ -1540,13 +1549,13 @@ export function layoutHandlers<Context extends BoardConnection>({
   /**
    * The tiles of `zone` that `me` arranges: the agents it may act on (itself the lead) and the shells; and the clocks it or
    * its crew made there (on the user's side, any agent; never the user's own), which go on the top row with the shells,
-   * so where they were never decides where the lanes go. Never a ticket's helpers beside their chat: their ticket holds
+   * so where they were never decides where the lanes go. Never a huddle's helpers beside their chat: their huddle holds
    * them, and they stay where they are, which the tiles laid out keep clear of.
    */
   const crewOf = (me: Orchestrator, board: Board, zone: Zone): ArrangeTile[] => {
     const staged = stagedIn(board, zone.id);
     const agentsHere = board.agents.filter(
-      (agent) => agent.zoneId === zone.id && !heldByTicket(agent, board.agents) && !keptInPlace(me, agent) && !staged.has(tileSizeKey('agent', agent.sessionId)),
+      (agent) => agent.zoneId === zone.id && !heldByHuddle(agent, board.agents) && !keptInPlace(me, agent) && !staged.has(tileSizeKey('agent', agent.sessionId)),
     );
     return [
       ...workTilesOf(board.agents, agentsHere, me.agent?.sessionId, board.sizes),
@@ -1978,7 +1987,7 @@ export function layoutHandlers<Context extends BoardConnection>({
         // A tile the board slotted is moved even to where it is drawn: it is saved there, so it stays.
         if (placed.saved && placed.rect.x === spot.x && placed.rect.y === spot.y) continue;
         await moveTo(placed, zone.id, spot);
-        moved.push({ target: { kind: placed.kind as LayoutTarget['kind'], id: placed.id }, zoneId: zone.id, ticket: null, ...spot });
+        moved.push({ target: { kind: placed.kind as LayoutTarget['kind'], id: placed.id }, zoneId: zone.id, huddle: null, ...spot });
       }
       // Tidied with the rest, an item the user dragged is no longer theirs to keep.
       for (const tile of items) {
@@ -2121,13 +2130,13 @@ export function layoutHandlers<Context extends BoardConnection>({
         // A tile the board slotted is moved even to where it is drawn: it is saved there, so it stays.
         if (placed === undefined || (placed.saved && placed.rect.x === spot.x && placed.rect.y === spot.y)) continue;
         await moveTo(placed, zone.id, spot);
-        moved.push({ target: { kind: placed.kind as LayoutTarget['kind'], id: placed.id }, zoneId: zone.id, ticket: null, ...spot });
+        moved.push({ target: { kind: placed.kind as LayoutTarget['kind'], id: placed.id }, zoneId: zone.id, huddle: null, ...spot });
       }
       for (const placed of tailed) {
         const spot = laid.positions.get(placed.key)!;
         if (placed.rect.x === spot.x && placed.rect.y === spot.y) continue;
         await moveTo(placed, zone.id, spot);
-        moved.push({ target: { kind: 'item', id: placed.id }, zoneId: zone.id, ticket: null, ...spot });
+        moved.push({ target: { kind: 'item', id: placed.id }, zoneId: zone.id, huddle: null, ...spot });
       }
       if (doneItem !== undefined) {
         if (laid.doneLine === null) await call('item.delete', { id: doneItem.id });
@@ -2287,25 +2296,25 @@ export function layoutHandlers<Context extends BoardConnection>({
         const target = targetParam(p, 'target');
         const place = placeParams(p);
         const board = await readBoard();
-        // An item is on the main board or a ticket's own; a tile always on the main board.
-        const from = target.kind === 'item' ? ((await findItem(target.id, connection))?.ticket ?? null) : null;
+        // An item is on the main board or a huddle's own; a tile always on the main board.
+        const from = target.kind === 'item' ? ((await findItem(target.id, connection))?.huddle ?? null) : null;
         const placed = movable(await boardAt(board, from), target);
         entry.on = { id: placed.id, name: placed.name };
         if (placed.kind === 'agent' && board.agents.find((each) => each.sessionId === placed.id)?.pinnedExpanded === true) {
           throw invalidParams(`${placed.name} is pinned expanded, and stays where it is: unpin it to move it`);
         }
-        const ticket = await ticketOfPlace(board, place, from, connection);
-        if (ticket !== from) {
+        const huddle = await huddleOfPlace(board, place, from, connection);
+        if (huddle !== from) {
           if (target.kind !== 'item') {
-            throw invalidParams(`${placed.name} is a tile, and a tile stays on the main board: a ticket's helpers are drawn on its board as its own`);
+            throw invalidParams(`${placed.name} is a tile, and a tile stays on the main board: a huddle's helpers are drawn on its board as its own`);
           }
           // Where it was says nothing of where it goes on another board.
           if (place.at === undefined && place.near === undefined) throw invalidParams('moving to another board takes a place on it: at x,y, or near something there');
         }
-        const level = await boardAt(board, ticket);
-        const zoneId = ticket === null ? zoneOfPlace(level, place, from === null ? placed.zoneId : null) : null;
+        const level = await boardAt(board, huddle);
+        const zoneId = huddle === null ? zoneOfPlace(level, place, from === null ? placed.zoneId : null) : null;
         const zone = checkDestination(me, level, zoneId);
-        const where = boardName(board, ticket, zone);
+        const where = boardName(board, huddle, zone);
         entry.detail = `into ${where}`;
         const size: Size = { width: placed.rect.width, height: placed.rect.height };
         const isNote = target.kind === 'item';
@@ -2315,11 +2324,11 @@ export function layoutHandlers<Context extends BoardConnection>({
         const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, isNote, aside);
         if (zone !== undefined) checkGrowth(level, zone, grown!, 'moved there,');
         // Never placed by hand, wherever it is put: only the user's own move takes a tile out of its zone's rule.
-        await moveTo(placed, zoneId, spot, ticket);
+        await moveTo(placed, zoneId, spot, huddle);
         for (const each of aside) await moveTo(each.placed, zoneId, each.spot);
         if (grown !== undefined) await growTo(zone, grown);
         entry.detail = `into ${where} at ${Math.round(spot.x)},${Math.round(spot.y)}${aside.length === 0 ? '' : `, moving ${aside.length} aside`}`;
-        return { target, zoneId, ticket, x: spot.x, y: spot.y };
+        return { target, zoneId, huddle, x: spot.x, y: spot.y };
       });
     },
 
@@ -2383,7 +2392,7 @@ export function layoutHandlers<Context extends BoardConnection>({
           for (const tile of tiles) {
             const at = arranged.tiles.get(tile.key)!;
             await moveTo(tile, null, at);
-            moved.push({ target: { kind: tile.kind as 'agent' | 'shell', id: tile.id }, zoneId: null, ticket: null, ...at });
+            moved.push({ target: { kind: tile.kind as 'agent' | 'shell', id: tile.id }, zoneId: null, huddle: null, ...at });
           }
           await freeOverlaps(arranged.freed);
           entry.detail = `${plural(zones.length, 'zone')} and ${plural(moved.length, 'loose tile')}`;
@@ -2396,11 +2405,11 @@ export function layoutHandlers<Context extends BoardConnection>({
       });
     },
 
-    'orchestrator.arrangeTicket': async (params, connection) => {
-      /** Places a member on the ticket's board, or says it is gone: closed since the board was read. */
-      const placeIfThere = async (sessionId: string, at: TicketBoardPlace): Promise<boolean> => {
+    'orchestrator.arrangeHuddle': async (params, connection) => {
+      /** Places a member on the huddle's board, or says it is gone: closed since the board was read. */
+      const placeIfThere = async (sessionId: string, at: HuddleBoardPlace): Promise<boolean> => {
         try {
-          await call('agent.placeOnTicket', { sessionId, ...at });
+          await call('agent.placeOnHuddle', { sessionId, ...at });
           return true;
         } catch (error) {
           if ((await call('agent.list', undefined)).some((agent) => agent.sessionId === sessionId)) throw error;
@@ -2408,28 +2417,28 @@ export function layoutHandlers<Context extends BoardConnection>({
         }
       };
       const p = paramsObject(params);
-      const me = access.caller('orchestrator.arrangeTicket', p, connection);
-      const ticket = stringParam(p, 'ticket');
+      const me = access.caller('orchestrator.arrangeHuddle', p, connection);
+      const huddle = stringParam(p, 'huddle');
       const entry: ActivityEntry = { detail: '' };
-      return access.logged(me, 'arrange-ticket', entry, () =>
-        // In the ticket's board's layout queue, with the notes put there: none of them lands where it reads as free.
-        arranging(ticket, async (): Promise<TicketArrangeResult> => {
+      return access.logged(me, 'arrange-huddle', entry, () =>
+        // In the huddle's board's layout queue, with the notes put there: none of them lands where it reads as free.
+        arranging(huddle, async (): Promise<HuddleArrangeResult> => {
           const board = await readBoard();
-          const chat = checkTicket(board, ticket);
+          const chat = checkHuddle(board, huddle);
           entry.on = { id: chat.sessionId, name: chat.name };
-          // Only the tiles' places on the ticket's board: their tiles on the main board, and the items, stay put.
+          // Only the tiles' places on the huddle's board: their tiles on the main board, and the items, stay put.
           const members = [chat, ...helpersOf(board.agents, chat.sessionId)];
-          const places = arrangeTicketBoard(members, await call('item.list', { ticket }));
-          const moved: TicketArrangeResult['moved'] = [];
+          const places = arrangeHuddleBoard(members, await call('item.list', { huddle }));
+          const moved: HuddleArrangeResult['moved'] = [];
           for (const member of members) {
             const at = places.get(member.sessionId)!;
-            if (member.ticketPlace?.x === at.x && member.ticketPlace.y === at.y) continue;
+            if (member.huddlePlace?.x === at.x && member.huddlePlace.y === at.y) continue;
             // One closed since the board was read has no place to keep: the rest still arrange.
             if (!(await placeIfThere(member.sessionId, at))) continue;
             moved.push({ sessionId: member.sessionId, ...at });
           }
-          entry.detail = `its ticket board: ${moved.length} tile${moved.length === 1 ? '' : 's'}`;
-          return { ticket, moved };
+          entry.detail = `its huddle board: ${moved.length} tile${moved.length === 1 ? '' : 's'}`;
+          return { huddle, moved };
         }),
       );
     },
@@ -2486,7 +2495,7 @@ export function layoutHandlers<Context extends BoardConnection>({
         const loose = placedOf(board).flatMap((each) => (each.zoneId === null ? [each.rect] : []));
         const at = freeZoneSpot(wanted, size, [...zoneRooms(board), ...loose]);
         const color = optionalStringParam(p, 'color');
-        const zone = await call('zone.addUnbound', { name, ...at, ...size, ...(color === undefined ? {} : { color }) });
+        const zone = await call('zone.addUnbound', { name, ...at, ...size, ...(color === undefined ? {} : { color }), ...ownBoard(me, null) });
         markZone.run(me.agent?.sessionId ?? null, zone.id);
         entry.on = { id: zone.id, name: zone.name };
         entry.detail = `at ${Math.round(at.x)},${Math.round(at.y)}, ${size.width}×${size.height}`;
@@ -2599,14 +2608,14 @@ export function layoutHandlers<Context extends BoardConnection>({
         const colorParam = agentNote ? undefined : optionalStringParam(p, 'color');
         const colors = noteColor(asked, colorParam ?? (asked === 'sticky' ? STICKY_COLORS[0].value : 'ink'));
         const place = placeParams(p);
-        // In the zone's (or ticket's board's) layout queue, with its arranges and joins: none of them can write over a
+        // In the zone's (or huddle's board's) layout queue, with its arranges and joins: none of them can write over a
         // note added to a sticky.
         const first = await readBoard();
-        const ticket = await ticketOfPlace(first, place, ownTicketOf(me, first), connection);
-        const queued = ticket ?? zoneOfPlace(first, place, me.zoneId);
+        const huddle = await huddleOfPlace(first, place, ownHuddleOf(me, first), connection);
+        const queued = huddle ?? zoneOfPlace(first, place, me.zoneId);
         return arranging(queued ?? '', async () => {
-          const board = await boardAt(await readBoard(), ticket);
-          const zoneId = ticket === null ? zoneOfPlace(board, place, me.zoneId) : null;
+          const board = await boardAt(await readBoard(), huddle);
+          const zoneId = huddle === null ? zoneOfPlace(board, place, me.zoneId) : null;
           const zone = checkDestination(me, board, zoneId);
           const signed = signs ? stamped(text, me.name) : text;
           // A sticky near a tile, with no side, goes in its cluster's slot: on its cluster's sticky, or before it.
@@ -2666,12 +2675,12 @@ export function layoutHandlers<Context extends BoardConnection>({
             : asked === 'sticky'
               ? (['sticky', { text: signed, ...colors }] as const)
               : (['text', textItemData(signed, colors)] as const);
-          const item = await call('item.create', { kind, zoneId, ticket, ...spot, ...size, data: { ...data } });
+          const item = await call('item.create', { kind, zoneId, huddle, ...spot, ...size, data: { ...data }, ...ownBoard(me, zoneId) });
           markItem.run(me.agent?.sessionId ?? null, item.id);
           for (const each of aside) await moveTo(each.placed, zoneId, each.spot);
           if (grown !== undefined) await growTo(zone, grown);
           entry.on = { id: item.id, name: `note ${quoted(text)}` };
-          entry.detail = `in ${boardName(first, ticket, zone)}`;
+          entry.detail = `in ${boardName(first, huddle, zone)}`;
           return item;
         });
       });
@@ -2687,8 +2696,8 @@ export function layoutHandlers<Context extends BoardConnection>({
       let grew = false;
       const edited = await access.logged(me, 'edit-note', entry, async () => {
         const found = (await everyItem()).find((each) => each.id === p.id);
-        // In its zone's (or ticket's board's) layout queue: an arrange or join under way can't write over the edit.
-        return arranging(found?.ticket ?? found?.zoneId ?? '', async () => {
+        // In its zone's (or huddle's board's) layout queue: an arrange or join under way can't write over the edit.
+        return arranging(found?.huddle ?? found?.zoneId ?? '', async () => {
           const item = ownNote(me, stringParam(p, 'id'), await everyItem());
           entry.on = { id: item.id, name: `note ${quoted(noteText(item))}` };
           const text = optionalStringParam(p, 'text');
@@ -2761,23 +2770,23 @@ export function layoutHandlers<Context extends BoardConnection>({
         const data = { ...newShapeData(shape), ...shapeDataParams(p, shape) };
         const place = placeParams(p);
         const first = await readBoard();
-        const ticket = await ticketOfPlace(first, place, ownTicketOf(me, first), connection);
-        const queued = ticket ?? zoneOfPlace(first, place, me.zoneId);
+        const huddle = await huddleOfPlace(first, place, ownHuddleOf(me, first), connection);
+        const queued = huddle ?? zoneOfPlace(first, place, me.zoneId);
         return arranging(queued ?? '', async () => {
-          const board = await boardAt(await readBoard(), ticket);
-          const zoneId = ticket === null ? zoneOfPlace(board, place, me.zoneId) : null;
+          const board = await boardAt(await readBoard(), huddle);
+          const zoneId = huddle === null ? zoneOfPlace(board, place, me.zoneId) : null;
           const zone = checkDestination(me, board, zoneId);
           const size = shapeSize(data);
           const spot = spotFor(board, zone, size, place, null, true, measures);
           const aside = zone === undefined || (place.at === undefined && place.near === undefined) ? [] : roomFor(me, board, zone, { ...spot, ...size }, null);
           const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, true, aside);
           if (zone !== undefined) checkGrowth(board, zone, grown!, 'put there,');
-          const item = await call('item.create', { kind: 'shape', zoneId, ticket, ...spot, ...size, data });
+          const item = await call('item.create', { kind: 'shape', zoneId, huddle, ...spot, ...size, data, ...ownBoard(me, zoneId) });
           markItem.run(me.agent?.sessionId ?? null, item.id);
           for (const each of aside) await moveTo(each.placed, zoneId, each.spot);
           if (grown !== undefined) await growTo(zone, grown);
           entry.on = { id: item.id, name: itemName(item) };
-          entry.detail = `in ${boardName(first, ticket, zone)}`;
+          entry.detail = `in ${boardName(first, huddle, zone)}`;
           return item;
         });
       });
@@ -2799,11 +2808,11 @@ export function layoutHandlers<Context extends BoardConnection>({
         for (const shape of drawn.shapes) checkedData('shape', shape.data as unknown as Record<string, unknown>);
         const place = placeParams(p);
         const first = await readBoard();
-        const ticket = await ticketOfPlace(first, place, ownTicketOf(me, first), connection);
-        const queued = ticket ?? zoneOfPlace(first, place, me.zoneId);
+        const huddle = await huddleOfPlace(first, place, ownHuddleOf(me, first), connection);
+        const queued = huddle ?? zoneOfPlace(first, place, me.zoneId);
         return arranging(queued ?? '', async () => {
-          const board = await boardAt(await readBoard(), ticket);
-          const zoneId = ticket === null ? zoneOfPlace(board, place, me.zoneId) : null;
+          const board = await boardAt(await readBoard(), huddle);
+          const zoneId = huddle === null ? zoneOfPlace(board, place, me.zoneId) : null;
           const zone = checkDestination(me, board, zoneId);
           // Placed as one block, as a note of its size would be.
           const size = { width: drawn.width, height: drawn.height };
@@ -2815,7 +2824,17 @@ export function layoutHandlers<Context extends BoardConnection>({
           const connectors: Connector[] = [];
           try {
             for (const shape of drawn.shapes) {
-              const item = await call('item.create', { kind: 'shape', zoneId, ticket, x: spot.x + shape.x, y: spot.y + shape.y, width: shape.width, height: shape.height, data: { ...shape.data } });
+              const item = await call('item.create', {
+                kind: 'shape',
+                zoneId,
+                huddle,
+                x: spot.x + shape.x,
+                y: spot.y + shape.y,
+                width: shape.width,
+                height: shape.height,
+                data: { ...shape.data },
+                ...ownBoard(me, zoneId),
+              });
               markItem.run(me.agent?.sessionId ?? null, item.id);
               items.set(shape.key, item);
             }
@@ -2836,7 +2855,7 @@ export function layoutHandlers<Context extends BoardConnection>({
           for (const each of aside) await moveTo(each.placed, zoneId, each.spot);
           if (grown !== undefined) await growTo(zone, grown);
           entry.on = { id: [...items.values()][0]!.id, name: `a ${diagram.kind === 'class' ? 'class diagram' : 'flowchart'} of ${items.size} shape${items.size === 1 ? '' : 's'}` };
-          entry.detail = `in ${boardName(first, ticket, zone)}`;
+          entry.detail = `in ${boardName(first, huddle, zone)}`;
           return { items: [...items.values()], connectors, skipped: diagram.skipped };
         });
       });
@@ -2848,8 +2867,8 @@ export function layoutHandlers<Context extends BoardConnection>({
       const entry: ActivityEntry = { detail: typeof p.text === 'string' ? quoted(p.text) : '' };
       return access.logged(me, 'edit-shape', entry, async () => {
         const found = (await everyItem()).find((each) => each.id === p.id);
-        // In its zone's (or ticket's board's) layout queue: an arrange or add under way can't place things by its old size.
-        return arranging(found?.ticket ?? found?.zoneId ?? '', async () => {
+        // In its zone's (or huddle's board's) layout queue: an arrange or add under way can't place things by its old size.
+        return arranging(found?.huddle ?? found?.zoneId ?? '', async () => {
           const item = ownNote(me, stringParam(p, 'id'), await everyItem(), SHAPE_KINDS);
           entry.on = { id: item.id, name: itemName(item) };
           const asked = shapeKindParam(p);

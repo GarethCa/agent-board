@@ -112,11 +112,85 @@ export interface DaemonHealth {
 }
 
 /**
+ * A board: the level above zones, each with its own zones, agents, shells and items (ADR 0030). Connectors and flow
+ * edges are on their ends' board. An item on a huddle's board is on its huddle chat's. A session started outside the
+ * app is on none of its own.
+ */
+export interface Board {
+  /** `brd_` and a ULID: unique on every install, never `default` or a number. */
+  id: string;
+  name: string;
+  /** What its badge shows: an emoji or a letter; null for the name's first letter. */
+  icon: string | null;
+  /** Its colour, as `#rrggbb`. */
+  color: string;
+  /** The repo a new agent on it starts in when neither its zone nor its call names one. */
+  defaultRepo: string | null;
+  /** The folder in `defaultRepo` it starts in, relative to the repo; null for the repo's root. */
+  defaultFolder: string | null;
+  /** Its place in the list of boards, lowest first. */
+  position: number;
+  /** When it was paused, or null while it runs. */
+  pausedAt: string | null;
+  createdAt: string;
+  /** When it was last opened, or null if never. */
+  lastOpenedAt: string | null;
+  /** The install that made it (`install.id`). */
+  owner: string;
+  /** Whether this viewer muted it: its agents' alerts are not raised. Each viewer mutes for themselves. */
+  muted: boolean;
+}
+
+/** A board as an agent reads it (`boards.summary`): enough to name it and to see where its lists stop. */
+export interface BoardSummary {
+  id: string;
+  name: string;
+  /** Whether this viewer muted it. */
+  muted: boolean;
+  /** Whether it is paused. */
+  paused: boolean;
+  /** Whether it is the board the app opens on: the one last opened, else the first. */
+  open: boolean;
+}
+
+/** A new board (`boards.create`): the name, and what isn't given is the default. */
+export interface CreateBoardParams {
+  /** 1 to 80 characters. */
+  name: string;
+  icon?: string | null;
+  /** `#rrggbb`; the least used of the zone colours if not given. */
+  color?: string;
+  defaultRepo?: string | null;
+  defaultFolder?: string | null;
+}
+
+/** A change to a board (`boards.update`): only what is given changes. Renaming is `{ id, name }`. */
+export interface UpdateBoardParams {
+  id: string;
+  name?: string;
+  icon?: string | null;
+  color?: string;
+  defaultRepo?: string | null;
+  defaultFolder?: string | null;
+}
+
+/** What `boards.moveItems` moves to board `to`: whole zones (with what is in them), agents, shells and items. */
+export interface MoveToBoardParams {
+  to: string;
+  zones?: string[];
+  agents?: string[];
+  shells?: string[];
+  items?: string[];
+}
+
+/**
  * A coloured region of the board bound to one local git repo, optionally scoped to a folder inside it; or, while
  * unbound, a plain group with a name and a colour.
  */
 export interface Zone {
   id: string;
+  /** The board it is on. */
+  boardId: string;
   /**
    * `repo` when bound to the whole repo, `folder` when scoped to a sub-folder, `unbound` for a group: a zone bound to
    * no repo, until it is bound (and again once it is unbound).
@@ -229,12 +303,12 @@ export type ZoneSnapshot = Pick<
   Zone,
   'id' | 'name' | 'color' | 'fillOpacity' | 'x' | 'y' | 'width' | 'height' | 'codexBypassHookTrust' | 'boardMcp' | 'gateCommand' | 'tracker' | 'defaultRepo'
 > &
-  Partial<Pick<Zone, 'repoRoot' | 'folder' | 'spacing' | 'groupFolder' | 'trustsFolder' | 'layoutMode' | 'layoutRule' | 'lanes'>>;
+  Partial<Pick<Zone, 'boardId' | 'repoRoot' | 'folder' | 'spacing' | 'groupFolder' | 'trustsFolder' | 'layoutMode' | 'layoutRule' | 'lanes'>>;
 
 /** What `zone.restore` needs to make `zone` again: the fields of a `ZoneSnapshot`, and no others. */
 export function zoneSnapshot(zone: ZoneSnapshot): ZoneSnapshot {
-  const { id, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes } = zone;
-  return { id, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes };
+  const { id, boardId, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes } = zone;
+  return { id, boardId, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes };
 }
 
 /**
@@ -267,6 +341,8 @@ export interface NewZoneParams {
   tracker?: ZoneTracker;
   /** Whether Claude's trust screen is answered for its agents (`Zone.trustsFolder`); off without. Ignored for a group. */
   trustsFolder?: boolean;
+  /** The board it goes on; the board last opened without. */
+  boardId?: string;
 }
 
 /** A folder a zone was made for before, which Add zone offers again. */
@@ -576,16 +652,18 @@ export type BoardItemKind = (typeof BOARD_ITEM_KINDS)[number];
 
 /**
  * A non-session object on the board, such as a sticky note. Inside a zone its position is relative to the zone, so it
- * moves with it; outside every zone (`zoneId` null) it is a board position. On a ticket's board (`ticket` set) it is in
+ * moves with it; outside every zone (`zoneId` null) it is a board position. On a huddle's board (`huddle` set) it is in
  * no zone and its position is on that board.
  */
 export interface BoardItem {
   id: string;
   kind: BoardItemKind;
-  /** The zone it sits in, or null. Always null on a ticket's board. */
+  /** The zone it sits in, or null. Always null on a huddle's board. */
   zoneId: string | null;
-  /** The level it is on: the session id of the ticket chat whose own board holds it, or null for the main board. */
-  ticket: string | null;
+  /** The level it is on: the session id of the huddle chat whose own board holds it, or null for the main board. */
+  huddle: string | null;
+  /** The board it is on: on a huddle's board, its huddle chat's. */
+  boardId: string;
   x: number;
   y: number;
   width: number;
@@ -766,13 +844,15 @@ export interface SelectionGroup {
   nodes: string[];
 }
 
-/** A place on the board: in a zone (relative to it), loose (null), or on a ticket's own board (`ticket`, in no zone). */
+/** A place on the board: in a zone (relative to it), loose (null), or on a huddle's own board (`huddle`, in no zone). */
 export interface BoardPlace {
   zoneId: string | null;
   x: number;
   y: number;
-  /** The ticket chat's session id, on whose own board it is; the main board without. */
-  ticket?: string | null;
+  /** The huddle chat's session id, on whose own board it is; the main board without. */
+  huddle?: string | null;
+  /** The board it is on, when known: a loose place's is its tile's. */
+  boardId?: string;
 }
 
 /** `master.start`'s: the harness (`claude` by default) and model (`opus` for Claude by default) of a new master. */
@@ -1107,25 +1187,27 @@ export interface CreateItemParams {
   height: number;
   /** Its angle, straight (0) if not given. */
   rotation?: number;
-  /** The ticket chat whose own board it goes on (with `zoneId` null), or the main board if not given. */
-  ticket?: string | null;
+  /** The huddle chat whose own board it goes on (with `zoneId` null), or the main board if not given. */
+  huddle?: string | null;
+  /** The board it goes on, off a huddle's board: its zone's, else the board last opened, if not given. */
+  boardId?: string;
   data: Record<string, unknown>;
 }
 
 /**
  * A change to a board item: only the fields given change, and `data`'s keys are merged into its data. Moving it to
  * another zone (or out of every zone, with null) without `x` and `y` keeps it where it is on the board. Moving it to
- * another level (`ticket`) takes both `x` and `y`, on the board it goes to: one board's positions mean nothing on
+ * another level (`huddle`) takes both `x` and `y`, on the board it goes to: one board's positions mean nothing on
  * another's.
  */
-export type UpdateItemParams = { id: string } & Partial<Omit<BoardItem, 'id' | 'kind' | 'createdAt' | 'updatedAt'>>;
+export type UpdateItemParams = { id: string } & Partial<Omit<BoardItem, 'id' | 'kind' | 'boardId' | 'createdAt' | 'updatedAt'>>;
 
 /**
- * Which board's items `item.list` lists: with none, the main board's; with `ticket`, that ticket chat's own board's.
+ * Which board's items `item.list` lists: with none, the main board's; with `huddle`, that huddle chat's own board's.
  * `allBoards` lists every level's, for the daemon's own hosts only.
  */
 export interface ListItemsParams {
-  ticket?: string;
+  huddle?: string;
   allBoards?: boolean;
 }
 
@@ -1564,7 +1646,7 @@ export interface DaemonSettings {
   keepWebLogins: boolean;
   /**
    * Whether a document or plan an agent asks to show on the board (`on_board`) is put there as a card beside its tile.
-   * Off by default: a document is listed with its agent (its window's Made, its ticket, ⌘K), and a plan reaches the
+   * Off by default: a document is listed with its agent (its window's Made, its huddle, ⌘K), and a plan reaches the
    * user through the Needs you inbox, so the board never fills with them.
    */
   placeDocTiles: boolean;
@@ -1585,7 +1667,15 @@ export interface DaemonSettings {
    * starts no new run: a tick or a job waits until the reading drops. 90 by default, a whole number from 50 to 100.
    */
   crewUsageHold: number;
+  /** The model a new flow drafter runs on, started for Describe a flow… with no agent picked: Sonnet by default. */
+  flowDrafterModel: FlowDrafterModel;
+  /** Where a new huddle puts the agents it starts (`Agent.newAgentsOn`), unless it is an orchestrator: inside it by default. */
+  newAgentsOn: NewAgentsOn;
 }
+
+/** The models a new flow drafter may run on (Claude's aliases). */
+export const FLOW_DRAFTER_MODELS = ['sonnet', 'opus', 'haiku'] as const;
+export type FlowDrafterModel = (typeof FLOW_DRAFTER_MODELS)[number];
 
 /** The settings notifications follow: what Needs you lists, whether and when it notifies, and whether an agent's alert raises a banner. */
 export type NotificationSettings = Pick<DaemonSettings, 'needsYouShows' | 'notifications' | 'notifyInFront' | 'alertBanners'>;
@@ -1645,8 +1735,8 @@ export interface TilePosition {
   z: number | null;
 }
 
-/** A tile's place on a ticket's own board (`Agent.ticketPlace`), in that board's coordinates. */
-export interface TicketBoardPlace {
+/** A tile's place on a huddle's own board (`Agent.huddlePlace`), in that board's coordinates. */
+export interface HuddleBoardPlace {
   x: number;
   y: number;
 }
@@ -1999,48 +2089,58 @@ export const INTERRUPT_KEY = '\x03';
 export const FIRST_PROMPT = 'Its first prompt';
 
 /**
- * What a ticket tile can watch on its pull request, each a watch of its own: its people's reviews and comments, its
+ * What a huddle can watch on its pull request, each a watch of its own: its people's reviews and comments, its
  * approvals, whether it merges (merged, closed, a conflict, behind its base) and its checks. None is on until chosen.
  */
-export const TICKET_WATCH_KINDS = ['reviews', 'approvals', 'merge', 'checks'] as const;
-export type TicketWatchKind = (typeof TICKET_WATCH_KINDS)[number];
+export const HUDDLE_WATCH_KINDS = ['reviews', 'approvals', 'merge', 'checks'] as const;
+export type HuddleWatchKind = (typeof HUDDLE_WATCH_KINDS)[number];
 
-/** Where one watch's news goes: onto the ticket's tile, to its chat, or both. Both off is the watch off. */
-export interface TicketWatchSwitch {
+/** Where one watch's news goes: onto the huddle's tile, to its chat, or both. Both off is the watch off. */
+export interface HuddleWatchSwitch {
   tile: boolean;
   chat: boolean;
 }
 
 /** One watch's switches as a word, for the CLI and MCP: `off`, `tile` (On tile), `chat` (Tell chat) or `both`. */
-export const TICKET_WATCH_MODES = ['off', 'tile', 'chat', 'both'] as const;
-export type TicketWatchMode = (typeof TICKET_WATCH_MODES)[number];
+export const HUDDLE_WATCH_MODES = ['off', 'tile', 'chat', 'both'] as const;
+export type HuddleWatchMode = (typeof HUDDLE_WATCH_MODES)[number];
 
 /**
- * What a ticket's chat is (`Agent.chatKind`): `implementer`, one session that talks to the user and writes the code; or
- * `lead`, which talks and runs the ticket while a builder helper writes the code on the chat's branch, in its worktree.
+ * What a huddle's chat is (`Agent.chatKind`): `implementer`, one session that talks to the user and writes the code; or
+ * `lead`, which talks and runs the huddle while a builder helper writes the code on the chat's branch, in its worktree.
  */
-export const TICKET_CHAT_KINDS = ['implementer', 'lead'] as const;
-export type TicketChatKind = (typeof TICKET_CHAT_KINDS)[number];
-/** A new ticket's chat builds, so there are fewer sessions, unless its prefab or the user says otherwise. */
-export const DEFAULT_TICKET_CHAT_KIND: TicketChatKind = 'implementer';
+export const HUDDLE_CHAT_KINDS = ['implementer', 'lead'] as const;
+export type HuddleChatKind = (typeof HUDDLE_CHAT_KINDS)[number];
+/** A new huddle's chat builds, so there are fewer sessions, unless its prefab or the user says otherwise. */
+export const DEFAULT_HUDDLE_CHAT_KIND: HuddleChatKind = 'implementer';
 
-/** How often a ticket's watches read its pull request, in minutes, as its settings offer. */
-export const TICKET_WATCH_EVERY_MINUTES = [2, 5, 15] as const;
-export type TicketWatchEvery = (typeof TICKET_WATCH_EVERY_MINUTES)[number];
-export const DEFAULT_TICKET_WATCH_EVERY: TicketWatchEvery = 5;
+/**
+ * Where a huddle puts the agents it starts (`Agent.newAgentsOn`): `huddle`, inside it, as its helpers, on its own board;
+ * or `board`, on the main board, each a huddle of its own, as an orchestrator's are.
+ */
+export const NEW_AGENTS_ON = ['huddle', 'board'] as const;
+export type NewAgentsOn = (typeof NEW_AGENTS_ON)[number];
 
-/** A ticket's watches: each kind's switches, and how often they read its pull request (and once after a push). */
-export type TicketWatchSettings = Record<TicketWatchKind, TicketWatchSwitch> & { everyMinutes: TicketWatchEvery };
+/** What a huddle puts its starts on when it was never set, and what Settings' default is until it is. */
+export const DEFAULT_NEW_AGENTS_ON: NewAgentsOn = 'huddle';
 
-/** A change to a ticket's watches: the kinds named, as switches or a word, and how often; the rest stay as they are. */
-export interface TicketWatchChange {
-  watches?: Partial<Record<TicketWatchKind, TicketWatchSwitch | TicketWatchMode>>;
-  everyMinutes?: TicketWatchEvery;
+/** How often a huddle's watches read its pull request, in minutes, as its settings offer. */
+export const HUDDLE_WATCH_EVERY_MINUTES = [2, 5, 15] as const;
+export type HuddleWatchEvery = (typeof HUDDLE_WATCH_EVERY_MINUTES)[number];
+export const DEFAULT_HUDDLE_WATCH_EVERY: HuddleWatchEvery = 5;
+
+/** A huddle's watches: each kind's switches, and how often they read its pull request (and once after a push). */
+export type HuddleWatchSettings = Record<HuddleWatchKind, HuddleWatchSwitch> & { everyMinutes: HuddleWatchEvery };
+
+/** A change to a huddle's watches: the kinds named, as switches or a word, and how often; the rest stay as they are. */
+export interface HuddleWatchChange {
+  watches?: Partial<Record<HuddleWatchKind, HuddleWatchSwitch | HuddleWatchMode>>;
+  everyMinutes?: HuddleWatchEvery;
 }
 
 /** One thing a watch saw change: a review, an approval, a merge, a conflict, checks failing or passing again. */
-export interface TicketWatchNews {
-  kind: TicketWatchKind;
+export interface HuddleWatchNews {
+  kind: HuddleWatchKind;
   /** It in a line, as the tile and the chat show it: "sam approved", "Checks failing: 1 of 3 passing". */
   text: string;
   /** When it happened on GitHub, or when the check saw it if GitHub gives no time. */
@@ -2050,12 +2150,12 @@ export interface TicketWatchNews {
 }
 
 /**
- * What a ticket tile's watches show (`Agent.watch`): its settings, the pull request they read, what the last check saw,
+ * What a huddle's watches show (`Agent.watch`): its settings, the pull request they read, what the last check saw,
  * and the news its tile has not shown yet.
  */
-export interface TicketWatch {
-  settings: TicketWatchSettings;
-  /** The ticket's pull request: its chat's or a helper's, the newest open one first. Null until one is opened. */
+export interface HuddleWatch {
+  settings: HuddleWatchSettings;
+  /** The huddle's pull request: its chat's or a helper's, the newest open one first. Null until one is opened. */
   pullRequest: { repo: string; number: number; url: string; state: PullRequestState } | null;
   /** What the last check read of it, for the tile's watch icons; null before the first. */
   seen: {
@@ -2069,10 +2169,10 @@ export interface TicketWatch {
     merge: { state: PullRequestState; mergeable: string; mergeStateStatus: string };
     checks: { state: ChecksState; passing: number; total: number };
   } | null;
-  /** The news of watches with On tile that the tile has not shown yet (`ticket.readWatches` clears it), oldest first. */
-  news: TicketWatchNews[];
+  /** The news of watches with On tile that the tile has not shown yet (`huddle.readWatches` clears it), oldest first. */
+  news: HuddleWatchNews[];
   /**
-   * The ticket's ask from its watches: `new-review` while a review or approval is news on its tile that its chat was
+   * The huddle's ask from its watches: `new-review` while a review or approval is news on its tile that its chat was
    * not told of (Tell chat off), as then it is the user's to read. Null for none.
    */
   ask: 'new-review' | null;
@@ -2089,6 +2189,8 @@ export interface TicketWatch {
 export interface Agent {
   /** The agent's session. */
   sessionId: string;
+  /** The board its tile is on. */
+  boardId: string;
   /** The zone its tile sits in, or null for loose on the board. */
   zoneId: string | null;
   /** Where its tile is, in its zone or on the board; null until it has a place, when the board slots it in. */
@@ -2334,37 +2436,48 @@ export interface Agent {
    */
   orphanedFrom: { sessionId: string; name: string } | null;
   /**
-   * The ticket tile it is a helper of: the session id of that ticket's chat, which started it, or started the agent that
-   * did. Null for an agent in no ticket, a ticket's chat among them. Its questions and flags go to that chat (`ledBy`),
+   * The huddle it is a helper of: the session id of that huddle's chat, which started it, or started the agent that
+   * did. Null for an agent in no huddle, a huddle's chat among them. Its questions and flags go to that chat (`ledBy`),
    * whoever started it; cleared once the chat is removed.
    */
-  ticket: string | null;
+  huddle: string | null;
   /**
-   * Whether it is a ticket tile's chat: the agent the ticket is, which runs its loop and starts its helpers (designer,
+   * Whether it is a huddle's chat: the agent the huddle is, which runs its loop and starts its helpers (designer,
    * builder, reviewer) into it. Kept as it was started.
    */
-  ticketChat: boolean;
+  huddleChat: boolean;
   /**
-   * For a ticket's chat, which kind it is (`TicketChatKind`): the implementer, which writes the ticket's code itself, or
+   * For a huddle's chat, which kind it is (`HuddleChatKind`): the implementer, which writes the huddle's code itself, or
    * its own lead, whose builder helper does. Left out for every other agent.
    */
-  chatKind?: TicketChatKind;
+  chatKind?: HuddleChatKind;
   /**
-   * For a ticket's chat, the kind it switches to at the next hand-off (`ticket.setChat`), while that waits for one: its
+   * For a huddle's chat, where the agents it and its helpers start go (`huddle.setNewAgentsOn`): inside the huddle, or on
+   * the main board as huddles of their own. Set as it starts, from Settings' `newAgentsOn` (`board` for an orchestrator
+   * role). Left out for every other agent.
+   */
+  newAgentsOn?: NewAgentsOn;
+  /**
+   * For a helper started from outside its huddle (a reviewer started on a huddle agent's branch): its flags, questions
+   * and plans go to whoever started it, the agent (`spawnedBy`) or the user, not to the huddle's chat. Left out otherwise.
+   */
+  reportsToStarter?: true;
+  /**
+   * For a huddle's chat, the kind it switches to at the next hand-off (`huddle.setChat`), while that waits for one: its
    * own turn's end, to become the lead; its builder's hand-off, to become the implementer. Left out while none waits.
    */
-  chatSwitch?: TicketChatKind;
-  /** A ticket's chat's watches on its pull request (`ticket.setWatches`); left out for every other agent. */
-  watch?: TicketWatch;
+  chatSwitch?: HuddleChatKind;
+  /** A huddle's chat's watches on its pull request (`huddle.setWatches`); left out for every other agent. */
+  watch?: HuddleWatch;
   /**
-   * Where its tile sits on its ticket's own board (`agent.placeOnTicket`): a helper's on its ticket's, a ticket chat's
+   * Where its tile sits on its huddle's own board (`agent.placeOnHuddle`): a helper's on its huddle's, a huddle chat's
    * on its own. Board coordinates on that board, apart from `position`, its place on the main board. Left out until it
-   * is placed there, and for an agent in no ticket.
+   * is placed there, and for an agent in no huddle.
    */
-  ticketPlace?: TicketBoardPlace;
+  huddlePlace?: HuddleBoardPlace;
   /**
    * The name of the orchestrator that started it while that one is live, else null (a loose agent, or one whose
-   * orchestrator has ended); for a helper, its ticket's chat while that one is live. Its turns, questions and open
+   * orchestrator has ended); for a helper, its huddle's chat while that one is live. Its turns, questions and open
    * changes go to that agent, not the user.
    */
   ledBy: string | null;
@@ -2480,6 +2593,7 @@ export interface StartStep {
 export interface AgentStart {
   /** The session id its agent will have. */
   sessionId: string;
+  boardId: string;
   zoneId: string | null;
   /** Where its tile was put, relative to its zone; null to be laid out there. */
   position: { x: number; y: number } | null;
@@ -2489,6 +2603,8 @@ export interface AgentStart {
   effort: Effort | null;
   /** The orchestrator starting it, whose crew its tile sits in; null for the user's. */
   spawnedBy: string | null;
+  /** It starts a huddle's chat (`AgentStartParams.huddleChat`): its tile is its huddle's from the moment it is asked for. */
+  huddleChat: boolean;
   steps: StartStep[];
   /** Why it failed, or null while it is still going. */
   error: string | null;
@@ -3713,10 +3829,10 @@ export interface BackgroundCommand {
 
 /**
  * How a message the board typed at an agent's prompt reached it. From another agent: a `send`, an answer to its
- * message, flag or question (`reply`), or an edge's `hand-off`. From no agent: a `clock`'s run, or the board's own
- * notice (`board`, a line led by `[agent-board]`).
+ * message, flag or question (`reply`), or an edge's `hand-off`. From no agent: a `clock`'s run, an item an `intake`
+ * flow took in, or the board's own notice (`board`, a line led by `[agent-board]`).
  */
-export type MessageKind = AgentMessageKind | 'clock' | 'board';
+export type MessageKind = AgentMessageKind | 'clock' | 'intake' | 'board';
 
 /** The kinds of message one agent sends another, which its sender mark names (ADR-0023). */
 export type AgentMessageKind = 'send' | 'reply' | 'hand-off';
@@ -3795,6 +3911,11 @@ export interface TranscriptChunk {
   /** Whether there are entries before `from` it doesn't send: too old to keep, or never read in a huge transcript. */
   earlier: boolean;
   entries: ChatEntry[];
+  /**
+   * The line the chat shows above an `ok` transcript from a newer major version of its harness than its adapter was
+   * built for ("Claude Code 3.x: some messages may be missing"): the lines it couldn't read are left out.
+   */
+  notice?: string;
 }
 
 /**
@@ -4132,6 +4253,8 @@ export interface BoardCaller {
   tileId: string;
   name: string;
   zoneId: string | null;
+  /** The board its tile is on: what the agent-facing lists show unless asked for every board. */
+  boardId: string;
   /**
    * Whom it acts for: `agent` for an agent's own live session; `user` for every other, a shell tile, a tab
    * (an agent's too) and an ended agent's shell, and whatever the user runs in it by hand. The user's side
@@ -4144,6 +4267,13 @@ export interface BoardCaller {
    * an agent's own session once it has ended may not.
    */
   orchestrates: boolean;
+  /**
+   * Whether it leads a crew, and so is told how to run one as it connects (`leadsCrew`): the user's side, and an
+   * agent's own live session that is an orchestrator, the Captain, a huddle's chat, started by hand in no role, or has
+   * started agents. Only what it is told: `orchestrates` says what it may do. Only `board.identify` answers it; every
+   * other method leaves it out, as none reads it.
+   */
+  leads?: boolean;
 }
 
 /** Whether `value` names an agent state. */
@@ -4187,7 +4317,7 @@ export interface EarlierConversation {
  * What an orchestrator did, or tried: the control verbs, each logged (`OrchestratorActivity`). An edge it made or
  * removed is `add-edge` or `remove-edge`, its target the edge's `to` agent. A `handoff` is any agent's, an orchestrator's
  * or not: one line per edge it handed off along, its target that edge's `to` agent. The layout commands' lines
- * (`move`, `arrange`, `arrange-board`, `arrange-ticket`, a group's `add-zone`, `change-zone` and `remove-zone`, a zone's `zone-layout`, a note's `add-note`, `edit-note` and
+ * (`move`, `arrange`, `arrange-board`, `arrange-huddle`, a group's `add-zone`, `change-zone` and `remove-zone`, a zone's `zone-layout`, a note's `add-note`, `edit-note` and
  * `remove-note`) name the tile, zone or note as their target. `set-role` and `remove-role` change the app's default roles,
  * the role's name their detail. `hold` and `release` (placing and lifting a zone's budget hold) are kept so activity logged
  * before pacing by usage was removed still reads.
@@ -4214,7 +4344,7 @@ export const ORCHESTRATOR_ACTIONS = [
   'move',
   'arrange',
   'arrange-board',
-  'arrange-ticket',
+  'arrange-huddle',
   'add-zone',
   'change-zone',
   'remove-zone',
@@ -4250,6 +4380,7 @@ export const ORCHESTRATOR_ACTIONS = [
   'hold',
   'release',
   'watches',
+  'new-agents-on',
 ] as const;
 export type OrchestratorAction = (typeof ORCHESTRATOR_ACTIONS)[number];
 
@@ -4310,12 +4441,22 @@ export interface OrchestratorSpawnParams {
   prompt?: string;
   /** What it is for (`Agent.purpose`), kept as `board.setStatus` with `description` keeps it, but cut to `MAX_PURPOSE_LENGTH` rather than refused. */
   description?: string;
-  /** As `SpawnAgentParams.ticketChat`. */
-  ticketChat?: boolean;
+  /** As `SpawnAgentParams.huddleChat`. */
+  huddleChat?: boolean;
   /** As `SpawnAgentParams.chatKind`. */
-  chatKind?: TicketChatKind;
-  /** As `SpawnAgentParams.ticket`: the caller's own ticket's, or none, without. */
-  ticket?: string;
+  chatKind?: HuddleChatKind;
+  /** As `SpawnAgentParams.huddle`: the caller's own huddle's, or none, without. */
+  huddle?: string;
+  /**
+   * Without `huddleChat` or `huddle`, the daemon places it by the rule every start follows (`startPlace`): a huddle of its
+   * own, unless it is `solo`, or its starter's huddle takes it in (one set to this huddle, the default), or it is a
+   * reviewer on the branch of `baseAgent`, an agent in a huddle, which then takes it. A plain tile, in no huddle and none of its own.
+   */
+  solo?: boolean;
+  /** By the rule: a huddle of its own on the main board, whatever its starter's huddle puts its starts on. */
+  onBoard?: boolean;
+  /** By the rule: the agent whose branch `baseBranch` is, by session id, when the start named an agent. */
+  baseAgent?: string;
   /** As `SpawnAgentParams.launchSettings`. */
   launchSettings?: LaunchSettings;
 }
@@ -4364,27 +4505,27 @@ export interface LayoutTarget {
 
 /**
  * Where `orchestrator.move` puts a tile, or `orchestrator.addNote` a note: in the zone `zoneId` (null, loose on the
- * board), on the ticket's own board `ticket` names (its chat's session id; null, the main board), at `at` (relative to
+ * board), on the huddle's own board `huddle` names (its chat's session id; null, the main board), at `at` (relative to
  * that zone or board), or a gap beside `near` on its `side` (`below` without), in `near`'s zone or board. Each is a
  * wish: what lands there would overlap something is moved the least distance clear of it. Without any, a tile stays
- * in its zone and an item on its board; a note goes in the caller's zone, or a helper's on its ticket's board, at the
+ * in its zone and an item on its board; a note goes in the caller's zone, or a helper's on its huddle's board, at the
  * first free slot. An item moved to another board is put at `at` there, which the move needs; a tile stays on the
  * main board.
  */
 export interface LayoutPlace {
   zoneId?: string | null;
-  ticket?: string | null;
+  huddle?: string | null;
   at?: { x: number; y: number };
   near?: LayoutTarget;
   side?: TileSide;
 }
 
-/** Where a layout command left a tile or note: its zone (null for none) or ticket's board, and its place, relative to it. */
+/** Where a layout command left a tile or note: its zone (null for none) or huddle's board, and its place, relative to it. */
 export interface LayoutMoved {
   target: LayoutTarget;
   zoneId: string | null;
-  /** The ticket chat's session id, on whose own board it is; null on the main board. */
-  ticket: string | null;
+  /** The huddle chat's session id, on whose own board it is; null on the main board. */
+  huddle: string | null;
   x: number;
   y: number;
 }
@@ -4483,10 +4624,10 @@ export interface ArrangeResult {
   placed: ZoneMapPlaced[];
 }
 
-/** What an arrange of a ticket's own board did: the tiles it moved there, each to its new place on that board. */
-export interface TicketArrangeResult {
-  ticket: string;
-  moved: ({ sessionId: string } & TicketBoardPlace)[];
+/** What an arrange of a huddle's own board did: the tiles it moved there, each to its new place on that board. */
+export interface HuddleArrangeResult {
+  huddle: string;
+  moved: ({ sessionId: string } & HuddleBoardPlace)[];
 }
 
 /** A box on the board, px: relative to its zone, or a board position when loose. */
@@ -4801,6 +4942,8 @@ export type ToolCheck =
  */
 export interface Shell {
   id: string;
+  /** The board it is on: a tab's is its holder's. */
+  boardId: string;
   /** Null for a shell loose on the board. */
   zoneId: string | null;
   /** Where its tile is; null until it has a place, when the board slots it in. */
@@ -5126,16 +5269,16 @@ export interface CrewPrefab {
    */
   roundLimit: number;
   /**
-   * How a crew from it is drawn at first: one card, or a tile for each member. Or `ticket`: its first member starts as a
-   * ticket tile's chat (`Agent.ticketChat`), and the rest, and whoever that chat starts, are its helpers.
+   * How a crew from it is drawn at first: one card, or a tile for each member. Or `huddle`: its first member starts as a
+   * huddle's chat (`Agent.huddleChat`), and the rest, and whoever that chat starts, are its helpers.
    */
-  onBoard: 'card' | 'tiles' | 'ticket';
+  onBoard: 'card' | 'tiles' | 'huddle';
   /**
-   * For a `ticket` prefab, the kind of chat a ticket from it starts with (`Agent.chatKind`), which the New ticket sheet
-   * starts on: `DEFAULT_TICKET_CHAT_KIND` without. As the implementer, the chat takes its first builder's place (the
+   * For a `huddle` prefab, the kind of chat a huddle from it starts with (`Agent.chatKind`), which the New huddle sheet
+   * starts on: `DEFAULT_HUDDLE_CHAT_KIND` without. As the implementer, the chat takes its first builder's place (the
    * first member the lead starts in the implementer role); as the lead, it starts that builder on its own branch.
    */
-  ticketChat?: TicketChatKind;
+  huddleChat?: HuddleChatKind;
   members: PrefabMember[];
   /**
    * Its graph: its inputs, loop gates and the lines between them and its members, as its file (version 2) holds them.
@@ -5416,6 +5559,11 @@ export interface RoleTemplate {
 export type SpawnAgentParams = TerminalSize & {
   /** The zone its tile starts in, or null for loose on the board (which needs `repo` and `position`). */
   zoneId: string | null;
+  /**
+   * The board it goes on: its zone's, else the starting agent's, else the board in view without. Loose and given no
+   * `repo`, it starts in the board's default repo.
+   */
+  boardId?: string;
   /** The repo to cut its worktree from, instead of its zone's. */
   repo?: AgentRepo;
   /** The branch to cut it from: the repo's HEAD without. For a reviewer, the branch it reviews. */
@@ -5479,15 +5627,28 @@ export type SpawnAgentParams = TerminalSize & {
    * issue then. Without, such a start fails.
    */
   issueAsTyped?: boolean;
-  /** Start it as a ticket tile's chat (`Agent.ticketChat`): the agents it starts are its ticket's helpers. Not with `ticket`. */
-  ticketChat?: boolean;
-  /** With `ticketChat`, which kind of chat it is (`Agent.chatKind`): `DEFAULT_TICKET_CHAT_KIND` without. */
-  chatKind?: TicketChatKind;
+  /** Start it as a huddle's chat (`Agent.huddleChat`): the agents it starts are its huddle's helpers. Not with `huddle`. */
+  huddleChat?: boolean;
+  /** With `huddleChat`, which kind of chat it is (`Agent.chatKind`): `DEFAULT_HUDDLE_CHAT_KIND` without. */
+  chatKind?: HuddleChatKind;
   /**
-   * The ticket it is a helper of (`Agent.ticket`), by its chat's session id. Without, its starter's ticket: the chat's own,
-   * for an agent a ticket's chat starts, else that of the helper that starts it, else none.
+   * The huddle it is a helper of (`Agent.huddle`), by its chat's session id. Without, its starter's huddle: the chat's own,
+   * for an agent a huddle's chat starts, else that of the helper that starts it, else none.
    */
-  ticket?: string;
+  huddle?: string;
+  /** A plain tile, in no huddle, whoever starts it: not with `huddleChat` or `huddle`. */
+  solo?: boolean;
+  /**
+   * A reviewer's: the agent whose branch `baseBranch` is, by session id. A reviewer asked to be a huddle's chat
+   * (`huddleChat`) whose base agent is in a huddle goes inside that huddle instead, as `agent-board new --role reviewer
+   * --base agent:<ref>` puts it, its flags to whoever started it (`reportsToStarter`): the user, from the app.
+   */
+  baseAgent?: string;
+  /**
+   * With `huddle`, its flags, questions and plans go to its starter, not the huddle's chat (`Agent.reportsToStarter`): a
+   * reviewer the huddle rule put in the huddle of the agent it reviews. The daemon's own: `agent.spawn` never reads it.
+   */
+  reportsToStarter?: boolean;
   /** Where its tile goes: in the zone (the board slots it in without), or on the board for a loose one. */
   position?: { x: number; y: number };
 };
@@ -5510,9 +5671,13 @@ export interface TerminalSize {
 }
 
 /** A new shell tile: in a zone, where its position may be left to the board, or loose on the board at `position`. */
-export type CreateShellTileParams =
+export type CreateShellTileParams = (
   | { zoneId: string; position?: { x: number; y: number } }
-  | { zoneId: null; position: { x: number; y: number } };
+  | { zoneId: null; position: { x: number; y: number } }
+) & {
+  /** The board a loose shell goes on; the board last opened without. One in a zone is on its zone's. */
+  boardId?: string;
+};
 
 /** Where a new shell session starts: an absolute path, the home directory by default. */
 export type CreateShellParams = TerminalSize & { cwd?: string };
@@ -5545,8 +5710,8 @@ export type IntakeSourceKind = (typeof INTAKE_SOURCE_KINDS)[number];
 export const INTAKE_DECIDER_KINDS = ['rule', 'function', 'quickAgent'] as const;
 export type IntakeDeciderKind = (typeof INTAKE_DECIDER_KINDS)[number];
 
-/** How an item ends: a new ticket tile, a row on a queue, a hold for the user's OK, or a drop. */
-export const INTAKE_OUTCOME_KINDS = ['ticket', 'queue', 'hold', 'drop'] as const;
+/** How an item ends: a new huddle, a row on a queue, a hold for the user's OK, or a drop. */
+export const INTAKE_OUTCOME_KINDS = ['huddle', 'queue', 'hold', 'drop'] as const;
 export type IntakeOutcomeKind = (typeof INTAKE_OUTCOME_KINDS)[number];
 
 /** A source of a flow: where items come in, and the node each goes to first. Its config never holds a secret. */
@@ -5606,6 +5771,78 @@ export interface IntakeFlow {
   /** Who saved this version, and when. */
   savedBy: IntakeWho;
   savedAt: string;
+  /** Set while the flow is a draft an agent made for the user: it runs nothing and takes no items until kept. */
+  draft: IntakeDraft | null;
+}
+
+/** One thing a drafter chose that the user didn't say, numbered by its place, and the step or source it is about, by id. */
+export interface IntakeAssumption {
+  text: string;
+  about: string | null;
+}
+
+/** What makes a flow a draft (`board.draftIntake`): who drafted it from the user's words, and what it assumed. */
+export interface IntakeDraft {
+  assumptions: IntakeAssumption[];
+  /** Who drafted it: its tile and its name then. */
+  drafter: { tileId: string; name: string };
+  /** Whether keeping or discarding it closes its drafter: an agent started only to draft it (`intake.describe`). */
+  closesDrafter: boolean;
+  createdAt: string;
+}
+
+/** A decider step of a dry run: what it answered and why, nothing written. */
+export interface IntakeDryStep {
+  nodeId: string;
+  name: string;
+  kind: IntakeDeciderKind;
+  /** The answer, or null for a step that failed. */
+  answer: string | null;
+  reason: string;
+  ms: number;
+}
+
+/** Where a dry run ended: at an outcome step (not run), or held by the flow, saying why. */
+export type IntakeDryEnd = { kind: 'outcome'; nodeId: string; name: string; outcome: IntakeOutcomeKind } | { kind: 'hold'; reason: string };
+
+/** An item run through a flow without anything done (`intake.testFire`): its steps, and the outcome it would reach. */
+export interface IntakeTestFire {
+  flowId: string;
+  version: number;
+  item: { title: string; from: string; sourceId: string };
+  steps: IntakeDryStep[];
+  end: IntakeDryEnd;
+}
+
+/** An item a proposed change would end elsewhere: where it ends on the flow now, and where it would. */
+export interface IntakeReplayChange {
+  itemId: string;
+  title: string;
+  before: IntakeDryEnd;
+  after: IntakeDryEnd;
+}
+
+/** A change run on the flow's last items (at most `INTAKE_REPLAY_ITEMS`), now and changed: how many, and those that end elsewhere. */
+export interface IntakeReplay {
+  items: number;
+  changed: IntakeReplayChange[];
+}
+
+/**
+ * A change an agent proposed to a live flow (`board.draftIntake`, `board.setIntake`), made to `baseVersion`, with
+ * its replay. Only the user applies it (`intake.apply`), as the flow's next version, or dismisses it.
+ */
+export interface IntakeProposal {
+  id: string;
+  flowId: string;
+  baseVersion: number;
+  name: string;
+  graph: IntakeGraph;
+  /** The agent's line on what the change does. */
+  why: string;
+  by: IntakeWho;
+  replay: IntakeReplay;
+  createdAt: string;
 }
 
 /** What a source makes of what came in. A stranger's text: kept and shown as data, never read as instructions. */
@@ -5675,7 +5912,7 @@ export interface IntakeCounts {
   waiting: number;
 }
 
-export type IntakeLogKind = 'created' | 'saved' | 'paused' | 'resumed' | 'overflow' | 'interrupted';
+export type IntakeLogKind = 'created' | 'saved' | 'paused' | 'resumed' | 'overflow' | 'interrupted' | 'drafted' | 'kept' | 'proposed' | 'dismissed' | 'secret' | 'source';
 
 /** A line of a flow's log: a change to the flow, by who, or something it did by itself (`by` null). */
 export interface IntakeLogLine {
@@ -5686,16 +5923,116 @@ export interface IntakeLogLine {
   detail: string;
 }
 
-/** The most flows one zone holds. */
+/**
+ * Why a webhook source refused a request. None of it is kept but the count: `method` (not a POST), `content-type` (not
+ * JSON), `too-large` (over `MAX_INTAKE_WEBHOOK_BYTES`), `no-secret` (none in the keychain to check it by), `unsigned`
+ * (neither a signature nor a bearer token), `bad-signature`, `bad-token`, `stale` (signed more than 5 minutes from
+ * now), `replay` (a signature already taken), `rate-limit`, `not-json`, `not-an-object`, `unusable` (no item could be
+ * made of it, as it was too big once mapped), `ended-early` (its sender dropped it before the body ended) and `too-slow`
+ * (its body still coming after 5 seconds).
+ */
+export const INTAKE_WEBHOOK_REFUSALS = [
+  'method',
+  'content-type',
+  'too-large',
+  'no-secret',
+  'unsigned',
+  'bad-signature',
+  'bad-token',
+  'stale',
+  'replay',
+  'rate-limit',
+  'not-json',
+  'not-an-object',
+  'unusable',
+  'ended-early',
+  'too-slow',
+  // Turned away before anything else was read, past the source's refusals or requests at once; counted in memory only.
+  'throttled',
+] as const;
+export type IntakeWebhookRefusal = (typeof INTAKE_WEBHOOK_REFUSALS)[number];
+
+/** The largest body a webhook source takes. */
+export const MAX_INTAKE_WEBHOOK_BYTES = 64 * 1024;
+/** The payloads a webhook source keeps as samples, newest first. */
+export const MAX_INTAKE_WEBHOOK_SAMPLES = 20;
+
+/** A webhook source of a flow: where to post to it, and what it refused. Its secret is in the keychain, not here. */
+export interface IntakeWebhook {
+  flowId: string;
+  sourceId: string;
+  /** `http://127.0.0.1:<port>/in/<address>`: on this machine only, and its port changes when the daemon starts again. */
+  url: string;
+  /** The secret's last four characters, to tell it apart; null when the keychain has none for it. */
+  secretEnd: string | null;
+  /** The requests it refused, by why, with the last time; their bodies are never kept. */
+  refused: { reason: IntakeWebhookRefusal; count: number; lastAt: string }[];
+  /** How many samples it keeps (`intake.samples`). */
+  samples: number;
+}
+
+/** How often a GitHub or Linear source of a flow asks for new items. */
+export const INTAKE_POLL_INTERVAL_MS = 60_000;
+
+/**
+ * A GitHub or Linear source of a flow: what it watches, the field map that makes each new issue an item, and how its
+ * last poll went. It reads only what came in after its cursor, which starts where the tracker was when it was first
+ * polled: nothing from before comes in.
+ */
+export interface IntakePoll {
+  flowId: string;
+  sourceId: string;
+  kind: 'github' | 'linear';
+  /** The repos (`owner/name`) or team keys it watches. */
+  watches: string[];
+  /** Only issues with any of these labels; none named, every issue. */
+  labels: string[];
+  /** Linear: only issues in any of these states; none named, every state. */
+  states: string[];
+  /** GitHub: pull requests come in too. */
+  pulls: boolean;
+  /** The template each of an item's fields is filled from; the issue's own fields are the item's fields too. */
+  fieldMap: { title: string; body: string; from: string; link: string };
+  /** Each repo's or team's cursor: the last issue number, or the time of the last issue, it has read up to. */
+  cursors: { scope: string; after: string }[];
+  /** When it last asked, whether or not that went well; null before its first poll. */
+  polledAt: string | null;
+  /** When it asks next. */
+  nextAt: string;
+  /** Why its last poll failed, said for the user; null when it went well. */
+  error: string | null;
+  /** Until when it waits, as the tracker asked, after hitting its rate limit; null when it isn't. */
+  rateLimitedUntil: string | null;
+}
+
+/** A payload a webhook source took, as it came: a stranger's JSON, to show as data. */
+export interface IntakeSample {
+  id: number;
+  at: string;
+  payload: string;
+}
+
+/** The most flows one zone holds, its drafts not among them. */
 export const MAX_INTAKE_FLOWS_PER_ZONE = 10;
+/** The most drafts waiting in one zone for the user to keep or discard. */
+export const MAX_INTAKE_DRAFTS_PER_ZONE = 3;
 /** The most sources, and nodes, one flow holds. */
 export const MAX_INTAKE_SOURCES = 20;
 export const MAX_INTAKE_NODES = 100;
 /** The most items waiting in one flow (paused, or behind a slow step); past it the oldest is dropped. */
 export const MAX_INTAKE_WAITING = 500;
+/** The most huddles one flow starts in any hour: past them, an item bound for a huddle waits for the user's OK. */
+export const MAX_INTAKE_HUDDLES_PER_HOUR = 3;
 /** Dropped items are kept this long; routed ones and the log, `INTAKE_LOG_KEEP_MS`. Held ones wait for the user. */
 export const INTAKE_DROPPED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 export const INTAKE_LOG_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+/** The flow's last items a proposed change is replayed on. */
+export const INTAKE_REPLAY_ITEMS = 50;
+/** The most changes waiting for the user on one flow: an agent can't fill the database with them. */
+export const MAX_INTAKE_PROPOSALS = 20;
+/** The longest description of a flow the user may give a drafter, and the longest line on what a change does. */
+export const MAX_INTAKE_DESCRIPTION_LENGTH = 4000;
+export const MAX_INTAKE_WHY_LENGTH = 300;
 
 export interface DaemonMethods {
   'daemon.health': { params: undefined; result: DaemonHealth };
@@ -6059,7 +6396,7 @@ export interface DaemonMethods {
   /** Re-reads the branch of every live agent's worktree, so the next `agent.list` shows renames and checkouts. */
   'agent.refreshBranches': { params: undefined; result: null };
   /**
-   * Ends the agent's session and removes its worktree and branch; a ticket's chat takes its helpers first, then its
+   * Ends the agent's session and removes its worktree and branch; a huddle's chat takes its helpers first, then its
    * reviewers. Fails with `AGENT_ERROR.unsavedWork` when the worktree of the agent or of a helper has uncommitted
    * changes (the board's own files under `.agent-board/` aside) or its branch has commits no other branch has, unless
    * `force`: before any agent goes, and once more just before the agent itself goes. With `keepWorktree` it leaves every
@@ -6249,19 +6586,24 @@ export interface DaemonMethods {
    */
   'agent.setEffort': { params: SessionRef & { effort: Effort | null }; result: { agent: Agent; applies: EffortApplies } };
   /**
-   * Changes a ticket's watches, those named and how often, and leaves the rest. `sessionId` is its chat or one of its
+   * Changes a huddle's watches, those named and how often, and leaves the rest. `sessionId` is its chat or one of its
    * helpers. A watch turned on from none reads the pull request at once, taking what it shows then as no news.
    */
-  'ticket.setWatches': { params: SessionRef & TicketWatchChange; result: { agent: Agent } };
-  /** Marks the ticket's watch news read, as its tile's Read does: clears `TicketWatch.news` and its ask. */
-  'ticket.readWatches': { params: SessionRef; result: { agent: Agent } };
+  'huddle.setWatches': { params: SessionRef & HuddleWatchChange; result: { agent: Agent } };
+  /** Marks the huddle's watch news read, as its tile's Read does: clears `HuddleWatch.news` and its ask. */
+  'huddle.readWatches': { params: SessionRef; result: { agent: Agent } };
   /**
-   * Switches a ticket's chat (`sessionId`, the chat) to `kind`, at a hand-off, never mid-edit. To the lead: once the
+   * Switches a huddle's chat (`sessionId`, the chat) to `kind`, at a hand-off, never mid-edit. To the lead: once the
    * chat is between turns, a builder helper starts on its branch, in its worktree, and the chat stays on to talk. To the
    * implementer: before a builder starts, or once it hands off, the chat takes its branch over and the builder closes.
    * Until then it waits (`Agent.chatSwitch`); asking for the kind it is cancels a switch waiting. Answers the chat.
    */
-  'ticket.setChat': { params: SessionRef & { kind: TicketChatKind }; result: { agent: Agent } };
+  'huddle.setChat': { params: SessionRef & { kind: HuddleChatKind }; result: { agent: Agent } };
+  /**
+   * Sets where a huddle puts the agents it and its helpers start (`Agent.newAgentsOn`): inside it, or on the main board.
+   * `sessionId` is its chat or one of its helpers. Answers the chat.
+   */
+  'huddle.setNewAgentsOn': { params: SessionRef & { on: NewAgentsOn }; result: { agent: Agent } };
   /**
    * Marks the agent's current ask seen, because its session was opened or focused: it stops needing the user until it
    * asks again. Does nothing unless the agent waits for the user. `opened`: the user opened the session (expanded it,
@@ -6358,8 +6700,10 @@ export interface DaemonMethods {
   'orchestrator.setEffort': { params: { token?: string; sessionId: string; effort: Effort }; result: { agent: Agent; applies: EffortApplies } };
   /** Pins the agent's tile expanded, or unpins it (`agent.setPinnedExpanded`, as the tile's Pin expanded does). Logged as `pin-expanded` or `unpin-expanded`. */
   'orchestrator.pinExpanded': { params: { token?: string; sessionId: string; pinned: boolean }; result: Agent };
-  /** Sets a ticket's watches (`ticket.setWatches`): of the ticket its chat or a helper `sessionId` names. */
-  'orchestrator.setWatches': { params: { token?: string; sessionId: string } & TicketWatchChange; result: { agent: Agent } };
+  /** Sets a huddle's watches (`huddle.setWatches`): of the huddle its chat or a helper `sessionId` names. */
+  'orchestrator.setWatches': { params: { token?: string; sessionId: string } & HuddleWatchChange; result: { agent: Agent } };
+  /** Sets where a huddle puts its starts (`huddle.setNewAgentsOn`): of the huddle its chat or a helper `sessionId` names. */
+  'orchestrator.setNewAgentsOn': { params: { token?: string; sessionId: string; on: NewAgentsOn }; result: { agent: Agent } };
   /**
    * Gives an agent a role, or none with null (`agent.setRole`): an agent it may steer, or its own tile. With
    * `sendTemplate`, the new role's template, filled in for that agent as New agent fills one, then goes to it as a
@@ -6447,12 +6791,12 @@ export interface DaemonMethods {
   /** Lays out the whole board: its zones and its loose tiles, never what is in a zone. */
   'orchestrator.arrangeBoard': { params: { token?: string }; result: BoardArrangeResult };
   /**
-   * Lays out a ticket's own board, the one its chat `ticket` has (`ticket-tiles.ts`, `arrangeTicketBoard`): the chat,
+   * Lays out a huddle's own board, the one its chat `huddle` has (`huddles.ts`, `arrangeHuddleBoard`): the chat,
    * its helpers in a column beside it, the block clear of the notes and cards there, which stay put. Only the tiles'
-   * places on that board move (`Agent.ticketPlace`): nothing on the main board, and an arrange of the main board or a
-   * zone never moves these. Fails with `invalidParams` when `ticket` is no ticket's chat.
+   * places on that board move (`Agent.huddlePlace`): nothing on the main board, and an arrange of the main board or a
+   * zone never moves these. Fails with `invalidParams` when `huddle` is no huddle's chat.
    */
-  'orchestrator.arrangeTicket': { params: { token?: string; ticket: string }; result: TicketArrangeResult };
+  'orchestrator.arrangeHuddle': { params: { token?: string; huddle: string }; result: HuddleArrangeResult };
   /**
    * A zone (its own by default) as a map: its lanes, where everything is and what is amiss
    * (`ZoneMap`). It moves nothing.
@@ -6642,6 +6986,63 @@ export interface DaemonMethods {
   'intake.counts': { params: { flowId: string }; result: IntakeCounts };
   /** A flow's log, newest first: `limit` lines (50; 200 at most). */
   'intake.log': { params: { flowId: string; limit?: number }; result: { lines: IntakeLogLine[] } };
+  /**
+   * A webhook source's address and what it refused. The first call gives it its address and a new secret, kept in the
+   * keychain. The user's alone.
+   */
+  'intake.webhook': { params: { flowId: string; sourceId: string }; result: IntakeWebhook };
+  /** A webhook source's secret, to copy into what posts to it; with `rotate`, a new one first, logged. The user's alone. */
+  'intake.webhookSecret': { params: { flowId: string; sourceId: string; rotate?: boolean }; result: { secret: string } };
+  /** The payloads a webhook source took last, newest first (20 at most). The user's alone. */
+  'intake.samples': { params: { flowId: string; sourceId: string }; result: { samples: IntakeSample[] } };
+  /** A GitHub or Linear source's cursors, field map and how its polls go. */
+  'intake.poll': { params: { flowId: string; sourceId: string }; result: IntakePoll };
+  /**
+   * A test-fire of a webhook source: its sample `sample` (an id), or a pasted `payload` (JSON text), made into an item
+   * by the source's field map and run through the flow as it is now, as `intake.testFire` runs one. The user's alone.
+   */
+  'intake.webhookTestFire': { params: { flowId: string; sourceId: string; sample?: number; payload?: string }; result: IntakeTestFire };
+  /**
+   * Drafts an intake flow for the user, from `graph` (checked whole, as `intake.save` checks one) with what the caller
+   * assumed (each a line, or a line and the id it is about): a new draft in `zoneId` (the caller's zone without), or,
+   * with `flowId`, a new version of that draft. Given a live flow's id, it proposes the change instead, replayed on the
+   * flow's last items, for the user to apply. Nothing live changes. Any agent may call it, for itself.
+   */
+  'board.draftIntake': {
+    params: { token: string; zoneId?: string; flowId?: string; name?: string; graph: unknown; assumptions?: unknown[]; why?: string };
+    result: { flow: IntakeFlow; proposal: IntakeProposal | null };
+  };
+  /**
+   * Changes one step or source of a flow, by its id: `node` in its place (or added, with an id the flow lacks), or the
+   * one with `remove`'s id taken out. A draft takes it as its next version; a live flow gets it as a proposal, as
+   * `board.draftIntake` makes one. Any agent may call it, for itself.
+   */
+  'board.setIntake': {
+    params: { token: string; flowId: string; node?: unknown; remove?: string; why?: string };
+    result: { flow: IntakeFlow; proposal: IntakeProposal | null };
+  };
+  /**
+   * Runs one item through a flow (at `version`, else its latest) without doing anything: no outcome runs, nothing is
+   * written. The item is `itemId` (any flow's), or `sample` from `sourceId` (the flow's first source without).
+   */
+  'intake.testFire': { params: { flowId: string; version?: number; itemId?: string; sample?: IntakeItemInput; sourceId?: string }; result: IntakeTestFire };
+  /** Keeps a draft: it goes live, and its drafter closes if it was started only to draft it. The user's alone. */
+  'intake.keep': { params: { id: string }; result: IntakeFlow };
+  /** Discards a draft, deleting it, and closes its drafter as keeping does. A live flow is refused. The user's alone. */
+  'intake.discard': { params: { id: string }; result: null };
+  /** Asks a draft's drafter to change it, by a message saying what the user wants. The user's alone. */
+  'intake.tweak': { params: { id: string; text: string }; result: { sessionId: string; name: string } };
+  /**
+   * Asks an agent to draft a flow in `zoneId` from `description`: the agent `drafter` (a session id) by a message, or
+   * a new agent (Claude, Sonnet), which closes once its draft is kept or discarded. The user's alone.
+   */
+  'intake.describe': { params: { description: string; zoneId: string; drafter?: string }; result: { sessionId: string; name: string; started: boolean } };
+  /** The changes waiting on live flows, oldest first: one flow's, or every flow's. */
+  'intake.proposals': { params: { flowId?: string }; result: { proposals: IntakeProposal[] } };
+  /** Applies a proposed change as the flow's next version, if the flow is still at its base version (else a conflict). The user's alone. */
+  'intake.apply': { params: { id: string }; result: IntakeFlow };
+  /** Dismisses a proposed change. The user's alone. */
+  'intake.dismiss': { params: { id: string }; result: null };
   /** Removes a saved crew prefab. A built-in can't be removed; one with no such name fails. */
   'orchestrator.removePrefab': { params: { token?: string; name: string }; result: null };
   /**
@@ -6659,13 +7060,13 @@ export interface DaemonMethods {
       repo?: string;
       issueId?: string;
       description?: string;
-      /** The name of the member that starts on the prompt (its builder, its lead, or a ticket's chat), in place of the prefab's. */
+      /** The name of the member that starts on the prompt (its builder, its lead, or a huddle's chat), in place of the prefab's. */
       agentName?: string;
       /** The branch that member works on, as `orchestrator.spawn`'s `branch`. */
       branch?: string;
       roundLimit?: number;
-      /** For a `ticket` prefab, the kind of chat this ticket starts with, in place of the prefab's (`CrewPrefab.ticketChat`). */
-      ticketChat?: TicketChatKind;
+      /** For a `huddle` prefab, the kind of chat this huddle starts with, in place of the prefab's (`CrewPrefab.huddleChat`). */
+      huddleChat?: HuddleChatKind;
       /**
        * The queue item a prefab with a queue input takes its jobs from. Without it, the queue of the crew's zone's own
        * agents; with none there, or several, the start is refused, naming the choice.
@@ -6955,10 +7356,10 @@ export interface DaemonMethods {
    */
   'agent.move': { params: SessionRef & TileMove; result: Agent };
   /**
-   * Moves the tile of a ticket's helper, or of the ticket's chat, on that ticket's own board. Its main-board tile stays
-   * where it is. Fails with `invalidParams` for an unknown agent or one in no ticket.
+   * Moves the tile of a huddle's helper, or of the huddle's chat, on that huddle's own board. Its main-board tile stays
+   * where it is. Fails with `invalidParams` for an unknown agent or one in no huddle.
    */
-  'agent.placeOnTicket': { params: SessionRef & TicketBoardPlace; result: Agent };
+  'agent.placeOnHuddle': { params: SessionRef & HuddleBoardPlace; result: Agent };
   /**
    * Every external session agent-board has heard of and not dismissed, live or ended, oldest first. Only reads: the
    * Unsorted group is made when a session first appears, at daemon start, and when a zone change leaves one with no
@@ -7004,7 +7405,34 @@ export interface DaemonMethods {
    * 64 KiB, kept across restarts. Null forgets the key.
    */
   'view.set': { params: { key: string; value: unknown }; result: null };
-  /** The items on one board, lowest `z` first: the main board's unless `ticket` names a ticket chat's (`ListItemsParams`). */
+  /** Every board, in order, each with this viewer's mute. */
+  'boards.list': { params: undefined; result: Board[] };
+  /** Every board, in order, by what an agent may know of it: no paths, owner or look (`BoardSummary`). */
+  'boards.summary': { params: undefined; result: BoardSummary[] };
+  /** Adds a board after the others. Fails with `invalidParams` for a name not 1 to 80 characters or a colour not `#rrggbb`. */
+  'boards.create': { params: CreateBoardParams; result: Board };
+  /** Changes a board's name, icon, colour or default repo and folder. Fails with `invalidParams` for an unknown board. */
+  'boards.update': { params: UpdateBoardParams; result: Board };
+  /** Puts the boards in the order of `ids`, which names every board once. */
+  'boards.reorder': { params: { ids: string[] }; result: Board[] };
+  /** Mutes or unmutes a board, for this viewer only. */
+  'boards.setMuted': { params: { id: string; muted: boolean }; result: Board };
+  /** Marks a board paused, or running again. */
+  'boards.setPaused': { params: { id: string; paused: boolean }; result: Board };
+  /** Records that the user opened a board: its `lastOpenedAt`, and the board the app opens on next (`lastBoard`). */
+  'boards.open': { params: { id: string }; result: Board };
+  /**
+   * Deletes a board with its zones and items. Fails with `BOARDS_ERROR.lastBoard` for the only board, and
+   * `BOARDS_ERROR.notEmpty` while an agent or a shell is on it.
+   */
+  'boards.delete': { params: { id: string }; result: null };
+  /**
+   * Moves zones (with their tiles and items), agents (with their tabs), shells and items to another board, keeping
+   * their places. A tile or item moved without its zone leaves it. Fails with `BOARDS_ERROR.crossesBoards`, moving
+   * nothing, when a connector or flow edge would join two boards.
+   */
+  'boards.moveItems': { params: MoveToBoardParams; result: { moved: number } };
+  /** The items on one board, lowest `z` first: the main board's unless `huddle` names a huddle chat's (`ListItemsParams`). */
   'item.list': { params: ListItemsParams | undefined; result: BoardItem[] };
   /** Adds an item on top of the others. Fails with `invalidParams` for an unknown kind or zone, or a size under 1. */
   'item.create': { params: CreateItemParams; result: BoardItem };
@@ -7277,6 +7705,16 @@ export const AGENT_ERROR = {
   liveElsewhere: -32014,
 } as const;
 
+/** Errors of the `boards.*` methods (ADR 0030). */
+export const BOARDS_ERROR = {
+  /** The board is the only one: there is always a board to be on. */
+  lastBoard: -32030,
+  /** Agents or shells are on the board: move or close them first. */
+  notEmpty: -32031,
+  /** The move would leave a connector or a flow edge joining two boards. */
+  crossesBoards: -32032,
+} as const;
+
 /** Errors of the `board.*` methods, which the agent-facing CLI and MCP call (ADR-0010). */
 export const BOARD_ERROR = {
   /** No live session holds the board token: it is wrong, or its session has ended. */
@@ -7313,6 +7751,9 @@ export const BOARD_CALLER_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'clockTemplate.save',
   'clockTemplate.remove',
   'connector.list',
+  // Each board's id, name, muted, paused and open, so an agent can name one (`new --board`) and see where its lists
+  // stop; not `boards.list`, whose records hold the boards' paths and owner.
+  'boards.summary',
   'board.identify',
   'board.setStatus',
   'board.record',
@@ -7340,6 +7781,18 @@ export const BOARD_CALLER_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'board.openPullRequest',
   // Only a draft for the user to open: nothing saved, started or changed.
   'board.draftPrefab',
+  // Intake flows to read, an item to run through one with nothing done, and a draft or a change for the user to keep:
+  // a live flow only the user changes.
+  'intake.list',
+  'intake.get',
+  'intake.items',
+  'intake.trail',
+  'intake.counts',
+  'intake.log',
+  'intake.proposals',
+  'intake.testFire',
+  'board.draftIntake',
+  'board.setIntake',
   'orchestrator.activity',
   'usage.get',
 ]);
@@ -7361,6 +7814,7 @@ export const ORCHESTRATOR_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'orchestrator.setEffort',
   'orchestrator.pinExpanded',
   'orchestrator.setWatches',
+  'orchestrator.setNewAgentsOn',
   'orchestrator.giveRole',
   'orchestrator.continueOnCredits',
   'orchestrator.restart',
@@ -7374,7 +7828,7 @@ export const ORCHESTRATOR_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'orchestrator.move',
   'orchestrator.arrange',
   'orchestrator.arrangeBoard',
-  'orchestrator.arrangeTicket',
+  'orchestrator.arrangeHuddle',
   'orchestrator.map',
   'orchestrator.screenshot',
   'orchestrator.addZone',
@@ -7559,6 +8013,8 @@ export interface UsageUpdatedEvent {
 export interface AgentRemovedEvent {
   type: 'agent.removed';
   sessionId: string;
+  /** The board it was on. */
+  boardId: string;
 }
 
 /** Sent to every client as each line is added to the orchestrators' activity log. */
@@ -7589,8 +8045,10 @@ export interface ItemUpdatedEvent {
 export interface ItemRemovedEvent {
   type: 'item.removed';
   id: string;
-  /** The level it went from: its ticket chat's session id, or null for the main board. */
-  ticket: string | null;
+  /** The level it went from: its huddle chat's session id, or null for the main board. */
+  huddle: string | null;
+  /** The board it went from. */
+  boardId: string;
   /** Set when an agent deleted it: what the board's undo puts back, as it does for the user's own Delete. */
   undo?: ItemUndo;
 }
@@ -7645,6 +8103,14 @@ export interface IntakeItemEvent {
   item: IntakeItemSummary;
 }
 
+/** Sent to every client when a change is proposed to a live flow (`proposal`), or applied or dismissed (`proposal` null). */
+export interface IntakeProposalEvent {
+  type: 'intake.proposal';
+  flowId: string;
+  id: string;
+  proposal: IntakeProposal | null;
+}
+
 /** Sent to every client when a connector is created or changed. */
 export interface ConnectorUpdatedEvent {
   type: 'connector.updated';
@@ -7696,6 +8162,8 @@ export interface ZoneUpdatedEvent {
 export interface ZoneRemovedEvent {
   type: 'zone.removed';
   id: string;
+  /** The board it was on. */
+  boardId: string;
   /** Why its clone failed, when the zone went because it did. Unset when the clone was cancelled. */
   cloneFailed?: string;
 }
@@ -7779,6 +8247,8 @@ export interface CaptureDelivery {
 export interface ShellRemovedEvent {
   type: 'shell.removed';
   shellId: string;
+  /** The board it was on. */
+  boardId: string;
 }
 
 
@@ -7791,7 +8261,14 @@ export interface OverlapsFreedEvent {
   ids: string[];
 }
 
+/** Sent to every client when a board is added, changed, reordered or deleted: every board, in order. */
+export interface BoardsChangedEvent {
+  type: 'boards.changed';
+  boards: Board[];
+}
+
 export type DaemonEvent =
+  | BoardsChangedEvent
   | ZoneUpdatedEvent
   | ZoneRemovedEvent
   | ItemUpdatedEvent
@@ -7826,6 +8303,7 @@ export type DaemonEvent =
   | PrefabDraftRemovedEvent
   | IntakeUpdatedEvent
   | IntakeItemEvent
+  | IntakeProposalEvent
   | OverlapsFreedEvent
   | CaptureRequestedEvent;
 

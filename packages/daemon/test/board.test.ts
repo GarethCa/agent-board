@@ -3,8 +3,9 @@ import { dirname } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { paneIds } from '../src/pane-layout.ts';
 import { runBoardCommand } from '../src/board-cli.ts';
+import { leadsCrew } from '../src/board.ts';
 import type { DaemonClient } from '../src/client.ts';
-import { BOARD_ERROR, RPC_ERROR } from '../src/protocol.ts';
+import { BOARD_ERROR, RPC_ERROR, type Agent } from '../src/protocol.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempRepo } from './helpers.ts';
 
 /** Starts a daemon with a zone holding a shell tile, attached, and reads the shell's board env from its terminal. */
@@ -55,8 +56,10 @@ describe('the board env', () => {
       tileId: shell.id,
       name: shell.name,
       zoneId: shell.zoneId,
+      boardId: shell.boardId,
       side: 'user',
       orchestrates: true,
+      leads: true,
     });
 
     await client.call('shell.move', { shellId: shell.id, zoneId: null, x: 2000, y: 0 });
@@ -76,8 +79,10 @@ describe('the board env', () => {
       tileId: shell.id,
       name: shell.name,
       zoneId: zone.id,
+      boardId: shell.boardId,
       side: 'user',
       orchestrates: true,
+      leads: true,
     });
   });
 
@@ -145,3 +150,28 @@ describe('what a board token may call', () => {
   });
 });
 
+
+/** An agent the user started by hand in no role, with what a test says. */
+function agent(sessionId: string, fields: Partial<Agent> = {}): Agent {
+  return { sessionId, role: null, roleName: null, master: false, huddleChat: false, huddle: null, spawnedBy: null, orphanedFrom: null, ...fields } as Agent;
+}
+
+describe('who leads a crew', () => {
+  const none = { hasCrew: () => false };
+
+  it('is an orchestrator, the Captain, a huddle chat, or an agent started by hand in no role', () => {
+    expect(leadsCrew(agent('a', { role: 'custom', roleName: 'Orchestrator' }), none)).toBe(true);
+    expect(leadsCrew(agent('a', { role: 'custom', roleName: 'orchestrator', spawnedBy: 'lead' }), none)).toBe(true);
+    expect(leadsCrew(agent('a', { master: true }), none)).toBe(true);
+    expect(leadsCrew(agent('a', { role: 'implementer', huddleChat: true }), none)).toBe(true);
+    expect(leadsCrew(agent('a'), none)).toBe(true);
+  });
+
+  it('is not an agent in a role, nor one an orchestrator started, until it starts agents of its own', () => {
+    expect(leadsCrew(agent('a', { role: 'implementer' }), none)).toBe(false);
+    expect(leadsCrew(agent('a', { role: 'custom', roleName: 'designer' }), none)).toBe(false);
+    expect(leadsCrew(agent('a', { spawnedBy: 'lead' }), none)).toBe(false);
+    expect(leadsCrew(agent('a', { orphanedFrom: { sessionId: 'lead', name: 'lead' } }), none)).toBe(false);
+    expect(leadsCrew(agent('a', { role: 'reviewer', spawnedBy: 'lead' }), { hasCrew: (id) => id === 'a' })).toBe(true);
+  });
+});

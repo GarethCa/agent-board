@@ -173,7 +173,7 @@ describe('windows closed by a shell change', () => {
   const owner = { kind: 'shell', id: 'b' } as Shell['owner'];
 
   it("closes a removed shell's window", () => {
-    expect(windowsClosedBy(windows, { type: 'shell.removed', shellId: 'a' })).toEqual(['a']);
+    expect(windowsClosedBy(windows, { type: 'shell.removed', shellId: 'a', boardId: 'brd_test' })).toEqual(['a']);
   });
 
   it("closes the window of a shell tile moved into another's tabs: it shows in its owner's", () => {

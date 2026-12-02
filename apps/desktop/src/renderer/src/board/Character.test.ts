@@ -219,6 +219,7 @@ describe('subagents on a Hybrid tile', () => {
   function agentOf(subagents: Subagent[], harness: 'claude' | 'codex' = 'claude', fields: Partial<Agent> = {}): Agent {
     return {
       sessionId: 's1',
+      boardId: 'brd_test',
       zoneId: 'z1',
       repoRoot: '/code/app',
       position: null,
@@ -277,8 +278,8 @@ describe('subagents on a Hybrid tile', () => {
       plainFolder: false,
       spawnedBy: null,
       orphanedFrom: null,
-      ticket: null,
-      ticketChat: false,
+      huddle: null,
+      huddleChat: false,
       ledBy: null,
       startup: null,
       hooksSilent: false,

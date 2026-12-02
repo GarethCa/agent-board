@@ -7,6 +7,7 @@ export type SettingsGroupId =
   | 'board'
   | 'agents'
   | 'prefabs'
+  | 'intake'
   | 'alerts'
   | 'usage'
   | 'accounts'
@@ -23,7 +24,7 @@ export interface SettingsGroup {
   sections: readonly SettingsSection[];
 }
 
-/** The sidebar, in order: how the app looks and talks to you, the board, agents, crew prefabs, alerts, usage, other programs, and plumbing. */
+/** The sidebar, in order: how the app looks and talks to you, the board, agents, crew prefabs, intake flows, alerts, usage, other programs, and plumbing. */
 export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
   {
     id: 'general',
@@ -56,6 +57,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
     ],
   },
   { id: 'prefabs', name: 'Prefabs', sections: [{ id: 'library', name: 'Your prefabs' }] },
+  { id: 'intake', name: 'Intake', sections: [{ id: 'drafts', name: 'Drafts' }] },
   { id: 'alerts', name: 'Alerts', sections: [{ id: 'notifications', name: 'Notifications' }] },
   {
     id: 'usage',
@@ -113,7 +115,8 @@ export const SETTINGS_CONTROLS: readonly SettingsControl[] = [
   { id: 'connections', label: 'Show connections', home: 'board.connections', also: 'edges rails lines' },
   { id: 'tethers', label: 'Show tethers', home: 'board.connections', also: 'lines rails captain schedule clock orchestrator crew clutter' },
   { id: 'tileShows', label: 'Tile shows', home: 'board.tiles', classicOnly: true, also: 'quiet branch row corner buttons expand pop out hover model reasoning effort set by status line trusted muted bell' },
-  { id: 'ticketTilesOpenAs', label: 'Ticket tiles open as', home: 'board.tiles', also: 'ticket card terminal board view helpers default' },
+  { id: 'huddlesOpenAs', label: 'Huddles open as', home: 'board.tiles', also: 'huddle card terminal board view helpers default' },
+  { id: 'newAgentsOn', label: 'Agents a huddle starts go', home: 'board.tiles', also: 'huddle new agents start inside helpers orchestrator main board on-board' },
   { id: 'placeDocTiles', label: 'Put docs agents show on the board', home: 'board.tiles', also: 'document plan card tile shown show_doc' },
   { id: 'chatRunsShow', label: 'Expand all and Collapse all show', home: 'board.tiles', also: 'chat calls runs expand collapse hover header tab row always' },
   { id: 'agentNoteLook', label: 'How a note an agent writes looks', home: 'board.notes', classicOnly: true, also: 'document terminal card' },
@@ -129,6 +132,7 @@ export const SETTINGS_CONTROLS: readonly SettingsControl[] = [
   { id: 'agentsRest', label: 'Pause agents that rest', home: 'agents.context', also: 'rest resting idle hibernate memory free sleep wait' },
   { id: 'clickableLinks', label: 'Clickable links from Claude', home: 'agents.links', also: 'urls open browser' },
   { id: 'prefabs', label: 'Prefabs', home: 'prefabs.library', also: 'crew prefab team template make new import export duplicate delete built in' },
+  { id: 'flowDrafter', label: 'New flow drafters run on', home: 'intake.drafts', also: 'intake flow describe draft drafter model sonnet opus haiku webhook' },
   { id: 'needsYouShows', label: 'Needs you shows', home: 'alerts.notifications', also: 'inbox turns' },
   { id: 'osNotifications', label: 'OS notifications', home: 'alerts.notifications', also: 'alerts banners' },
   { id: 'notifyInFront', label: 'Also while agent-board is in front', home: 'alerts.notifications', also: 'focused foreground' },

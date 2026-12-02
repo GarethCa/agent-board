@@ -29,10 +29,10 @@ export function AgentPopup({
   popped = [],
   nodeId,
   onClose,
-  board: ticketBoard,
+  board: huddleBoard,
 }: {
   agent: Agent;
-  /** A ticket's helpers, each a tab after its chat's (`popUpHelpers`); undefined for an agent that is no ticket. */
+  /** A huddle's helpers, each a tab after its chat's (`popUpHelpers`); undefined for an agent that is no huddle. */
   helpers?: readonly Agent[] | undefined;
   /** The helper's tab it opens on, as Answer does; else it opens on its chat. */
   on?: string | undefined;
@@ -40,7 +40,7 @@ export function AgentPopup({
   popped?: readonly string[] | undefined;
   nodeId: string;
   onClose(): void;
-  /** What a ticket's Board tab draws its board from; without it the Board tab shows the chat. */
+  /** What a huddle's Board tab draws its board from; without it the Board tab shows the chat. */
   board?: PopUpBoard | undefined;
 }) {
   const root = useRef<HTMLElement>(null);
@@ -72,7 +72,7 @@ export function AgentPopup({
   // Two agents side by side, grown to the board's edges; kept only while it is open.
   const [split, setSplit] = useState<PopupSplit>();
   const { style, edges, wide } = usePopupSize(scrim, split !== undefined);
-  const splitting: PopUpSplitting = { split, onSplit: setSplit, agents: ticketBoard?.agents ?? [] };
+  const splitting: PopUpSplitting = { split, onSplit: setSplit, agents: huddleBoard?.agents ?? [] };
   const frost = usePopupFrost();
   return (
     <div ref={scrim} className="agent-popup-scrim" data-testid="agent-popup-scrim" data-frost={frost || undefined} onPointerDown={onScrimDown} onClick={onScrim}>
@@ -87,12 +87,12 @@ export function AgentPopup({
           aria-modal="true"
           aria-label={`${agent.name}, pop-up`}
           tabIndex={-1}
-          data-ticket={helpers !== undefined || undefined}
+          data-huddle={helpers !== undefined || undefined}
           data-split={split !== undefined || undefined}
         >
           <PopupWideContext.Provider value={wide}>
-            {/* A ticket's view is not a lone agent's, even of the same agent: a new one as its helpers come or go. */}
-            <AgentView key={helpers === undefined ? 'agent' : 'ticket'} agent={agent} helpers={helpers} on={on} popped={popped} board={ticketBoard} nodeId={nodeId} onClose={onClose} root={root} splitting={splitting} />
+            {/* A huddle's view is not a lone agent's, even of the same agent: a new one as its helpers come or go. */}
+            <AgentView key={helpers === undefined ? 'agent' : 'huddle'} agent={agent} helpers={helpers} on={on} popped={popped} board={huddleBoard} nodeId={nodeId} onClose={onClose} root={root} splitting={splitting} />
           </PopupWideContext.Provider>
         </section>
         {/* Split, it has all the board: nothing to drag. */}

@@ -85,7 +85,7 @@ export const atRightEdge = (x: number, width: number): boolean => width > 0 && x
 const EDGE_SHARE = 0.2;
 
 /**
- * What Open beside… lists for the agent shown on the left: the ticket's helpers first, in the row's order, then the other
+ * What Open beside… lists for the agent shown on the left: the huddle's helpers first, in the row's order, then the other
  * agents still running in its zone (none for an agent outside every zone). Never the agent itself, the one beside it
  * already, nor a helper popped out into a window of its own.
  */
@@ -97,7 +97,7 @@ export function besideCandidates({
   right,
 }: {
   shown: Agent;
-  /** The agents of the row, in its order: a ticket's chat and helpers, or the one agent alone. */
+  /** The agents of the row, in its order: a huddle's chat and helpers, or the one agent alone. */
   row: readonly Agent[];
   agents: readonly Agent[];
   popped?: readonly string[];

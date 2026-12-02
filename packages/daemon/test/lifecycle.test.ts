@@ -68,9 +68,9 @@ describe('daemon lifetime', () => {
     const dataDir = tempDataDir();
     insertFakeSession(dataDir, { id: 'scheduled', hookToken: 'token' }).end();
     const db = new DatabaseSync(daemonPaths(dataDir).database);
-    db.prepare("INSERT INTO zones (id, repo_root, name, color, x, y, width, height) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1)").run();
+    db.prepare("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))").run();
     db.prepare(
-      "INSERT INTO agents (session_id, zone_id, repo_root, codex_bypass_hook_trust, name, description, branch, worktree, state) VALUES ('scheduled', 'z', '/r', 1, 'a', '', 'b', '/w', 'done')",
+      "INSERT INTO agents (session_id, zone_id, repo_root, codex_bypass_hook_trust, name, description, branch, worktree, state, board_id) VALUES ('scheduled', 'z', '/r', 1, 'a', '', 'b', '/w', 'done', (SELECT id FROM boards))",
     ).run();
     const data = {
       cron: '@daily',
@@ -83,7 +83,7 @@ describe('daemon lifetime', () => {
       handoffTo: null,
       folded: false,
     };
-    db.prepare("INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data) VALUES ('c', 'clock', 'z', 0, 0, 256, 76, 1, ?)").run(JSON.stringify(data));
+    db.prepare("INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data, board_id) VALUES ('c', 'clock', 'z', 0, 0, 256, 76, 1, ?, (SELECT id FROM boards))").run(JSON.stringify(data));
     db.close();
 
     const daemon = await startTestDaemon({ dataDir, ...IDLE });

@@ -66,20 +66,27 @@ export interface MeasuredTab {
 
 /**
  * Which tabs show and which fold into "+n ▾", when they don't all fit in `room`: the last first, right to left, until
- * what is left and the "+n" (`more` wide) fit. A tab in `keep` (the one that is on, the amber ones) never folds, the
- * tabs before it folding instead; kept tabs show even if they alone overflow. Both lists are in the row's order.
+ * what is left and the "+n" (`more` wide) fit. The tabs that ask (`asks`, the amber ones) fold only once every other has,
+ * and the tab that is on (`on`) never does: it shows even if it alone overflows. A row that can't fold would grow wider
+ * than its pop-up. `asking` says whether a folded tab asks, for "+n" to show it. Both lists are in the row's order.
  */
-export function foldRow(tabs: readonly MeasuredTab[], { room, more, keep }: { room: number; more: number; keep: ReadonlySet<string> }): { shown: string[]; folded: string[] } {
+export function foldRow(
+  tabs: readonly MeasuredTab[],
+  { room, more, on, asks }: { room: number; more: number; on: string; asks: ReadonlySet<string> },
+): { shown: string[]; folded: string[]; asking: boolean } {
   const width = (list: readonly MeasuredTab[]) => list.reduce((sum, tab) => sum + tab.width, 0);
   const folded = new Set<string>();
   const shownTabs = () => tabs.filter((tab) => !folded.has(tab.key));
+  const fits = () => width(shownTabs()) + more <= room;
   if (width(tabs) > room) {
-    for (const tab of [...tabs].reverse()) {
-      if (width(shownTabs()) + more <= room) break;
-      if (!keep.has(tab.key)) folded.add(tab.key);
+    const rightToLeft = [...tabs].reverse().filter((tab) => tab.key !== on);
+    // The plain tabs first, then the ones that ask.
+    for (const tab of [...rightToLeft.filter((each) => !asks.has(each.key)), ...rightToLeft.filter((each) => asks.has(each.key))]) {
+      if (fits()) break;
+      folded.add(tab.key);
     }
   }
-  return { shown: shownTabs().map((tab) => tab.key), folded: tabs.filter((tab) => folded.has(tab.key)).map((tab) => tab.key) };
+  return { shown: shownTabs().map((tab) => tab.key), folded: tabs.filter((tab) => folded.has(tab.key)).map((tab) => tab.key), asking: [...folded].some((key) => asks.has(key)) };
 }
 
 /**
@@ -107,7 +114,7 @@ export function popUpRowKey(event: RowKeyPress, options: { isMac?: boolean; exte
   return digit === undefined ? undefined : { kind: 'tab', digit: Number(digit) };
 }
 
-/** Each owner's kept order, by owner key (`ticket:<chat's session id>`), as the view state holds them. */
+/** Each owner's kept order, by owner key (`huddle:<chat's session id>`), as the view state holds them. */
 export type KeptOrders = Readonly<Record<string, readonly string[]>>;
 
 /** The kept orders in a saved value, passing over anything that is not a list of keys. */
@@ -152,11 +159,13 @@ export function viewRow(key: string, open: readonly string[], on: string): 'on' 
 
 /**
  * One agent's row: none while its own tab is its only one, the header naming it; once a view or a shell opens a second,
- * the row shows, and its own tab is named for the view it shows ("Chat" or "Terminal"), as the header already names the agent.
+ * the row shows, and its own tab is named for the view it shows ("Chat" or "Terminal"), as the header already names the
+ * agent. Once another agent has a tab beside it (a huddle's helper), its own is drawn as an agent too, named.
  */
 export function soloRow(tabs: readonly RowTab[], view: 'chat' | 'terminal' = 'terminal'): { shows: boolean; ownLabel: 'Chat' | 'Terminal' | undefined } {
   const shows = tabs.length > 1;
-  return { shows, ownLabel: shows ? (view === 'chat' ? 'Chat' : 'Terminal') : undefined };
+  const alone = tabs.filter((tab) => tab.kind === 'agent').length <= 1;
+  return { shows, ownLabel: shows && alone ? (view === 'chat' ? 'Chat' : 'Terminal') : undefined };
 }
 
 /** Where a shell's tab key starts, as against a gate's, a pull request's or a page's. */

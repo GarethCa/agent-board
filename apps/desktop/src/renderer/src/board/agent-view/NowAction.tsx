@@ -7,30 +7,33 @@ import { useNeedsYouShows } from '../../needs-you-setting';
 import { Button, useToast } from '../../ui';
 import { errorMessage } from '../../../../shared/errors';
 import { wakeFromWindow } from '../../windows/pop-out-actions';
+import { wakeAct, wakeLabel } from '../paused';
 import { TileActionsContext } from '../tile';
-import { nowActions } from './now-action';
+import { nowActions, wakeFromHeader } from './now-action';
 
 /**
- * The header's buttons for what the agent is doing now (`nowActions`): Stop (⌘.) while it works, Wake while paused,
- * then a ticket's Merge once its pull request is ready (`onMerge`, which opens it to merge there).
+ * The header's buttons for what the agent is doing now (`nowActions`): Stop (⌘.) while it works, Wake whenever its
+ * tile's Wake would wake it (paused, stopped by a restart, done or exited), then a huddle's Merge once its pull request is ready (`onMerge`, which opens it to merge there).
  */
 export function NowAction({ agent, placement, onMerge }: { agent: Agent; placement: 'board' | 'own-window'; onMerge?: (() => void) | undefined }) {
   const toast = useToast();
-  // On the board, Wake is the board's own, as from the tile; in its own window, a busy shell asks with the board's confirm.
-  const { resumeAgent } = useContext(TileActionsContext);
-  const wake = placement === 'board' ? () => resumeAgent(agent.sessionId) : () => wakeFromWindow(window.agentBoard, agent.sessionId);
+  // On the board, Wake is the tile's own; in its own window, the bar's, where a busy shell asks with the board's confirm.
+  const { wakeAgent } = useContext(TileActionsContext);
+  const wake = () => wakeFromHeader(agent, placement, { boardWake: wakeAgent, windowWake: (sessionId) => wakeFromWindow(window.agentBoard, sessionId) });
+  const act = wakeAct(agent);
+  const wakeWords = act === undefined ? undefined : wakeLabel(act);
   const [busy, setBusy] = useState(false);
   const shows = useNeedsYouShows();
   const actions = nowActions(agent, { status: humanStatus(agent, shows).status, merge: onMerge !== undefined });
   const working = actions.includes('stop');
-  const act = (what: string, call: () => Promise<unknown>) => {
+  const run = (what: string, call: () => Promise<unknown>) => {
     setBusy(true);
     call()
       .catch((failure: unknown) => toast.show({ tone: 'error', message: `Could not ${what}: ${errorMessage(failure)}` }))
       .finally(() => setBusy(false));
   };
   const stop = useRef(() => {});
-  stop.current = () => act('stop its step', () => window.agentBoard.agents.interrupt(agent.sessionId));
+  stop.current = () => run('stop its step', () => window.agentBoard.agents.interrupt(agent.sessionId));
   // ⌘. while it works, wherever the focus is in the window, before the terminal takes it.
   useEffect(() => {
     if (!working) return;
@@ -49,8 +52,8 @@ export function NowAction({ agent, placement, onMerge }: { agent: Agent; placeme
         Stop
       </Button>
     ) : action === 'wake' ? (
-      <Button key={action} size="sm" icon={<Play />} loading={busy} onClick={() => act('wake it', wake)} tooltip="Wake it: it picks up where it was paused">
-        Wake
+      <Button key={action} size="sm" icon={<Play />} loading={busy} onClick={() => run('wake it', wake)} tooltip={wakeWords?.hint}>
+        {wakeWords?.label ?? 'Wake'}
       </Button>
     ) : (
       <Button key={action} size="sm" variant="primary" icon={<GitMerge />} data-testid="agent-popup-merge" title="Open its pull request, to merge it there" onClick={onMerge}>

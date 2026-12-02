@@ -98,7 +98,7 @@ describe('createExpandedTrace', () => {
     const { trace, sent, runTimers } = harness();
     trace.noteCollapse('keepExpanded', ['agent-1'], 'tile-gone');
     trace.noteCollapse('windowedExpanded', ['agent-2'], 'session-window');
-    trace.noteCollapse('ticketsLeavingTerminal', ['agent-9'], 'open-as-changed');
+    trace.noteCollapse('huddlesLeavingTerminal', ['agent-9'], 'open-as-changed');
     trace.collapsed(['agent-2', 'agent-1', 'agent-3']);
     trace.collapsed(['agent-1']);
     runTimers();
@@ -130,16 +130,16 @@ describe('createExpandedTrace', () => {
     ]);
   });
 
-  it("keeps each board's causes and moves to itself, a ticket board's paths named for it", () => {
+  it("keeps each board's causes and moves to itself, a huddle board's paths named for it", () => {
     const { trace, sent, tick } = harness();
     trace.noteView('fitOnLoad', 'board', 5000);
-    trace.noteView('focus', 'ticketBoard');
+    trace.noteView('focus', 'huddleBoard');
     tick(1500);
-    trace.moveStarted(false, { x: 0, y: 0, zoom: 1 }, 'ticketBoard');
+    trace.moveStarted(false, { x: 0, y: 0, zoom: 1 }, 'huddleBoard');
     trace.moveStarted(false, { x: 0, y: 0, zoom: 1 });
-    trace.moveEnded({ x: 1, y: 1, zoom: 1 }, 'ticketBoard');
+    trace.moveEnded({ x: 1, y: 1, zoom: 1 }, 'huddleBoard');
     trace.moveEnded({ x: 2, y: 2, zoom: 1 });
-    expect(sent.map((entry) => entry.path)).toEqual(['ticketBoard.unexplained', 'fitOnLoad']);
+    expect(sent.map((entry) => entry.path)).toEqual(['huddleBoard.unexplained', 'fitOnLoad']);
   });
 
   it('sends nothing until it can read the view', () => {

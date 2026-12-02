@@ -45,8 +45,8 @@ interface Cause {
   until: number;
 }
 
-/** A board the view moves on: the main board, or a ticket's own (whose paths start `ticketBoard.`). */
-export type TracedBoard = 'board' | 'ticketBoard';
+/** A board the view moves on: the main board, or a huddle's own (whose paths start `huddleBoard.`). */
+export type TracedBoard = 'board' | 'huddleBoard';
 
 export interface ExpandedTraceDeps {
   send(entry: ExpandedTraceEntry): void;

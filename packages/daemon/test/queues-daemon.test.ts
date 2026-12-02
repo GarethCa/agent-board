@@ -23,8 +23,8 @@ async function boardDaemon() {
     await recorder.waitFor(matching);
   };
   /** Starts an agent with `prompt`, waits for its turn to end, and gives its board token and a connection as it. */
-  const start = async (prompt: string, zoneId = zone.id, name = 'Impl') => {
-    const agent = await client.call('agent.spawn', { zoneId, harness: 'claude', prompt, name, ...SIZE });
+  const start = async (prompt: string, zoneId: string | null = zone.id, name = 'Impl', fields: Record<string, unknown> = {}) => {
+    const agent = await client.call('agent.spawn', { zoneId, harness: 'claude', prompt, name, ...fields, ...SIZE });
     await client.call('session.attach', { sessionId: agent.sessionId });
     await idle(agent.sessionId);
     await recorder.waitForText(agent.sessionId, ':end\r\n');
@@ -126,10 +126,10 @@ describe('queues', () => {
 
     const billing = await client.call('zone.add', { path: tempRepo('billing'), x: 4000, y: 0, name: 'billing' });
     const impl = await start('Print your board identity', billing.id, 'Impl');
-    expect((await cli(impl.env, 'queue', 'ls')).out).toMatch(/^No queues you can read\. `agent-board queue new "<title>"` puts one beside your tile/);
+    expect((await cli(impl.env, 'queue', 'ls')).out).toMatch(/^No queues you can read on this board\. `agent-board queue new "<title>"` puts one beside your tile/);
     // Over the MCP, the same answers name the tool and its argument.
     const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, ...impl.env } }, tempDataDir());
-    expect((await mcp.callTool('queue_read', {})).text).toMatch(/^No queues you can read\. `queue_new` with `title` puts one beside your tile/);
+    expect((await mcp.callTool('queue_read', {})).text).toMatch(/^No queues you can read on this board\. `queue_new` with `title` puts one beside your tile/);
     expect((await mcp.callTool('queue_new', { title: 'Ideas' })).text).toMatch(/^Put .* beside your tile\. `queue_update` with `action: "add"` queues a job\.$/);
   });
 
@@ -196,6 +196,58 @@ describe('queues', () => {
     const second = await startTestDaemon({ dataDir });
     const again = await connectTestClient(second);
     await expect.poll(async () => (await again.call('queue.read', { id: card.id })).jobs[0]).toMatchObject({ state: 'queued', drops: 1, takenBy: null });
+  });
+
+  it("takes from the agents' queue where the taker is when no queue is named, and says which to name when that is not one", async () => {
+    const { client, start, zone } = await boardDaemon();
+    /** A queue for agents the user put at `place`, with No agents set if `parked`. */
+    const queueAt = (place: { zoneId: string | null; huddle?: string }, title: string, parked = false) =>
+      client.call('item.create', { kind: 'queue', ...place, x: 6000, y: 6000, width: 340, height: 244, data: { title, madeBy: { kind: 'user' }, audience: 'agents', noAgents: parked, count: 0 } });
+    const lead = await start('Queue: Backlog', undefined, 'Lead');
+    await cli(lead.env, 'queue', 'add', 'Backlog', 'First job', 'Second job');
+    // The user's queue in the zone is not one to take from.
+    await cli(lead.env, 'queue', 'new', '--for-user', 'To look at');
+
+    const taken = await cli(lead.env, 'queue', 'take');
+    expect(taken.out).toMatch(/You have job #?\w+/);
+    expect(taken.out).toContain('First job');
+    const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, ...lead.env } }, tempDataDir());
+    const second = await mcp.callTool('queue_update', { action: 'take' });
+    expect(second.isError).toBeFalsy();
+    expect(second.text).toContain('Second job');
+    // Only a take finds the queue by itself.
+    expect(await mcp.callTool('queue_update', { action: 'add', text: 'Third job' })).toMatchObject({ isError: true, text: expect.stringContaining('queue') });
+    // A take of one job, with no queue, finds it there too.
+    await cli(lead.env, 'queue', 'add', 'Backlog', 'Third job', 'Fourth job');
+    const fourth = /#(\w{8})\s+task\s+queued\n\s+Fourth job/.exec((await cli(lead.env, 'queue', 'read', 'Backlog')).out)![1]!;
+    expect((await mcp.callTool('queue_update', { action: 'take', job: fourth })).text).toContain('Fourth job');
+    // A queue set to No agents is not one to take from.
+    await queueAt({ zoneId: zone.id }, 'Parked', true);
+    expect((await mcp.callTool('queue_update', { action: 'take' })).text).toContain('Third job');
+
+    await cli(lead.env, 'queue', 'new', 'Ideas');
+    const two = await mcp.callTool('queue_update', { action: 'take' });
+    expect(two).toMatchObject({ isError: true });
+    expect(two.text).toMatch(/2 agents' queues in your zone: give `queue`, one of item:\w+ “Backlog”, item:\w+ “Ideas”/);
+    expect((await cli(lead.env, 'queue', 'take')).err).toMatch(/2 agents' queues in your zone: give the queue, one of item:\w+ “Backlog”, item:\w+ “Ideas”/);
+
+    // A queue loose on the main board is a loose tile's, not a zone's.
+    const loose = await queueAt({ zoneId: null }, 'Loose work');
+    await client.call('queue.change', { id: loose.id, change: { action: 'add', text: 'Loose job' } });
+    const billing = await client.call('zone.add', { path: tempRepo('billing'), x: 4000, y: 0, name: 'billing' });
+    const impl = await start('Print your board identity', billing.id, 'Impl');
+    expect((await cli(impl.env, 'queue', 'take')).err).toMatch(/no agents' queue in your zone: give the queue/);
+    const wanderer = await start('Print your board identity', null, 'Wanderer', { repo: { path: tempRepo('loose') }, position: { x: 9000, y: 9000 } });
+    expect((await cli(wanderer.env, 'queue', 'take')).out).toContain('Loose job');
+
+    // A huddle's helper takes from its huddle's board, never from the loose queue.
+    const chat = await start('Print your board identity', zone.id, 'chat', { huddleChat: true });
+    const helper = await start('Print your board identity', zone.id, 'helper', { huddle: chat.agent.sessionId });
+    await client.call('queue.change', { id: loose.id, change: { action: 'add', text: 'Another loose job' } });
+    expect((await cli(helper.env, 'queue', 'take')).err).toMatch(/no agents' queue on your huddle's board: give the queue/);
+    const huddleQueue = await queueAt({ zoneId: null, huddle: chat.agent.sessionId }, 'Huddle work');
+    await client.call('queue.change', { id: huddleQueue.id, change: { action: 'add', text: 'Huddle job' } });
+    expect((await cli(helper.env, 'queue', 'take')).out).toContain('Huddle job');
   });
 
   it("keeps the user's queue for the user: agents add to it, and none takes from it", async () => {

@@ -212,8 +212,10 @@ describe('the board', () => {
       tileId: agent.sessionId,
       name: agent.name,
       zoneId: agent.zoneId,
+      boardId: agent.boardId,
       side: 'user',
       orchestrates: true,
+      leads: true,
     });
   });
 

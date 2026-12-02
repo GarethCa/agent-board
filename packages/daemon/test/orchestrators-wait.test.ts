@@ -30,8 +30,8 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
       plan: null,
       spawnedBy: null,
       orphanedFrom: null,
-      ticket: null,
-      ticketChat: false,
+      huddle: null,
+      huddleChat: false,
       flag: null,
       unsent: null,
       untypedPrompt: null,
@@ -136,7 +136,7 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
   /** The agent is deleted, as the daemon would tell every client. */
   const remove = (sessionId: string) => {
     agents.delete(sessionId);
-    orchestrators.onEvent({ type: 'agent.removed', sessionId });
+    orchestrators.onEvent({ type: 'agent.removed', sessionId, boardId: 'brd_test' });
   };
   /** The agent's own pull requests are read, as the daemon's watcher would tell the orchestrators. */
   const read = (pullRequests: { number: number; state: string }[], first = false, sessionId = 'worker') =>
@@ -210,7 +210,7 @@ describe('waiting for the turn an orchestrator caused', () => {
     const { handlers, orchestrators, agents } = host();
     const waited = handlers['orchestrator.wait']({ token: 'me-token', sessionIds: ['worker'], states: ['done'], timeoutMs: 60_000 }, {});
     agents.delete('worker');
-    orchestrators.onEvent({ type: 'agent.removed', sessionId: 'worker' });
+    orchestrators.onEvent({ type: 'agent.removed', sessionId: 'worker', boardId: 'brd_test' });
     await expect(waited).rejects.toThrow(/was deleted/);
   });
 });

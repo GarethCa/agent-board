@@ -38,7 +38,7 @@ const sizeOf = (board: Board, id: string) => board.expanded.find((entry) => entr
 
 /** Where a way in leaves the windows and the pop-up. */
 const WAYS_IN: Record<string, { windows: SessionWindows; poppedUp?: string }> = {
-  // ⌘K ↵ / ⇧↵, Needs you, the inbox, a banner, a ticket tile and the header's Maximise all show its window on the board.
+  // ⌘K ↵ / ⇧↵, Needs you, the inbox, a banner, a huddle and the header's Maximise all show its window on the board.
   'its window on the board': { windows: showWindow([], target('pin')) },
   'its pop-up': { windows: [], poppedUp: 'pin' },
   'its pop-out window': { windows: popOutWindow([], target('pin')) },

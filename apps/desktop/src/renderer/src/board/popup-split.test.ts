@@ -67,7 +67,7 @@ describe('what Open beside… lists', () => {
   const agents = [chat, builder, reviewer, other, ended, elsewhere];
   const ids = (list: readonly Agent[]) => list.map((each) => each.sessionId);
 
-  it("lists the ticket's helpers first, then the other agents running in its zone", () => {
+  it("lists the huddle's helpers first, then the other agents running in its zone", () => {
     expect(ids(besideCandidates({ shown: chat, row: [chat, reviewer, builder], agents }))).toEqual(['reviewer', 'builder', 'other']);
   });
 

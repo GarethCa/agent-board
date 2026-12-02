@@ -43,7 +43,7 @@ import type { OrchestratorAccess } from './orchestrator-types.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import { clockFlagStep, cronWords, heldFlagReason, sinceWords, stuckFlagReason } from './cron.ts';
 import { createScheduleHost, type FiringClock, type Fired, type OpenRun, type RunPatch, type ScheduleHost } from './schedules.ts';
-import { clockName, markClock } from './sender-marker.ts';
+import { clockName, markClock, withOwnMark } from './sender-marker.ts';
 import { cutText } from './text-words.ts';
 import { isObject } from './json.ts';
 import { asksSomething } from './hook-states.ts';
@@ -398,7 +398,8 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     try {
       const agent = await options.placeAgent(firing.zoneId, (position) =>
         agents.spawn(
-          {
+          // Flagged as the daemon's own mark, which alone is moved ahead of the role's template.
+          withOwnMark({
             zoneId: firing.zoneId,
             position,
             harness: data.fresh.harness,
@@ -408,7 +409,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
             // Under the clock's mark, as a run of an agent it messages is: the fresh agent's chat shows it as the clock's.
             prompt: markClock(clockName(data.prompt), firing.id, data.prompt),
             ...FRESH_SIZE,
-          },
+          }),
           spawnedBy,
         ),
       );
@@ -450,6 +451,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
         await call('item.create', {
           kind: 'agent-note',
           zoneId: agent.zoneId,
+          boardId: agent.boardId,
           ...place,
           ...agentNoteSize(text),
           data: { ...agentNoteData({ ...agentNoteAuthor(agent), role: roleLabel(agent) }, text) },
@@ -587,7 +589,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
 
   /**
    * Where a new clock goes beside an agent's tile: on its left, in its zone, or on its right without room there; with
-   * neither clear, the nearest spot clear of every tile and item there. A helper's goes on its ticket's own board,
+   * neither clear, the nearest spot clear of every tile and item there. A helper's goes on its huddle's own board,
    * clear of what is there.
    */
   const besideTile = async (sessionId: string): Promise<BoardPlace> => {
@@ -596,7 +598,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     const placed = await options.placeBeside(sessionId, CLOCK_SIZE, ['left', 'right'], CLOCK_GAP);
     if (placed !== undefined) return placed;
     const tile = agent.position ?? { x: 0, y: 0 };
-    return { zoneId: agent.zoneId, x: tile.x + AGENT_TILE_SIZE.width + CLOCK_GAP, y: tile.y };
+    return { zoneId: agent.zoneId, x: tile.x + AGENT_TILE_SIZE.width + CLOCK_GAP, y: tile.y, boardId: agent.boardId };
   };
 
   /** Where a new clock goes in `zoneId` beside no tile: the first spot clear of every tile and item there. */

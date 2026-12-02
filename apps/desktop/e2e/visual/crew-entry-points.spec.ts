@@ -81,7 +81,7 @@ for (const { theme, suffix } of THEMES) {
         // New agent's menu: a blank agent first, then your prefabs and the built-ins. Classic has it beside a zone's
         // + agent; Simplified in the toolbar's ▾, under New crew.
         if (design === 'classic') {
-          await zoneNamed(window, 'monorepo').getByRole('button', { name: 'Blank agent or prefab' }).click();
+          await zoneNamed(window, 'monorepo').getByRole('button', { name: 'Blank huddle or prefab' }).click();
         } else {
           await window.getByRole('button', { name: 'More to start' }).click();
           await window.getByRole('menuitem', { name: 'New crew' }).press('ArrowRight');

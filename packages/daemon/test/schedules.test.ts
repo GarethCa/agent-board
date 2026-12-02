@@ -19,7 +19,7 @@ function database(): DatabaseSync {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
   migrate(db);
-  db.prepare("INSERT INTO zones (id, repo_root, name, color, x, y, width, height) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1)").run();
+  db.prepare("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))").run();
   return db;
 }
 
@@ -70,7 +70,7 @@ function scheduler(options: { db?: DatabaseSync; clock?: FakeClock } = {}): Harn
   });
   const set = (id: string, data: Partial<ClockData>, zoneId: string | null = 'z') => {
     db.prepare(
-      `INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data) VALUES (?, 'clock', ?, 0, 0, 256, 76, 1, ?)
+      `INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data, board_id) VALUES (?, 'clock', ?, 0, 0, 256, 76, 1, ?, (SELECT id FROM boards))
        ON CONFLICT (id) DO UPDATE SET zone_id = excluded.zone_id, data = excluded.data`,
     ).run(id, zoneId, JSON.stringify(clockData(data)));
     schedules.replan(id);
@@ -170,7 +170,7 @@ describe('schedules', () => {
       onChange: () => {},
       log: () => {},
     });
-    db.prepare("INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data) VALUES ('c', 'clock', 'z', 0, 0, 256, 76, 1, ?)").run(
+    db.prepare("INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data, board_id) VALUES ('c', 'clock', 'z', 0, 0, 256, 76, 1, ?, (SELECT id FROM boards))").run(
       JSON.stringify(clockData({ cron: '*/1 * * * *' })),
     );
     schedules.replan('c');
@@ -198,7 +198,7 @@ describe('schedules', () => {
       onChange: () => {},
       log: (line) => logged.push(line),
     });
-    db.prepare("INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data) VALUES ('c', 'clock', 'z', 0, 0, 256, 76, 1, ?)").run(
+    db.prepare("INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data, board_id) VALUES ('c', 'clock', 'z', 0, 0, 256, 76, 1, ?, (SELECT id FROM boards))").run(
       JSON.stringify(clockData({ cron: '*/1 * * * *' })),
     );
     schedules.replan('c');

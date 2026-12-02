@@ -1,6 +1,6 @@
 import type { LibraryPrefab, PrefabMember, Zone } from '@agent-board/daemon/protocol';
 import { CrewPromptDialog } from './CrewPromptDialog';
-import { NewTicketDialog } from './NewTicketDialog';
+import { NewHuddleDialog } from './NewHuddleDialog';
 import { PrefabEditor } from './PrefabEditor';
 import { PrefabsDialog } from './PrefabsDialog';
 
@@ -72,7 +72,7 @@ export function PrefabGallery() {
   );
 }
 
-const SOLO: LibraryPrefab = { ...TRIO, name: 'Solo agent', icon: 'agent', purpose: 'One agent, as New agent starts it', builtIn: true, editedAt: null, members: [member({ id: 'agent', starts: 'prompt' })] };
+const PLAIN: LibraryPrefab = { ...TRIO, name: 'Plain agent', icon: 'agent', purpose: 'One plain agent, with no board of its own', builtIn: true, editedAt: null, members: [member({ id: 'agent', starts: 'prompt' })] };
 const PAIR: LibraryPrefab = { ...TRIO, name: 'Implementer + reviewer', purpose: 'Build, review, fix, until the review approves', builtIn: true, editedAt: null, members: [TRIO.members[0]!, TRIO.members[1]!] };
 const ZONE = { id: 'gallery-web', name: 'web', repoRoot: '/code/web', defaultRepo: null, clone: null } as unknown as Zone;
 const nothing = () => {};
@@ -86,24 +86,24 @@ const GROUP = { id: 'gallery-group', name: 'scratch', repoRoot: null, defaultRep
 export function CrewGallery() {
   return (
     <section className="gallery-prefabs" data-testid="crew-gallery">
-      <PrefabsDialog onClose={nothing} onStart={nothing} onEdit={nothing} onImport={nothing} asking="Five checks" library={{ prefabs: [SOLO, PAIR, LED, TRIO, BIG], unreadable: [{ name: 'From a later release', reason: 'the round limit is a whole number from 1 to 10' }] }} />
+      <PrefabsDialog onClose={nothing} onStart={nothing} onEdit={nothing} onImport={nothing} asking="Five checks" library={{ prefabs: [PLAIN, PAIR, LED, TRIO, BIG], unreadable: [{ name: 'From a later release', reason: 'the round limit is a whole number from 1 to 10' }] }} />
       <CrewPromptDialog prefab={TRIO} zones={[ZONE]} zone={ZONE} onAddZone={nothing} onStarted={nothing} onCancel={nothing} inline />
-      <CrewPromptDialog prefab={SOLO} zones={[ZONE, GROUP]} zone={undefined} onAddZone={nothing} onStarted={nothing} onCancel={nothing} inline />
+      <CrewPromptDialog prefab={PLAIN} zones={[ZONE, GROUP]} zone={undefined} onAddZone={nothing} onStarted={nothing} onCancel={nothing} inline />
       <CrewPromptDialog prefab={PAIR} zones={[GROUP]} zone={GROUP} onAddZone={nothing} onStarted={nothing} onCancel={nothing} inline />
       <CrewPromptDialog prefab={PAIR} zones={[]} zone={undefined} onAddZone={nothing} onStarted={nothing} onCancel={nothing} inline />
     </section>
   );
 }
 
-/** The built-in ticket prefabs, as the library lists them: who builds, and the helpers each starts. */
-const TICKETS: LibraryPrefab[] = [
+/** The built-in huddle prefabs, as the library lists them: who builds, and the helpers each starts. */
+const HUDDLES: LibraryPrefab[] = [
   {
-    name: 'Ticket',
+    name: 'Huddle',
     icon: 'ticket',
-    purpose: 'A ticket whose chat builds, and a reviewer once it hands off',
+    purpose: 'A huddle whose chat builds, and a reviewer once it hands off',
     roundLimit: 3,
-    onBoard: 'ticket',
-    ticketChat: 'implementer',
+    onBoard: 'huddle',
+    huddleChat: 'implementer',
     builtIn: true,
     editedAt: null,
     members: [member({ id: 'chat', starts: 'prompt' }), member({ id: 'review', role: 'reviewer', starts: 'handoff' })],
@@ -111,10 +111,10 @@ const TICKETS: LibraryPrefab[] = [
   {
     name: 'Design, build, review',
     icon: 'ticket',
-    purpose: 'A ticket led by its chat: a designer, a builder and a reviewer',
+    purpose: 'A huddle led by its chat: a designer, a builder and a reviewer',
     roundLimit: 3,
-    onBoard: 'ticket',
-    ticketChat: 'lead',
+    onBoard: 'huddle',
+    huddleChat: 'lead',
     builtIn: true,
     editedAt: null,
     members: [
@@ -127,23 +127,23 @@ const TICKETS: LibraryPrefab[] = [
   {
     name: 'Just the chat',
     icon: 'ticket',
-    purpose: 'A ticket with its chat alone: it builds, and starts any helper it needs',
+    purpose: 'A huddle with its chat alone: it builds, and starts any helper it needs',
     roundLimit: 3,
-    onBoard: 'ticket',
-    ticketChat: 'implementer',
+    onBoard: 'huddle',
+    huddleChat: 'implementer',
     builtIn: true,
     editedAt: null,
     members: [member({ id: 'chat', starts: 'prompt' })],
   },
 ];
 
-/** New ▸ Ticket: in a zone, the implementer by default; a prefab asked for that leads; and asking for a zone, one with no repo. */
-export function TicketGallery() {
+/** New ▸ Huddle: in a zone, the implementer by default; a prefab asked for that leads; and asking for a zone, one with no repo. */
+export function NewHuddleGallery() {
   return (
-    <section className="gallery-prefabs" data-testid="ticket-gallery">
-      <NewTicketDialog prefabs={TICKETS} zones={[ZONE]} zone={ZONE} onAddZone={nothing} onStarted={nothing} onCancel={nothing} inline />
-      <NewTicketDialog prefabs={TICKETS} prefab="design, build, review" zones={[ZONE]} zone={ZONE} onAddZone={nothing} onStarted={nothing} onCancel={nothing} inline />
-      <NewTicketDialog prefabs={TICKETS} zones={[GROUP, ZONE]} zone={undefined} onAddZone={nothing} onStarted={nothing} onCancel={nothing} inline />
+    <section className="gallery-prefabs" data-testid="new-huddle-gallery">
+      <NewHuddleDialog prefabs={HUDDLES} zones={[ZONE]} zone={ZONE} onAddZone={nothing} onStarted={nothing} onCancel={nothing} inline />
+      <NewHuddleDialog prefabs={HUDDLES} prefab="design, build, review" zones={[ZONE]} zone={ZONE} onAddZone={nothing} onStarted={nothing} onCancel={nothing} inline />
+      <NewHuddleDialog prefabs={HUDDLES} zones={[GROUP, ZONE]} zone={undefined} onAddZone={nothing} onStarted={nothing} onCancel={nothing} inline />
     </section>
   );
 }

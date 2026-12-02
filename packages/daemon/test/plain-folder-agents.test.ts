@@ -187,7 +187,8 @@ describe('an orchestrator in a group with no repo', () => {
   it('starts a reviewer of a crew member in that member’s repo, in a zone bound to another', async () => {
     const ctx = await lead();
     const bound = await ctx.client.call('zone.add', { path: tempRepo('bound'), name: 'bound', ...at });
-    const crew = await ctx.connection.call('orchestrator.spawn', { token: ctx.token, name: 'ledger', repo: tempRepo('bank'), prompt: 'Fix it' });
+    // A plain tile, so its reviewer is a huddle of its own in the zone asked rather than a helper beside it.
+    const crew = await ctx.connection.call('orchestrator.spawn', { token: ctx.token, name: 'ledger', repo: tempRepo('bank'), prompt: 'Fix it', solo: true });
     const session = await openBoardSession({ [BOARD_SOCKET_ENV]: ctx.daemon.socketPath, [BOARD_TOKEN_ENV]: ctx.token });
     try {
       const started = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: 'agent:ledger', zone: 'zone:bound' });

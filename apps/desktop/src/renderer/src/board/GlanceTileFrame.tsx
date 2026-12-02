@@ -5,12 +5,12 @@ import { lookShown, type CharacterLook } from '@agent-board/daemon/character';
 import { Chip, EditableName, HoverCard, Spinner } from '../ui';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { dropKey, dropOver as dropOverValue } from '../session/shell-moves';
-import { askColour, CalmButton, TicketAskButton } from './CalmTile';
+import { askColour, CalmButton, HuddleAskButton } from './CalmTile';
 import { TileRobot } from './CommandFigure';
 import { HandoffsContext } from './flow-edges';
-import { glanceFace, ticketGlanceFace, type GlanceFace } from './glance-tile';
-import { ticketHead, ticketTileAsk } from './ticket-tile';
-import { useTicketChatMenu } from './use-ticket-chat-menu';
+import { glanceFace, huddleGlanceFace, type GlanceFace } from './glance-tile';
+import { huddleHead, huddleAsk } from './huddle';
+import { useHuddleChatMenu } from './use-huddle-chat-menu';
 import { JobTicket, useHeldJobs } from './items/taken-jobs';
 import { useJobDropOver } from './items/queue-board';
 import { useBoardCommands } from './commands';
@@ -23,7 +23,7 @@ import { poseOfStatus } from './tile-pose';
 import { PullRequestChip } from './PullRequestChip';
 import { SubagentPerch } from './SubagentPerch';
 import { ClickOpensContext, TileActionsContext, type TileData } from './tile';
-import { agentTileTip, answerTicket, openAgentTile } from './click-opens';
+import { agentTileTip, answerHuddle, openAgentTile } from './click-opens';
 import { lastMessageCard, stopPropagation, TileHead, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
 import { useTileRename } from './use-tile-rename';
 import { useFittedLines } from './use-fitted-lines';
@@ -42,7 +42,7 @@ export interface GlanceParts {
   face: GlanceFace;
   /** Its status in the six the app names everywhere, for its glyph. */
   status: HumanStatus;
-  /** A ticket's own ask that stands up in its own colour on its word: green to merge, blue for a new review. */
+  /** A huddle's own ask that stands up in its own colour on its word: green to merge, blue for a new review. */
   ask: 'merge' | 'new' | undefined;
   /** Its character's look, as its status and its own pose say. */
   look: CharacterLook & { harness: Harness };
@@ -61,7 +61,7 @@ export interface GlanceParts {
   times: string | undefined;
   /** Its repo, when it works outside every zone of it. */
   repo: ReactNode;
-  /** Its ticket and its pull request (the open one, else the latest), each a chip that opens it. */
+  /** Its issue and its pull request (the open one, else the latest), each a chip that opens it. */
   tags: ReactNode;
   /** For the element that holds its line, so the line takes the room left and no more. */
   fitted: ReturnType<typeof useFittedLines>;
@@ -96,20 +96,20 @@ export function GlanceTileFrame({
   const handoffs = useContext(HandoffsContext);
   const { renaming, clicks } = useTileRename(id, agent.name, (name) => rename({ kind: 'agent', sessionId: agent.sessionId }, name), selected);
   const menu = useAgentTileMenu(id, agent, { from, implementer }, renaming.startSoon);
-  // A ticket's chat: the ticket's own items lead its ⋯ menu, and Close ticket… ends it, as on every tile design.
-  const ticket = useTicketChatMenu(agent, helpers, [], menu.entries, ticketHead(agent).id ?? agent.name);
-  useMenuBarSection('agent', selected, ticket.entries);
+  // A huddle's chat: the huddle's own items lead its ⋯ menu, and Close huddle… ends it, as on every tile design.
+  const huddle = useHuddleChatMenu(agent, helpers, [], menu.entries, huddleHead(agent).id ?? agent.name);
+  useMenuBarSection('agent', selected, huddle.entries);
   const fitted = useFittedLines();
   const held = useHeldJobs(agent.sessionId);
   const commands = useBoardCommands();
-  // A ticket's chat speaks for a helper it holds that needs the user, as the helper has no tile: its state, who asks and
+  // A huddle's chat speaks for a helper it holds that needs the user, as the helper has no tile: its state, who asks and
   // what, and its action, which answers the helper.
-  const rolled = helpers === undefined ? undefined : ticketTileAsk(agent, helpers, shows);
+  const rolled = helpers === undefined ? undefined : huddleAsk(agent, helpers, shows);
   const asker = rolled?.dot === true ? rolled.asker : agent;
   const asked = glanceFace(asker, shows, asker === agent ? implementer : undefined);
-  // Or for the ticket itself, as Classic's tile does: Ready to merge with Merge, New review with Read, and a merged Done.
+  // Or for the huddle itself, as Classic's tile does: Ready to merge with Merge, New review with Read, and a merged Done.
   const own = rolled?.dot === false ? rolled : undefined;
-  const face = own !== undefined ? ticketGlanceFace(asked, own) : asker === agent ? asked : { ...asked, line: rolled?.line ?? asked.line };
+  const face = own !== undefined ? huddleGlanceFace(asked, own) : asker === agent ? asked : { ...asked, line: rolled?.line ?? asked.line };
   const { status } = face;
   // Its times are re-read as each would read differently: once a minute, never by the second.
   const sinceNow = useNowForSince(agent.stateSince);
@@ -142,8 +142,8 @@ export function GlanceTileFrame({
     reviewer: <ReviewerMark agent={agent} implementer={implementer} />,
     menu: (
       <>
-        <TileMenu entries={ticket.entries} onOpen={menu.reread} />
-        {ticket.watches}
+        <TileMenu entries={huddle.entries} onOpen={menu.reread} />
+        {huddle.watches}
       </>
     ),
     expand: () => expand(id),
@@ -162,12 +162,12 @@ export function GlanceTileFrame({
       quick !== undefined ? (
         <TileQuickAsk sessionId={asker.sessionId} name={asker.name} ask={quick} />
       ) : dialog !== undefined ? (
-        <TileDialogAsk sessionId={asker.sessionId} name={asker.name} prompt={dialog} onOpen={() => answerTicket(clickOpens, tileActions, id, agent, asker)} />
+        <TileDialogAsk sessionId={asker.sessionId} name={asker.name} prompt={dialog} onOpen={() => answerHuddle(clickOpens, tileActions, id, agent, asker)} />
       ) : face.action !== null ? (
-        // The chat's own ask (its Answer) comes before the ticket's button, which shows while the chat asks nothing.
-        <CalmButton action={face.action} agent={asker} actions={tileActions} open={asker === agent ? open : () => answerTicket(clickOpens, tileActions, id, agent, asker)} className="glance-tile-action" />
+        // The chat's own ask (its Answer) comes before the huddle's button, which shows while the chat asks nothing.
+        <CalmButton action={face.action} agent={asker} actions={tileActions} open={asker === agent ? open : () => answerHuddle(clickOpens, tileActions, id, agent, asker)} className="glance-tile-action" />
       ) : own?.button !== undefined ? (
-        <TicketAskButton chat={agent} own={own} button={own.button} actions={tileActions} className="glance-tile-action" />
+        <HuddleAskButton chat={agent} own={own} button={own.button} actions={tileActions} className="glance-tile-action" />
       ) : null,
     times,
     tags: <GlanceTags agent={agent} />,
@@ -222,7 +222,7 @@ export function GlanceTileFrame({
         data-muted={agent.muted}
         data-seen={(agent.seen && waitsForYou(agent, shows)) || undefined}
         data-needs-you={needsYouNow(agent, shows) || rolled?.needsYouNow || undefined}
-        data-ticket-tile={helpers === undefined ? undefined : ''}
+        data-huddle={helpers === undefined ? undefined : ''}
         data-handoff={sending ? 'sending' : handoffs.receiving.has(agent.sessionId) ? 'receiving' : undefined}
         data-reviewer={agent.reviewOf !== null || undefined}
         data-orchestrator={crew !== undefined || undefined}

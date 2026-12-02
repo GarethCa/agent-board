@@ -181,8 +181,8 @@ function setup(
     );
     db.prepare(
       `INSERT INTO agents (session_id, name, description, branch, worktree, state, repo_root, codex_bypass_hook_trust,
-         notice, seen, harness_session_id, transcript_path, review_of, reviews_branch, reviews_head, owns_worktree, spawned_by, had_turn)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         notice, seen, harness_session_id, transcript_path, review_of, reviews_branch, reviews_head, owns_worktree, spawned_by, had_turn, board_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM boards))`,
     ).run(
       id,
       `agent ${id}`,

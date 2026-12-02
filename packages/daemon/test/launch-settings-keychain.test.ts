@@ -23,8 +23,8 @@ function board(ids: string[] = ['agent-1']) {
   db.exec('PRAGMA foreign_keys = OFF');
   onTestFinished(() => db.close());
   const insert = db.prepare(
-    `INSERT INTO agents (session_id, name, description, branch, worktree, state, repo_root, codex_bypass_hook_trust)
-     VALUES (?, ?, '', 'main', '/repo', 'done', '/repo', 0)`,
+    `INSERT INTO agents (session_id, name, description, branch, worktree, state, repo_root, codex_bypass_hook_trust, board_id)
+     VALUES (?, ?, '', 'main', '/repo', 'done', '/repo', 0, (SELECT id FROM boards))`,
   );
   for (const id of ids) insert.run(id, `agent ${id}`);
   const column = (id: string) => (db.prepare('SELECT launch_settings FROM agents WHERE session_id = ?').get(id) as { launch_settings: string | null }).launch_settings;

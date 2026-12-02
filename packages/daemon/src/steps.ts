@@ -567,7 +567,7 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
       const title = ask.questions.length === 1 ? fitted(ask.question, MAX_PLAN_TITLE_LENGTH) : `${agent.name} asks ${ask.questions.length} questions`;
       const data: StepsData = { title, madeBy: agentWho(agent), answeredBy: USER, steps: askSteps(ask), sent: null, waits: [], closedAt: null, fromAsk: { askId: ask.id, ended } };
       checkSize(data, 'that ask');
-      const spot = (await options.place(sessionId, STEPS_CARD_SIZE)) ?? { zoneId: agent.zoneId, x: 0, y: 0 };
+      const spot = (await options.place(sessionId, STEPS_CARD_SIZE)) ?? { zoneId: agent.zoneId, x: 0, y: 0, boardId: agent.boardId };
       return options.call('item.create', { kind: 'steps', ...spot, ...STEPS_CARD_SIZE, data: { ...data } });
     },
 
@@ -625,7 +625,7 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
           const lead = leadOf(me);
           const data: StepsData = { title, madeBy: self, answeredBy: lead === undefined ? USER : agentWho(lead), steps, sent: null, waits: [], closedAt: null };
           checkSize(data, 'those steps');
-          const spot = (await options.place(me.sessionId, STEPS_CARD_SIZE)) ?? { zoneId: me.zoneId, x: 0, y: 0 };
+          const spot = (await options.place(me.sessionId, STEPS_CARD_SIZE)) ?? { zoneId: me.zoneId, x: 0, y: 0, boardId: me.boardId };
           const item = await options.call('item.create', { kind: 'steps', ...spot, ...STEPS_CARD_SIZE, data: { ...data } });
           // A crew member's questions are its orchestrator's to answer: its flag goes there, as its `ask` would.
           const asks = steps.filter((step) => step.kind !== 'todo').length;

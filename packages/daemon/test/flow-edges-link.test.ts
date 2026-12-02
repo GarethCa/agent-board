@@ -10,7 +10,7 @@ function host() {
   for (const id of ['impl', 'review']) {
     db.prepare('INSERT INTO sessions (id, harness, hook_token_sha256, cwd) VALUES (?, ?, ?, ?)').run(id, 'claude', `token-${id}`, '/w');
     db.prepare(
-      'INSERT INTO agents (session_id, name, description, branch, worktree, state, repo_root, codex_bypass_hook_trust) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO agents (session_id, name, description, branch, worktree, state, repo_root, codex_bypass_hook_trust, board_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM boards))',
     ).run(id, id, '', `branch-${id}`, '/w', 'done', '/repo', 0);
   }
   const edges = createFlowEdgeHost({

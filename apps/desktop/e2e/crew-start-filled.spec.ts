@@ -1,4 +1,4 @@
-// Starting a crew with every box its dialog shows filled in, from each way in: a zone's ⋯ (a crew and a ticket), New
+// Starting a crew with every box its dialog shows filled in, from each way in: a zone's ⋯ (a crew and a huddle), New
 // agent's Crew, ⌘K and the crew library. In a group with no repo it asks for one; a drafted crew with a ticket input asks
 // for its ticket; with no tracker linked, the ticket goes to the agent as typed, and the dialog says it looks it up.
 import { expect, type Page } from '@playwright/test';
@@ -8,7 +8,7 @@ import { test, addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempD
 import { scratch } from './scratch.ts';
 
 const promptBox = (page: Page) => page.getByRole('dialog', { name: 'Start a crew', exact: true });
-const ticketSheet = (page: Page) => page.getByRole('dialog', { name: 'New ticket', exact: true });
+const huddleSheet = (page: Page) => page.getByRole('dialog', { name: 'New huddle', exact: true });
 
 /** Saves a crew as an agent drafts one: Your prompt and a ticket both go to its one builder. */
 const saveDrafted = (page: Page) =>
@@ -110,19 +110,19 @@ test('every crew dialog starts once each box it shows is filled in, and says why
     await startsIn(() => box.getByRole('textbox', { name: 'Prompt' }).press('ControlOrMeta+Enter'), 'Bank');
     await expect(box).toBeHidden();
 
-    // A zone's ⋯ › New ticket in the group: the sheet asks for its repo now, and starts on the ticket alone.
-    const tickets = ticketSheet(window);
+    // A zone's ⋯ › New huddle in the group: the sheet asks for its repo now, and starts on the ticket alone.
+    const huddle = huddleSheet(window);
     await fitView(window);
     await bank.getByRole('button', { name: 'Zone options' }).click();
     await window.getByRole('menuitem', { name: 'New crew' }).click();
-    await window.getByRole('menuitem', { name: /New ticket/ }).press('Enter');
-    await expect(tickets.getByRole('combobox', { name: 'Repo' })).not.toHaveValue('');
-    await expect(tickets.getByTestId('start-blocked')).toHaveText('Give it its ticket, or say what it should do.');
-    await tickets.getByRole('textbox', { name: 'Ticket' }).fill('ABC-14');
-    await expect(tickets).toContainText('looks it up itself');
-    await startsIn(() => tickets.getByRole('button', { name: /Start ticket/ }).click(), 'Bank');
-    await expect(tickets).toBeHidden();
-    await expect.poll(async () => (await agents(window)).some((agent) => agent.name === 'ABC-14' && agent.ticketChat)).toBe(true);
+    await window.getByRole('menuitem', { name: /New huddle/ }).press('Enter');
+    await expect(huddle.getByRole('combobox', { name: 'Repo' })).not.toHaveValue('');
+    await expect(huddle.getByTestId('start-blocked')).toHaveText('Give it its ticket, or say what it should do.');
+    await huddle.getByRole('textbox', { name: 'Ticket' }).fill('ABC-14');
+    await expect(huddle).toContainText('looks it up itself');
+    await startsIn(() => huddle.getByRole('button', { name: /Start huddle/ }).click(), 'Bank');
+    await expect(huddle).toBeHidden();
+    await expect.poll(async () => (await agents(window)).some((agent) => agent.name === 'ABC-14' && agent.huddleChat)).toBe(true);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

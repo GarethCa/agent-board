@@ -18,8 +18,8 @@ export type SpotlightSubject =
   | { kind: 'agent'; agent: Agent }
   | { kind: 'shell'; shell: Shell }
   | { kind: 'zone'; zone: Zone }
-  /** A note or document on a ticket's own board, and that ticket's chat's session id: whose board it is. */
-  | { kind: 'item'; item: BoardItem; ticket: string }
+  /** A note or document on a huddle's own board, and that huddle's chat's session id: whose board it is. */
+  | { kind: 'item'; item: BoardItem; huddle: string }
   /** A document an agent showed, or a hand-off doc it recorded, to open as a tab of its window. */
   | { kind: 'document'; surface: DocumentSurface | DocSurface; agent: Agent }
   /** A pull request, anyone's, to open in a PR tab. */
@@ -165,8 +165,8 @@ export interface SpotlightSources {
   simplified?: boolean;
   /** Whether the extended keyboard shortcuts work, so an action's key is shown only while it does; the setting's own by default. */
   extended?: boolean;
-  /** The items on tickets' own boards, found once something is typed; none if unset. */
-  ticketItems?: readonly BoardItem[];
+  /** The items on huddles' own boards, found once something is typed; none if unset. */
+  huddleItems?: readonly BoardItem[];
   /** The open pull requests of the board's repos, which a `pr:` filter lists too; none if unset. */
   openPullRequests?: readonly OpenPullRequest[];
   /** The pull request a pasted link names, once its title and author are read. */
@@ -220,10 +220,10 @@ const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; al
  * Actions group, with New agent (where one can start) and Open Settings, comes above Settings. Classic has no Windows
  * group, and its Actions group holds Park a thought alone.
  */
-export function spotlightGroups(query: string, { agents, shells, zones, shows, windows = [], current, canStartAgent = false, prefabs = [], drafts = [], simplified = false, windowsListed = simplified, extended = extendedShortcuts(), ticketItems = [], openPullRequests = [], pastedPullRequest, reviewed }: SpotlightSources): SpotlightGroup[] {
+export function spotlightGroups(query: string, { agents, shells, zones, shows, windows = [], current, canStartAgent = false, prefabs = [], drafts = [], simplified = false, windowsListed = simplified, extended = extendedShortcuts(), huddleItems = [], openPullRequests = [], pastedPullRequest, reviewed }: SpotlightSources): SpotlightGroup[] {
   const zoneName = (zoneId: string | null) => (zoneId === null ? 'Loose' : (zones.find((zone) => zone.id === zoneId)?.name ?? 'Loose'));
-  // A helper is on its ticket's board: its ticket is where it is, as a zone is another agent's.
-  const placeOf = (agent: Agent) => (agent.ticket === null ? undefined : ticketName(agent.ticket, agents)) ?? zoneName(agent.zoneId);
+  // A helper is on its huddle's board: its huddle is where it is, as a zone is another agent's.
+  const placeOf = (agent: Agent) => (agent.huddle === null ? undefined : huddleName(agent.huddle, agents)) ?? zoneName(agent.zoneId);
   // A shell that is a tab is its owner's window's, not a tile of its own.
   const tiles = shells.filter((shell) => shell.owner === null);
   const wanted = query.trim();
@@ -309,12 +309,12 @@ export function spotlightGroups(query: string, { agents, shells, zones, shows, w
       consider(name, [], (marks) => ({ key: `doc:${agent.sessionId}:${item.path}`, subject: { kind: 'document', surface: docSurfaceOf(agent.sessionId, item.path), agent }, name, sub: joined('Hand-off doc', agent.name, placeOf(agent)), marks }));
     }
   }
-  for (const item of ticketItems) {
-    const ticket = typeof item.ticket === 'string' ? item.ticket : null;
-    const where = ticket === null ? undefined : ticketName(ticket, agents);
+  for (const item of huddleItems) {
+    const huddle = typeof item.huddle === 'string' ? item.huddle : null;
+    const where = huddle === null ? undefined : huddleName(huddle, agents);
     const words = itemWords(item);
-    if (ticket === null || where === undefined || words === '') continue;
-    consider(words, [], (marks) => ({ key: `item:${item.id}`, subject: { kind: 'item', item, ticket }, name: words, sub: joined(itemKindTitle(item.kind), where), marks }));
+    if (huddle === null || where === undefined || words === '') continue;
+    consider(words, [], (marks) => ({ key: `item:${item.id}`, subject: { kind: 'item', item, huddle }, name: words, sub: joined(itemKindTitle(item.kind), where), marks }));
   }
   ranked.sort((a, b) => b.score - a.score || a.row.name.localeCompare(b.row.name));
   const groups: SpotlightGroup[] = [{ label: matchedWindows.length > 0 ? WINDOWS_GROUP : undefined, rows: matchedWindows.map(({ row }) => row) }, { rows: ranked.map(({ row }) => row) }, { label: ACTIONS_GROUP, rows: actionRows(wanted, canStartAgent, simplified, extended) }, { label: CREWS_GROUP, rows: [...draftRows(wanted, drafts), ...(canStartAgent ? crewRows(wanted, prefabs) : [])] }, { label: SETTINGS_GROUP, rows: settingRows(wanted, simplified) }];
@@ -634,9 +634,9 @@ function reviewedText(reviewed: ReviewedPullRequest): string {
   return `reviewed #${number} · ${reviewed.findings} finding${reviewed.findings === 1 ? '' : 's'}`;
 }
 
-/** A ticket's name, by its chat's session id: its issue's id, else its chat's name; undefined if that chat is no ticket's on the board. */
-function ticketName(chatId: string, agents: readonly Agent[]): string | undefined {
-  const chat = agents.find((agent) => agent.sessionId === chatId && agent.ticketChat);
+/** A huddle's name, by its chat's session id: its issue's id, else its chat's name; undefined if that chat is no huddle's on the board. */
+function huddleName(chatId: string, agents: readonly Agent[]): string | undefined {
+  const chat = agents.find((agent) => agent.sessionId === chatId && agent.huddleChat);
   return chat === undefined ? undefined : (chat.issue?.id ?? chat.name);
 }
 

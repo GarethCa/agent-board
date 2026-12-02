@@ -6,13 +6,13 @@ import { migrate } from '../src/migrate.ts';
 import type { DaemonEvent, IntakeFlow, IntakeGraph } from '../src/protocol.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
 
-/** Sorts an item by its kind, then asks whether it is urgent: urgent bugs make tickets, the rest wait, junk drops. */
+/** Sorts an item by its kind, then asks whether it is urgent: urgent bugs start huddles, the rest wait, junk drops. */
 const GRAPH: IntakeGraph = {
   sources: [{ id: 'hook', kind: 'webhook', name: 'Webhook', next: 'kind', config: {} }],
   nodes: [
     { id: 'kind', kind: 'rule', name: 'What is it?', config: {}, next: { bug: 'urgent', junk: 'drop' } },
-    { id: 'urgent', kind: 'function', name: 'Urgent?', config: {}, next: { yes: 'ticket', no: 'hold' } },
-    { id: 'ticket', kind: 'outcome', name: 'Make a ticket', outcome: 'ticket', config: {} },
+    { id: 'urgent', kind: 'function', name: 'Urgent?', config: {}, next: { yes: 'huddle', no: 'hold' } },
+    { id: 'huddle', kind: 'outcome', name: 'Start a huddle', outcome: 'huddle', config: {} },
     { id: 'hold', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
     { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
   ],
@@ -34,7 +34,7 @@ function deferred<T>() {
 describe('walkIntake', () => {
   it('walks the deciders to an outcome node without running it or touching the store, as a dry run would', async () => {
     const clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
-    const flow = { id: 'intake:dry', zoneId: 'z', name: 'Inbox', version: 1, paused: false, graph: GRAPH, createdAt: '', updatedAt: '', savedBy: { kind: 'user' as const }, savedAt: '' };
+    const flow = { id: 'intake:dry', zoneId: 'z', name: 'Inbox', version: 1, paused: false, graph: GRAPH, createdAt: '', updatedAt: '', savedBy: { kind: 'user' as const }, savedAt: '', draft: null };
     const steps: [string, string | null, string | null][] = [];
     const end = await walkIntake({
       flow,
@@ -47,7 +47,7 @@ describe('walkIntake', () => {
     });
     expect(steps).toEqual([
       ['kind', 'bug', 'urgent'],
-      ['urgent', 'yes', 'ticket'],
+      ['urgent', 'yes', 'huddle'],
     ]);
     expect(end).toEqual({ kind: 'outcome', node: GRAPH.nodes[2] });
   });
@@ -72,7 +72,7 @@ describe('the intake engine', () => {
     db = new DatabaseSync(':memory:');
     db.exec('PRAGMA foreign_keys = ON');
     migrate(db);
-    db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1)");
+    db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))");
     clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
     store = createIntakeStore(db, clock);
     events = [];
@@ -86,17 +86,17 @@ describe('the intake engine', () => {
 
   it('runs an item node to node to its outcome, its trail keeping each step, the answer and the reason', async () => {
     const routed: string[] = [];
-    const outcomes: IntakeOutcomes = { ticket: ({ item: { title } }) => (routed.push(title), { status: 'routed', reason: 'made a ticket' }) };
+    const outcomes: IntakeOutcomes = { huddle: ({ item: { title } }) => (routed.push(title), { status: 'routed', reason: 'started a huddle' }) };
     start({ outcomes });
     const put = engine.put(flow.id, 'hook', item({ kind: 'bug', urgent: 'yes' }));
     await engine.idle();
     expect(routed).toEqual(['Login fails']);
-    expect(store.item(put.id)).toMatchObject({ status: 'routed', outcome: 'ticket', reason: 'made a ticket', version: 1 });
+    expect(store.item(put.id)).toMatchObject({ status: 'routed', outcome: 'huddle', reason: 'started a huddle', version: 1 });
     expect(trail(put.id)).toEqual([
       ['source', 'hook', null, 'came in from sam@example.com'],
       ['rule', 'kind', 'bug', 'kind is bug'],
       ['function', 'urgent', 'yes', 'urgent is yes'],
-      ['outcome', 'ticket', 'ticket', 'made a ticket'],
+      ['outcome', 'huddle', 'huddle', 'started a huddle'],
     ]);
     const told = events.filter((event) => event.type === 'intake.item').map((event) => (event as { item: { status: string } }).item.status);
     expect(told).toEqual(['waiting', 'running', 'routed']);
@@ -144,7 +144,7 @@ describe('the intake engine', () => {
     ['its answer has no line out', { rule: answering, function: { decide: () => ({ answer: 'maybe', reason: 'unsure' }) } }, /answered "maybe", which has no line out/],
   ])('holds an item when %s', async (_, deciders, reason) => {
     const routed: string[] = [];
-    start({ deciders, outcomes: { ticket: () => (routed.push('x'), { status: 'routed', reason: 'ticket' }) } });
+    start({ deciders, outcomes: { huddle: () => (routed.push('x'), { status: 'routed', reason: 'huddle' }) } });
     const put = engine.put(flow.id, 'hook', item({ kind: 'bug', urgent: 'yes' }));
     await engine.idle();
     expect(routed).toEqual([]);
@@ -169,17 +169,17 @@ describe('the intake engine', () => {
     expect(store.steps(put.id)[1]).toMatchObject({ kind: 'rule', answer: null, ms: 5000 });
   });
 
-  it('holds a ticket or queue item while nothing here makes them, and one whose outcome fails', async () => {
+  it('holds a huddle or queue item while nothing here makes them, and one whose outcome fails', async () => {
     start();
     const put = engine.put(flow.id, 'hook', item({ kind: 'bug', urgent: 'yes' }));
     await engine.idle();
-    expect(store.item(put.id)).toMatchObject({ status: 'held', outcome: 'hold', reason: 'nothing here does ticket outcomes yet' });
+    expect(store.item(put.id)).toMatchObject({ status: 'held', outcome: 'hold', reason: 'nothing here does huddle outcomes yet' });
     await engine.stop();
 
-    start({ outcomes: { ticket: () => Promise.reject(new Error('the tracker is down')) } });
+    start({ outcomes: { huddle: () => Promise.reject(new Error('the tracker is down')) } });
     const failed = engine.put(flow.id, 'hook', item({ kind: 'bug', urgent: 'yes' }));
     await engine.idle();
-    expect(store.item(failed.id)).toMatchObject({ status: 'held', outcome: 'ticket', reason: 'it could not be routed: the tracker is down' });
+    expect(store.item(failed.id)).toMatchObject({ status: 'held', outcome: 'huddle', reason: 'it could not be routed: the tracker is down' });
   });
 
   it('keeps a paused flow’s items waiting, then runs them as it resumes', async () => {
@@ -239,11 +239,11 @@ describe('the intake engine', () => {
     expect(store.item(put.id)).toMatchObject({ status: 'held', version: 1, reason: 'urgent is no' });
   });
 
-  it('holds an item the daemon stopped as it was routed, so no second ticket is made', async () => {
+  it('holds an item the daemon stopped as it was routed, so no second huddle is started', async () => {
     const put = store.addItem(flow.id, 'hook', item({}));
-    store.startItem(put.id, 1, 'ticket');
+    store.startItem(put.id, 1, 'huddle');
     const routed: string[] = [];
-    start({ outcomes: { ticket: () => (routed.push('x'), { status: 'routed', reason: 'ticket' }) } });
+    start({ outcomes: { huddle: () => (routed.push('x'), { status: 'routed', reason: 'huddle' }) } });
     await engine.idle();
     expect(routed).toEqual([]);
     expect(store.item(put.id)).toMatchObject({ status: 'held', reason: 'the daemon stopped while it was being routed' });
@@ -283,7 +283,7 @@ describe('the intake engine', () => {
     engine.put(flow.id, 'hook', item({}));
     await flush();
     db.exec("DELETE FROM zones WHERE id = 'z'");
-    engine.onEvent({ type: 'zone.removed', id: 'z' });
+    engine.onEvent({ type: 'zone.removed', id: 'z', boardId: 'brd_test' });
     await engine.idle();
     expect(signal!.aborted).toBe(true);
     expect(logged).toEqual([]);
@@ -300,18 +300,18 @@ describe('the intake engine', () => {
 
   it('holds an item whose outcome runs out of time, telling it to let go', async () => {
     let signal: AbortSignal | undefined;
-    start({ outcomes: { ticket: (input) => ((signal = input.signal), new Promise(() => {})) }, stepTimeoutMs: 5000 });
+    start({ outcomes: { huddle: (input) => ((signal = input.signal), new Promise(() => {})) }, stepTimeoutMs: 5000 });
     const put = engine.put(flow.id, 'hook', item({ kind: 'bug', urgent: 'yes' }));
     await flush();
     clock.advance(5000);
     await engine.idle();
     expect(signal!.aborted).toBe(true);
-    expect(store.item(put.id)).toMatchObject({ status: 'held', outcome: 'ticket', reason: 'it could not be routed: it took longer than 5 s' });
+    expect(store.item(put.id)).toMatchObject({ status: 'held', outcome: 'huddle', reason: 'it may have been routed, as it took longer than 5 s: check before you let it go on' });
   });
 
   it('leaves an item at its outcome as the engine stops, and holds it when the engine starts again', async () => {
     let signal: AbortSignal | undefined;
-    start({ outcomes: { ticket: (input) => ((signal = input.signal), new Promise(() => {})) } });
+    start({ outcomes: { huddle: (input) => ((signal = input.signal), new Promise(() => {})) } });
     const put = engine.put(flow.id, 'hook', item({ kind: 'bug', urgent: 'yes' }));
     await flush();
     await engine.stop();

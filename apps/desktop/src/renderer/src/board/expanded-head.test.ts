@@ -26,6 +26,11 @@ describe("an expanded tile's header", () => {
     expect(headButtons({ shell: { id: 's1' } as Shell }).closer).toBe('collapse');
   });
 
+  it('ends in nothing for a huddle resting in its terminal, a tile and not expanded, but in Unpin once it is pinned there', () => {
+    expect(headButtons({ agent: { ...galleryAgent('waiting'), pinnedExpanded: false } }, 'window', true).closer).toBeNull();
+    expect(headButtons({ agent: { ...galleryAgent('waiting'), pinnedExpanded: true } }, 'window', true).closer).toBe('unpin');
+  });
+
   it("opens an agent's pop-up from ⤢ under the pop-up's setting, and its session window under the others", () => {
     const agent = { agent: galleryAgent('waiting') };
     expect(headButtons(agent, 'popup').maximise).toMatchObject({ label: 'Open the pop-up', open: 'popUp', path: 'popUp' });

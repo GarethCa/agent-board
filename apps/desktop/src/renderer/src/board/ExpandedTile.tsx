@@ -19,7 +19,8 @@ import { STATE_LABELS } from '../states';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { Button, IconButton, PopOutButton, StatusPill, Tag } from '../ui';
 import { EXPANDED_MAX_SIZE, EXPANDED_MIN_SIZE, EXPANDED_SIZE, isNarrowTile, resizeAllowed, type ExpandedParent } from './expanded';
-import { AgentView } from './agent-view/AgentView';
+import { AgentView, PopUpBoardContext } from './agent-view/AgentView';
+import { useHuddleView } from './huddle-parts';
 import type { PopUpSplitting } from './agent-view/use-agent-view-row';
 import { BackToTileButton } from './BackToTile';
 import { headButtons, headDoubleClick } from './expanded-head';
@@ -52,7 +53,7 @@ export function ExpandedTile(props: TileProps & { parent: ExpandedParent }) {
 }
 
 function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedParent }) {
-  const { collapse, expand, resizeExpanded, maximise, popUp, popOutAgent, popOutShell, deleteShell, dismissExternal, setPinnedExpanded } = useContext(TileActionsContext);
+  const { collapse, expand, resizeExpanded, maximise, popUp, popOutAgent, popOutShell, deleteShell, dismissExternal, setPinnedExpanded, setHuddleView } = useContext(TileActionsContext);
   const shows = useNeedsYouShows();
   const simplified = useSimplified();
   const clickOpens = useContext(ClickOpensContext);
@@ -62,8 +63,14 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
   const resizeStart = useRef({ x: 0, y: 0 });
   const { agent, shell, external } = tile;
   const root = useRef<HTMLElement>(null);
+  // A huddle's: its chat's view with its Board and the helpers it opens (`helpers` is the huddle's own).
+  const board = useContext(PopUpBoardContext);
+  const { helpers } = tile;
+  // A huddle resting in its terminal view goes back to its card, by hand; anything else collapses.
+  const restsOpen = useHuddleView(id) === 'terminal' && helpers !== undefined;
+  const leave = (via: 'leaveKeys' | 'button') => (restsOpen ? setHuddleView(id, 'card') : collapse(id, via));
   // Esc from its header (⌘J has the focus there), or ⌘Esc from anywhere in it: collapsed, the focus on its tile.
-  useLeaveKeys(root, () => collapse(id, 'leaveKeys'));
+  useLeaveKeys(root, () => leave('leaveKeys'));
   // A tile too narrow for the shelves beside a terminal opens them on the rail, for itself alone: the choice every window
   // and tile shares is not changed by it. Asked as its pop-up's body first lays out, before this tile's own ref is set,
   // it measures its node, which is in the page by then.
@@ -89,7 +96,7 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
   // Pinned expanded, it stays open where it is, at its size: no drag or resize moves it, and Unpin stands where Collapse
   // was. Its window and pop-out still open, and it is back where it was, pinned, once they close.
   const pinned = agent?.pinnedExpanded === true;
-  const { maximise: maximiseButton, popOut: popOutButton, closer } = headButtons(tile, clickOpens);
+  const { maximise: maximiseButton, popOut: popOutButton, closer } = headButtons(tile, clickOpens, restsOpen);
   const headOpens = headDoubleClick(clickOpens, tile);
   // On the header's own ground, not its buttons, its name or its chips.
   const onHeadDoubleClick = (event: MouseEvent) => {
@@ -123,9 +130,9 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
       {popOutButton && popOut && <PopOutButton onClick={popOut} />}
     </>
   );
-  // Pinned, its pin, shown on, stands where Collapse was: the one way to unpin it from here.
-  const closing =
-    closer === 'unpin' ? (
+  // Pinned, its pin, shown on, stands where Collapse was: the one way to unpin it from here. A huddle resting in its
+  // terminal has no Collapse: Esc, or its ⋯, puts it back to its card.
+  const closing = closer === 'unpin' ? (
       <IconButton
         icon={<Pin />}
         size="sm"
@@ -135,8 +142,8 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
         tooltip="Pinned expanded. Unpin: then it can be collapsed, moved and resized"
         onClick={() => setPinnedExpanded(agent!.sessionId, false)}
       />
-    ) : (
-      <BackToTileButton from={root} leave={() => collapse(id, 'button')} label="Collapse" />
+    ) : closer === null ? null : (
+      <BackToTileButton from={root} leave={() => leave('button')} label="Collapse" />
     );
   return (
     <section
@@ -146,6 +153,8 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
       data-pinned={pinned || undefined}
       data-harness={harness}
       data-session-id={agent?.sessionId}
+      // A huddle's: resting in its terminal view, or its card opened in place.
+      data-huddle-open={helpers === undefined ? undefined : restsOpen ? 'terminal' : 'card'}
       data-shell-id={shell?.id}
       data-external-id={external?.id}
       // A tab, pane or shell tile dropped on it, header too, joins its tabs.
@@ -159,9 +168,13 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
       {agent ? (
         // An agent's is its pop-up, tile-sized: the same header, switch, tab row, + and ⋯, with no split.
         <AgentView
+          // A huddle's view is not a lone agent's, even of the same agent: a new one as its chat becomes a huddle or stops.
+          key={helpers === undefined ? 'agent' : 'huddle'}
           agent={agent}
+          helpers={helpers}
+          board={helpers === undefined ? undefined : board}
           nodeId={id}
-          onClose={() => collapse(id, 'button')}
+          onClose={() => leave('button')}
           root={root}
           splitting={NO_SPLIT}
           frame={{

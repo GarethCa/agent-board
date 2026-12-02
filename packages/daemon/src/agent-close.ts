@@ -1,11 +1,11 @@
 /**
  * Closing or deleting an agent, one way wherever it is asked for: the app's Delete, an agent's close or remove, a
- * crew's close, the merge gate's cleanup. A ticket's chat goes after its helpers (each with its own reviewers), then
+ * crew's close, the merge gate's cleanup. A huddle's chat goes after its helpers (each with its own reviewers), then
  * its reviewers, then the chat itself. Unsaved work is judged by one rule, `unsavedOf`, before any agent goes.
  */
 import { AGENT_ERROR, type Agent, type ClosedKept } from './protocol.ts';
 import { RpcMethodError } from './rpc.ts';
-import { helpersOf } from './ticket-tiles.ts';
+import { helpersOf } from './huddles.ts';
 import { unsavedWork } from './worktrees.ts';
 
 /** How a close or delete goes. */
@@ -27,7 +27,7 @@ export interface CloseHow {
   /** Its own worktree and branch, kept whatever they hold: the app's Delete that keeps the worktree, or the merge gate's call. */
   keep?: { worktree: boolean; branch: boolean };
   /**
-   * How a ticket's helpers go: refused by their unsaved work, as by default, or as the chat goes, which the user's own
+   * How a huddle's helpers go: refused by their unsaved work, as by default, or as the chat goes, which the user's own
    * forced Delete, or Delete that keeps the worktree, asks.
    */
   helpers?: 'refuse' | 'as-agent';

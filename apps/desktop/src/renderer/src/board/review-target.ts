@@ -11,7 +11,9 @@ export function reviewable(zone: Zone | undefined, agents: readonly Agent[]): Ag
  * share (an agent dragged in keeps its repo). Its zone's own repo needs no naming. With none picked, the zone's repo's
  * checked-out branch.
  */
-export function reviewSpawn(zone: Zone | undefined, reviewed: Agent | undefined): Pick<SpawnAgentParams, 'baseBranch' | 'repo'> {
+export function reviewSpawn(zone: Zone | undefined, reviewed: Agent | undefined): Pick<SpawnAgentParams, 'baseBranch' | 'baseAgent' | 'repo'> {
   if (reviewed === undefined) return {};
-  return reviewed.repoRoot === zone?.repoRoot ? { baseBranch: reviewed.branch } : { baseBranch: reviewed.branch, repo: { path: reviewed.repoRoot } };
+  // The agent too, so a reviewer of a huddle's agent goes inside that huddle, as from `agent-board new --base agent:<ref>`.
+  const base = { baseBranch: reviewed.branch, baseAgent: reviewed.sessionId };
+  return reviewed.repoRoot === zone?.repoRoot ? base : { ...base, repo: { path: reviewed.repoRoot } };
 }

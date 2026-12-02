@@ -23,15 +23,15 @@ vi.mock('../ui', async (original) => ({
     return null;
   },
 }));
-vi.mock('./TicketWatches', () => ({ TicketWatchesPopover: () => null }));
+vi.mock('./HuddleWatches', () => ({ HuddleWatchesPopover: () => null }));
 vi.mock('../design', async (original) => ({ ...(await original<object>()), useSimplified: () => design.simplified }));
 
-const { AgentViewMenu, NO_MENU_HOOKS, TabContextMenu, TabMoreMenu, TicketMoreMenu } = await import('./agent-view/AgentViewMenu');
+const { AgentViewMenu, NO_MENU_HOOKS, TabContextMenu, TabMoreMenu, HuddleMoreMenu } = await import('./agent-view/AgentViewMenu');
 const { AgentContextMenu } = await import('./agent-tile-menu');
 
 const pr: PullRequest = { number: 7, title: 'Fix it', url: 'https://github.com/o/r/pull/7', state: 'open', checks: 'passing' };
 const agent: Agent = { ...galleryAgent('running'), name: 'Builder', worktree: '/w/builder', pullRequests: [pr] };
-const chat: Agent = { ...agent, ticketChat: true, chatKind: 'implementer' };
+const chat: Agent = { ...agent, huddleChat: true, chatKind: 'implementer' };
 
 /** The ids of the rows a component hands its menu as it draws. */
 function rowsOf(element: ReturnType<typeof createElement>): string[] {
@@ -60,10 +60,10 @@ describe("each agent ⋯ asks for its own place's rows", () => {
     expect(header).toEqual(['pr-7', ...rowsOf(createElement(TabMoreMenu, { agent, nodeId: 'n1', menu: NO_MENU_HOOKS() }))]);
   });
 
-  it("a ticket's pop-up ⋯: the ticket's rows, and the chat's own without Open, Pop out or Rename", () => {
-    const ids = top(rowsOf(createElement(TicketMoreMenu, { chat, helpers: [], nodeId: 'n1', name: 'T-1' })));
-    expect(ids[0]).toBe('ticket-board');
-    expect(ids.at(-1)).toBe('close-ticket');
+  it("a huddle's pop-up ⋯: the huddle's rows, and the chat's own without Open, Pop out or Rename", () => {
+    const ids = top(rowsOf(createElement(HuddleMoreMenu, { chat, helpers: [], nodeId: 'n1', name: 'T-1', rename: () => {} })));
+    expect(ids[0]).toBe('huddle-board');
+    expect(ids.at(-1)).toBe('close-huddle');
     for (const own of ['open', 'pop-out', 'rename', 'expand']) expect(ids).not.toContain(own);
   });
 

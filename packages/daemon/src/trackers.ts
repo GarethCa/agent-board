@@ -80,6 +80,8 @@ export interface TrackerHost {
    * scope (the configured tracker), or the tracker has no such issue.
    */
   linkTarget(ref: LinkTrackerRef): Promise<{ title: string; state: string } | undefined>;
+  /** An issue already read once (an agent's), read again from its provider's tracker; `invalidParams` if it is gone. */
+  issueById(issue: { provider: TrackerProvider; id: string }): Promise<TrackerIssue>;
   /** The labels of an issue in its provider's tracker, or undefined if it has no such issue. */
   issueLabels(issue: { provider: TrackerProvider; id: string }): Promise<string[] | undefined>;
   /** Comments on the issue, through its provider. */
@@ -161,6 +163,12 @@ export function createTrackerHost(options: TrackerHostOptions): TrackerHost {
         const client = await tracker(issue.provider);
         if (client.issueLabels === undefined) throw invalidParams(`${providerName(issue.provider)} can't say an issue's labels`);
         return client.issueLabels(issue.id);
+      }),
+    issueById: ({ provider, id }) =>
+      call(async () => {
+        const found = await (await tracker(provider)).getIssue(id);
+        if (found === undefined) throw invalidParams(`${providerName(provider)} has no issue ${id}`);
+        return found;
       }),
     comment: (issue, body) => call(async () => (await tracker(issue.provider)).comment(issue.id, body)),
     comments: (issue) => call(async () => (await tracker(issue.provider)).comments(issue.id)),

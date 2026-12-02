@@ -4,7 +4,7 @@ import { BUILT_IN_PREFABS, parsePrefab, prefabFile } from '../src/crew-prefabs.t
 import { checkGraph } from '../src/prefab-checks.ts';
 import { graphFromStarts, graphOf, roundLimitOf, unrunnable } from '../src/prefab-graph.ts';
 import { normaliseWritesPath } from '../src/prefab-paths.ts';
-import { withTicketChat } from '../src/ticket-tiles.ts';
+import { withHuddleChat } from '../src/huddles.ts';
 
 /** A small valid file, as a person might write it by hand. */
 const pairFile = () => ({
@@ -66,10 +66,10 @@ describe('a crew prefab file', () => {
     });
   });
 
-  it('writes a version 2 file that reads back as the same prefab', () => {
+  it('writes a version 3 file for a huddle, else version 2, that reads back as the same prefab', () => {
     for (const prefab of BUILT_IN_PREFABS) {
       const text = prefabFile(prefab);
-      expect(JSON.parse(text).agentBoardCrewPrefab).toBe(2);
+      expect(JSON.parse(text).agentBoardCrewPrefab).toBe(prefab.onBoard === 'huddle' ? 3 : 2);
       expect(JSON.parse(text)).not.toHaveProperty('roundLimit');
       expect(JSON.parse(text).members[0]).not.toHaveProperty('starts');
       expect(parsePrefab(text)).toEqual(prefab);
@@ -77,21 +77,21 @@ describe('a crew prefab file', () => {
     }
   });
 
-  it('ships the eight built-ins, Solo agent with one member, Lead and crew with member tiles, and the tickets as ticket tiles', () => {
+  it('ships the eight built-ins, Plain agent with one member, Lead and crew with member tiles, and the huddles', () => {
     expect(BUILT_IN_PREFABS.map((prefab) => prefab.name)).toEqual([
-      'Solo agent',
+      'Plain agent',
       'Implementer + reviewer',
       'Implementer + code + design reviewers',
       'Spike + reviewer',
       'Lead and crew',
-      'Ticket',
+      'Huddle',
       'Design, build, review',
       'Just the chat',
     ]);
     expect(BUILT_IN_PREFABS[0]!.members).toHaveLength(1);
     expect(BUILT_IN_PREFABS.filter((prefab) => prefab.onBoard === 'tiles').map((prefab) => prefab.name)).toEqual(['Lead and crew']);
-    expect(BUILT_IN_PREFABS.filter((prefab) => prefab.onBoard === 'ticket').map((prefab) => [prefab.name, prefab.ticketChat])).toEqual([
-      ['Ticket', 'implementer'],
+    expect(BUILT_IN_PREFABS.filter((prefab) => prefab.onBoard === 'huddle').map((prefab) => [prefab.name, prefab.huddleChat])).toEqual([
+      ['Huddle', 'implementer'],
       ['Design, build, review', 'lead'],
       ['Just the chat', 'implementer'],
     ]);
@@ -100,7 +100,7 @@ describe('a crew prefab file', () => {
   it('refuses what is not a prefab file, or one from a newer app', () => {
     expect(() => parsePrefab('{nope')).toThrow(/not JSON/);
     expect(refusal({ ...pairFile(), agentBoardCrewPrefab: undefined })).toMatch(/not a crew prefab file/);
-    expect(refusal({ ...pairGraph(), agentBoardCrewPrefab: 3 })).toMatch(/newer version of agent-board \(file version 3\)/);
+    expect(refusal({ ...pairGraph(), agentBoardCrewPrefab: 4 })).toMatch(/newer version of agent-board \(file version 4\)/);
   });
 
   it('never carries a prompt, issue, repo, branch, key or anything else it doesn’t know', () => {
@@ -169,30 +169,41 @@ describe('a crew prefab file', () => {
   });
 });
 
-describe("a ticket prefab's chat", () => {
+describe("a huddle prefab's chat", () => {
   const named = (name: string) => BUILT_IN_PREFABS.find((prefab) => prefab.name === name)!;
   const shape = (prefab: ReturnType<typeof named>) => prefab.members.map((member) => [member.id, member.role, member.starts]);
 
-  it('is written in its file, the implementer when unset, and only a ticket prefab has one', () => {
-    const ticket = named('Ticket');
-    expect(JSON.parse(prefabFile({ ...ticket, ticketChat: undefined })).ticketChat).toBe('implementer');
-    expect(parsePrefab(prefabFile(named('Design, build, review'))).ticketChat).toBe('lead');
-    expect(JSON.parse(prefabFile(named('Lead and crew')))).not.toHaveProperty('ticketChat');
-    expect(refusal({ ...pairFile(), ticketChat: 'lead' })).toMatch(/only a prefab that starts inside a ticket tile has a ticket chat/);
-    expect(() => parsePrefab(prefabFile({ ...ticket, ticketChat: 'boss' as never }))).toThrow(/ticketChat is implementer or lead/);
+  it('is written in its file, the implementer when unset, and only a huddle prefab has one', () => {
+    const huddle = named('Huddle');
+    expect(JSON.parse(prefabFile({ ...huddle, huddleChat: undefined })).huddleChat).toBe('implementer');
+    expect(parsePrefab(prefabFile(named('Design, build, review'))).huddleChat).toBe('lead');
+    expect(JSON.parse(prefabFile(named('Lead and crew')))).not.toHaveProperty('huddleChat');
+    expect(refusal({ ...pairGraph(), agentBoardCrewPrefab: 3, huddleChat: 'lead' })).toMatch(/only a prefab that starts inside a huddle has a huddle chat/);
+    expect(() => parsePrefab(prefabFile({ ...huddle, huddleChat: 'boss' as never }))).toThrow(/huddleChat is implementer or lead/);
+  });
+
+  it('reads a version 2 file\'s "ticket" and ticketChat as a huddle and its chat, and writes them back as version 3', () => {
+    const old = JSON.parse(prefabFile(named('Design, build, review')));
+    delete old.huddleChat;
+    const read = parsePrefab(JSON.stringify({ ...old, agentBoardCrewPrefab: 2, onBoard: 'ticket', ticketChat: 'lead' }));
+    expect(read).toEqual(named('Design, build, review'));
+    expect(read).toMatchObject({ onBoard: 'huddle', huddleChat: 'lead' });
+    const written = JSON.parse(prefabFile(read));
+    expect(written).toMatchObject({ agentBoardCrewPrefab: 3, onBoard: 'huddle', huddleChat: 'lead' });
+    expect(written).not.toHaveProperty('ticketChat');
   });
 
   it('as the implementer builds: a builder the chat would start goes, and a leading chat builds instead', () => {
-    expect(shape(withTicketChat(named('Design, build, review'), 'implementer'))).toEqual([
+    expect(shape(withHuddleChat(named('Design, build, review'), 'implementer'))).toEqual([
       ['chat', 'implementer', 'prompt'],
       ['design', 'designer', 'lead'],
       ['review', 'reviewer', 'lead'],
     ]);
-    expect(withTicketChat(named('Ticket'), 'implementer')).toEqual(named('Ticket'));
+    expect(withHuddleChat(named('Huddle'), 'implementer')).toEqual(named('Huddle'));
     // Its first builder's place, and only that one: a second builder stays a helper.
     const two = named('Design, build, review');
     const second = { ...two.members.find((each) => each.id === 'build')!, id: 'build-2', name: 'second builder' };
-    expect(shape(withTicketChat({ ...two, members: [...two.members, second] }, 'implementer'))).toEqual([
+    expect(shape(withHuddleChat({ ...two, members: [...two.members, second] }, 'implementer'))).toEqual([
       ['chat', 'implementer', 'prompt'],
       ['design', 'designer', 'lead'],
       ['review', 'reviewer', 'lead'],
@@ -201,14 +212,14 @@ describe("a ticket prefab's chat", () => {
   });
 
   it('as its own lead leads, and starts a builder before its reviewers when the prefab has none', () => {
-    const lead = withTicketChat(named('Ticket'), 'lead');
-    expect(lead.ticketChat).toBe('lead');
+    const lead = withHuddleChat(named('Huddle'), 'lead');
+    expect(lead.huddleChat).toBe('lead');
     expect(shape(lead)).toEqual([
       ['chat', 'orchestrator', 'prompt'],
       ['build', 'implementer', 'lead'],
       ['review', 'reviewer', 'lead'],
     ]);
-    expect(withTicketChat(named('Design, build, review'), 'lead')).toEqual(named('Design, build, review'));
+    expect(withHuddleChat(named('Design, build, review'), 'lead')).toEqual(named('Design, build, review'));
     expect(parsePrefab(prefabFile(lead))).toEqual(lead);
   });
 });
@@ -265,11 +276,11 @@ describe('a version 1 file, converted on read', () => {
     ]);
   });
 
-  it('gives a ticket prefab a ticket input into its chat', () => {
-    const ticket = graph(v1([{ id: 'chat', role: 'implementer' }, { id: 'rev', role: 'reviewer', starts: 'lead' }], { onBoard: 'ticket', ticketChat: 'implementer' }));
-    expect(ticket.inputs.map((input) => input.kind)).toEqual(['prompt', 'ticket', 'end']);
-    expect(ticket.lines).toContainEqual({ from: 'ticket', to: 'chat' });
-    expect(ticket.lines).toContainEqual({ from: 'chat', to: 'rev', lead: true });
+  it('gives a huddle prefab, written with its old name "ticket", a ticket input into its chat', () => {
+    const huddle = graph(v1([{ id: 'chat', role: 'implementer' }, { id: 'rev', role: 'reviewer', starts: 'lead' }], { onBoard: 'ticket', ticketChat: 'implementer' }));
+    expect(huddle.inputs.map((input) => input.kind)).toEqual(['prompt', 'ticket', 'end']);
+    expect(huddle.lines).toContainEqual({ from: 'ticket', to: 'chat' });
+    expect(huddle.lines).toContainEqual({ from: 'chat', to: 'rev', lead: true });
   });
 
   it('picks ids for its inputs and loop gate that no member has', () => {
@@ -278,7 +289,7 @@ describe('a version 1 file, converted on read', () => {
     expect(clash.gates.map((gate) => gate.id)).toEqual(['loop-2']);
   });
 
-  it('keeps the round limit between 1 and 10, and saves as version 2', () => {
+  it('keeps the round limit between 1 and 10, and saves a crew with no huddle as version 2', () => {
     expect(refusal({ ...pairFile(), roundLimit: 11 })).toMatch(/round limit is a whole number from 1 to 10/);
     const saved = JSON.parse(prefabFile(parsePrefab(JSON.stringify({ ...pairFile(), roundLimit: 4 }))));
     expect(saved.agentBoardCrewPrefab).toBe(2);
@@ -525,11 +536,12 @@ describe('a version 2 file', () => {
     expect(refusal(edit((file) => file.inputs.push({ id: 'Bad Id', kind: 'user' })))).toMatch(/id is lowercase letters, digits and dashes/);
   });
 
-  it('lets only an orchestrator or a ticket’s chat draw a lead line', () => {
+  it('lets only an orchestrator or a huddle’s chat draw a lead line', () => {
     const led = (role: string, onBoard: string) => ({
       ...pairGraph(),
+      agentBoardCrewPrefab: 3,
       onBoard,
-      ...(onBoard === 'ticket' ? { ticketChat: 'implementer' } : {}),
+      ...(onBoard === 'huddle' ? { huddleChat: 'implementer' } : {}),
       members: [{ id: 'chat', role }, { id: 'help', role: 'reviewer' }],
       gates: [],
       lines: [
@@ -539,8 +551,8 @@ describe('a version 2 file', () => {
       ],
     });
     expect(parsePrefab(JSON.stringify(led('orchestrator', 'tiles'))).members.map((member) => member.starts)).toEqual(['prompt', 'lead']);
-    expect(parsePrefab(JSON.stringify(led('implementer', 'ticket'))).members.map((member) => member.starts)).toEqual(['prompt', 'lead']);
-    expect(refusal(led('implementer', 'card'))).toMatch(/chat → help is a lead line, so chat is an orchestrator or the ticket's chat/);
+    expect(parsePrefab(JSON.stringify(led('implementer', 'huddle'))).members.map((member) => member.starts)).toEqual(['prompt', 'lead']);
+    expect(refusal(led('implementer', 'card'))).toMatch(/chat → help is a lead line, so chat is an orchestrator or the huddle's chat/);
   });
 
   it('defaults each member’s branch by its role: a maker’s own, everyone else’s the crew’s', () => {
@@ -761,11 +773,11 @@ describe("a lead's round limit, on its lead", () => {
     expect(parsePrefab(prefabFile(parsePrefab(prefabFile(v1)))).roundLimit).toBe(6);
   });
 
-  it('writes the limit on the lead of a built-in lead crew and a ticket’s chat, and on no one in a crew with a loop gate', () => {
+  it('writes the limit on the lead of a built-in lead crew and a huddle’s chat, and on no one in a crew with a loop gate', () => {
     expect(file('Lead and crew', 5).members[0]).toMatchObject({ role: 'orchestrator', rounds: 5 });
     expect(parsePrefab(JSON.stringify(file('Lead and crew', 5))).roundLimit).toBe(5);
-    const ticket = BUILT_IN_PREFABS.find((prefab) => prefab.onBoard === 'ticket')!;
-    const chat = JSON.parse(prefabFile({ ...ticket, roundLimit: 7 }));
+    const huddle = BUILT_IN_PREFABS.find((prefab) => prefab.onBoard === 'huddle')!;
+    const chat = JSON.parse(prefabFile({ ...huddle, roundLimit: 7 }));
     expect(chat.members.filter((member: { rounds?: number }) => member.rounds !== undefined)).toHaveLength(1);
     expect(parsePrefab(JSON.stringify(chat)).roundLimit).toBe(7);
     expect(file('Implementer + reviewer').members.some((member) => 'rounds' in member)).toBe(false);

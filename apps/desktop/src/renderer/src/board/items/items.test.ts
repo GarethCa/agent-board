@@ -11,9 +11,10 @@ const size = { width: 100, height: 100 };
 
 const item = (overrides: Partial<BoardItem> = {}): BoardItem => ({
   id: 'i1',
+  boardId: 'brd_test',
   kind: 'sticky',
   zoneId: null,
-  ticket: null,
+  huddle: null,
   x: 10,
   y: 20,
   width: 100,
@@ -130,23 +131,23 @@ describe('withItem', () => {
 describe('withItemChange', () => {
   const zone = { id: 'a', type: 'zone', position: { x: 0, y: 0 }, data: {} };
 
-  it("never draws an item on a ticket's own board, and takes one moved there off this board", () => {
-    expect(withItemChange([zone], { type: 'item.updated', item: item({ ticket: 'chat-1' }) })).toEqual([zone]);
+  it("never draws an item on a huddle's own board, and takes one moved there off this board", () => {
+    expect(withItemChange([zone], { type: 'item.updated', item: item({ huddle: 'chat-1' }) })).toEqual([zone]);
     const shown = withItemChange([zone], { type: 'item.updated', item: item() });
     expect(shown.map((node) => node.id)).toEqual(['a', 'item:i1']);
-    expect(withItemChange(shown, { type: 'item.updated', item: item({ ticket: 'chat-1', x: 0, y: 0 }) })).toEqual([zone]);
-    expect(withItemChange(shown, { type: 'item.removed', id: 'i1', ticket: null })).toEqual([zone]);
+    expect(withItemChange(shown, { type: 'item.updated', item: item({ huddle: 'chat-1', x: 0, y: 0 }) })).toEqual([zone]);
+    expect(withItemChange(shown, { type: 'item.removed', id: 'i1', huddle: null, boardId: 'brd_test' })).toEqual([zone]);
   });
 
-  it("on a ticket's own board, draws only that ticket's items, and takes one moved to another board off it", () => {
+  it("on a huddle's own board, draws only that huddle's items, and takes one moved to another board off it", () => {
     const none: Node[] = [];
     expect(withItemChange(none, { type: 'item.updated', item: item() }, 'chat-1')).toEqual([]);
-    expect(withItemChange(none, { type: 'item.updated', item: item({ ticket: 'chat-2' }) }, 'chat-1')).toEqual([]);
-    const shown = withItemChange(none, { type: 'item.updated', item: item({ ticket: 'chat-1' }) }, 'chat-1');
+    expect(withItemChange(none, { type: 'item.updated', item: item({ huddle: 'chat-2' }) }, 'chat-1')).toEqual([]);
+    const shown = withItemChange(none, { type: 'item.updated', item: item({ huddle: 'chat-1' }) }, 'chat-1');
     expect(shown.map((node) => node.id)).toEqual(['item:i1']);
     expect(withItemChange(shown, { type: 'item.updated', item: item() }, 'chat-1')).toEqual([]);
-    expect(withItemChange(shown, { type: 'item.updated', item: item({ ticket: 'chat-2' }) }, 'chat-1')).toEqual([]);
-    expect(withItemChange(shown, { type: 'item.removed', id: 'i1', ticket: 'chat-1' }, 'chat-1')).toEqual([]);
+    expect(withItemChange(shown, { type: 'item.updated', item: item({ huddle: 'chat-2' }) }, 'chat-1')).toEqual([]);
+    expect(withItemChange(shown, { type: 'item.removed', id: 'i1', huddle: 'chat-1', boardId: 'brd_test' }, 'chat-1')).toEqual([]);
   });
 });
 

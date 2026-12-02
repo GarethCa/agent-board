@@ -4,6 +4,7 @@ import { LOST_START_ERROR, withListedStarts, withStartChange } from './use-agent
 
 const start = (sessionId: string, fields: Partial<AgentStart> = {}): AgentStart => ({
   sessionId,
+  boardId: 'brd_test',
   zoneId: 'z',
   position: null,
   name: sessionId,
@@ -11,6 +12,7 @@ const start = (sessionId: string, fields: Partial<AgentStart> = {}): AgentStart 
   model: null,
   effort: null,
   spawnedBy: null,
+  huddleChat: false,
   steps: [{ kind: 'worktree', state: 'now', detail: null }],
   error: null,
   confirm: false,

@@ -11,7 +11,7 @@ import { isSessionTile, isZone, type BoardNode } from './tiles';
 export const FINISHED_IN_BAND = 'finished-in-band';
 
 /** Which ticket an agent works on, as its band is: its issue, or else the chat it helps (or its own session). */
-const ticketOf = (agent: Agent): string => (agent.issue === null ? `agent:${agent.ticket ?? agent.sessionId}` : `issue:${agent.issue.id}`);
+const ticketOf = (agent: Agent): string => (agent.issue === null ? `agent:${agent.huddle ?? agent.sessionId}` : `issue:${agent.issue.id}`);
 
 /** Every ticket of a Spine zone with an agent still going, as `<zone node id> <ticket>`. */
 function goingTickets(nodes: readonly BoardNode[]): Set<string> {

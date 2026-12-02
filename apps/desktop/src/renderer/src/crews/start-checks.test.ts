@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardItem, LibraryPrefab, Zone, ZoneTracker } from '@agent-board/daemon/protocol';
-import { crewQueues, crewStartBlock, runsAgain, takesQueue, takesTicket, ticketLookupHint, ticketStartBlock } from './start-checks';
+import { crewQueues, crewStartBlock, runsAgain, takesQueue, takesTicket, ticketLookupHint, huddleStartBlock } from './start-checks';
 
 const zone = (fields: Partial<Zone> = {}): Zone => ({ id: 'z1', name: 'web', repoRoot: '/code/web', defaultRepo: null, tracker: null, ...fields }) as Zone;
 const group = zone({ id: 'g1', name: 'Local Banking', repoRoot: null });
@@ -77,21 +77,21 @@ describe('a prefab that takes a queue', () => {
   });
 });
 
-describe('the New ticket sheet’s Start ticket', () => {
+describe('the New huddle sheet’s Start huddle', () => {
   const filled = { zones: [group], zone: group, repo: '/code/bank', prompt: '', ticket: 'ABC-12', preset: true };
 
   it('starts in a group with no repo once its repo is chosen', () => {
-    expect(ticketStartBlock(filled)).toBeUndefined();
-    expect(ticketStartBlock({ ...filled, repo: undefined })?.box).toBe('repo');
+    expect(huddleStartBlock(filled)).toBeUndefined();
+    expect(huddleStartBlock({ ...filled, repo: undefined })?.box).toBe('repo');
   });
 
   it('says to pick its helpers when no preset is picked', () => {
-    expect(ticketStartBlock({ ...filled, preset: false })).toEqual({ box: 'helpers', reason: 'Pick its helpers.' });
+    expect(huddleStartBlock({ ...filled, preset: false })).toEqual({ box: 'helpers', reason: 'Pick its helpers.' });
   });
 
   it('wants its ticket or its prompt', () => {
-    expect(ticketStartBlock({ ...filled, ticket: ' ' })?.box).toBe('work');
-    expect(ticketStartBlock({ ...filled, ticket: '', prompt: 'Add a footer' })).toBeUndefined();
+    expect(huddleStartBlock({ ...filled, ticket: ' ' })?.box).toBe('work');
+    expect(huddleStartBlock({ ...filled, ticket: '', prompt: 'Add a footer' })).toBeUndefined();
   });
 });
 

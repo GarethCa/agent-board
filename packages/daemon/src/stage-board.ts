@@ -12,7 +12,7 @@ import { isOrchestratorRole, startedByHand, type Agent, type ArrangeSpacing, typ
 import { CARRYING_ON_STATES } from './human-status.ts';
 import { cardHeight, CARD_GAP, DONE_FOLD_HEIGHT, needsUser, SHELF_STAGES, stageOf, type ShelfStage } from './shelf-layout.ts';
 import { SPINE_GAPS } from './spine-layout.ts';
-import { heldByTicket } from './ticket-tiles.ts';
+import { heldByHuddle } from './huddles.ts';
 import { workTilesOf } from './work-units.ts';
 
 /** The item kind a stage board is. */
@@ -78,8 +78,8 @@ export const leads = (agent: Agent): boolean => isOrchestratorRole(agent.roleNam
 
 /**
  * The session ids of the agents the stage board of zone `zoneId` holds, in the board's order: its agents but its leads,
- * those the user started by hand only once dragged in, and none dragged out. Never a ticket's helpers in its chat's zone,
- * which their ticket holds: its chat goes on as one.
+ * those the user started by hand only once dragged in, and none dragged out. Never a huddle's helpers in its chat's zone,
+ * which their huddle holds: its chat goes on as one.
  */
 export function stageBoardMembers(agents: readonly Agent[], zoneId: string, data: Pick<StageBoardData, 'joined' | 'left'>): string[] {
   return agents
@@ -87,7 +87,7 @@ export function stageBoardMembers(agents: readonly Agent[], zoneId: string, data
       (agent) =>
         agent.zoneId === zoneId &&
         !leads(agent) &&
-        !heldByTicket(agent, agents) &&
+        !heldByHuddle(agent, agents) &&
         (!startedByHand(agent) || data.joined.includes(agent.sessionId)) &&
         !data.left.includes(agent.sessionId),
     )

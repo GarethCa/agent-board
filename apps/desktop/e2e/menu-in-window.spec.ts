@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { launch, SHELL_ENV } from './agent-helpers.ts';
-import { centreOf, drag, settledBox } from './board-helpers.ts';
+import { centreOf, drag, settledBox, untilStill, viewSettled } from './board-helpers.ts';
 import { addEmptyZone, removeDataDir, tempDataDir, test } from './launch.ts';
 
 // A zone's ⋯ opens wholly inside the window wherever the zone is, its menu drags by its head and never out of the
@@ -16,6 +16,8 @@ const SIZE = { width: 1100, height: 720 };
 
 /** Moves the zone named `name` so its ⋯ sits at `at` on screen, by its stored place. */
 async function putOptionsAt(page: Page, name: string, options: Locator, at: Point): Promise<void> {
+  // From where the ⋯ is once the view holds still: a zone just added moves the view to it.
+  await viewSettled(page);
   const now = centreOf(await settledBox(options));
   const scale = await page.locator('.react-flow__viewport').evaluate((element) => new DOMMatrix(getComputedStyle(element).transform).a);
   await page.evaluate(
@@ -29,6 +31,15 @@ async function putOptionsAt(page: Page, name: string, options: Locator, at: Poin
 }
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/**
+ * Waits until the open menu holds still for longer than a second. A menu whose button went out of the window and came
+ * back follows it on its next look, which can be up to a second later. Where it settles depends on the room it had
+ * there, which caps its height, so it can be another place beside its button than the one it first opened at.
+ */
+async function heldStill(menu: Locator): Promise<void> {
+  await untilStill(async () => JSON.stringify(await menu.boundingBox()), { every: 1_200, timeout: 10_000 });
+}
 
 /** The corner kept clear round the traffic lights, read as the app reads it: undefined where there are none. */
 async function lightsZone(page: Page): Promise<{ right: number; bottom: number } | undefined> {
@@ -92,6 +103,8 @@ test("a zone's menu opens inside the window at its edges, drags by its head and 
     await putOptionsAt(window, 'Edge', options, { x: 400, y: -40 });
     await expectInside(window, await settledBox(menu), 'its button gone out of the top');
     await putOptionsAt(window, 'Edge', options, { x: 400, y: 260 });
+    await heldStill(menu);
+    await expectInside(window, await settledBox(menu), 'its button back in the window');
 
     // Dragged by its head, it moves; dragged far past the window's corner, it stops inside it.
     const head = menu.locator('.ui-menu-head');

@@ -97,10 +97,10 @@ export const deleteChanges = (item: BoardItem, connectors: readonly Connector[])
 
 /**
  * The undo step for an item an agent deleted (`item.removed` with `undo`), on the main board: one step, as the user's
- * own Delete is. None for any other removal, or one on a ticket's board, which has a history of its own.
+ * own Delete is. None for any other removal, or one on a huddle's board, which has a history of its own.
  */
 export function agentDeleteChanges(change: { type: string; undo?: { item: BoardItem; connectors: Connector[] } }): Change[] {
-  if (change.type !== 'item.removed' || change.undo === undefined || change.undo.item.ticket !== null) return [];
+  if (change.type !== 'item.removed' || change.undo === undefined || change.undo.item.huddle !== null) return [];
   return deleteChanges(change.undo.item, change.undo.connectors);
 }
 

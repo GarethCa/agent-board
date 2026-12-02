@@ -64,6 +64,8 @@ test('the Agent tool starts an agent loose on the board, in a repo picked for it
     await pickInChip(picker(window), 'Role', 'Implementer');
     await expect(chips).toHaveText(/Claude\s*Haiku\s*Reasoning\s*Implementer/);
     await expect(picker(window)).toContainText("Uses the repo's Implementer template.");
+    // Plain agent, for a plain tile: under Huddle it would start a huddle, a role or not.
+    await picker(window).getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Plain agent' }).click();
     await picker(window).getByRole('button', { name: /^Start/ }).click();
 
     await expect(tile(window)).toHaveCount(1);
@@ -71,14 +73,14 @@ test('the Agent tool starts an agent loose on the board, in a repo picked for it
     const [first] = (await stored(dataDir)).agents;
     expect(first).toMatchObject({ zoneId: null, repoRoot: repo, branch: 'agent/first-loose', name: 'new-agent-1', model: 'haiku', role: 'implementer' });
 
-    // The next one remembers the repo: it is preselected, so Start is all it takes.
+    // The next one remembers the repo: it is preselected, so Start is all it takes. With no role it starts a huddle.
     await placeWithTool(window, 'New agent', { x: 240, y: 460 });
     await expect(picker(window).getByRole('group', { name: 'Repo' })).toContainText('monorepo');
     await picker(window).getByRole('button', { name: /^Start/ }).click();
 
     await expect(tile(window)).toHaveCount(2);
     const second = (await stored(dataDir)).agents[1];
-    expect(second).toMatchObject({ zoneId: null, repoRoot: repo, branch: expect.stringMatching(/^new-agent-2-[0-9a-f]{6}$/) });
+    expect(second).toMatchObject({ zoneId: null, repoRoot: repo, huddleChat: true, branch: expect.stringMatching(/^huddle-1-[0-9a-f]{6}$/) });
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -107,9 +109,10 @@ test('an agent starts with no task, from the dialog and from the Agent tool: idl
     await expect(form).toBeHidden();
     await expect(tile(window)).toHaveCount(2);
     for (const each of await tile(window).all()) await expect(each).toContainText('No task yet');
+    // Each is a huddle, named as one with no task is.
     const [loose, inZone] = (await stored(dataDir)).agents;
-    expect(loose).toMatchObject({ name: 'new-agent-1', description: '' });
-    expect(inZone).toMatchObject({ name: 'new-agent-2', description: '' });
+    expect(loose).toMatchObject({ name: 'huddle-1', description: '', huddleChat: true });
+    expect(inZone).toMatchObject({ name: 'huddle-2', description: '', huddleChat: true });
     expect(new Set([inZone!.branch, loose!.branch]).size).toBe(2);
 
     // A message typed to one makes it run.

@@ -116,23 +116,23 @@ export function TileShowsSetting() {
   );
 }
 
-/** Settings › Board › Agent tiles: how a ticket's tile opens. A tile switched by hand keeps its own view. */
-export function TicketTilesOpenAsSetting() {
-  const { ticketTilesOpenAs } = useViewSettings();
+/** Settings › Board › Agent tiles: how a huddle opens. A tile switched by hand keeps its own view. */
+export function HuddlesOpenAsSetting() {
+  const { huddlesOpenAs } = useViewSettings();
   return (
-    <Fieldset legend="Ticket tiles open as">
+    <Fieldset legend="Huddles open as">
       <Segmented
-        aria-label="Ticket tiles open as"
+        aria-label="Huddles open as"
         options={[
           { id: 'terminal', label: 'Terminal' },
           { id: 'card', label: 'Card' },
           { id: 'board', label: 'Board' },
         ]}
-        value={ticketTilesOpenAs}
-        onChange={(value) => setViewSetting('ticketTilesOpenAs', value)}
+        value={huddlesOpenAs}
+        onChange={(value) => setViewSetting('huddlesOpenAs', value)}
       />
       <Hint>
-        Terminal is the default, as agent tiles work today. Board rests as the card, and a double-click takes you into the ticket&apos;s own board. A tile you switch by hand keeps
+        Card is the default: a huddle rests as its card, as an agent&apos;s tile does. Board rests as the card, and a double-click takes you into the huddle&apos;s own board. A tile you switch by hand keeps
         its own view: changing the default changes no tile you&apos;ve switched.
       </Hint>
     </Fieldset>

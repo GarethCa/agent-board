@@ -7,7 +7,7 @@
 // sender marks, with at most a line of its own on what is missing or late, and approves, merges and draws nothing.
 // Backed by `crews` (its graph's state in `run`) and `crew_reviewers`, so a crew carries on across a restart. What a
 // crew's card shows (`card`) is read from the same rows, and `changed` says when to read it again.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -181,8 +181,11 @@ export interface CrewQueues {
 
 /** What a crew fed from a ticket asks of its tracker. */
 export interface CrewTickets {
-  /** The ticket `issueId` from the tracker of zone `zoneId`. */
-  issue(zoneId: string | null, issueId: string): Promise<TrackerIssue>;
+  /**
+   * The ticket `issueId`: the issue its builder `builder` was started from, read from the tracker that start found it
+   * in; else, for a builder that has none, from the tracker of zone `zoneId`.
+   */
+  issue(zoneId: string | null, issueId: string, builder: string): Promise<TrackerIssue>;
   /** The ticket's comments, oldest first. */
   comments(issue: { provider: TrackerProvider; id: string }): Promise<TrackerComment[]>;
 }
@@ -235,6 +238,8 @@ export interface CrewLoop {
    * undefined for an agent that is no crew's reviewer.
    */
   reviewOf(sessionId: string): { round: number; previous: string | null } | undefined;
+  /** Whether a crew not stopped has the agent as its builder, a reviewer or a member: the crew moves it on itself. */
+  drives(sessionId: string): boolean;
   /** Settles once no crew is moving on: for tests. */
   idle(): Promise<void>;
   /** Stops moving crews on, as the daemon shuts down: its agents stop as it goes, which is no news to a crew. */
@@ -713,6 +718,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       if (blocked !== undefined) return blocked === WAITING ? undefined : blocked;
       if (input.as === 'ready' && (await notReady(step, item))) {
         run.unready = { input: input.id, item };
+        handOffAgain(run);
         return NOT_READY;
       }
       if (input.as === 'ready') opened = await openCrewPullRequest(step, run.crewBranch);
@@ -847,7 +853,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     ticket.next = new Date(at.getTime() + TICKET_EVERY).toISOString();
     try {
       if (ticket.provider === undefined) {
-        const issue = await options.tickets.issue(crew.zone_id, ticket.id);
+        const issue = await options.tickets.issue(crew.zone_id, ticket.id, crew.builder);
         ticket.provider = issue.provider;
         ticket.id = issue.id;
         const prompted = new Set(plan.graph.inputs.filter((each) => each.kind === 'prompt').flatMap((each) => plan.outs(each.id).map((line) => line.to)));
@@ -951,6 +957,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
           crew.builder,
           `${crewFlag(crew.prefab)}couldn't merge ${agent.name}'s ${branch} into its crew branch ${crewBranch.branch} (${result.error}): merge it there yourself, then have ${agent.name} hand off again`,
         );
+        handOffAgain(run);
         return maker;
       }
       if (run.conflicts !== undefined) delete run.conflicts[maker];
@@ -1166,9 +1173,11 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     }
     const at = await snapshot(step);
     if (at !== undefined) keepRecord(step, `${agent.name}'s hand-off`, at);
-    // What its turn changed: the worktree since it began, but what came in by commits and merges meanwhile.
+    // What its turn changed: the worktree since it began, but what came in by commits and merges meanwhile. A hand-off
+    // with no turn of its own on record (a second from a turn already taken) can't say what it changed: none of the
+    // worktree's changes are put on it, as a crewmate's whose hand-off isn't taken yet may be among them.
     const turn = run.turns?.[member];
-    let during = changed;
+    let during = turn === undefined ? [] : changed;
     if (turn !== undefined && at !== undefined) {
       const inTurn = await shared.between(worktree, turn.tree, at.tree).catch(() => changed);
       const moved = turn.head === null || at.head === null || at.head === turn.head ? [] : await shared.between(worktree, turn.head, at.head).catch(() => []);
@@ -1193,10 +1202,10 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     }
     const closing = (run.clashes ?? []).filter((each) => each.owner === member);
     if (own.length > 0) {
-      const made = closing.filter((each) => each.by !== null && each.by !== member && own.includes(each.path));
+      const made = closing.filter((each) => each.by !== member && own.includes(each.path));
       const message = [
         `${agent.name}: ${plan.label(member)}'s work`,
-        ...(made.length === 0 ? [] : ['', ...made.map((each) => `${each.path} has a change by ${plan.label(each.by!)} in it.`)]),
+        ...(made.length === 0 ? [] : ['', ...made.map((each) => `${each.path} has a change by ${each.by === null ? 'another member' : plan.label(each.by)} in it.`)]),
       ].join('\n');
       const result = await shared.commit({ worktree, branch: crewBranch.branch, files: own, author: agent.name, message }).catch((error: Error) => ({ error: error.message }));
       if ('error' in result) {
@@ -1217,6 +1226,27 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       if (ownerAgent !== undefined && busy.has(ownerAgent.sessionId)) continue;
       clash(step, file, owner === null && busy.size > 0 ? null : member);
     }
+    // Without one, a change in a crewmate's paths the crewmate can't have made is still a clash, by a member not known.
+    // A write in no member's paths, or in the paths of one that may have made it, is left to its harness's reports.
+    if (turn !== undefined) return;
+    for (const file of changed) {
+      const owner = ownsPath(writes, file) ? null : ownerOf(file, sharers);
+      if (owner === null || run.clashes.some((each) => each.path === file) || mayHaveMade(step, owner, busy)) continue;
+      clash(step, file, null);
+    }
+  };
+
+  /**
+   * Whether a sharing member may have made a change in its own paths that isn't committed yet: it is mid-turn, has a
+   * turn open, or has a hand-off not taken yet. Its paths change by no one else's hand.
+   */
+  const mayHaveMade = (step: Step, member: string, busy: ReadonlySet<string>) => {
+    const { plan, run } = step;
+    if (run.turns?.[member] !== undefined) return true;
+    const agent = agentOf(run, member);
+    const state = run.members[member];
+    if (agent === undefined || state === undefined) return false;
+    return busy.has(agent.sessionId) || handedOff(agent, Date.parse(state.since), handoverOf(plan, member));
   };
 
   /**
@@ -1510,6 +1540,11 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     return written !== undefined && written > since;
   };
 
+  /** A hand-off the crew held, asking for it again (by `crew round` or a member's next): the same one then goes on. */
+  const handOffAgain = (run: Run) => {
+    for (const state of Object.values(run.members)) delete state.taken;
+  };
+
   /**
    * Takes each member's new hand-off on along its lines: not a decider's (its review is its word), nor one of a loop's
    * head while that loop's round is under review, nor while it waits on the user.
@@ -1540,6 +1575,14 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
         why: `${agent.name} handed off`,
         back: agent.sessionId,
       };
+      // Told the board's notes (a clash) since the loop last sent it work, it handed off the same as last time: its turn
+      // answered the notes, with nothing new to send on. A hand-off the loop held and asks for again always goes on.
+      const taken = createHash('sha256').update(`${item.name}\n${item.text}`).digest('hex');
+      if (state.noted === true && state.taken === taken) {
+        options.news(step.crew.builder, 'crew-waiting', `${agent.name} handed off after the board's notes, the same as before: sent to no one`);
+        continue;
+      }
+      state.taken = taken;
       await route(step, member, item);
     }
   };
@@ -1671,8 +1714,8 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     const { crew, plan } = step;
     const member = plan.member(send.to)!;
     const builder = options.agent(crew.builder);
-    // A builder in a ticket tile has its crew there too, as its helpers: the ticket's chat sees what they flag.
-    const ticket = builder === undefined ? null : builder.ticketChat ? builder.sessionId : builder.ticket;
+    // A builder in a huddle has its crew there too, as its helpers: the huddle's chat sees what they flag.
+    const huddle = builder === undefined ? null : builder.huddleChat ? builder.sessionId : builder.huddle;
     const sender = options.agent(send.item.from);
     const branch = crewBase(step, member.id) ?? (sender !== undefined && sender.branch !== '' ? sender.branch : builder?.branch);
     const lastReview = round === null ? null : lastReviewOf(crew, member.id, round);
@@ -1715,7 +1758,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
         // Its own name, not the builder's (both would be made from the prompt), with its round if it decides one.
         name: round === null ? (member.name ?? member.id) : `${member.name ?? member.id} (round ${round})`,
         ...(branch === undefined || shares ? {} : { baseBranch: branch }),
-        ...(ticket === null ? {} : { ticket }),
+        ...(huddle === null ? {} : { huddle }),
         prompt,
         ...REVIEWER_SIZE,
       },
@@ -1746,6 +1789,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     send.failed = error.message;
     const { crew } = step;
     setStartFailed.run(1, error.message, crew.id);
+    handOffAgain(step.run);
     if (step.flagged) return;
     step.flagged = true;
     const what = round === null ? step.plan.label(send.to) : `round ${round}'s reviewers`;
@@ -1804,7 +1848,13 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       began();
       done();
       const member = memberOf(run, send.item.back);
-      if (member !== undefined && send.note !== true) run.members[member]!.since = now().toISOString();
+      const state = member === undefined ? undefined : run.members[member]!;
+      if (state !== undefined && send.note === true) state.noted = true;
+      else if (state !== undefined) {
+        state.since = now().toISOString();
+        delete state.taken;
+        delete state.noted;
+      }
       if (send.again !== undefined) await landed(step, send.again.gate, send.again.round, send.item.back);
       return;
     }
@@ -2108,16 +2158,22 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     return JSON.stringify([crew, reviewers, agents, actions.get(id)?.length ?? 0, crew.stopped === null ? due(crew) : 0]);
   };
 
-  // A timer for each crew's next timeout, set again after each step.
+  // A timer for each crew's next timeout, set again after each step. A timeout that passed while a step was under way
+  // came too late for it: it takes the next step at once, as no timer is set for a time gone by.
   const timers = new Map<string, () => void>();
+  const stepped = new Map<string, number>();
   const schedule = (id: string) => {
     timers.get(id)?.();
     timers.delete(id);
     const crew = closing ? undefined : row(id);
-    if (crew === undefined || crew.stopped !== null) return;
-    const at = Math.min(...deadlines(planFor(crew), runOf(crew)).filter((each) => each > now().getTime()));
+    if (crew === undefined || crew.stopped !== null) {
+      stepped.delete(id);
+      return;
+    }
+    const at = Math.min(...deadlines(planFor(crew), runOf(crew)).filter((each) => each > (stepped.get(id) ?? now().getTime())));
     if (at === Infinity) return;
-    timers.set(id, clock.setTimer(() => void move(id), Math.min(at - now().getTime(), LONGEST_TIMER)));
+    if (at <= now().getTime()) void move(id);
+    else timers.set(id, clock.setTimer(() => void move(id), Math.min(at - now().getTime(), LONGEST_TIMER)));
   };
 
   // One step at a time for each crew. An update heard meanwhile (often of the crew's own doing: a start, a hand-off
@@ -2139,9 +2195,10 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
           again.delete(id);
           // Closing finalizes the statements inputs reads: check it first.
           if (closing) return;
-          const now = inputs(id);
-          if (now === last) return;
-          last = now;
+          const read = inputs(id);
+          if (read === last) return;
+          last = read;
+          stepped.set(id, now().getTime());
           await advance(id).catch((error: Error) => options.log(`crew ${id}: ${error.message}`));
           // Each step shows as it is taken: the next may take a while (a reviewer starting).
           changed(id);
@@ -2169,6 +2226,9 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
   };
 
   return {
+    drives(sessionId) {
+      return (crewsOf.all(sessionId, sessionId, `"${sessionId}"`) as { id: string }[]).some(({ id }) => row(id)?.stopped === null);
+    },
     reviewOf(sessionId) {
       const reviewer = selectReviewer.get(sessionId) as unknown as ReviewerRow | undefined;
       const crew = reviewer === undefined ? undefined : row(reviewer.crew_id);

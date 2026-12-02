@@ -6,7 +6,8 @@ import { isDeepStrictEqual } from 'node:util';
  */
 export interface HttpInteraction {
   request: { method: string; url: string; body?: unknown };
-  response: { status: number; body: unknown };
+  /** `headers`: the few a test needs, such as a rate limit's reset; recordings keep none. */
+  response: { status: number; body: unknown; headers?: Record<string, string> };
 }
 
 /** A `fetch` that answers from `interactions` and never touches the network. */
@@ -27,7 +28,7 @@ export function replayFetch(interactions: readonly HttpInteraction[]): ReplayFet
     const match = interactions.find((interaction) => sameRequest(interaction.request, request));
     if (match === undefined) throw new Error(`no recorded HTTP fixture for ${JSON.stringify(request)}`);
     used.add(match);
-    return Response.json(match.response.body, { status: match.response.status });
+    return Response.json(match.response.body, { status: match.response.status, ...(match.response.headers ? { headers: match.response.headers } : {}) });
   };
   return {
     fetch: replay as typeof fetch,

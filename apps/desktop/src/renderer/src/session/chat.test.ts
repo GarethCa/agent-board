@@ -214,6 +214,15 @@ describe('merging what the daemon read into what the view has', () => {
     expect(mergeChunk(first, ok(2, 0, [b]))).toEqual({ status: 'ok', generation: 2, first: 0, earlier: false, entries: [b] });
   });
 
+  test("keeps the latest chunk's notice that some messages may be missing, as a newer release resumes the session", () => {
+    const first = mergeChunk(undefined, ok(1, 0, [a]));
+    const notice = 'Claude Code 3.x: some messages may be missing';
+    const resumed = mergeChunk(first, { ...ok(1, 1, []), notice });
+    expect(resumed).toEqual({ status: 'ok', generation: 1, first: 0, earlier: false, entries: [a], notice });
+    expect(mergeChunk(resumed, { ...ok(1, 1, [b]), notice })).toEqual({ status: 'ok', generation: 1, first: 0, earlier: false, entries: [a, b], notice });
+    expect(mergeChunk(resumed, ok(2, 0, [b]))).toEqual({ status: 'ok', generation: 2, first: 0, earlier: false, entries: [b] });
+  });
+
   test('starts again from a chunk that leaves a gap, saying earlier entries are not shown', () => {
     const first = mergeChunk(undefined, ok(1, 0, [a]));
     expect(mergeChunk(first, ok(1, 300, [b]))).toEqual({ status: 'ok', generation: 1, first: 300, earlier: true, entries: [b] });

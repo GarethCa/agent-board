@@ -9,6 +9,7 @@ import { galleryAgent } from './TileGallery';
 
 const zone = (id: string, folded: boolean): Zone => ({
   id,
+  boardId: 'brd_test',
   kind: 'unbound',
   repoRoot: null,
   folder: '',

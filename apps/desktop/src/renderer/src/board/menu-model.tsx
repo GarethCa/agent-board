@@ -688,8 +688,6 @@ export function menuBarAgentEntries(entries: readonly ModelEntry[]): ModelEntry[
   return entries.map((entry) => (entry !== 'separator' && !('heading' in entry) && entry.id === 'agent' && 'entries' in entry ? { ...entry, label: 'Selected agent' } : entry));
 }
 
-/** A tile's menu with no Rename, at any depth: for a tile whose name is not its own to change. */
-export const withoutRename = (entries: readonly ModelEntry[]): ModelEntry[] => without(entries, new Set(['rename']));
 /** The rows without those `ids`, in submenus too, tidied of the separators and headings left with nothing. */
 export const withoutRows = (entries: readonly ModelEntry[], ids: readonly string[]): ModelEntry[] => without(entries, new Set(ids));
 
@@ -920,8 +918,8 @@ export interface ZoneBindingActions {
   editPrefab(prefab: LibraryPrefab | null): void;
   /** Opens Describe a crew: an agent drafts a prefab, a new one starting in the zone. */
   describeCrew(zone: Zone): void;
-  /** Opens the New ticket sheet: one ticket tile, from a ticket prefab, starting in the zone. */
-  newTicket(zone: Zone): void;
+  /** Opens the New huddle sheet: one huddle, from a huddle prefab, starting in the zone. */
+  newHuddle(zone: Zone): void;
   /** Adds the zone's stage board, which holds the work its agents started (one to a zone). */
   addStageBoard(zone: Zone): void;
 }
@@ -1408,15 +1406,15 @@ const zonePrefabEntries = (zone: Zone, actions: Pick<ZoneMenuActions, 'startCrew
   prefabEntries(currentPrefabs(), { start: (prefab) => actions.startCrew(prefab, zone), library: () => actions.crewLibrary(zone) }, why);
 
 /** A crew to start in the zone, from the library (`zonePrefabEntries`); `why` says why the zone can start none. */
-const crewRow = (zone: Zone, actions: Pick<ZoneMenuActions, 'startCrew' | 'crewLibrary' | 'newTicket'>, label: string, why?: string): ModelEntry => ({
+const crewRow = (zone: Zone, actions: Pick<ZoneMenuActions, 'startCrew' | 'crewLibrary' | 'newHuddle'>, label: string, why?: string): ModelEntry => ({
   id: 'crew',
   label,
   icon: <Users />,
-  entries: [{ id: 'new-ticket', label: 'New ticket…', icon: <Ticket />, onSelect: () => actions.newTicket(zone) }, 'separator', ...zonePrefabEntries(zone, actions, why)],
+  entries: [{ id: 'new-huddle', label: 'New huddle…', icon: <Ticket />, onSelect: () => actions.newHuddle(zone) }, 'separator', ...zonePrefabEntries(zone, actions, why)],
 });
 
 /**
- * The ▾ beside a zone's + agent: a blank agent first, as + agent itself starts one, then a crew from each prefab in the
+ * The ▾ beside a zone's + agent: a blank huddle first, as + agent itself starts one, then a crew from each prefab in the
  * library as last known (yours first, each group under its heading), then the library itself. `noAgents` says why the
  * zone can start none, on every row that would.
  */
@@ -1427,7 +1425,7 @@ export function newAgentMenu(
   now = Date.now(),
 ): ModelEntry[] {
   return [
-    { id: 'new-agent', label: 'Blank agent', icon: <Plus />, shortcut: '⏎', ...(noAgents === undefined ? {} : { disabled: true, hint: noAgents }), onSelect: () => actions.newAgent(zone) },
+    { id: 'new-agent', label: 'Blank huddle', icon: <Plus />, shortcut: '⏎', ...(noAgents === undefined ? {} : { disabled: true, hint: noAgents }), onSelect: () => actions.newAgent(zone) },
     'separator',
     ...prefabEntries(
       currentPrefabs(),

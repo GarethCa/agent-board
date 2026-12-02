@@ -13,7 +13,7 @@ function lines(path: string): string[] {
 function parse(harness: 'claude' | 'codex', input: string[], options?: { subagent?: boolean }) {
   const parser = createTranscriptParser(harness, options);
   const entries = input.flatMap((line) => parser.push(line));
-  return { entries: untimed(entries), unsupported: parser.unsupported };
+  return { entries: untimed(entries), unsupported: parser.unsupported, newerVersion: parser.newerVersion, notice: parser.notice };
 }
 
 /** The entries without the times their lines were written (and thinking began), which most tests here don't look at. */
@@ -180,20 +180,105 @@ describe('the Claude adapter', () => {
     expect(parse('claude', [sidechain]).entries).toEqual([]);
   });
 
-  test('a version it does not know, or a line that is not a transcript entry, makes it unsupported, and it stays so', () => {
-    const future = JSON.stringify({ type: 'user', version: '3.0.0', message: { role: 'user', content: 'hi' } });
-    expect(parse('claude', [future]).unsupported).toBe('Claude Code 3.0.0 transcripts are not supported yet');
+  test('an older version, or a line that is not a transcript entry, makes it unsupported, and it stays so', () => {
+    const past = JSON.stringify({ type: 'user', version: '1.0.9', message: { role: 'user', content: 'hi' } });
+    expect(parse('claude', [past, claude[2]!])).toMatchObject({ entries: [], unsupported: 'Claude Code 1.0.9 transcripts are not supported yet' });
     const garbage = parse('claude', ['not json', claude[2]!]);
     expect(garbage.unsupported).toBe('the transcript has a line that is not JSON');
     expect(garbage.entries).toEqual([]);
     expect(parse('claude', ['[1,2]']).unsupported).toBe('the transcript has an entry it does not recognise');
   });
 
-  test('a newer version later in the file, as a session resumed under a newer release writes, makes it unsupported', () => {
-    const resumed = JSON.stringify({ type: 'user', version: '3.0.1', message: { role: 'user', content: 'again' } });
-    expect(parse('claude', [claude[2]!, resumed])).toEqual({
-      entries: [{ kind: 'user', text: 'Add a --verbose flag to the CLI and test it.' }],
-      unsupported: 'Claude Code 3.0.1 transcripts are not supported yet',
+  describe('a newer major version', () => {
+    const bumped = claude.map((line) => line.replaceAll('"version":"2.1.296"', '"version":"3.0.4"'));
+    const reshaped = (index: number) => JSON.stringify({ type: 'assistant', version: '3.0.4', content: [{ type: 'text', text: `reply ${index}` }] });
+
+    test('is read in full by the current adapter, with a notice that some messages may be missing', () => {
+      expect(parse('claude', bumped)).toEqual({
+        entries: parse('claude', claude).entries,
+        unsupported: undefined,
+        newerVersion: '3.0.4',
+        notice: 'Claude Code 3.x: some messages may be missing',
+      });
+    });
+
+    test('keeps what it can read and skips the rest, while at most half of its first 50 lines are unreadable', () => {
+      const mixed = bumped.flatMap((line, index) => (index % 3 === 0 ? [line, reshaped(index)] : [line]));
+      const read = parse('claude', mixed);
+      expect(read.unsupported).toBeUndefined();
+      expect(read.entries).toEqual(parse('claude', claude).entries);
+      expect(parse('claude', [...bumped.slice(0, 5), 'not json', ...bumped.slice(5)]).unsupported).toBeUndefined();
+    });
+
+    test('falls back to not supported when more than half of its first 50 lines are unreadable, and stays so', () => {
+      const unreadable = Array.from({ length: 26 }, (_, index) => reshaped(index));
+      const read = parse('claude', [...unreadable, ...bumped]);
+      expect(read).toMatchObject({ entries: [], unsupported: 'Claude Code 3.0.4 transcripts are not supported yet' });
+    });
+
+    test('falls back when every message is unreadable among the bookkeeping a real transcript is mostly made of', () => {
+      const messagesReshaped = bumped.map((line) => {
+        const entry = JSON.parse(line) as { type: string; message?: unknown };
+        if (entry.type !== 'user' && entry.type !== 'assistant') return line;
+        const { message, ...rest } = entry;
+        return JSON.stringify({ ...rest, content: message });
+      });
+      // Near the start of a real transcript about one line in twelve is a message; the rest is bookkeeping, read as nothing.
+      const snapshot = JSON.stringify({ type: 'file-history-snapshot', version: '3.0.4', snapshot: {} });
+      const padded = messagesReshaped.flatMap((line) => [line, ...Array.from({ length: 11 }, () => snapshot)]);
+      const parser = createTranscriptParser('claude');
+      const entries = [...padded, ...padded].flatMap((line) => parser.push(line));
+      expect(entries.filter((entry) => entry.kind === 'user' || entry.kind === 'assistant')).toEqual([]);
+      expect(parser.unsupported).toBe('Claude Code 3.0.4 transcripts are not supported yet');
+      expect(parser.done).toBe(true);
+    });
+
+    test('stays readable at exactly half of its first 50 counted lines unreadable, and falls back at one more', () => {
+      const good = (index: number) => JSON.stringify({ type: 'user', version: '3.0.4', message: { role: 'user', content: `prompt ${index}` } });
+      const half = createTranscriptParser('claude');
+      for (const line of [...Array.from({ length: 25 }, (_, index) => good(index)), ...Array.from({ length: 35 }, (_, index) => reshaped(index))]) half.push(line);
+      expect(half.unsupported).toBeUndefined();
+      expect(half.done).toBe(false);
+      const over = createTranscriptParser('claude');
+      for (const line of [...Array.from({ length: 24 }, (_, index) => good(index)), ...Array.from({ length: 26 }, (_, index) => reshaped(index))]) over.push(line);
+      expect(over.unsupported).toBe('Claude Code 3.0.4 transcripts are not supported yet');
+      expect(over.done).toBe(true);
+    });
+
+    test('is not supported while its lines so far are mostly unreadable, once five are counted, and is again once most are read', () => {
+      const parser = createTranscriptParser('claude');
+      for (let index = 0; index < 4; index++) parser.push(reshaped(index));
+      expect(parser.unsupported).toBeUndefined();
+      parser.push(reshaped(4));
+      expect(parser.unsupported).toBe('Claude Code 3.0.4 transcripts are not supported yet');
+      const entries = bumped.flatMap((line) => parser.push(line));
+      expect(parser.unsupported).toBeUndefined();
+      expect(untimed(entries)).toEqual(parse('claude', claude).entries);
+    });
+
+    test('resumed under a newer release, one unreadable line does not take the chat away', () => {
+      const parser = createTranscriptParser('claude');
+      const before = claude.flatMap((line) => parser.push(line));
+      expect(before.length).toBeGreaterThan(0);
+      parser.push(reshaped(0));
+      expect(parser).toMatchObject({ unsupported: undefined, done: false, newerVersion: '3.0.4' });
+    });
+
+    test('later in the file, as a session resumed under a newer release writes, keeps reading with the notice', () => {
+      const resumed = JSON.stringify({ type: 'user', version: '3.0.1', message: { role: 'user', content: 'again' } });
+      expect(parse('claude', [claude[2]!, resumed])).toEqual({
+        entries: [
+          { kind: 'user', text: 'Add a --verbose flag to the CLI and test it.' },
+          { kind: 'user', text: 'again' },
+        ],
+        unsupported: undefined,
+        newerVersion: '3.0.1',
+        notice: 'Claude Code 3.x: some messages may be missing',
+      });
+    });
+
+    test('is not claimed by a transcript at the supported version', () => {
+      expect(parse('claude', claude)).toMatchObject({ unsupported: undefined, newerVersion: undefined, notice: undefined });
     });
   });
 
@@ -309,11 +394,48 @@ describe('the Codex adapter', () => {
     ]);
   });
 
-  test('a version it does not know, or a rollout without its session line, makes it unsupported', () => {
+  test('a version it cannot read, or a rollout without its session line, makes it unsupported', () => {
+    const meta = JSON.parse(codex[0]!) as { payload: Record<string, unknown> };
+    const versionless = JSON.stringify({ ...meta, payload: { ...meta.payload, cli_version: undefined } });
+    expect(parse('codex', [versionless, ...codex.slice(1)])).toMatchObject({ entries: [], unsupported: 'Codex unknown rollouts are not supported yet' });
+    expect(parse('codex', codex.slice(1)).unsupported).toBe('the rollout does not start with its session line');
+  });
+
+  describe('a newer major version', () => {
     const meta = JSON.parse(codex[0]!) as { payload: Record<string, unknown> };
     const future = JSON.stringify({ ...meta, payload: { ...meta.payload, cli_version: '1.0.0' } });
-    expect(parse('codex', [future, ...codex.slice(1)])).toEqual({ entries: [], unsupported: 'Codex 1.0.0 rollouts are not supported yet' });
-    expect(parse('codex', codex.slice(1)).unsupported).toBe('the rollout does not start with its session line');
+    const unreadable = JSON.stringify({ timestamp: 't', type: 'response_item', payload: 'reshaped' });
+
+    test('is read in full by the current adapter, with a notice that some messages may be missing', () => {
+      expect(parse('codex', [future, ...codex.slice(1)])).toEqual({
+        entries: parse('codex', codex).entries,
+        unsupported: undefined,
+        newerVersion: '1.0.0',
+        notice: 'Codex 1.x: some messages may be missing',
+      });
+    });
+
+    test('falls back to not supported when more than half of its first 50 lines are unreadable', () => {
+      const lines = [future, ...Array.from({ length: 26 }, () => unreadable), ...codex.slice(1)];
+      expect(parse('codex', lines)).toMatchObject({ entries: [], unsupported: 'Codex 1.0.0 rollouts are not supported yet' });
+    });
+
+    test('falls back when every response item is unreadable among the events a rollout is mostly made of', () => {
+      const itemsReshaped = codex.slice(1).map((line) => {
+        const entry = JSON.parse(line) as { type: string; payload: unknown };
+        return entry.type === 'response_item' ? JSON.stringify({ ...entry, payload: JSON.stringify(entry.payload) }) : line;
+      });
+      const tokenCount = JSON.stringify({ timestamp: 't', type: 'event_msg', payload: { type: 'token_count' } });
+      const padded = itemsReshaped.flatMap((line) => [line, ...Array.from({ length: 11 }, () => tokenCount)]);
+      const parser = createTranscriptParser('codex');
+      const entries = [future, ...padded, ...padded].flatMap((line) => parser.push(line));
+      expect(entries.filter((entry) => entry.kind !== 'notice' && entry.kind !== 'compacted')).toEqual([]);
+      expect(parser.unsupported).toBe('Codex 1.0.0 rollouts are not supported yet');
+    });
+
+    test('is not claimed by a rollout at the supported version', () => {
+      expect(parse('codex', codex)).toMatchObject({ unsupported: undefined, newerVersion: undefined, notice: undefined });
+    });
   });
 });
 

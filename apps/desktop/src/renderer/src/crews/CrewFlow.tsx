@@ -4,7 +4,7 @@ import { errorMessage } from '../../../shared/errors';
 import { useToast } from '../ui';
 import { CrewPromptDialog } from './CrewPromptDialog';
 import { DescribeCrewDialog, type DrafterChoice } from './DescribeCrewDialog';
-import { NewTicketDialog } from './NewTicketDialog';
+import { NewHuddleDialog } from './NewHuddleDialog';
 import { PrefabsDialog } from './PrefabsDialog';
 import { libraryBoard, newPrefab } from './prefab-board';
 import type { PrefabBoardStart } from './PrefabBoard';
@@ -12,7 +12,7 @@ import { currentPrefabs } from './prefab-store';
 import { openDraft } from './prefab-drafts';
 
 /** Where the crew dialogs open: the library, or the prompt box of the prefab named, in a zone if one is meant. */
-export type CrewFlowStart = ({ kind: 'library' } | { kind: 'prompt'; prefab: LibraryPrefab } | { kind: 'ticket' } | { kind: 'describe' }) & {
+export type CrewFlowStart = ({ kind: 'library' } | { kind: 'prompt'; prefab: LibraryPrefab } | { kind: 'huddle' } | { kind: 'describe' }) & {
   /** The zone it was asked from: its crew starts there, and the prompt box says so. */
   zone?: Zone;
   /** With no such zone, the one the prompt box's Zone starts on: nearest what was clicked, or in view. */
@@ -21,7 +21,7 @@ export type CrewFlowStart = ({ kind: 'library' } | { kind: 'prompt'; prefab: Lib
   fromSheet?: { position?: { x: number; y: number } };
 };
 
-type Step = { kind: 'library' } | { kind: 'ticket'; prefab?: string } | { kind: 'prompt'; prefab: LibraryPrefab } | { kind: 'describe' };
+type Step = { kind: 'library' } | { kind: 'huddle'; prefab?: string } | { kind: 'prompt'; prefab: LibraryPrefab } | { kind: 'describe' };
 
 interface CrewFlowProps {
   start: CrewFlowStart;
@@ -56,11 +56,11 @@ export function CrewFlow({ start, zones, queues = [], agents = [], onStarted, on
   const toasts = useToast();
   const back = () => (start.kind === 'library' ? setStep({ kind: 'library' }) : onClose());
 
-  // A prefab that starts inside a ticket tile starts from the New ticket sheet, on that prefab.
-  if (step.kind === 'ticket' || (step.kind === 'prompt' && step.prefab.onBoard === 'ticket')) {
+  // A prefab that starts inside a huddle starts from the New huddle sheet, on that prefab.
+  if (step.kind === 'huddle' || (step.kind === 'prompt' && step.prefab.onBoard === 'huddle')) {
     const picked = step.kind === 'prompt' ? step.prefab.name : step.prefab;
     return (
-      <NewTicketDialog
+      <NewHuddleDialog
         prefabs={currentPrefabs()}
         {...(picked === undefined ? {} : { prefab: picked })}
         zones={zones}

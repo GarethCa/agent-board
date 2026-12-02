@@ -9,7 +9,7 @@ import { ActivityLog, useActivity } from '../../orchestrators/ActivityLog';
 import type { ShelfViews } from '../../session/AgentShelves';
 import type { PaneRow } from '../../session/SessionBody';
 import { tabAtDigit } from '../../session/tabs';
-import { ACTIVITY_TAB, BOARD_TAB, isViewKey, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpViews, REVIEW_TAB, type PopUpRowTab, type PopUpView } from '../agent-popup';
+import { ACTIVITY_TAB, BOARD_TAB, helpersKeptKey, helpersOpenAtFirst, isViewKey, sidebarViews, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpViews, REVIEW_TAB, type PopUpRowTab, type PopUpView } from '../agent-popup';
 import { afterClose, closedView, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, steppedTab, viewRow, withKeptOrder, type KeptOrders, type RowKey } from '../popup-tab-row';
 import { besideCandidates, canDropInSplit, dropAtEdge, dropInSplit, openSplit, selectInSplit, tabOnInSplit, type PopupSplit, type SplitSide } from '../popup-split';
 import type { BesideChoice } from '../menu-model';
@@ -116,7 +116,7 @@ export function usePopUpSplit({ split, onSplit, agents }: PopUpSplitting, row: R
     onSplit(step.split);
     if (step.left !== undefined) showLeft(step.left);
   };
-  const extra: PopUpRowTab[] = live !== undefined && right !== undefined && !members.has(right.sessionId) ? [{ key: right.sessionId, kind: 'agent', agent: right, chat: false }] : [];
+  const extra: PopUpRowTab[] = live !== undefined && right !== undefined && !members.has(right.sessionId) ? [{ key: right.sessionId, kind: 'agent', agent: right, chat: false, helper: false }] : [];
   const menuOf = (agent: Agent, hooks: PopUpMenuHooks): PopUpMenuHooks => ({
     ...hooks,
     openBeside: live === undefined && agent.sessionId === left ? beside : undefined,
@@ -157,7 +157,7 @@ export function usePopUpSplit({ split, onSplit, agents }: PopUpSplitting, row: R
 /**
  * The views a pop-up has for its agents, `who` (its chat first) and `owner` (whose activity it shows), and how each is
  * drawn: Activity while the agent has an activity log, Review while one of them has a review round, its latest dismissed
- * too (`reviewedOf`: the one `asked` for from its tile first); a ticket's Board comes from `board`.
+ * too (`reviewedOf`: the one `asked` for from its tile first); a huddle's Board comes from `board`.
  */
 export function useViewKit(who: readonly Agent[], owner: Agent, asked: string | undefined, board?: (onOpenAgent: (agent: Agent) => void) => ReactNode) {
   const reviewed = reviewedOf(who, useReviews(), asked);
@@ -188,7 +188,7 @@ export function usePopUpRow({
   popped,
   on,
   openAtFirst,
-  ticket,
+  huddle,
   onPopped,
   root,
 }: {
@@ -198,7 +198,7 @@ export function usePopUpRow({
   popped: readonly string[];
   on: string | undefined;
   openAtFirst: readonly string[];
-  ticket: boolean;
+  huddle: boolean;
   /** Brings forward a helper popped out into a window of its own, never drawn here as well. */
   onPopped(agent: Agent): void;
   root: RefObject<HTMLElement | null>;
@@ -207,13 +207,21 @@ export function usePopUpRow({
   // The agent tab on last: the one shown, out of view, under a view that is on.
   const [agentTab, setAgentTab] = useState(on ?? own.sessionId);
   const [from, setFrom] = useState<string>();
-  const [opened, setOpened] = useState<readonly string[]>(openAtFirst);
+  // The views open, and a huddle's helpers with a tab: only the one it was opened on, at first; the rest open on demand.
+  const [opened, setOpened] = useState<readonly string[]>(() => [...openAtFirst, ...helpersOpenAtFirst(on, helpers)]);
   const [kept, keep] = useKeptOrders();
-  const owner = ticket ? popUpRowOwner(own) : `agent:${own.sessionId}`;
+  const owner = huddle ? popUpRowOwner(own) : `agent:${own.sessionId}`;
+  // A huddle's helpers open last time open again, kept beside its row's order; one closed since has no tab.
+  const helpersKey = huddle ? helpersKeptKey(own) : undefined;
+  const keptHelpers = helpersKey === undefined ? [] : helpersOpenAtFirst(undefined, helpers, kept[helpersKey]);
+  const keepHelpers = (next: readonly string[]) => {
+    if (helpersKey !== undefined) keep(helpersKey, next);
+  };
   // Only views it has now: one it no longer has (a review dismissed) leaves the row.
   const openViews = views.filter((view) => opened.includes(view.key));
   const open = openViews.map((view) => view.key);
-  const row = rowOrder(popUpRow(own, helpers, openViews, { ticket }), kept[owner]);
+  const openHelpers = [...opened, ...keptHelpers.filter((key) => !opened.includes(key))];
+  const row = rowOrder(popUpRow(own, helpers, openViews, { huddle, opened: openHelpers }), kept[owner]);
   const order = row.map((each) => each.key);
   const showing = popUpTabOn(tab, agentTab, own, helpers, popped, open);
   const view = typeof showing === 'string' ? showing : undefined;
@@ -224,8 +232,9 @@ export function usePopUpRow({
     if (helper !== undefined && popped.includes(helper.sessionId)) return onPopped(helper);
     if (key === active) return;
     const isView = views.some((each) => each.key === key);
-    if (isView) setOpened((before) => openedView(before, key));
-    else setAgentTab(key);
+    if (isView || helper !== undefined) setOpened((before) => openedView(before, key));
+    if (helper !== undefined && !keptHelpers.includes(key)) keepHelpers([...keptHelpers, key]);
+    if (!isView) setAgentTab(key);
     setFrom(active);
     setTab(key);
   };
@@ -234,12 +243,17 @@ export function usePopUpRow({
   // underlined, and a closed tab is never the one ⌘[ goes back to.
   const close = (key: string) => {
     if (key === active) {
-      const to = afterClose(key, { active, from, order, under: shown.sessionId });
+      // A helper closed goes back to the chat under it, not to itself.
+      const under = shown.sessionId === key ? own.sessionId : shown.sessionId;
+      const to = afterClose(key, { active, from, order, under });
       setTab(to);
       if (!isViewKey(to)) setAgentTab(to);
     }
     if (key === active || key === from) setFrom(undefined);
+    // A helper closed under a view that is on leaves the chat under it.
+    if (key !== active && key === agentTab) setAgentTab(own.sessionId);
     setOpened((before) => closedView(before, key));
+    if (keptHelpers.includes(key)) keepHelpers(keptHelpers.filter((each) => each !== key));
   };
   // A split routes the keys as it routes a click (`usePopUpSplit`): its row, its tab on and its pick, while it is open.
   const keysRef = useRef<RowKeysTarget>(undefined);
@@ -253,7 +267,7 @@ export function usePopUpRow({
     return to !== undefined;
   });
   const shelfViews: ShelfViews = {
-    views: views.map((each) => ({ key: each.key, label: each.label, icon: viewIcon(each.key), state: viewRow(each.key, open, active) })),
+    views: sidebarViews(views).map((each) => ({ key: each.key, label: each.label, icon: viewIcon(each.key), state: viewRow(each.key, open, active) })),
     onOpen: pick,
   };
   // A tile's Open review: its Review view as a tab, or on to its tab when it is open already.

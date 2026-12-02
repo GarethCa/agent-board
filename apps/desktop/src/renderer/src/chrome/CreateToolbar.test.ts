@@ -46,13 +46,13 @@ describe('New crew, in Simplified’s ▾ beside New agent', () => {
   it('lists your prefabs, then the built-ins, each under its heading, then the library', () => {
     const picked: (string | null)[] = [];
     const prefabs = [
-      { name: 'Ticket', builtIn: true, members: [] },
+      { name: 'Huddle', builtIn: true, members: [] },
       { name: 'Reviewer', builtIn: false, members: [] },
     ] as unknown as LibraryPrefab[];
     const menu = crewMenu(prefabs, (prefab) => picked.push(prefab)) as Submenu;
     expect(menu.label).toBe('New crew');
-    expect(menu.entries.map((entry) => (entry === 'separator' ? '—' : 'heading' in entry ? `# ${entry.heading}` : entry.label))).toEqual(['# Your prefabs', 'Reviewer', '—', '# Built in', 'Ticket', '—', 'Library…']);
+    expect(menu.entries.map((entry) => (entry === 'separator' ? '—' : 'heading' in entry ? `# ${entry.heading}` : entry.label))).toEqual(['# Your prefabs', 'Reviewer', '—', '# Built in', 'Huddle', '—', 'Library…']);
     for (const entry of menu.entries) if (typeof entry === 'object' && 'onSelect' in entry) entry.onSelect();
-    expect(picked).toEqual(['Reviewer', 'Ticket', null]);
+    expect(picked).toEqual(['Reviewer', 'Huddle', null]);
   });
 });

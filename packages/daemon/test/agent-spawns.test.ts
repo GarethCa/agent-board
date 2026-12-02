@@ -21,7 +21,7 @@ const HOOK_URL = 'http://127.0.0.1:4242/hook';
 const MCP_URL = 'http://127.0.0.1:4242/mcp';
 
 /** Agent spawns over a fresh database, harnesses in /bin, recording the sessions they start. */
-function setup(zone: Partial<ZoneRow> = {}, compactWindow = 0, { clickableLinks = true, env = {} as NodeJS.ProcessEnv, boardOnlyRoles = [] as string[] } = {}) {
+function setup(zone: Partial<ZoneRow> = {}, compactWindow = 0, { clickableLinks = true, env = {} as NodeJS.ProcessEnv, boardOnlyRoles = [] as string[], shell = '/bin/zsh', shellArgs = [] as string[] } = {}) {
   const db = new DatabaseSync(':memory:');
   migrate(db);
   onTestFinished(() => db.close());
@@ -63,8 +63,8 @@ function setup(zone: Partial<ZoneRow> = {}, compactWindow = 0, { clickableLinks 
     boardToolsOnly: (role) => role !== null && boardOnlyRoles.includes(role),
     clickableLinks: () => clickableLinks,
     env: { PATH: '/bin', CLAUDECODE: '1', ...env },
-    shell: '/bin/zsh',
-    shellArgs: [],
+    shell,
+    shellArgs,
     hookUrl: () => HOOK_URL,
     boardMcpUrl: () => MCP_URL,
     permissionHoldMs: 60_000,
@@ -169,6 +169,22 @@ describe("launching an agent's harness", () => {
     spawns.launch(spec({ harness: 'codex', launchSettings: { env: { RUST_LOG: 'warn' } } }));
     expect(started[0]!.env.RUST_LOG).toBe('warn');
     expect(started[0]!.args.join(' ')).not.toContain('RUST_LOG');
+  });
+
+  it.runIf(process.platform === 'darwin' && process.arch === 'arm64')('starts the harness through arch only when the login shell is Intel-only', () => {
+    // A thin x86_64 Mach-O header is all the check reads.
+    const intel = join(tempDataDir(), 'fish');
+    const header = Buffer.alloc(32);
+    header.writeUInt32LE(0xfeedfacf, 0);
+    header.writeInt32LE(0x01000007, 4);
+    writeFileSync(intel, header);
+    const throughArch = (session: SessionSpec) => session.args.join(' ').includes('/usr/bin/arch -arm64 -x86_64 /bin/claude');
+    const translated = setup({}, 0, { shell: intel, shellArgs: ['-l'] });
+    translated.spawns.launch(spec());
+    expect(translated.started.map(throughArch)).toEqual([true]);
+    const universal = setup({}, 0, { shell: '/bin/zsh', shellArgs: ['-l'] });
+    universal.spawns.launch(spec());
+    expect(universal.started.map((session) => [session.command, throughArch(session)])).toEqual([['/bin/zsh', false]]);
   });
 
   it("keeps a board-tools-only role to the board's tools whatever env the agent was given", () => {
@@ -328,6 +344,27 @@ describe('launching a harness', () => {
       command: '/opt/homebrew/bin/fish',
       args: ['-l', '-c', 'cd $argv[1]; and exec $argv[2..-1]', '/repo', 'claude', 'x'],
     });
+  });
+
+  it('execs it through arch, arm64 first, when the login shell runs under Rosetta', () => {
+    expect(harnessLaunch('/usr/local/bin/fish', ['-l'], '/repo', 'claude', ['x'], { translatedShell: true })).toEqual({
+      command: '/usr/local/bin/fish',
+      args: ['-l', '-c', 'cd $argv[1]; and exec $argv[2..-1]', '/repo', '/usr/bin/arch', '-arm64', '-x86_64', 'claude', 'x'],
+    });
+    expect(harnessLaunch('/usr/local/bin/bash', ['-l'], '/repo', 'claude', ['x'], { translatedShell: true })).toEqual({
+      command: '/usr/local/bin/bash',
+      args: ['-l', '-c', 'cd "$0" && exec "$@"', '/repo', '/usr/bin/arch', '-arm64', '-x86_64', 'claude', 'x'],
+    });
+  });
+
+  it.runIf(process.platform === 'darwin' && process.arch === 'arm64')('runs the harness natively from an Intel-only shell', () => {
+    const cwd = tempDataDir();
+    // An Intel-only process the shell stands in for: under `arch -x86_64`, sh and everything it starts run under Rosetta.
+    const launch = harnessLaunch('/bin/sh', ['-l'], cwd, '/usr/sbin/sysctl', ['-n', 'sysctl.proc_translated'], { translatedShell: true });
+    const args = launch.args.filter((arg) => arg !== '-l');
+    expect(execFileSync('/usr/bin/arch', ['-x86_64', launch.command, ...args], { encoding: 'utf8' }).trim()).toBe('0');
+    const plain = harnessLaunch('/bin/sh', ['-l'], cwd, '/usr/sbin/sysctl', ['-n', 'sysctl.proc_translated']);
+    expect(execFileSync('/usr/bin/arch', ['-x86_64', plain.command, ...plain.args.filter((arg) => arg !== '-l')], { encoding: 'utf8' }).trim()).toBe('1');
   });
 
   it('starts it directly for a login shell whose syntax it does not know', () => {

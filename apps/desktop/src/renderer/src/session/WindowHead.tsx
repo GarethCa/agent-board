@@ -11,30 +11,22 @@ import { HarnessMark } from '../board/HarnessMark';
 import { StatusMark } from '../board/StatusMark';
 import { SessionName } from './SessionName';
 
-/** Who a window header is for: a session (an agent, a shell or an external session), or a ticket. */
-export type WindowIdentity =
-  | {
-      kind: 'session';
-      /** Its mark; none for a window of joined tabs or under the Simplified design. */
-      harness?: Harness | 'shell' | undefined;
-      agent?: Agent | undefined;
-      shell?: Shell | undefined;
-      name: string;
-      title: string;
-      /** The board node whose F2 and menu renames open its name field. */
-      nodeId?: string | undefined;
-      /** Going up, it opens the name field. */
-      renameAsk?: number | undefined;
-      /** After its name: its status pill or mark, as the place draws it. */
-      status?: ReactNode;
-    }
-  | {
-      kind: 'ticket';
-      id: string | undefined;
-      title: string;
-      /** The title's class: the pop-up's, or a tile's, whose long title has no rename pencil to keep room for. */
-      titleClassName: string;
-    };
+/** Who a window header is for: a session (an agent, a shell or an external session). */
+export interface WindowIdentity {
+  kind: 'session';
+  /** Its mark; none for a window of joined tabs or under the Simplified design. */
+  harness?: Harness | 'shell' | undefined;
+  agent?: Agent | undefined;
+  shell?: Shell | undefined;
+  name: string;
+  title: string;
+  /** The board node whose F2 and menu renames open its name field. */
+  nodeId?: string | undefined;
+  /** Going up, it opens the name field. */
+  renameAsk?: number | undefined;
+  /** After its name: its status pill or mark, as the place draws it. */
+  status?: ReactNode;
+}
 
 /** How a header sits in its place: what it is to the window around it, not what it shows. */
 export interface WindowHeadFrame {
@@ -58,36 +50,30 @@ export interface WindowHeadProps extends WindowHeadFrame {
 
 /**
  * Every window's header, in a pop-up, a tile opened in place, a session window and a pop-out: what it is for (a
- * session's mark, name and status, or a ticket's id and title), its facts, a fill to double-click, then its buttons.
+ * session's mark, name and status), its facts, a fill to double-click, then its buttons.
  */
 export function WindowHead({ className, dragsWindow, tabIndex, onDoubleClick, lead, identity, facts, children }: WindowHeadProps) {
   return (
     <header className={className === undefined ? 'session-window-head' : `session-window-head ${className}`} data-drag-region={dragsWindow || undefined} tabIndex={tabIndex} onDoubleClick={onDoubleClick}>
       {lead}
-      {identity.kind === 'ticket' ? (
-        <>
-          {identity.id !== undefined && (
-            <span className="ticket-tile-id" data-testid="ticket-id">
-              <Ticket aria-hidden />
-              {identity.id}
-            </span>
-          )}
-          <span className={identity.titleClassName} title={identity.title}>
-            {identity.title}
-          </span>
-        </>
-      ) : (
-        <>
-          {identity.harness !== undefined && <HarnessMark className="session-window-mark" harness={identity.harness} />}
-          <SessionName agent={identity.agent} shell={identity.shell} name={identity.name} title={identity.title} nodeId={identity.nodeId} ask={identity.renameAsk} />
-          {/* Laid out as the header's own items; it marks the status out, so the header's rules size its pill alone. */}
-          {identity.status && <span className="session-window-head-status">{identity.status}</span>}
-        </>
-      )}
+      {identity.harness !== undefined && <HarnessMark className="session-window-mark" harness={identity.harness} />}
+      <SessionName agent={identity.agent} shell={identity.shell} name={identity.name} title={identity.title} nodeId={identity.nodeId} ask={identity.renameAsk} />
+      {/* Laid out as the header's own items; it marks the status out, so the header's rules size its pill alone. */}
+      {identity.status && <span className="session-window-head-status">{identity.status}</span>}
       {facts}
       <span className="session-window-head-fill" />
       {children}
     </header>
+  );
+}
+
+/** A huddle's issue, after its chat's name in its header: its id with the ticket mark, as its tile's chip shows it. */
+export function IssueChip({ id }: { id: string }) {
+  return (
+    <span className="huddle-id" data-testid="ticket-id">
+      <Ticket aria-hidden />
+      {id}
+    </span>
   );
 }
 

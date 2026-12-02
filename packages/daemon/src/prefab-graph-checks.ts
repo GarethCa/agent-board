@@ -63,8 +63,8 @@ function checkLines(members: readonly Member[], graph: PrefabGraph, onBoard: Cre
   const inputs = new Map(graph.inputs.map((input) => [input.id, input]));
   const gates = new Set(graph.gates.map((gate) => gate.id));
   const kind = (id: string) => (roles.has(id) ? 'member' : gates.has(id) ? 'gate' : inputs.get(id)?.kind);
-  // A ticket's chat leads as an orchestrator does: the member the ticket's prompt goes to.
-  const chats = new Set(onBoard === 'ticket' ? graph.lines.filter((line) => inputs.get(line.from)?.kind === 'prompt').map((line) => line.to) : []);
+  // A huddle's chat leads as an orchestrator does: the member the huddle's prompt goes to.
+  const chats = new Set(onBoard === 'huddle' ? graph.lines.filter((line) => inputs.get(line.from)?.kind === 'prompt').map((line) => line.to) : []);
   const seen = new Set<string>();
   for (const line of graph.lines) {
     const refuse = (message: string) => new Problem(message, lineKey(line));
@@ -88,7 +88,7 @@ function checkLines(members: readonly Member[], graph: PrefabGraph, onBoard: Cre
     if (line.carries !== undefined && from !== 'member') throw refuse(`${arrow(line)}: only a member's line carries a hand-off or a review`);
     if (line.lead === true) {
       if (from !== 'member' || !(isOrchestratorRole(roles.get(line.from)!) || chats.has(line.from))) {
-        throw refuse(`${arrow(line)} is a lead line, so ${line.from} is an orchestrator or the ticket's chat`);
+        throw refuse(`${arrow(line)} is a lead line, so ${line.from} is an orchestrator or the huddle's chat`);
       }
       if (to !== 'member') throw refuse(`${arrow(line)} is a lead line, so it goes to a member the lead starts`);
       if (line.carries !== undefined) throw refuse(`${arrow(line)} is a lead line, which starts a member and carries nothing`);

@@ -2,7 +2,7 @@ import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { DaemonLink } from '@agent-board/daemon/client';
 import { parsePrefab, prefabFile, prefabFileName } from '@agent-board/daemon/crew-prefabs';
-import { DEFAULT_ACTIVITY_LIMIT, type CrewPrefab, type PrefabPlaces, type TicketChatKind } from '@agent-board/daemon/protocol';
+import { DEFAULT_ACTIVITY_LIMIT, type CrewPrefab, type PrefabPlaces, type HuddleChatKind, type NewAgentsOn } from '@agent-board/daemon/protocol';
 import { ORCHESTRATOR_IPC, type DescribeCrewParams, type StartPrefabParams } from '../preload/api';
 import { forwardEvents } from './broadcast';
 import { passthrough, passthroughVoid } from './passthrough';
@@ -46,10 +46,12 @@ export function registerOrchestratorIpc(daemon: DaemonLink): void {
     return saved;
   });
   passthrough(daemon, ORCHESTRATOR_IPC.startPrefab, 'orchestrator.startPrefab', (params: StartPrefabParams) => params);
-  // From a ticket tile's ⋯ menu: who builds the ticket, switched at a hand-off.
-  ipcMain.handle(ORCHESTRATOR_IPC.setTicketChat, async (_event, sessionId: string, kind: TicketChatKind) => (await daemon.call('ticket.setChat', { sessionId, kind })).agent);
+  // From a huddle's ⋯ menu: who builds its work, switched at a hand-off.
+  ipcMain.handle(ORCHESTRATOR_IPC.setHuddleChat, async (_event, sessionId: string, kind: HuddleChatKind) => (await daemon.call('huddle.setChat', { sessionId, kind })).agent);
+  // And where the agents it starts go: inside it, or on the main board.
+  ipcMain.handle(ORCHESTRATOR_IPC.setNewAgentsOn, async (_event, sessionId: string, on: NewAgentsOn) => (await daemon.call('huddle.setNewAgentsOn', { sessionId, on })).agent);
   // The user's own stops of a crew's loop, from its card: checked and logged by the daemon as any other caller's.
-  passthrough(daemon, ORCHESTRATOR_IPC.arrangeTicket, 'orchestrator.arrangeTicket', (ticket: string) => ({ ticket }));
+  passthrough(daemon, ORCHESTRATOR_IPC.arrangeHuddle, 'orchestrator.arrangeHuddle', (huddle: string) => ({ huddle }));
   passthrough(daemon, ORCHESTRATOR_IPC.stopCrew, 'orchestrator.stopCrew', (crewId: string) => ({ crewId }));
   passthrough(daemon, ORCHESTRATOR_IPC.crewRound, 'orchestrator.crewRound', (crewId: string) => ({ crewId }));
   // Only read: it opens on its own board, and only Save adds it.

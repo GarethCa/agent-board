@@ -1,0 +1,85 @@
+{
+  "_about": "gh api answers for an intake flow's GitHub source, in the shape GitHub's REST API gives `repos/{repo}/issues` (newest first; a pull request carries `pull_request`). Keyed by the path gh is given.",
+  "repos/acme/app/issues?state=all&sort=created&direction=desc&per_page=1&page=1": [
+    {
+      "number": 40,
+      "title": "Old news",
+      "body": "Was here before the source.",
+      "user": {
+        "login": "hubot"
+      },
+      "labels": [],
+      "state": "closed",
+      "html_url": "https://github.com/acme/app/issues/40",
+      "created_at": "2026-11-30T08:00:00Z"
+    }
+  ],
+  "repos/acme/app/issues?state=all&sort=created&direction=desc&per_page=100&page=1": [
+    {
+      "number": 43,
+      "title": "Login button does nothing on Safari",
+      "body": "Steps: open the app in Safari, press Log in.\nNothing happens.",
+      "user": {
+        "login": "octocat"
+      },
+      "labels": [
+        {
+          "name": "bug"
+        },
+        {
+          "name": "web"
+        }
+      ],
+      "state": "open",
+      "html_url": "https://github.com/acme/app/issues/43",
+      "created_at": "2026-12-02T09:02:00Z"
+    },
+    {
+      "number": 42,
+      "title": "Bump the parser",
+      "body": null,
+      "user": {
+        "login": "dependabot[bot]"
+      },
+      "labels": [
+        {
+          "name": "dependencies"
+        }
+      ],
+      "state": "open",
+      "html_url": "https://github.com/acme/app/pull/42",
+      "created_at": "2026-12-02T09:01:00Z",
+      "pull_request": {
+        "url": "https://api.github.com/repos/acme/app/pulls/42"
+      }
+    },
+    {
+      "number": 41,
+      "title": "Dark mode for settings",
+      "body": "Please.",
+      "user": {
+        "login": "mona"
+      },
+      "labels": [
+        {
+          "name": "feature"
+        }
+      ],
+      "state": "open",
+      "html_url": "https://github.com/acme/app/issues/41",
+      "created_at": "2026-12-02T09:00:00Z"
+    },
+    {
+      "number": 40,
+      "title": "Old news",
+      "body": "Was here before the source.",
+      "user": {
+        "login": "hubot"
+      },
+      "labels": [],
+      "state": "closed",
+      "html_url": "https://github.com/acme/app/issues/40",
+      "created_at": "2026-11-30T08:00:00Z"
+    }
+  ]
+}

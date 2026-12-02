@@ -5,6 +5,7 @@ import { zoneNode } from './ZoneNode';
 
 const zone = (id: string, overrides: Partial<Zone> = {}): Zone => ({
   id,
+  boardId: 'brd_test',
   kind: 'unbound',
   repoRoot: null,
   folder: '',

@@ -1,4 +1,5 @@
 import { createElement, createRef } from 'react';
+import type { Agent, HuddleWatch } from '@agent-board/daemon/protocol';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ToastProvider } from '../../ui';
@@ -10,15 +11,15 @@ import { NowAction } from './NowAction';
 const board: PopUpBoard = { agents: [], desk: { gap: 16, size: 1 }, onError: () => () => {} };
 
 // Drawn in a tile whose body stands in, as a capture window's does: the header and the row are what is checked here.
-const draw = (helpers: readonly ReturnType<typeof galleryAgent>[] | undefined, given: { board?: PopUpBoard; popped?: readonly string[] } = {}, more: Partial<AgentViewFrame> = {}) =>
+const draw = (helpers: readonly ReturnType<typeof galleryAgent>[] | undefined, given: { board?: PopUpBoard; popped?: readonly string[]; on?: string; agent?: Partial<Agent> } = {}, more: Partial<AgentViewFrame> = {}) =>
   renderToStaticMarkup(
     createElement(
       ToastProvider,
       null,
       createElement(AgentView, {
-        agent: { ...galleryAgent('waiting'), name: 'The chat' },
         helpers,
         ...given,
+        agent: { ...galleryAgent('waiting'), name: 'The chat', ...given.agent },
         nodeId: 'agent:a1',
         onClose: () => {},
         root: createRef<HTMLElement>(),
@@ -48,16 +49,59 @@ describe("an open agent's view", () => {
     const html = draw(undefined);
     expect(html).toContain('session-window-mark');
     expect(html).toContain('data-testid="tile-status"');
-    expect(html).not.toContain('class="agent-popup-title"');
     expect(html).not.toContain('role="tabpanel"');
   });
 
-  it("draws a ticket with its title in place of the agent's mark and name, and always its row", () => {
-    const html = draw([]);
-    expect(html).toContain('class="agent-popup-title"');
-    expect(html).not.toContain('session-window-mark');
-    expect(html).not.toContain('data-testid="tile-status"');
+  it("draws a huddle as any agent is, its chat's mark, name and status, and its row with its Board", () => {
+    const html = draw([], { board });
+    expect(html).toContain('session-window-mark');
+    expect(html).toContain('data-testid="tile-status"');
     expect(html).toContain('role="tabpanel"');
+  });
+
+  it("names the helper its tab shows in the header, with the huddle it is in, its chat's tab by name, and its chat again once the chat's tab is on", () => {
+    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix' };
+    const name = (html: string) => html.match(/<h2[^>]*class="[^"]*session-window-name[^"]*"[^>]*>([^<]*)</)?.[1];
+    const issue = { provider: 'linear', id: 'ACME-18', title: 'Workbench light theme', url: '' } as const;
+    const onHelper = draw([helper], { board, on: 'helper-1', agent: { issue } });
+    expect(name(onHelper)).toBe('Build the fix');
+    // The way back names the chat as its tab and its card do, not its issue's title.
+    expect(onHelper).toMatch(/data-testid="agent-view-in-huddle"[^>]*>in The chat</);
+    // Beside a helper's tab, the chat's own is drawn as an agent, by name, not as a view named "Terminal".
+    expect(onHelper).toContain('<span class="session-tab-label">The chat</span><span class="session-tab-pill">chat</span>');
+    expect(onHelper).not.toContain('<span class="session-tab-label">Terminal</span>');
+    const onChat = draw([helper], { board });
+    expect(name(onChat)).toBe('The chat');
+    expect(onChat).not.toContain('agent-view-in-huddle');
+  });
+
+  it("puts a huddle's pull request and the watches it has on after its name, and none of them on one agent alone", () => {
+    const off = { tile: false, chat: false };
+    const watch: HuddleWatch = {
+      settings: { reviews: { tile: true, chat: false }, approvals: off, merge: off, checks: off, everyMinutes: 5 },
+      pullRequest: { repo: 'acme/app', number: 214, url: '', state: 'open' },
+      seen: null,
+      news: [],
+      ask: null,
+      checkedAt: null,
+      problem: null,
+    };
+    const agent = { pullRequests: [{ number: 214, title: 'Lock out', url: '', state: 'open', checks: 'pending' }], watch } satisfies Partial<Agent>;
+    const huddle = draw([], { board, agent });
+    expect(huddle).toMatch(/data-testid="huddle-pr"[^>]*>.*#214</s);
+    expect(huddle).toMatch(/data-testid="huddle-watch-icon" data-kind="reviews"/);
+    const alone = draw(undefined, { agent });
+    expect(alone).not.toContain('data-testid="huddle-pr"');
+    expect(alone).not.toContain('data-testid="huddle-watch-icon"');
+  });
+
+  it("marks a huddle whose chat builds it in its header, on the chat's tab only, and no lead's or one agent's alone", () => {
+    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix' };
+    const builds = /data-testid="huddle-builds"[^>]*>.*builds</s;
+    expect(draw([helper], { board, agent: { huddleChat: true, chatKind: 'implementer' } })).toMatch(builds);
+    expect(draw([helper], { board, on: 'helper-1', agent: { huddleChat: true, chatKind: 'implementer' } })).not.toContain('huddle-builds');
+    expect(draw([helper], { board, agent: { huddleChat: true, chatKind: 'lead' } })).not.toContain('huddle-builds');
+    expect(draw(undefined, { agent: { huddleChat: true, chatKind: 'implementer' } })).not.toContain('huddle-builds');
   });
 
   it('keeps the same header, buttons and body for either', () => {
@@ -69,13 +113,13 @@ describe("an open agent's view", () => {
     }
   });
 
-  it("gives one agent alone none of a ticket's: no Board view, so no + in its header, whatever its caller passes", () => {
+  it("gives one agent alone none of a huddle's: no Board view, so no + in its header, whatever its caller passes", () => {
     const alone = draw(undefined);
     expect(alone).not.toContain('data-testid="agent-popup-plus"');
     expect(draw(undefined, { board, popped: ['agent-2'] })).toBe(alone);
   });
 
-  it("gives a ticket its Board, a tab in its row", () => {
+  it("gives a huddle its Board, a tab in its row", () => {
     expect(draw([])).not.toContain('>Board<');
     expect(draw([], { board })).toContain('>Board<');
   });
@@ -125,7 +169,7 @@ describe("the header's buttons for what the agent is doing now", () => {
   const now = (onMerge?: () => void) =>
     renderToStaticMarkup(createElement(ToastProvider, null, createElement(NowAction, { agent: galleryAgent('running'), placement: 'board', onMerge })));
 
-  it("puts a ticket's Merge after Stop, only when it can merge", () => {
+  it("puts a huddle's Merge after Stop, only when it can merge", () => {
     expect(now()).not.toContain('data-testid="agent-popup-merge"');
     const html = now(() => {});
     expect(html).toMatch(/>Stop<.*data-testid="agent-popup-merge"[^>]*>.*Merge</s);

@@ -7,7 +7,7 @@ import { useSessionWindows } from '../windows/SessionWindows';
 import { requestTab } from '../session/tab-request';
 import { rowKeyOf, Spotlight, surfaceOfSubject, windowTargetOf, type SpotlightHandle, type SpotlightPlace } from './Spotlight';
 import type { BoardSubject } from './spotlight-results';
-import { useTicketItems } from './ticket-items';
+import { useHuddleItems } from './huddle-items';
 
 import { boardPlace, expandedPlace, pickLanding, popUpPick, popUpPlace, tabHostOf, type BoardContext } from './board-spotlight';
 
@@ -19,7 +19,7 @@ const tileOf = (subject: BoardSubject): TileRef | undefined =>
  * The board window's ⌘K switcher. On the board, or in an expanded tile with the focus, ↵ flies to the tile, pulses and
  * selects it, and ⌘↵ opens it (on the board ⇧↵ too); the expanded tile stays expanded. In the session window shown on
  * the board, ↵ switches it to the session, as ‹ › do; in the pop-up, the agent picked pops up in its place. A session
- * popped out into an OS window of its own comes forward there. A zone, or an item on a ticket's board, is brought into
+ * popped out into an OS window of its own comes forward there. A zone, or an item on a huddle's board, is brought into
  * view, out of the session window. A pull request or page opens as a tab of the session window or expanded tile, or
  * from the board in its agent's window, else a window of its own; ⇧↵ opens a session, pull request or page beside the
  * session in view, in a pane of its own. Under the pop-up setting (the default) a Windows group row of an agent is its
@@ -29,7 +29,7 @@ export function BoardSpotlight({ ref, agents, shells, zones }: { ref?: Ref<Spotl
   const sessionWindows = useSessionWindows();
   const board = useBoardCommands();
   const { clickOpens } = useViewSettings();
-  const ticketItems = useTicketItems(agents);
+  const huddleItems = useHuddleItems(agents);
 
   const placeOf = (at: Element | null): SpotlightPlace<BoardContext> => {
     const popUp = at?.closest<HTMLElement>('[data-testid="agent-popup"]')?.dataset.sessionId;
@@ -59,9 +59,9 @@ export function BoardSpotlight({ ref, agents, shells, zones }: { ref?: Ref<Spotl
       if (shown && context.kind === 'window') sessionWindows.close(context.id);
       return shown;
     }
-    // An item on a ticket's board: the board shows it there, out of the session window.
+    // An item on a huddle's board: the board shows it there, out of the session window.
     if (subject.kind === 'item') {
-      board.showTicketItem(subject.ticket, subject.item.id);
+      board.showHuddleItem(subject.huddle, subject.item.id);
       if (context.kind === 'window') sessionWindows.close(context.id);
       return true;
     }
@@ -109,7 +109,7 @@ export function BoardSpotlight({ ref, agents, shells, zones }: { ref?: Ref<Spotl
       shells={shells}
       zones={zones}
       windows={sessionWindows.windows}
-      ticketItems={ticketItems}
+      huddleItems={huddleItems}
       placeOf={placeOf}
       onPick={onPick}
       canStartAgent={board.canStartAgent()}

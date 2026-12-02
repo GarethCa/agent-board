@@ -64,22 +64,32 @@ describe('movedTab', () => {
 
 describe('foldRow', () => {
   const row = (...widths: number[]) => widths.map((width, index) => ({ key: `t${index}`, width }));
+  const none = new Set<string>();
 
   it('folds nothing when the row fits', () => {
-    expect(foldRow(row(100, 100, 100), { room: 300, more: 40, keep: new Set() })).toEqual({ shown: ['t0', 't1', 't2'], folded: [] });
+    expect(foldRow(row(100, 100, 100), { room: 300, more: 40, on: 't0', asks: none })).toEqual({ shown: ['t0', 't1', 't2'], folded: [], asking: false });
   });
 
   it('folds the last tabs first, leaving room for its "+n"', () => {
     // 400 of tabs in 300: fold t3 (300 left, no room for the 40 of "+1"), then t2 (200 + 40 fits).
-    expect(foldRow(row(100, 100, 100, 100), { room: 300, more: 40, keep: new Set() })).toEqual({ shown: ['t0', 't1'], folded: ['t2', 't3'] });
+    expect(foldRow(row(100, 100, 100, 100), { room: 300, more: 40, on: 't0', asks: none })).toEqual({ shown: ['t0', 't1'], folded: ['t2', 't3'], asking: false });
   });
 
-  it('never folds the tab that is on or an amber one, folding the ones before them instead', () => {
-    expect(foldRow(row(100, 100, 100, 100), { room: 300, more: 40, keep: new Set(['t3', 't2']) })).toEqual({ shown: ['t2', 't3'], folded: ['t0', 't1'] });
+  it('never folds the tab that is on, folding the ones before it instead', () => {
+    expect(foldRow(row(100, 100, 100, 100), { room: 300, more: 40, on: 't3', asks: none })).toEqual({ shown: ['t0', 't3'], folded: ['t1', 't2'], asking: false });
   });
 
-  it('shows every tab it must keep even when they overflow', () => {
-    expect(foldRow(row(200, 200, 200), { room: 300, more: 40, keep: new Set(['t0', 't2']) })).toEqual({ shown: ['t0', 't2'], folded: ['t1'] });
+  it('folds the tabs that ask only once the others have folded', () => {
+    expect(foldRow(row(100, 100, 100, 100), { room: 300, more: 40, on: 't0', asks: new Set(['t2', 't3']) })).toEqual({ shown: ['t0', 't2'], folded: ['t1', 't3'], asking: true });
+  });
+
+  it('folds tabs that ask too when nothing else is left to fold, and says one of the folded asks', () => {
+    // Every helper asks, in a narrow pop-up: only the tab that is on and "+n" are left.
+    expect(foldRow(row(100, 250, 250, 250), { room: 300, more: 40, on: 't0', asks: new Set(['t1', 't2', 't3']) })).toEqual({ shown: ['t0'], folded: ['t1', 't2', 't3'], asking: true });
+  });
+
+  it('shows the tab that is on even when it alone overflows', () => {
+    expect(foldRow(row(400, 100), { room: 300, more: 40, on: 't0', asks: new Set(['t1']) })).toEqual({ shown: ['t0'], folded: ['t1'], asking: true });
   });
 });
 
@@ -128,19 +138,19 @@ describe('the row\'s keys', () => {
 
 describe('kept orders', () => {
   it('reads each owner\'s kept order from the saved view state, passing over anything else', () => {
-    expect(keptOrders({ 'ticket:a': ['board', 'chat'], 'crew:b': 'nope', 'flow:c': [1, 'x'] })).toEqual({ 'ticket:a': ['board', 'chat'] });
+    expect(keptOrders({ 'huddle:a': ['board', 'chat'], 'crew:b': 'nope', 'flow:c': [1, 'x'] })).toEqual({ 'huddle:a': ['board', 'chat'] });
     expect(keptOrders(undefined)).toEqual({});
     expect(keptOrders(['a'])).toEqual({});
   });
 
   it('keeps an owner\'s new order beside the others', () => {
-    expect(withKeptOrder({ 'ticket:a': ['x'] }, 'ticket:b', ['chat', 'board'])).toEqual({ 'ticket:a': ['x'], 'ticket:b': ['chat', 'board'] });
+    expect(withKeptOrder({ 'huddle:a': ['x'] }, 'huddle:b', ['chat', 'board'])).toEqual({ 'huddle:a': ['x'], 'huddle:b': ['chat', 'board'] });
   });
 
   it('keeps the owners dragged most lately, the latest last, and lets the oldest go past the most it keeps', () => {
-    const orders = { 'ticket:a': ['x'], 'ticket:b': ['y'], 'ticket:c': ['z'] };
-    expect(Object.keys(withKeptOrder(orders, 'ticket:a', ['w'], 3))).toEqual(['ticket:b', 'ticket:c', 'ticket:a']);
-    expect(withKeptOrder(orders, 'ticket:d', ['v'], 3)).toEqual({ 'ticket:b': ['y'], 'ticket:c': ['z'], 'ticket:d': ['v'] });
+    const orders = { 'huddle:a': ['x'], 'huddle:b': ['y'], 'huddle:c': ['z'] };
+    expect(Object.keys(withKeptOrder(orders, 'huddle:a', ['w'], 3))).toEqual(['huddle:b', 'huddle:c', 'huddle:a']);
+    expect(withKeptOrder(orders, 'huddle:d', ['v'], 3)).toEqual({ 'huddle:b': ['y'], 'huddle:c': ['z'], 'huddle:d': ['v'] });
   });
 });
 
@@ -186,6 +196,11 @@ describe("one agent's row", () => {
   it('shows the row once a second tab opens, a view or a shell, its own tab then named for the view it shows', () => {
     expect(soloRow([tab('a1'), tab('activity', 'view')])).toEqual({ shows: true, ownLabel: 'Terminal' });
     expect(soloRow([tab('a1'), tab('zsh', 'shell')], 'chat')).toEqual({ shows: true, ownLabel: 'Chat' });
+  });
+
+  it("names its own tab as an agent, not a view, once another agent's tab is in the row: a huddle's helper", () => {
+    expect(soloRow([tab('board', 'view'), tab('chat'), tab('builder')])).toEqual({ shows: true, ownLabel: undefined });
+    expect(soloRow([tab('board', 'view'), tab('chat')], 'chat')).toEqual({ shows: true, ownLabel: 'Chat' });
   });
 
   it('goes back to no row once the last other tab closes', () => {

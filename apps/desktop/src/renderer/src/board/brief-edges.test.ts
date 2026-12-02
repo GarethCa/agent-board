@@ -6,9 +6,10 @@ import { BRIEF_EDGE_TYPE, briefEdges, issueCardFor } from './brief-edges';
 
 const card = (id: string, data: Partial<BoardItem['data']> = {}): BoardItem => ({
   id,
+  boardId: 'brd_test',
   kind: 'issue',
   zoneId: null,
-  ticket: null,
+  huddle: null,
   x: 0,
   y: 0,
   width: 240,

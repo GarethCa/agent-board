@@ -471,6 +471,7 @@ describe("a shell's and an external session's menus", () => {
 
 const repoZone: Zone = {
   id: 'z1',
+  boardId: 'brd_test',
   kind: 'repo',
   repoRoot: '/code/acme',
   folder: '',
@@ -515,7 +516,7 @@ describe("a zone's ⋯ menu", () => {
     expect(menuIds(zoneMenu(zoneInput(repoZone)))).toEqual([
       'tidy',
       'crew',
-      'crew/new-ticket',
+      'crew/new-huddle',
       'crew/crew-library',
       'spacing',
       'spacing/layout-free',
@@ -552,7 +553,7 @@ describe("a zone's ⋯ menu", () => {
   it('leads with Clean up, then the chips folded off its tab', () => {
     const folded: ModelEntry[] = [{ id: 'tab-new-agent', label: 'New agent', onSelect: () => {} }];
     const entries = zoneMenu(zoneInput(repoZone, { folded }));
-    expect(menuIds(entries).slice(0, 5)).toEqual(['tidy', 'tab-new-agent', 'crew', 'crew/new-ticket', 'crew/crew-library']);
+    expect(menuIds(entries).slice(0, 5)).toEqual(['tidy', 'tab-new-agent', 'crew', 'crew/new-huddle', 'crew/crew-library']);
     expect(entries[1]).toBe('separator');
     expect(entries[4]).toBe('separator');
   });
@@ -569,14 +570,14 @@ describe("a zone's ⋯ menu", () => {
 
   it('offers a crew from each prefab in the library, yours first, and the library itself', () => {
     library.current = [
-      { name: 'Solo agent', icon: 'agent', builtIn: true, members: [] },
+      { name: 'Plain agent', icon: 'agent', builtIn: true, members: [] },
       { name: 'Docs pass', icon: 'review', builtIn: false, members: [] },
     ] as unknown as LibraryPrefab[];
     const actions = spies<ProjectContextMenuInput['actions']>();
     const crew = row(zoneMenu(zoneInput(repoZone, { actions })), 'crew') as { entries: ModelEntry[] };
     library.current = [];
-    expect(menuIds(crew.entries)).toEqual(['new-ticket', 'crew-Docs pass', 'crew-Solo agent', 'crew-library']);
-    // A line after a new ticket, between yours and the built-ins, and before the library.
+    expect(menuIds(crew.entries)).toEqual(['new-huddle', 'crew-Docs pass', 'crew-Plain agent', 'crew-library']);
+    // A line after a new huddle, between yours and the built-ins, and before the library.
     expect(crew.entries.filter((entry) => entry === 'separator')).toHaveLength(3);
     expect(crew.entries.filter((entry) => entry !== 'separator' && 'heading' in entry)).toEqual([{ heading: 'Your prefabs' }, { heading: 'Built in' }]);
     (row(crew.entries, 'crew-Docs pass') as { onSelect(): void }).onSelect();
@@ -704,43 +705,43 @@ describe("a zone's tab menus", () => {
     const now = Date.parse('2026-11-16T12:00:00Z');
     const one = { harness: 'claude', model: 'opus', starts: 'prompt' };
     library.current = [
-      { name: 'Ticket', icon: 'ticket', builtIn: true, editedAt: null, members: [one] },
+      { name: 'Huddle', icon: 'ticket', builtIn: true, editedAt: null, members: [one] },
       { name: 'Builder', icon: 'agent', builtIn: false, editedAt: '2026-11-01T00:00:00Z', members: [one] },
       { name: 'Reviewer', icon: 'review', builtIn: false, editedAt: '2026-11-16T09:00:00Z', members: [{ ...one, model: null }, one] },
     ] as unknown as LibraryPrefab[];
     const actions = spies<ZoneBindingActions & { newAgent(zone: Zone): void }>();
     const entries = newAgentMenu(repoZone, undefined, actions, now);
     library.current = [];
-    expect(menuIds(entries)).toEqual(['new-agent', 'crew-Reviewer', 'crew-Builder', 'crew-Ticket', 'make-prefab', 'describe-crew', 'crew-library']);
+    expect(menuIds(entries)).toEqual(['new-agent', 'crew-Reviewer', 'crew-Builder', 'crew-Huddle', 'make-prefab', 'describe-crew', 'crew-library']);
     expect(row(entries, 'describe-crew')).toMatchObject({ label: 'Describe a crew…' });
-    expect(row(entries, 'new-agent')).toMatchObject({ label: 'Blank agent', shortcut: '⏎' });
+    expect(row(entries, 'new-agent')).toMatchObject({ label: 'Blank huddle', shortcut: '⏎' });
     expect(entries.filter((entry) => typeof entry === 'object' && 'heading' in entry)).toEqual([{ heading: 'Your prefabs' }, { heading: 'Built in' }]);
     // Saved in the last day is new; each says how many agents, and the model of the one your prompt starts.
     expect(row(entries, 'crew-Reviewer')).toMatchObject({ badge: 'new', hint: '2 · claude', aside: { label: 'Change Reviewer' } });
     expect(row(entries, 'crew-Builder')).toMatchObject({ hint: '1 · opus' });
     expect(row(entries, 'crew-Builder')).not.toHaveProperty('badge');
-    expect(row(entries, 'crew-Ticket')).toMatchObject({ aside: { label: 'Duplicate Ticket to change it' } });
+    expect(row(entries, 'crew-Huddle')).toMatchObject({ aside: { label: 'Duplicate Huddle to change it' } });
     expect(row(entries, 'crew-library')).toMatchObject({ label: 'Crew library…' });
-    for (const id of ['new-agent', 'crew-Reviewer', 'crew-Ticket', 'make-prefab', 'describe-crew', 'crew-library']) (row(entries, id) as { onSelect(): void }).onSelect();
-    for (const id of ['crew-Builder', 'crew-Ticket']) (row(entries, id) as { aside: { onSelect(): void } }).aside.onSelect();
+    for (const id of ['new-agent', 'crew-Reviewer', 'crew-Huddle', 'make-prefab', 'describe-crew', 'crew-library']) (row(entries, id) as { onSelect(): void }).onSelect();
+    for (const id of ['crew-Builder', 'crew-Huddle']) (row(entries, id) as { aside: { onSelect(): void } }).aside.onSelect();
     expect(actions.calls).toEqual([
       ['newAgent', [repoZone]],
       ['startCrew', ['Reviewer', repoZone]],
-      ['startCrew', ['Ticket', repoZone]],
+      ['startCrew', ['Huddle', repoZone]],
       ['editPrefab', [null]],
       ['describeCrew', [repoZone]],
       ['crewLibrary', [repoZone]],
       ['editPrefab', [expect.objectContaining({ name: 'Builder' })]],
-      ['editPrefab', [expect.objectContaining({ name: 'Ticket' })]],
+      ['editPrefab', [expect.objectContaining({ name: 'Huddle' })]],
     ]);
   });
 
   it('greys the blank agent and every prefab, saying why, where the zone can start no agent', () => {
-    library.current = [{ name: 'Solo agent', icon: 'agent', builtIn: true, members: [] }] as unknown as LibraryPrefab[];
+    library.current = [{ name: 'Plain agent', icon: 'agent', builtIn: true, members: [] }] as unknown as LibraryPrefab[];
     const entries = newAgentMenu(repoZone, 'Still cloning', spies());
     library.current = [];
     expect(row(entries, 'new-agent')).toMatchObject({ disabled: true, hint: 'Still cloning' });
-    expect(row(entries, 'crew-Solo agent')).toMatchObject({ disabled: true, hint: 'Still cloning' });
+    expect(row(entries, 'crew-Plain agent')).toMatchObject({ disabled: true, hint: 'Still cloning' });
     expect(row(entries, 'crew-library')).not.toHaveProperty('disabled');
   });
 });
@@ -1466,8 +1467,8 @@ describe("every row's fields", () => {
         {
           "entries": [
             {
-              "id": "new-ticket",
-              "label": "New ticket…",
+              "id": "new-huddle",
+              "label": "New huddle…",
             },
             "separator",
             {
@@ -1680,8 +1681,8 @@ describe("every row's fields", () => {
         {
           "entries": [
             {
-              "id": "new-ticket",
-              "label": "New ticket…",
+              "id": "new-huddle",
+              "label": "New huddle…",
             },
             "separator",
             {
@@ -2319,7 +2320,7 @@ describe("every row's handler", () => {
     ]).toMatchInlineSnapshot(`
       [
         "tidy → tidy(#z1)",
-        "crew/new-ticket → newTicket(#z1)",
+        "crew/new-huddle → newHuddle(#z1)",
         "crew/crew-library → crewLibrary(#z1)",
         "spacing/layout-free → setLayoutMode(#z1, "free")",
         "spacing/layout-spine → setLayoutMode(#z1, "spine")",
@@ -2345,7 +2346,7 @@ describe("every row's handler", () => {
         "role-templates → editRoleTemplates(#z1)",
         "delete → deleteZone(#z1)",
         "tidy → tidy(#g1)",
-        "crew/new-ticket → newTicket(#g1)",
+        "crew/new-huddle → newHuddle(#g1)",
         "crew/crew-library → crewLibrary(#g1)",
         "spacing/layout-free → setLayoutMode(#g1, "free")",
         "spacing/layout-spine → setLayoutMode(#g1, "spine")",
@@ -2527,7 +2528,7 @@ describe("a project's menus, under the Simplified design", () => {
       [
         "— a repo",
         "new-agent → newAgent(#z1)",
-        "crew/new-ticket → newTicket(#z1)",
+        "crew/new-huddle → newHuddle(#z1)",
         "crew/crew-library → crewLibrary(#z1)",
         "new-shell → newShell(#z1)",
         "new-note → newNote()",
@@ -2536,7 +2537,7 @@ describe("a project's menus, under the Simplified design", () => {
         "tidy → tidy(#z1)",
         "colour-menu/colour → recolor(#z1, "picked")",
         "options/new-agent → newAgent(#z1)",
-        "options/crew/new-ticket → newTicket(#z1)",
+        "options/crew/new-huddle → newHuddle(#z1)",
         "options/crew/crew-library → crewLibrary(#z1)",
         "options/new-shell → newShell(#z1)",
         "options/rename → rename()",
@@ -2569,7 +2570,7 @@ describe("a project's menus, under the Simplified design", () => {
         "delete → deleteZone(#z1)",
         "— a group with a default repo, outside git",
         "new-agent → newAgent(#z1)",
-        "crew/new-ticket → newTicket(#z1)",
+        "crew/new-huddle → newHuddle(#z1)",
         "crew/crew-library → crewLibrary(#z1)",
         "new-shell → newShell(#z1)",
         "new-note → newNote()",
@@ -2577,7 +2578,7 @@ describe("a project's menus, under the Simplified design", () => {
         "tidy → tidy(#z1)",
         "colour-menu/colour → recolor(#z1, "picked")",
         "options/new-agent → newAgent(#z1)",
-        "options/crew/new-ticket → newTicket(#z1)",
+        "options/crew/new-huddle → newHuddle(#z1)",
         "options/crew/crew-library → crewLibrary(#z1)",
         "options/new-shell → newShell(#z1)",
         "options/rename → rename()",
@@ -2626,7 +2627,7 @@ describe("a project's menus, under the Simplified design", () => {
     expect(menuIds(projectMenu(projectInput(projects[0]![1])))).toEqual([
       'new-agent',
       'crew',
-      'crew/new-ticket',
+      'crew/new-huddle',
       'crew/crew-library',
       'new-shell',
       'rename',
@@ -2669,7 +2670,7 @@ describe("a project's menus, under the Simplified design", () => {
 
   it('lists the right-click menu: making things first, then the everyday actions, then ⋯ as Project options', () => {
     const ids = menuIds(projectContextMenu(projectInput(projects[0]![1]))).filter((id) => !id.startsWith('options/'));
-    expect(ids).toEqual(['new-agent', 'crew', 'crew/new-ticket', 'crew/crew-library', 'new-shell', 'new-note', 'add-issue', 'rename', 'tidy', 'colour-menu', 'colour-menu/colour', 'options', 'delete']);
+    expect(ids).toEqual(['new-agent', 'crew', 'crew/new-huddle', 'crew/crew-library', 'new-shell', 'new-note', 'add-issue', 'rename', 'tidy', 'colour-menu', 'colour-menu/colour', 'options', 'delete']);
   });
 
   it('marks its agent settings on or off, and flips them', () => {
@@ -2692,13 +2693,13 @@ describe("a project's menus, under the Simplified design", () => {
   });
 
   it("says why it can't start an agent, and Delete… is last and red", () => {
-    library.current = [{ name: 'Solo agent', icon: 'agent', builtIn: true, members: [] }] as unknown as LibraryPrefab[];
+    library.current = [{ name: 'Plain agent', icon: 'agent', builtIn: true, members: [] }] as unknown as LibraryPrefab[];
     const entries = projectContextMenu(projectInput(repoZone, { noAgents: 'Still cloning' }));
     library.current = [];
     expect(row(entries, 'new-agent')).toMatchObject({ disabled: true, hint: 'Still cloning' });
     // Its crews say the same; the library still opens.
     const crew = row(entries, 'crew') as { entries: ModelEntry[] };
-    expect(row(crew.entries, 'crew-Solo agent')).toMatchObject({ disabled: true, hint: 'Still cloning' });
+    expect(row(crew.entries, 'crew-Plain agent')).toMatchObject({ disabled: true, hint: 'Still cloning' });
     expect(row(crew.entries, 'crew-library')).not.toHaveProperty('disabled');
     expect(entries.at(-1)).toMatchObject({ id: 'delete', label: 'Delete project…', danger: true });
   });

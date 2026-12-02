@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { COMMAND_HELP, COMMAND_OPTIONS, runBoardCommand, TOOL_COMMANDS } from '../src/board-cli.ts';
 import { waitForAgents } from '../src/board-ops.ts';
-import { boardMcpHandlers, BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_MCP_TOOLS } from '../src/board-mcp.ts';
+import { boardMcpHandlers, BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, CREW_HELP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_MCP_TOOLS } from '../src/board-mcp.ts';
 import { DEFAULT_ORCHESTRATOR_WAIT_MS, PAGE_ICONS, type Agent, type AgentUpdatedEvent, type DaemonEvent, type Harness } from '../src/protocol.ts';
 import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 
@@ -139,11 +139,47 @@ describe("the board MCP server's instructions", () => {
     expect(ORCHESTRATOR_INSTRUCTIONS).toContain('done');
   });
 
+  // Every agent reads them on every turn: an agent that leads no crew gets a line on where to read how, not the text.
+  it('point an agent that leads no crew at the orchestrate help in a line, and stay short', () => {
+    expect(CREW_HELP_INSTRUCTIONS).toContain('`agent-board help orchestrate`');
+    expect(CREW_HELP_INSTRUCTIONS.length).toBeLessThan(200);
+    expect(`${BOARD_MCP_INSTRUCTIONS} ${CREW_HELP_INSTRUCTIONS}`.length).toBeLessThan(1500);
+  });
+
+  // A name in backticks that is no tool, nor a tool's parameter, sends the model looking for something that is not there.
+  it('name only real tools and their parameters', () => {
+    const tools = [...BOARD_MCP_TOOLS, ...ORCHESTRATOR_MCP_TOOLS];
+    const names = new Set(tools.flatMap((tool) => [tool.name, ...Object.keys((tool.inputSchema as { properties?: object }).properties ?? {})]));
+    for (const text of [BOARD_MCP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS, CREW_HELP_INSTRUCTIONS]) {
+      const named = [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]!).filter((name) => !name.startsWith('agent-board '));
+      expect(named.filter((name) => !names.has(name))).toEqual([]);
+    }
+  });
+
+  // An agent an orchestrator started asks it, not the user: said once here, not in each tool that asks.
+  it('say once where a started agent\'s questions, plans and flags go', () => {
+    expect(BOARD_MCP_INSTRUCTIONS).toMatch(/if an orchestrator started you/i);
+    const schemas = [...BOARD_MCP_TOOLS, ...ORCHESTRATOR_MCP_TOOLS].map((tool) => JSON.stringify(tool));
+    expect(schemas.filter((schema) => /if an orchestrator started you/i.test(schema))).toEqual([]);
+  });
+
+  // A lead sets a crew member's tile line only when that member can't: it is paused or parked.
+  it("tell a lead to set a crew member's tile line only when it is paused or parked", () => {
+    expect(ORCHESTRATOR_INSTRUCTIONS).toMatch(/`set_status` with `agent`[^.]*only[^.]*paused or parked/);
+  });
+
   // A harness sends every tool's schema with every request, so what the instructions say once no tool says again.
   it("say once that most tools are a CLI command, so no tool's text names its command", () => {
     expect(BOARD_MCP_INSTRUCTIONS).toContain('`agent-board help <tool name>`');
     const schemas = [...BOARD_MCP_TOOLS, ...ORCHESTRATOR_MCP_TOOLS].map((tool) => JSON.stringify(tool));
     expect(schemas.filter((schema) => /As `(agent-board|status|--)/.test(schema) || / As --/.test(schema))).toEqual([]);
+  });
+
+  // Two tools read edges, from two sides: each points at the other, so an agent holding one finds the one it wants.
+  it('make connections and list_edges name each other', () => {
+    const description = (name: string) => [...BOARD_MCP_TOOLS, ...ORCHESTRATOR_MCP_TOOLS].find((tool) => tool.name === name)!.description;
+    expect(description('connections')).toContain('list_edges');
+    expect(description('list_edges')).toContain('connections');
   });
 
   // One call must outlast a long crew member without a model turn every minute; the CLI keeps its shorter default.
@@ -182,6 +218,7 @@ describe('the board MCP tools and the agent-board CLI', () => {
   const PARITY: { tool: string; command: string; positional?: string[]; renamed?: Record<string, string>; options?: string[] }[] = [
     { tool: 'whoami', command: 'identify' },
     { tool: 'board', command: 'tree' },
+    { tool: 'boards', command: 'boards' },
     { tool: 'handoff', command: 'handoff', renamed: { handover_path: 'handover', json: 'data' } },
     // The tool's character, one object, is the CLI's --pose with its --face and --prop.
     {
@@ -203,7 +240,8 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'unpin', command: 'unpin', positional: ['path', 'url'], renamed: { for_orchestrator: 'for' } },
     // The CLI reads the blocks from a file, as JSON.
     { tool: 'set_page', command: 'page', renamed: { blocks: 'file' } },
-    { tool: 'new_agent', command: 'new', renamed: { prompt: 'file', template: 'no-template' } },
+    // The tool's caller is an agent, whose `new` is never a huddle of its own, so it has no --solo to ask for.
+    { tool: 'new_agent', command: 'new', renamed: { prompt: 'file', template: 'no-template', on_board: 'on-board' } },
     { tool: 'send', command: 'send', positional: ['agent'], renamed: { text: 'file' } },
     // With since, the tool is one round of `watch`, so it takes watch's --since and --only too.
     {
@@ -220,7 +258,8 @@ describe('the board MCP tools and the agent-board CLI', () => {
     // The CLI's --pin and --unpin are the tool's pinned.
     { tool: 'pin_expanded', command: 'expand', positional: ['agent'], renamed: { pinned: 'pin' }, options: ['pin'] },
     // The CLI's <kind>=<mode> words are the tool's watches object.
-    { tool: 'ticket_watches', command: 'watches', positional: ['agent', 'watches'], renamed: { every_minutes: 'every' } },
+    { tool: 'huddle_watches', command: 'watches', positional: ['agent', 'watches'], renamed: { every_minutes: 'every' } },
+    { tool: 'new_agents_on', command: 'new-agents-on', positional: ['agent', 'on'] },
     { tool: 'give_role', command: 'role', positional: ['agent', 'role'], renamed: { send_template: 'send-template' } },
     { tool: 'continue_on_credits', command: 'continue', positional: ['agent'] },
     { tool: 'restart', command: 'restart', positional: ['agent'], renamed: { prompt: 'file' } },
@@ -230,7 +269,7 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'close', command: 'close', positional: ['agent'], options: ['remove'] },
     { tool: 'ask_to_remove', command: 'close', positional: ['agents'], renamed: { timeout_minutes: 'timeout' }, options: ['timeout'] },
     { tool: 'handover', command: 'orchestrate', positional: ['from', 'to'], options: [] },
-    { tool: 'add_edge', command: 'edge', positional: ['from', 'to'], renamed: { conditions: 'condition' } },
+    { tool: 'add_edge', command: 'edge', positional: ['from', 'to'], renamed: { conditions: 'condition' }, options: ['carries', 'condition', 'path', 'trigger'] },
     { tool: 'list_edges', command: 'edges' },
     { tool: 'remove_edge', command: 'edge', positional: ['edge'], options: [] },
     { tool: 'move', command: 'move', positional: ['tile'] },
@@ -281,7 +320,7 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'steps_update', command: 'steps', positional: ['card', 'action', 'step', 'answer'], renamed: { steps: 'file' }, options: ['file', 'undo', 'send'] },
     { tool: 'queue_new', command: 'queue', positional: ['title'], renamed: { for_user: 'for-user' }, options: ['for-user'] },
     // whole is `queue read` with a job, where the job alone is `queue history`.
-    { tool: 'queue_read', command: 'queue', positional: ['queue', 'job', 'whole'], options: ['done'] },
+    { tool: 'queue_read', command: 'queue', positional: ['queue', 'job', 'whole'], options: ['done', 'all'] },
     // A headline is the CLI's line, given with --body.
     { tool: 'queue_update', command: 'queue', positional: ['queue', 'action', 'job', 'text', 'headline', 'version', 'to', 'on'], options: ['kind', 'front', 'link', 'most', 'body', 'result'] },
     { tool: 'remind', command: 'remind', positional: ['text'], options: [] },
@@ -291,6 +330,13 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'roles', command: 'roles', options: [] },
     { tool: 'prefabs', command: 'prefab', positional: ['name'], options: [] },
     { tool: 'prefab_draft', command: 'prefab', positional: ['file'], options: ['assumed'] },
+    // read picks the CLI's subcommand: show, items or log; an item is `intake trail`.
+    { tool: 'intake_read', command: 'intake', positional: ['flow', 'read', 'item'], options: ['zone'] },
+    { tool: 'intake_draft', command: 'intake', positional: ['file'], options: ['flow', 'zone', 'assumed', 'why'] },
+    // remove is --remove-node; node is JSON, the CLI's --node.
+    { tool: 'intake_set', command: 'intake', positional: ['flow'], renamed: { remove: 'remove-node' }, options: ['node', 'remove-node', 'why'] },
+    // A sample is an object here, the CLI's --sample file.
+    { tool: 'intake_test_fire', command: 'intake', positional: ['flow'], options: ['item', 'sample', 'source', 'version'] },
     { tool: 'set_role', command: 'roles', positional: ['name'], renamed: { template: 'file' } },
     { tool: 'remove_role', command: 'roles', positional: ['name'], options: ['zone'] },
   ];

@@ -17,7 +17,7 @@ import type { ActivityEntry, Orchestrator, OrchestratorAccess } from './orchestr
 import { chainUp } from './crew-chain.ts';
 import { createCrewEventLog, type CrewNewsKind, type LoggedEvent } from './crew-events.ts';
 import { refOf } from './crew-flags.ts';
-import { markSender, sendTrailer } from './sender-marker.ts';
+import { hasOwnMark, markSender, sendTrailer, withOwnMark } from './sender-marker.ts';
 import { sendTrail } from './send-log.ts';
 import { createReplyPaths } from './reply-paths.ts';
 import { REF_KINDS } from './board-ops.ts';
@@ -60,18 +60,22 @@ import {
   type RemoveAskResult,
   type RemoveAskTile,
   type SendDelivery,
-  type TicketWatchChange,
+  type SpawnAgentParams,
+  type HuddleWatchChange,
   type WaitState,
   type Zone,
   startedByHand,
-  type TicketChatKind,
+  type HuddleChatKind,
+  NEW_AGENTS_ON,
   restsFinished,
 } from './protocol.ts';
-import { watchesSummary, type TicketWatchHost } from './ticket-watches.ts';
+import { watchesSummary, type HuddleWatchHost } from './huddle-watches.ts';
+import type { HuddleChatHost } from './huddle-chat.ts';
+import { DEFAULT_NEW_AGENTS_ON, keepsPlace, startAskedError, startPlace, type HuddleOf, type StartPlace } from './start-place.ts';
 import type { LayoutMethods } from './orchestrator-layout.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import { keptAll, type RemoveAskEnd, type RemoveAskStore } from './remove-asks.ts';
-import { flagLeadOf, helpersOf } from './ticket-tiles.ts';
+import { flagLeadOf, helpersOf } from './huddles.ts';
 import { isWorking } from './turn-status.ts';
 import { unfinishedWhy } from './remove-unasked.ts';
 import { checkAgentLaunchSettings } from './launch-settings.ts';
@@ -135,6 +139,7 @@ const LOGGED_METHODS: Partial<Record<DaemonMethod, OrchestratorAction>> = {
   'orchestrator.setEffort': 'effort',
   'orchestrator.pinExpanded': 'pin-expanded',
   'orchestrator.setWatches': 'watches',
+  'orchestrator.setNewAgentsOn': 'new-agents-on',
   'orchestrator.giveRole': 'role',
   'orchestrator.continueOnCredits': 'continue',
   'orchestrator.restart': 'restart',
@@ -148,7 +153,7 @@ const LOGGED_METHODS: Partial<Record<DaemonMethod, OrchestratorAction>> = {
   'orchestrator.move': 'move',
   'orchestrator.arrange': 'arrange',
   'orchestrator.arrangeBoard': 'arrange-board',
-  'orchestrator.arrangeTicket': 'arrange-ticket',
+  'orchestrator.arrangeHuddle': 'arrange-huddle',
   'orchestrator.addZone': 'add-zone',
   'orchestrator.changeZone': 'change-zone',
   'orchestrator.removeZone': 'remove-zone',
@@ -244,10 +249,14 @@ export interface OrchestratorHostOptions extends BoardCallerSources {
   inReview(sessionId: string): boolean;
   /** The remove asks orchestrators wait on the user for. */
   removeAsks: Pick<RemoveAskStore, 'ask'>;
-  /** The tickets' watches on their pull requests, which `orchestrator.setWatches` changes. */
-  ticketWatches?: Pick<TicketWatchHost, 'set'>;
+  /** The huddles' watches on their pull requests, which `orchestrator.setWatches` changes. */
+  huddleWatches?: Pick<HuddleWatchHost, 'set'>;
+  /** The huddles' chats, whose starts `orchestrator.setNewAgentsOn` puts inside them or on the board. */
+  huddleChats?: Pick<HuddleChatHost, 'setNewAgentsOn'>;
   /** How long an agent may answer a message from another: an hour by default. */
   replyWindowMs?: number;
+  /** The agent `by` read these agents in its wait's answer: a finish they show is not typed at its prompt as well. */
+  heardFinished?(by: string, agents: readonly Agent[]): void;
   /** A crew's reviewer's round and last review, for its role's template; undefined for no crew's reviewer. */
   crewReview?: (sessionId: string) => { round: number; previous: string | null } | undefined;
   broadcast(event: DaemonEvent): void;
@@ -470,6 +479,37 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
     }
   };
 
+  /** The chat of the huddle `agent` is the chat or a helper of, by session id; null for an agent in none. */
+  const chatOfAgent = (agent: Agent): string | null => (agent.huddleChat ? agent.sessionId : agent.huddle);
+
+  /**
+   * Where `orchestrator.spawn` puts a new agent: by `startPlace`, from what the start asks, the huddle `me` is in and
+   * where that puts its starts, and, for a reviewer, the huddle of the agent whose branch it reviews. Every start goes
+   * by it, whoever calls and whatever their client's age, but one that names its place (`huddleChat`, `huddle`) and the
+   * board's own (`keepsPlace`: a prefab's crew, a drafter), which keep theirs: undefined for those.
+   */
+  const huddleRulePlace = (me: Orchestrator, p: Record<string, unknown>, role: string | undefined): StartPlace | undefined => {
+    if (keepsPlace(p) || p.huddleChat !== undefined || p.huddle !== undefined) {
+      if (p.solo !== undefined || p.onBoard !== undefined || p.baseAgent !== undefined) throw invalidParams('solo, onBoard and baseAgent ask the huddle rule where it goes: give huddleChat or huddle without them');
+      return undefined;
+    }
+    const asked = {
+      solo: optionalBooleanParam(p, 'solo'),
+      onBoard: optionalBooleanParam(p, 'onBoard'),
+      reviewer: role !== undefined && REVIEWER_ROLES.includes(roleChoice(role).role),
+    };
+    const refused = startAskedError(asked);
+    if (refused !== null) throw invalidParams(refused);
+    const huddleOf = (agent: Agent): HuddleOf => {
+      const chatId = chatOfAgent(agent);
+      return chatId === null ? { huddle: null } : { huddle: chatId, newAgentsOn: agents.get(chatId)?.newAgentsOn ?? DEFAULT_NEW_AGENTS_ON };
+    };
+    const baseId = optionalStringParam(p, 'baseAgent');
+    const base = baseId === undefined ? undefined : agents.get(baseId);
+    if (baseId !== undefined && base === undefined) throw invalidParams(`no agent ${baseId}`);
+    return startPlace(asked, me.agent === null ? null : huddleOf(me.agent), base === undefined ? undefined : huddleOf(base));
+  };
+
   /**
    * Who acts: the orchestrator agent or user-side session holding the token in `params`, or the user, on a connection
    * that never presented one, with none. Throws `notAllowed` for any other session, logging the attempt as the tile it
@@ -593,7 +633,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
 
   /**
    * Every agent removing `agent` takes, with what each is to it: itself, the reviewers of it and of its helpers, and a
-   * ticket's chat's helpers. `all` is the board's agents.
+   * huddle's chat's helpers. `all` is the board's agents.
    */
   const takenByRemove = (agent: Agent, all: readonly Agent[]): UnaskedRemove[] => {
     const helpers = helpersOf(all, agent.sessionId).filter((each) => each.reviewOf !== agent.sessionId);
@@ -612,10 +652,10 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
       of.as === 'self'
         ? `${agent.name} was not started by you, and ${why}`
         : of.as === 'reviewer' && of.of !== undefined && of.of.sessionId !== agent.sessionId
-          ? `${agent.name} is a ticket's chat whose helper ${of.of.name} has a reviewer you did not start (${of.agent.name}), and ${why}: removing ${agent.name} would remove that too`
+          ? `${agent.name} is a huddle's chat whose helper ${of.of.name} has a reviewer you did not start (${of.agent.name}), and ${why}: removing ${agent.name} would remove that too`
           : of.as === 'reviewer'
             ? `${agent.name} has a reviewer you did not start (${of.agent.name}), and ${why}: removing ${agent.name} would remove that too`
-            : `${agent.name} is a ticket's chat with a helper you did not start (${of.agent.name}), and ${why}: removing ${agent.name} would remove that too`;
+            : `${agent.name} is a huddle's chat with a helper you did not start (${of.agent.name}), and ${why}: removing ${agent.name} would remove that too`;
     return (
       `${which}. An agent removes one it did not start only once it is finished and holds nothing unsaved. Wait for it, or ` +
       'save its work, or ask the user to remove it instead (agent-board close <ref…> --remove --ask, or ask_to_remove): ' +
@@ -635,17 +675,17 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
   };
 
   /**
-   * What a Delete of `agent` takes first, with what each is to it: its reviewers, and, for a ticket's chat, the ticket's
+   * What a Delete of `agent` takes first, with what each is to it: its reviewers, and, for a huddle's chat, the huddle's
    * helpers. `all` is the board's agents.
    */
   const goesWith = (agent: Agent, all: readonly Agent[]): { agent: Agent; as: string }[] => [
     ...all.filter((each) => each.reviewOf === agent.sessionId).map((each) => ({ agent: each, as: 'reviewer' })),
-    ...(agent.ticketChat ? helpersOf(all, agent.sessionId).filter((each) => each.reviewOf !== agent.sessionId).map((each) => ({ agent: each, as: 'helper' })) : []),
+    ...(agent.huddleChat ? helpersOf(all, agent.sessionId).filter((each) => each.reviewOf !== agent.sessionId).map((each) => ({ agent: each, as: 'helper' })) : []),
   ];
 
   /**
    * Why a remove ask holds `agent` back unless the user ticks it, or null: it is held for itself (`ownHold`),
-   * or one that goes with it (a reviewer of it, a helper of its ticket) is. A Delete takes those first, so one `batch`
+   * or one that goes with it (a reviewer of it, a helper of its huddle) is. A Delete takes those first, so one `batch`
    * leaves out would go with it, and one in `batch` held back may stay, which keeps `agent` too.
    */
   const heldBack = (agent: Agent, batch: ReadonlySet<string>, all: readonly Agent[]): string | null => {
@@ -661,8 +701,8 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
   /**
    * What the user allowed of `requesterId`'s remove ask, removed: each tile checked again as it is now (still
    * there, still one the requester reaches, and held back only if the user ticked it), then deleted as the user's own
-   * Delete takes it, never forced. Reviewers and a ticket's helpers first, as a Delete of the tile they review, or of
-   * their ticket's chat, would take them anyway. A tile whose reviewer or helper in the ask stayed, stays: its Delete
+   * Delete takes it, never forced. Reviewers and a huddle's helpers first, as a Delete of the tile they review, or of
+   * their huddle's chat, would take them anyway. A tile whose reviewer or helper in the ask stayed, stays: its Delete
    * would take the one the user kept. One whose reviewer or helper the ask left out takes it along (the user ticked it,
    * told so), unforced: one with unsaved work keeps them both.
    */
@@ -677,9 +717,9 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
     const ticked = new Set(end.include);
     const batch = new Set(tiles.map((tile) => tile.sessionId));
     const all = agents.list();
-    // Those that go with another's Delete go first: reviewers, and helpers of a ticket whose chat is there.
-    const chats = new Set(all.filter((each) => each.ticketChat).map((each) => each.sessionId));
-    const goesFirst = new Set(all.filter((each) => each.reviewOf != null || (each.ticket !== null && chats.has(each.ticket))).map((each) => each.sessionId));
+    // Those that go with another's Delete go first: reviewers, and helpers of a huddle whose chat is there.
+    const chats = new Set(all.filter((each) => each.huddleChat).map((each) => each.sessionId));
+    const goesFirst = new Set(all.filter((each) => each.reviewOf != null || (each.huddle !== null && chats.has(each.huddle))).map((each) => each.sessionId));
     const result: RemoveAskResult = { outcome: 'allowed', removed: [], kept: [] };
     const order = [...tiles].sort((a, b) => Number(goesFirst.has(b.sessionId)) - Number(goesFirst.has(a.sessionId)));
     for (const tile of order) {
@@ -950,7 +990,11 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             const prompt = optionalStringParam(p, 'prompt') ?? '';
             const harness = optionalStringParam(p, 'harness') ?? 'claude';
             if (!HARNESSES.includes(harness as Harness)) throw invalidParams(`harness must be ${HARNESSES.join(' or ')}`);
-            const zoneId = optionalStringParam(p, 'zoneId') ?? me.zoneId;
+            const role = optionalStringParam(p, 'role');
+            const ruled = huddleRulePlace(me, p, role);
+            // A helper the rule puts in a huddle sits with its chat, whatever zone is asked: it is on the huddle's board.
+            const asksZone = optionalStringParam(p, 'zoneId');
+            const zoneId = ruled?.kind === 'helper' ? (agents.get(ruled.huddle)?.zoneId ?? asksZone ?? me.zoneId) : (asksZone ?? me.zoneId);
             if (zoneId === null) throw invalidParams(`${me.agent === null ? 'you have' : 'your tile is in'} no zone: name the zone to start the agent in`);
             const zone = options.zones().find((each) => each.id === zoneId);
             if (zone === undefined) throw invalidParams(`no zone ${zoneId}`);
@@ -964,7 +1008,6 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             const edgesParam = p.edges === undefined ? undefined : oneOf(p, 'edges', ['auto', 'manual'] as const);
             if (edgesParam !== undefined && askedBase === undefined) throw invalidParams('--edges joins a reviewer to the agent whose branch it reviews: give --base');
             const repoRoot = repo ?? zone.repoRoot ?? zone.defaultRepo;
-            const role = optionalStringParam(p, 'role');
             let baseBranch: string | undefined;
             const used: SpawnUsed = { template: null };
             if (askedBase !== undefined) {
@@ -974,35 +1017,35 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
               baseBranch = base.name;
               if (base.configFrom !== undefined) used.configFrom = base.configFrom;
             }
-            const agent = await agents.spawn(
-              {
-                zoneId,
-                harness: harness as Harness,
-                model: optionalStringParam(p, 'model'),
-                effort: optionalStringParam(p, 'effort') as Effort | undefined,
-                role,
-                noTemplate: optionalBooleanParam(p, 'noTemplate'),
-                template: optionalStringParam(p, 'template'),
-                name: startNameParam(p, 'name'),
-                ...(repo === undefined ? {} : { repo: { path: repo } }),
-                branch: optionalStringParam(p, 'branch'),
-                baseBranch,
-                issueId: optionalStringParam(p, 'issueId'),
-                issueAsTyped: optionalBooleanParam(p, 'issueAsTyped'),
-                purpose: optionalStringParam(p, 'description'),
-                ticketChat: optionalBooleanParam(p, 'ticketChat'),
-                // Checked as the agent starts: implementer or lead, with ticketChat.
-                chatKind: p.chatKind as TicketChatKind | undefined,
-                ticket: optionalStringParam(p, 'ticket'),
-                // Checked for its harness as the agent starts.
-                launchSettings: agentLaunchSettings(p.launchSettings),
-                prompt,
-                ...SPAWN_SIZE,
-              },
-              me.agent?.sessionId,
-              undefined,
-              used,
-            );
+            const asked: SpawnAgentParams = {
+              zoneId,
+              harness: harness as Harness,
+              model: optionalStringParam(p, 'model'),
+              effort: optionalStringParam(p, 'effort') as Effort | undefined,
+              role,
+              noTemplate: optionalBooleanParam(p, 'noTemplate'),
+              template: optionalStringParam(p, 'template'),
+              name: startNameParam(p, 'name'),
+              ...(repo === undefined ? {} : { repo: { path: repo } }),
+              branch: optionalStringParam(p, 'branch'),
+              baseBranch,
+              issueId: optionalStringParam(p, 'issueId'),
+              issueAsTyped: optionalBooleanParam(p, 'issueAsTyped'),
+              purpose: optionalStringParam(p, 'description'),
+              huddleChat: ruled === undefined ? optionalBooleanParam(p, 'huddleChat') : ruled.kind === 'huddle' ? true : undefined,
+              // Checked as the agent starts: implementer or lead, with huddleChat.
+              chatKind: p.chatKind as HuddleChatKind | undefined,
+              huddle: ruled === undefined ? optionalStringParam(p, 'huddle') : ruled.kind === 'helper' ? ruled.huddle : undefined,
+              ...(ruled?.kind === 'solo' ? { solo: true } : {}),
+              // A reviewer the rule put in another huddle than its starter's still answers to its starter: the agent, or the user.
+              ...(ruled?.kind === 'helper' && (me.agent === null || chatOfAgent(me.agent) !== ruled.huddle) ? { reportsToStarter: true } : {}),
+              // Checked for its harness as the agent starts.
+              launchSettings: agentLaunchSettings(p.launchSettings),
+              prompt,
+              ...SPAWN_SIZE,
+            };
+            // Only the daemon's own call (an intake flow's huddle) carries its mark's flag on: no caller's params can.
+            const agent = await agents.spawn(hasOwnMark(p) ? withOwnMark(asked) : asked, me.agent?.sessionId, undefined, used);
             if (agent.description !== '') awaitingTurn.add(agent.sessionId);
             entry.on = agentTarget(agent);
             linkReviewer(me, agent, edgesParam);
@@ -1166,7 +1209,9 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             };
             const answer = (timedOut: boolean) => {
               const heard = since === undefined ? { events: [], cursor: crewEvents.cursor(), missed: false } : news();
-              return { agents: current(), timedOut, ...heard };
+              const listed = current();
+              if (me.agent !== null) options.heardFinished?.(me.agent.sessionId, listed);
+              return { agents: listed, timedOut, ...heard };
             };
             const waiter = {
               check() {
@@ -1322,12 +1367,27 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           return logged(me, 'watches', entry, async () => {
             const agent = agentNamed(stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
-            if (options.ticketWatches === undefined) throw invalidParams('this board has no ticket watches');
-            // A ticket's chat sets its own ticket's watches too, as the user would on its tile.
-            const chatId = options.ticketWatches.set(agent.sessionId, { watches: p.watches as TicketWatchChange['watches'], everyMinutes: p.everyMinutes as TicketWatchChange['everyMinutes'] });
+            if (options.huddleWatches === undefined) throw invalidParams('this board has no huddle watches');
+            // A huddle's chat sets its own huddle's watches too, as the user would on its tile.
+            const chatId = options.huddleWatches.set(agent.sessionId, { watches: p.watches as HuddleWatchChange['watches'], everyMinutes: p.everyMinutes as HuddleWatchChange['everyMinutes'] });
             const chat = agentNamed(chatId);
             entry.detail = chat.watch === undefined ? '' : watchesSummary(chat.watch.settings);
             return { agent: chat };
+          });
+        },
+
+        'orchestrator.setNewAgentsOn': (params, connection) => {
+          const p = paramsObject(params);
+          const me = orchestrator('orchestrator.setNewAgentsOn', p, connection);
+          const entry: Entry = { detail: '' };
+          return logged(me, 'new-agents-on', entry, async () => {
+            const agent = agentNamed(stringParam(p, 'sessionId'));
+            entry.on = agentTarget(agent);
+            if (options.huddleChats === undefined) throw invalidParams('this board has no huddles');
+            const on = oneOf(p, 'on', NEW_AGENTS_ON);
+            entry.detail = on;
+            // Any agent sets any huddle's, as the user would in its ⋯ menu; a huddle's chat or helper its own.
+            return { agent: options.huddleChats.setNewAgentsOn(agent.sessionId, on) };
           });
         },
 
@@ -1506,11 +1566,11 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
                   );
                 }
               }
-              // A ticket's chat closes its helpers with it (but its reviewers, above): only ones you started yourself.
+              // A huddle's chat closes its helpers with it (but its reviewers, above): only ones you started yourself.
               const helpers = helpersOf(agents.list(), agent.sessionId).filter((each) => each.reviewOf !== agent.sessionId && !startedBy(me, each));
               if (me.agent !== null && helpers.length > 0) {
                 throw outOfScope(
-                  `${agent.name} is a ticket's chat with a helper you did not start (${helpers.map((each) => each.name).join(', ')}): ` +
+                  `${agent.name} is a huddle's chat with a helper you did not start (${helpers.map((each) => each.name).join(', ')}): ` +
                     'closing it would take that off the board too. Ask the user to remove it instead (agent-board close <ref…> ' +
                     '--remove --ask, or ask_to_remove): they allow or deny it, and its helpers with it.',
                 );
@@ -1524,7 +1584,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
               await options.deleteAgent(agent.sessionId, actedBy(me, 'remove'));
               return null;
             }
-            // Removing an agent removes its reviewers first, and a ticket's chat its helpers. Each of these, and the agent,
+            // Removing an agent removes its reviewers first, and a huddle's chat its helpers. Each of these, and the agent,
             // that `me` did not start goes unasked only when nothing would be lost (`unaskedRefusal`); else the user decides.
             const all = agents.list();
             const checked = takenByRemove(agent, all).filter((each) => !startedBy(me, each.agent));

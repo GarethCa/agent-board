@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { isObject } from './json.ts';
 import { keyedQueue } from './keyed-queue.ts';
 import type { ChatEntry, Harness, TranscriptChunk } from './protocol.ts';
-import { createTranscriptParser, type TranscriptParser, type TranscriptParserOptions } from './transcript-adapters.ts';
+import { createTranscriptParser, harnessName, type TranscriptParser, type TranscriptParserOptions } from './transcript-adapters.ts';
 
 /**
  * Reads agents' transcripts for the chat view as they grow. Each session's file is parsed once, from where the
@@ -17,6 +17,9 @@ import { createTranscriptParser, type TranscriptParser, type TranscriptParserOpt
  *
  * A session's file is watched while its read is kept: a write to it is told to `onChange` (once for writes close
  * together), so a client reads again at once instead of waiting on a timer.
+ *
+ * A transcript from a newer major version of its harness is read as far as its adapter can, and its chunk carries the
+ * chat's `notice`; the version is told to `log` once a session, so a format break is easy to spot.
  */
 export interface TranscriptReader {
   /**
@@ -79,8 +82,10 @@ interface Tail {
 const none = (): TranscriptChunk => ({ status: 'none', generation: 0, from: 0, earlier: false, entries: [] });
 const unsupported = (reason: string, generation: number): TranscriptChunk => ({ status: 'unsupported', reason, generation, from: 0, earlier: false, entries: [] });
 
-export function createTranscriptReader(onChange?: (key: string) => void): TranscriptReader {
+export function createTranscriptReader(onChange?: (key: string) => void, log?: (message: string) => void): TranscriptReader {
   const tails = new Map<string, Tail>();
+  /** The sessions whose newer-major transcript was logged. */
+  const logged = new Set<string>();
   const watchers = new Map<string, { path: string; watcher: FSWatcher }>();
   /** The changes still to be told, by session: kept apart from the watch, which a file replaced ends first. */
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
@@ -168,6 +173,11 @@ export function createTranscriptReader(onChange?: (key: string) => void): Transc
         watchFile(key, path);
 
         await readNewLines(tail, info.size);
+        const version = tail.parser.newerVersion;
+        if (version !== undefined && !logged.has(key)) {
+          logged.add(key);
+          log?.(`${key}'s transcript is from ${harnessName(harness)} ${version}, a newer major version than the chat was built for`);
+        }
         return chunkOf(tail, generation === tail.generation ? since : 0);
       });
     },
@@ -190,6 +200,7 @@ export function createTranscriptReader(onChange?: (key: string) => void): Transc
 
     forget(key) {
       drop(key);
+      logged.delete(key);
     },
 
     close() {
@@ -206,18 +217,20 @@ function chunkOf(tail: Tail, since: number): TranscriptChunk {
   if (reason !== undefined) return unsupported(reason, tail.generation);
   const end = tail.first + tail.entries.length;
   const from = Math.min(end, Math.max(since, tail.first, end - MAX_CHUNK_ENTRIES));
+  const notice = tail.parser.notice;
   return {
     status: 'ok',
     generation: tail.generation,
     from,
     earlier: from > 0 || tail.skipped,
     entries: tail.entries.slice(from - tail.first),
+    ...(notice === undefined ? {} : { notice }),
   };
 }
 
 /** Reads the tail's file from where it stopped up to `size`, a chunk at a time, parsing each whole line. */
 async function readNewLines(tail: Tail, size: number): Promise<void> {
-  if (size <= tail.offset || tail.problem !== undefined || tail.parser.unsupported !== undefined) return;
+  if (size <= tail.offset || tail.problem !== undefined || tail.parser.done) return;
   const handle = await open(tail.path, 'r');
   try {
     if (tail.offset === 0 && size > TAIL_START_BYTES) {
@@ -237,7 +250,7 @@ async function readNewLines(tail: Tail, size: number): Promise<void> {
 
 async function readLines(tail: Tail, handle: Awaited<ReturnType<typeof open>>, size: number, { firstLineOnly = false } = {}): Promise<void> {
   const buffer = Buffer.alloc(Math.min(READ_CHUNK_BYTES, size - tail.offset));
-  while (tail.offset < size && tail.problem === undefined && tail.parser.unsupported === undefined) {
+  while (tail.offset < size && tail.problem === undefined && !tail.parser.done) {
     const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, size - tail.offset), tail.offset);
     if (bytesRead === 0) return;
     tail.offset += bytesRead;

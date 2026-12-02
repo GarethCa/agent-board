@@ -13,7 +13,7 @@ import { SPINE_GAPS } from '../src/spine-layout.ts';
 import { daemonPaths } from '../src/paths.ts';
 import { RULE_SETTLE_MS } from '../src/zone-rules.ts';
 import { lintLine, spareSlots } from '../src/zone-map.ts';
-import { AGENT_NOTE_SIZE, BOARD_ERROR, FOLDED_ZONE_SIZE, measuredText, RPC_ERROR, STICKY_SIZE, type Agent, type AgentUpdatedEvent, type ArrangeLayout, type BoardItem, type DaemonEvent, type DaemonMethod, type ExpandedBox, type MeasuredBox, type OverlapsFreedEvent, type Zone } from '../src/protocol.ts';
+import { AGENT_NOTE_SIZE, BOARD_ERROR, CREW_CARD_SIZE, FOLDED_ZONE_SIZE, measuredText, RPC_ERROR, STICKY_SIZE, type Agent, type AgentUpdatedEvent, type ArrangeLayout, type BoardItem, type DaemonEvent, type DaemonMethod, type ExpandedBox, type MeasuredBox, type OverlapsFreedEvent, type Zone } from '../src/protocol.ts';
 import { connectTestClient, git, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 
 // Orchestrators laying out their zone: move, arrange, groups and notes, each checked against the orchestrator's scope,
@@ -792,6 +792,21 @@ describe('orchestrator.arrange', () => {
     const sticky = (await setup.client.call('item.list')).find((item) => item.kind === 'agent-note')!;
     expect(sticky.data.text).toMatch(/blocked on X/);
     expect(sticky.data.members).toHaveLength(2);
+  });
+
+  it('leaves a reviewer its huddle holds out of the chat’s cluster: it is on the huddle’s own board', async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    const chat = await me.connection.call('orchestrator.spawn', { token: me.token, name: 'chat', role: 'implementer', huddleChat: true });
+    await me.connection.call('orchestrator.arrange', { token: me.token });
+    const sticky = async () => (await setup.client.call('item.list')).find((item) => item.kind === 'agent-note')!;
+    const before = await sticky();
+    const review = await me.connection.call('orchestrator.spawn', {
+      token: me.token, name: 'review', role: 'reviewer', baseBranch: chat.branch, baseAgent: chat.sessionId,
+    });
+    expect(review).toMatchObject({ huddle: chat.sessionId, zoneId: chat.zoneId });
+    expect((await sticky()).data.members).toEqual(before.data.members);
+    expect((await sticky()).data.members).not.toContain(review.sessionId);
   });
 
   it('starts a reviewer all the same when writing its cluster’s sticky fails after it has moved', async () => {
@@ -2405,7 +2420,7 @@ describe('orchestrator.arrangeBoard', () => {
     // The loose shell goes below the zones, the only tile moved; the sticky stays where it is.
     const moved = shells.find((each) => each.id === loose.id)!;
     expect(moved.position!.y - PERCH_ROOM).toBe(Math.max(web.height, other.height) + BOARD_ARRANGE_GAP);
-    expect(result.moved).toEqual([{ target: { kind: 'shell', id: loose.id }, zoneId: null, ticket: null, x: moved.position!.x, y: moved.position!.y }]);
+    expect(result.moved).toEqual([{ target: { kind: 'shell', id: loose.id }, zoneId: null, huddle: null, x: moved.position!.x, y: moved.position!.y }]);
     expect((await setup.client.call('item.list')).find((item) => item.id === sticky.id)).toMatchObject({ x: 9000, y: 9000 });
     expect(await lastLine(setup.client)).toMatchObject({ action: 'arrange-board', outcome: 'done', detail: '1 zone and 1 loose tile' });
   });
@@ -2471,6 +2486,70 @@ describe('spotFor', () => {
     const box = { ...spot, ...AGENT_TILE_SIZE };
     expect(board.zones.length).toBeGreaterThan(0);
     for (const zone of board.zones) expect(rectsOverlap(box, zone)).toBe(false);
+  });
+
+  describe("a new tile in a zone keeps the grid's gap from notes, and no more than clear of tiles' rooms", () => {
+    const grid = zoneGrid('normal');
+    const { tile: gap } = SPACING_GAPS.normal;
+    const first = gridPoint(0, 0, grid);
+    const second = gridPoint(1, 0, grid);
+    const note = (setup: Setup, at: { x: number; y: number }, rotation = 0) =>
+      setup.client.call('item.create', { kind: 'sticky', zoneId: setup.zone.id, ...at, width: 100, height: 20, rotation, data: { text: 'mine', color: '#fff3a3' } });
+    // Where the daemon starts a new agent (a clock's or a queue's), and where it slots one the user started with no place.
+    const ways = {
+      'started by the daemon': async (setup: Setup) => {
+        const board = await readLayoutBoard(((method: DaemonMethod, params: unknown) => setup.client.call(method, params as never)) as DaemonCall);
+        return spotFor(board, board.zones.find((each) => each.id === setup.zone.id), AGENT_TILE_SIZE, {}, null, false, { drawn: () => undefined });
+      },
+      'slotted with no place': async (setup: Setup) => {
+        // A map is of its reader's zone: its tile is moved well below the slots.
+        const me = await lead(setup, setup.zone.id);
+        await setup.client.call('agent.move', { sessionId: me.agent.sessionId, zoneId: setup.zone.id, x: first.x, y: 1400 });
+        const fresh = await userAgent(setup.client, setup.zone.id, 'fresh');
+        const map = await me.connection.call('orchestrator.map', { token: me.token });
+        const slotted = map.things.find((thing) => thing.key === tileSizeKey('agent', fresh.sessionId))!;
+        return { x: slotted.x, y: slotted.y };
+      },
+    };
+
+    it.each(Object.entries(ways))('%s: skips a slot with a note in its gap below', async (_way, spotIn) => {
+      const setup = await layoutDaemon();
+      await note(setup, { x: first.x, y: first.y + AGENT_TILE_SIZE.height + gap - 1 });
+      expect(await spotIn(setup)).toEqual(second);
+    });
+
+    it.each(Object.entries(ways))('%s: skips a slot a turned note reaches into, by its upright bounds', async (_way, spotIn) => {
+      const setup = await layoutDaemon();
+      // Its own box is a gap below the slot; turned upright, it reaches up into the tile.
+      await note(setup, { x: first.x, y: first.y + AGENT_TILE_SIZE.height + gap }, 90);
+      expect(await spotIn(setup)).toEqual(second);
+    });
+
+    it.each(Object.entries(ways))("%s: takes the slot right beside a tile's room that ends in its gap", async (_way, spotIn) => {
+      const setup = await layoutDaemon();
+      const held = await userAgent(setup.client, setup.zone.id, 'held');
+      await setup.client.call('agent.move', { sessionId: held.sessionId, zoneId: setup.zone.id, ...first });
+      await setup.client.call('view.set', { key: 'expandedTiles.hidden', value: [{ id: tileSizeKey('agent', held.sessionId), width: grid.column - 1, height: AGENT_TILE_SIZE.height }] });
+      expect(await spotIn(setup)).toEqual(second);
+    });
+
+    it.each(Object.entries(ways))("%s: in a roomy zone, takes the slot right under a tile with a card a tile gap beside it", async (_way, spotIn) => {
+      const setup = await layoutDaemon();
+      await setup.client.call('zone.configure', { id: setup.zone.id, spacing: 'roomy' });
+      const roomy = zoneGrid('roomy');
+      // Two columns wide, so the next free slot is in the second row.
+      const zone = (await setup.client.call('zone.list')).find((each) => each.id === setup.zone.id)!;
+      await setup.client.call('zone.update', { id: zone.id, x: zone.x, y: zone.y, width: gridPoint(2, 0, roomy).x, height: zone.height });
+      const builder = await userAgent(setup.client, setup.zone.id, 'builder');
+      await setup.client.call('agent.move', { sessionId: builder.sessionId, zoneId: setup.zone.id, ...gridPoint(0, 0, roomy) });
+      // A card taller than a row, where the daemon puts a crew's beside its builder: it hangs into the next row.
+      const call = ((method: DaemonMethod, params: unknown) => setup.client.call(method, params as never)) as DaemonCall;
+      const spot = (await spotBesideAgent(call, builder.sessionId, CREW_CARD_SIZE))!;
+      expect(spot.x).toBe(gridPoint(0, 0, roomy).x + AGENT_TILE_SIZE.width + TILE_GAP);
+      expect(spot.y + CREW_CARD_SIZE.height).toBeGreaterThan(gridPoint(0, 1, roomy).y);
+      await setup.client.call('item.create', { kind: 'sticky', zoneId: setup.zone.id, x: spot.x, y: spot.y, ...CREW_CARD_SIZE, data: { text: 'card', color: '#fff3a3' } });
+      expect(await spotIn(setup)).toEqual(gridPoint(0, 1, roomy));
+    });
   });
 });
 
@@ -3190,5 +3269,27 @@ describe('a zone on the Spine rule, with an orchestrator', () => {
     const reopened = await rectsIn(client, zone.id);
     const at = ({ x, y }: Rect) => ({ x, y });
     for (const name of ['one', 'two', 'three', 'orch', 'windowed', 'pinned']) expect(at(reopened.get(name)!)).toEqual(at(rects.get(name)!));
+  });
+});
+
+describe('an agent on a board of its own', () => {
+  it('puts the notes, shapes and zones it makes on its board, not on the board last opened', async () => {
+    const setup = await layoutDaemon();
+    const side = await setup.client.call('boards.create', { name: 'Side', defaultRepo: setup.repo });
+    const agent = await setup.client.call('agent.spawn', { zoneId: null, position: { x: 4000, y: 0 }, boardId: side.id, name: 'loose', prompt: 'Print your board identity', ...SIZE });
+    await setup.client.call('session.attach', { sessionId: agent.sessionId });
+    await setup.recorder.waitForText(agent.sessionId, ':end\r\n');
+    const token = /identity:(.*):end\r\n/.exec(setup.recorder.screenText(agent.sessionId))![1]!;
+    const connection = await connectTestClient(setup.daemon);
+    await connection.call('board.identify', { token });
+    expect(agent.boardId).toBe(side.id);
+
+    const note = await connection.call('orchestrator.addNote', { token, text: 'loose note' });
+    const shape = await connection.call('orchestrator.addShape', { token, shape: 'rectangle', text: 'A', zoneId: null });
+    const group = await connection.call('orchestrator.addZone', { token, name: 'mine' });
+
+    expect([note.zoneId, note.boardId]).toEqual([null, side.id]);
+    expect([shape.zoneId, shape.boardId]).toEqual([null, side.id]);
+    expect(group.boardId).toBe(side.id);
   });
 });

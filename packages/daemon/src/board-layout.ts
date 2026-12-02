@@ -188,14 +188,27 @@ export function zoneHeightFor(tileCount: number, zoneWidth: number, grid: ZoneGr
 
 /**
  * Where a new tile of `size` goes in a zone `zoneWidth` wide: the first `tileSlot` of the zone's `grid` where no tile in
- * `taken` (relative to the zone) covers it, even partly, so it never lands on top of another. A resized tile takes only
- * a slot it fits in the zone's width from, or the first of a row.
+ * `tiles` (relative to the zone) covers it, even partly, so it never lands on top of another, and no note or other item
+ * in `items` comes within the grid's gaps of it, its characters' room above it included, so it never lands against one
+ * or under one. An item already that near a tile (a card beside it) is that tile's: a new tile keeps from it no more
+ * than a normal zone's gaps, as near as it may sit to the tile, so a roomy zone's slot under the tile is still free. A
+ * tile's room keeps its own gaps, so the slot right under or beside one is still free. A resized tile takes only a slot
+ * it fits in the zone's width from, or the first of a row.
  */
-export function freeTileSlot(zoneWidth: number, taken: readonly ZoneLayout[], size: Size = AGENT_TILE_SIZE, grid: ZoneGrid = NORMAL_GRID): { x: number; y: number } {
-  const { padding, lane } = grid.gaps;
+export function freeTileSlot(zoneWidth: number, tiles: readonly ZoneLayout[], size: Size = AGENT_TILE_SIZE, grid: ZoneGrid = NORMAL_GRID, items: readonly Rect[] = []): { x: number; y: number } {
+  const { padding, lane, tile: gap } = grid.gaps;
+  const taken = [...tiles, ...items];
+  // `rect` with the room round it a tile keeps: `gap` either side and below, `above` over it for its characters.
+  const roomRound = (rect: Rect, side: number, above: number): Rect => ({ x: rect.x - side, y: rect.y - above, width: rect.width + 2 * side, height: rect.height + above + side });
+  const near = { side: Math.min(gap, TILE_GAP), above: Math.min(lane, PERCH_ROOM + TILE_GAP) };
+  const kept = items.map((item) => ({ item, ...(tiles.some((tile) => overlaps(roomRound(tile, gap, lane), item)) ? near : { side: gap, above: lane }) }));
   const [spot] = intoSlots([{ id: '', ...size }], taken, (index) => tileSlot(index, zoneWidth, grid), {
     fits: (_index, slot) => slot.x === padding || slot.x + size.width + padding <= zoneWidth,
-    clear: (slot, _size, others) => !others.some((tile) => overlaps({ ...slot, width: size.width, height: size.height }, tile)),
+    // Only one tile is slotted, so what it must clear is `tiles` and `items` as given.
+    clear: (slot) => {
+      const box = { ...slot, width: size.width, height: size.height };
+      return !tiles.some((tile) => overlaps(box, tile)) && !kept.some(({ item, side, above }) => overlaps(roomRound(box, side, above), item));
+    },
     past: () => ({ x: padding, y: lowestOf(taken, 0) + lane }),
   }).values();
   return spot!;
@@ -578,7 +591,7 @@ export function slotUnplaced<T>(tiles: readonly T[], slotting: Slotting<T>): voi
       crewSpot(placeOf(orchestrator)!, [...siblings.map(slotting.footprint), ...inTheWay, ...(zoneId === undefined ? slotting.zones : [])], slotting.footprint(orchestrator).width);
     if (besideIt !== undefined) slotting.place(tile, besideIt);
     else if (zoneId === undefined) slotting.place(tile, freeZoneSpot({ x: 0, y: 0 }, AGENT_TILE_SIZE, [...slotting.zones, ...siblings.map(slotting.rect)]));
-    else slotting.place(tile, freeTileSlot(slotting.zoneWidth(zoneId), [...siblings.map(slotting.rect), ...inTheWay], AGENT_TILE_SIZE, slotting.zoneGrid?.(zoneId)));
+    else slotting.place(tile, freeTileSlot(slotting.zoneWidth(zoneId), siblings.map(slotting.rect), AGENT_TILE_SIZE, slotting.zoneGrid?.(zoneId), inTheWay));
   }
 }
 

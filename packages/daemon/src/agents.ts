@@ -61,8 +61,8 @@ import {
   type Effort,
   type Harness,
   type LaunchSettings,
-  type TicketBoardPlace,
-  type TicketChatKind,
+  type HuddleBoardPlace,
+  type HuddleChatKind,
   type TileChange,
   type AgentFlag,
   type UndeliveredMessage,
@@ -75,6 +75,7 @@ import {
   type Subagent,
   agentRefOf,
   FIRST_PROMPT,
+  isOrchestratorRole,
   waitsForYou,
 } from './protocol.ts';
 import { folderPath, repoZoneOf } from './repo-zone.ts';
@@ -94,12 +95,13 @@ import {
 } from './quiet-turns.ts';
 import { createSubagentStore, subagentsAfterExit } from './subagents.ts';
 import { oneLine, submitsDraft } from './terminal-input.ts';
-import { flagLeadOf, isTicketChatKind } from './ticket-tiles.ts';
-import { ticketWatchOf } from './ticket-watches.ts';
+import { flagLeadOf, isHuddleChatKind } from './huddles.ts';
+import { huddleWatchOf } from './huddle-watches.ts';
 import { isWorking, statusAfterTurn } from './turn-status.ts';
 import { AGENT_POSES, CHARACTER_EXPIRY_MS, characterLive, isRestingPose, type AgentFace, type AgentPose, type AgentProp, type CharacterSet } from './character.ts';
 import { stateClock } from './state-since.ts';
 import { createTranscriptReader } from './transcripts.ts';
+import { sameBoardCheck } from './boards.ts';
 import { moveParams, optionalPlaceParam, saveMove, tilePosition, zoneIdParam } from './tile-position.ts';
 import type { ConversationRow, AgentHostOptions, AdoptSpec, StatusUpdate, AgentHost, RemovedOrchestrator, AgentRow, BranchReviewRow, ZoneRow } from './agent-types.ts';
 export type { AgentHostOptions, AdoptSpec, StatusUpdate, AgentHost, RemovedOrchestrator, AgentRow, BranchReviewRow, ZoneRow };
@@ -229,7 +231,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
   const selectZone = db.prepare(`SELECT ${zoneColumns} FROM zones WHERE id = ?`);
   const selectZones = db.prepare(`SELECT ${zoneColumns} FROM zones`);
   const updatePlace = db.prepare('UPDATE agents SET zone_id = ?, x = ?, y = ?, z = ? WHERE session_id = ?');
-  const updateTicketPlace = db.prepare('UPDATE agents SET ticket_x = ?, ticket_y = ? WHERE session_id = ?');
+  const sameBoard = sameBoardCheck(db);
+  const updateHuddlePlace = db.prepare('UPDATE agents SET huddle_x = ?, huddle_y = ? WHERE session_id = ?');
   const update = db.prepare('UPDATE agents SET state = ? WHERE session_id = ?');
   const updateNotice = db.prepare('UPDATE agents SET notice = ? WHERE session_id = ?');
   const updateHadTurn = db.prepare('UPDATE agents SET had_turn = 1 WHERE session_id = ? AND had_turn = 0');
@@ -295,6 +298,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
   const updateBranch = db.prepare('UPDATE agents SET branch = ?, current_branch = ?, detached = ? WHERE session_id = ?');
   const updateName = db.prepare('UPDATE agents SET name = ?, renamed = ? WHERE session_id = ?');
   const updateRole = db.prepare('UPDATE agents SET role = ?, role_name = ? WHERE session_id = ?');
+  const updateNewAgentsOn = db.prepare('UPDATE agents SET new_agents_on = ? WHERE session_id = ? AND huddle_chat = 1');
   // The Captain was named "Board master" before it was called the Captain: an unchanged name follows (a name the user chose stays).
   db.prepare("UPDATE agents SET name = 'Captain' WHERE master = 1 AND name = 'Board master'").run();
   const updateStatus = db.prepare(
@@ -328,7 +332,10 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     'SELECT harness_session_id, transcript_path, ended_at FROM agent_conversations WHERE session_id = ? ORDER BY id',
   );
   const updateTranscript = db.prepare('UPDATE agents SET transcript_path = ? WHERE session_id = ?');
-  const transcripts = createTranscriptReader((sessionId) => options.broadcast({ type: 'agent.transcriptChanged', sessionId }));
+  const transcripts = createTranscriptReader(
+    (sessionId) => options.broadcast({ type: 'agent.transcriptChanged', sessionId }),
+    (message) => options.log(message),
+  );
   const updateIssue = db.prepare(
     'UPDATE agents SET issue_provider = ?, issue_id = ?, issue_title = ?, issue_url = ? WHERE session_id = ?',
   );
@@ -1108,8 +1115,9 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     id === null ? { by: null, byId: null } : { by: getRow(id)?.name ?? 'a removed orchestrator', byId: id };
 
   const selectLiveSession = db.prepare('SELECT 1 FROM sessions WHERE id = ? AND ended_at IS NULL');
-  // A ticket's chat leads its helpers too, those it didn't start among them.
-  const selectCrew = db.prepare('SELECT session_id FROM agents WHERE spawned_by = ? OR ticket = ?');
+  // A huddle's chat leads its helpers too, those it didn't start among them.
+  const selectCrew = db.prepare('SELECT session_id FROM agents WHERE spawned_by = ? OR huddle = ?');
+  const selectOneOfCrew = db.prepare('SELECT 1 FROM agents WHERE spawned_by = ? LIMIT 1');
   const updateLead = db.prepare('UPDATE agents SET spawned_by = ?, orphaned_from = NULL WHERE session_id = ?');
   const selectHandedCrew = db.prepare('SELECT session_id FROM agents WHERE spawned_by = ? OR orphaned_from = ?');
   // Only while a crew agent still names it: a removed orchestrator with none left has nothing to hand over.
@@ -1126,20 +1134,20 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
   };
 
   /**
-   * The ticket the agent is a helper of, while its chat is on the board: a start that raced the chat's delete, or an
+   * The huddle the agent is a helper of, while its chat is on the board: a start that raced the chat's delete, or an
    * older daemon's delete, leaves the column naming a gone chat, and the agent is then a helper of none.
    */
-  const ticketOf = (row: AgentRow): string | null => (row.ticket !== null && getRow(row.ticket)?.ticket_chat === 1 ? row.ticket : null);
-  /** Its place on its ticket's own board, while it has one and is in a ticket (`Agent.ticketPlace`). */
-  const ticketPlaceOf = (row: AgentRow): { ticketPlace?: TicketBoardPlace } =>
-    row.ticket_x === null || row.ticket_y === null || (row.ticket_chat !== 1 && ticketOf(row) === null) ? {} : { ticketPlace: { x: row.ticket_x, y: row.ticket_y } };
+  const huddleOf = (row: AgentRow): string | null => (row.huddle !== null && getRow(row.huddle)?.huddle_chat === 1 ? row.huddle : null);
+  /** Its place on its huddle's own board, while it has one and is in a huddle (`Agent.huddlePlace`). */
+  const huddlePlaceOf = (row: AgentRow): { huddlePlace?: HuddleBoardPlace } =>
+    row.huddle_x === null || row.huddle_y === null || (row.huddle_chat !== 1 && huddleOf(row) === null) ? {} : { huddlePlace: { x: row.huddle_x, y: row.huddle_y } };
 
   /**
-   * The name of the agent's orchestrator while that one is live: its ticket's chat for a helper, else the agent that
+   * The name of the agent's orchestrator while that one is live: its huddle's chat for a helper, else the agent that
    * started it. Null for a loose agent, the Captain's, or one whose orchestrator ended.
    */
   const led = (row: AgentRow): string | null => {
-    const leadId = flagLeadOf({ ticket: ticketOf(row), spawnedBy: row.spawned_by });
+    const leadId = flagLeadOf({ huddle: huddleOf(row), spawnedBy: row.spawned_by, ...(row.reports_to_starter === 1 ? { reportsToStarter: true as const } : {}) });
     if (leadId === null) return null;
     const lead = getRow(leadId);
     // Never the Captain (ADR-0019): what its leads ask or plan waits for the user, never for it to settle.
@@ -1194,6 +1202,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
         : started;
     return {
       sessionId: row.session_id,
+      boardId: row.board_id,
       zoneId: row.zone_id,
       position: tilePosition(row),
       repoRoot: row.repo_root,
@@ -1289,12 +1298,14 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       plainFolder: row.plain_folder === 1 || inGroupFolder(options.groupsDir, row.worktree),
       spawnedBy: row.spawned_by,
       orphanedFrom: row.orphaned_from === null ? null : { sessionId: row.orphaned_from, name: (selectRemovedLeadName.get(row.orphaned_from) as { name: string } | undefined)?.name ?? 'a removed orchestrator' },
-      ticket: ticketOf(row),
-      ticketChat: row.ticket_chat === 1,
-      ...(row.ticket_chat === 1 ? { chatKind: row.ticket_lead === 1 ? ('lead' as const) : ('implementer' as const) } : {}),
-      ...(row.ticket_chat === 1 && isTicketChatKind(row.chat_switch) ? { chatSwitch: row.chat_switch } : {}),
-      ...(row.ticket_chat === 1 ? { watch: ticketWatchOf(row.watches, row.watch_state) } : {}),
-      ...ticketPlaceOf(row),
+      huddle: huddleOf(row),
+      huddleChat: row.huddle_chat === 1,
+      ...(row.huddle_chat === 1 ? { chatKind: row.huddle_lead === 1 ? ('lead' as const) : ('implementer' as const) } : {}),
+      ...(row.huddle_chat === 1 && isHuddleChatKind(row.chat_switch) ? { chatSwitch: row.chat_switch } : {}),
+      ...(row.huddle_chat === 1 ? { newAgentsOn: row.new_agents_on === 'board' ? ('board' as const) : ('huddle' as const) } : {}),
+      ...(row.reports_to_starter === 1 && huddleOf(row) !== null ? { reportsToStarter: true as const } : {}),
+      ...(row.huddle_chat === 1 ? { watch: huddleWatchOf(row.watches, row.watch_state) } : {}),
+      ...huddlePlaceOf(row),
       ledBy: led(row),
       records: records.of(row.session_id),
       page: pages.of(row.session_id) ?? null,
@@ -1643,6 +1654,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     adopt: spawns.adopt,
 
     list: () => (selectAll.all() as unknown as AgentRow[]).map(toAgent),
+    hasCrew: (sessionId) => selectOneOfCrew.get(sessionId) !== undefined,
 
     async refreshBranches() {
       const live = (selectAll.all() as unknown as AgentRow[]).filter((row) => row.ended_at === null);
@@ -1994,16 +2006,17 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     move(sessionId, move) {
       const agent = requireAgent(sessionId);
       if (move.zoneId !== null && selectZone.get(move.zoneId) === undefined) throw invalidParams(`no zone ${move.zoneId}`);
+      sameBoard(`agent ${sessionId}`, agent.boardId, move.zoneId);
       saveMove(db, updatePlace, sessionId, agent.position, move);
       const moved = get(sessionId)!;
       options.broadcast({ type: 'agent.updated', agent: moved });
       return moved;
     },
 
-    placeOnTicket(sessionId, place) {
+    placeOnHuddle(sessionId, place) {
       const agent = requireAgent(sessionId);
-      if (agent.ticket === null && !agent.ticketChat) throw invalidParams(`agent ${sessionId} is not in a ticket`);
-      updateTicketPlace.run(place.x, place.y, sessionId);
+      if (agent.huddle === null && !agent.huddleChat) throw invalidParams(`agent ${sessionId} is not in a huddle`);
+      updateHuddlePlace.run(place.x, place.y, sessionId);
       const placed = get(sessionId)!;
       options.broadcast({ type: 'agent.updated', agent: placed });
       return placed;
@@ -2136,10 +2149,15 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     },
 
     setRole(sessionId, role) {
-      requireAgent(sessionId);
+      const before = requireAgent(sessionId);
       const parsed = role === null ? { role: null, name: null } : parseRole(role);
       if ('error' in parsed) throw invalidParams(parsed.error);
       updateRole.run(parsed.role, parsed.name, sessionId);
+      // An orchestrator is a huddle set to the board: a chat given the role puts its starts there, and one that loses it
+      // goes back to Settings' default. A chat that keeps or never had the role keeps its own setting.
+      const was = isOrchestratorRole(before.roleName);
+      const is = isOrchestratorRole(parsed.name);
+      if (was !== is) updateNewAgentsOn.run(is ? 'board' : (options.newAgentsOn?.() ?? 'huddle'), sessionId);
       const agent = get(sessionId)!;
       options.broadcast({ type: 'agent.updated', agent });
       return agent;
@@ -2381,6 +2399,7 @@ function spawnParams(params: unknown): SpawnAgentParams {
   const p = paramsObject(params);
   return {
     zoneId: zoneIdParam(p),
+    boardId: optionalStringParam(p, 'boardId'),
     repo: agentRepoParam(p),
     baseBranch: optionalStringParam(p, 'baseBranch'),
     branch: optionalStringParam(p, 'branch'),
@@ -2391,9 +2410,10 @@ function spawnParams(params: unknown): SpawnAgentParams {
     noTemplate: optionalBooleanParam(p, 'noTemplate'),
     checkout: optionalStringParam(p, 'checkout') as 'main' | 'worktree' | undefined,
     issueZoneId: optionalStringParam(p, 'issueZoneId'),
-    ticketChat: optionalBooleanParam(p, 'ticketChat'),
-    chatKind: optionalStringParam(p, 'chatKind') as TicketChatKind | undefined,
-    ticket: optionalStringParam(p, 'ticket'),
+    huddleChat: optionalBooleanParam(p, 'huddleChat'),
+    chatKind: optionalStringParam(p, 'chatKind') as HuddleChatKind | undefined,
+    huddle: optionalStringParam(p, 'huddle'),
+    baseAgent: optionalStringParam(p, 'baseAgent'),
     allowProjectCodexConfig: optionalBooleanParam(p, 'allowProjectCodexConfig'),
     // Checked for its harness as the agent starts.
     launchSettings: p.launchSettings as SpawnAgentParams['launchSettings'],
@@ -2510,9 +2530,9 @@ export function agentHandlers<Context>(
       const p = paramsObject(params);
       return agents.move(stringParam(p, 'sessionId'), moveParams(p));
     },
-    'agent.placeOnTicket': (params) => {
+    'agent.placeOnHuddle': (params) => {
       const p = paramsObject(params);
-      return agents.placeOnTicket(stringParam(p, 'sessionId'), { x: finiteNumberParam(p, 'x'), y: finiteNumberParam(p, 'y') });
+      return agents.placeOnHuddle(stringParam(p, 'sessionId'), { x: finiteNumberParam(p, 'x'), y: finiteNumberParam(p, 'y') });
     },
     'agent.setName': (params) => {
       const p = paramsObject(params);

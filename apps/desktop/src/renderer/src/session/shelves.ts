@@ -27,7 +27,7 @@ export interface ShelfTab {
 /** Rows that count: a guess, or a record not just deleted. */
 const live = (rows: readonly SidebarRow<unknown>[]) => rows.filter((row) => row.source === 'guessed' || row.gone !== true).length;
 
-/** How many things Made holds: its pull requests, what it showed you (documents and the plan) and its hand-off docs; a ticket's chat, its helpers' documents and hand-off docs too. */
+/** How many things Made holds: its pull requests, what it showed you (documents and the plan) and its hand-off docs; a huddle's chat, its helpers' documents and hand-off docs too. */
 export function madeCount(agent: Agent, fading?: Fading, agents: readonly Agent[] = []): number {
   return live(pullRequestSection(agent, fading).rows) + documentSection(agent, agents).length + live(docSection(agent, fading).rows) + helperDocRows(agent, agents).length;
 }

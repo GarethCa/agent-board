@@ -58,13 +58,13 @@ export function FrostMark({ agent }: { agent: FrostFacts }) {
 }
 
 /**
- * A frozen helper's badge, on its icon on its ticket's tile: a snowflake, a clock, a tick or a warning. Its card's word
+ * A frozen helper's badge, on its icon on its huddle: a snowflake, a clock, a tick or a warning. Its card's word
  * says why already, so a screen reader skips it.
  */
 export function FrostBadge({ kind }: { kind: FrozenKind | undefined }) {
   if (kind === undefined) return null;
   return (
-    <span className="ticket-helper-frost" data-testid="ticket-helper-frost" data-kind={kind} aria-hidden>
+    <span className="huddle-helper-frost" data-testid="huddle-helper-frost" data-kind={kind} aria-hidden>
       <KindGlyph kind={kind} at={null} />
     </span>
   );

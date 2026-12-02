@@ -30,7 +30,7 @@ export interface ItemDeletesOptions {
   access: OrchestratorAccess;
   call: DaemonCall;
   removeAsks: Pick<RemoveAskStore, 'ask'>;
-  /** Of `list`, the items `connection` reads: a card on a ticket's board or in a zone only where its audience takes it in. */
+  /** Of `list`, the items `connection` reads: a card on a huddle's board or in a zone only where its audience takes it in. */
   visible: (list: BoardItem[], connection: BoardConnection) => BoardItem[];
 }
 

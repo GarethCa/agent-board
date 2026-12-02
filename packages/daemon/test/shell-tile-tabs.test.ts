@@ -93,7 +93,8 @@ describe("a shell tile's tabs", () => {
     const shells = await client.call('shell.list');
     expect(shells.map((shell) => shell.id)).toEqual([tile.id, later.id]);
     expect((await client.call('session.list')).map((session) => session.id)).toContain(paneIds(tab.layout)[0]);
-    expect(recorder.events).toContainEqual({ type: 'shell.removed', shellId: tab.id });
+    expect(tab.boardId).toMatch(/^brd_/);
+    expect(recorder.events).toContainEqual({ type: 'shell.removed', shellId: tab.id, boardId: tab.boardId });
 
     // With no tab left after it, the tile goes, as before.
     await client.call('shell.delete', { shellId: later.id });

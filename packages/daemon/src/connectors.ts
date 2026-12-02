@@ -175,12 +175,12 @@ export function connectorHandlers<Context>(
     if (exists[type]!.get(id) === undefined) throw invalidParams(`no ${END_TABLES[type].label} ${id}`);
   };
 
-  // The board each end is on: an item's level (a ticket's board, or null for the main board); every other object is on
+  // The board each end is on: an item's level (a huddle's board, or null for the main board); every other object is on
   // the main board.
-  const itemLevel = db.prepare('SELECT ticket FROM board_items WHERE id = ?');
-  const levelOf = ({ type, id }: ConnectorEnd) => (type === 'item' ? ((itemLevel.get(id) as { ticket: string | null } | undefined)?.ticket ?? null) : null);
+  const itemLevel = db.prepare('SELECT huddle FROM board_items WHERE id = ?');
+  const levelOf = ({ type, id }: ConnectorEnd) => (type === 'item' ? ((itemLevel.get(id) as { huddle: string | null } | undefined)?.huddle ?? null) : null);
   const checkSameBoard = (from: ConnectorEnd, to: ConnectorEnd) => {
-    if (levelOf(from) !== levelOf(to)) throw invalidParams("a connector joins only objects on the same board: its ends are on different boards (a ticket's own board, or the main board)");
+    if (levelOf(from) !== levelOf(to)) throw invalidParams("a connector joins only objects on the same board: its ends are on different boards (a huddle's own board, or the main board)");
   };
 
   const announce = (connector: Connector): Connector => {

@@ -1,9 +1,15 @@
 // Placing a new agent or shell with the Agent and Shell tools, and what a dropped agent needs next.
 import type { IssueCardData, Zone, ZoneLayout } from '@agent-board/daemon/protocol';
 import { placeOnBoard } from './items/items';
-import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
+import { AGENT_TILE_SIZE, NEW_AGENT_SIZE } from '@agent-board/daemon/board-layout';
 import { freeTile } from '@agent-board/daemon/shelf-layout';
 import { whyNoAgents } from './zone-contexts';
+
+/**
+ * What the Agent tool starts when it puts a new agent at `position` in the repo zone `zoneId`: a huddle of its own, as
+ * the user's new agent is, with no task yet.
+ */
+export const quickStart = (zoneId: string, position: { x: number; y: number }) => ({ zoneId, position, prompt: '', huddleChat: true as const, ...NEW_AGENT_SIZE });
 
 /** The grid a dropped tile's corner snaps to, px. */
 const DROP_GRID = 20;

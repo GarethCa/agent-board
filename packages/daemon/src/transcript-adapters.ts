@@ -4,14 +4,21 @@ import { onlyPasted, readSender } from './sender-marker.ts';
 
 /**
  * Versioned adapters from each harness's transcript to chat entries (ADR-0004). Both formats are internal to
- * their harness and change without notice, so each adapter names the versions it was built against: a transcript
- * from any other version, or a line that isn't one of its entries at all, makes the whole transcript unsupported and
- * the session window shows only the terminal. Entry types an adapter doesn't know inside a version it does are
- * skipped: real transcripts are mostly bookkeeping (attachments, queue operations, titles, token counts), and new
- * kinds come with every release. One attachment is a message: Claude writes one the user sent mid-turn as a
+ * their harness and change without notice, so each adapter names the major version it was built against: a transcript
+ * from an older one (or one it can't tell), or a line that isn't one of its entries at all, makes the whole transcript
+ * unsupported and the session window shows only the terminal. Entry types an adapter doesn't know inside a version it
+ * does are skipped: real transcripts are mostly bookkeeping (attachments, queue operations, titles, token counts), and
+ * new kinds come with every release. One attachment is a message: Claude writes one the user sent mid-turn as a
  * `queued_command`, where it took it. The entries the chat is made of must match, though: a Claude `user` or `assistant`
  * entry without its `version` or its `message` object means the format changed, so it is unsupported too, as is any
- * entry, anywhere in the file, from a version the adapter doesn't know (a session resumed under a newer release).
+ * entry, anywhere in the file, from an older version.
+ *
+ * A newer major (a session started, or resumed, under a newer release) is read all the same, as most of a format
+ * outlasts a release: the lines the adapter can't read are skipped, and the chat says some messages may be missing
+ * (`notice`). Only the lines the chat is made of (`ofWindow`) and lines without their envelope count toward its window,
+ * as bookkeeping read as nothing says nothing of whether the messages can be read. When more than half of the first
+ * `NEWER_MAJOR_WINDOW` such lines can't be read, it is unsupported for good; until that many are counted, it is
+ * unsupported while more than half so far can't be, once `NEWER_MAJOR_SETTLE` are.
  *
  * - Claude Code 2.x: `~/.claude/projects/<project>/<session-id>.jsonl`, one entry per line with a string `type` and
  *   the Claude Code `version` that wrote it. Built against 2.1.296 (`fixtures/claude/`).
@@ -21,8 +28,14 @@ import { onlyPasted, readSender } from './sender-marker.ts';
 export interface TranscriptParser {
   /** The entries one line of the transcript adds: none once it is unsupported. */
   push(line: string): ChatEntry[];
-  /** Why the transcript can't be read, once it can't. */
+  /** Why the transcript can't be read, while it can't: for good once `done`. */
   readonly unsupported: string | undefined;
+  /** Whether it is unsupported for good, so there is no point reading on. */
+  readonly done: boolean;
+  /** The newer major version of its harness it is from, the first line of one it met, if any. */
+  readonly newerVersion: string | undefined;
+  /** The line the chat shows above a transcript from a newer major version: some messages may be missing. */
+  readonly notice: string | undefined;
 }
 
 export interface TranscriptParserOptions {
@@ -33,8 +46,16 @@ export interface TranscriptParserOptions {
 /** The longest text an entry keeps: a tool's output can run to megabytes. */
 const MAX_ENTRY_TEXT = 4000;
 
-const SUPPORTED_CLAUDE_MAJOR = 2;
-const SUPPORTED_CODEX_MAJOR = 0;
+/** Each harness's transcript format: the major version its adapter was built against, and what to call them. */
+const FORMATS: Record<Harness, { major: number; name: string; files: string }> = {
+  claude: { major: 2, name: 'Claude Code', files: 'transcripts' },
+  codex: { major: 0, name: 'Codex', files: 'rollouts' },
+};
+
+/** How many counted lines, from a newer major on, decide whether it can be read: not if more than half can't be. */
+const NEWER_MAJOR_WINDOW = 50;
+/** How many counted lines, from a newer major on, it reads before mostly unreadable ones make it unsupported. */
+const NEWER_MAJOR_SETTLE = 5;
 
 /** Messages Claude Code puts in the user's turn for itself or a slash command, which its TUI doesn't show as typed. */
 const CLAUDE_HIDDEN_USER_TEXT = /^<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|bash-input|bash-stdout|bash-stderr|system-reminder|task-notification|user-prompt-submit-hook)>/;
@@ -55,30 +76,66 @@ type Json = Record<string, unknown>;
 /** A transcript line's adapter result: entries, or why the transcript can't be read. */
 type LineResult = ChatEntry[] | { unsupported: string };
 
+/**
+ * Why a transcript from the version can't be read, which ends it, or none for the supported major or a newer one,
+ * which it notes.
+ */
+type VersionCheck = (version: string) => string | undefined;
+
+/** What the harness's transcripts are called: its name, as its version is shown after it. */
+export function harnessName(harness: Harness): string {
+  return FORMATS[harness].name;
+}
+
 export function createTranscriptParser(harness: Harness, options: TranscriptParserOptions = {}): TranscriptParser {
-  let unsupported: string | undefined;
+  const format = FORMATS[harness];
+  const notSupported = (version: string) => `${format.name} ${version} ${format.files} are not supported yet`;
+  /** Why it can't be read, for good. */
+  let failed: string | undefined;
+  /** The newer major it met, and how many of the window's lines from there it has read, and couldn't read. */
+  let newer: { version: string; major: number; seen: number; unreadable: number } | undefined;
+  const checkVersion: VersionCheck = (version) => {
+    const major = majorOf(version);
+    if (major === format.major) return undefined;
+    if (major === undefined || major < format.major) return (failed = notSupported(version));
+    newer ??= { version, major, seen: 0, unreadable: 0 };
+    return undefined;
+  };
+  /** Skips a line it can't read, in a newer major; in any other, that ends it. */
+  const unreadable = (reason: string, counted: boolean): ChatEntry[] => {
+    if (newer === undefined) failed = reason;
+    else if (counted && ++newer.unreadable * 2 > NEWER_MAJOR_WINDOW) failed = notSupported(newer.version);
+    return [];
+  };
+  /** Counts the line toward a newer major's window, while it is open. */
+  const count = (): boolean => {
+    if (newer === undefined || newer.seen >= NEWER_MAJOR_WINDOW) return false;
+    newer.seen++;
+    return true;
+  };
   /**
    * The latest time an earlier line of the conversation was written, whether or not it made an entry. The latest, as
    * Claude stamps a message queued during a turn with when it was queued, before the lines it lands among.
    */
   let previousAt: string | undefined;
   const ofConversation = harness === 'claude' ? claudeOfConversation : () => true;
-  const adapter = harness === 'claude' ? claudeAdapter(options.subagent === true) : codexAdapter();
+  /** Whether a line it read counts toward a newer major's window: one the chat is made of, not bookkeeping. */
+  const ofWindow = harness === 'claude' ? claudeOfConversation : (entry: Json) => entry.type === 'response_item';
+  const adapter = harness === 'claude' ? claudeAdapter(checkVersion, options.subagent === true) : codexAdapter(checkVersion);
   return {
     push(line) {
-      if (unsupported !== undefined || line.trim() === '') return [];
+      if (failed !== undefined || line.trim() === '') return [];
       let entry: unknown;
       try {
         entry = JSON.parse(line);
       } catch {
-        unsupported = 'the transcript has a line that is not JSON';
-        return [];
+        return unreadable('the transcript has a line that is not JSON', count());
       }
       const result = isObject(entry) ? adapter(entry) : { unsupported: UNRECOGNISED };
-      if (!Array.isArray(result)) {
-        unsupported = result.unsupported;
-        return [];
-      }
+      if (failed !== undefined) return [];
+      // After the adapter, which may have met a newer major on this very line. Every unreadable line counts.
+      if (!Array.isArray(result)) return unreadable(result.unsupported, count());
+      if (isObject(entry) && ofWindow(entry)) count();
       const timestamp = isObject(entry) && typeof entry.timestamp === 'string' ? entry.timestamp : undefined;
       const entries = stamped(result, timestamp, previousAt);
       const later = timestamp !== undefined && (previousAt === undefined || Date.parse(timestamp) > Date.parse(previousAt));
@@ -86,7 +143,18 @@ export function createTranscriptParser(harness: Harness, options: TranscriptPars
       return entries;
     },
     get unsupported() {
-      return unsupported;
+      if (failed !== undefined) return failed;
+      if (newer === undefined || newer.seen < NEWER_MAJOR_SETTLE) return undefined;
+      return newer.unreadable * 2 > newer.seen ? notSupported(newer.version) : undefined;
+    },
+    get done() {
+      return failed !== undefined;
+    },
+    get newerVersion() {
+      return newer?.version;
+    },
+    get notice() {
+      return newer === undefined ? undefined : `${format.name} ${newer.major}.x: some messages may be missing`;
     },
   };
 }
@@ -115,12 +183,11 @@ function claudeOfConversation(entry: Json): boolean {
   return entry.type === 'user' || entry.type === 'assistant' || entry.type === 'system';
 }
 
-function claudeAdapter(subagent: boolean): (entry: Json) => LineResult {
+function claudeAdapter(checkVersion: VersionCheck, subagent: boolean): (entry: Json) => LineResult {
   return (entry) => {
     if (typeof entry.type !== 'string') return { unsupported: UNRECOGNISED };
-    if (typeof entry.version === 'string' && majorOf(entry.version) !== SUPPORTED_CLAUDE_MAJOR) {
-      return { unsupported: `Claude Code ${entry.version} transcripts are not supported yet` };
-    }
+    const refused = typeof entry.version === 'string' ? checkVersion(entry.version) : undefined;
+    if (refused !== undefined) return { unsupported: refused };
     if (entry.type === 'attachment') return entry.isSidechain === true && !subagent ? [] : claudeQueued(entry.attachment);
     if (entry.type === 'system') return entry.isSidechain === true && !subagent ? [] : claudeSystem(entry);
     if (entry.type !== 'user' && entry.type !== 'assistant') return [];
@@ -201,7 +268,7 @@ function claudeAssistant(content: unknown): ChatEntry[] {
   });
 }
 
-function codexAdapter(): (entry: Json) => LineResult {
+function codexAdapter(checkVersion: VersionCheck): (entry: Json) => LineResult {
   let started = false;
   return (entry) => {
     if (typeof entry.type !== 'string' || !isObject(entry.payload)) return { unsupported: UNRECOGNISED };
@@ -209,7 +276,8 @@ function codexAdapter(): (entry: Json) => LineResult {
     if (!started) {
       if (entry.type !== 'session_meta') return { unsupported: 'the rollout does not start with its session line' };
       const version = typeof payload.cli_version === 'string' ? payload.cli_version : 'unknown';
-      if (majorOf(version) !== SUPPORTED_CODEX_MAJOR) return { unsupported: `Codex ${version} rollouts are not supported yet` };
+      const refused = checkVersion(version);
+      if (refused !== undefined) return { unsupported: refused };
       started = true;
       return [];
     }

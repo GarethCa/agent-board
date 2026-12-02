@@ -77,7 +77,7 @@ const sees = async (connection: Setup['client'], card: BoardItem) => (await conn
 describe('a crew’s card', () => {
   it('is put in its builder’s zone as the crew starts, and follows what the crew does', async () => {
     const setup = await crewDaemon();
-    expect((await setup.client.call('orchestrator.startPrefab', { name: 'Solo agent', prompt: 'Go', zoneId: setup.zone.id })).crew).toBeNull();
+    expect((await setup.client.call('orchestrator.startPrefab', { name: 'Plain agent', prompt: 'Go', zoneId: setup.zone.id })).crew).toBeNull();
 
     // The fake implementer writes its handover and ends its turn, so its reviewer starts.
     const started = await start(setup, 'Add a footer');

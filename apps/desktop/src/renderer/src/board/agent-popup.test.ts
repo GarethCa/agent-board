@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { SessionWindows } from '../windows/session-windows';
-import { escClosesFromBehind, popUpEnded, popUpHelpers, popUpOpening, popUpPlan, popUpShown, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpTarget, popUpViews, viewKeyOf, viewsOpenAtFirst, windowedTiles } from './agent-popup';
+import { escClosesFromBehind, helpersOpenAtFirst, helpersKeptKey, sidebarViews, popUpEnded, popUpHelpers, popUpOpening, popUpPlan, popUpShown, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpTarget, popUpViews, viewKeyOf, viewsOpenAtFirst, windowedTiles } from './agent-popup';
 
 import { expandTile, keptOnBoard, pinnedToOpen, windowedExpanded } from './expanded';
 
@@ -97,49 +97,69 @@ describe('escClosesFromBehind', () => {
   });
 });
 
-describe("a ticket's pop-up", () => {
+describe("a huddle's pop-up", () => {
   const card = { startup: null, undelivered: [], trustFolder: null, untypedPrompt: null, unsent: null, hooksSilent: false };
-  const chat = { ...card, sessionId: 'chat', zoneId: 'z1', ticket: null, ticketChat: true } as unknown as Agent;
-  const designer = { ...card, sessionId: 'designer', zoneId: 'z1', ticket: 'chat', ticketChat: false } as unknown as Agent;
-  const builder = { ...card, sessionId: 'builder', zoneId: 'z1', ticket: 'chat', ticketChat: false } as unknown as Agent;
-  const elsewhere = { ...card, sessionId: 'far', zoneId: 'z2', ticket: 'chat', ticketChat: false } as unknown as Agent;
-  const other = { ...card, sessionId: 'other', zoneId: 'z1', ticket: null, ticketChat: false } as unknown as Agent;
+  const chat = { ...card, sessionId: 'chat', zoneId: 'z1', huddle: null, huddleChat: true } as unknown as Agent;
+  const designer = { ...card, sessionId: 'designer', zoneId: 'z1', huddle: 'chat', huddleChat: false } as unknown as Agent;
+  const builder = { ...card, sessionId: 'builder', zoneId: 'z1', huddle: 'chat', huddleChat: false } as unknown as Agent;
+  const elsewhere = { ...card, sessionId: 'far', zoneId: 'z2', huddle: 'chat', huddleChat: false } as unknown as Agent;
+  const other = { ...card, sessionId: 'other', zoneId: 'z1', huddle: null, huddleChat: false } as unknown as Agent;
 
-  it("holds the helpers its ticket's tile holds, in their order", () => {
+  it("holds the helpers its huddle holds, in their order", () => {
     expect(popUpHelpers(chat, [chat, designer, other, builder, elsewhere])).toEqual([designer, builder]);
   });
 
-  it('has no helpers for an agent that is no ticket, nor while its chat draws as an agent', () => {
+  it('has no helpers for an agent that is no huddle; a starting huddle is one, holding none of them yet', () => {
     expect(popUpHelpers(other, [chat, designer, other])).toBeUndefined();
     const starting = { ...chat, startup: { phase: 'starting' } } as unknown as Agent;
-    expect(popUpHelpers(starting, [starting, designer])).toBeUndefined();
+    expect(popUpHelpers(starting, [starting, designer])).toEqual([]);
   });
 
-  it('puts its Board first, then the chat, then each helper', () => {
-    expect(popUpRow(chat, [designer, builder], [BOARD]).map((tab) => [tab.key, tab.kind, tab.agent?.sessionId, tab.chat])).toEqual([
+  it('puts its Board first, then the chat, then only the helpers opened, in their order, each one closable', () => {
+    expect(popUpRow(chat, [designer, builder], [BOARD], { opened: ['builder', 'designer'] }).map((tab) => [tab.key, tab.kind, tab.agent?.sessionId, tab.helper])).toEqual([
       ['board', 'view', undefined, false],
-      ['chat', 'agent', 'chat', true],
-      ['designer', 'agent', 'designer', false],
-      ['builder', 'agent', 'builder', false],
+      ['chat', 'agent', 'chat', false],
+      ['designer', 'agent', 'designer', true],
+      ['builder', 'agent', 'builder', true],
     ]);
+    // Opened on none, its row is a lone agent's with its Board: the helpers wait on the Board until one is opened.
+    expect(popUpRow(chat, [designer, builder], [BOARD], { opened: [] }).map((tab) => tab.key)).toEqual(['board', 'chat']);
   });
 
-  it("keeps each agent's one Chat | Terminal pick where its pop-up reads it: a ticket's for its chat and helpers", () => {
+  it('opens with the helper it was opened on (Answer, Needs you) as its one helper tab, or none', () => {
+    expect(helpersOpenAtFirst('builder', [designer, builder])).toEqual(['builder']);
+    expect(helpersOpenAtFirst(undefined, [designer, builder])).toEqual([]);
+    expect(helpersOpenAtFirst('gone', [designer, builder])).toEqual([]);
+  });
+
+  it('opens again with the helpers it had open last time, in their order, then the one it was opened on; one gone has no tab', () => {
+    expect(helpersOpenAtFirst(undefined, [designer, builder], ['builder', 'designer'])).toEqual(['builder', 'designer']);
+    expect(helpersOpenAtFirst('builder', [designer, builder], ['designer'])).toEqual(['designer', 'builder']);
+    expect(helpersOpenAtFirst('builder', [designer, builder], ['builder'])).toEqual(['builder']);
+    expect(helpersOpenAtFirst(undefined, [builder], ['designer', 'builder'])).toEqual(['builder']);
+  });
+
+  it("keeps a huddle's open helpers beside its kept order, under a key of their own", () => {
+    expect(helpersKeptKey(chat)).toBe('huddle:chat:helpers');
+    expect(helpersKeptKey(chat)).not.toBe(popUpRowOwner(chat));
+  });
+
+  it("keeps each agent's one Chat | Terminal pick where its pop-up reads it: a huddle's for its chat and helpers", () => {
     const agents = [chat, designer, other, builder, elsewhere];
-    expect(viewKeyOf(chat, agents)).toBe('ticket:chat');
-    expect(viewKeyOf(designer, agents)).toBe('ticket:chat');
+    expect(viewKeyOf(chat, agents)).toBe('huddle:chat');
+    expect(viewKeyOf(designer, agents)).toBe('huddle:chat');
     expect(viewKeyOf(other, agents)).toBe(other.sessionId);
     expect(viewKeyOf(elsewhere, agents)).toBe(elsewhere.sessionId);
     // Its pop-out and expanded tile, which know only it, read the chat's the same way.
-    expect(viewKeyOf(chat, [chat])).toBe('ticket:chat');
-    // A chat that draws as an agent for now has a pop-up of its own, and so do its helpers.
+    expect(viewKeyOf(chat, [chat])).toBe('huddle:chat');
+    // A chat that holds none of its helpers for now keeps its huddle's pick; they have pop-ups of their own.
     const starting = { ...chat, startup: { phase: 'starting' } } as unknown as Agent;
-    expect(viewKeyOf(starting, [starting, designer])).toBe('chat');
+    expect(viewKeyOf(starting, [starting, designer])).toBe('huddle:chat');
     expect(viewKeyOf(designer, [starting, designer])).toBe('designer');
   });
 
   it("keeps its row's order under its chat's session id", () => {
-    expect(popUpRowOwner(chat)).toBe('ticket:chat');
+    expect(popUpRowOwner(chat)).toBe('huddle:chat');
   });
 
   it('shows its Board on the Board tab, else the agent on, as before', () => {
@@ -158,12 +178,12 @@ describe("a ticket's pop-up", () => {
 
   it("puts the views open first, without the chat's pill for one agent alone", () => {
     const activity = { key: 'activity', label: 'Activity' } as const;
-    expect(popUpRow(other, [], [activity], { ticket: false }).map((tab) => [tab.key, tab.kind, tab.view?.label, tab.chat])).toEqual([
+    expect(popUpRow(other, [], [activity], { huddle: false }).map((tab) => [tab.key, tab.kind, tab.view?.label, tab.chat])).toEqual([
       ['activity', 'view', 'Activity', false],
       ['other', 'agent', undefined, false],
     ]);
   });
-  it('opens on the chat, or on the helper it was opened on while the ticket holds it', () => {
+  it('opens on the chat, or on the helper it was opened on while the huddle holds it', () => {
     expect(popUpTabShown(undefined, chat, [designer, builder])).toBe(chat);
     expect(popUpTabShown('builder', chat, [designer, builder])).toBe(builder);
     expect(popUpTabShown('gone', chat, [designer, builder])).toBe(chat);
@@ -172,29 +192,29 @@ describe("a ticket's pop-up", () => {
 
 describe('what a pop-up opens on', () => {
   const card = { startup: null, undelivered: [], trustFolder: null, untypedPrompt: null, unsent: null, hooksSilent: false };
-  const chat = { ...card, sessionId: 'chat', zoneId: 'z1', ticket: null, ticketChat: true } as unknown as Agent;
-  const builder = { ...card, sessionId: 'builder', zoneId: 'z1', ticket: 'chat', ticketChat: false } as unknown as Agent;
-  const lone = { ...card, sessionId: 'lone', zoneId: 'z1', ticket: null, ticketChat: false } as unknown as Agent;
+  const chat = { ...card, sessionId: 'chat', zoneId: 'z1', huddle: null, huddleChat: true } as unknown as Agent;
+  const builder = { ...card, sessionId: 'builder', zoneId: 'z1', huddle: 'chat', huddleChat: false } as unknown as Agent;
+  const lone = { ...card, sessionId: 'lone', zoneId: 'z1', huddle: null, huddleChat: false } as unknown as Agent;
 
-  it('opens an agent on itself, and a ticket on the tab it names', () => {
+  it('opens an agent on itself, and a huddle on the tab it names', () => {
     expect(popUpTarget(lone, undefined, [lone])).toEqual({ agent: lone });
     expect(popUpTarget(chat, 'builder', [chat, builder])).toEqual({ agent: chat, on: 'builder' });
   });
 
-  it("opens a helper its ticket's tile holds as its ticket, on its own tab", () => {
+  it("opens a helper its huddle holds as its huddle, on its own tab", () => {
     expect(popUpTarget(builder, undefined, [chat, builder])).toEqual({ agent: chat, on: 'builder' });
   });
 });
 
-describe('what popping a ticket up does', () => {
+describe('what popping a huddle up does', () => {
   const card = { startup: null, undelivered: [], trustFolder: null, untypedPrompt: null, unsent: null, hooksSilent: false };
-  const chat = { ...card, sessionId: 'chat', zoneId: 'z1', ticket: null, ticketChat: true } as unknown as Agent;
-  const builder = { ...card, sessionId: 'builder', zoneId: 'z1', ticket: 'chat', ticketChat: false } as unknown as Agent;
+  const chat = { ...card, sessionId: 'chat', zoneId: 'z1', huddle: null, huddleChat: true } as unknown as Agent;
+  const builder = { ...card, sessionId: 'builder', zoneId: 'z1', huddle: 'chat', huddleChat: false } as unknown as Agent;
   const agents = [chat, builder];
   const popped = (id: string): SessionWindows => [{ kind: 'session', id, title: id, placement: 'popped' }];
   const shown = (id: string): SessionWindows => [{ kind: 'session', id, title: id, placement: 'shown' }];
 
-  it('pops the ticket up on the tab asked for', () => {
+  it('pops the huddle up on the tab asked for', () => {
     expect(popUpPlan(chat, undefined, agents, [])).toEqual({ kind: 'pop-up', chat, minimise: [] });
     expect(popUpPlan(chat, 'builder', agents, [])).toEqual({ kind: 'pop-up', chat, on: 'builder', minimise: [] });
   });
@@ -217,7 +237,7 @@ describe('what popping a ticket up does', () => {
 });
 
 describe("a pop-up's views", () => {
-  it("lists a ticket's Board first, then Activity, then the latest review's round", () => {
+  it("lists a huddle's Board first, then Activity, then the latest review's round", () => {
     expect(popUpViews({ board: true, activity: true, reviewRound: 2 })).toEqual([
       { key: 'board', label: 'Board' },
       { key: 'activity', label: 'Activity' },
@@ -233,5 +253,11 @@ describe("a pop-up's views", () => {
   it('opens with its overview open, the Board, and every other view closed', () => {
     expect(viewsOpenAtFirst(popUpViews({ board: true, activity: true, reviewRound: 1 }))).toEqual(['board']);
     expect(viewsOpenAtFirst(popUpViews({ board: false, activity: true, reviewRound: 1 }))).toEqual([]);
+  });
+
+  it('lists in its sidebar only the views it can open or go to there: never the Board, always a tab of its own', () => {
+    expect(sidebarViews(popUpViews({ board: true, activity: true, reviewRound: 1 })).map((view) => view.key)).toEqual(['activity', 'review']);
+    expect(sidebarViews(popUpViews({ board: true, activity: false, reviewRound: undefined }))).toEqual([]);
+    expect(sidebarViews(popUpViews({ board: false, activity: true, reviewRound: undefined })).map((view) => view.key)).toEqual(['activity']);
   });
 });

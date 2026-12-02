@@ -5,8 +5,8 @@ import { Button, EditableName, HoverCard, Spinner, usePendingAction } from '../u
 import { useNeedsYouShows } from '../needs-you-setting';
 import { dropKey, dropOver as dropOverValue } from '../session/shell-moves';
 import { calmFace, technicalLine, type CalmAction } from './calm-tile';
-import { ticketHead, ticketSaysDone, ticketStatus, ticketTileAsk, type TicketButton, type TicketTileAsk } from './ticket-tile';
-import { OneButton as TicketOneButton } from './ticket-parts';
+import { huddleHead, huddleSaysDone, huddleStatus, huddleAsk, type HuddleButton, type HuddleAsk } from './huddle';
+import { OneButton as HuddleOneButton } from './huddle-parts';
 import { TileRobot } from './CommandFigure';
 import { HandoffsContext } from './flow-edges';
 import { JobTicket, useHeldJobs } from './items/taken-jobs';
@@ -14,7 +14,7 @@ import { useJobDropOver } from './items/queue-board';
 import { useBoardCommands } from './commands';
 import { HarnessMark } from './HarnessMark';
 import { useAgentTileMenu } from './agent-tile-menu';
-import { useTicketChatMenu } from './use-ticket-chat-menu';
+import { useHuddleChatMenu } from './use-huddle-chat-menu';
 import { useMenuBarSection } from '../keys/menu-bar-bridge';
 import { useNowForSince, useNowToward } from '../inbox/use-now';
 import { calmTimes, QUIET_TILE, tileProgress, type TileShows } from './tile-shows';
@@ -23,7 +23,7 @@ import { lookShown } from '@agent-board/daemon/character';
 import { poseOfStatus } from './tile-pose';
 import { SubagentPerch } from './SubagentPerch';
 import { ClickOpensContext, TileActionsContext, type TileActions, type TileData } from './tile';
-import { agentTileTip, answerTicket, openAgentTile } from './click-opens';
+import { agentTileTip, answerHuddle, openAgentTile } from './click-opens';
 import { lastMessageCard, nameClass, stopPropagation, TileButton, TileHead, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
 import { useTileRename } from './use-tile-rename';
 import { useFittedLines } from './use-fitted-lines';
@@ -54,24 +54,24 @@ export function CalmTile({ id, selected, agent, repo, from, crew, crewFlags, imp
   const handoffs = useContext(HandoffsContext);
   const { renaming, clicks } = useTileRename(id, agent.name, (name) => rename({ kind: 'agent', sessionId: agent.sessionId }, name), selected);
   const menu = useAgentTileMenu(id, agent, { from, implementer }, renaming.startSoon);
-  // A ticket's chat: the ticket's own items lead its ⋯ menu, and Close ticket… ends it, the one place a ticket closes.
-  const ticket = useTicketChatMenu(agent, helpers, [], menu.entries, ticketHead(agent).id ?? agent.name);
-  useMenuBarSection('agent', selected, ticket.entries);
+  // A huddle's chat: the huddle's own items lead its ⋯ menu, and Close huddle… ends it, the one place a huddle closes.
+  const huddle = useHuddleChatMenu(agent, helpers, [], menu.entries, huddleHead(agent).id ?? agent.name);
+  useMenuBarSection('agent', selected, huddle.entries);
   const fitted = useFittedLines();
   const held = useHeldJobs(agent.sessionId);
   const commands = useBoardCommands();
-  // A ticket's chat speaks for a helper it holds that needs the user, as the helper has no tile: its status, who asks and
+  // A huddle's chat speaks for a helper it holds that needs the user, as the helper has no tile: its status, who asks and
   // what, and its button and ask, which answer the helper.
-  const rolled = helpers === undefined ? undefined : ticketTileAsk(agent, helpers, shows);
+  const rolled = helpers === undefined ? undefined : huddleAsk(agent, helpers, shows);
   const asker = rolled?.dot === true ? rolled.asker : agent;
   const face = calmFace(asker, shows, asker === agent ? implementer : undefined);
-  // Or for the ticket itself, as Classic's tile does: Ready to merge with Merge, New review with Read, and a merged Done,
+  // Or for the huddle itself, as Classic's tile does: Ready to merge with Merge, New review with Read, and a merged Done,
   // in place of the chat's own status, which never reads Needs you then.
   const own = rolled?.dot === false ? rolled : undefined;
-  const status = own === undefined ? face.status : ticketStatus(own, face.status);
+  const status = own === undefined ? face.status : huddleStatus(own, face.status);
   // Classic's word only for those three, and no ask of the chat's then; news alone keeps Simplified's own words and the
   // chat's own ask.
-  const saysDone = own !== undefined && ticketSaysDone(own);
+  const saysDone = own !== undefined && huddleSaysDone(own);
   const action = saysDone ? null : face.action;
   const line = asker === agent && own === undefined ? face.line : (rolled?.line ?? face.line);
   const look: TileShows = QUIET_TILE;
@@ -107,7 +107,7 @@ export function CalmTile({ id, selected, agent, repo, from, crew, crewFlags, imp
         data-muted={agent.muted}
         data-seen={(agent.seen && waitsForYou(agent, shows)) || undefined}
         data-needs-you={needsYouNow(agent, shows) || rolled?.needsYouNow || undefined}
-        data-ticket-tile={helpers === undefined ? undefined : ''}
+        data-huddle={helpers === undefined ? undefined : ''}
         data-handoff={sending ? 'sending' : handoffs.receiving.has(agent.sessionId) ? 'receiving' : undefined}
         data-reviewer={agent.reviewOf !== null || undefined}
         data-orchestrator={crew !== undefined || undefined}
@@ -123,8 +123,8 @@ export function CalmTile({ id, selected, agent, repo, from, crew, crewFlags, imp
           controls={
             <>
               <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={() => expand(id)} />
-              <TileMenu entries={ticket.entries} onOpen={menu.reread} />
-              {ticket.watches}
+              <TileMenu entries={huddle.entries} onOpen={menu.reread} />
+              {huddle.watches}
             </>
           }
         >
@@ -193,12 +193,12 @@ export function CalmTile({ id, selected, agent, repo, from, crew, crewFlags, imp
           {quick !== undefined ? (
             <TileQuickAsk sessionId={asker.sessionId} name={asker.name} ask={quick} />
           ) : dialog !== undefined ? (
-            <TileDialogAsk sessionId={asker.sessionId} name={asker.name} prompt={dialog} onOpen={() => answerTicket(clickOpens, tileActions, id, agent, asker)} />
+            <TileDialogAsk sessionId={asker.sessionId} name={asker.name} prompt={dialog} onOpen={() => answerHuddle(clickOpens, tileActions, id, agent, asker)} />
           ) : action !== null ? (
-            // The chat's own ask (its Answer) comes before the ticket's button, which shows while the chat asks nothing.
-            <CalmButton action={action} agent={asker} actions={tileActions} open={asker === agent ? open : () => answerTicket(clickOpens, tileActions, id, agent, asker)} />
+            // The chat's own ask (its Answer) comes before the huddle's button, which shows while the chat asks nothing.
+            <CalmButton action={action} agent={asker} actions={tileActions} open={asker === agent ? open : () => answerHuddle(clickOpens, tileActions, id, agent, asker)} />
           ) : (
-            own?.button !== undefined && <TicketAskButton chat={agent} own={own} button={own.button} actions={tileActions} className="calm-tile-action" />
+            own?.button !== undefined && <HuddleAskButton chat={agent} own={own} button={own.button} actions={tileActions} className="calm-tile-action" />
           )}
         </span>
         <span className="calm-tile-technical" data-testid="tile-technical" data-technical-detail="">
@@ -215,22 +215,22 @@ export function CalmTile({ id, selected, agent, repo, from, crew, crewFlags, imp
   );
 }
 
-/** Which of a ticket's own asks stand up in their own colour: green to merge, blue for a new review. A glance tile reads it too. */
-export function askColour(own: TicketTileAsk | undefined): 'merge' | 'new' | undefined {
+/** Which of a huddle's own asks stand up in their own colour: green to merge, blue for a new review. A glance tile reads it too. */
+export function askColour(own: HuddleAsk | undefined): 'merge' | 'new' | undefined {
   return own?.wordKind === 'merge' || own?.wordKind === 'new' ? own.wordKind : undefined;
 }
 
 /**
- * A ticket's own one button on a Simplified, Porthole or Shelf tile, as Classic's: Merge opens its pull request, Read marks
+ * A huddle's own one button on a Simplified, Porthole or Shelf tile, as Classic's: Merge opens its pull request, Read marks
  * its watches' news read, Wake wakes its chat. A glance tile draws it too.
  */
-export function TicketAskButton({ chat, own, button, actions, className }: { chat: Agent; own: TicketTileAsk; button: TicketButton; actions: TileActions; className: string }) {
+export function HuddleAskButton({ chat, own, button, actions, className }: { chat: Agent; own: HuddleAsk; button: HuddleButton; actions: TileActions; className: string }) {
   const clickOpens = useContext(ClickOpensContext);
   return (
-    <TicketOneButton
+    <HuddleOneButton
       button={button}
       className={className}
-      onOpen={() => answerTicket(clickOpens, actions, tileNodeId('agent', chat.sessionId), chat, own.asker)}
+      onOpen={() => answerHuddle(clickOpens, actions, tileNodeId('agent', chat.sessionId), chat, own.asker)}
       onMerge={() => own.pullRequest !== undefined && actions.openPullRequest(own.pullRequest.owner, own.pullRequest.pr)}
       onWake={() => actions.resumeAgent(own.asker.sessionId)}
       onRead={() => actions.readWatches(own.asker.sessionId)}

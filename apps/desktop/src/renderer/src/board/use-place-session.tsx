@@ -2,8 +2,7 @@
 // zone; anywhere else (a group, or bare board) the New agent dialog asks, with its Repo field.
 import { useCallback, useMemo } from 'react';
 import type { CreateShellTileParams, Shell, Zone, ZoneLayout } from '@agent-board/daemon/protocol';
-import { NEW_AGENT_SIZE } from '@agent-board/daemon/board-layout';
-import { agentStartIn, dropPlace, inFreeDrop } from './place-session';
+import { agentStartIn, dropPlace, inFreeDrop, quickStart } from './place-session';
 
 export interface PlaceSessionOptions {
   zones(): Zone[];
@@ -42,7 +41,7 @@ export function usePlaceSession({ zones, zoneLayouts, onShell, onDialog, report 
       if (start.kind === 'refuse') return report('start an agent')(start.reason);
       if (start.kind === 'dialog') return onDialog(zone, position);
       // Its tile is on the board once this answers: what fails after that stays on the tile.
-      const started = window.agentBoard.agents.start({ zoneId: zone!.id, position, prompt: '', ...NEW_AGENT_SIZE });
+      const started = window.agentBoard.agents.start(quickStart(zone!.id, position));
       // Put in a zone's free area, it is the user's own place for it: marked free, so its layout leaves it there.
       const free = inFreeDrop(zone, position);
       started.then((sessionId) => (free ? window.agentBoard.agents.move(sessionId, { zoneId: zone!.id, ...position, byHand: true }) : undefined)).catch(report('start an agent'));

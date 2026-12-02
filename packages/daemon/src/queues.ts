@@ -375,7 +375,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
     const title = rawTitle.trim();
     if (title === '' || title.length > MAX_PLAN_TITLE_LENGTH) throw invalidParams(`title must be 1 to ${MAX_PLAN_TITLE_LENGTH} characters`);
     const size = QUEUE_CARD_SIZE;
-    const spot = (await options.place(me.sessionId, size)) ?? { zoneId: me.zoneId, x: 0, y: 0 };
+    const spot = (await options.place(me.sessionId, size)) ?? { zoneId: me.zoneId, x: 0, y: 0, boardId: me.boardId };
     const data = { title, madeBy: agentWho(me), noAgents: false, count: 0, audience: audience ?? 'agents' };
     return options.call('item.create', { kind: 'queue', ...spot, ...size, data });
   };

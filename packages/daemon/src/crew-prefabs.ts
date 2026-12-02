@@ -1,8 +1,9 @@
 // Crew prefabs: a saved crew shape (its members, its inputs and loop gates, and the lines between them) and its
 // `.crew.json` file, which is how one is shared. The file is read strictly: a field it doesn't know is refused, so it
 // can never carry a prompt, an issue, a repo, a branch, a key or a token, and a typo is said rather than dropped. A
-// version 1 file, whose members each say when they start, is read as the graph that makes; one is always written as
-// version 2.
+// version 1 file, whose members each say when they start, is read as the graph that makes; one is written as
+// version 3 when it has a huddle, else as version 2, which an app one release behind still reads. Versions 1 and 2
+// called a huddle a ticket (`onBoard: 'ticket'`, `ticketChat`), and are read as a huddle.
 import { CronError, parseCron } from './cron.ts';
 import { invalidParams } from './params.ts';
 import {
@@ -32,8 +33,8 @@ import {
   REVIEWER_ROLES,
   isOrchestratorRole,
   parseRole,
-  DEFAULT_TICKET_CHAT_KIND,
-  TICKET_CHAT_KINDS,
+  DEFAULT_HUDDLE_CHAT_KIND,
+  HUDDLE_CHAT_KINDS,
   type CrewPrefab,
   type PrefabGate,
   type PrefabInput,
@@ -48,7 +49,9 @@ import { HIDDEN, MAX_WRITES_PATHS, normaliseWritesPath } from './prefab-paths.ts
 import { checkAgentText, checkNamedTemplate } from './role-templates.ts';
 
 /** The file format's version, its first field. A file from a newer app is refused, not half read. */
-const FILE_VERSION = 2;
+const FILE_VERSION = 3;
+/** The version a prefab with no huddle is written as: version 3 changed only a huddle's words, so an app one release behind still reads it. */
+const NO_HUDDLE_FILE_VERSION = 2;
 const VERSION_FIELD = 'agentBoardCrewPrefab';
 
 /** A crew prefab file's name ends so: `pair.crew.json`. */
@@ -66,7 +69,8 @@ const MAX_GATES = MAX_PREFAB_MEMBERS;
 const MAX_LINES = 64;
 
 const PREFAB_FIELDS_V1 = new Set([VERSION_FIELD, 'name', 'icon', 'purpose', 'roundLimit', 'onBoard', 'ticketChat', 'members']);
-const PREFAB_FIELDS = new Set([VERSION_FIELD, 'name', 'icon', 'purpose', 'onBoard', 'ticketChat', 'members', 'inputs', 'gates', 'lines']);
+const PREFAB_FIELDS_V2 = new Set([VERSION_FIELD, 'name', 'icon', 'purpose', 'onBoard', 'ticketChat', 'members', 'inputs', 'gates', 'lines']);
+const PREFAB_FIELDS = new Set([VERSION_FIELD, 'name', 'icon', 'purpose', 'onBoard', 'huddleChat', 'members', 'inputs', 'gates', 'lines']);
 const MEMBER_FIELDS_V1 = new Set(['id', 'role', 'name', 'harness', 'model', 'effort', 'template', 'starts', 'subagents']);
 const MEMBER_FIELDS = new Set(['id', 'role', 'name', 'harness', 'model', 'effort', 'template', 'brief', 'join', 'timeout', 'fresh', 'works', 'writes', 'rounds', 'subagents']);
 const SUBAGENT_FIELDS = new Set(['name', 'checks', 'model', 'access', 'runs']);
@@ -340,8 +344,8 @@ function checkTemplates(members: PrefabMember[]) {
 }
 
 /** Refuses members that pass work in no way the crew can run. */
-/** Checks how work passes between a prefab's members. A ticket's chat (`ticket`) leads as an orchestrator does. */
-function checkFlow(members: PrefabMember[], ticket: boolean, version: number) {
+/** Checks how work passes between a prefab's members. A huddle's chat (`huddle`) leads as an orchestrator does. */
+function checkFlow(members: PrefabMember[], huddle: boolean, version: number) {
   // A version 2 file says it in lines: the starts here are read back from them.
   const v1 = version === 1;
   const first = members.filter((member) => member.starts === 'prompt');
@@ -352,7 +356,7 @@ function checkFlow(members: PrefabMember[], ticket: boolean, version: number) {
         : `a crew has one member on a line from Your prompt, its builder or its lead, for now; this one has ${first.length}`,
     );
   }
-  const lead = ticket || isOrchestratorRole(first[0]!.role);
+  const lead = huddle || isOrchestratorRole(first[0]!.role);
   for (const member of members) {
     // A version 1 file's hand-off is a builder's, to its reviewers; a version 2 file's lines may take work to anyone.
     if (v1 && member.starts === 'handoff' && !REVIEWER_ROLES.includes(member.role as never)) {
@@ -368,8 +372,8 @@ function checkFlow(members: PrefabMember[], ticket: boolean, version: number) {
     if (member.starts === 'lead' && !lead) {
       throw invalidParams(
         v1
-          ? `${member.id} is started by the lead, so the member that starts on the prompt is an orchestrator, or the prefab is a ticket`
-          : `${member.id} is on a lead line, so the member on the line from Your prompt is an orchestrator, or the prefab is a ticket`,
+          ? `${member.id} is started by the lead, so the member that starts on the prompt is an orchestrator, or the prefab is a huddle`
+          : `${member.id} is on a lead line, so the member on the line from Your prompt is an orchestrator, or the prefab is a huddle`,
       );
     }
   }
@@ -382,7 +386,10 @@ function readPrefab(value: unknown): CrewPrefab {
   if (version === undefined) throw invalidParams(`not a crew prefab file: it has no ${VERSION_FIELD} version`);
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) throw invalidParams(`${VERSION_FIELD} is a version number`);
   if (version > FILE_VERSION) throw invalidParams(`this crew prefab is from a newer version of agent-board (file version ${version}): update the app to read it`);
-  onlyKnown(fields, version === 1 ? PREFAB_FIELDS_V1 : PREFAB_FIELDS, 'a crew prefab');
+  onlyKnown(fields, version === 1 ? PREFAB_FIELDS_V1 : version === 2 ? PREFAB_FIELDS_V2 : PREFAB_FIELDS, 'a crew prefab');
+  // A version 1 or 2 file's huddle is `onBoard: 'ticket'`, its chat's kind `ticketChat`.
+  const old = version < 3;
+  const chatField = old ? 'ticketChat' : 'huddleChat';
   const name = line(fields, 'name', "the prefab's name", MAX_PREFAB_NAME_LENGTH);
   if (name === '') throw invalidParams('a crew prefab needs a name');
   const icon = fields.icon ?? 'crew';
@@ -390,7 +397,8 @@ function readPrefab(value: unknown): CrewPrefab {
   const members = fields.members;
   if (!Array.isArray(members) || members.length === 0) throw invalidParams('a crew prefab has at least one member');
   if (members.length > MAX_PREFAB_MEMBERS) throw invalidParams(`a crew prefab has at most ${MAX_PREFAB_MEMBERS} members`);
-  const onBoard = choice(fields, 'onBoard', 'onBoard', ['card', 'tiles', 'ticket'] as const, 'card');
+  const onBoardRead = old ? choice(fields, 'onBoard', 'onBoard', ['card', 'tiles', 'ticket'] as const, 'card') : choice(fields, 'onBoard', 'onBoard', ['card', 'tiles', 'huddle'] as const, 'card');
+  const onBoard = onBoardRead === 'ticket' ? 'huddle' : onBoardRead;
   let read = members.map((each, n) => readMember(each, n, version));
   const twice = read.find((member, n) => read.findIndex((other) => other.id === member.id) !== n);
   if (twice !== undefined) throw invalidParams(`two members are ${twice.id}: each has an id of its own`);
@@ -398,7 +406,7 @@ function readPrefab(value: unknown): CrewPrefab {
   let graph: PrefabGraph;
   if (version === 1) {
     roundLimit = whole(fields, 'roundLimit', 'the round limit', 1, MAX_REVIEW_CAP, DEFAULT_PREFAB_ROUND_LIMIT, false)!;
-    checkFlow(read, onBoard === 'ticket', version);
+    checkFlow(read, onBoard === 'huddle', version);
     graph = graphFromStarts({ members: read, roundLimit, onBoard });
     checkGraph(read, graph, onBoard);
   } else {
@@ -406,27 +414,27 @@ function readPrefab(value: unknown): CrewPrefab {
     checkGraph(read, graph, onBoard);
     read = read.map((member) => ({ ...member, starts: startsOf(member.id, graph) }));
     // What the board runs a crew by today: one member started on the prompt, with reviewers at its hand-off or a lead.
-    checkFlow(read, onBoard === 'ticket', version);
+    checkFlow(read, onBoard === 'huddle', version);
     roundLimit = graph.gates.length > 0 ? roundLimitOf(graph.gates) : DEFAULT_PREFAB_ROUND_LIMIT;
     const lead = leadOf(read, onBoard, graph.gates);
     members.forEach((each, n) => {
       const member = read[n]!;
       if ((each as Fields).rounds === undefined) return;
       if (graph.gates.length > 0) throw invalidParams(`${member.id} has rounds, but this crew's loop gates hold its limits: leave rounds out`);
-      if (member !== lead) throw invalidParams(`${member.id} has rounds, which only a crew's lead has (the orchestrator, or a ticket's chat, on a line from Your prompt)`);
+      if (member !== lead) throw invalidParams(`${member.id} has rounds, which only a crew's lead has (the orchestrator, or a huddle's chat, on a line from Your prompt)`);
       roundLimit = whole(each as Fields, 'rounds', `${member.id}'s rounds`, 1, MAX_REVIEW_CAP, undefined, false)!;
     });
   }
   checkTemplates(read);
-  if (fields.ticketChat !== undefined && onBoard !== 'ticket') throw invalidParams('only a prefab that starts inside a ticket tile has a ticket chat');
-  const ticketChat = fields.ticketChat === undefined ? undefined : choice(fields, 'ticketChat', 'ticketChat', TICKET_CHAT_KINDS);
+  if (fields[chatField] !== undefined && onBoard !== 'huddle') throw invalidParams('only a prefab that starts inside a huddle has a huddle chat');
+  const huddleChat = fields[chatField] === undefined ? undefined : choice(fields, chatField, chatField, HUDDLE_CHAT_KINDS);
   return {
     name,
     icon,
     purpose: line(fields, 'purpose', "the prefab's purpose", MAX_PURPOSE_LENGTH, ''),
     roundLimit,
     onBoard,
-    ...(ticketChat === undefined ? {} : { ticketChat }),
+    ...(huddleChat === undefined ? {} : { huddleChat }),
     members: read,
     ...graph,
   };
@@ -445,12 +453,12 @@ export function parsePrefab(text: string): CrewPrefab {
 
 /**
  * A crew's lead, whose own `rounds` hold the crew's round limit: the member on the prompt, when it is an orchestrator or
- * a ticket's chat and no loop gate holds the limit. Else none.
+ * a huddle's chat and no loop gate holds the limit. Else none.
  */
 function leadOf(members: readonly PrefabMember[], onBoard: CrewPrefab['onBoard'], gates: readonly PrefabGate[]): PrefabMember | undefined {
   const first = members.find((member) => member.starts === 'prompt');
   if (first === undefined || gates.length > 0) return undefined;
-  return onBoard === 'ticket' || isOrchestratorRole(first.role) ? first : undefined;
+  return onBoard === 'huddle' || isOrchestratorRole(first.role) ? first : undefined;
 }
 
 /** A member as its file holds it: every field written out, its role's defaults filled in, and no `starts`. A lead's `rounds` too. */
@@ -477,15 +485,16 @@ function memberFile(member: PrefabMember, rounds?: number) {
 }
 
 /**
- * `prefab` as a `.crew.json` file's text (version 2), every field written out, its version first. A prefab built or
+ * `prefab` as a `.crew.json` file's text (version 3 with a huddle, else version 2), every field written out, its version first. A prefab built or
  * changed by when its members start is written as the graph those make (`graphOf`).
  */
 export function prefabFile(prefab: CrewPrefab): string {
-  const { name, icon, purpose, onBoard, ticketChat, members } = prefab;
+  const { name, icon, purpose, onBoard, huddleChat, members } = prefab;
   const { inputs, gates, lines } = graphOf(prefab);
   const lead = leadOf(members, onBoard, gates);
-  const chat = onBoard === 'ticket' ? { ticketChat: ticketChat ?? DEFAULT_TICKET_CHAT_KIND } : {};
-  return `${JSON.stringify({ [VERSION_FIELD]: FILE_VERSION, name, icon, purpose, onBoard, ...chat, members: members.map((member) => memberFile(member, member === lead ? prefab.roundLimit : undefined)), inputs, gates, lines }, null, 2)}\n`;
+  const chat = onBoard === 'huddle' ? { huddleChat: huddleChat ?? DEFAULT_HUDDLE_CHAT_KIND } : {};
+  const version = onBoard === 'huddle' ? FILE_VERSION : NO_HUDDLE_FILE_VERSION;
+  return `${JSON.stringify({ [VERSION_FIELD]: version, name, icon, purpose, onBoard, ...chat, members: members.map((member) => memberFile(member, member === lead ? prefab.roundLimit : undefined)), inputs, gates, lines }, null, 2)}\n`;
 }
 
 /** A file name for `prefab`: its name in lowercase words joined by dashes, then `.crew.json`. */
@@ -524,8 +533,8 @@ const reviewed = (builder: string, reviewers: string[]): PrefabLine[] => [
   to('loop', builder, { way: 'again' }),
   to('loop', 'end', { way: 'done' }),
 ];
-/** A ticket's chat, on its prompt and ticket, starting each of `crew` itself, then Ready. */
-const ticketLed = (chat: string, crew: string[]): PrefabLine[] => [
+/** A huddle's chat, on its prompt and ticket, starting each of `crew` itself, then Ready. */
+const huddleLed = (chat: string, crew: string[]): PrefabLine[] => [
   to('prompt', chat),
   to('ticket', chat),
   ...crew.map((each) => to(chat, each, { lead: true })),
@@ -535,9 +544,9 @@ const ticketLed = (chat: string, crew: string[]): PrefabLine[] => [
 /** The app's own prefabs, in the library's order. None can be saved over: save a copy under a name of its own. */
 export const BUILT_IN_PREFABS: readonly CrewPrefab[] = [
   prefab({
-    name: 'Solo agent',
+    name: 'Plain agent',
     icon: 'agent',
-    purpose: 'One agent, as New agent starts it',
+    purpose: 'One plain agent, with no board of its own',
     members: [member({ id: 'agent', role: null, starts: 'prompt' })],
     inputs: [PROMPT, READY],
     gates: [],
@@ -590,22 +599,22 @@ export const BUILT_IN_PREFABS: readonly CrewPrefab[] = [
     lines: [to('prompt', 'lead'), to('lead', 'impl', { lead: true }), to('lead', 'review', { lead: true }), to('lead', 'end')],
   }),
   prefab({
-    name: 'Ticket',
+    name: 'Huddle',
     icon: 'ticket',
-    purpose: 'One chat for a ticket: it builds, and starts and runs its helpers (designer, builder, reviewer)',
-    onBoard: 'ticket',
-    ticketChat: 'implementer',
+    purpose: 'One chat for a piece of work: it builds, and starts and runs its helpers (designer, builder, reviewer)',
+    onBoard: 'huddle',
+    huddleChat: 'implementer',
     members: [member({ id: 'chat', role: 'implementer', starts: 'prompt' }), member({ id: 'review', role: 'reviewer', starts: 'lead' })],
     inputs: [PROMPT, TICKET, READY],
     gates: [],
-    lines: ticketLed('chat', ['review']),
+    lines: huddleLed('chat', ['review']),
   }),
   prefab({
     name: 'Design, build, review',
     icon: 'ticket',
-    purpose: 'A ticket whose chat leads: a designer, then a builder, then a reviewer',
-    onBoard: 'ticket',
-    ticketChat: 'lead',
+    purpose: 'A huddle whose chat leads: a designer, then a builder, then a reviewer',
+    onBoard: 'huddle',
+    huddleChat: 'lead',
     members: [
       member({ id: 'chat', role: 'orchestrator', starts: 'prompt' }),
       member({ id: 'design', role: 'designer', name: 'design', model: 'opus', effort: 'high', starts: 'lead' }),
@@ -614,17 +623,17 @@ export const BUILT_IN_PREFABS: readonly CrewPrefab[] = [
     ],
     inputs: [PROMPT, TICKET, READY],
     gates: [],
-    lines: ticketLed('chat', ['design', 'build', 'review']),
+    lines: huddleLed('chat', ['design', 'build', 'review']),
   }),
   prefab({
     name: 'Just the chat',
     icon: 'ticket',
-    purpose: 'A ticket with its chat alone: it builds, and starts any helper it needs',
-    onBoard: 'ticket',
-    ticketChat: 'implementer',
+    purpose: 'A huddle with its chat alone: it builds, and starts any helper it needs',
+    onBoard: 'huddle',
+    huddleChat: 'implementer',
     members: [member({ id: 'chat', role: 'implementer', starts: 'prompt' })],
     inputs: [PROMPT, TICKET, READY],
     gates: [],
-    lines: ticketLed('chat', []),
+    lines: huddleLed('chat', []),
   }),
 ];

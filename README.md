@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-FSL--1.1--ALv2-blue" alt="Licence: FSL-1.1-ALv2"></a>
-  <img src="https://img.shields.io/badge/platform-macOS-lightgrey" alt="Platform: macOS">
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="Platform: macOS | Linux">
   <img src="https://img.shields.io/badge/status-alpha-yellow" alt="Status: alpha">
 </p>
 
@@ -77,7 +77,7 @@ Light and dark themes, a first-run setup that checks your tools, and much more: 
 
 ## Install
 
-agent-board installs from source, on macOS (Apple silicon or Intel) or Linux (x86-64). You need:
+agent-board installs from source, on macOS (Apple silicon or Intel) or Linux (x86-64). Windows isn't supported yet. You need:
 
 - [Node.js](https://nodejs.org) 24 or later, and pnpm 11: `npm install -g pnpm@11`.
 - `git`.

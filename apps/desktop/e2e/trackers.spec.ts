@@ -101,12 +101,13 @@ test('a zone connects to Linear, an agent starts from an issue on its branch, an
     expect(
       execFileSync('git', ['-C', fromIssue!.worktree, 'branch', '--show-current'], { encoding: 'utf8' }).trim(),
     ).toBe(fromIssue!.branch);
+    // It starts as a ticket, whose card leads its about line with its issue's id.
     const first = tile(window, fromIssue!.sessionId);
-    await expect(first.getByTestId('tile-issue')).toContainText(knownIssue.id);
+    await expect(first.getByTestId('ticket-id')).toContainText(knownIssue.id);
     // Its issue's card sits beside it, joined by the "issue brief" edge.
     await expectCardBesideTile(window, knownIssue.id, first);
-    // Its title is the chip's tooltip.
-    expect(await first.getByTestId('tile-issue').getAttribute('title')).toContain(knownIssue.title);
+    // Its title is the id's tooltip.
+    expect(await first.getByTestId('ticket-id').getAttribute('title')).toContain(knownIssue.title);
 
     // Link a second agent to the issue from its tile.
     await zoneTab.getByRole('button', { name: 'New agent' }).click();
@@ -116,13 +117,13 @@ test('a zone connects to Linear, an agent starts from an issue on its branch, an
     await untilStarted(window);
     const second = (await agents(window)).find((agent) => agent.sessionId !== fromIssue!.sessionId)!;
     const secondTile = tile(window, second.sessionId);
-    await expect(secondTile.getByTestId('tile-issue')).toHaveCount(0);
+    await expect(secondTile.getByTestId('ticket-id')).toHaveCount(0);
     await tileAction(secondTile, 'Link issue', 'Settings');
     const linkDialog = window.getByRole('dialog', { name: 'Link issue' });
     await linkDialog.getByRole('option').filter({ hasText: knownIssue.id }).click();
     await linkDialog.getByRole('button', { name: 'Link', exact: true }).click();
     await expect(linkDialog).toBeHidden();
-    await expect(secondTile.getByTestId('tile-issue')).toContainText(knownIssue.id);
+    await expect(secondTile.getByTestId('ticket-id')).toContainText(knownIssue.id);
     // Its branch stays the one it started on.
     await expect(secondTile).toContainText(second.branch);
   } finally {
@@ -171,7 +172,7 @@ test('a zone takes its issues from a GitHub repo through gh, an agent starts fro
     const [agent] = await agents(window);
     expect(agent!.branch).toBe('gh-34-fix-the-login-redirect');
     const agentTile = tile(window, agent!.sessionId);
-    await expect(agentTile.getByTestId('tile-issue')).toContainText('#34');
+    await expect(agentTile.getByTestId('ticket-id')).toContainText('#34');
     // GitHub zones get the card too, beside the tile.
     await expectCardBesideTile(window, '#34', agentTile);
     await expect(agentTile.getByTestId('tile-pr')).toHaveCount(0);
@@ -205,7 +206,7 @@ test('a zone takes its issues from a GitHub repo through gh, an agent starts fro
       (globalThis as { opened?: string[] }).opened = opened;
       shell.openExternal = async (url: string) => void opened.push(url);
     });
-    // Beside the issue, the waiting mark and Open, one PR chip fits or folds into the +N by a few pixels of type: from
+    // Beside the waiting mark and Open, one PR chip fits or folds into the +N by a few pixels of type: from
     // either it opens the same PR tab.
     const plus = agentTile.getByTestId('tile-folded');
     await expect(pr.filter({ visible: true }).or(plus.filter({ visible: true }))).toBeVisible();
@@ -220,17 +221,23 @@ test('a zone takes its issues from a GitHub repo through gh, an agent starts fro
       .poll(() => app.evaluate(() => (globalThis as { opened?: string[] }).opened))
       .toEqual(['https://github.com/acme/app/pull/41']);
 
-    // The footer is one line. Three PRs don't fit beside its issue, its waiting mark and its Open button, so all three
-    // fold into its +N (the issue, the mark and the button never fold).
+    // The footer is one line. Two PRs have chips and the third folds into its +N; the chips that don't fit beside its
+    // waiting mark and its Open button fold too (the mark and the button never fold). However many fit, no PR is lost:
+    // each is a chip or named in the +N's label (its list, a click away, is in tile-chip-overflow.spec.ts: the PR tab
+    // stays open over this tile).
     github.setState({
       ...FAKE_GITHUB_STATE,
       pullRequests: [pullRequest(44, { isDraft: true }), pullRequest(43, { state: 'MERGED' }), pullRequest(41)],
     });
     await expect(agentTile.getByTestId('tile-pr')).toHaveText(['#44', '#43']);
-    await expect(agentTile.getByTestId('tile-pr').filter({ visible: true })).toHaveCount(0);
-    await expect(agentTile.getByTestId('tile-folded')).toHaveText('+3');
-    // It names them in its label, in order (its list, a click away, is in tile-chip-overflow.spec.ts: the PR tab stays open over this tile).
-    await expect(agentTile.getByTestId('tile-folded')).toHaveAttribute('aria-label', /^3 more: #43 .*; #44 .*; #41 /s);
+    await expect(plus).toHaveAttribute('aria-label', /^\d more: .*#41 /s);
+    await expect
+      .poll(async () => {
+        const shown = await agentTile.getByTestId('tile-pr').filter({ visible: true }).allTextContents();
+        const folded = (await plus.getAttribute('aria-label'))?.match(/#\d+/g) ?? [];
+        return [...shown, ...folded].sort();
+      })
+      .toEqual(['#41', '#43', '#44']);
 
     // The agent commits and pushes onto another branch's PR, as a fix agent cut from it does: its tile shows
     // that PR, marked as pushed to, open and once merged. It is only shown: the agent has no PR of its own to merge.

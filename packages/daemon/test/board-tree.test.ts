@@ -37,7 +37,7 @@ async function board() {
   const FINISHED = '2026-11-27T10:00:00.000Z';
   const unrested = [copy('broken', { state: 'failed', workFinishedAt: FINISHED }), copy('asking', { state: 'needs-permission', workFinishedAt: FINISHED }), copy('busy', { state: 'running', workFinishedAt: FINISHED })];
   const refs = new BoardRefs({ ...read, agents: [...read.agents, ...quiet, ...unrested] });
-  const caller: BoardCaller = { sessionId: live.sessionId, kind: 'agent', tileId: live.sessionId, name: 'live', zoneId: web.id, side: 'agent', orchestrates: true };
+  const caller: BoardCaller = { sessionId: live.sessionId, kind: 'agent', tileId: live.sessionId, name: 'live', zoneId: web.id, boardId: base.boardId, side: 'agent', orchestrates: true };
   return { refs, read, caller, web, ideas, note, quiet, unrested };
 }
 

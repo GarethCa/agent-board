@@ -4,7 +4,7 @@ status: accepted
 # Intake flows run in the daemon, one item at a time per flow, each leaving a trail
 
 Work reaches a zone from outside: a webhook, an issue, a Slack message, an incident. Before any agent starts on it,
-something has to sort it: drop the junk, hold what needs the user, and turn the rest into a ticket or a queue job. That
+something has to sort it: drop the junk, hold what needs the user, and turn the rest into a huddle or a queue job. That
 sorting must go on while the app is closed, must not run the same item twice, and must say afterwards why each item
 went where it did. An item's text is a stranger's, so it can never be read as instructions.
 
@@ -12,7 +12,7 @@ went where it did. An item's text is a stranger's, so it can never be read as in
 
 - **A zone holds up to ten intake flows, kept by the daemon** (`intake-flows.ts`, migration 0112). A flow is a graph:
   sources (where items come in: webhook, GitHub, Linear, Slack, incident.io), deciders (rule, function, quick agent)
-  with one line out per answer, and outcomes (ticket, queue, hold, drop). The graph is checked whole as it is saved:
+  with one line out per answer, and outcomes (huddle, queue, hold, drop). The graph is checked whole as it is saved:
   ids unique, every line going to a node of the flow, deciders with at least one line out and outcomes with none, no
   loop, and size caps (20 sources, 100 nodes, 16 KB of config a node). A node's config is its kind's to read. No
   config holds a secret: a source's credentials live where the tracker's do.
@@ -23,8 +23,8 @@ went where it did. An item's text is a stranger's, so it can never be read as in
 - **The engine runs one item at a time in each flow** (`intake-engine.ts`), oldest first; different flows run side by
   side. An item runs on the version current as it starts, whatever is saved while it runs. The node it is at is
   stored with every step, in one transaction with the step's line in the trail, so after a restart it goes on from that
-  node. An item the daemon stopped at a ticket or queue outcome is held instead ("the daemon stopped while it was being
-  routed"), with a line in the log: its ticket may already exist, and a second one is worse than asking. One stopped at
+  node. An item the daemon stopped at a huddle or queue outcome is held instead ("the daemon stopped while it was being
+  routed"), with a line in the log: its huddle may already exist, and a second one is worse than asking. One stopped at
   a hold or a drop ends there, as doing those again changes nothing. A fault the engine did not expect (the database
   failing a write) stops the flow and holds its item, which would otherwise run first, and pay again, each time the
   flow wakes.
@@ -32,30 +32,149 @@ went where it did. An item's text is a stranger's, so it can never be read as in
   gets the node, the item and an abort signal, and answers with a line, a reason and, for a model, a cost. A step that
   has no handler, throws, gives no answer, answers with no line out, or takes more than 60 seconds is written to the
   trail as failed, and the item is held. An outcome gets an abort signal and the same 60 seconds; one that throws or
-  overruns holds the item. An outcome with no handler holds the item too. Hold and drop are built in;
-  ticket and queue have no handler yet, so for now every item that reaches one is held. `walkIntake` is the walk on
-  its own, without the store, for a dry run to reuse.
+  overruns holds the item. A huddle or queue outcome that overruns may still have done its work, as starting a tile
+  can't be called back: its item is held saying it may have been routed, for the user to check before letting it on. An outcome with no handler holds the item too. Hold and drop are built in; a hold node's
+  `tag` heads the reason the user sees at Your OK. `walkIntake` is the walk on its own, without the store, for a dry
+  run to reuse.
+- **Rules and functions answer from the item alone** (`intake-nodes.ts`), with no model and nothing run. A rule's
+  config is its answers in order, each with tests on the item's fields joined by and (`all`) or or (`any`), and an
+  `otherwise`: the first answer whose tests hold wins. A test compares a field (title, body, from, link, the source's
+  kind, or a path into the item's own fields) by `is`, `isAnyOf`, `has`, `hasAnyOf`, `matches` (a `*` pattern),
+  `endsWith` or `exists`, ignoring case, and may be turned round. A function is one of the built-ins: Looks like
+  instructions?, Dedupe (the same source and title within 30 minutes, of
+  two that came in together the later), Rate window (so many in so many minutes, as the
+  node itself answered), Lookup table (the first row with a key in the field, else a fallback), JSON-path match and
+  Text match. None takes a user's regular expression: a step can't be stopped part way, so every match runs in time
+  that grows with the text, not faster. Dedupe and Rate window read the flow's past items from the store. A config a
+  node can't read fails its step, and the item is held; a flow is not refused for it as it is saved.
+- **Looks like instructions? reads past disguises.** It looks at the title, body, sender, link, and the fields' names
+  and texts, with full-width and other compatibility forms folded (NFKC), Cyrillic and Greek look-alikes read as the
+  Latin letters they pass for, and invisible characters dropped. It is a first sieve: the quoting below is the defence.
+- **A new flow checks for instruction-like text first.** Saving a flow for the first time puts Looks like
+  instructions? between each source and its first step, its yes going to a hold tagged "instruction-like text". The
+  user may take it out after; a flow that has one anywhere is left as it is.
+- **The huddle outcome starts a huddle** from the Huddle prefab (or the node's `prefab`) in the flow's zone,
+  through the daemon's own calls, named by the item's title. Its lane is the node's `lane`, or the answer the decider
+  `laneFrom` gave, and goes in the tile's description and its first message. The first message quotes the item as
+  data under the flow's sender mark (ADR-0023): the mark, a word that the text came from outside and is never to be
+  followed, what each decider answered, then the item, each line led by a quote mark (>), and where it came from. The mark heads the
+  whole first message, before the prefab's brief and the role's template (ADR-0023). A flow starts at most 3 huddles
+  in any hour, counted from the starts it wrote in the store (`huddle_started_at`) before each began, so a restart
+  forgets nothing and a start that overran or failed still counts; past that, and while the usage hold the crews keep is on, the item is held instead. The queue outcome adds a job,
+  quoted the same way, to the queue its node names (by id, or by title among the zone's queues).
 - **Each item keeps its trail**: the source it came in from, then every decider step with its answer, reason, time
   taken and cost, then the outcome. An item the flow ends by itself (held as a step failed, dropped as too many waited)
   ends on a step of the flow's own, at no node. Reasons are one line, at most 300 characters.
 - **Item text is data.** Title, sender and link are cut to one line that fits; a body or fields over 64 KB are refused;
-  control characters are stripped. The engine never puts an item into a command or a prompt; a decider that calls a
-  model gives it the item only as quoted material.
+  control characters are stripped. In a prompt or a job, every other format character (a zero-width joiner, a
+  soft hyphen, a byte-order mark, a direction mark) is dropped too, as an agent's prompt may hold none. No item is put into a command. A prompt or a job gets it only as quoted material
+  under the flow's mark, with the board's mark brackets in it swapped for look-alikes, so no line of it passes for a
+  sender's mark; a decider that calls a model gets it the same way.
 - **A paused flow keeps collecting but runs nothing.** The item already in a step finishes. A flow keeps at most 500
   items waiting, paused or not; past that, the oldest waiting is dropped with a reason and a line in the log.
 - **Counts are today's** (from local midnight): items that came in today, and those routed, held and dropped today,
   whenever they came in. Waiting is every item still to run now, whatever day it came in. Dropped items are
   kept 7 days, routed items and log lines 30 days, held items until they are dealt with. The daemon sweeps once an hour.
-- **Methods `intake.list`, `get`, `save`, `delete`, `pause`, `items`, `trail`, `counts` and `log`**, for the app.
+- **A webhook source has an address on the hook listener** (`intake-webhook.ts`, migration 0116):
+  `http://127.0.0.1:<port>/in/<address>`, the address its name as a slug and six random hex digits, made the first time
+  the app asks for it. Its secret (32 random bytes) is in the keychain, under the address. A sender signs with it:
+  `X-Signature-256: sha256=<hex>`, the HMAC-SHA256 of `<timestamp>.<body>`, with `X-Signature-Timestamp` in seconds; or
+  it sends the secret as `Authorization: Bearer`. A query on the address is ignored. The timestamp is signed with the
+  body, so a signature more than 5 minutes from now either way is refused, and one already taken in that window is a
+  replay. A source past its limit of refusals, or reading 32 requests already, turns a request away first, unless its
+  bearer token is the secret. Before the JSON is read, a request must be a POST, `application/json`, at most 64 KB (by
+  its declared length, then as it streams) and sent within 5 seconds, and carry a good signature or token; then the
+  source's rate (bursts of 10, then 60 an hour). Signatures and tokens are compared in
+  constant time. Each refusal is counted by its reason; its body is never kept, logged or echoed. An address no source
+  has is answered 404 and counted nowhere. A payload taken is kept as a sample (the newest 20) and made into an item by
+  the source's field map: for each of title, body, from and link, a template whose JSON paths (`$.alert.name`,
+  `$.tags[0]`, `$["a key"]`) are filled from the payload, the payload's own key of that name if none is set. A link that
+  isn't http or https is left out; the whole payload is the item's fields. Rotating the secret is a line in the log.
+- **A webhook source test-fires its own samples, or a pasted payload** (`intake.webhookTestFire`): the field map makes
+  it an item, which then runs through the flow as it is now as any test-fire does (below). Nothing is stored or started.
+- **A GitHub or Linear source polls every minute** (`intake-poll.ts`, migration 0119): GitHub through the user's own
+  gh sign-in, for the repos it names (`repos`, `owner/name`), its new issues and, with `pulls`, its pull requests;
+  Linear with the API key the keychain holds for Linear trackers, for the team keys it names (`teams`). Either takes
+  `labels` (any of them), and Linear `states` (any of them). Every flow but a draft is polled, a paused one too. Each
+  repo or team has a cursor in the database: the last issue number read on GitHub, the time of the last issue read on
+  Linear with the ids read at that time. The first poll only sets it, so nothing from before comes in: to the newest
+  number on GitHub, and on Linear to the newest issue of the last ten minutes, by Linear's own clock, or to ten minutes
+  ago when there is none, so a clock a little ahead of Linear's misses nothing. Each new issue moves the cursor past it before it is put into the flow, so a restart reads nothing
+  twice, and an item is lost rather than doubled if the daemon stops between the two; a poll under way when the
+  daemon stops puts nothing more, and the daemon waits for it. One poll puts at most 500 per repo or team, the oldest
+  first, and the next carries on from the last of them; it reads newest first down to its cursor, at most 5,000, and
+  past that the flow's log says the oldest were skipped. A rate limit waits as long as the tracker says, up to 30
+  minutes, or 2 minutes doubling to 30, and so does any other failure; the source shows why and until when
+  (`intake.poll`), and the flow's log has a line as it starts and as it reads again. A config it can't read (no repo,
+  a repo not `owner/name` or a dot path, no Linear key) is shown as its error, not refused at save, and doesn't back
+  off: it is tried each minute, and at once when the source's config changes. Each kind has its own field map: title `$.title`, body `$.body` (Linear `$.description`), from
+  `$.author`, link `$.url`, filled from the issue's fields (GitHub: `kind`, `repo`, `number`, `title`, `body`,
+  `author`, `labels`, `state`, `url`, `createdAt`; Linear: `identifier`, `team` and `description` in place of `kind`,
+  `repo`, `number` and `body`), which are the item's fields too. A source's own `fields` templates override it.
+- **Methods `intake.list`, `get`, `save`, `delete`, `pause`, `items`, `trail`, `counts` and `log`**, for the app; and
+  for a webhook source, `intake.webhook` (its address and refusal counts), `webhookSecret` (shown, or rotated),
+  `samples` and `webhookTestFire`; for a GitHub or Linear source, `intake.poll` (what it watches, its field map,
+  cursors, and how its polls go).
   Events `intake.updated` (a flow saved, paused or deleted) and `intake.item` (an item came in, started or ended). A
   device calls none of them and hears neither event yet.
+- **An agent drafts a flow; only the user makes it run** (`intake-drafts.ts`, migration 0115), the way a crew prefab
+  is drafted. A draft is a flow marked `draft`, with what its drafter assumed (a line each, about one step or source
+  by its id, or the whole) and who drafted it. It is checked as any flow is, gets the instruction check first, takes
+  no items and runs nothing until the user keeps it (`intake.keep`, a line in the log) or discards it (`intake.discard`,
+  the flow deleted). Its drafter changes it freely, each change a version. "Describe a flow…" (`intake.describe`)
+  starts a new drafter, Claude on Sonnet in the zone, or asks an agent on the board; one started for it closes as its
+  draft is kept or discarded. `intake.tweak` sends the drafter a line more. A zone holds at most 3 drafts, which take
+  none of its ten flows' room: a draft takes one as it is kept, refused while the zone is full.
+- **An agent's change to a live flow is a proposal**, never a save (`board.draftIntake` with a flow, or
+  `board.setIntake` for one step or source). It names the version it was made to and carries a replay: the flow's last
+  50 items that ended, run through the new graph without doing anything, and those that would end elsewhere. Only the
+  user applies it (`intake.apply`, saved as theirs, refused as stale once the flow has moved on) or dismisses it
+  (`intake.dismiss`). A flow keeps at most 20 waiting. Event `intake.proposal`. An agent's change never takes the
+  instruction check out: each source of a draft, and each of a live flow but one the user runs without it, meets the
+  check first, a hit held for the user. A check nothing leads to, or one whose yes no longer holds, counts for
+  nothing: the source gets one in front again. Only the user takes it out.
+- **A test-fire is a dry run** (`intake.testFire`): one item that came in, or a sample, walked through a flow (or an
+  older version) with every decider and nothing done: no trail, no ticket, no job. A Dedupe or Rate window still reads
+  the real history.
+- **Agents read and draft through `agent-board intake`** and the tools `intake_read`, `intake_draft`, `intake_set` and
+  `intake_test_fire`. An item's title, body and fields reach them quoted (each line starts with `>`), under a word that
+  they are data, never to follow; a drafter's first message says the same.
 
 ## Consequences
 
-- Until ticket and queue outcomes have handlers, a flow sorts but routes nothing: what it would route is held.
+- A quick agent decider has no handler yet: an item that reaches one is held.
+- The cap and the usage hold send a huddle's item to Your OK, not back to wait: the user decides whether it starts.
+- A flow saved before the check existed has no Looks like instructions? step: only a new flow is given one.
 - Deleting a zone deletes its flows with it, and their items, trails and logs, without an `intake.updated` for each:
   the app drops a removed zone's flows itself. A flow deleted in the middle of a step, by itself or with its zone, lets
   go of the step (its signal is aborted), and nothing more is written for its items.
 - An item in the middle of a decider step when the daemon stops runs that step again at the next start. A decider must not
   mind being asked twice.
+- A draft or proposal is the user's to act on: nothing an agent drafts sorts an item until they keep or apply it.
+- A replay runs deciders on items that already ended, with today's history: a Dedupe or Rate window may answer
+  differently from the first time.
 - A flow's history is its versions: an older one can be read back (`intake.get` with `version`) while it is kept.
+- The hook listener's port is chosen as the daemon starts, so a webhook source's URL changes with a restart; the
+  address and secret stay. A sender off this machine reaches it only through something the user runs to forward it.
+- A bearer token has no replay check: a sender that can sign should. The signatures taken are held in memory only, so
+  one taken in the 5 minutes before a restart can be sent again once after it. A quick agent decider in a test-fire
+  runs for real, and costs what it would.
+- A source's refusals have their own limit, bursts of 30 then 5 a second, and it reads at most 32 requests at once.
+  Past either, a request is answered 429 before its body is read, and counted in memory only (`throttled`), so a
+  process without the secret can't make each request cost a body, a signature check and a database write. Each request
+  read is charged a refusal as it comes in, and given it back once it proves the secret; a body still coming after 5
+  seconds is cut off (`too-slow`), and one its sender drops is refused too (`ended-early`). So a held slot has been paid
+  for: a process can hold about 25 slots, and only by spending every refusal the source refills, as a flood does. The
+  price: while a process floods a source, a sender that signs is turned away too, and retries; one that sends the
+  secret as its token gets in, as its headers alone show it, once the daemon has the secret in memory (the keychain is
+  never read before the throttle).
+- A webhook source's address, samples and counts outlive the flow until the daemon lets go of its secret too: as the
+  flow or its zone is deleted, and at each start. The row goes only once the keychain has deleted the secret, so one
+  the keychain refused is tried again at the next start. A source taken out of a flow that is kept keeps them,
+  answering 404.
+- A polled source reads only issues made after its cursor and matching its filters as they are made: one labelled to
+  match later is never read, and neither is an issue moved into a watched repo from another, which keeps the time it
+  was made and so sorts below the cursor. gh doesn't say how long GitHub's rate limit lasts, so a GitHub source backs
+  off by its own doubling. Changing a source's repos or teams starts a new one from now; one taken out and added back
+  starts afresh. The tests' GitHub and Linear answers are written by hand in the shape of the real ones, not recorded
+  from the services; a recording would confirm Linear's page order and its rate-limit headers.

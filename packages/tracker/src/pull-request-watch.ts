@@ -1,4 +1,4 @@
-// What a ticket tile's watches read of its pull request: its reviews, conversation comments, approval and merge state
+// What a huddle's watches read of its pull request: its reviews, conversation comments, approval and merge state
 // and checks, in one `gh pr view` through the user's own login. Lean, as it is read every few minutes.
 import { runGh, type GhOptions } from './gh.ts';
 import { listOf, objectOf, parseJson } from './shape.ts';

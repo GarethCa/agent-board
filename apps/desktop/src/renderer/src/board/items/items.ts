@@ -62,6 +62,12 @@ export function itemNode(item: BoardItem): ItemNodeType {
 }
 
 /**
+ * The board a copy made here says it is on until the daemon has saved it: the daemon puts it on a board, and the copy
+ * it answers with takes this one's place. Never sent to the daemon.
+ */
+export const UNSAVED_BOARD = '';
+
+/**
  * `nodes` with `item`'s node added, or updated, keeping what React Flow added to it (its selection, measurements). One
  * being dragged keeps its position: the drag's end saves it. An item in a zone the board doesn't have is left out, as
  * React Flow can't draw a child without its parent. Items stay in `z` order, the order they draw in.
@@ -115,11 +121,11 @@ export function boundsOnBoard(node: Node, rect: Rect): Rect {
 }
 
 /**
- * `nodes`, the items of one board, with `change` applied: the main board's (`ticket` null) or a ticket's own board's
+ * `nodes`, the items of one board, with `change` applied: the main board's (`huddle` null) or a huddle's own board's
  * (its chat's session id). An item on another board is not drawn here, and one moved to another board leaves this one.
  */
-export function withItemChange<N extends Node>(nodes: N[], change: ItemChange, ticket: string | null = null): N[] {
-  if (change.type === 'item.updated' && (typeof change.item.ticket === 'string' ? change.item.ticket : null) === ticket) return withItem(nodes, change.item);
+export function withItemChange<N extends Node>(nodes: N[], change: ItemChange, huddle: string | null = null): N[] {
+  if (change.type === 'item.updated' && (typeof change.item.huddle === 'string' ? change.item.huddle : null) === huddle) return withItem(nodes, change.item);
   return withoutItem(nodes, change.type === 'item.updated' ? change.item.id : change.id);
 }
 

@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
-import { BOARD_MCP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_MCP_TOOLS, type McpCall, type McpMethods } from '../src/board-mcp.ts';
+import { BOARD_MCP_INSTRUCTIONS, CREW_HELP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_MCP_TOOLS, type McpCall, type McpMethods } from '../src/board-mcp.ts';
 import { createBoardMcpHttp } from '../src/board-mcp-http.ts';
 import type { RpcHandlers } from '../src/rpc.ts';
 import type { Agent, AgentUpdatedEvent, DaemonEvent } from '../src/protocol.ts';
@@ -27,8 +27,8 @@ async function httpDaemon() {
   const url = `http://127.0.0.1:${daemon.hookPort}/mcp`;
 
   /** Starts an agent that prints its board token and waits at its prompt: the token its harness posts MCP with. */
-  const agentWithToken = async (name: string) => {
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Print your board identity', name, ...SIZE });
+  const agentWithToken = async (name: string, role?: string) => {
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Print your board identity', name, ...(role === undefined ? {} : { role }), ...SIZE });
     await client.call('session.attach', { sessionId: agent.sessionId });
     await recorder.waitForText(agent.sessionId, ':end\r\n');
     const token = /identity:(.*):end\r\n/.exec(recorder.screenText(agent.sessionId))![1]!;
@@ -83,16 +83,25 @@ describe('the board MCP over HTTP', () => {
     expect((await post(PING, { authorization: `Bearer ${token}`, origin: 'http://127.0.0.1' })).status).toBe(200);
   });
 
+  it('tells an agent in a role only where to read how to lead a crew, and still lists it the control tools', async () => {
+    const { agentWithToken, mcpAs } = await httpDaemon();
+    const mcp = mcpAs((await agentWithToken('builder', 'implementer')).token);
+
+    expect((await mcp.initialize()).instructions).toBe(`${BOARD_MCP_INSTRUCTIONS} ${CREW_HELP_INSTRUCTIONS}`);
+    expect(await mcp.listTools()).toEqual(expect.arrayContaining(ORCHESTRATOR_MCP_TOOLS.map((tool) => tool.name)));
+  });
+
   it('acts as the session whose token it carries, and as no other', async () => {
     const { client, agentWithToken, mcpAs } = await httpDaemon();
     const one = await agentWithToken('one');
     const two = await agentWithToken('two');
     const mcp = mcpAs(one.token);
 
-    // A live agent's own session may act on other agents: it is told so, and listed the control tools.
+    // A live agent's own session may act on other agents: started by hand in no role, it leads, so it is told how,
+    // and listed the control tools.
     expect((await mcp.initialize()).instructions).toBe(`${BOARD_MCP_INSTRUCTIONS} ${ORCHESTRATOR_INSTRUCTIONS}`);
     expect(await mcp.listTools()).toEqual([
-      'whoami', 'board', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template',
+      'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template',
       ...ORCHESTRATOR_MCP_TOOLS.map((tool) => tool.name),
     ]);
     // It adds a clock of its own.

@@ -267,7 +267,7 @@ const itemProps = (kind: BoardItemKind, data: Record<string, unknown>, size: { w
   ({
     id: `long-${key}`,
     type: kind,
-    data: { item: { id: `long-${key}`, kind, zoneId: null, ticket: null, x: 0, y: 0, ...size, z: 0, rotation: 0, data, createdAt: AT } },
+    data: { item: { id: `long-${key}`, kind, zoneId: null, huddle: null, x: 0, y: 0, ...size, z: 0, rotation: 0, data, createdAt: AT } },
     selected: false,
     dragging: false,
     ...size,

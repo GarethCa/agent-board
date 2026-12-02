@@ -51,13 +51,13 @@ export const VIEW_KEYS = {
   tileShows: 'tileShows',
   /** When the chat's Expand all / Collapse all show: always unless set to show on hover. */
   chatRunsShow: 'chatRunsShow',
-  /** How a ticket's tile opens, Settings › Board › Agent tiles: its chat's terminal unless set to the clean card. */
-  ticketTilesOpenAs: 'ticketTiles.openAs',
-  /** The ticket tiles switched by hand to the card or the terminal, by node id: each keeps its own view. */
-  ticketViews: 'ticketTiles.views',
-  /** Which board the window shows: a ticket's own board, zoomed into from its tile (`{ ticket }`, its chat's session id), else the main board. */
+  /** How a huddle opens, Settings › Board › Agent tiles: its chat's terminal unless set to the clean card. */
+  huddlesOpenAs: 'huddles.openAs',
+  /** The huddles switched by hand to the card or the terminal, by node id: each keeps its own view. */
+  huddleViews: 'huddles.views',
+  /** Which board the window shows: a huddle's own board, zoomed into from its tile (`{ huddle }`, its chat's session id), else the main board. */
   boardLevel: 'board.level',
-  /** The order a pop-up's row of tabs was dragged into, by owner (`ticket:<chat's session id>`): each its tabs' keys, left to right. */
+  /** The order a pop-up's row of tabs was dragged into, by owner (`huddle:<chat's session id>`): each its tabs' keys, left to right. */
   popUpTabOrder: 'popUp.tabOrder',
   /** Whether the plan usage pill shows on the board, beside the zoom controls: off unless turned on. */
   usageOnBoard: 'usageOnBoard',

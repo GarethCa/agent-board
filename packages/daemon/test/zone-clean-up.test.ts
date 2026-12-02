@@ -8,7 +8,7 @@ const ended = (sessionId: string, fields: Partial<Agent> = {}) => agent(sessionI
 const pr = (number: number, state: 'open' | 'merged' | 'closed') => ({ number, title: `pr ${number}`, url: `https://example.test/pull/${number}`, state, checks: 'none' as const });
 
 const item = (kind: BoardItem['kind'], data: Record<string, unknown> = {}): BoardItem => ({
-  id: 'n1', kind, zoneId: 'z', ticket: null, x: 0, y: 0, width: 240, height: 100, z: 0, rotation: 0, data, createdAt: '', updatedAt: '',
+  id: 'n1', kind, zoneId: 'z', huddle: null, boardId: 'brd_test', x: 0, y: 0, width: 240, height: 100, z: 0, rotation: 0, data, createdAt: '', updatedAt: '',
 });
 const note = (data: Record<string, unknown> = {}) => item('agent-note', { text: 'hi', agent: { sessionId: 's1' }, editedByUser: false, ...data });
 

@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { galleryAgent } from '../board/TileGallery';
-import { AgentStatus, WindowHead, type WindowHeadProps } from './WindowHead';
+import { AgentStatus, IssueChip, WindowHead, type WindowHeadProps } from './WindowHead';
 
 /** A server render has no window, so it draws Classic: this stands in for the Simplified design's switch. */
 const design = vi.hoisted(() => ({ simplified: false }));
@@ -35,15 +35,11 @@ describe('a window header', () => {
     expect(draw({ identity: { kind: 'session', name: 'Builder', title: 'Builder' } })).not.toContain('session-window-mark');
   });
 
-  it("draws a ticket's id and its title, in the title's class", () => {
-    const html = draw({ identity: { kind: 'ticket', id: 'ACME-12', title: 'Make the dock keep up', titleClassName: 'agent-popup-title' } });
+  it("draws a huddle's issue as its chip, after the chat's name and status", () => {
+    const html = draw({ identity: { kind: 'session', harness: 'claude', name: 'Make the dock keep up', title: 'Make the dock keep up', status: span('status') }, facts: createElement(IssueChip, { id: 'ACME-12' }) });
     expect(html).toContain('data-testid="ticket-id"');
-    expect(at(html, 'ACME-12')).toBeLessThan(at(html, 'class="agent-popup-title" title="Make the dock keep up">Make the dock keep up<'));
-    expect(html).not.toContain('session-window-mark');
-  });
-
-  it('leaves the id out of a ticket that has none', () => {
-    expect(draw({ identity: { kind: 'ticket', id: undefined, title: 'A plain ticket', titleClassName: 'agent-popup-title' } })).not.toContain('ticket-id');
+    expect(at(html, 'class="status"')).toBeLessThan(at(html, 'ACME-12'));
+    expect(html).toContain('session-window-mark');
   });
 
   it('adds its place’s classes, and drags the window only in a window of its own', () => {

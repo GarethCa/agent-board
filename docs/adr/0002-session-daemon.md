@@ -25,7 +25,7 @@ All sessions, PTYs, the SQLite database, the scheduler and the webhook listener 
 
 **Update**:
 
-- **The login shell's PATH.** A daemon started by an app opened from the Dock or Finder inherits launchd's bare PATH, where Homebrew-installed CLIs are missing. At start, before it spawns anything, the daemon reads its login shell's PATH (3 s cap, else it keeps its own) and puts it first in its own environment. Every CLI it runs, `git`, `gh`, and the harnesses and shells of its sessions, finds its program there. The harness launch still goes through the login shell too, which also gives it the profile's other variables.
+- **The login shell's PATH.** A daemon started by an app opened from the Dock or Finder inherits launchd's bare PATH, where Homebrew-installed CLIs are missing. At start, before it spawns anything, the daemon reads its login shell's PATH (3 s cap, else it keeps its own) and puts it first in its own environment. Every CLI it runs, `git`, `gh`, and the harnesses and shells of its sessions, finds its program there. The harness launch still goes through the login shell too, which also gives it the profile's other variables. On Apple silicon, when that shell is Intel-only, the shell execs the harness through `arch -arm64 -x86_64`: an Intel process passes its x86_64 preference to everything it starts, so without this every tool an agent runs would go through Rosetta, whose translation daemon has been the one to hit the kernel's voucher limit under heavy process churn.
 
 **Update**: one exception to the per-session token. External sessions (ADR-0004) are not spawned, so they
 have no token of their own: their global hooks post to `/external/<harness>` with one daemon-wide token, read from
@@ -147,3 +147,8 @@ process that opened it, so it would take a holder process per agent and a protoc
 is launched with the daemon's hook and board MCP URLs, on a port the daemon picks afresh at each start, so a surviving
 agent would report to nothing until that port were kept too. A restart for an upgrade, the common case, also has to
 replace the code that would hold them.
+
+**Intake webhooks**: a second exception. An intake flow's webhook source (ADR-0029) has an address of its
+own on the hook listener, `POST /in/<address>`, and anything that can send a webhook posts to it. It carries no token
+of the board's: it is signed with the source's own secret, or bears it, so its body (64 KB at most) is read to check
+it. It reaches only that source, and the listener stays on 127.0.0.1.

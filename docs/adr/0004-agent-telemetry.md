@@ -289,13 +289,28 @@ PTY.
   Claude transcripts are mostly bookkeeping entries (attachments, queue operations, titles, hook summaries) and gain
   new kinds with every release, so an unknown entry *type* inside a known format is skipped. The whole transcript is
   unsupported, and the chat shows a "Terminal only" notice saying why, when:
-  - any entry, anywhere in the file, is from a version outside the adapter's (Claude Code 2.x; Codex 0.x, from
-    `session_meta.cli_version`), as when a session is resumed under a newer release;
+  - any entry, anywhere in the file, is from a major version older than the adapter's (Claude Code 2.x; Codex 0.x,
+    from `session_meta.cli_version`), or one it can't tell;
   - a line isn't JSON, an entry lacks its format's envelope (Claude: a string `type`; Codex: `type` and a `payload`
     object), or a rollout doesn't open with `session_meta`;
   - an entry the chat is made of doesn't match: a Claude `user` or `assistant` entry without its `version` or its
     `message` object;
   - a line runs past 16 MB.
+- **A newer major version is read as far as the adapter can.** Formats mostly outlast a release, so a transcript from
+  a newer major (a session started, or resumed, under one) goes through the current adapter all the same: what it
+  reads is kept, and a line that isn't JSON, lacks its envelope, or is a chat entry that doesn't match is skipped
+  instead of ending the transcript. A line over 16 MB still ends it. The chat shows one line above it ("Claude Code
+  3.x: some messages may be missing"), and the daemon log names the version once a session, so a format break is easy
+  to spot.
+  - Only the lines the chat is made of (Claude: `user`, `assistant`, `system` and a `queued_command` attachment;
+    Codex: `response_item`) and the lines it can't read count toward the decision. Bookkeeping is most of a real
+    transcript (about three lines in four, and eleven in twelve near its start) and is read as nothing either way, so counting it would hide messages
+    that can no longer be read.
+  - It falls back to unsupported, for good, when more than half of the first 50 counted lines from the newer version
+    on can't be read. Until 50 are counted, it is unsupported while more than half so far can't be, once five are,
+    and reads again once most can; so one unreadable line doesn't take away a resumed session's chat.
+  - Which comes first decides a Claude message entry with no `version` at all: after a newer-major line it is skipped
+    as unreadable, before one it is a format the adapter doesn't know and ends the transcript, as it did before.
 - **A message sent mid-turn, where Claude took it.** Claude Code 2.1 writes a message typed while a turn runs not as a
   `user` entry but as an `attachment` of type `queued_command` (`commandMode: "prompt"`, its text in `prompt`), at
   the step of that turn where it handed it to the model, after a tool call. The chat reads it there as the user's

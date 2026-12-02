@@ -44,6 +44,26 @@ export function agentStartLines(agent: Agent): StepLine[] {
   return lines;
 }
 
+/** Where a start tile's footer is, and where the rows above it end: page y, as `getBoundingClientRect` reads them. */
+export interface SpareRoom {
+  /** The footer, the tile's last row: none when the tile has no footer. */
+  footer: { top: number; bottom: number } | undefined;
+  /** The bottom of the tile less its padding. */
+  inside: number;
+  /** The lowest bottom of the steps and the rows beside them (the error under them), drawn past their box or not. */
+  above: number;
+}
+
+/**
+ * Whether a start's done steps leave its footer no room: the footer ends past the tile's padding, or the rows above it
+ * run down onto it (on an agent's tile, what it said keeps its size and its rows spill out of it, over the buttons).
+ * With no footer there is nothing to make room for, so they stay.
+ */
+export function spareOverflows({ footer, inside, above }: SpareRoom): boolean {
+  if (footer === undefined) return false;
+  return footer.bottom > inside + 0.5 || above > footer.top + 0.5;
+}
+
 /**
  * A ref for a start's steps that drops the ones done (`data-spare`) when the tile has no room for them: the failed step and
  * the error under it matter more. It measures with them all showing, whenever the tile or a part of it changes size, and
@@ -54,20 +74,25 @@ function useSpareSteps(key: string): RefCallback<HTMLElement> {
   return useCallback((element: HTMLElement | null) => {
     observer.current?.disconnect();
     observer.current = undefined;
-    const tile = element?.parentElement;
+    // The tile itself, not the steps' parent: on an agent's tile the steps sit inside what it said, its footer outside.
+    const tile = element?.closest<HTMLElement>('.hybrid-tile') ?? element?.parentElement;
     if (element === null || tile === null || tile === undefined) return;
     const spare = [...element.querySelectorAll<HTMLElement>('[data-spare]')];
     if (spare.length === 0) return;
     const fit = () => {
+      // Not drawn (its page hidden): every size reads 0, so keep the last fit; showing it again resizes it, and it fits then.
+      if (tile.getClientRects().length === 0) return;
       for (const row of spare) row.style.display = '';
-      // Its footer is the tile's last row: past the tile's padding, there is no room.
-      const footer = tile.querySelector(':scope > :is(.hybrid-tile-footer, .calm-tile-foot)')?.getBoundingClientRect().bottom ?? 0;
+      const foot = tile.querySelector(':scope > :is(.hybrid-tile-footer, .calm-tile-foot)');
+      const footer = foot?.getBoundingClientRect();
       const inside = tile.getBoundingClientRect().bottom - parseFloat(getComputedStyle(tile).paddingBottom);
-      for (const row of spare) row.style.display = footer > inside + 0.5 ? 'none' : '';
+      const rows = [...(element.parentElement?.children ?? [element])].filter((row) => row !== foot);
+      const above = Math.max(...rows.map((row) => row.getBoundingClientRect().bottom));
+      for (const row of spare) row.style.display = spareOverflows({ footer, inside, above }) ? 'none' : '';
     };
     fit();
     observer.current = new ResizeObserver(fit);
-    for (const part of [tile, ...tile.children]) observer.current.observe(part);
+    for (const part of new Set([tile, ...tile.children, element])) observer.current.observe(part);
     // `key` gives the callback a new identity, so React runs it again for the new steps.
   }, [key]);
 }
@@ -119,7 +144,7 @@ export function StartFailedActions({ onRetry, onDelete }: { onRetry?(): void; on
 
 /**
  * The tile of an agent being started, before it is one (`AgentStart`): dashed, with a spinner for its mark and the
- * steps as they happen. It can be renamed and moved meanwhile, and turns into the agent's own tile once its session
+ * steps as they happen; a huddle's chat's is its huddle's tile already. It can be renamed and moved meanwhile, and turns into the agent's own tile once its session
  * runs. A failed start keeps its error, with Retry and Delete; one the daemon lost in a restart, with Delete only.
  */
 export function StartTile({ id, start }: { id: string; start: ShownStart }) {
@@ -134,6 +159,8 @@ export function StartTile({ id, start }: { id: string; start: ShownStart }) {
       data-representation="hybrid"
       data-harness={start.harness}
       data-start={failed ? 'failed' : 'starting'}
+      // A huddle's chat is its huddle's tile from the moment it is asked for, before its agent is made.
+      data-huddle={start.huddleChat ? '' : undefined}
       data-session-id={start.sessionId}
       data-zone={start.zoneId ?? ''}
     >

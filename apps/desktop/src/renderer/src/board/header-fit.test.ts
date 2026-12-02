@@ -29,15 +29,6 @@ describe("a header's long title keeps its buttons inside it", () => {
     expect(rule(app, '.session-window-where')).toMatch(/flex: 0 100 auto;/);
   });
 
-  it("lets a ticket's title give way in its expanded tile and its pop-up", () => {
-    for (const selector of ['.ticket-open-title', '.agent-popup-title']) {
-      const title = rule(app, selector);
-      expect(title, selector).toMatch(/min-width: 0;/);
-      expect(title, selector).toMatch(/overflow: hidden;/);
-      expect(title, selector).toMatch(/text-overflow: ellipsis;/);
-    }
-    expect(rule(app, '.ticket-open-title')).toMatch(/flex: 0 1 auto;/);
-  });
 
   it('never shrinks a button, so each keeps its size at the header’s end', () => {
     expect(rule(ui, '.ui-button')).toMatch(/flex: none;/);

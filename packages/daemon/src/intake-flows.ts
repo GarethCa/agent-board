@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Clock } from './clock.ts';
+import { withInstructionCheck } from './intake-nodes.ts';
 import { invalidParams, optionalBooleanParam, optionalCountParam, optionalStringParam, paramsObject, plainLine, stringParam } from './params.ts';
 import { HIDDEN } from './prefab-paths.ts';
 import {
@@ -13,13 +14,16 @@ import {
   INTAKE_LOG_KEEP_MS,
   INTAKE_OUTCOME_KINDS,
   INTAKE_SOURCE_KINDS,
+  MAX_INTAKE_DRAFTS_PER_ZONE,
   MAX_INTAKE_FLOWS_PER_ZONE,
   MAX_INTAKE_NODES,
   MAX_INTAKE_SOURCES,
   type DaemonEvent,
   type DaemonMethods,
+  type IntakeAssumption,
   type IntakeCounts,
   type IntakeDeciderKind,
+  type IntakeDraft,
   type IntakeFlow,
   type IntakeGraph,
   type IntakeItem,
@@ -186,6 +190,11 @@ interface FlowRow {
   graph: string;
   saved_at: number;
   saved_by: string;
+  draft_assumptions: string | null;
+  drafter_tile: string | null;
+  drafter_name: string | null;
+  closes_drafter: number | null;
+  draft_created_at: number | null;
 }
 
 interface ItemRow {
@@ -236,7 +245,25 @@ export interface IntakeItemPlace {
   atNode: string | null;
 }
 
-const FLOW_COLUMNS = 'f.*, v.graph, v.saved_at, v.saved_by';
+const FLOW_COLUMNS =
+  'f.*, v.graph, v.saved_at, v.saved_by, d.assumptions AS draft_assumptions, d.drafter_tile, d.drafter_name, d.closes_drafter, d.created_at AS draft_created_at';
+/** A draft's row, as `IntakeFlow.draft`, or null for a live flow. */
+const draftOf = (row: FlowRow): IntakeDraft | null =>
+  row.draft_created_at === null
+    ? null
+    : {
+        assumptions: JSON.parse(row.draft_assumptions!) as IntakeAssumption[],
+        drafter: { tileId: row.drafter_tile!, name: row.drafter_name! },
+        closesDrafter: row.closes_drafter === 1,
+        createdAt: iso(row.draft_created_at),
+      };
+
+/** What makes a new flow a draft: what its drafter assumed, who drafted it, and whether it closes as the draft is kept. */
+export interface IntakeDraftInput {
+  assumptions: IntakeAssumption[];
+  drafter: { tileId: string; name: string };
+  closesDrafter: boolean;
+}
 
 const flowOf = (row: FlowRow): IntakeFlow => ({
   id: row.id,
@@ -249,6 +276,7 @@ const flowOf = (row: FlowRow): IntakeFlow => ({
   updatedAt: iso(row.updated_at),
   savedBy: JSON.parse(row.saved_by) as IntakeWho,
   savedAt: iso(row.saved_at),
+  draft: draftOf(row),
 });
 
 const summaryOf = (row: ItemRow): IntakeItemSummary => ({
@@ -288,13 +316,17 @@ function startOfDay(now: number): number {
 }
 
 export function createIntakeStore(db: DatabaseSync, clock: Clock) {
-  const flowJoin = `FROM intake_flows f JOIN intake_flow_versions v ON v.flow_id = f.id AND v.version = f.version`;
+  const flowJoin = `FROM intake_flows f JOIN intake_flow_versions v ON v.flow_id = f.id AND v.version = f.version LEFT JOIN intake_drafts d ON d.flow_id = f.id`;
   const selectFlow = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} WHERE f.id = ?`);
   const selectFlows = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} ORDER BY f.created_at, f.id`);
   const selectZoneFlows = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} WHERE f.zone_id = ? ORDER BY f.created_at, f.id`);
-  const selectVersion = db.prepare(`SELECT f.*, v.graph, v.saved_at, v.saved_by FROM intake_flows f JOIN intake_flow_versions v ON v.flow_id = f.id WHERE f.id = ? AND v.version = ?`);
+  const selectVersion = db.prepare(
+    `SELECT ${FLOW_COLUMNS} FROM intake_flows f JOIN intake_flow_versions v ON v.flow_id = f.id LEFT JOIN intake_drafts d ON d.flow_id = f.id WHERE f.id = ? AND v.version = ?`,
+  );
   const selectGraph = db.prepare('SELECT graph FROM intake_flow_versions WHERE flow_id = ? AND version = ?');
-  const zoneFlowCount = db.prepare('SELECT COUNT(*) AS n FROM intake_flows WHERE zone_id = ?');
+  // A zone's live flows and its drafts, each to its own cap: an agent's drafts never take the user's room.
+  const zoneFlowCount = db.prepare('SELECT COUNT(*) AS n FROM intake_flows f WHERE zone_id = ? AND NOT EXISTS (SELECT 1 FROM intake_drafts d WHERE d.flow_id = f.id)');
+  const zoneDraftCount = db.prepare('SELECT COUNT(*) AS n FROM intake_drafts d JOIN intake_flows f ON f.id = d.flow_id WHERE f.zone_id = ?');
   const zoneExists = db.prepare('SELECT 1 FROM zones WHERE id = ?');
   const insertFlow = db.prepare('INSERT INTO intake_flows (id, zone_id, name, version, paused, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)');
   const insertVersion = db.prepare('INSERT INTO intake_flow_versions (flow_id, version, graph, saved_at, saved_by) VALUES (?, ?, ?, ?, ?)');
@@ -305,6 +337,9 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
   );
   const setPaused = db.prepare('UPDATE intake_flows SET paused = ?, updated_at = ? WHERE id = ?');
   const deleteFlow = db.prepare('DELETE FROM intake_flows WHERE id = ?');
+  const insertDraft = db.prepare('INSERT INTO intake_drafts (flow_id, assumptions, drafter_tile, drafter_name, closes_drafter, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+  const setAssumptions = db.prepare('UPDATE intake_drafts SET assumptions = ? WHERE flow_id = ?');
+  const deleteDraft = db.prepare('DELETE FROM intake_drafts WHERE flow_id = ?');
   const insertLog = db.prepare('INSERT INTO intake_log (flow_id, at, kind, by, detail) VALUES (?, ?, ?, ?, ?)');
   const selectLog = db.prepare('SELECT id, at, kind, by, detail FROM intake_log WHERE flow_id = ? ORDER BY id DESC LIMIT ?');
 
@@ -332,6 +367,16 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
   const countIn = db.prepare('SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND received_at >= ?');
   const countEnded = db.prepare('SELECT status, COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND ended_at >= ? GROUP BY status');
   const countWaiting = db.prepare("SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND status IN ('waiting', 'running')");
+  // What Dedupe, Rate window and the huddle cap read of a flow's past.
+  const countSameTitle = db.prepare(
+    `SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND source_id = ? AND lower(title) = lower(?) AND received_at >= ?
+       AND (received_at < ? OR (received_at = ? AND id < ?))`,
+  );
+  const countAnswered = db.prepare(
+    'SELECT COUNT(*) AS n FROM intake_trail t JOIN intake_items i ON i.id = t.item_id WHERE i.flow_id = ? AND t.node_id = ? AND t.answer = ? AND t.at >= ?',
+  );
+  const markHuddleStart = db.prepare('UPDATE intake_items SET huddle_started_at = ? WHERE id = ?');
+  const countHuddleStarts = db.prepare('SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND huddle_started_at >= ?');
   const sweepDropped = db.prepare("DELETE FROM intake_items WHERE status = 'dropped' AND ended_at < ?");
   const sweepRouted = db.prepare("DELETE FROM intake_items WHERE status = 'routed' AND ended_at < ?");
   const sweepLog = db.prepare('DELETE FROM intake_log WHERE at < ?');
@@ -361,6 +406,11 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
   };
   const addStep = (itemId: string, step: IntakeStepInput) =>
     void insertStep.run(itemId, itemId, step.nodeId, step.name, step.kind, step.answer, step.reason, step.at, step.ms, step.cost);
+  const roomForOneMore = (zoneId: string) => {
+    if ((zoneFlowCount.get(zoneId) as { n: number }).n >= MAX_INTAKE_FLOWS_PER_ZONE) {
+      throw invalidParams(`a zone holds at most ${MAX_INTAKE_FLOWS_PER_ZONE} intake flows: delete one first`);
+    }
+  };
   const whoName = (who: IntakeWho) => (who.kind === 'user' ? 'you' : who.name);
 
   return {
@@ -381,21 +431,45 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
     },
     list: (zoneId?: string): IntakeFlow[] => ((zoneId === undefined ? selectFlows.all() : selectZoneFlows.all(zoneId)) as unknown as FlowRow[]).map(flowOf),
 
-    create(zoneId: string, name: string, graph: IntakeGraph, by: IntakeWho): IntakeFlow {
+    /** Makes a flow in `zoneId`: live, or a draft that runs nothing until it is kept (`draft`). */
+    create(zoneId: string, name: string, graph: IntakeGraph, by: IntakeWho, draft?: IntakeDraftInput): IntakeFlow {
       if (zoneExists.get(zoneId) === undefined) throw invalidParams(`there is no zone ${zoneId}`);
-      if ((zoneFlowCount.get(zoneId) as { n: number }).n >= MAX_INTAKE_FLOWS_PER_ZONE) throw invalidParams(`a zone holds at most ${MAX_INTAKE_FLOWS_PER_ZONE} intake flows`);
+      if (draft !== undefined && (zoneDraftCount.get(zoneId) as { n: number }).n >= MAX_INTAKE_DRAFTS_PER_ZONE) {
+        throw invalidParams(`the zone has ${MAX_INTAKE_DRAFTS_PER_ZONE} drafts waiting already: change one of them, or ask the user to keep or discard some`);
+      }
+      if (draft === undefined) roomForOneMore(zoneId);
       const id = `intake:${randomUUID()}`;
       const now = clock.now();
       transaction(() => {
         insertFlow.run(id, zoneId, name, now, now);
         insertVersion.run(id, 1, JSON.stringify(graph), now, JSON.stringify(by));
-        log(id, 'created', by, `${whoName(by)} made the flow ${name}`);
+        if (draft === undefined) {
+          log(id, 'created', by, `${whoName(by)} made the flow ${name}`);
+        } else {
+          insertDraft.run(id, JSON.stringify(draft.assumptions), draft.drafter.tileId, draft.drafter.name, draft.closesDrafter ? 1 : 0, now);
+          log(id, 'drafted', by, `${whoName(by)} drafted the flow ${name}`);
+        }
       });
       return flowOf(mustFlow(id));
     },
 
-    /** Saves `graph` as the next version of flow `id`, if its latest is still `baseVersion`. */
-    save(id: string, baseVersion: number, name: string, graph: IntakeGraph, by: IntakeWho): IntakeFlow {
+    /** A draft goes live: it runs the items that come in from now on. */
+    keep(id: string, by: IntakeWho): IntakeFlow {
+      const current = mustFlow(id);
+      if (current.draft_created_at === null) throw invalidParams(`intake flow ${id} is live already: it is no draft`);
+      roomForOneMore(current.zone_id);
+      transaction(() => {
+        deleteDraft.run(id);
+        log(id, 'kept', by, `${whoName(by)} kept the draft: it is live`);
+      });
+      return flowOf(mustFlow(id));
+    },
+
+    /**
+     * Saves `graph` as the next version of flow `id`, if its latest is still `baseVersion`; with `assumptions`, a
+     * draft's are replaced too.
+     */
+    save(id: string, baseVersion: number, name: string, graph: IntakeGraph, by: IntakeWho, assumptions?: IntakeAssumption[]): IntakeFlow {
       const current = mustFlow(id);
       if (current.version !== baseVersion) {
         throw invalidParams(`intake flow ${id} is at version ${current.version}, not ${baseVersion}: read it again and make the change there`, 'conflict');
@@ -406,6 +480,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
         insertVersion.run(id, version, JSON.stringify(graph), now, JSON.stringify(by));
         bumpFlow.run(name, version, now, id, baseVersion);
         pruneVersions.run(id, version - MAX_VERSIONS, id);
+        if (assumptions !== undefined) setAssumptions.run(JSON.stringify(assumptions), id);
         log(id, 'saved', by, `${whoName(by)} saved version ${version}`);
       });
       return flowOf(mustFlow(id));
@@ -475,6 +550,15 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
         return endItem(itemId, status, outcome, reason);
       });
     },
+    sameTitle: (flowId: string, sourceId: string, title: string, since: number, before: { receivedAt: number; id: string }): number =>
+      (countSameTitle.get(flowId, sourceId, title, since, before.receivedAt, before.receivedAt, before.id) as { n: number }).n,
+    answered: (flowId: string, nodeId: string, answer: string, since: number): number => (countAnswered.get(flowId, nodeId, answer, since) as { n: number }).n,
+    /** Notes that `itemId`'s huddle began to start at `at`, before anything is started, so the cap counts it whatever follows. */
+    huddleStarting(itemId: string, at: number): void {
+      markHuddleStart.run(at, itemId);
+    },
+    /** How many of `flowId`'s items began to start a huddle from `since` on, however they ended. */
+    huddlesStarted: (flowId: string, since: number): number => (countHuddleStarts.get(flowId, since) as { n: number }).n,
     steps: (itemId: string): IntakeTrailStep[] => (selectSteps.all(itemId) as unknown as StepRow[]).map(stepOf),
     items(flowId: string, filter: { status?: IntakeItemStatus; before?: number; limit: number }): IntakeItemSummary[] {
       const where = ['flow_id = ?'];
@@ -551,7 +635,8 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
       const name = graphName(fields.name, 'the flow');
       const graph = parseIntakeGraph(fields.graph);
       const id = optionalStringParam(fields, 'id');
-      if (id === undefined) return updated(store.create(stringParam(fields, 'zoneId'), name, graph, USER));
+      // A new flow checks every item for instruction-like text first; the user may take the check out after.
+      if (id === undefined) return updated(store.create(stringParam(fields, 'zoneId'), name, parseIntakeGraph(withInstructionCheck(graph)), USER));
       const baseVersion = optionalCountParam(fields, 'baseVersion');
       if (baseVersion === undefined) throw invalidParams('baseVersion must be the version the change was made to');
       return updated(store.save(id, baseVersion, name, graph, USER));
