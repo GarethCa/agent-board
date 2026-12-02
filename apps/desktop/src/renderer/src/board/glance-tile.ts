@@ -5,7 +5,7 @@
 import { needsYouKind, statusLine, type Agent, type NeedsYouShows } from '@agent-board/daemon/protocol';
 import type { HumanStatus, ImplementerFacts } from '@agent-board/daemon/human-status';
 import { calmFace, type CalmAction } from './calm-tile';
-import { ticketSaysDone, ticketStatus, type TicketTileAsk } from './ticket-tile';
+import { huddleSaysDone, huddleStatus, type HuddleAsk } from './huddle';
 import { frozenKind } from './paused';
 
 /** The states a glance tile tells apart: finer than the six statuses, so working and thinking, done and idle differ. */
@@ -112,20 +112,20 @@ function actionOf(agent: Agent, state: GlanceState, calm: CalmAction | null): Ca
   return null;
 }
 
-/** A glance state for each status a ticket's own ask can take (`ticketStatus`). */
-const TICKET_GLANCE: Partial<Record<HumanStatus, GlanceState>> = { working: 'working', problem: 'failed', done: 'done' };
+/** A glance state for each status a huddle's own ask can take (`huddleStatus`). */
+const HUDDLE_GLANCE: Partial<Record<HumanStatus, GlanceState>> = { working: 'working', problem: 'failed', done: 'done' };
 
 /**
- * A ticket's chat's glance face with its ticket's own ask on it (`ticketTileAsk` with no dot): Classic's word (Ready to
- * merge, New review, Done), the ticket's line, and no action of its own, as the ticket's one button takes its place.
+ * A huddle's chat's glance face with its huddle's own ask on it (`huddleAsk` with no dot): Classic's word (Ready to
+ * merge, New review, Done), the huddle's line, and no action of its own, as the huddle's one button takes its place.
  */
-export function ticketGlanceFace(face: GlanceFace, own: TicketTileAsk): GlanceFace {
-  const status = ticketStatus(own, face.status);
+export function huddleGlanceFace(face: GlanceFace, own: HuddleAsk): GlanceFace {
+  const status = huddleStatus(own, face.status);
   // Ready to merge, New review and a merged Done read as done in Classic's word, whatever the chat does; news keeps the
   // chat's own state, word and button, save that a working or failed chat reads so.
-  if (ticketSaysDone(own)) return { status, state: 'done', level: GLANCE_LEVELS.done, word: own.word, line: own.line ?? face.line, action: null };
+  if (huddleSaysDone(own)) return { status, state: 'done', level: GLANCE_LEVELS.done, word: own.word, line: own.line ?? face.line, action: null };
   if (status === face.status) return { ...face, line: own.line ?? face.line };
-  const state = TICKET_GLANCE[status] ?? face.state;
+  const state = HUDDLE_GLANCE[status] ?? face.state;
   return { status, state, level: GLANCE_LEVELS[state], word: own.word, line: own.line ?? face.line, action: null };
 }
 

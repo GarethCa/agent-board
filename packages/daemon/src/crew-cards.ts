@@ -89,7 +89,7 @@ export function createCrewCards(options: CrewCardsOptions): CrewCards {
     // A stopped crew's card went with the user's say, and stays gone until the crew runs again.
     if (card.crew.stopped !== null) return;
     const size = crewCardSize(card.members.length);
-    const spot = (await options.place(card.crew.builder, size)) ?? { zoneId: options.agents.get(card.crew.builder)?.zoneId ?? null, x: 0, y: 0 };
+    const spot = (await options.place(card.crew.builder, size)) ?? { zoneId: options.agents.get(card.crew.builder)?.zoneId ?? null, x: 0, y: 0, boardId: options.agents.get(card.crew.builder)?.boardId };
     if (closed) return;
     await options.call('item.create', { kind: 'crew', ...spot, ...size, data: { ...card } });
   };

@@ -57,8 +57,8 @@ import { EFFORT_LABELS } from './AgentSetup';
 import { paneIds } from '@agent-board/daemon/pane-layout';
 import { repoZoneOf } from '@agent-board/daemon/repo-zone';
 import { isLead } from '@agent-board/daemon/work-units';
-import { helpersOf } from '@agent-board/daemon/ticket-tiles';
-import { closeTicketLines, closeTicketTeam, stopTeam } from './ticket-chat-menu';
+import { helpersOf } from '@agent-board/daemon/huddles';
+import { closeHuddleLines, closeHuddleTeam, stopTeam } from './huddle-chat-menu';
 import { BoardChrome } from '../chrome/BoardChrome';
 import { useChromeFolds } from '../chrome/chrome-folds';
 import type { PointerMode } from '../chrome/CreateToolbar';
@@ -104,12 +104,12 @@ import { documentSurfaceOf, gateSurfaceOf, liveShellCount, planSurfaceOf, pullRe
 import { shownWindow } from '../windows/session-windows';
 import { doBoardAgentAction } from '../windows/pop-out-actions';
 import { BoardBackdrop } from './BoardBackdrop';
-import { TicketBoard, useBoardLevel } from './TicketBoard';
+import { HuddleBoard, useBoardLevel } from './HuddleBoard';
 import { PrefabBoard, type PrefabBoardStart } from '../crews/PrefabBoard';
 import { SaveAsPrefab } from '../crews/SaveAsPrefab';
 import { libraryBoard, newPrefab } from '../crews/prefab-board';
 import { draftedMessage, openDraft } from '../crews/prefab-drafts';
-import { keptFocus, levelOf, memberNodeId, zoomsInto, type TicketBoardFocus } from './ticket-board';
+import { keptFocus, levelOf, memberNodeId, zoomsInto, type HuddleBoardFocus } from './huddle-board';
 import { oneAtATime } from './one-at-a-time';
 import { installWheelLatch } from './wheel-latch';
 import { installWholeLines } from './items/whole-line';
@@ -192,6 +192,7 @@ import { expandedTrace, FIT_NOTED_MS } from './expanded-trace';
 import { movingLayer } from './moving-layer';
 import { agentOpenRoute, OPEN_TILE_WINDOW_PATH, tileOpenAction } from './click-opens';
 import { AgentPopup } from './AgentPopup';
+import { PopUpBoardContext } from './agent-view/AgentView';
 import { poppedOutOf, popUpEnded, popUpHelpers, popUpPlan, popUpShown } from './agent-popup';
 import { focusTile, pulseTile } from './tile-attention';
 import { crewFrames, crewMoves, frameableTiles, landingRects, withCrewFollowing } from './crews';
@@ -215,6 +216,7 @@ import {
   withoutItem,
   type ItemActions,
   type ItemNodeType,
+  UNSAVED_BOARD,
 } from './items/items';
 import { MIN_SHAPE_SIZE } from './items/ShapeNode';
 import { cardOfRunningCrew, crewCardData } from './items/crew-card';
@@ -255,7 +257,7 @@ import { DEFAULT_REPRESENTATION, RepresentationProvider } from './representation
 import { TileNode } from './TileNode';
 import { TileMenuBoardContext } from './agent-tile-menu';
 import { HandPlacedContext } from './HandPlacedMark';
-import { ClickOpensContext, ShellFoldersContext, TicketViewsContext, TileActionsContext, type ShellFolders, type TileActions, type TileData, type TileNodeType } from './tile';
+import { ClickOpensContext, ShellFoldersContext, HuddleViewsContext, TileActionsContext, type ShellFolders, type TileActions, type TileData, type TileNodeType } from './tile';
 import {
   DRAGGED_TILE_Z_INDEX,
   drawnIn,
@@ -503,7 +505,7 @@ function BoardView() {
   const [gateCommandZone, setGateCommandZone] = useState<Zone>();
   const [roleTemplatesZone, setRoleTemplatesZone] = useState<Zone>();
   const [crewFlow, setCrewFlow] = useState<CrewFlowStart>();
-  /** A crew prefab open on its own board, zoomed into as a ticket's is. */
+  /** A crew prefab open on its own board, zoomed into as a huddle's is. */
   const [prefabLevel, setPrefabLevel] = useState<PrefabBoardStart>();
   // Whether the one open holds changes not saved yet, as it last said.
   const prefabEdited = useRef(false);
@@ -563,7 +565,7 @@ function BoardView() {
   // Read when ⌘K opens a reviewer beside its pull request.
   const rounds = useReviews();
   /** The view settings every window shares: what a double-click opens, how agent notes look, which connections and tethers are drawn. */
-  const { clickOpens, connections, tethers, agentNoteLook: savedNoteLook, ticketTilesOpenAs } = useViewSettings();
+  const { clickOpens, connections, tethers, agentNoteLook: savedNoteLook, huddlesOpenAs } = useViewSettings();
   // The Simplified design has one look for a note an agent writes, a card: the setting is Classic's alone.
   const agentNoteLook: AgentNoteLook = useSimplified() ? 'document' : savedNoteLook;
   const connectionsRef = useRef(connections);
@@ -810,29 +812,29 @@ function BoardView() {
       }),
     [history, setConnectors],
   );
-  /** The ticket's own board the window shows, zoomed into from its tile; null for the main board. */
+  /** The huddle's own board the window shows, zoomed into from its tile; null for the main board. */
   const boardLevel = useBoardLevel(loaded, agents);
   const levelRef = useRef(boardLevel.level);
   levelRef.current = boardLevel.level;
-  /** What ⌘K or Needs you asked a ticket's board to show, once it is open; dropped once that board is left. */
-  const [ticketFocus, setTicketFocus] = useState<TicketBoardFocus>();
+  /** What ⌘K or Needs you asked a huddle's board to show, once it is open; dropped once that board is left. */
+  const [huddleFocus, setHuddleFocus] = useState<HuddleBoardFocus>();
   const focusNonce = useRef(0);
-  useEffect(() => setTicketFocus((focus) => keptFocus(focus, boardLevel.level)), [boardLevel.level]);
-  const showOnTicket = useCallback(
-    (ticket: string, nodeId: string) => {
-      if (levelRef.current !== ticket) boardLevel.open(ticket);
+  useEffect(() => setHuddleFocus((focus) => keptFocus(focus, boardLevel.level)), [boardLevel.level]);
+  const showOnHuddle = useCallback(
+    (huddle: string, nodeId: string) => {
+      if (levelRef.current !== huddle) boardLevel.open(huddle);
       focusNonce.current += 1;
-      setTicketFocus({ ticket, nodeId, nonce: focusNonce.current });
+      setHuddleFocus({ huddle, nodeId, nonce: focusNonce.current });
     },
     [boardLevel.open],
   );
-  /** Back to the main board, if a ticket's board is open, before showing something there. */
+  /** Back to the main board, if a huddle's board is open, before showing something there. */
   const toMainBoard = useCallback(() => {
     if (levelRef.current !== null) boardLevel.leave();
   }, [boardLevel.leave]);
 
   /**
-   * The agent popped up, one at a time, and for a ticket's, the tab it opened on: a helper Answer opened it on, else its
+   * The agent popped up, one at a time, and for a huddle's, the tab it opened on: a helper Answer opened it on, else its
    * chat. Each opening counts, so the pop-up opens afresh on that tab.
    */
   const [poppedUp, setPoppedUp] = useState<{ id: string; on?: string; opening: number }>();
@@ -850,8 +852,8 @@ function BoardView() {
     bringTileToFront,
     collapse,
     collapseFrontTile,
-    setTicketView,
-    ticketViewsShown,
+    setHuddleView,
+    huddleViewsShown,
     resizeExpandedTile,
     sizeTile,
     setUnfolded,
@@ -866,12 +868,12 @@ function BoardView() {
     bringTileToFront(nodeId);
     return true;
   };
-  /** Whether reaching a helper of `ticket` (⌘K, Needs you) zooms into its board, as `zoomsInto` says for the views shown now. */
-  const ticketViewsRef = useRef(ticketViewsShown);
-  ticketViewsRef.current = ticketViewsShown;
-  const openAsRef = useRef(ticketTilesOpenAs);
-  openAsRef.current = ticketTilesOpenAs;
-  const zoomsIn = useCallback((ticket: string) => zoomsInto(ticket, levelRef.current, ticketViewsRef.current, openAsRef.current), []);
+  /** Whether reaching a helper of `huddle` (⌘K, Needs you) zooms into its board, as `zoomsInto` says for the views shown now. */
+  const huddleViewsRef = useRef(huddleViewsShown);
+  huddleViewsRef.current = huddleViewsShown;
+  const openAsRef = useRef(huddlesOpenAs);
+  openAsRef.current = huddlesOpenAs;
+  const zoomsIn = useCallback((huddle: string) => zoomsInto(huddle, levelRef.current, huddleViewsRef.current, openAsRef.current), []);
   // Each project's heading under the Simplified design: how many of its agents need you, and the rest by status. A
   // folded zone's chip reads it in both designs, with the external sessions it hides counted too.
   const needsYouShows = useNeedsYouShows();
@@ -1076,7 +1078,7 @@ function BoardView() {
       return known === undefined ? current : withZone(current, { ...known.data.zone, name });
     });
   }, []);
-  // Whom the pop-up shows, if it is up: its agent and the helpers its ticket holds. A tile's Open review asks it for its Review view.
+  // Whom the pop-up shows, if it is up: its agent and the helpers its huddle holds. A tile's Open review asks it for its Review view.
   const popUpHolds = useRef<readonly string[]>([]);
   const tileActions = useMemo<TileActions>(
     () => ({
@@ -1122,7 +1124,7 @@ function BoardView() {
         else if (tile.shell !== undefined) openShell(tile.shell);
       },
       collapse,
-      setTicketView,
+      setHuddleView,
       setFolded(nodeId, folded) {
         const open = !folded;
         if (unfoldedRef.current.includes(nodeId) === open) return;
@@ -1160,7 +1162,7 @@ function BoardView() {
       // A popped-out agent is brought forward: it is a window of its own already. Its window on the board goes to the
       // dock, and its tile expanded in place collapses; one pinned expanded is taken off the board while the pop-up is
       // up and comes back pinned (`useExpandedTiles`' `poppedUp`), and opening that tile (Enter, ⌘K ↵) shows it instead.
-      // A helper its ticket's tile holds pops up as its ticket, on its tab; one popped out is brought forward.
+      // A helper its huddle holds pops up as its huddle, on its tab; one popped out is brought forward.
       popUp(agent, path = 'popUp', on) {
         const plan = popUpPlan(agent, on, agentsRef.current, windowsRef.current);
         if (plan === undefined) return false;
@@ -1216,17 +1218,17 @@ function BoardView() {
           run: () => void window.agentBoard.agents.stop(sessionId).catch(report('stop the agent')),
         });
       },
-      // A ticket's Close ticket…: asked first, as a stop is. Who it ends is read again at the confirm (`closeTicketTeam`):
+      // A huddle's Close huddle…: asked first, as a stop is. Who it ends is read again at the confirm (`closeHuddleTeam`):
       // helpers first, then the chat, each in turn, with one failure never leaving the rest running.
-      closeTicket(chatSessionId) {
+      closeHuddle(chatSessionId) {
         const chat = agentsRef.current.find((known) => known.sessionId === chatSessionId);
-        if (chat === undefined || closeTicketTeam(agentsRef.current, chatSessionId).length === 0) return;
+        if (chat === undefined || closeHuddleTeam(agentsRef.current, chatSessionId).length === 0) return;
         askDelete({
-          title: 'Close ticket?',
-          lines: closeTicketLines(chat, helpersOf(agentsRef.current, chatSessionId)),
-          confirm: 'Close ticket',
+          title: 'Close huddle?',
+          lines: closeHuddleLines(chat, helpersOf(agentsRef.current, chatSessionId)),
+          confirm: 'Close huddle',
           run: () =>
-            void stopTeam(closeTicketTeam(agentsRef.current, chatSessionId), (sessionId) => window.agentBoard.agents.stop(sessionId)).then((failed) => {
+            void stopTeam(closeHuddleTeam(agentsRef.current, chatSessionId), (sessionId) => window.agentBoard.agents.stop(sessionId)).then((failed) => {
               if (failed.length > 0) report(`close ${failed.map(({ agent }) => agent.name).join(', ')}`)(failed[0]!.error);
             }),
         });
@@ -1265,8 +1267,8 @@ function BoardView() {
           const when = applies === 'after-turn' ? 'once it is back at its prompt' : applies === 'restart' ? 'when it restarts' : undefined;
           if (when !== undefined) toasts.show({ tone: 'info', message: `${agent.name} takes ${effort === null ? 'its default' : EFFORT_LABELS[effort]} reasoning ${when}.` });
         }, report("change the agent's reasoning")),
-      setWatches: (sessionId, change) => void window.agentBoard.agents.setWatches(sessionId, change).then(agentHeard, report("change the ticket's watches")),
-      readWatches: (sessionId) => void window.agentBoard.agents.readWatches(sessionId).then(agentHeard, report("mark the ticket's news read")),
+      setWatches: (sessionId, change) => void window.agentBoard.agents.setWatches(sessionId, change).then(agentHeard, report("change the huddle's watches")),
+      readWatches: (sessionId) => void window.agentBoard.agents.readWatches(sessionId).then(agentHeard, report("mark the huddle's news read")),
       setRole: (sessionId, role, sendTemplate) =>
         void window.agentBoard.agents.setRole(sessionId, role, sendTemplate).then(({ template, ...agent }) => {
           agentHeard(agent);
@@ -1348,8 +1350,9 @@ function BoardView() {
           report('resume the shell'),
         ),
       startReview: (agent) => void window.agentBoard.reviews.start(agent.sessionId).catch(report('start a review')),
-      setTicketChat: (sessionId, kind) => void window.agentBoard.orchestrators.setTicketChat(sessionId, kind).catch(report('switch who builds the ticket')),
-      openTicketBoard: boardLevel.open,
+      setHuddleChat: (sessionId, kind) => void window.agentBoard.orchestrators.setHuddleChat(sessionId, kind).catch(report('switch who builds the huddle')),
+      setNewAgentsOn: (sessionId, on) => void window.agentBoard.orchestrators.setNewAgentsOn(sessionId, on).catch(report('change where the huddle’s new agents go')),
+      openHuddleBoard: boardLevel.open,
       // Shown in the pop-up already, it opens there as a view; popped out, in its own window, which comes forward.
       openReview(implementer) {
         const agent = agentsRef.current.find((known) => known.sessionId === implementer);
@@ -1408,7 +1411,7 @@ function BoardView() {
         }
       },
     }),
-    [openAgent, minimiseWindow, openShell, showWindow, poppedOut, popOut, deleteAgent, deleteShell, dismissExternal, askDelete, restartAgent, getNodes, getInternalNode, flowStore, clearView, setViewport, report, setNotice, history, nameOf, showZoneName, expand, bringTileToFront, collapse, setTicketView, sizeTile, setUnfolded, resizeExpandedTile, agentHeard, lifecycleOnce, dropStart, boardLevel.open],
+    [openAgent, minimiseWindow, openShell, showWindow, poppedOut, popOut, deleteAgent, deleteShell, dismissExternal, askDelete, restartAgent, getNodes, getInternalNode, flowStore, clearView, setViewport, report, setNotice, history, nameOf, showZoneName, expand, bringTileToFront, collapse, setHuddleView, sizeTile, setUnfolded, resizeExpandedTile, agentHeard, lifecycleOnce, dropStart, boardLevel.open],
   );
 
   const restartBanner = useRestartBanner(agents, shells, tileActions);
@@ -1508,7 +1511,7 @@ function BoardView() {
   }, []);
   // The desk's dot grid, read once: React Flow draws it as an SVG pattern from numbers. A drag snaps to it too.
   const desk = useMemo(() => ({ gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }), []);
-  // What a ticket's pop-up draws its Board tab from.
+  // What a huddle's pop-up draws its Board tab from.
   const popUpBoard = useMemo(() => ({ agents, desk, onError: report }), [agents, desk, report]);
   const snapping = useSnapping({ applyNodeChanges, nodesRef, getInternalNode, getZoom, viewRect, grid, gap: desk.gap });
   const tileMoves = useTileMoves({
@@ -1907,7 +1910,7 @@ function BoardView() {
       const zoneName = zone !== undefined && isZone(zone) ? zone.data.zone.name : undefined;
       const id = crypto.randomUUID();
       putItem(
-        { id, kind, ticket: null, ...place, ...size, z: topZ() + 1, rotation: 0, data: made.data ?? newData?.({ zoneName }) ?? {}, createdAt: '', updatedAt: '' },
+        { id, kind, huddle: null, boardId: UNSAVED_BOARD, ...place, ...size, z: topZ() + 1, rotation: 0, data: made.data ?? newData?.({ zoneName }) ?? {}, createdAt: '', updatedAt: '' },
         { editing: editOnCreate },
       );
       selectOnly(new Set([`${ITEM_NODE_PREFIX}${id}`]));
@@ -2172,7 +2175,7 @@ function BoardView() {
     setMode(picked);
   }, []);
 
-  // Zoomed into a ticket's board (by the menu or restored on relaunch) or a prefab's, nothing of the main board's under
+  // Zoomed into a huddle's board (by the menu or restored on relaunch) or a prefab's, nothing of the main board's under
   // it stays picked, armed or open, for a key (Backspace, Esc) to act on out of sight.
   const zoomedIn = boardLevel.level !== null || prefabLevel !== undefined;
   const foldShelves = shelves.fold;
@@ -2817,7 +2820,7 @@ function BoardView() {
   );
 
   // What the menu bar enables: the board's keys, the selection's, and Swap Arrow Direction's.
-  // Zoomed into a ticket's board, none of the main board's: its edit keys, paste and Delete would act out of sight.
+  // Zoomed into a huddle's board, none of the main board's: its edit keys, paste and Delete would act out of sight.
   useMenuBarWhen('board', !zoomedIn);
   useMenuBarWhen('selection', !zoomedIn && (nodes.some((node) => node.selected === true) || selectedConnectors.size > 0));
   useMenuBarWhen('arrows', !zoomedIn && selectedConnectors.size > 0);
@@ -2888,7 +2891,7 @@ function BoardView() {
     typeInShape,
     cycleConnections,
     openQuickInsert,
-    // Zoomed into a ticket's board, the main board's keys are off: what they make or change would be out of sight.
+    // Zoomed into a huddle's board, the main board's keys are off: what they make or change would be out of sight.
     loaded: loaded && !zoomedIn,
     tool,
     setTool,
@@ -3303,13 +3306,13 @@ function BoardView() {
       crewLibrary: (zone: Zone) => setCrewFlow({ kind: 'library', zone }),
       editPrefab: (prefab) => openPrefab(prefab === null ? { prefab: newPrefab(), replaces: null } : libraryBoard(prefab)),
       describeCrew: (zone: Zone) => setCrewFlow({ kind: 'describe', zone }),
-      newTicket: (zone: Zone) => setCrewFlow({ kind: 'ticket', zone }),
+      newHuddle: (zone: Zone) => setCrewFlow({ kind: 'huddle', zone }),
       // Under what stays outside it, selected so it can be dragged where it is wanted; the daemon keeps it to one a zone.
       addStageBoard: (zone: Zone) => {
         const { size, newData } = ITEM_KINDS.stages;
         const id = crypto.randomUUID();
         const at = newStageBoardPlace(zone.id, shelvedRef.current, agentsRef.current);
-        putItem({ id, kind: 'stages', zoneId: zone.id, ticket: null, ...at, ...size, z: topZ() + 1, rotation: 0, data: newData?.({}) ?? {}, createdAt: '', updatedAt: '' });
+        putItem({ id, kind: 'stages', zoneId: zone.id, huddle: null, boardId: zone.boardId, ...at, ...size, z: topZ() + 1, rotation: 0, data: newData?.({}) ?? {}, createdAt: '', updatedAt: '' });
         selectOnly(new Set([`${ITEM_NODE_PREFIX}${id}`]));
       },
     }),
@@ -3384,16 +3387,16 @@ function BoardView() {
   );
   /**
    * Opens the agent as a double-click on its tile does, where `agentOpenRoute` says: its pop-up by default, else its
-   * session window or its tile expanded, as the setting says; a helper on a ticket's board in its window there. Every
+   * session window or its tile expanded, as the setting says; a helper on a huddle's board in its window there. Every
    * way into an agent comes here: a notification, Needs you, the running count, the sessions list, the master's panel,
    * ⌘K ⌘↵, a card's Open, a tab asked for. Says what opened.
    */
   const openAgentAsSet = useCallback(
     (agent: Agent): AgentOpened => {
       const level = levelOf(agent.sessionId, agentsRef.current, levelRef.current, zoomsIn);
-      const route = agentOpenRoute(clickOpens, { onTicketBoard: level !== null });
-      if (route === 'ticket-window' && level !== null) {
-        showOnTicket(level, memberNodeId(agent.sessionId));
+      const route = agentOpenRoute(clickOpens, { onHuddleBoard: level !== null });
+      if (route === 'huddle-window' && level !== null) {
+        showOnHuddle(level, memberNodeId(agent.sessionId));
         openAgent(agent);
         return 'window';
       }
@@ -3402,8 +3405,8 @@ function BoardView() {
         openAgent(agent);
         return 'window';
       }
-      // The pop-up and the tile expanded are on the board, over the tile, selected: a helper its ticket holds is drawn
-      // on its ticket's tile, which pops up on its tab.
+      // The pop-up and the tile expanded are on the board, over the tile, selected: a helper its huddle holds is drawn
+      // on its huddle, which pops up on its tab.
       const nodeId = tileNodeId('agent', drawnIn(agentsRef.current, agent.sessionId));
       if (getInternalNode(nodeId) !== undefined) selectOnly(new Set([nodeId]));
       if (route === 'popup') return tileActions.popUp(agent, OPEN_TILE_WINDOW_PATH) ? 'popup' : 'none';
@@ -3412,7 +3415,7 @@ function BoardView() {
       tileActions.expand(nodeId);
       return 'expand';
     },
-    [clickOpens, tileActions, openAgent, showOnTicket, toMainBoard, zoomsIn, getInternalNode, selectOnly, flyTo],
+    [clickOpens, tileActions, openAgent, showOnHuddle, toMainBoard, zoomsIn, getInternalNode, selectOnly, flyTo],
   );
   openAsSet.current = openAgentAsSet;
   const boardCommands = useMemo<BoardCommands>(
@@ -3438,9 +3441,9 @@ function BoardView() {
       focusSession(sessionId) {
         const shell = shellWithPane(shellsRef.current, sessionId);
         const level = shell === undefined ? levelOf(sessionId, agentsRef.current, levelRef.current, zoomsIn) : null;
-        if (level !== null) return showOnTicket(level, memberNodeId(sessionId));
+        if (level !== null) return showOnHuddle(level, memberNodeId(sessionId));
         toMainBoard();
-        // A helper its ticket holds is found on its ticket's tile.
+        // A helper its huddle holds is found on its huddle.
         const nodeId = shell !== undefined ? tileNodeId('shell', shell.id) : tileNodeId('agent', drawnIn(agentsRef.current, sessionId));
         if (showFoldedHome(nodeId, bringIntoView)) return;
         const folded = shell === undefined ? unfoldStack(sessionId) : undefined;
@@ -3457,7 +3460,7 @@ function BoardView() {
       showTile({ kind, id: shown }, options) {
         const level = kind === 'agent' ? levelOf(shown, agentsRef.current, levelRef.current, zoomsIn) : null;
         if (level !== null) {
-          showOnTicket(level, memberNodeId(shown));
+          showOnHuddle(level, memberNodeId(shown));
           return true;
         }
         toMainBoard();
@@ -3527,8 +3530,8 @@ function BoardView() {
         setCurrentZone(zoneId);
         return true;
       },
-      showTicketItem(ticket, itemId) {
-        showOnTicket(ticket, `${ITEM_NODE_PREFIX}${itemId}`);
+      showHuddleItem(huddle, itemId) {
+        showOnHuddle(huddle, `${ITEM_NODE_PREFIX}${itemId}`);
       },
       canStartAgent: () => nodesRef.current.some((node) => isZone(node) && node.data.zone.clone === null),
       newAgentNamed(name, zoneId) {
@@ -3545,7 +3548,7 @@ function BoardView() {
         if (prefab !== undefined) setCrewFlow({ kind: 'prompt', prefab, suggested });
       },
     }),
-    [getNodes, getInternalNode, zoneLayouts, openShell, openAgentAsSet, report, selectOnly, bringIntoView, flyTo, clickOpens, tileActions, collapse, boardCentre, unfoldStack, showOnTicket, toMainBoard, zoomsIn, switcherBoard, poppedOut, moveTab, popOutTabWindow],
+    [getNodes, getInternalNode, zoneLayouts, openShell, openAgentAsSet, report, selectOnly, bringIntoView, flyTo, clickOpens, tileActions, collapse, boardCentre, unfoldStack, showOnHuddle, toMainBoard, zoomsIn, switcherBoard, poppedOut, moveTab, popOutTabWindow],
   );
   useProvideBoardCommands(loaded ? boardCommands : undefined);
 
@@ -3925,7 +3928,8 @@ function BoardView() {
                       <IssueCardContext value={issueCards}>
                       <TileActionsContext value={tileActions}>
                       <ClickOpensContext value={clickOpens}>
-                      <TicketViewsContext value={ticketViewsShown}>
+                      <HuddleViewsContext value={huddleViewsShown}>
+                      <PopUpBoardContext value={popUpBoard}>
                       <TileMenuBoardContext value={tileBoard}>
                       <HandPlacedContext value={handPlaced}>
                       <ConnectionCountsContext value={hiddenCounts}>
@@ -4164,7 +4168,7 @@ function BoardView() {
                               )}
                             </ReactFlow>
                             {boardLevel.level !== null && (
-                              <TicketBoard chatId={boardLevel.level} agents={agents} onLeave={boardLevel.leave} onOpenAgent={openAgent} onError={report} desk={desk} focus={keptFocus(ticketFocus, boardLevel.level)} />
+                              <HuddleBoard chatId={boardLevel.level} agents={agents} onLeave={boardLevel.leave} onOpenAgent={openAgent} onError={report} desk={desk} focus={keptFocus(huddleFocus, boardLevel.level)} />
                             )}
                             {savingPrefab !== undefined && (
                               <SaveAsPrefab
@@ -4227,7 +4231,8 @@ function BoardView() {
                       </ConnectionCountsContext>
                       </HandPlacedContext>
                       </TileMenuBoardContext>
-                      </TicketViewsContext>
+                      </PopUpBoardContext>
+                      </HuddleViewsContext>
                       </ClickOpensContext>
                       </TileActionsContext>
                       </IssueCardContext>
@@ -4265,7 +4270,7 @@ function BoardView() {
             onAddZone={openAddZone}
             onArrangeBoard={arrangeBoard}
             onCrewLibrary={() => boardCommands.startCrew(null, null)}
-            onTicket={() => setCrewFlow({ kind: 'ticket' })}
+            onHuddle={() => setCrewFlow({ kind: 'huddle' })}
             onCrew={(prefab) => boardCommands.startCrew(prefab, null)}
             onJump={(zone) => {
               // Where it is now: its node may have been moved or resized since the daemon sent it.
@@ -4617,8 +4622,8 @@ function minimapColor(node: Node): string {
   return 'var(--raised)';
 }
 
-/** Whether a node is a ticket's tile, which the minimap marks: it has a board of its own. */
-const minimapMarked = (node: Node): boolean => isSessionTile(node) && node.data.agent?.ticketChat === true;
+/** Whether a node is a huddle, which the minimap marks: it has a board of its own. */
+const minimapMarked = (node: Node): boolean => isSessionTile(node) && node.data.agent?.huddleChat === true;
 
 /** The zone tint fewest of `used` have, the first of equals: the daemon's default for a new zone. */
 function leastUsedColor(used: string[]): string {

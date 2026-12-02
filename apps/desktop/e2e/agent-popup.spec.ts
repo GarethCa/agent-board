@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { agents, launch, sessionWindow, spawnAgent, tile, tileAction, windowKey } from './agent-helpers.ts';
+import { agents, launch, sessionWindow, spawnAgent, tile, tileAction, windowKey, zoneNamed } from './agent-helpers.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings } from './settings-helpers.ts';
@@ -84,15 +84,15 @@ test("a double-click opens the agent's pop-up over the dimmed board; Esc, – an
   }
 });
 
-/** Starts an agent in `zoneId` through the daemon: a ticket's chat, or one of its helpers. */
-const start = (window: Page, params: { zoneId: string; prompt: string; ticketChat?: boolean; ticket?: string; role?: string }) =>
+/** Starts an agent in `zoneId` through the daemon: a huddle's chat, or one of its helpers. */
+const start = (window: Page, params: { zoneId: string; prompt: string; huddleChat?: boolean; huddle?: string; role?: string }) =>
   window.evaluate(async (asked) => {
     const result = await globalThis.window.agentBoard.agents.spawn({ ...asked, cols: 100, rows: 30 });
     if (result.status !== 'started') throw new Error(result.message);
     return result.agent;
   }, params);
 
-test("a ticket's pop-up has one row of tabs, its Board, its chat and its helper; its sidebar lists its views, a click opening one or going to its tab; a click, ⌃Tab, ⌘1–9 and ⌘[ move along it, a drag reorders it and the order stays", async () => {
+test("a huddle's pop-up has one row of tabs, its Board, its chat and its helper; its sidebar lists its views, a click opening one or going to its tab; a click, ⌃Tab, ⌘1–9 and ⌘[ move along it, a drag reorders it and the order stays", async () => {
   const { repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
@@ -105,19 +105,25 @@ test("a ticket's pop-up has one row of tabs, its Board, its chat and its helper;
     }, repo);
     // Its tile at rest as a card, so a double-click pops it up rather than finding it opened in place.
     const settings = await openSettings(window, 'board.tiles');
-    await settings.getByRole('group', { name: 'Ticket tiles open as' }).getByRole('button', { name: 'Card' }).click();
+    await settings.getByRole('group', { name: 'Huddles open as' }).getByRole('button', { name: 'Card' }).click();
     await settings.close();
-    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', ticketChat: true });
-    const helper = await start(window, { zoneId: zone.id, prompt: 'Build the watch settings', ticket: chat.sessionId, role: 'implementer' });
-    const card = window.locator(`[data-ticket-tile][data-session-id="${chat.sessionId}"]`);
+    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const helper = await start(window, { zoneId: zone.id, prompt: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
+    const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
     await expect(card).toBeVisible({ timeout: 30_000 });
 
-    // It opens on its chat. The row: its Board, then the chat's tab with its pill, then its helper's; + ends it.
+    // It opens on its chat. The row: its Board, then the chat's tab with its pill; + ends it. Its helper has no tab until
+    // opened from the Board, then it is last.
     await card.dblclick();
     const popup = window.getByTestId('agent-popup');
-    await expect(popup).toHaveAttribute('data-ticket', 'true');
+    await expect(popup).toHaveAttribute('data-huddle', 'true');
     const tabs = popup.getByTestId('agent-popup-tabs').getByTestId('session-tab');
     const tab = (key: string) => popup.getByTestId('agent-popup-tabs').locator(`[data-testid="session-tab"][data-tab="${key}"]`);
+    await expect(tabs).toHaveCount(2);
+    await tab('board').getByRole('tab').click();
+    await popup.getByTestId('huddle-board-helper').dblclick();
+    await expect(tab(helper.sessionId)).toHaveAttribute('data-active', 'true');
+    await tab(chat.sessionId).getByRole('tab').click();
     await expect(tabs).toHaveCount(3);
     await expect(tabs.nth(0)).toHaveAttribute('data-tab', 'board');
     await expect(tabs.nth(1)).toHaveAttribute('data-tab', chat.sessionId);
@@ -223,14 +229,10 @@ test("a ticket's pop-up has one row of tabs, its Board, its chat and its helper;
     // Its helper stays off the board.
     await expect(tile(window)).toHaveCount(1);
 
-    // Its views lead its sidebar: the Board, a tab not on, has the dot; a click goes to its tab, never a second one.
-    const boardRow = popup.getByTestId('agent-shelves-views').locator('[data-view="board"]');
-    await expect(boardRow).toHaveAttribute('data-state', 'open');
-    await expect(boardRow.getByTestId('agent-shelves-view-dot')).toBeVisible();
-    await boardRow.click();
+    // Its sidebar's views never offer the Board, a tab that is always there.
+    await expect(popup.locator('[data-testid="agent-shelves-view"][data-view="board"]')).toHaveCount(0);
+    await tab('board').getByRole('tab').click();
     await expect(tab('board')).toHaveAttribute('data-active', 'true');
-    await expect(boardRow).toHaveAttribute('data-state', 'on');
-    await boardRow.click();
     await expect(tabs).toHaveCount(3);
     // The sidebar stays beside the Board, the chat's terminal kept under it, out of view.
     await expect(popup.getByTestId('session-window-cover')).toBeVisible();
@@ -263,24 +265,17 @@ test("a ticket's pop-up has one row of tabs, its Board, its chat and its helper;
     await window.keyboard.press('Meta+1');
     await expect(tab('board')).toHaveAttribute('data-active', 'true');
 
-    // The Board shows the ticket's board in the pop-up, with no breadcrumb of its own; × closes it, back to the tab
-    // before, and + opens it again.
-    await expect(popup.getByTestId('ticket-board')).toHaveAttribute('data-in-pop-up', 'true');
-    await tab('board').getByRole('button', { name: 'Close Board' }).click();
-    await expect(tab('board')).toHaveCount(0);
-    await expect(boardRow).toHaveAttribute('data-state', 'closed');
-    await expect(tab(helper.sessionId)).toHaveAttribute('data-active', 'true');
-    await expect(popup.locator('[data-from]')).toHaveCount(0);
-    await popup.getByTestId('agent-popup-plus').click();
-    await window.getByRole('menuitem', { name: /Board/ }).click();
-    await expect(tab('board')).toHaveAttribute('data-active', 'true');
-    // From the Board to the chat, its × giving way to the room kept for it, the row holds still too.
+    // The Board shows the huddle's board in the pop-up, with no breadcrumb of its own, and has no ×: it never closes.
+    await expect(popup.getByTestId('huddle-board')).toHaveAttribute('data-in-pop-up', 'true');
+    await expect(tab('board').getByRole('button', { name: 'Close Board' })).toHaveCount(0);
+    // From the Board to the chat, the row holds still too.
     const plusOnBoard = await plusAt();
     await tab(chat.sessionId).getByRole('tab').click();
     await expect(tab(chat.sessionId)).toHaveAttribute('data-active', 'true');
     heldStill(plusOnBoard, await plusAt());
 
-    // A drag puts the helper's tab before the chat's; closed and opened again, the row keeps that order, on its chat.
+    // A drag puts the helper's tab before the chat's; closed and opened again, the row keeps its helper open and that
+    // order, on its chat.
     await tab(helper.sessionId).dragTo(tab(chat.sessionId), { targetPosition: { x: 4, y: 8 } });
     await expect(tabs.nth(1)).toHaveAttribute('data-tab', helper.sessionId);
     await expect(tabs.nth(2)).toHaveAttribute('data-tab', chat.sessionId);
@@ -309,7 +304,7 @@ test("a ticket's pop-up has one row of tabs, its Board, its chat and its helper;
   }
 });
 
-test("Answer on a ticket's tile opens its pop-up on the helper that asks", async () => {
+test("Answer on a huddle's tile opens its pop-up on the helper that asks", async () => {
   // Under this scenario the chat does its work and ends; the helper asks to run a command, and waits.
   const { repo, env } = scratch('orchestrate');
   const dataDir = tempDataDir();
@@ -322,11 +317,11 @@ test("Answer on a ticket's tile opens its pop-up on the helper that asks", async
       return result.zone;
     }, repo);
     const settings = await openSettings(window, 'board.tiles');
-    await settings.getByRole('group', { name: 'Ticket tiles open as' }).getByRole('button', { name: 'Card' }).click();
+    await settings.getByRole('group', { name: 'Huddles open as' }).getByRole('button', { name: 'Card' }).click();
     await settings.close();
-    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', ticketChat: true });
-    const helper = await start(window, { zoneId: zone.id, prompt: 'Ask permission', ticket: chat.sessionId });
-    const card = window.locator(`[data-ticket-tile][data-session-id="${chat.sessionId}"]`);
+    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const helper = await start(window, { zoneId: zone.id, prompt: 'Ask permission', huddle: chat.sessionId });
+    const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
     await expect(card).toBeVisible({ timeout: 30_000 });
 
     const answer = card.getByTestId('tile-act');
@@ -337,6 +332,108 @@ test("Answer on a ticket's tile opens its pop-up on the helper that asks", async
     await expect(tabs.nth(2)).toHaveAttribute('data-tab', helper.sessionId);
     await expect(tabs.nth(2)).toHaveAttribute('data-active', 'true');
     await expect(tabs.nth(2)).toHaveAttribute('data-ask', 'true');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test("a narrow huddle pop-up whose helpers all ask folds them into \"+n\" with an ask dot, and its body stays in place", async () => {
+  // Under this scenario each helper asks to run a command, and waits.
+  const { repo, env } = scratch('orchestrate');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
+  try {
+    await window.emulateMedia({ reducedMotion: 'reduce' });
+    // Wide, so the Board, the chat and all three helpers fit in the row until the pop-up is made narrow.
+    await window.setViewportSize({ width: 1800, height: 1000 });
+    const zone = await window.evaluate(async (path) => {
+      const result = await globalThis.window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
+      if (result.status !== 'added') throw new Error(result.message);
+      return result.zone;
+    }, repo);
+    const settings = await openSettings(window, 'board.tiles');
+    await settings.getByRole('group', { name: 'Huddles open as' }).getByRole('button', { name: 'Card' }).click();
+    await settings.close();
+    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const helpers = [];
+    for (let n = 0; n < 3; n++) helpers.push(await start(window, { zoneId: zone.id, prompt: 'Ask permission', huddle: chat.sessionId }));
+    const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await expect(card.getByTestId('tile-act')).toHaveText('Answer', { timeout: 30_000 });
+    await card.dblclick();
+    const popup = window.getByTestId('agent-popup');
+    const strip = popup.getByTestId('agent-popup-tabs');
+    const tab = (key: string) => strip.locator(`[data-testid="session-tab"][data-tab="${key}"]`);
+    // Every tab the row has: those shown, and those folded into "+n".
+    const reachable = async () => {
+      const [more] = await popup.getByTestId('agent-popup-more').allTextContents();
+      return (await strip.getByTestId('session-tab').count()) + Number(/\+(\d+)/.exec(more ?? '')?.[1] ?? 0);
+    };
+    // A helper has a tab once it is opened: each from the Board, then back to the chat, so no helper's tab is the one on.
+    // Each by its own tile, as the Board's tiles are not kept in the order the helpers started in. A tab just opened is
+    // the one on, which never folds; one opened before it may fold into "+n" while the row is short of room.
+    for (const [n, helper] of helpers.entries()) {
+      await tab('board').getByRole('tab').click();
+      await popup.locator(`.react-flow__node[data-id="member:${helper.sessionId}"]`).getByTestId('huddle-board-helper').dblclick();
+      await expect(tab(helper.sessionId)).toHaveAttribute('data-active', 'true');
+      await expect.poll(reachable).toBe(3 + n);
+    }
+    await tab(chat.sessionId).getByRole('tab').click();
+    for (const helper of helpers) await expect(tab(helper.sessionId)).toHaveAttribute('data-ask', 'true', { timeout: 30_000 });
+    const shownTabs = () => strip.getByTestId('session-tab').evaluateAll((tabs) => tabs.map((tab) => (tab as HTMLElement).dataset.tab));
+    // The helpers in the row's order, the order they were opened in.
+    const ids = new Set(helpers.map((helper) => helper.sessionId));
+    const inRow = (await shownTabs()).filter((key) => key !== undefined && ids.has(key));
+    expect(inRow).toHaveLength(helpers.length);
+
+    // Narrow: the asking tabs fold too, the last first, and "+n" says one of them asks.
+    await popup.evaluate((element) => (element.style.width = '420px'));
+    const last = tab(inRow.at(-1)!);
+    await expect(last).toHaveCount(0);
+    const shownNow = await shownTabs();
+    // Fewer helpers show than there are, so the test can't pass at a width where nothing folds.
+    expect(inRow.filter((key) => shownNow.includes(key)).length).toBeLessThan(helpers.length);
+    const more = popup.getByTestId('agent-popup-more');
+    await expect(more).toHaveAttribute('data-ask', 'true');
+    await expect(more.getByTestId('agent-popup-more-ask')).toBeVisible();
+
+    // Picked from "+n" while narrow, the way a user reaches it: it shows, on, and the other asking tabs fold in its place.
+    await more.click();
+    const listed = window.getByRole('menuitem');
+    await expect(listed.filter({ hasText: 'asks' }).first()).toBeVisible();
+    // Folded in the row's order: the last helper is the last entry.
+    await listed.last().click();
+    await expect(last).toHaveAttribute('data-active', 'true');
+    await expect(last).toBeVisible();
+    await expect(more).toHaveAttribute('data-ask', 'true');
+    await expect(more.getByTestId('agent-popup-more-ask')).toBeVisible();
+
+    // Nothing round the row scrolled to show it, and nothing in the row reaches past the pop-up: the body keeps its place.
+    const scrolled = () =>
+      last.evaluate((tab) => {
+        const list = tab.closest('.session-tabs-list');
+        let sum = 0;
+        for (let box = list?.parentElement; box; box = box.parentElement) sum += box.scrollLeft + box.scrollTop;
+        return sum + document.documentElement.scrollLeft;
+      });
+    await expect.poll(scrolled).toBe(0);
+    const [inPopUp, rowFits] = await popup.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const row = element.querySelector('.session-tabs')!.getBoundingClientRect();
+      const body = element.querySelector('.session-window-body')!.getBoundingClientRect();
+      return [body.left >= box.left - 1 && body.right <= box.right + 1, row.right <= box.right + 1];
+    });
+    expect(inPopUp).toBe(true);
+    expect(rowFits).toBe(true);
+
+    // Every tab is reachable: shown in the row, or listed under "+n" (the Board, the chat and every helper at least).
+    const shown = await shownTabs();
+    const count = Number(/\+(\d+)/.exec((await more.textContent()) ?? '')?.[1]);
+    expect(shown.length + count).toBeGreaterThanOrEqual(2 + helpers.length);
+    await more.click();
+    await expect(listed).toHaveCount(count);
+    await window.keyboard.press('Escape');
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -501,6 +598,51 @@ test("a notification's click opens the agent's pop-up; ⌘K on the board moves t
     expect(Math.abs(switched.width - size.width)).toBeLessThan(2);
     expect(Math.abs(switched.height - size.height)).toBeLessThan(2);
     await expect(sessionWindow(window)).toHaveCount(0);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test('New agent starts a huddle as it first opens, named from its task, and Plain agent a plain tile; the toolbar’s + starts a huddle all the same', async () => {
+  const { repo, env } = scratch('waiting');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, env);
+  try {
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    const huddles = window.locator('[data-huddle]');
+    await spawnAgent(window, 'monorepo', 'Pick a database for the cache', { huddle: true });
+    await expect(huddles).toHaveCount(1, { timeout: 30_000 });
+    await expect(huddles).toContainText('Pick a database for the cache');
+    await spawnAgent(window, 'monorepo', 'Write the handover');
+    await expect(tile(window).filter({ hasText: 'Write the handover' })).toBeVisible();
+    await expect(huddles).toHaveCount(1);
+    const first = await huddles.getAttribute('data-session-id');
+
+    // Every agent or start tile ever drawn without the huddle's mark, from here on: a new huddle must never be one, not
+    // even before its agent is made, while it starts or before its first message.
+    await window.evaluate(() => {
+      const plain = new Set<string>();
+      Object.assign(globalThis, { plainTiles: plain });
+      const look = () =>
+        document.querySelectorAll<HTMLElement>(':is([data-testid="agent-tile"], [data-testid="start-tile"]):not([data-huddle])').forEach((each) => plain.add(each.dataset.sessionId ?? ''));
+      new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-huddle'] });
+    });
+    // The toolbar's + put down in the zone starts at once, with no sheet and no task: a huddle, whatever the sheet last
+    // started.
+    const zone = (await zoneNamed(window, 'monorepo').boundingBox())!;
+    await window.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: 'New agent' }).click();
+    const overlay = window.getByTestId('board-tool');
+    const board = (await overlay.boundingBox())!;
+    await overlay.click({ position: { x: zone.x - board.x + zone.width - 200, y: zone.y - board.y + zone.height - 160 } });
+    await expect(window.getByRole('dialog', { name: 'New agent' })).toHaveCount(0);
+    await expect(huddles).toHaveCount(2, { timeout: 30_000 });
+    const made = (await huddles.evaluateAll((all) => all.map((each) => (each as HTMLElement).dataset.sessionId))).find((id) => id !== first)!;
+    await expect(huddles.and(window.locator(`[data-session-id="${made}"]`))).toContainText(/huddle-\d/);
+    // Its start tile, then its agent's tile while the harness starts, then once it has: a huddle's tile at each.
+    await expect(window.locator(`[data-testid="agent-tile"][data-session-id="${made}"][data-huddle]:not([data-start])`)).toBeVisible({ timeout: 30_000 });
+    expect(await window.evaluate((id) => (globalThis as unknown as { plainTiles: Set<string> }).plainTiles.has(id), made)).toBe(false);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

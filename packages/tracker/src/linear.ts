@@ -1,5 +1,6 @@
 import {
   issueBranchName,
+  RateLimitedError,
   TrackerError,
   type IssueListOptions,
   type Tracker,
@@ -69,14 +70,22 @@ interface GraphQlError {
   extensions?: { code?: string; type?: string };
 }
 
-/** Linear behind the `Tracker` interface, over its GraphQL API. Scopes are teams, keyed by team key (`ACME`). */
-export function createLinearTracker(options: LinearTrackerOptions): Tracker {
+/** How long Linear asks to wait, from its reset header (milliseconds since the epoch), or null when it says nothing. */
+function linearRetryAfter(response: Response): number | null {
+  const reset = Number(response.headers.get('x-ratelimit-requests-reset'));
+  return Number.isFinite(reset) && reset > 0 ? Math.max(0, reset - Date.now()) : null;
+}
+
+/**
+ * A request to Linear's GraphQL API with `options.credential`: resolves with its `data`, or rejects with a
+ * `TrackerError` (a `RateLimitedError` when Linear says too many were made).
+ */
+export function linearRequest(options: LinearTrackerOptions) {
   const apiUrl = options.apiUrl ?? LINEAR_API_URL;
   const fetchFn = options.fetch ?? fetch;
   // Personal API keys go bare; OAuth access tokens as a bearer token.
   const authorization = options.credential.startsWith('lin_api_') ? options.credential : `Bearer ${options.credential}`;
-
-  const request = async <T>(query: string, variables: Record<string, unknown> = {}): Promise<T> => {
+  return async <T>(query: string, variables: Record<string, unknown> = {}): Promise<T> => {
     let response: Response;
     try {
       response = await fetchFn(apiUrl, {
@@ -93,12 +102,20 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
     if (response.status === 401 || errors.some((e) => e.extensions?.code === 'AUTHENTICATION_ERROR')) {
       throw new TrackerError('unauthorized', 'Linear refused the API key');
     }
+    if (response.status === 429 || errors.some((e) => e.extensions?.code === 'RATELIMITED')) {
+      throw new RateLimitedError("Linear's API rate limit was reached", linearRetryAfter(response));
+    }
     if (errors.length > 0) throw new LinearGraphQlError(errors);
     if (!response.ok || body?.data == null) {
       throw new TrackerError('unavailable', `Linear answered ${response.status} ${response.statusText}`.trim());
     }
     return body.data;
   };
+}
+
+/** Linear behind the `Tracker` interface, over its GraphQL API. Scopes are teams, keyed by team key (`ACME`). */
+export function createLinearTracker(options: LinearTrackerOptions): Tracker {
+  const request = linearRequest(options);
 
   const page = (limit = DEFAULT_LIMIT) => Math.max(1, Math.min(limit, MAX_PAGE));
   const teamFilter = (scope: string, { project, milestone }: IssueListOptions) => ({

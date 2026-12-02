@@ -302,6 +302,78 @@ describe("a crew member's flag", () => {
     expect(heard.events).toContainEqual(expect.objectContaining({ kind: 'flagged', sessionId: member.agent.sessionId, detail: "can't reproduce it on CI, only locally" }));
   });
 
+  it('is joined by its finish: typed at its orchestrator\'s prompt once it rests, naming its line', async () => {
+    const { setup, lead, member } = await crew();
+    await untilAgent(setup.recorder, member.agent.sessionId, (a) => a.state === 'idle');
+    await member.connection.call('board.setStatus', { token: member.token, summary: 'PR #12 is open', done: true });
+
+    await setup.recorder.waitForText(lead.agent.sessionId, 'finished:');
+    expect(setup.recorder.screenText(lead.agent.sessionId)).toContain(`[agent-board] flaky fixer (agent:${member.agent.sessionId.slice(0, 8)}) finished: PR #12 is open`);
+  });
+
+  it("is not typed as well once its orchestrator's wait answered with it", async () => {
+    const { setup, lead, member } = await crew();
+    await untilAgent(setup.recorder, member.agent.sessionId, (a) => a.state === 'idle');
+    const waiting = lead.connection.call('orchestrator.wait', { token: lead.token, sessionIds: [member.agent.sessionId], states: ['finished'], timeoutMs: 5000 });
+    await member.connection.call('board.setStatus', { token: member.token, summary: 'PR #12 is open', done: true });
+    const answered = await waiting;
+    expect(answered.timedOut).toBe(false);
+    expect(answered.agents[0]?.workFinishedAt).not.toBeNull();
+
+    // A flag raised after it comes alone: the wait told the finish.
+    await member.connection.call('board.needsYou', { token: member.token, reason: 'one more thing' });
+    await setup.recorder.waitForText(lead.agent.sessionId, 'needs you: one more thing');
+    expect(setup.recorder.screenText(lead.agent.sessionId)).not.toMatch(/\) finished[.:]/);
+  });
+
+  it("is not typed for a running crew's builder, whose hand-off the crew moves on itself", async () => {
+    const { setup, lead, member } = await crew();
+    const started = await lead.connection.call('orchestrator.startPrefab', { token: lead.token, name: 'Implementer + reviewer', prompt: 'Print your board identity' });
+    const builderSide = await agentSideOf(setup, started.started[0]!.sessionId);
+    await untilAgent(setup.recorder, started.started[0]!.sessionId, (a) => a.state === 'idle');
+    // Its hand-off finishes it, and its crew starts the reviewer.
+    await builderSide.connection.call('board.handoff', { token: builderSide.token, message: 'Footer added' });
+    for (let tries = 0; tries < 200; tries++) {
+      const [running] = await setup.client.call('orchestrator.crews', { crewId: started.crew! });
+      if (running?.phase === 'reviewing') break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const builder = (await setup.client.call('agent.list')).find((each) => each.sessionId === started.started[0]!.sessionId)!;
+    expect(builder.workFinishedAt).not.toBeNull();
+
+    // Another member's finish, after it, comes alone.
+    await untilAgent(setup.recorder, member.agent.sessionId, (a) => a.state === 'idle');
+    await member.connection.call('board.setStatus', { token: member.token, summary: 'PR #12 is open', done: true });
+    await setup.recorder.waitForText(lead.agent.sessionId, 'finished: PR #12 is open');
+    expect(setup.recorder.screenText(lead.agent.sessionId).match(/\) finished[.:]/g)).toHaveLength(1);
+  });
+
+  it('is not typed as well when it came with a hand-off to its orchestrator', async () => {
+    const { setup, lead, member } = await crew();
+    await untilAgent(setup.recorder, member.agent.sessionId, (a) => a.state === 'idle');
+    await member.connection.call('board.handoff', { token: member.token, to: lead.agent.sessionId, message: 'PR #12 is open for you' });
+    await setup.recorder.waitForText(lead.agent.sessionId, 'PR #12 is open for you');
+    await untilAgent(setup.recorder, member.agent.sessionId, (a) => a.workFinishedAt !== null);
+
+    // A flag raised after it comes alone: the hand-off told the finish.
+    await untilAgent(setup.recorder, lead.agent.sessionId, (a) => a.state === 'idle');
+    await member.connection.call('board.needsYou', { token: member.token, reason: 'one more thing' });
+    await setup.recorder.waitForText(lead.agent.sessionId, 'needs you: one more thing');
+    expect(setup.recorder.screenText(lead.agent.sessionId)).not.toMatch(/\) finished[.:]/);
+  });
+
+  it('is typed when its hand-off to its orchestrator did not reach it (a manual edge skips it)', async () => {
+    const { setup, lead, member } = await crew();
+    await untilAgent(setup.recorder, member.agent.sessionId, (a) => a.state === 'idle');
+    await setup.client.call('flowEdge.create', { from: member.agent.sessionId, to: lead.agent.sessionId, trigger: 'manual' });
+    const out = await member.connection.call('board.handoff', { token: member.token, message: 'PR #12 is open for you' });
+    expect(out.map((o) => o.outcome)).toEqual(['skipped']);
+    await untilAgent(setup.recorder, member.agent.sessionId, (a) => a.workFinishedAt !== null);
+    await setup.recorder.waitForText(lead.agent.sessionId, 'finished');
+    expect(setup.recorder.screenText(lead.agent.sessionId)).toMatch(/\) finished[.:]/);
+    expect(setup.recorder.screenText(lead.agent.sessionId)).not.toContain('PR #12 is open for you');
+  });
+
   it('goes to an agent the user started by hand that another agent handed the crew to, and no longer to the one that started it', async () => {
     const { setup, lead, member } = await crew();
     const taker = await topLevel(setup);

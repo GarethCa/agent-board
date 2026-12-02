@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agentOpenRoute, answerTicket, clickOpensFrom, defaultClickOpens, OPEN_TILE_WINDOW_PATH, openAgentTile, tileOpenAction } from './click-opens';
+import { agentOpenRoute, answerHuddle, clickOpensFrom, defaultClickOpens, OPEN_TILE_WINDOW_PATH, openAgentTile, tileOpenAction } from './click-opens';
 import { expandTile, keptOnBoard } from './expanded';
 
 describe('the click setting', () => {
@@ -81,7 +81,7 @@ describe("opening an agent's tile", () => {
   });
 });
 
-describe("a ticket tile's Answer", () => {
+describe("a huddle's Answer", () => {
   const calls: string[] = [];
   const actions = {
     popUp: (agent: { sessionId: string }, _path?: undefined, on?: string) => calls.push(on === undefined ? `popUp ${agent.sessionId}` : `popUp ${agent.sessionId} on ${on}`),
@@ -93,33 +93,33 @@ describe("a ticket tile's Answer", () => {
 
   it('opens the pop-up on the helper that asks, under the pop-up setting', () => {
     calls.length = 0;
-    answerTicket('popup', actions, 'agent:chat', chat, helper);
+    answerHuddle('popup', actions, 'agent:chat', chat, helper);
     expect(calls).toEqual(['popUp chat on builder']);
   });
 
   it('opens the pop-up on its chat when the chat is the one that asks', () => {
     calls.length = 0;
-    answerTicket('popup', actions, 'agent:chat', chat, chat);
+    answerHuddle('popup', actions, 'agent:chat', chat, chat);
     expect(calls).toEqual(['popUp chat']);
   });
 
-  it("opens the asker's session window under the window settings, and expands the ticket's tile under the expand one", () => {
+  it("opens the asker's session window under the window settings, and expands the huddle under the expand one", () => {
     calls.length = 0;
-    answerTicket('window', actions, 'agent:chat', chat, helper);
-    answerTicket('maximised', actions, 'agent:chat', chat, helper);
-    answerTicket('expand', actions, 'agent:chat', chat, helper);
+    answerHuddle('window', actions, 'agent:chat', chat, helper);
+    answerHuddle('maximised', actions, 'agent:chat', chat, helper);
+    answerHuddle('expand', actions, 'agent:chat', chat, helper);
     expect(calls).toEqual(['openAgent builder', 'openAgent builder', 'expand agent:chat']);
   });
 });
 
 describe('opening an agent from outside its tile', () => {
   it('goes where a double-click on its tile goes, under each setting', () => {
-    const routes = (['popup', 'window', 'maximised', 'expand'] as const).map((setting) => agentOpenRoute(setting, { onTicketBoard: false }));
+    const routes = (['popup', 'window', 'maximised', 'expand'] as const).map((setting) => agentOpenRoute(setting, { onHuddleBoard: false }));
     expect(routes).toEqual(['popup', 'window', 'window', 'expand']);
   });
 
-  it("opens a helper shown on its ticket's board in its window there, under any setting", () => {
-    for (const setting of ['popup', 'window', 'maximised', 'expand'] as const) expect(agentOpenRoute(setting, { onTicketBoard: true })).toBe('ticket-window');
+  it("opens a helper shown on its huddle's board in its window there, under any setting", () => {
+    for (const setting of ['popup', 'window', 'maximised', 'expand'] as const) expect(agentOpenRoute(setting, { onHuddleBoard: true })).toBe('huddle-window');
   });
 
   // Every other way in (a notification, Needs you, the sessions list, ⌘K ⌘↵, the cards, an Open button, a tab asked
@@ -127,14 +127,12 @@ describe('opening an agent from outside its tile', () => {
   // straight is one of these, each an explicit ask for the window or one that already goes the board's way.
   it("opens an agent's session window straight, or hands that on, only where it is asked for", () => {
     const allowed: Record<string, number> = {
-      // The board's one way in: its window route, a helper on its ticket's board (and its ticket's board's own Open), and
+      // The board's one way in: its window route, a helper on its huddle's board (and its huddle's board's own Open), and
       // one popped out brought forward.
       'board/Board.tsx': 4,
-      // `openAgentTile`'s and a ticket's Answer's window route, under the window settings.
+      // `openAgentTile`'s and a huddle's Answer's window route, under the window settings.
       'board/click-opens.ts': 2,
-      // ⌥-click on a helper's card, and on a helper's tab: the window asked for. A helper out in its own window, brought
-      // forward.
-      'board/TicketOpenTile.tsx': 1,
+      // ⌥-click on a helper's tab: the window asked for. A helper out in its own window, brought forward.
       'board/agent-view/AgentView.tsx': 2,
       // ⋯'s Open window, under the expand setting.
       'board/menu-model.tsx': 1,

@@ -101,15 +101,18 @@ describe('agent messages in a chat the user filtered', () => {
 describe('who a message is from, as its bubble heads it', () => {
   const clock: MessageSender = { ref: 'item:c0ffee12', name: 'Master check-in', kind: 'clock' };
   const board: MessageSender = { ref: 'board', name: 'agent-board', kind: 'board' };
+  const intake: MessageSender = { ref: 'flow:5f0c11aa', name: 'Slack #bugs', kind: 'intake' };
   const agent: MessageSender = { ref: 'agent:944e1234', name: 'Captain', kind: 'send' };
 
   test('names an agent "From …", a clock by its name, and the board by its own', () => {
     expect(senderHead(agent)).toBe('From Captain');
     expect(senderHead(clock)).toBe('Clock · Master check-in');
     expect(senderHead(board)).toBe('agent-board');
+    expect(senderHead(intake)).toBe('Intake · Slack #bugs');
+    expect(messageKindLabel(intake)).toBe('Intake');
   });
 
-  test('counts a clock and the board as no agent, and every agent kind as one', () => {
-    expect([agent, { ...agent, kind: 'reply' as const }, { ...agent, kind: 'hand-off' as const }, clock, board].map(fromNoAgent)).toEqual([false, false, false, true, true]);
+  test('counts a clock, an intake flow and the board as no agent, and every agent kind as one', () => {
+    expect([agent, { ...agent, kind: 'reply' as const }, { ...agent, kind: 'hand-off' as const }, clock, intake, board].map(fromNoAgent)).toEqual([false, false, false, true, true, true]);
   });
 });

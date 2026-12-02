@@ -125,7 +125,7 @@ function PoppedSession({ target, notice }: PoppedProps) {
 
 /**
  * The pop-up of a popped-out agent, filling its window, its menu doing in the window what it can and asking the board
- * the rest: a ticket's chat with its helpers' tabs and its Board view, as its pop-up on the board has.
+ * the rest: a huddle's chat with its helpers' tabs and its Board view, as its pop-up on the board has.
  */
 function PoppedAgent({ agent, agents, target, notice }: PoppedProps & { agent: Agent; agents: readonly Agent[] }) {
   const root = useRef<HTMLElement>(null);
@@ -177,13 +177,13 @@ function PoppedAgent({ agent, agents, target, notice }: PoppedProps & { agent: A
         // A tab, pane or shell tile dropped on it, header too, joins its tabs: as a session window's.
         data-tab-drop={dropKey({ kind: 'agent', id: agent.sessionId })}
         data-state={attach}
-        data-ticket={helpers !== undefined || undefined}
+        data-huddle={helpers !== undefined || undefined}
       data-split={split !== undefined || undefined}
         aria-label={`${agent.name}, popped out`}
       >
-        {/* A ticket's view is not a lone agent's, even of the same agent: a new one as its helpers come or go. */}
+        {/* A huddle's view is not a lone agent's, even of the same agent: a new one as its helpers come or go. */}
         <AgentView
-          key={helpers === undefined ? 'agent' : 'ticket'}
+          key={helpers === undefined ? 'agent' : 'huddle'}
           agent={agent}
           helpers={helpers}
           popped={helpers === undefined ? undefined : others}

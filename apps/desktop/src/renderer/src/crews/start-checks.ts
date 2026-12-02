@@ -13,7 +13,7 @@ export interface StartBlock {
 /** A zone that needs a repo named for the crew: a group with no default of its own. */
 export const needsRepo = (zone: Zone | undefined): boolean => zone !== undefined && zone.repoRoot === null && zone.defaultRepo === null;
 
-/** A prefab whose graph takes a ticket as its work, as a drafted one can. (One that starts inside a ticket tile opens New ticket instead.) */
+/** A prefab whose graph takes a ticket as its work, as a drafted one can. (One that starts inside a huddle opens New huddle instead.) */
 export const takesTicket = (prefab: Pick<LibraryPrefab, 'inputs'>): boolean => (prefab.inputs ?? []).some((input) => input.kind === 'ticket');
 
 /** A prefab whose graph takes jobs from a queue: the prompt box asks which. */
@@ -70,9 +70,9 @@ export function crewStartBlock(fields: StartFields): StartBlock | undefined {
   return { box: 'work', reason: 'Say what it should do.' };
 }
 
-/** Why the New ticket sheet's Start ticket is greyed, or undefined when it can start. */
-export function ticketStartBlock(fields: StartFields & { preset: boolean }): StartBlock | undefined {
-  const place = placeBlock(fields, 'A ticket');
+/** Why the New huddle sheet's Start huddle is greyed, or undefined when it can start. */
+export function huddleStartBlock(fields: StartFields & { preset: boolean }): StartBlock | undefined {
+  const place = placeBlock(fields, 'A huddle');
   if (place !== undefined) return place;
   if (!fields.preset) return { box: 'helpers', reason: 'Pick its helpers.' };
   if (fields.prompt.trim() !== '' || (fields.ticket ?? '').trim() !== '') return undefined;

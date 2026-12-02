@@ -11,7 +11,7 @@ interface MemoryRow {
   id: string;
   data: string;
   zone: string | null;
-  ticket: string | null;
+  huddle: string | null;
 }
 
 interface EntryRow {
@@ -51,7 +51,7 @@ function readData(text: string): { title?: unknown; madeBy?: unknown; noAgents?:
 function memoryText(memory: MemoryRow, entries: readonly EntryRow[]): string {
   const data = readData(memory.data);
   const title = typeof data?.title === 'string' && data.title.trim() !== '' ? data.title : 'Memory';
-  const where = memory.zone !== null ? `In the zone ${memory.zone}` : memory.ticket !== null ? "On a ticket's board" : 'On the board, outside any zone';
+  const where = memory.zone !== null ? `In the zone ${memory.zone}` : memory.huddle !== null ? "On a huddle's board" : 'On the board, outside any zone';
   const about =
     data === undefined
       ? `${where}. Its settings couldn't be read; as stored: ${JSON.stringify(memory.data)}.`
@@ -80,9 +80,10 @@ function memoryText(memory: MemoryRow, entries: readonly EntryRow[]): string {
  */
 export function saveRemovedMemories(db: DatabaseSync, dir: string, now: Date): string | undefined {
   if (!keepsMemories(db)) return undefined;
+  // At the schema of the migration that drops memories, a huddle's column was still `ticket`.
   const memories = db
     .prepare(
-      `SELECT b.id, b.data, z.name AS zone, b.ticket FROM board_items b LEFT JOIN zones z ON z.id = b.zone_id
+      `SELECT b.id, b.data, z.name AS zone, b.ticket AS huddle FROM board_items b LEFT JOIN zones z ON z.id = b.zone_id
        WHERE b.kind = 'memory' ORDER BY b.created_at, b.z`,
     )
     .all() as unknown as MemoryRow[];
@@ -113,7 +114,7 @@ function spotRightOfBoard(db: DatabaseSync): { x: number; y: number } {
   const { right, top } = db
     .prepare(
       `SELECT MAX(x + width) AS right, MIN(y) AS top FROM (
-         SELECT x, y, width FROM zones UNION ALL SELECT x, y, width FROM board_items WHERE zone_id IS NULL AND ticket IS NULL)`,
+         SELECT x, y, width FROM zones UNION ALL SELECT x, y, width FROM board_items WHERE zone_id IS NULL AND huddle IS NULL)`,
     )
     .get() as { right: number | null; top: number | null };
   return right === null || top === null ? { x: 0, y: 0 } : { x: right + 80, y: top };

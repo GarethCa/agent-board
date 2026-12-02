@@ -747,7 +747,7 @@
   --layer-raised: 2; /* over a sibling: a split shell's divider */
   --layer-tool: 4; /* an armed tool's overlay: over the board's items, under React Flow's panels (5) */
   --layer-connector-label: 4; /* a connector's label and style bar: over the lines, which are over the objects they join */
-  --layer-level: 6; /* a ticket's own board, zoomed into: over the main board and its panels (5), under the chrome */
+  --layer-level: 6; /* a huddle's own board, zoomed into: over the main board and its panels (5), under the chrome */
   --layer-chrome: 10; /* the islands floating over the board: over its panels (5), under a session window */
   --layer-window: 20; /* a session window shown on the board */
   --layer-dock: 21; /* the dock, over a shown session window */
@@ -871,11 +871,11 @@
   --size-pill: 20px; /* a state pill's height */
   --size-tag: 22px; /* a tag's height */
   --size-chip: 18px; /* a chip's height: a tile's PR, issue key or schedule */
-  --size-watch-label: 72px; /* the widest a ticket tile's watch label grows: a reviewer's name, cut with an ellipsis */
+  --size-watch-label: 72px; /* the widest a huddle's watch label grows: a reviewer's name, cut with an ellipsis */
   --size-dot: 6px; /* a state pill's dot */
   --size-dot-md: 8px; /* the Needs-you pill's dot */
   --size-dot-lg: 10px; /* a zone's colour beside its name */
-  --size-helper-ring: 1.5px; /* the ring round a ticket's helper while it works or asks */
+  --size-helper-ring: 1.5px; /* the ring round a huddle's helper while it works or asks */
   --size-swatch-sm: 9px; /* a zone's colour in a list */
   --size-overview-search: 230px; /* the Overview's search box */
   --size-overview-column: 210px; /* the narrowest a project's column in the Overview gets */
@@ -947,7 +947,7 @@
   --size-header-chip-min: 56px; /* a session window header's branch and "N of M" chips and its state pill, narrowest: they shrink before its title does */
   --size-header-name-min: 64px; /* a session window header's title, narrowest: its first few letters and an ellipsis, so the header still says whose it is */
   --size-tile-name: 96px; /* a tile's name, narrowest: it never gives way to badges */
-  --size-ticket-crumb-title: 360px; /* a ticket's title in the breadcrumb over its own board, longest */
+  --size-huddle-crumb-title: 360px; /* a huddle's title in the breadcrumb over its own board, longest */
   --size-prefab-side: 300px; /* the panel down the right of a prefab's own board */
   --size-prefab-save: 300px; /* Save as prefab…, beside an agent's tile */
   --prefab-bar-centre: calc((100% + var(--size-prefab-side)) / 2); /* the window's middle, from the left of a prefab board's canvas */
@@ -957,10 +957,9 @@
   --size-prefab-number: 64px; /* a number typed in a prefab board's panel: rounds, minutes */
   --prefab-gate-edge: 2px; /* round a loop gate's diamond */
   --prefab-chip-edge: 1.5px; /* round a loop gate's rule */
-  --size-ticket-board-gallery-width: 960px; /* a ticket's own board as the gallery draws it: a small window's worth */
-  --size-ticket-board-gallery-height: 520px;
-  --size-ticket-helper-card: 150px; /* a helper's card in an opened ticket's strip, narrowest */
-  --size-ticket-side: 220px; /* an opened ticket's column of helpers, narrowest */
+  --size-huddle-board-gallery-width: 960px; /* a huddle's own board as the gallery draws it: a small window's worth */
+  --size-huddle-board-gallery-height: 520px;
+  --size-in-huddle: 200px; /* the huddle a helper's open view names in its header, longest before it ends in an ellipsis */
   --size-tab-label: 220px; /* a terminal tab's label, longest before it is cut short */
   --size-tab-slot: 56px; /* the slot in a tab strip where a dragged tab would land */
   --size-astray-hint: 320px; /* the hint that a shell runs in another agent's worktree, longest before it is cut short */

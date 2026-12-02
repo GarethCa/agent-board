@@ -210,7 +210,7 @@ describe('withoutConnectorsOn', () => {
 describe('connectorsAfterLoad', () => {
   const onGone = connector({ id: 'c1', from: { type: 'item', id: 'gone', side: 'right' }, to: { type: 'item', id: 'b', side: 'left' } });
   const kept = connector({ id: 'c2', from: { type: 'item', id: 'a', side: 'right' }, to: { type: 'item', id: 'b', side: 'left' } });
-  const removed = { type: 'item.removed', id: 'gone', ticket: null } as const;
+  const removed = { type: 'item.removed', id: 'gone', huddle: null, boardId: 'brd_test' } as const;
 
   it('drops the connectors of an item removed while the list was loading', () => {
     const backlog = changeBacklog<ConnectorLoadChange>();

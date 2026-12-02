@@ -7,9 +7,10 @@ import { withTuckedClocks } from './tucked-clocks';
 const clock = (id: string, zoneId: string | null, data: Record<string, unknown> = {}): ItemNodeType =>
   itemNode({
     id,
+    boardId: 'brd_test',
     kind: 'clock',
     zoneId,
-    ticket: null,
+    huddle: null,
     x: 400,
     y: 28,
     ...CLOCK_SIZE,

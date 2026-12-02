@@ -111,17 +111,23 @@ export async function zoneControl(window: Page, zoneName: string, button: string
 
 /**
  * Starts an agent with `prompt` from the zone named `zoneName`'s New agent button: a Claude one unless `harness` says
- * Codex (past Codex's one-time hooks notice), working on the zone tracker's issue `issue` if given. It waits until the agent has started, unless `started` is false.
+ * Codex (past Codex's one-time hooks notice), working on the zone tracker's issue `issue` if given. It starts a plain
+ * agent tile, picking Plain agent, unless `huddle` asks for a huddle: then it leaves the sheet as it opens, on Huddle
+ * (it always does, unless Crew was the last start). It waits until the agent has started, unless `started` is false.
  */
 export async function spawnAgent(
   window: Page,
   zoneName: string,
   prompt: string,
-  { harness = 'Claude', issue, name, started = true }: { harness?: 'Claude' | 'Codex'; issue?: string; name?: string; started?: boolean } = {},
+  { harness = 'Claude', issue, name, started = true, huddle = false }: { harness?: 'Claude' | 'Codex'; issue?: string; name?: string; started?: boolean; huddle?: boolean } = {},
 ): Promise<void> {
   await zoneControl(window, zoneName, 'New agent', 'New agent');
   const form = window.getByRole('dialog', { name: 'New agent' });
   await pickInChip(form, 'Harness', harness);
+  // The sheet opens on Huddle: a plain agent tile unless the test asks for a huddle.
+  const kind = form.getByRole('group', { name: 'Start' });
+  if (huddle) await expect(kind.getByRole('button', { name: 'Huddle' })).toHaveAttribute('aria-pressed', 'true');
+  else await kind.getByRole('button', { name: 'Plain agent' }).click();
   if (issue !== undefined) await form.getByRole('listbox', { name: 'Issues' }).getByRole('option').filter({ hasText: issue }).click();
   await form.getByLabel('Task').fill(prompt);
   if (name !== undefined) await form.getByRole('textbox', { name: /^Name/ }).fill(name);
@@ -147,6 +153,8 @@ export async function untilStarted(window: Page): Promise<void> {
   await expect
     .poll(() => window.evaluate(async () => (await self.agentBoard.agents.starts()).filter((start) => start.error === null).map((start) => start.name)), {
       message: 'every start has become an agent',
+      // Every 100 ms: the default backoff checks at 0.85 s and then 1.85 s, so a start of about a second waited twice as long.
+      intervals: [100],
       timeout: START_TIMEOUT,
     })
     .toEqual([]);
@@ -350,12 +358,13 @@ export async function expectCardBesideTile(window: Page, issueId: string, agentT
 export const LONG_MODEL = 'claude-opus-5-5-20261001-experimental';
 
 /**
- * Starts an agent in the zone `monorepo` on `LONG_MODEL` and as a follow-up reviewer, then mutes it and gives it a
+ * Starts a plain agent in the zone `monorepo` on `LONG_MODEL` and as a follow-up reviewer, then mutes it and gives it a
  * schedule: its tile's footer has a model badge, a role badge, a clock and a bell, as crowded as the app lets a test make it.
  */
 export async function startCrowdedAgent(page: Page): Promise<void> {
   await zoneNamed(page, 'monorepo').getByRole('button', { name: 'New agent' }).click();
   const form = page.getByRole('dialog', { name: 'New agent' });
+  await form.getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Plain agent' }).click();
   await pickInChip(form, 'Model', 'Other…');
   await form.getByRole('textbox', { name: 'Model id' }).fill(LONG_MODEL);
   await pickInChip(form, 'Role', 'Follow-up reviewer');
@@ -370,10 +379,11 @@ export async function startCrowdedAgent(page: Page): Promise<void> {
   }, agent!.sessionId);
 }
 
-/** Starts an agent in the zone `monorepo` on a short model id and as an implementer: a tile whose footer has room for its badges and little more. */
+/** Starts a plain agent in the zone `monorepo` on a short model id and as an implementer: a tile whose footer has room for its badges and little more. */
 export async function startBadgedAgent(page: Page): Promise<void> {
   await zoneNamed(page, 'monorepo').getByRole('button', { name: 'New agent' }).click();
   const form = page.getByRole('dialog', { name: 'New agent' });
+  await form.getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Plain agent' }).click();
   await pickInChip(form, 'Model', 'Other…');
   await form.getByRole('textbox', { name: 'Model id' }).fill('claude-opus-5-5');
   await pickInChip(form, 'Role', 'Implementer');

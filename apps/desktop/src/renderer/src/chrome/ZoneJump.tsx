@@ -3,7 +3,7 @@ import type { Zone } from '@agent-board/daemon/protocol';
 import { CircleHelp } from 'lucide-react';
 import { useExtendedShortcuts } from '../keys/extended-shortcuts';
 import { keyText } from '../keys/registry';
-import { Button, Island, IslandSeparator, ToolButton, Truncate, useSidewaysScroll } from '../ui';
+import { Button, Island, IslandSeparator, ToolButton, Truncate, scrollIntoTrack, useSidewaysScroll } from '../ui';
 
 /**
  * The bottom-left island (chrome C): a button per zone that brings it into view, and the keyboard cheat sheet's button.
@@ -19,7 +19,8 @@ export function ZoneJump({ zones, current, onJump, onKeyboardHelp }: { zones: re
   useEffect(() => {
     const element = track.current;
     if (element === null || currentId === undefined) return;
-    const show = () => [...element.children].find((child) => (child as HTMLElement).dataset.zoneId === currentId)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // In the track only: scrollIntoView would scroll the boxes round it too, `overflow: hidden` ones (the app's) as well.
+    const show = () => scrollIntoTrack(element, [...element.children].find((child) => (child as HTMLElement).dataset.zoneId === currentId));
     show();
     globalThis.addEventListener('resize', show);
     return () => globalThis.removeEventListener('resize', show);

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Zone } from '@agent-board/daemon/protocol';
 import { folderLabel } from './folders';
-import { agentStartIn, dropPlace, inFreeDrop, issueScope, issueStartIn, trackerZoneFor } from './place-session';
-import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
+import { agentStartIn, dropPlace, inFreeDrop, issueScope, issueStartIn, quickStart, trackerZoneFor } from './place-session';
+import { AGENT_TILE_SIZE, NEW_AGENT_SIZE } from '@agent-board/daemon/board-layout';
 
 const zone = { id: 'z', x: 1000, y: 1000, width: 800, height: 600 };
 
@@ -44,6 +44,7 @@ describe('agentStartIn', () => {
 
 const zoneOf = (id: string, fields: Partial<Zone> = {}): Zone => ({
   id,
+  boardId: 'brd_test',
   kind: 'unbound',
   repoRoot: null,
   folder: '',
@@ -132,5 +133,11 @@ describe('inFreeDrop', () => {
     expect(inFreeDrop({ layoutMode: 'free', lanes }, { x: 700, y: 40 })).toBe(false);
     expect(inFreeDrop({ layoutMode: 'shelves', lanes: null }, { x: 700, y: 40 })).toBe(false);
     expect(inFreeDrop(undefined, { x: 700, y: 40 })).toBe(false);
+  });
+});
+
+describe('quickStart', () => {
+  it('starts the agent the Agent tool puts in a repo zone as a huddle of its own, where it was put, with no task yet', () => {
+    expect(quickStart('z', { x: 40, y: 60 })).toEqual({ zoneId: 'z', position: { x: 40, y: 60 }, prompt: '', huddleChat: true, ...NEW_AGENT_SIZE });
   });
 });

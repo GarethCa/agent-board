@@ -71,10 +71,11 @@ describe('a status set', () => {
 
 describe('a start with a prefab', () => {
   it('takes a chat only with a prefab, and nothing the prefab sets', () => {
-    expect(checkPrefabStart('Ticket', 'lead', undefined)).toBe('lead');
+    expect(checkPrefabStart('Huddle', 'lead', undefined)).toBe('lead');
     expect(checkPrefabStart(undefined, undefined, 'model')).toBeUndefined();
     expect(() => checkPrefabStart(undefined, 'lead', undefined)).toThrow('give a prefab too');
-    expect(() => checkPrefabStart('Ticket', 'boss', undefined)).toThrow('chat is implementer or lead');
+    expect(() => checkPrefabStart('Huddle', 'boss', undefined)).toThrow('chat is implementer or lead');
     expect(() => checkPrefabStart('Pair', undefined, 'model')).toThrow("model is the prefab's to set");
+    expect(() => checkPrefabStart('Pair', undefined, 'solo')).toThrow('a prefab starts its own tiles, so solo has nothing to change there: drop solo, or the prefab');
   });
 });

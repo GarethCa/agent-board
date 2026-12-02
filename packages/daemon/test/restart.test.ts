@@ -183,6 +183,67 @@ describe('restartDaemon', () => {
   });
 });
 
+describe("a crew member's finish, across a restart", () => {
+  /** Connects as the agent `sessionId`, told `Print your board identity`: its board token presented, as its CLI does. */
+  async function sideOf(daemon: Awaited<ReturnType<typeof startTestDaemon>>, client: Awaited<ReturnType<typeof connectTestClient>>, recorder: ReturnType<typeof recordEvents>, sessionId: string) {
+    await client.call('session.attach', { sessionId });
+    await recorder.waitForText(sessionId, ':end\r\n');
+    const token = /identity:(.*):end\r\n/.exec(recorder.screenText(sessionId))![1]!;
+    const connection = await connectTestClient(daemon);
+    await connection.call('board.identify', { token });
+    return { token, connection };
+  }
+
+  it('is not told its orchestrator again once the daemon is back', async () => {
+    const [dataDir, home] = [tempDataDir(), tempDataDir()];
+    // Every message plays the scenario again, so an agent resumed can be asked for its new token.
+    const options = () => daemonOptions(dataDir, home, 'orchestrate', { agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home, idleNotifyMs: 200, repeat: true }) });
+    const first = await startTestDaemon(options());
+    const client = await connectTestClient(first);
+    const recorder = recordEvents(client);
+    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0 });
+    const lead = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Print your board identity', name: 'lead', ...SIZE });
+    const leadSide = await sideOf(first, client, recorder, lead.sessionId);
+    const member = await leadSide.connection.call('orchestrator.spawn', { token: leadSide.token, prompt: 'Print your board identity', name: 'fixer' });
+    const memberSide = await sideOf(first, client, recorder, member.sessionId);
+    // A second member, not finished: its flag after the restart is the marker.
+    const helper = await leadSide.connection.call('orchestrator.spawn', { token: leadSide.token, prompt: 'Print your board identity', name: 'helper' });
+    const helperBefore = await sideOf(first, client, recorder, helper.sessionId);
+    await untilState(recorder, member.sessionId, 'idle');
+    await memberSide.connection.call('board.setStatus', { token: memberSide.token, summary: 'PR #12 is open', done: true });
+    await recorder.waitForText(lead.sessionId, 'finished: PR #12 is open');
+
+    await restartDaemon(dataDir, { start: () => void startTestDaemon(options()) });
+    const after = await connectDaemon(daemonPaths(dataDir).socket);
+    onTestFinished(() => after.close());
+    const afterRecorder = recordEvents(after);
+    for (let tries = 0; tries < 200; tries++) {
+      const back = (await after.call('agent.list')).filter((each) => each.endedAt === null && (each.state === 'idle' || each.state === 'waiting'));
+      if (back.length === 3) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const resumed = (await after.call('agent.list')).find((each) => each.sessionId === member.sessionId)!;
+    expect(resumed.workFinishedAt).not.toBeNull();
+    await after.call('session.attach', { sessionId: lead.sessionId });
+    await after.call('session.attach', { sessionId: helper.sessionId });
+
+    // The helper, asked for its new token, raises a flag: it comes alone, the finish told before the restart.
+    await after.call('agent.answer', { sessionId: helper.sessionId, text: 'Print your board identity' });
+    let token: string | undefined;
+    for (let tries = 0; tries < 200 && token === undefined; tries++) {
+      token = [...afterRecorder.screenText(helper.sessionId).matchAll(/identity:(.*?):end\r\n/g)].map((m) => m[1]!).find((each) => each !== helperBefore.token);
+      if (token === undefined) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const helperAfter = await connectDaemon(daemonPaths(dataDir).socket);
+    onTestFinished(() => helperAfter.close());
+    await helperAfter.call('board.identify', { token: token! });
+    await untilState(afterRecorder, helper.sessionId, 'idle');
+    await helperAfter.call('board.needsYou', { token: token!, reason: 'one more thing' });
+    await afterRecorder.waitForText(lead.sessionId, 'needs you: one more thing');
+    expect(afterRecorder.screenText(lead.sessionId)).not.toMatch(/\) finished[.:]/);
+  });
+});
+
 describe('restartDaemon, when something goes wrong', () => {
   it('says so when another build answers after the stop, as an app still open on it would start', async () => {
     const [dataDir, home] = [tempDataDir(), tempDataDir()];

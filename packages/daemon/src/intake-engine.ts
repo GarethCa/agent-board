@@ -56,7 +56,7 @@ export interface IntakeOutcomeResult {
   reason: string;
 }
 
-/** What one kind of outcome does with an item that reached it: a ticket's starts one, a queue's adds a job. */
+/** What one kind of outcome does with an item that reached it: a huddle's starts one, a queue's adds a job. */
 export type IntakeOutcomeHandler = (input: IntakeOutcomeInput) => IntakeOutcomeResult | Promise<IntakeOutcomeResult>;
 
 export type IntakeDeciders = Partial<Record<IntakeDeciderKind, IntakeDecider>>;
@@ -102,6 +102,9 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
  * rejects then too, so work that pays no heed to its signal holds up neither the item past its time nor the engine as
  * it stops.
  */
+/** A step that ran past its time: its work may still finish, and do what it does, after the item has moved on. */
+class Overrun extends Error {}
+
 async function guarded<T>(work: (signal: AbortSignal) => T | Promise<T>, clock: Clock, limit: number, outer: AbortSignal): Promise<T> {
   const step = new AbortController();
   let stop = () => {};
@@ -109,7 +112,7 @@ async function guarded<T>(work: (signal: AbortSignal) => T | Promise<T>, clock: 
   const overrun = new Promise<never>((_, reject) => {
     cancel = clock.setTimer(() => {
       step.abort();
-      reject(new Error(`it took longer than ${Math.round(limit / 1000)} s`));
+      reject(new Overrun(`it took longer than ${Math.round(limit / 1000)} s`));
     }, limit);
     stop = () => {
       step.abort();
@@ -194,7 +197,12 @@ export interface IntakeEngineOptions {
   stepTimeoutMs?: number;
 }
 
-const held: IntakeOutcomeHandler = ({ reason }) => ({ status: 'held', reason });
+/** A reason headed by the hold node's tag (`config.tag`), when it has one: what the user sees first at Your OK. */
+const tagged = (node: IntakeOutcomeNode | null, reason: string) => {
+  const tag = typeof node?.config.tag === 'string' ? node.config.tag.trim() : '';
+  return tag === '' || reason.startsWith(`⚠ ${tag}`) ? reason : `⚠ ${tag}: ${reason}`;
+};
+const held: IntakeOutcomeHandler = ({ node, reason }) => ({ status: 'held', reason: tagged(node, reason) });
 const dropped: IntakeOutcomeHandler = ({ reason }) => ({ status: 'dropped', reason });
 
 /** The trail's last step for an item the flow ends by itself, at no node of its graph. */
@@ -238,7 +246,9 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
     } catch (error) {
       // The engine stopped or the flow went: the item stays where it was, and the next start holds it for the user's OK.
       if (signal.aborted) return;
-      result = { status: 'held', reason: `it could not be routed: ${message(error)}` };
+      // A huddle or job can't be called back once asked for, so one that overran may still come: the user checks first.
+      const mayHave = error instanceof Overrun && (target?.outcome === 'huddle' || target?.outcome === 'queue');
+      result = { status: 'held', reason: mayHave ? `it may have been routed, as ${message(error)}: check before you let it go on` : `it could not be routed: ${message(error)}` };
     }
     if (signal.aborted && store.item(item.id) === undefined) return;
     const outcome: IntakeOutcomeKind = target?.outcome ?? 'hold';
@@ -269,7 +279,7 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
         // Holding or dropping again changes nothing, so the item ends there as it would have.
         const handler = outcomes[node.outcome];
         if (handler === held || handler === dropped) return finish(onFlow, item, node, lastReason(item.id) || 'it went on after the daemon stopped', signal);
-        // The daemon stopped as it routed the item: it may have made its ticket already, so it waits for the user's OK.
+        // The daemon stopped as it routed the item: it may have made its huddle already, so it waits for the user's OK.
         store.log(flow.id, 'interrupted', null, `${item.title} was being routed when the daemon stopped: it waits for your OK`);
         return finish(onFlow, item, null, 'the daemon stopped while it was being routed', signal);
       }
@@ -299,7 +309,8 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
       for (;;) {
         if (controller.signal.aborted) return;
         const flow = store.flow(flowId);
-        if (flow === undefined || flow.paused) return;
+        // A draft runs nothing until the user keeps it.
+        if (flow === undefined || flow.paused || flow.draft !== null) return;
         const next = store.next(flowId);
         if (next === undefined) return;
         current = next.item.id;
@@ -354,6 +365,7 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
      */
     put(flowId: string, sourceId: string, raw: IntakeItemInput): IntakeItemSummary {
       const flow = store.mustFlow(flowId);
+      if (flow.draft !== null) throw new Error(`intake flow ${flowId} is a draft: it takes no items until it is kept`);
       const source = flow.graph.sources.find((each) => each.id === sourceId);
       if (source === undefined) throw new Error(`intake flow ${flowId} has no source ${sourceId}`);
       const input = intakeItemInput(raw);

@@ -81,8 +81,8 @@ export interface SpotlightProps<C> {
   zones: readonly Zone[];
   /** The board's session windows, listed first under the Simplified design; the other windows have none. */
   windows?: SessionWindows;
-  /** The items on tickets' own boards, found once something is typed; the other windows have none. */
-  ticketItems?: readonly BoardItem[];
+  /** The items on huddles' own boards, found once something is typed; the other windows have none. */
+  huddleItems?: readonly BoardItem[];
   /** Where ⌘K was pressed: `at`, the element it was pressed in (the page's host, for a web tab's page). */
   placeOf(at: Element | null): SpotlightPlace<C>;
   /**
@@ -177,7 +177,7 @@ export function focusKeeper(at: Element | null): () => void {
  * window's: the board's shows the tile or switches the view in focus (`BoardSpotlight`), a popped-out window switches
  * its session (`PopOutSpotlight`).
  */
-export function Spotlight<C>({ ref, agents, shells, zones, windows, ticketItems, placeOf, onPick, canStartAgent, onNewAgent, onCrew }: SpotlightProps<C>) {
+export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems, placeOf, onPick, canStartAgent, onNewAgent, onCrew }: SpotlightProps<C>) {
   const prefabs = usePrefabs();
   const waiting = usePrefabDrafts().drafts;
   const drafts = useMemo(() => waiting.map((draft) => ({ id: draft.id, name: draft.prefab.name, drafter: draft.drafter.name })), [waiting]);
@@ -228,8 +228,8 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, ticketItems,
   const reviewed = useMemo(() => reviewedPullRequests(rounds, agents), [rounds, agents]);
   const groups = useMemo(
     () =>
-      spotlightGroups(query, { agents, shells: shells ?? [], zones, shows, windows: listedWindows, current, canStartAgent, prefabs, drafts, simplified, windowsListed: simplified || dock !== 'all', ticketItems, openPullRequests, pastedPullRequest, reviewed }),
-    [query, agents, shells, zones, shows, listedWindows, current, canStartAgent, prefabs, drafts, simplified, dock, ticketItems, openPullRequests, pastedPullRequest, reviewed],
+      spotlightGroups(query, { agents, shells: shells ?? [], zones, shows, windows: listedWindows, current, canStartAgent, prefabs, drafts, simplified, windowsListed: simplified || dock !== 'all', huddleItems, openPullRequests, pastedPullRequest, reviewed }),
+    [query, agents, shells, zones, shows, listedWindows, current, canStartAgent, prefabs, drafts, simplified, dock, huddleItems, openPullRequests, pastedPullRequest, reviewed],
   );
   const rows = groups.flatMap((group) => group.rows);
   const place = opened?.place;

@@ -104,6 +104,7 @@ const EXTRAS: Record<GalleryState, { harness: Harness; name: string } & Partial<
 /** An agent in `state`, with what that state's gallery tile carries besides it: for the gallery and the sample board. */
 export const galleryAgent = (state: AgentState): Agent => ({
   sessionId: `gallery-${state}`,
+  boardId: 'brd_gallery',
   zoneId: 'gallery',
   repoRoot: '/code/gallery',
   position: null,
@@ -161,8 +162,8 @@ export const galleryAgent = (state: AgentState): Agent => ({
   plainFolder: false,
   spawnedBy: null,
   orphanedFrom: null,
-  ticket: null,
-  ticketChat: false,
+  huddle: null,
+  huddleChat: false,
   ledBy: null,
   unsent: null,
   untypedPrompt: null,
@@ -273,6 +274,7 @@ const LONG_DESCRIPTION: Agent = {
  */
 export const START: AgentStart = {
   sessionId: 'gallery-start',
+  boardId: 'brd_gallery',
   zoneId: 'gallery',
   position: null,
   name: 'Pick a cache',
@@ -280,6 +282,7 @@ export const START: AgentStart = {
   model: 'opus',
   effort: null,
   spawnedBy: null,
+  huddleChat: false,
   steps: [{ kind: 'worktree', state: 'now', detail: null }],
   error: null,
   confirm: false,
@@ -359,6 +362,7 @@ const HOOKS_SILENT: Agent = {
 /** A shell tile split in two, one of its panes ended. */
 export const SHELL: Shell = {
   id: 'gallery-shell',
+  boardId: 'brd_gallery',
   zoneId: 'gallery',
   position: null,
   name: 'Run the dev server',

@@ -52,7 +52,7 @@ export function graphFromStarts(prefab: Pick<CrewPrefab, 'members' | 'roundLimit
     return id;
   };
   const prompt = freeId('prompt');
-  const ticket = prefab.onBoard === 'ticket' ? freeId('ticket') : null;
+  const ticket = prefab.onBoard === 'huddle' ? freeId('ticket') : null;
   const end = freeId('end');
   const firsts = prefab.members.filter((member) => member.starts === 'prompt');
   const first = firsts[0];

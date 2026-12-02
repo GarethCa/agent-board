@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createIntakeStore, intakeHandlers, intakeItemInput, parseIntakeGraph, type IntakeRunner, type IntakeStore } from '../src/intake-flows.ts';
+import { withInstructionCheck } from '../src/intake-nodes.ts';
 import { migrate } from '../src/migrate.ts';
 import type { DaemonEvent, IntakeGraph } from '../src/protocol.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
@@ -98,7 +99,7 @@ describe('the intake store and its methods', () => {
     db = new DatabaseSync(':memory:');
     db.exec('PRAGMA foreign_keys = ON');
     migrate(db);
-    db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1)");
+    db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))");
     clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
     store = createIntakeStore(db, clock);
     events = [];
@@ -112,7 +113,8 @@ describe('the intake store and its methods', () => {
 
   it('saves a flow per zone, reads it back, changes it and deletes it, each change logged with who made it', async () => {
     const made = await call('intake.save', { zoneId: 'z', name: 'Support inbox', graph: GRAPH });
-    expect(made).toMatchObject({ zoneId: 'z', name: 'Support inbox', version: 1, paused: false, graph: GRAPH, savedBy: { kind: 'user' } });
+    // A new flow checks for instruction-like text first.
+    expect(made).toMatchObject({ zoneId: 'z', name: 'Support inbox', version: 1, paused: false, graph: withInstructionCheck(GRAPH), savedBy: { kind: 'user' } });
     expect(made.id).toMatch(/^intake:/);
     expect(await call('intake.get', { id: made.id })).toEqual(made);
     expect((await call('intake.list', { zoneId: 'z' })).flows).toEqual([made]);
@@ -123,7 +125,7 @@ describe('the intake store and its methods', () => {
     graph.nodes[2]!.name = 'Ask me';
     const changed = await call('intake.save', { id: made.id, baseVersion: 1, name: 'Support', graph });
     expect(changed).toMatchObject({ version: 2, name: 'Support', updatedAt: '2026-11-29T09:00:01.000Z' });
-    expect((await call('intake.get', { id: made.id, version: 1 })).graph).toEqual(GRAPH);
+    expect((await call('intake.get', { id: made.id, version: 1 })).graph).toEqual(withInstructionCheck(GRAPH));
     expect((await call('intake.get', { id: made.id })).graph).toEqual(graph);
 
     const log = (await call('intake.log', { flowId: made.id })).lines;
@@ -199,7 +201,7 @@ describe('the intake store and its methods', () => {
     clock = createFakeClock(new Date('2026-11-28T23:30:00Z'));
     store = createIntakeStore(db, clock);
     const flow = store.create('z', 'Inbox', GRAPH, { kind: 'user' });
-    store.endItem(store.addItem(flow.id, 'hook', ITEM).id, 'routed', 'ticket', 'made a ticket');
+    store.endItem(store.addItem(flow.id, 'hook', ITEM).id, 'routed', 'huddle', 'started a huddle');
     clock.advance(60 * 60 * 1000);
     const ends = ['routed', 'routed', 'held', 'dropped'] as const;
     for (const status of ends) store.endItem(store.addItem(flow.id, 'hook', ITEM).id, status, 'drop', 'why');
@@ -245,7 +247,7 @@ describe('the intake store and its methods', () => {
     const routed = store.addItem(flow.id, 'hook', ITEM).id;
     const held = store.addItem(flow.id, 'hook', ITEM).id;
     store.endItem(dropped, 'dropped', 'drop', 'spam');
-    store.endItem(routed, 'routed', 'ticket', 'ticket');
+    store.endItem(routed, 'routed', 'huddle', 'huddle');
     store.endItem(held, 'held', 'hold', 'yours');
     const day = 24 * 60 * 60 * 1000;
     clock.advance(7 * day - 1);

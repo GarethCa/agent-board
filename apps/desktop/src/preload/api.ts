@@ -1,5 +1,5 @@
 import type {
-  TicketWatchChange,
+  HuddleWatchChange,
   Agent,
   LaunchSettings,
   Crew,
@@ -86,7 +86,7 @@ import type {
   WindowOwner,
   PaneLayout,
   Shell,
-  TicketBoardPlace,
+  HuddleBoardPlace,
   TileMove,
   TranscriptChunk,
   ToolCheck,
@@ -137,8 +137,9 @@ import type {
   DocumentContent,
   DocumentSummary,
   LayoutMeasured,
-  TicketArrangeResult,
-  TicketChatKind,
+  HuddleArrangeResult,
+  HuddleChatKind,
+  NewAgentsOn,
 } from '@agent-board/daemon/protocol';
 import type { Placement, Surface, WindowLayout } from '@agent-board/daemon/window-layout';
 import type { Appearance } from '../shared/appearance';
@@ -762,8 +763,9 @@ export const ORCHESTRATOR_IPC = {
   exportPrefab: 'orchestrator:export-prefab',
   stopCrew: 'orchestrator:stop-crew',
   crewRound: 'orchestrator:crew-round',
-  setTicketChat: 'orchestrator:set-ticket-chat',
-  arrangeTicket: 'orchestrator:arrange-ticket',
+  setHuddleChat: 'orchestrator:set-huddle-chat',
+  setNewAgentsOn: 'orchestrator:set-new-agents-on',
+  arrangeHuddle: 'orchestrator:arrange-huddle',
   drafts: 'orchestrator:prefab-drafts',
   openDraft: 'orchestrator:open-prefab-draft',
   removeDraft: 'orchestrator:remove-prefab-draft',
@@ -775,13 +777,13 @@ export const ORCHESTRATOR_IPC = {
 /** What the user starts a prefab's crew with. */
 export interface StartPrefabParams {
   name: string;
-  /** Its member on the prompt's first message; a ticket may start on its issue alone. */
+  /** Its member on the prompt's first message; a huddle may start on its issue alone. */
   prompt?: string;
   zoneId: string;
   repo?: string;
   issueId?: string;
   roundLimit?: number;
-  ticketChat?: TicketChatKind;
+  huddleChat?: HuddleChatKind;
 }
 
 /** What orchestrators did and tried: the activity log the daemon keeps. */
@@ -811,16 +813,18 @@ export interface OrchestratorsApi {
   /** Starts a crew from the prefab `name` as the user: its member on the prompt gets `prompt`. */
   /**
    * Starts a crew from the prefab `name` as the user: its member on the prompt gets `prompt`. For a prefab that starts
-   * inside a ticket tile, `issueId` is its ticket and `ticketChat` who builds it, in place of the prefab's choice.
+   * inside a huddle, `issueId` is its issue and `huddleChat` who builds it, in place of the prefab's choice.
    */
   startPrefab(params: StartPrefabParams): Promise<PrefabStarted>;
   /**
-   * Makes a ticket's chat its implementer, which builds, or its own lead, which starts a builder helper: now if it is at
+   * Makes a huddle's chat its implementer, which builds, or its own lead, which starts a builder helper: now if it is at
    * a hand-off, else at its next one (`Agent.chatSwitch` says it waits). Asking for its kind drops a switch that waits.
    */
-  setTicketChat(sessionId: string, kind: TicketChatKind): Promise<Agent>;
-  /** Lays out a ticket's own board, as the user: its chat and helpers beside its items. Nothing on the main board moves. */
-  arrangeTicket(ticket: string): Promise<TicketArrangeResult>;
+  setHuddleChat(sessionId: string, kind: HuddleChatKind): Promise<Agent>;
+  /** Where the agents a huddle (its chat or a helper's `sessionId`) starts go: inside it, or on the main board. Answers its chat. */
+  setNewAgentsOn(sessionId: string, on: NewAgentsOn): Promise<Agent>;
+  /** Lays out a huddle's own board, as the user: its chat and helpers beside its items. Nothing on the main board moves. */
+  arrangeHuddle(huddle: string): Promise<HuddleArrangeResult>;
   /** Asks for a `.crew.json` file and reads it as the library does: the prefab, or null if none was picked. Adds nothing. */
   importPrefab(): Promise<CrewPrefab | null>;
   /** Stops the running crew's loop, as the user: nothing more is handed on. Its agents stay as they are. */
@@ -873,8 +877,8 @@ export const ITEM_IPC = {
 } as const;
 
 export interface ItemsApi {
-  /** Every item on the main board, lowest first; with `ticket`, a ticket chat's session id, every item on that ticket's own board. */
-  list(ticket?: string): Promise<BoardItem[]>;
+  /** Every item on the main board, lowest first; with `huddle`, a huddle chat's session id, every item on that huddle's own board. */
+  list(huddle?: string): Promise<BoardItem[]>;
   /** Adds an item on top of the others. */
   create(params: CreateItemParams): Promise<BoardItem>;
   /** Changes the fields of an item that `params` gives. */
@@ -990,7 +994,7 @@ export const AGENT_IPC = {
   readDoc: 'agent:readDoc',
   setName: 'agent:setName',
   move: 'agent:move',
-  placeOnTicket: 'agent:placeOnTicket',
+  placeOnHuddle: 'agent:placeOnHuddle',
   /** Takes the agent the user last asked to open from outside the window (a notification), if any. */
   takeOpenRequest: 'agent:takeOpenRequest',
   /** main → renderer: the user asked to open an agent; take it with `takeOpenRequest`. */
@@ -1119,9 +1123,9 @@ export interface AgentsApi {
   setPinnedExpanded(sessionId: string, pinned: boolean): Promise<Agent>;
   /** Sets the agent's reasoning effort, and says when it takes it: now, after its turn, or on its next restart. */
   setEffort(sessionId: string, effort: Effort | null): Promise<{ agent: Agent; applies: EffortApplies }>;
-  /** Changes a ticket's watches (its chat's, or a helper's ticket's): those named and how often, leaving the rest. */
-  setWatches(sessionId: string, change: TicketWatchChange): Promise<Agent>;
-  /** Marks a ticket's watch news read, as its tile's Read does: its news and its ask clear. */
+  /** Changes a huddle's watches (its chat's, or a helper's huddle's): those named and how often, leaving the rest. */
+  setWatches(sessionId: string, change: HuddleWatchChange): Promise<Agent>;
+  /** Marks a huddle's watch news read, as its tile's Read does: its news and its ask clear. */
   readWatches(sessionId: string): Promise<Agent>;
   /**
    * Gives the agent a role, as typed (a built-in one or any name), or none with null. Only its role changes, unless
@@ -1137,8 +1141,8 @@ export interface AgentsApi {
   setName(sessionId: string, name: string): Promise<Agent>;
   /** Moves the agent's tile within its zone, into any other, or out onto the board (`zoneId` null). */
   move(sessionId: string, move: TileMove): Promise<Agent>;
-  /** Moves the tile of a ticket's helper, or of its chat, on that ticket's own board; its main-board tile stays. */
-  placeOnTicket(sessionId: string, place: TicketBoardPlace): Promise<Agent>;
+  /** Moves the tile of a huddle's helper, or of its chat, on that huddle's own board; its main-board tile stays. */
+  placeOnHuddle(sessionId: string, place: HuddleBoardPlace): Promise<Agent>;
   /** Calls `listener` whenever an agent changes or is deleted. Returns the unsubscribe function. */
   onChanged(listener: (change: AgentChange) => void): () => void;
   /**
@@ -1462,7 +1466,7 @@ export type BoardRequest =
   | { kind: 'agent'; sessionId: string; action: BoardAgentAction };
 
 /** What a popped-out agent's menu asks the board to do for it, as its tile's menu would there. */
-export type BoardAgentAction = 'delete' | 'stop' | 'restart' | 'restart-with' | 'wake' | 'schedule' | 'link-issue' | 'save-prefab' | 'open-review' | 'ticket-board' | 'close-ticket';
+export type BoardAgentAction = 'delete' | 'stop' | 'restart' | 'restart-with' | 'wake' | 'schedule' | 'link-issue' | 'save-prefab' | 'open-review' | 'huddle-board' | 'close-huddle';
 
 /**
  * What switching a popped-out window did: it shows the session now, the session was out in another OS window already

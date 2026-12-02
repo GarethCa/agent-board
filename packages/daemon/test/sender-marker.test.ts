@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { handoffLine } from '../src/handoff-text.ts';
 import { HAND_OFF_HEAD, SEND_TRAILER } from '../src/protocol.ts';
-import { BOARD_LEAD, clockName, markClock, markSender, readSender, sendTrailer } from '../src/sender-marker.ts';
+import { BOARD_LEAD, clockName, markClock, markIntake, markSender, OWN_MARK, ownLeadingMark, readSender, sendTrailer, withOwnMark } from '../src/sender-marker.ts';
 
 describe('markSender', () => {
   it('heads the message with its kind, sender and ref, on its first line', () => {
@@ -32,6 +32,38 @@ describe('markClock', () => {
   });
 });
 
+describe('ownLeadingMark', () => {
+  const own = withOwnMark({});
+
+  it('is the daemon’s own mark a text starts with, with its space, to move ahead of what the board puts in front', () => {
+    const marked = markIntake('Webhook', 'intake:abc-1', 'A new item');
+    expect(ownLeadingMark(own, marked)).toBe('⟨intake from Webhook · flow:abc-1⟩ ');
+    expect(ownLeadingMark(own, marked) + 'You are the implementer.\n\nA new item').toSatisfy((text: string) => readSender(text).from?.kind === 'intake');
+    expect(ownLeadingMark(own, markClock('Check in', 'c0ffee12', 'Check in'))).toBe('⟨clock from Check in · item:c0ffee12⟩ ');
+  });
+
+  it('is nothing without the flag only the daemon sets: a caller’s mark, an intake one too, stays where it put it', () => {
+    const marked = markIntake('Webhook', 'intake:abc-1', 'A new item');
+    expect(ownLeadingMark({ prompt: marked }, marked)).toBe('');
+    expect(ownLeadingMark(JSON.parse(JSON.stringify(own)), marked)).toBe('');
+    expect(ownLeadingMark({ [String(OWN_MARK)]: true }, marked)).toBe('');
+    expect(ownLeadingMark(undefined, marked)).toBe('');
+  });
+
+  it('flags a copy, never the params it is given', () => {
+    const asked = { prompt: 'Fix it' };
+    expect(ownLeadingMark(withOwnMark(asked), markIntake('Webhook', 'intake:abc-1', 'Fix it'))).not.toBe('');
+    expect(ownLeadingMark(asked, markIntake('Webhook', 'intake:abc-1', 'Fix it'))).toBe('');
+  });
+
+  it('is nothing for a message’s mark, a text with no mark at its start, or a mark whose ref is of the wrong kind', () => {
+    expect(ownLeadingMark(own, markSender('send', 'Captain', 'agent:944e1234', 'Fix it'))).toBe('');
+    expect(ownLeadingMark(own, 'Fix it ⟨send from a · agent:1⟩')).toBe('');
+    expect(ownLeadingMark(own, '⟨intake from x · agent:1⟩ hi')).toBe('');
+    expect(ownLeadingMark(own, '[agent-board] a notice')).toBe('');
+  });
+});
+
 describe('readSender', () => {
   describe('of the messages no agent sent', () => {
     it("reads a clock's run as the clock's, by its name and ref, not the user's", () => {
@@ -39,6 +71,12 @@ describe('readSender', () => {
         text: 'Check the crew',
         from: { ref: 'item:c0ffee12', name: 'Master check-in', kind: 'clock' },
       });
+    });
+
+    it("reads an item an intake flow took in as the flow's, by its source's name and the flow's ref", () => {
+      const marked = markIntake('Slack ⟨#bugs⟩', 'intake:5f0c-11aa', 'A new item');
+      expect(marked).toBe('⟨intake from Slack #bugs · flow:5f0c-11aa⟩ A new item');
+      expect(readSender(marked)).toEqual({ text: 'A new item', from: { ref: 'flow:5f0c-11aa', name: 'Slack #bugs', kind: 'intake' } });
     });
 
     it("reads the board's own notice as the board's, without its lead", () => {
@@ -51,6 +89,8 @@ describe('readSender', () => {
     it("keeps as the user's a mark whose kind and ref don't match, and a lead anywhere but the start", () => {
       expect(readSender('⟨clock from Check-in · agent:944e1234⟩ Hi').from).toBeUndefined();
       expect(readSender('⟨send from Captain · item:944e1234⟩ Hi').from).toBeUndefined();
+      expect(readSender('⟨intake from Slack · agent:944e1234⟩ Hi').from).toBeUndefined();
+      expect(readSender('⟨send from Captain · flow:944e1234⟩ Hi').from).toBeUndefined();
       expect(readSender('See [agent-board] From lead').from).toBeUndefined();
     });
   });

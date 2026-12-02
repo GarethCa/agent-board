@@ -517,6 +517,19 @@ describe('a running crew', () => {
     expect(board.news.at(-1)).toEqual({ sessionId: 'impl-1', kind: 'round', detail: 'round 1 of 3: review (round 1), design (round 1) reviewing' });
   });
 
+  it('drives its builder and its reviewers until it stops', async () => {
+    const board = crewBoard();
+    const { builder, crew } = startCrew(board, pair(), 'lead-1');
+    expect(board.loop.drives(builder.sessionId)).toBe(true);
+    await board.handOff(builder.sessionId);
+    expect(board.loop.drives('reviewer-1')).toBe(true);
+    expect(board.loop.drives('lead-1')).toBe(false);
+
+    await board.loop.handlers(userAccess)['orchestrator.stopCrew']({ crewId: crew.id }, NO_CONNECTION);
+    expect(board.loop.drives(builder.sessionId)).toBe(false);
+    expect(board.loop.drives('reviewer-1')).toBe(false);
+  });
+
   it('starts no more reviewers once stopped while the first was starting', async () => {
     const board = crewBoard();
     const { builder, crew } = startCrew(board, trio());
@@ -851,6 +864,18 @@ describe('a crew run along its prefab’s graph', () => {
     board.tick();
     return board.update(sessionId, { state: 'idle', workFinishedAt: board.now().toISOString(), lastMessage: said });
   };
+
+  it('drives each member it started along its graph, until it stops', async () => {
+    const board = crewBoard();
+    const { builder: impl, crew } = startCrew(board, fanIn());
+    await board.handOff(impl.sessionId);
+    const members = board.spawned.map((each) => each.sessionId);
+    expect(members).toHaveLength(2);
+    expect(members.map((sessionId) => board.loop.drives(sessionId))).toEqual([true, true]);
+
+    await board.loop.handlers(userAccess)['orchestrator.stopCrew']({ crewId: crew.id }, NO_CONNECTION);
+    expect([impl.sessionId, ...members].map((sessionId) => board.loop.drives(sessionId))).toEqual([false, false, false]);
+  });
 
   it('decides a loop gate once both its reviewers report, or at its timeout without the one missing, whose word comes late', async () => {
     const board = crewBoard();
@@ -1750,6 +1775,20 @@ describe('a crew of two makers, on its crew branch', () => {
     expect(unopened.flags.at(-1)!.reason).toMatch(/but the pull request of the crew branch impl-branch-crew couldn't be opened \(gh is not signed in\): open it yourself$/);
   });
 
+  it('sends on a maker’s hand-off the same as before once its merge failed, as the flag asks', async () => {
+    const board = crewBoard({ crewBranches: { merges: { 'ui-branch': [{ error: 'index.lock exists' }] } } });
+    await toTheEnd(board);
+    expect(board.flags.at(-1)!.reason).toMatch(/merge it there yourself, then have ui hand off again$/);
+    // The user merges it and has ui hand off again: the same hand-off goes on, and the merge is made this time.
+    await board.update('reviewer-1', { state: 'running', workFinishedAt: null });
+    board.tick();
+    await board.handOff('reviewer-1');
+    expect(board.loop.list()[0]!.reviewers.map((each) => each.name)).toEqual(['check (round 1)', 'check (round 2)']);
+    await board.review('reviewer-3', APPROVE);
+    expect(board.git.filter((each) => each === 'merge ui-branch')).toHaveLength(2);
+    expect(board.loop.list()[0]).toMatchObject({ stopped: 'ready-to-merge' });
+  });
+
   it('removes its crew worktree at a done end, keeping its branch, and opens no pull request', async () => {
     const board = crewBoard({ crewBranches: {} });
     await toTheEnd(board, 'done');
@@ -1997,6 +2036,29 @@ describe('non-makers sharing the crew worktree', () => {
     expect(board.spawned.some((each) => each.params.name === 'ui')).toBe(true);
   });
 
+  it('asks the builder at the merge’s wait when the time passes while the step that holds the merge is under way', async () => {
+    const worktree = sharedWorktree();
+    const board = crewBoard({ shared: worktree, crewBranches: {} });
+    const { builder: design, crew } = startCrew(board, sharersBesideMakers());
+    await board.loop.idle();
+    board.tick();
+    await board.handOff(design.sessionId);
+    const impl = board.spawned.find((each) => each.params.name === 'impl')!;
+    // The clock passes the 30 minutes as the step that holds the merge says so: after it looked at the time, before
+    // it set a timer.
+    const push = board.news.push.bind(board.news);
+    board.news.push = (...items) => {
+      if (items.some((each) => each.detail === 'the merge into the crew branch waits for plan')) board.clock.advance(31 * MINUTES);
+      return push(...items);
+    };
+    board.tick();
+    await board.handOff(impl.sessionId);
+    await board.loop.idle();
+    expect(board.flags.at(-1)!.reason).toBe(
+      `The Graph crew waited 30 min to merge into its crew branch, for plan: Merge now, Wait longer (agent-board crew round crew:${crew.id}), or Stop crew (agent-board crew stop crew:${crew.id})`,
+    );
+  });
+
   it('waits for the merge on uncommitted files it touches, by their owner', async () => {
     const worktree = sharedWorktree();
     const board = crewBoard({ shared: worktree, crewBranches: { merges: { 'impl-branch': [{ waits: ['plans/steps.md'] }, { merged: true, files: [] }] } } });
@@ -2170,6 +2232,57 @@ describe('non-makers sharing the crew worktree', () => {
     expect(runNow().turns!.design).toEqual(open.next);
   });
 
+  it('blames no crewmate’s write on a hand-off with no turn of its own, and sends a hand-off after told notes alone to no one', async () => {
+    const worktree = sharedWorktree();
+    const board = crewBoard({ shared: worktree, crewBranches: {} });
+    const { builder: design } = startCrew(board, twoSharers());
+    await board.loop.idle();
+    // design writes into plan's paths mid-turn: its harness says so, and the clash note reaches it mid-turn, beginning no turn.
+    worktree.write('docs/spec.md', 'plans/steps.md');
+    board.loop.edited(design.sessionId, [join(design.worktree, 'plans', 'steps.md')]);
+    await board.loop.idle();
+    board.tick();
+    await board.handOff(design.sessionId);
+    expect(board.spawned).toHaveLength(1);
+    const plan = board.spawned[0]!;
+    const sent = board.delivered.length;
+
+    // plan writes its own and ends its turn, its hand-off not taken yet; design then plays the note's turn and hands off.
+    worktree.write('plans/more.md');
+    await board.update(plan.sessionId, { state: 'idle' });
+    await board.update(design.sessionId, { state: 'running', workFinishedAt: null });
+    board.tick();
+    await board.handOff(design.sessionId);
+    expect(board.loop.list()[0]!.clashes).toEqual([{ path: 'plans/steps.md', by: 'design', owner: 'plan', at: expect.any(String) }]);
+    // A turn that answered told notes alone has nothing new for plan.
+    expect(board.spawned).toHaveLength(1);
+    expect(board.delivered.slice(sent)).toEqual([]);
+
+    board.tick();
+    await board.handOff(plan.sessionId);
+    expect(worktree.commits.at(-1)).toEqual({ author: 'plan', files: ['plans/more.md', 'plans/steps.md'], message: "plan: plan's work\n\nplans/steps.md has a change by design in it." });
+  });
+
+  it('commits a hand-off after told notes alone, under its name, and sends it to no one', async () => {
+    const worktree = sharedWorktree();
+    const board = crewBoard({ shared: worktree, crewBranches: {} });
+    const { builder: design } = startCrew(board, twoSharers());
+    await board.loop.idle();
+    board.tick();
+    await board.handOff(design.sessionId);
+    const plan = board.spawned[0]!;
+    // plan writes into design's paths: design, told at its idle prompt, keeps the change in that turn and hands off.
+    worktree.write('docs/spec.md');
+    board.loop.edited(plan.sessionId, [join(design.worktree, 'docs', 'spec.md')]);
+    await board.loop.idle();
+    await board.update(design.sessionId, { state: 'running', workFinishedAt: null });
+    board.tick();
+    await board.handOff(design.sessionId);
+    expect(worktree.commits.at(-1)).toEqual({ author: 'impl', files: ['docs/spec.md'], message: "impl: design's work\n\ndocs/spec.md has a change by plan in it." });
+    expect(board.spawned).toHaveLength(1);
+    expect(board.delivered.filter((each) => each.to === plan.sessionId)).toEqual([]);
+  });
+
   it('flags uncommitted work a member’s turn wiped, and Restore puts it back', async () => {
     const worktree = sharedWorktree();
     const board = crewBoard({ shared: worktree, crewBranches: {} });
@@ -2252,6 +2365,105 @@ describe('non-makers sharing the crew worktree', () => {
     expect(board.flags.at(-1)!.reason).toBe(
       `The Graph crew couldn't read its crew worktree to see that it is ready to merge (git status failed): agent-board crew round crew:${crew.id} tries again, and so does the next hand-off to the end`,
     );
+    // Once it can be read again, plan's next hand-off, the same as before, takes the crew to ready.
+    worktree.shared.changed = async () => worktree.changed();
+    await board.update(board.spawned[0]!.sessionId, { state: 'running', workFinishedAt: null });
+    board.tick();
+    await board.handOff(board.spawned[0]!.sessionId);
+    expect(board.loop.list()[0]).toMatchObject({ stopped: 'ready-to-merge' });
+  });
+
+  it('sends on a hand-off the same as before when no board note came between: the user may have asked for it', async () => {
+    const worktree = sharedWorktree();
+    const board = crewBoard({ shared: worktree, crewBranches: {} });
+    const { builder: design } = startCrew(board, twoSharers());
+    await board.loop.idle();
+    board.tick();
+    await board.handOff(design.sessionId);
+    const plan = board.spawned[0]!;
+    await board.update(plan.sessionId, { state: 'idle' });
+    const sent = board.delivered.length;
+    // The user prompts design at its own prompt, which the crew doesn't see, and it hands off the same as before.
+    await board.update(design.sessionId, { state: 'running', workFinishedAt: null });
+    board.tick();
+    await board.handOff(design.sessionId);
+    expect(board.delivered.slice(sent).map((each) => each.to)).toEqual([plan.sessionId]);
+  });
+
+  it('sends on a hand-off it held from ready and asked for again, though the same as before and after a clash note', async () => {
+    const worktree = sharedWorktree();
+    const board = crewBoard({ shared: worktree, crewBranches: {} });
+    const { builder: design } = startCrew(board, twoSharers());
+    await board.loop.idle();
+    board.tick();
+    await board.handOff(design.sessionId);
+    const plan = board.spawned[0]!;
+    // plan writes outside every member's paths and is told so: the crew can't be ready while that change is there.
+    worktree.write('README.md');
+    board.loop.edited(plan.sessionId, [join(design.worktree, 'README.md')]);
+    await board.loop.idle();
+    board.tick();
+    await board.handOff(plan.sessionId);
+    expect(board.told.map((each) => each.text)).toContain("[agent-board] You changed README.md, which is in no member's paths. Write only to your own; say what it needs in your hand-off.");
+    expect(board.loop.list()[0]).toMatchObject({ stopped: null });
+    // The user undoes it and has plan hand off again, as the flag says: the same hand-off goes on this time.
+    worktree.wipe('README.md');
+    await board.update(plan.sessionId, { state: 'running', workFinishedAt: null });
+    board.tick();
+    await board.handOff(plan.sessionId);
+    expect(board.loop.list()[0]).toMatchObject({ stopped: 'ready-to-merge' });
+  });
+
+  it('sends on a hand-off held by a crewmate that couldn’t start, though the same as before and after a clash note', async () => {
+    let refuse = true;
+    const worktree = sharedWorktree();
+    const board = crewBoard({
+      shared: worktree,
+      crewBranches: {},
+      spawn: (params) => {
+        if (params.name === 'plan' && refuse) throw new Error('codex is not set up');
+      },
+    });
+    const { builder: design, crew } = startCrew(board, twoSharers());
+    await board.loop.idle();
+    // design writes into plan's paths, which its hand-off finds: it is told so, and plan can't start.
+    worktree.write('docs/spec.md', 'plans/steps.md');
+    board.tick();
+    await board.handOff(design.sessionId);
+    expect(board.told.map((each) => each.text)).toContain("[agent-board] You changed plans/steps.md, which is in plan's paths. Write only to your own; say what it needs in your hand-off.");
+    expect(board.flags.at(-1)!.reason).toMatch(new RegExp(`couldn't start plan \\(codex is not set up\\): agent-board crew round crew:${crew.id} tries again, and so does impl's next hand-off$`));
+    expect(board.spawned).toEqual([]);
+    // The user sets it up and has design hand off again, as the flag says: the same hand-off goes on this time.
+    refuse = false;
+    await board.update(design.sessionId, { state: 'running', workFinishedAt: null });
+    board.tick();
+    await board.handOff(design.sessionId);
+    expect(board.spawned.map((each) => each.params.name)).toEqual(['plan']);
+  });
+
+  it('takes a change in an idle crewmate’s paths at a hand-off with no turn of its own as a clash by a member not known', async () => {
+    const worktree = sharedWorktree();
+    const board = crewBoard({ shared: worktree, crewBranches: {} });
+    const { builder: design } = startCrew(board, fanOfSharers());
+    await board.loop.idle();
+    board.tick();
+    await board.handOff(design.sessionId);
+    const ui = board.spawned.find((each) => each.params.name === 'ui')!;
+    board.tick();
+    await board.handOff(ui.sessionId);
+    // The user prompts ui at its own prompt, which begins no turn the crew sees, and it writes into design's paths.
+    await board.update(ui.sessionId, { state: 'running', workFinishedAt: null });
+    worktree.write('docs/spec.md');
+    board.tick();
+    await board.handOff(ui.sessionId);
+    expect(board.loop.list()[0]!.clashes).toEqual([{ path: 'docs/spec.md', by: null, owner: 'design', at: expect.any(String) }]);
+    expect(board.news).toContainEqual({ sessionId: design.sessionId, kind: 'crew-clash', detail: "a member changed docs/spec.md, in design's paths, so it stays uncommitted until design hands off" });
+    expect(board.told.filter((each) => each.sessionId === ui.sessionId)).toEqual([]);
+    // design keeps it at its next hand-off: committed under its name, saying a crewmate's change is in it.
+    await board.update(design.sessionId, { state: 'running', workFinishedAt: null });
+    board.tick();
+    await board.handOff(design.sessionId);
+    expect(worktree.commits.at(-1)).toEqual({ author: 'impl', files: ['docs/spec.md'], message: "impl: design's work\n\ndocs/spec.md has a change by another member in it." });
   });
 
   it('takes an edit a symbolic link takes out of the crew worktree as a clash in no member’s paths', async () => {

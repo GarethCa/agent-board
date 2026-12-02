@@ -4,6 +4,7 @@ import { heldPrompts, isProblem, rowTicks, stepsLeftWords, stepsWaitKey, stepsWa
 
 const agent = (sessionId: string, state: AgentState, fields: Partial<Agent> = {}): Agent => ({
   sessionId,
+  boardId: 'brd_test',
   zoneId: 'z1',
   repoRoot: '/code/app',
   position: null,
@@ -62,8 +63,8 @@ const agent = (sessionId: string, state: AgentState, fields: Partial<Agent> = {}
   plainFolder: false,
   spawnedBy: null,
   orphanedFrom: null,
-  ticket: null,
-  ticketChat: false,
+  huddle: null,
+  huddleChat: false,
   ledBy: null,
   startup: null,
   hooksSilent: false,

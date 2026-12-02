@@ -2,7 +2,7 @@
 // and lines turned into the daemon's methods, and what they answer with as text and JSON. Every answer names the queue it
 // came from.
 import { plural } from './text-words.ts';
-import { agentToken, BoardError, BoardRefs, faceOf, itemPlace, readCards, type BoardSession, type BoardView, type ReadFace } from './board-ops.ts';
+import { agentToken, BoardError, BoardRefs, callerHuddle, faceOf, itemPlace, perBoard, readBoardList, readCards, type BoardSession, type BoardView, type ReadFace } from './board-ops.ts';
 import {
   type BoardItem,
   type HistoryVersion,
@@ -152,13 +152,19 @@ export async function newQueue(session: BoardSession, title: string, forUser: bo
   return { text: `Put ${cardLine(refs, item)} beside your tile. ${add} queues a job.`, json: item };
 }
 
-/** `queue ls`: the queues the caller reads. */
-export async function listQueues(session: BoardSession): Promise<BoardView> {
+/** `queue ls`: the queues the caller reads, on its board, or with `all` on every board. */
+export async function listQueues(session: BoardSession, all = false): Promise<BoardView> {
   const items = await session.client.call('board.listQueues', { token: agentToken(session, 'list queues') });
-  const refs = new BoardRefs(await readCards(session));
+  const [board, list] = await Promise.all([readCards(session), readBoardList(session)]);
+  // The queues it reads, with refs worked out on the whole board.
+  const refs = new BoardRefs({ ...board, items }, new BoardRefs(board));
   const make = faceOf(session) === 'mcp' ? '`queue_new` with `title`' : '`agent-board queue new "<title>"`';
-  const none = `No queues you can read. ${make} puts one beside your tile: in a zone, for its agents; on the open board, for all.`;
-  return { text: items.length === 0 ? none : items.map((item) => cardLine(refs, item)).join('\n'), json: items };
+  const none = `No queues you can read on this board. ${make} puts one beside your tile: in a zone, for its agents; on the open board, for all.`;
+  const view = (shown: BoardRefs): BoardView => {
+    const queues = shown.board.items.filter((item) => item.kind === 'queue');
+    return { text: queues.length === 0 ? none : queues.map((item) => cardLine(shown, item)).join('\n'), json: queues };
+  };
+  return perBoard(refs, { ...list, all, face: faceOf(session) }, view, (shown) => shown.board.items.length);
 }
 
 /** What `queue read` shows besides its open rows: one job whole, or the done jobs. */
@@ -284,10 +290,38 @@ export function queueUpdate(input: QueueUpdateInput): QueueUpdate {
   }
 }
 
-/** `queue add|edit|…`: changes the queue `ref` names, and says what it did. */
-export async function updateQueue(session: BoardSession, ref: string, update: QueueUpdate): Promise<BoardView> {
+/**
+ * The queue a take with no queue named takes from: the one agents' queue, not set to No agents, where the caller is. On
+ * a huddle's own board (its chat or a helper) that is a queue on that board; otherwise one in the caller's zone, or for
+ * a loose tile, one loose on the main board. Unlike a crew's queue (`crewQueue`), which is always a zone's, a loose
+ * queue counts: a loose agent reads it, and it is the only one loose there to name. None, or several, is an error that
+ * says which to name.
+ */
+async function ownQueue(session: BoardSession, update: QueueUpdate): Promise<{ refs: BoardRefs; item: BoardItem }> {
+  const name = faceOf(session) === 'mcp' ? '`queue`' : 'the queue';
+  if (update.action !== 'take') throw new BoardError(`give ${name}: only a take finds your own queue by itself`);
+  const readable = await session.client.call('board.listQueues', { token: agentToken(session, 'take a job') });
+  const cards = await readCards(session);
+  const refs = new BoardRefs(cards);
+  const huddle = callerHuddle(cards, session.caller);
+  const zoneId = session.caller?.zoneId ?? null;
+  const here = (item: BoardItem) => (huddle === null ? (item.huddle ?? null) === null && item.zoneId === zoneId : item.huddle === huddle);
+  const where = huddle !== null ? "on your huddle's board" : zoneId === null ? 'loose on the board' : 'in your zone';
+  // An agent reads no queue set to No agents (`board.listQueues` leaves them out), so only the user's are left to skip.
+  const ours = readable.filter((item) => here(item) && (item.data as unknown as QueueData).audience === 'agents');
+  if (ours.length === 1) return { refs, item: ours[0]! };
+  if (ours.length === 0) throw new BoardError(`no agents' queue ${where}: give ${name} to take from`);
+  const named = ours.map((item) => `${refs.of('item', item.id)} “${(item.data as unknown as QueueData).title}”`).join(', ');
+  throw new BoardError(`${ours.length} agents' queues ${where}: give ${name}, one of ${named}`);
+}
+
+/**
+ * `queue add|edit|…`: changes the queue `ref` names, and says what it did. A take with no `ref` takes from the agents'
+ * queue where the caller is (`ownQueue`).
+ */
+export async function updateQueue(session: BoardSession, ref: string | undefined, update: QueueUpdate): Promise<BoardView> {
   const token = agentToken(session, 'change a queue');
-  const { refs, item } = await cardFor(session, 'queue', ref);
+  const { refs, item } = ref === undefined ? await ownQueue(session, update) : await cardFor(session, 'queue', ref);
   const call = (change: QueueChange) => session.client.call('board.changeQueue', { token, id: item.id, change });
   const title = () => `“${(item.data as unknown as QueueData).title}” (${refs.of('item', item.id)})`;
   if (update.action === 'add' && update.body !== undefined) {

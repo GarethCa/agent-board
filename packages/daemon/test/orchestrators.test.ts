@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync,
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
-import { BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, ORCHESTRATOR_INSTRUCTIONS } from '../src/board-mcp.ts';
+import { BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, CREW_HELP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS } from '../src/board-mcp.ts';
 import { AGENT_ERROR, BOARD_ERROR, MAX_ROLE_NAME_LENGTH, RPC_ERROR, SETTLED_STATES, type Agent, type OrchestratorSpawnParams, type AgentUpdatedEvent, type DaemonEvent, type HookEvent, type OrchestratorActivityEvent } from '../src/protocol.ts';
 import type { DaemonClient } from '../src/client.ts';
 import type { Clock } from '../src/clock.ts';
@@ -124,7 +124,9 @@ type Side = { token: string; connection: DaemonClient };
  */
 async function crewAgent(setup: Setup, params: OrchestratorSpawnParams = {}, by?: Side) {
   const starter = by ?? (await agentSide(setup, params.zoneId ?? setup.zone.id));
-  return starter.connection.call('orchestrator.spawn', { token: starter.token, ...params });
+  // A plain crew member unless it names its huddle: a start that names no place is a huddle of its own by the rule.
+  const placed = params.huddleChat !== undefined || params.huddle !== undefined || params.onBoard !== undefined;
+  return starter.connection.call('orchestrator.spawn', { token: starter.token, ...(placed ? {} : { solo: true }), ...params });
 }
 
 /** `crewAgent` printing its board identity in `zoneId`, connected as it (`agentSideOf`). */
@@ -787,12 +789,12 @@ describe('the orchestrator loop', () => {
       expect(await listed(setup)).not.toContain('child · review r1');
     });
 
-    it("asks while a ticket's helper has a reviewer at work, which removing the chat would take too", async () => {
+    it("asks while a huddle's helper has a reviewer at work, which removing the chat would take too", async () => {
       const setup = await orchestrateDaemon();
       const { token, connection } = await agentSide(setup, setup.zone.id);
       const lead = await crewSide(setup, setup.zone.id, { name: 'lead' });
-      const chat = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'chat', ticketChat: true, prompt: 'Print your board identity' });
-      const builder = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'builder', ticket: chat.sessionId, prompt: 'Print your board identity' });
+      const chat = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'chat', huddleChat: true, prompt: 'Print your board identity' });
+      const builder = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'builder', huddle: chat.sessionId, prompt: 'Print your board identity' });
       await connection.call('orchestrator.wait', { token, sessionIds: [chat.sessionId, builder.sessionId], timeoutMs: 10_000 });
       commit(builder, 'the work');
       git(builder.repoRoot, 'branch', 'pushed', builder.branch);
@@ -801,7 +803,7 @@ describe('the orchestrator loop', () => {
       await expect(connection.call('orchestrator.close', { token, sessionId: chat.sessionId, remove: true })).rejects.toMatchObject({
         code: BOARD_ERROR.outOfScope,
         message: expect.stringMatching(
-          /^chat is a ticket's chat whose helper builder has a reviewer you did not start \(builder · review r1\), and it is running a turn: removing chat would remove that too\./,
+          /^chat is a huddle's chat whose helper builder has a reviewer you did not start \(builder · review r1\), and it is running a turn: removing chat would remove that too\./,
         ),
       });
       expect(await listed(setup)).toEqual(expect.arrayContaining(['chat', 'builder', 'builder · review r1']));
@@ -1724,20 +1726,29 @@ describe('an orchestrator agent, over the board MCP and CLI', () => {
 describe('agent-board mcp for an orchestrator', () => {
   /** What the board MCP offers an agent's live session: every tool, the control tools among them. */
   const ALL_TOOLS = [
-    'whoami', 'board', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template', 'new_agent', 'send', 'wait', 'read', 'interrupt', 'set_effort', 'rename', 'pin_expanded', 'ticket_watches', 'give_role', 'continue_on_credits', 'restart', 'pause', 'wake', 'add_edge', 'list_edges', 'remove_edge', 'move', 'arrange', 'zone_layout', 'map', 'zone_screenshot', 'add_note',
-    'edit_note', 'remove_note', 'delete_item', 'pass_note', 'add_shape', 'add_diagram', 'export_diagram', 'edit_shape', 'remove_shape', 'connect', 'edit_connector', 'remove_connector', 'add_schedule', 'list_schedules', 'remove_schedule', 'prefabs', 'prefab_draft', 'roles', 'set_role', 'remove_role', 'close', 'ask_to_remove', 'handover',
+    'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template', 'new_agent', 'send', 'wait', 'read', 'interrupt', 'set_effort', 'rename', 'pin_expanded', 'huddle_watches', 'new_agents_on', 'give_role', 'continue_on_credits', 'restart', 'pause', 'wake', 'add_edge', 'list_edges', 'remove_edge', 'move', 'arrange', 'zone_layout', 'map', 'zone_screenshot', 'add_note',
+    'edit_note', 'remove_note', 'delete_item', 'pass_note', 'add_shape', 'add_diagram', 'export_diagram', 'edit_shape', 'remove_shape', 'connect', 'edit_connector', 'remove_connector', 'add_schedule', 'list_schedules', 'remove_schedule', 'prefabs', 'prefab_draft', 'intake_read', 'intake_draft', 'intake_set', 'intake_test_fire', 'roles', 'set_role', 'remove_role', 'close', 'ask_to_remove', 'handover',
   ];
 
-  it('tells every live agent it may act on the board, and lists the control tools to each', async () => {
+  it('tells an agent that leads how to run its crew, a crew member only where to read it, and lists the control tools to each', async () => {
     const setup = await orchestrateDaemon();
     const lead = await agentSide(setup, setup.zone.id);
-    const plain = await crewSide(setup, setup.other.id);
+    const member = await crewSide(setup, setup.other.id);
 
-    for (const { token } of [lead, plain]) {
+    for (const [{ token }, told] of [[lead, ORCHESTRATOR_INSTRUCTIONS], [member, CREW_HELP_INSTRUCTIONS]] as const) {
       const mcp = mcpAs(setup, token);
-      expect((await mcp.initialize()).instructions).toBe(`${BOARD_MCP_INSTRUCTIONS} ${ORCHESTRATOR_INSTRUCTIONS}`);
+      expect((await mcp.initialize()).instructions).toBe(`${BOARD_MCP_INSTRUCTIONS} ${told}`);
       expect(await mcp.listTools()).toEqual(ALL_TOOLS);
     }
+  });
+
+  it('counts a crew member as a lead once it has started an agent of its own', async () => {
+    const setup = await orchestrateDaemon();
+    const member = await crewSide(setup, setup.other.id);
+    expect(await member.connection.call('board.identify', { token: member.token })).toMatchObject({ orchestrates: true, leads: false });
+
+    await crewAgent(setup, { zoneId: setup.other.id }, member);
+    expect(await member.connection.call('board.identify', { token: member.token })).toMatchObject({ orchestrates: true, leads: true });
   });
 
   it('joins two of its agents with an edge, and removes it, over the tools', async () => {

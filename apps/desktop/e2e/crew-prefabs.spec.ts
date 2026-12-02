@@ -256,7 +256,7 @@ test('a crew starts in the right zone from every entry point, through one prompt
     const nearest = 'api';
     await window.locator('.react-flow__pane').click({ button: 'right', position: { x: apiBox.x + apiBox.width / 2, y: apiBox.y + apiBox.height + 24 } });
     await window.getByRole('menuitem', { name: 'New crew' }).press('ArrowRight');
-    await window.getByRole('menuitem', { name: /^Solo agent/ }).press('Enter');
+    await window.getByRole('menuitem', { name: /^Plain agent/ }).press('Enter');
     await expect(box.getByRole('combobox', { name: 'Zone' })).toHaveValue(idOf(nearest));
     await expect(box.getByRole('button', { name: /^Start/ })).toHaveText(/^Start(?! crew)/);
     await box.getByRole('textbox', { name: 'Prompt' }).fill('Tidy up');
@@ -364,17 +364,17 @@ test('a zone’s ▾ beside + agent offers a blank agent first, then the library
     const web = zoneNamed(window, 'monorepo');
     const box = promptBox(window);
 
-    // A blank agent first: it opens the New agent sheet, as + agent does.
-    await web.getByRole('button', { name: 'Blank agent or prefab' }).click();
-    await expect(window.getByRole('menuitem').first()).toHaveText(/^Blank agent/);
-    await window.getByRole('menuitem', { name: 'Blank agent' }).click();
+    // A blank huddle first: it opens the New agent sheet, as + agent does.
+    await web.getByRole('button', { name: 'Blank huddle or prefab' }).click();
+    await expect(window.getByRole('menuitem').first()).toHaveText(/^Blank huddle/);
+    await window.getByRole('menuitem', { name: 'Blank huddle' }).click();
     const sheet = window.getByRole('dialog', { name: 'New agent' });
     await expect(sheet.getByLabel('Task')).toBeVisible();
     await window.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
 
     // A prefab from the library opens its prompt box for this zone, and its crew starts there.
-    await web.getByRole('button', { name: 'Blank agent or prefab' }).click();
+    await web.getByRole('button', { name: 'Blank huddle or prefab' }).click();
     await window.getByRole('menuitem', { name: /^Implementer \+ reviewer/ }).click();
     await expect(box.getByRole('heading')).toHaveText('Implementer + reviewer in monorepo');
     await box.getByRole('textbox', { name: 'Prompt' }).fill('Add a header');

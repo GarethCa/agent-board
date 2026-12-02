@@ -11,6 +11,7 @@ import { isOwnedBy, isOwnTab, type DaemonEvent, type DaemonMethods, type Session
 import type { RpcHandlers } from './rpc.ts';
 import type { SessionHost } from './sessions.ts';
 import { folderPath } from './repo-zone.ts';
+import { boardPlacer, sameBoardCheck } from './boards.ts';
 import { frontZ, moveParams, optionalPlaceParam, saveMove, tilePosition, zoneIdParam, type PositionColumns } from './tile-position.ts';
 
 /** The size a pane starts at; the window sizes it to itself as soon as it attaches. */
@@ -40,6 +41,7 @@ interface ShellRow extends PositionColumns {
   owner_kind: ShellOwner['kind'] | null;
   owner_id: string | null;
   tab_order: number | null;
+  board_id: string;
 }
 
 interface ZoneFolder {
@@ -66,6 +68,8 @@ export interface ShellHost {
   onPaneChanged(sessionId: string): void;
   /** Ends every tab of the agent's and removes them, its own tab too: the agent is being deleted. */
   deleteOwned(agentId: string): Promise<void>;
+  /** Tells clients about the shell again, as it is now; nothing if it is gone. */
+  announce(shellId: string): void;
 }
 
 /**
@@ -101,8 +105,21 @@ export function createShellHost(options: {
   );
   // A pane's session ID is a UUID, so it has no LIKE wildcards; the layout is stored as JSON.stringify writes it.
   const selectWithPane = db.prepare('SELECT * FROM shells WHERE layout LIKE ? ORDER BY rowid');
-  const insert = db.prepare('INSERT INTO shells (id, zone_id, name, cwd, layout, x, y, z) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-  const insertTab = db.prepare('INSERT INTO shells (id, zone_id, name, cwd, layout, owner_kind, owner_id, tab_order) VALUES (?, NULL, ?, ?, ?, ?, ?, ?)');
+  const insertTile = db.prepare('INSERT INTO shells (id, zone_id, name, cwd, layout, x, y, z, board_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const insertTab = db.prepare(
+    'INSERT INTO shells (id, zone_id, name, cwd, layout, owner_kind, owner_id, tab_order, board_id) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  const agentBoard = db.prepare('SELECT board_id FROM agents WHERE session_id = ?');
+  const shellBoard = db.prepare('SELECT board_id FROM shells WHERE id = ?');
+  const sameBoard = sameBoardCheck(db);
+  const boardFor = boardPlacer(db);
+  /** The board the owner is on: its tabs are on it too. */
+  const ownerBoard = (owner: ShellOwner): string => {
+    const row = (owner.kind === 'agent' ? agentBoard : shellBoard).get(owner.id) as { board_id: string } | undefined;
+    if (row === undefined) throw invalidParams(`no ${owner.kind} ${owner.id}`);
+    return row.board_id;
+  };
+
   const updateHome = db.prepare('UPDATE shells SET owner_kind = ?, owner_id = ?, tab_order = ?, zone_id = ?, x = ?, y = ?, z = ? WHERE id = ?');
   const selectLastOrder = db.prepare('SELECT max(tab_order) AS last FROM shells');
   const updateName = db.prepare('UPDATE shells SET name = ? WHERE id = ?');
@@ -134,6 +151,7 @@ export function createShellHost(options: {
     const stoppedPanes = ended.filter(({ session }) => session?.stopped_by_restart === 1).map(({ id }) => id);
     return {
       id: row.id,
+      boardId: row.board_id,
       zoneId: row.zone_id,
       position: tilePosition(row),
       name: row.name,
@@ -239,10 +257,11 @@ export function createShellHost(options: {
   };
 
   /** A new shell tile around the live pane `pane`, named in its zone. Synchronous, so two can't pick the same name. */
-  const insertShell = (pane: SessionInfo, zoneId: string | null, cwd: string, place: { x: number; y: number } | undefined): string => {
+  const insertShell = (pane: SessionInfo, zoneId: string | null, cwd: string, place: { x: number; y: number } | undefined, boardId?: string): string => {
     const id = randomUUID();
     const layout = JSON.stringify({ type: 'pane', sessionId: pane.id } satisfies PaneLayout);
-    insert.run(id, zoneId, freeName(zoneId), cwd, layout, place?.x ?? null, place?.y ?? null, place === undefined ? null : frontZ(db));
+    const z = place === undefined ? null : frontZ(db);
+    insertTile.run(id, zoneId, freeName(zoneId), cwd, layout, place?.x ?? null, place?.y ?? null, z, boardFor({ boardId, zoneId }));
     return id;
   };
 
@@ -251,7 +270,7 @@ export function createShellHost(options: {
 
   /** A new tab of the owner's, after its others, holding `layout`, named `name`. */
   const insertOwned = (owner: ShellOwner, name: string, cwd: string, layout: PaneLayout, id: string = randomUUID()): string => {
-    insertTab.run(id, name, cwd, JSON.stringify(layout), owner.kind, owner.id, nextOrder());
+    insertTab.run(id, name, cwd, JSON.stringify(layout), owner.kind, owner.id, nextOrder(), ownerBoard(owner));
     return id;
   };
 
@@ -282,10 +301,12 @@ export function createShellHost(options: {
   const checkPlace = (to: ShellPlace, moving: Shell, ownOk = false) => {
     if ('tile' in to) {
       if (to.tile.zoneId !== null && selectZone.get(to.tile.zoneId) === undefined) throw invalidParams(`no zone ${to.tile.zoneId}`);
+      sameBoard(`shell ${moving.id}`, moving.boardId, to.tile.zoneId);
       return;
     }
     if (!ownOk && to.owner.kind === 'shell' && to.owner.id === moving.id) throw invalidParams(`shell ${moving.id} can't be a tab of its own`);
     ownerFolder(to.owner);
+    if (ownerBoard(to.owner) !== moving.boardId) throw invalidParams(`${to.owner.kind} ${to.owner.id} is on another board than shell ${moving.id}`);
   };
 
   /** Puts the shell `id` at `to`: a tab of the owner's, at `order` (else after its others), or a shell tile on the board. */
@@ -324,7 +345,7 @@ export function createShellHost(options: {
     atomically(() => {
       updateLayout.run(JSON.stringify(rest), shell.id);
       if ('owner' in to) insertOwned(to.owner, name, cwd, pane, id);
-      else insert.run(id, to.tile.zoneId, name, cwd, JSON.stringify(pane), to.tile.x, to.tile.y, to.tile.z ?? frontZ(db));
+      else insertTile.run(id, to.tile.zoneId, name, cwd, JSON.stringify(pane), to.tile.x, to.tile.y, to.tile.z ?? frontZ(db), shell.boardId);
     });
     log(`moved pane ${sessionId} of shell ${shell.id} to ${placeText(to)} as shell ${id}`);
     return { moved: announce(get(id)), source: announce(get(shell.id)) };
@@ -412,7 +433,7 @@ export function createShellHost(options: {
   const removeShell = async (tab: Shell): Promise<void> => {
     await Promise.all(paneIds(tab.layout).filter((id) => id !== tab.owner?.id).map(endPane));
     remove.run(tab.id);
-    broadcast({ type: 'shell.removed', shellId: tab.id });
+    broadcast({ type: 'shell.removed', shellId: tab.id, boardId: tab.boardId });
   };
 
   /**
@@ -434,7 +455,7 @@ export function createShellHost(options: {
           db.exec('ROLLBACK');
           throw error;
         }
-        broadcast({ type: 'shell.removed', shellId: next.id });
+        broadcast({ type: 'shell.removed', shellId: next.id, boardId: next.boardId });
         return true;
       });
       if (moved) return next.id;
@@ -475,10 +496,15 @@ export function createShellHost(options: {
 
   return {
     list: () => all(),
+    announce(shellId) {
+      const row = selectOne.get(shellId) as ShellRow | undefined;
+      if (row !== undefined) announce(toShell(row));
+    },
     move(shellId, move) {
       const shell = get(shellId);
       tileOnly(shell);
       if (move.zoneId !== null && selectZone.get(move.zoneId) === undefined) throw invalidParams(`no zone ${move.zoneId}`);
+      sameBoard(`shell ${shellId}`, shell.boardId, move.zoneId);
       saveMove(db, updatePlace, shellId, shell.position, move);
       return announce(get(shellId));
     },
@@ -520,10 +546,11 @@ export function createShellHost(options: {
         const zoneId = zoneIdParam(fields);
         const place = optionalPlaceParam(fields);
         if (zoneId === null && place === undefined) throw invalidParams('a loose shell needs a position');
+        const boardId = boardFor({ boardId: optionalStringParam(fields, 'boardId'), zoneId });
         const cwd = folderOf(zoneId);
         const pane = newPane(cwd, zoneId);
         try {
-          return announce(get(insertShell(pane, zoneId, cwd, place)));
+          return announce(get(insertShell(pane, zoneId, cwd, place, boardId)));
         } catch (error) {
           void sessions.kill(pane.id, 'a failed open');
           throw error;
@@ -537,6 +564,7 @@ export function createShellHost(options: {
           const shell = get(shellId);
           tileOnly(shell);
           if (move.zoneId !== null && selectZone.get(move.zoneId) === undefined) throw invalidParams(`no zone ${move.zoneId}`);
+          sameBoard(`shell ${shellId}`, shell.boardId, move.zoneId);
           saveMove(db, updatePlace, shellId, shell.position, move);
           return announce(get(shellId));
         });
@@ -636,7 +664,7 @@ export function createShellHost(options: {
           // A shell tile's first tab is its own layout: with more tabs, the next takes its place, and the tile stays.
           if (shell.owner === null && (await promoteNextTab(shellId)) !== undefined) return announce(get(shellId));
           remove.run(shellId);
-          broadcast({ type: 'shell.removed', shellId });
+          broadcast({ type: 'shell.removed', shellId, boardId: shell.boardId });
           return null;
         });
       },
@@ -732,7 +760,7 @@ export function createShellHost(options: {
               updateLayout.run(JSON.stringify(layout), shellId);
               remove.run(holder.id);
             });
-            broadcast({ type: 'shell.removed', shellId: holder.id });
+            broadcast({ type: 'shell.removed', shellId: holder.id, boardId: holder.boardId });
             log(`returned pane ${sessionId} to shell ${shellId}`);
             return announce(get(shellId));
           }),

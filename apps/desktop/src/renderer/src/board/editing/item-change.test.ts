@@ -6,9 +6,10 @@ import type { Connector } from '@agent-board/daemon/protocol';
 
 const shape: BoardItem = {
   id: 'box',
+  boardId: 'brd_test',
   kind: 'shape',
   zoneId: null,
-  ticket: null,
+  huddle: null,
   x: 0,
   y: 0,
   width: 160,
@@ -49,9 +50,9 @@ describe("an agent's delete in the undo history", () => {
     expect(undone.apply.get(historyKey.connector('line'))).toEqual({ type: 'connector', connector: line });
   });
 
-  it("records nothing for a removal with nothing to undo, or one on a ticket's board", () => {
+  it("records nothing for a removal with nothing to undo, or one on a huddle's board", () => {
     expect(agentDeleteChanges({ type: 'item.removed' })).toEqual([]);
     expect(agentDeleteChanges({ type: 'item.updated' })).toEqual([]);
-    expect(agentDeleteChanges({ type: 'item.removed', undo: { item: { ...shape, ticket: 'chat' }, connectors: [] } })).toEqual([]);
+    expect(agentDeleteChanges({ type: 'item.removed', undo: { item: { ...shape, huddle: 'chat' }, connectors: [] } })).toEqual([]);
   });
 });

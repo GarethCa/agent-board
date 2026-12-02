@@ -26,9 +26,8 @@ import {
 import { expandedTrace } from './expanded-trace';
 import { keepTileSizes, withTileSize, type TileSize, type TileSizes } from './tile-size';
 import { keepUnfolded, withUnfolded, type Unfolded } from './fold';
-import { forgetTicketsShown } from './ticket-shown';
-import { drawsAsTicket, heldInCard, tileNodeId, type BoardNode } from './tiles';
-import { keepTicketViews, liveWhileOpen, restingOver, restsInTerminal, shownTicketViews, ticketOver, ticketsLeavingTerminal, ticketViewOf, withTicketTerminals, withTicketView, type TicketView, type TicketViews } from './ticket-view';
+import { heldInCard, tileNodeId, type BoardNode } from './tiles';
+import { keepHuddleViews, liveWhileOpen, restingOver, restsInTerminal, shownHuddleViews, huddleOver, huddlesLeavingTerminal, huddleViewOf, withHuddleTerminals, withHuddleView, type HuddleView, type HuddleViews } from './huddle-view';
 import { useViewSettings, useViewSettingsLoaded } from './view-settings';
 import type { SavedView } from './use-board-data';
 import { useDisplaced } from './use-displaced';
@@ -106,33 +105,33 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
   /** The tiles the user put down while tiles were expanded: not pushed with their rows again while those stay open. */
   const [putDown, setPutDown] = useState<PutDown>(new Map());
   const putDownShown = useMemo(() => putDownIds(putDown), [putDown]);
-  /** The ticket tiles switched by hand to the card, the terminal or the board: the rest show as Settings says. */
-  const [ticketViews, setTicketViews] = useState<TicketViews>({});
-  const ticketViewsRef = useRef(ticketViews);
-  ticketViewsRef.current = ticketViews;
-  const openAs = useViewSettings().ticketTilesOpenAs;
+  /** The huddles switched by hand to the card, the terminal or the board: the rest show as Settings says. */
+  const [huddleViews, setHuddleViews] = useState<HuddleViews>({});
+  const huddleViewsRef = useRef(huddleViews);
+  huddleViewsRef.current = huddleViews;
+  const openAs = useViewSettings().huddlesOpenAs;
   const openAsRef = useRef(openAs);
   openAsRef.current = openAs;
   const settingsLoaded = useViewSettingsLoaded();
-  /** The node ids of the ticket chats drawn as their ticket's tile, and of those whose ticket is over (`ticketOver`). */
-  const { tickets, over: overNow } = useMemo(() => ticketTiles(agents), [agents]);
-  /** The open ticket tiles that opened while their ticket was live (`liveWhileOpen`): they keep their view until closed. */
+  /** The node ids of the huddle chats drawn as their huddle, and of those whose huddle is over (`huddleOver`). */
+  const { huddles, over: overNow } = useMemo(() => huddlesOf(agents), [agents]);
+  /** The open huddles that opened while their huddle was live (`liveWhileOpen`): they keep their view until closed. */
   const liveOpenRef = useRef<ReadonlySet<string>>(new Set());
   const liveOpen = useMemo(() => {
     const open = [...expanded, ...hidden].map((entry) => entry.id);
     liveOpenRef.current = liveWhileOpen(liveOpenRef.current, open, overNow);
     return liveOpenRef.current;
   }, [expanded, hidden, overNow]);
-  /** The over tickets that rest as their card: all but those still open since they were live. */
+  /** The over huddles that rest as their card: all but those still open since they were live. */
   const over = useMemo(() => restingOver(overNow, liveOpen), [overNow, liveOpen]);
-  /** The views the tiles show: the switched ones, and the card for each over ticket resting. */
-  const ticketViewsShown = useMemo(() => shownTicketViews(ticketViews, over), [ticketViews, over]);
-  const ticketsRef = useRef(tickets);
-  ticketsRef.current = tickets;
+  /** The views the tiles show: the switched ones, and the card for each over huddle resting. */
+  const huddleViewsShown = useMemo(() => shownHuddleViews(huddleViews, over), [huddleViews, over]);
+  const huddlesRef = useRef(huddles);
+  huddlesRef.current = huddles;
   const overRef = useRef(over);
   overRef.current = over;
-  /** Whether the tile is a ticket tile in the terminal view now. */
-  const inTerminal = (nodeId: string) => restsInTerminal(ticketsRef.current, overRef.current, ticketViewsRef.current, openAsRef.current, nodeId);
+  /** Whether the tile is a huddle in the terminal view now. */
+  const inTerminal = (nodeId: string) => restsInTerminal(huddlesRef.current, overRef.current, huddleViewsRef.current, openAsRef.current, nodeId);
   const inTerminalRef = useRef(inTerminal);
   inTerminalRef.current = inTerminal;
   /**
@@ -152,7 +151,7 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
     setUnfolded(view.unfolded);
     setOverlapsAllowed(view.overlapsAllowed);
     setPutDown(view.putDown);
-    setTicketViews(view.ticketViews);
+    setHuddleViews(view.huddleViews);
   }, []);
 
   /** What the board does to its expanded tiles and tile sizes. */
@@ -165,8 +164,8 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
       },
       bringTileToFront: (nodeId: string) => setExpanded((current) => bringToFront(current, nodeId)),
       /**
-       * Collapses the tile; not a ticket tile in the terminal view, which rests open (`restsInTerminal`): only the user's
-       * own way back, `setTicketView`, puts that back to its card.
+       * Collapses the tile; not a huddle in the terminal view, which rests open (`restsInTerminal`): only the user's
+       * own way back, `setHuddleView`, puts that back to its card.
        */
       collapse(nodeId: string, via?: string) {
         const path = via === undefined ? 'collapse' : `collapse.${via}`;
@@ -176,7 +175,7 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
         setExpanded((current) => collapseTile(current, nodeId));
       },
       /**
-       * Collapses the expanded tile in front, if any, from the user's Esc: a ticket tile in the terminal view is switched
+       * Collapses the expanded tile in front, if any, from the user's Esc: a huddle in the terminal view is switched
        * to its card, and stays one. Those pinned expanded stay open: it collapses the one in front of the rest.
        */
       collapseFrontTile() {
@@ -184,18 +183,18 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
         expandedTrace.kept('collapseFront', kept);
         if (front === undefined) return;
         expandedTrace.noteCollapse('collapseFront', [front]);
-        if (inTerminalRef.current(front)) setTicketViews((current) => withTicketView(current, front, 'card'));
+        if (inTerminalRef.current(front)) setHuddleViews((current) => withHuddleView(current, front, 'card'));
         setExpanded((current) => collapseTile(current, front));
       },
       /**
-       * Switches a ticket tile to the card, the terminal or the board, and it keeps that view: the terminal expands it in
+       * Switches a huddle to the card, the terminal or the board, and it keeps that view: the terminal expands it in
        * place; the card, and the board (which rests as the card), collapse it to the card at rest.
        */
-      setTicketView(nodeId: string, view: TicketView) {
-        if (view !== 'terminal' && unpinned(`ticketView.${view}`, [nodeId]).length === 0) return;
-        setTicketViews((current) => withTicketView(current, nodeId, view));
+      setHuddleView(nodeId: string, view: HuddleView) {
+        if (view !== 'terminal' && unpinned(`huddleView.${view}`, [nodeId]).length === 0) return;
+        setHuddleViews((current) => withHuddleView(current, nodeId, view));
         if (view !== 'terminal') {
-          if (isExpanded(nodeId)) expandedTrace.noteCollapse(`ticketView.${view}`, [nodeId]);
+          if (isExpanded(nodeId)) expandedTrace.noteCollapse(`huddleView.${view}`, [nodeId]);
           setExpanded((current) => collapseTile(current, nodeId));
         } else {
           setExpanded((current) => expandTile(current, nodeId, expandedSizesRef.current));
@@ -248,7 +247,7 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
     setOverlapsAllowed((current) => keepOverlaps(current, present));
     setPutDown((current) => withoutPutDown(current, [...current.keys()].filter((id) => !present.has(id))));
     setUnfolded((current) => keepUnfolded(current, agents));
-    setTicketViews((current) => keepTicketViews(current, present));
+    setHuddleViews((current) => keepHuddleViews(current, present));
   }, [loaded, agents, shells, externals]);
   // A tile pinned expanded is open whenever it is on the board: pinned while compact, or back after a restart of the app
   // or its agent, a reconnect or its session window left, closed or docked. Not while its session window or pop-up
@@ -261,28 +260,28 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
     setExpanded((current) => opening.reduce((open, id) => expandTile(open, id, expandedSizesRef.current), current));
     setOverlapsAllowed((current) => withoutOverlaps(current, opening));
   }, [loaded, windowsRestored, pinned, agents, shells, externals, windowed, hidden, expanded]);
-  // A ticket tile in the terminal view is expanded in place, its terminal drawn by the expanded tile; not while its
+  // A huddle in the terminal view is expanded in place, its terminal drawn by the expanded tile; not while its
   // session window has it, nor before the setting that says which view it opens in is read.
   useEffect(() => {
     if (!loaded || !settingsLoaded || !windowsRestored) return;
-    const terminals = tickets.filter((id) => ticketViewOf(ticketViews, id, openAs, over.has(id)) === 'terminal');
+    const terminals = huddles.filter((id) => huddleViewOf(huddleViews, id, openAs, over.has(id)) === 'terminal');
     const inWindows = new Set([...windows.map((entry) => tileNodeId(entry.kind === 'shell' ? 'shell' : 'agent', entry.id)), ...hidden.map((entry) => entry.id)]);
     const opening = terminals.filter((id) => !inWindows.has(id) && !expandedRef.current.some((entry) => entry.id === id));
     if (opening.length === 0) return;
-    setExpanded((current) => withTicketTerminals(current, terminals, inWindows, expandedSizesRef.current));
+    setExpanded((current) => withHuddleTerminals(current, terminals, inWindows, expandedSizesRef.current));
     // Opened as `expand` opens a tile: it makes room for itself again.
     setOverlapsAllowed((current) => withoutOverlaps(current, opening));
-  }, [loaded, settingsLoaded, windowsRestored, tickets, over, ticketViews, openAs, windows, hidden]);
-  // The default turned from Terminal to Card or Board: the ticket tiles not switched by hand go back to their card.
+  }, [loaded, settingsLoaded, windowsRestored, huddles, over, huddleViews, openAs, windows, hidden]);
+  // The default turned from Terminal to Card or Board: the huddles not switched by hand go back to their card.
   // Not the saved setting being read, which is no change.
   const openAsBefore = useRef<typeof openAs | undefined>(undefined);
   useEffect(() => {
     if (!settingsLoaded) return;
     const before = openAsBefore.current;
     openAsBefore.current = openAs;
-    const leaving = before === undefined ? [] : unpinned('ticketsLeavingTerminal', ticketsLeavingTerminal(ticketsRef.current, overRef.current, ticketViewsRef.current, before, openAs), 'open-as-changed');
+    const leaving = before === undefined ? [] : unpinned('huddlesLeavingTerminal', huddlesLeavingTerminal(huddlesRef.current, overRef.current, huddleViewsRef.current, before, openAs), 'open-as-changed');
     if (leaving.length === 0) return;
-    expandedTrace.noteCollapse('ticketsLeavingTerminal', leaving.filter(isExpanded), 'open-as-changed');
+    expandedTrace.noteCollapse('huddlesLeavingTerminal', leaving.filter(isExpanded), 'open-as-changed');
     setExpanded((current) => leaving.reduce(collapseTile, current));
   }, [settingsLoaded, openAs]);
   // Saved as they change, to open again after a restart.
@@ -309,10 +308,10 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
   useEffect(() => {
     if (loaded) saveHidden(hidden);
   }, [loaded, hidden, saveHidden]);
-  const saveTicketViews = useMemo(() => viewSaver((value) => window.agentBoard.view.set(VIEW_KEYS.ticketViews, value), SAVE_EXPANDED_DELAY_MS), []);
+  const saveHuddleViews = useMemo(() => viewSaver((value) => window.agentBoard.view.set(VIEW_KEYS.huddleViews, value), SAVE_EXPANDED_DELAY_MS), []);
   useEffect(() => {
-    if (loaded) saveTicketViews(ticketViews);
-  }, [loaded, ticketViews, saveTicketViews]);
+    if (loaded) saveHuddleViews(huddleViews);
+  }, [loaded, huddleViews, saveHuddleViews]);
   const saveOverlaps = useMemo(
     () => viewSaver((value) => window.agentBoard.view.set(VIEW_KEYS.expandedOverlaps, value), SAVE_EXPANDED_DELAY_MS),
     [],
@@ -339,8 +338,6 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
     if (collapsed.length === 0) return;
     expandedTrace.collapsed(collapsed);
     setOverlapsAllowed((current) => withoutOverlaps(current, collapsed));
-    // A ticket tile collapsed, or gone, opens on its chat again.
-    forgetTicketsShown(collapsed);
   }, [expanded]);
   // A session shown in its session window, on the board or popped out, or in its pop-up, is not also expanded: one
   // terminal sizes it. It is expanded again, at that size, once its window or pop-up is closed; docked, it stays
@@ -357,7 +354,7 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
     }
   }, [loaded, windowsRestored, windowed, pinned, expanded, hidden, agents, shells, externals]);
 
-  return { shown, shownRef, expandedRef, roomRef, tileSizesRef, unfoldedRef, pinnedRef, restoreExpanded, ticketViewsShown, ...actions };
+  return { shown, shownRef, expandedRef, roomRef, tileSizesRef, unfoldedRef, pinnedRef, restoreExpanded, huddleViewsShown, ...actions };
 }
 
 /** The node ids of the session tiles on the board. */
@@ -369,12 +366,12 @@ function presentTiles(agents: Agent[], shells: Shell[], externals: ExternalSessi
   ]);
 }
 
-/** The ticket chats drawn as their ticket's tile, by node id, and those whose ticket is over: helpers counted as its card holds them. */
-function ticketTiles(agents: readonly Agent[]): { tickets: string[]; over: ReadonlySet<string> } {
-  const chats = agents.filter((agent) => agent.ticketChat && drawsAsTicket(agent));
-  const held = agents.filter((agent) => agent.ticket !== null && heldInCard(agent, agents));
-  const over = chats.filter((chat) => ticketOver(chat, held.filter((helper) => helper.ticket === chat.sessionId)));
-  return { tickets: chats.map((chat) => tileNodeId('agent', chat.sessionId)), over: new Set(over.map((chat) => tileNodeId('agent', chat.sessionId))) };
+/** The huddle chats, each its huddle's tile, by node id, and those whose huddle is over: helpers counted as its card holds them. */
+function huddlesOf(agents: readonly Agent[]): { huddles: string[]; over: ReadonlySet<string> } {
+  const chats = agents.filter((agent) => agent.huddleChat);
+  const held = agents.filter((agent) => agent.huddle !== null && heldInCard(agent, agents));
+  const over = chats.filter((chat) => huddleOver(chat, held.filter((helper) => helper.huddle === chat.sessionId)));
+  return { huddles: chats.map((chat) => tileNodeId('agent', chat.sessionId)), over: new Set(over.map((chat) => tileNodeId('agent', chat.sessionId))) };
 }
 
 /** How long the expanded tiles must stay as they are before they are saved. */

@@ -305,13 +305,13 @@ describe('zone-less agents', () => {
 
     const spawned = await client.call('agent.spawn', { zoneId: board.id, prompt: '', issueId: 'ACME-12', ...SIZE });
     const started = await client.call('orchestrator.spawn', { zoneId: board.id, prompt: 'hi', issueId: 'ACME-16' });
-    const ticket = await client.call('orchestrator.startPrefab', { name: 'ticket', zoneId: board.id, prompt: 'hi', issueId: 'ACME-2' });
+    const huddle = await client.call('orchestrator.startPrefab', { name: 'huddle', zoneId: board.id, prompt: 'hi', issueId: 'ACME-2' });
 
     expect(spawned).toMatchObject({ zoneId: board.id, issue: { id: 'ACME-12' } });
     expect(started).toMatchObject({ zoneId: board.id, issue: { id: 'ACME-16' } });
-    expect(ticket.started[0]).toMatchObject({ zoneId: board.id, issue: { id: 'ACME-2' } });
-    // A ticket tile's ticket is its chat's own issue: the tile watches it itself, so no crew runs on it.
-    expect(ticket.crew).toBeNull();
+    expect(huddle.started[0]).toMatchObject({ zoneId: board.id, issue: { id: 'ACME-2' } });
+    // A huddle's issue is its chat's own: the huddle watches it itself, so no crew runs on it.
+    expect(huddle.crew).toBeNull();
     expect(github.asked).toEqual([]);
   });
 
@@ -350,28 +350,28 @@ describe('zone-less agents', () => {
   });
 });
 
-describe('a ticket started from the Ticket prefab', () => {
+describe('a huddle started from the Huddle prefab', () => {
   const brief = '**You are a design mock worker** for the board.\nRead the brief first.';
   const start = async (client: DaemonClient, zoneId: string, params: Record<string, string> = {}) => {
-    const started = await client.call('orchestrator.startPrefab', { name: 'ticket', zoneId, prompt: brief, ...params });
+    const started = await client.call('orchestrator.startPrefab', { name: 'huddle', zoneId, prompt: brief, ...params });
     return (await client.call('agent.list')).find((agent) => agent.sessionId === started.started[0]!.sessionId)!;
   };
 
-  it('is named for its issue, else what it is for, else ticket-N; never for its prompt', async () => {
+  it('is named for its issue, else what it is for, else huddle-N; never for its prompt', async () => {
     const { client } = await agentDaemon();
     await client.call('tracker.connect', { provider: 'linear', credential: LINEAR_KEY });
     const zone = await client.call('zone.add', { path: tempRepo('web'), name: 'web', x: 0, y: 0 });
     await client.call('zone.setTracker', { id: zone.id, tracker: { provider: 'linear', scope: 'ACME' } });
 
     const fromIssue = await start(client, zone.id, { issueId: 'ACME-12' });
-    const described = await start(client, zone.id, { description: 'Mock the **ticket** tile' });
+    const described = await start(client, zone.id, { description: 'Mock the **huddle**' });
     const bare = await start(client, zone.id);
     const another = await start(client, zone.id);
 
     expect(fromIssue).toMatchObject({ name: 'ACME-12: Spawn agents in a PTY', branch: 'acme-12-spawn-agents-in-a-pty' });
-    expect(described).toMatchObject({ name: 'Mock the ticket tile', branch: expect.stringMatching(/^mock-the-ticket-tile/) });
-    expect(bare).toMatchObject({ name: 'ticket-1', branch: expect.stringMatching(/^ticket-1/) });
-    expect(another.name).toBe('ticket-2');
+    expect(described).toMatchObject({ name: 'Mock the huddle', branch: expect.stringMatching(/^mock-the-huddle/) });
+    expect(bare).toMatchObject({ name: 'huddle-1', branch: expect.stringMatching(/^huddle-1/) });
+    expect(another.name).toBe('huddle-2');
     for (const agent of [fromIssue, described, bare, another]) expect(`${agent.name} ${agent.branch}`).not.toMatch(/design|mock-worker|\*/i);
   });
 

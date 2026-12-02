@@ -40,6 +40,30 @@ describe('recordingLeaks', () => {
     expect(recordingLeaks(recording(body))).toEqual(['uuid 3f2a9c1e-7b4d-4e8a-9c2f-5d6e7a8b9c0d']);
   });
 
+  it('checks only the UUIDs and workspace slugs of a fixture marked as written by hand', () => {
+    const handWritten = (url: string, id: string) =>
+      JSON.stringify({
+        handWritten: true,
+        interactions: [{ request: { method: 'POST', url: 'u', body: {} }, response: { status: 200, body: { data: { teams: { nodes: [{ key: 'ENG' }] }, issues: { nodes: [{ identifier: 'ENG-6', id, url }] } } } } }],
+      });
+    expect(recordingLeaks(handWritten('https://linear.app/workspace/issue/ENG-6/x', '00000000-0000-4000-8000-000000000001'))).toEqual([]);
+    expect(recordingLeaks(handWritten('https://linear.app/acme-inc/issue/ENG-6/x', '3f2a9c1e-7b4d-4e8a-9c2f-5d6e7a8b9c0d'))).toEqual([
+      'uuid 3f2a9c1e-7b4d-4e8a-9c2f-5d6e7a8b9c0d',
+      'workspace slug acme-inc',
+    ]);
+  });
+
+  it('names a file with no subject and no hand-written mark, as well as what it holds', () => {
+    const unmarked = JSON.parse(recording({ data: { issues: { nodes: [{ identifier: 'OPS-42' }] } } })) as Record<string, unknown>;
+    delete unmarked.subject;
+    expect(recordingLeaks(JSON.stringify(unmarked))).toEqual(['no subject, and not marked as written by hand']);
+    expect(recordingLeaks(JSON.stringify({ ...unmarked, handWritten: false }))).toEqual(['no subject, and not marked as written by hand']);
+  });
+
+  it('passes the hand-written fixture of new issues', () => {
+    expect(recordingLeaks(readFileSync(new URL('../fixtures/linear/new-issues.json', import.meta.url), 'utf8'))).toEqual([]);
+  });
+
   it('finds nothing in a sanitised recording', () => {
     expect(recordingLeaks(recording({ data: { teams: { nodes: [{ key: 'ACME' }] }, issues: { nodes: [{ identifier: 'ACME-1' }] } } }))).toEqual([]);
   });

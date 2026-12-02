@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createEventRing } from './event-ring.ts';
 import type { DaemonEvent } from './protocol.ts';
 
-const zoneRemoved = (id: string): DaemonEvent => ({ type: 'zone.removed', id });
+const zoneRemoved = (id: string): DaemonEvent => ({ type: 'zone.removed', id, boardId: 'brd_test' });
 
 describe('event ring', () => {
   it('numbers events from 1, in one epoch, and puts both in the line it sends', () => {
@@ -12,7 +12,7 @@ describe('event ring', () => {
     const second = ring.append(zoneRemoved('b'));
     expect([first.seq, second.seq]).toEqual([1, 2]);
     expect(ring.last()).toBe(2);
-    expect(JSON.parse(second.line)).toEqual({ jsonrpc: '2.0', method: 'event', params: { type: 'zone.removed', id: 'b' }, seq: 2, epoch: 'e1' });
+    expect(JSON.parse(second.line)).toEqual({ jsonrpc: '2.0', method: 'event', params: { type: 'zone.removed', id: 'b', boardId: 'brd_test' }, seq: 2, epoch: 'e1' });
     expect(second.line.endsWith('\n')).toBe(true);
   });
 

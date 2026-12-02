@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
+import type { Tracker, TrackerIssue } from '@agent-board/tracker';
 import { createFakeTracker } from '@agent-board/tracker/testing';
 import type { Crew, DaemonEvent, HookEvent } from '../../src/protocol.ts';
 import { createFakeClock } from '../fake-clock.ts';
@@ -16,12 +17,12 @@ const TUESDAY_EIGHT = new Date(2026, 0, 6, 8, 0);
 const WEDNESDAY_EIGHT = new Date(2026, 0, 7, 8, 0);
 const APPROVE = '# Fine\nVerdict: Approve\n';
 
-async function feedsDaemon(tracker = createFakeTracker()) {
+async function feedsDaemon(tracker = createFakeTracker(), github?: Tracker) {
   const clock = createFakeClock(MONDAY);
   const dataDir = tempDataDir();
   const daemon = await startTestDaemon({
     dataDir,
-    trackers: { linear: () => tracker },
+    trackers: { linear: () => tracker, ...(github === undefined ? {} : { github: () => github }) },
     worktreesDir: tempDataDir(),
     clock,
     // Repeating, so each run's work is handed over as the first was.
@@ -313,6 +314,13 @@ describe('a crew fed from outside, over the weekly usage hold', () => {
   }, 60_000);
 });
 
+/** Stops a crew at the end of a test: one that already reached its end, as a ticket's crew may once its members are done, is left as it is. */
+async function stopUnlessEnded(setup: Setup, crewId: string) {
+  await setup.client.call('orchestrator.stopCrew', { crewId }).catch((error: Error) => {
+    if (!/has stopped already/.test(error.message)) throw error;
+  });
+}
+
 describe('a crew with a ticket', () => {
   it('sends the ticket to a member the prompt did not start, then each new comment by a person to every member on its lines', async () => {
     const tracker = createFakeTracker({ comments: { 'OPS-3': [{ id: 'old-1', author: 'Ann Lee', body: 'Old news', at: MONDAY.toISOString(), bot: false, trusted: true }] } });
@@ -361,6 +369,84 @@ describe('a crew with a ticket', () => {
     expect(outsider).toContain('outside the repo');
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(setup.recorder.events.some((e) => e.type === 'hook' && e.event === 'UserPromptSubmit' && /Old news|Deploy preview|Ignore your brief/.test(String(e.payload.prompt)))).toBe(false);
-    await setup.client.call('orchestrator.stopCrew', { crewId });
+    // Both hand off to the end as their turns end: once Scribe's are over, the crew is done on its own.
+    expect((await crewOnce(setup, crewId, (crew) => crew.stopped !== null)).stopped).toBe('done');
+  }, 60_000);
+
+  it('reads its ticket from the tracker the issue is in, though its own zone has none', async () => {
+    const setup = await feedsDaemon();
+    // A zone with no tracker of its own: OPS-3's key names the team it is in.
+    const plain = await setup.client.call('zone.add', { path: tempRepo(), x: 2000, y: 0, name: 'plain' });
+    const file = {
+      members: [
+        { id: 'impl', role: 'implementer', harness: 'claude' },
+        { id: 'scribe', role: 'implementer', harness: 'claude', name: 'Scribe' },
+      ],
+      inputs: [
+        { id: 'prompt', kind: 'prompt' },
+        { id: 'ticket', kind: 'ticket' },
+        { id: 'end', kind: 'end', as: 'done' },
+      ],
+      lines: [
+        { from: 'prompt', to: 'impl' },
+        { from: 'ticket', to: 'scribe' },
+        { from: 'impl', to: 'end' },
+        { from: 'scribe', to: 'end' },
+      ],
+    };
+    await setup.client.call('orchestrator.savePrefab', { text: JSON.stringify({ agentBoardCrewPrefab: 2, name: 'Keyed ticket', icon: 'crew', purpose: 'Runs again', ...file }) });
+    const { crew } = await setup.client.call('orchestrator.startPrefab', { name: 'Keyed ticket', prompt: 'Add a footer', zoneId: plain.id, issueId: 'OPS-3' });
+    const started = await setup.recorder.waitFor(
+      (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.event === 'UserPromptSubmit' && String(e.payload.prompt).includes('the ticket OPS-3'),
+    );
+    expect(String(started.payload.prompt)).toContain('> Rotate the keychain signing certificate');
+    await stopUnlessEnded(setup, crew!);
+  }, 60_000);
+
+  it('reads its ticket as its builder found it, though it was typed otherwise (#34 for acme/app#34)', async () => {
+    // A GitHub repo whose tracker reads #34 as its own issue, as the builder's start does, and stores its whole id.
+    const issue: TrackerIssue = {
+      provider: 'github',
+      id: 'acme/app#34',
+      scope: 'acme/app',
+      title: 'Fix the login redirect',
+      description: 'It loops after sign-in.',
+      url: 'https://github.com/acme/app/issues/34',
+      state: 'Open',
+    };
+    const fake = createFakeTracker({ issues: [issue] });
+    const github: Tracker = {
+      ...fake,
+      provider: 'github',
+      getScope: async (key) => (key === 'acme/app' ? { key, name: 'app' } : undefined),
+      getIssue: async (id) => (id === '#34' || id === issue.id ? issue : undefined),
+    };
+    const setup = await feedsDaemon(createFakeTracker(), github);
+    await setup.client.call('zone.add', { path: tempRepo(), x: 4000, y: 0, name: 'app', tracker: { provider: 'github', scope: 'acme/app' } });
+    const plain = await setup.client.call('zone.add', { path: tempRepo(), x: 2000, y: 0, name: 'plain' });
+    const file = {
+      members: [
+        { id: 'impl', role: 'implementer', harness: 'claude' },
+        { id: 'scribe', role: 'implementer', harness: 'claude', name: 'Scribe' },
+      ],
+      inputs: [
+        { id: 'prompt', kind: 'prompt' },
+        { id: 'ticket', kind: 'ticket' },
+        { id: 'end', kind: 'end', as: 'done' },
+      ],
+      lines: [
+        { from: 'prompt', to: 'impl' },
+        { from: 'ticket', to: 'scribe' },
+        { from: 'impl', to: 'end' },
+        { from: 'scribe', to: 'end' },
+      ],
+    };
+    await setup.client.call('orchestrator.savePrefab', { text: JSON.stringify({ agentBoardCrewPrefab: 2, name: 'Short ticket', icon: 'crew', purpose: 'Runs again', ...file }) });
+    const { crew } = await setup.client.call('orchestrator.startPrefab', { name: 'Short ticket', prompt: 'Add a footer', zoneId: plain.id, issueId: '#34' });
+    const started = await setup.recorder.waitFor(
+      (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.event === 'UserPromptSubmit' && String(e.payload.prompt).includes('the ticket acme/app#34'),
+    );
+    expect(String(started.payload.prompt)).toContain('> It loops after sign-in.');
+    await stopUnlessEnded(setup, crew!);
   }, 60_000);
 });

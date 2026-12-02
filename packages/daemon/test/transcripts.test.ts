@@ -97,7 +97,43 @@ describe('reading a transcript as it grows', () => {
     // Its first line still says which version wrote it.
     const future = join(dir, 'future.jsonl');
     writeFileSync(future, `${codex[0]!.replace('0.162.0-alpha.2', '1.0.0')}\n${Array.from({ length: fillerLines }, () => filler).join('\n')}\n`);
-    expect(await reader.read('b', 'codex', future, 0)).toMatchObject({ status: 'unsupported', reason: 'Codex 1.0.0 rollouts are not supported yet' });
+    expect(await reader.read('b', 'codex', future, 0)).toMatchObject({ status: 'ok', notice: 'Codex 1.x: some messages may be missing' });
+    const past = join(dir, 'past.jsonl');
+    writeFileSync(past, `${codex[0]!.replace('0.162.0-alpha.2', 'unknown-build')}\n${Array.from({ length: fillerLines }, () => filler).join('\n')}\n`);
+    expect(await reader.read('c', 'codex', past, 0)).toMatchObject({ status: 'unsupported', reason: 'Codex unknown-build rollouts are not supported yet' });
+  });
+
+  test('a newer major version is read in full with the notice, and logged once a session', async () => {
+    const logs: string[] = [];
+    const reader = createTranscriptReader(undefined, (message) => logs.push(message));
+    const path = join(dir, 'session.jsonl');
+    const bumped = claudeLines.map((line) => line.replaceAll('"version":"2.1.296"', '"version":"3.0.4"'));
+    writeFileSync(path, `${claudeLines.join('\n')}\n`);
+    const supported = await reader.read('a', 'claude', path, 0);
+    expect(supported.notice).toBeUndefined();
+
+    const newer = join(dir, 'newer.jsonl');
+    writeFileSync(newer, `${bumped.slice(0, 10).join('\n')}\n`);
+    const first = await reader.read('b', 'claude', newer, 0);
+    expect(first).toMatchObject({ status: 'ok', notice: 'Claude Code 3.x: some messages may be missing' });
+    appendFileSync(newer, `${bumped.slice(10).join('\n')}\n`);
+    const all = await reader.read('b', 'claude', newer, 0);
+    expect(all.entries).toEqual(supported.entries);
+    const line = "b's transcript is from Claude Code 3.0.4, a newer major version than the chat was built for";
+    expect(logs).toEqual([line]);
+
+    // Forgotten, as a deleted session is, and read again: it is logged again.
+    reader.forget('b');
+    await reader.read('b', 'claude', newer, 0);
+    expect(logs).toEqual([line, line]);
+  });
+
+  test('a newer major version whose lines are mostly unreadable falls back to not supported', async () => {
+    const reader = createTranscriptReader();
+    const path = join(dir, 'session.jsonl');
+    const reshaped = JSON.stringify({ type: 'assistant', version: '3.0.4', content: [{ type: 'text', text: 'hi' }] });
+    writeFileSync(path, `${Array.from({ length: 30 }, () => reshaped).join('\n')}\n${claudeLines.join('\n')}\n`);
+    expect(await reader.read('a', 'claude', path, 0)).toMatchObject({ status: 'unsupported', reason: 'Claude Code 3.0.4 transcripts are not supported yet', entries: [] });
   });
 
   test('a generation is never one a reader of an earlier daemon gave', async () => {

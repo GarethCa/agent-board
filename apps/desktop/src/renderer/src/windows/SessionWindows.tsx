@@ -13,7 +13,7 @@ import { Pin, SquareArrowOutUpRight } from 'lucide-react';
 import { useDock } from '../dock';
 import { HarnessMark } from '../board/HarnessMark';
 import { TileActionsContext } from '../board/tile';
-import { Button, CloseButton, IconButton, Island, StatusPill, useSidewaysScroll, useToast } from '../ui';
+import { Button, CloseButton, IconButton, Island, StatusPill, scrollIntoTrack, useSidewaysScroll, useToast } from '../ui';
 import { SessionWindow } from '../session/SessionWindow';
 import { AgentSessionWindow } from '../session/AgentSessionWindow';
 import type { WindowNav } from '../session/window-chrome';
@@ -304,7 +304,8 @@ function useDockScroll(ids: readonly string[]): RefObject<HTMLDivElement | null>
     known.current = new Set(ids);
     if (element === null || arrived === undefined) return;
     const pill = [...element.children].find((child) => (child as HTMLElement).dataset.dockId === arrived);
-    pill?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // In the track only: scrollIntoView would scroll the boxes round it too, `overflow: hidden` ones (the app's) as well.
+    scrollIntoTrack(element, pill);
   }, [key]);
   return track;
 }

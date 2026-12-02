@@ -147,7 +147,7 @@ function Row({
   row: NeedsYouRow;
   zone: Zone | undefined;
   now: number;
-  /** Where its pop-up keeps its Chat | Terminal pick: a ticket's, for a ticket's agent. */
+  /** Where its pop-up keeps its Chat | Terminal pick: a huddle's, for a huddle's agent. */
   viewKey: string;
   onOpen(agent: Agent): void;
   onDismiss(key: string): void;
@@ -203,7 +203,7 @@ function Row({
 /** What a request asks, and its answers: a flag, a permission prompt, a question, a plan or a finished turn. */
 function RequestBody({ agent, kind, flag, now, viewKey, open, rowKeys }: { agent: Agent; kind: NeedsYouRowKind; flag: AgentFlag | null; now: number; viewKey: string; open(): void; rowKeys: RowKeys }) {
   // Review… lets the harness ask in its terminal, so the window opens on the terminal, not on a chat view the user picked:
-  // its own window's, and its pop-up's, a ticket's for every agent in it.
+  // its own window's, and its pop-up's, a huddle's for every agent in it.
   const reviewInTerminal = () => {
     setChosenView(agent.sessionId, 'terminal');
     setChosenView(viewKey, 'terminal');

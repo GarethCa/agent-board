@@ -71,9 +71,9 @@ export const StatusMark = memo(function StatusMark({
 }: {
   status: HumanStatus;
   character?: CharacterLook & { harness: Harness };
-  /** Its word in place of the status's own: a ticket's Ready to merge, New review or Done. */
+  /** Its word in place of the status's own: a huddle's Ready to merge, New review or Done. */
   word?: string | undefined;
-  /** A ticket's ask that stands up in its own colour: green to merge, blue for a new review. */
+  /** A huddle's ask that stands up in its own colour: green to merge, blue for a new review. */
   ask?: 'merge' | 'new';
 }) {
   const style = useCharacterStyle();

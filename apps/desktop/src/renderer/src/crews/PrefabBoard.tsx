@@ -179,7 +179,7 @@ const EFFORT_SHORT: Record<Effort, string> = { ...EFFORT_LABELS, xhigh: 'xhigh' 
 const ON_BOARD = [
   { id: 'card', label: 'One card' },
   { id: 'tiles', label: 'Member tiles' },
-  { id: 'ticket', label: 'Ticket' },
+  { id: 'huddle', label: 'Huddle' },
 ] as const;
 
 /** The roles offered by name; any other is a role of the user's own, typed. */
@@ -322,7 +322,7 @@ function changedMember(member: PrefabMember, fields: MemberFields): PrefabMember
 }
 
 /**
- * A crew prefab as a board of its own, zoomed into over the main one as a ticket's board is: its graph, with a pill for
+ * A crew prefab as a board of its own, zoomed into over the main one as a huddle's board is: its graph, with a pill for
  * each input (Your prompt, Your OK, a queue, a ticket, a clock, an end), an agent's tile for each member, a loop gate
  * for each loop, and the lines between them that say where work goes. Selecting one changes it in the panel on the
  * right; nothing selected changes the prefab. Its keys are the main board's: undo, copy and paste, duplicate, nudge and
@@ -592,15 +592,15 @@ function PrefabBoardShown({ start, desk, onEdited, onLeave, onStart, takesFocus 
         </defs>
       </svg>
       <div className="prefab-board-canvas">
-        <div className="island-top-centre ticket-board-bar prefab-board-bar">
-          <Island className="ticket-board-crumb" data-testid="prefab-board-crumb" role="navigation" aria-label="Board level">
-            <button type="button" className="ticket-board-crumb-back" data-testid="prefab-board-back" title="Back to the board (Esc)" onClick={leave}>
+        <div className="island-top-centre huddle-board-bar prefab-board-bar">
+          <Island className="huddle-board-crumb" data-testid="prefab-board-crumb" role="navigation" aria-label="Board level">
+            <button type="button" className="huddle-board-crumb-back" data-testid="prefab-board-back" title="Back to the board (Esc)" onClick={leave}>
               <ChevronLeft aria-hidden />
               Board
             </button>
-            <ChevronRight aria-hidden className="ticket-board-crumb-sep" />
-            <span className="ticket-board-crumb-here" aria-current="page">
-              <span className="ticket-board-crumb-icon">
+            <ChevronRight aria-hidden className="huddle-board-crumb-sep" />
+            <span className="huddle-board-crumb-here" aria-current="page">
+              <span className="huddle-board-crumb-icon">
                 <PrefabIcon icon={draft.icon} />
               </span>
               <input

@@ -64,25 +64,25 @@ export function agentTileTip(setting: ClickOpens): string {
 /**
  * Where opening an agent from anywhere but its own tile goes: a notification, Needs you, the sessions list, ⌘K ⌘↵, a
  * card's or a tile's Open, a tab asked for. As a double-click on its tile goes, under the setting; but a helper shown on
- * its ticket's board has no tile on the main board to pop up or expand, and opens in its window there.
+ * its huddle's board has no tile on the main board to pop up or expand, and opens in its window there.
  */
-export function agentOpenRoute(setting: ClickOpens, place: { onTicketBoard: boolean }): 'ticket-window' | 'popup' | 'window' | 'expand' {
-  return place.onTicketBoard ? 'ticket-window' : tileOpenAction(setting, { hasWindow: true, agent: true });
+export function agentOpenRoute(setting: ClickOpens, place: { onHuddleBoard: boolean }): 'huddle-window' | 'popup' | 'window' | 'expand' {
+  return place.onHuddleBoard ? 'huddle-window' : tileOpenAction(setting, { hasWindow: true, agent: true });
 }
 
 /**
- * What a ticket tile's Answer does, for the agent `asker` of its ticket that asks, as a double-click on the ticket's
- * tile does: under the pop-up setting, the ticket's pop-up opened on that agent's tab (on its chat, when the chat
- * asks); under the expand setting, the ticket's tile (`ticketNodeId`) expanded in place; else the asker's session window.
+ * What a huddle's Answer does, for the agent `asker` of its huddle that asks, as a double-click on the
+ * huddle does: under the pop-up setting, the huddle's pop-up opened on that agent's tab (on its chat, when the chat
+ * asks); under the expand setting, the huddle (`huddleNodeId`) expanded in place; else the asker's session window.
  */
-export function answerTicket<A>(
+export function answerHuddle<A>(
   setting: ClickOpens,
   actions: { popUp(agent: A, path?: undefined, on?: string): void; openAgent(agent: A): void; expand(nodeId: string): void },
-  ticketNodeId: string,
+  huddleNodeId: string,
   chat: A & { sessionId: string },
   asker: A & { sessionId: string },
 ): void {
-  if (setting === 'expand') return actions.expand(ticketNodeId);
+  if (setting === 'expand') return actions.expand(huddleNodeId);
   if (setting !== 'popup') return actions.openAgent(asker);
   if (asker.sessionId === chat.sessionId) actions.popUp(chat);
   else actions.popUp(chat, undefined, asker.sessionId);

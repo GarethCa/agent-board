@@ -1855,14 +1855,14 @@ describe('the user typing in an agent terminal', () => {
 
   it("tells clients once the user is idle, nothing waiting, so a crew's flag held meanwhile is typed then", async () => {
     const { deliveries, writes, announced, advance, land, clock } = setup([row('a')]);
-    const lead = { sessionId: 'a', name: 'lead', state: 'idle', endedAt: null, spawnedBy: null, ticket: null, flag: null } as unknown as Agent;
+    const lead = { sessionId: 'a', name: 'lead', state: 'idle', endedAt: null, spawnedBy: null, huddle: null, flag: null } as unknown as Agent;
     const crew = {
       sessionId: 'c',
       name: 'crew',
       state: 'idle',
       endedAt: null,
       spawnedBy: 'a',
-      ticket: null,
+      huddle: null,
       flag: { id: 1, reason: 'Blocked on the schema', at: '2026-10-22T10:00:00.000Z', via: null, to: 'orchestrator' },
     } as unknown as Agent;
     const flags = createCrewFlags({

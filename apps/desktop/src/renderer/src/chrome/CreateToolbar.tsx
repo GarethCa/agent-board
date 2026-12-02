@@ -31,8 +31,8 @@ export interface CreateToolbarProps {
   onQueue(): void;
   /** Puts a new to-do list of the user's in the middle of the board, ready to type its first line into. */
   onTodo(): void;
-  /** Opens the New ticket sheet: one ticket tile, from a ticket prefab. */
-  onTicket?(): void;
+  /** Opens the New huddle sheet: one huddle, from a huddle prefab. */
+  onHuddle?(): void;
   /** Opens the prompt box of a crew from the prefab named, or the crew library for null. */
   onCrew?(prefab: string | null): void;
   /** The size on screen of the ghost tile the Agent and Shell tools carry, at the board's zoom. */
@@ -44,8 +44,8 @@ export interface CreateToolbarProps {
 /** The tools that can be dragged off the toolbar onto the board. */
 export type DraggedTool = 'agent' | 'shell';
 
-/** Simplified's ▾ beside New agent: New agent, a crew from the library (kept current), a terminal, and a ticket. */
-function StartMenu({ tool, onTool, onTicket, onCrew }: Pick<CreateToolbarProps, 'tool' | 'onTool' | 'onTicket' | 'onCrew'>) {
+/** Simplified's ▾ beside New agent: New agent, a crew from the library (kept current), a terminal, and a huddle. */
+function StartMenu({ tool, onTool, onHuddle, onCrew }: Pick<CreateToolbarProps, 'tool' | 'onTool' | 'onHuddle' | 'onCrew'>) {
   const prefabs = usePrefabs();
   return (
     <Menu
@@ -53,7 +53,7 @@ function StartMenu({ tool, onTool, onTicket, onCrew }: Pick<CreateToolbarProps, 
         { label: 'New agent', icon: <Plus />, shortcut: keyText('make.agent'), onSelect: () => onTool('agent') },
         ...(onCrew === undefined ? [] : [crewMenu(prefabs, onCrew)]),
         { label: 'New terminal', icon: <SquareTerminal />, shortcut: keyText('make.shell'), onSelect: () => onTool('shell') },
-        ...(onTicket === undefined ? [] : [{ label: 'New ticket…', icon: <Ticket />, onSelect: onTicket }]),
+        ...(onHuddle === undefined ? [] : [{ label: 'New huddle…', icon: <Ticket />, onSelect: onHuddle }]),
       ]}
       align="end"
     >
@@ -75,7 +75,7 @@ function StartMenu({ tool, onTool, onTicket, onCrew }: Pick<CreateToolbarProps, 
  * Under the Simplified design it holds fewer buttons: Select, Box select and Hand as in Classic, a Draw menu with the
  * drawing tools, and New agent, whose menu adds a crew from the library and the Shell tool as a new terminal. Every tool keeps its key.
  */
-export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, onQueue, onTodo, onTicket, onCrew, ghostSize, onDropTool }: CreateToolbarProps) {
+export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, onQueue, onTodo, onHuddle, onCrew, ghostSize, onDropTool }: CreateToolbarProps) {
   const drag = useToolDrag(onDropTool);
   const simplified = useSimplified();
   // Where the top row is too narrow, Classic's drawing tools fold into the Draw menu (chrome-folds.ts, chrome.css).
@@ -118,7 +118,7 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
         <IslandSeparator />
         <div className="create-toolbar-split">
           {newAgent}
-          <StartMenu tool={tool} onTool={onTool} onTicket={onTicket} onCrew={onCrew} />
+          <StartMenu tool={tool} onTool={onTool} onHuddle={onHuddle} onCrew={onCrew} />
         </div>
         {ghost}
       </Island>

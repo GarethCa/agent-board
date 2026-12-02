@@ -1,4 +1,4 @@
-import { ticketViewsFrom, type TicketViews } from './ticket-view';
+import { huddleViewsFrom, type HuddleViews } from './huddle-view';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { Viewport } from '@xyflow/react';
 import type { Agent, Connector, ExternalSession, Shell } from '@agent-board/daemon/protocol';
@@ -48,8 +48,8 @@ export interface SavedView {
   overlapsAllowed: OverlapsAllowed;
   /** The tiles put down while tiles were expanded (`PutDown`). */
   putDown: PutDown;
-  /** The ticket tiles switched by hand to the card or the terminal. */
-  ticketViews: TicketViews;
+  /** The huddles switched by hand to the card or the terminal. */
+  huddleViews: HuddleViews;
   clickOpens: ClickOpens;
   connections: ConnectionsView;
   agentNoteLook: AgentNoteLook;
@@ -223,11 +223,11 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
         window.agentBoard.view.get(VIEW_KEYS.agentNoteLook),
         window.agentBoard.view.get(VIEW_KEYS.unfolded),
         window.agentBoard.view.get(VIEW_KEYS.hiddenExpanded),
-        window.agentBoard.view.get(VIEW_KEYS.ticketViews),
+        window.agentBoard.view.get(VIEW_KEYS.huddleViews),
         window.agentBoard.view.get(VIEW_KEYS.putDown),
       ]).catch(() => [null, null, null, null, null, null, null, null, null, null, null, null] as const),
     ]).then(
-      ([zones, loadedAgents, loadedExternals, items, listedShells, listedConnectors, [viewport, savedExpanded, savedClickOpens, savedSizes, savedOverlaps, savedTileSizes, savedConnections, savedAgentNoteLook, savedUnfolded, savedHidden, savedTicketViews, savedPutDown]]) => {
+      ([zones, loadedAgents, loadedExternals, items, listedShells, listedConnectors, [viewport, savedExpanded, savedClickOpens, savedSizes, savedOverlaps, savedTileSizes, savedConnections, savedAgentNoteLook, savedUnfolded, savedHidden, savedHuddleViews, savedPutDown]]) => {
         if (cancelled) return;
         const search = window.location.search;
         // Items after zones: a child node needs its parent first.
@@ -251,7 +251,7 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
           unfolded: unfoldedFrom(savedUnfolded),
           overlapsAllowed: overlapsFrom(savedOverlaps),
           putDown: putDownFrom(savedPutDown),
-          ticketViews: ticketViewsFrom(savedTicketViews),
+          huddleViews: huddleViewsFrom(savedHuddleViews),
           clickOpens: clickOpensFrom(savedClickOpens),
           connections: connectionsViewFrom(savedConnections),
           agentNoteLook: agentNoteLookFrom(savedAgentNoteLook),

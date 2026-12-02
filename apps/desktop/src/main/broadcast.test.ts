@@ -41,8 +41,8 @@ describe('forwardEvents', () => {
     const sent: [string, unknown][] = [];
     forwardEvents(daemon, ['zone.updated', 'zone.removed'], 'zones:changed', (channel, event) => sent.push([channel, event]));
 
-    const removed: DaemonEvent = { type: 'zone.removed', id: 'z1' };
-    const other: DaemonEvent = { type: 'item.removed', id: 'i1', ticket: null };
+    const removed: DaemonEvent = { type: 'zone.removed', id: 'z1', boardId: 'brd_test' };
+    const other: DaemonEvent = { type: 'item.removed', id: 'i1', huddle: null, boardId: 'brd_test' };
     daemon.emit(removed);
     daemon.emit(other);
 

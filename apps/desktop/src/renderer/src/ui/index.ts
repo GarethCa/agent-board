@@ -16,5 +16,6 @@ export { Section } from './Section';
 export { Segmented, type SegmentedOption } from './Segmented';
 export { Tabs, useRovingTabs, type Tab } from './Tabs';
 export { Truncate } from './Truncate';
+export { scrollIntoTrack } from './scroll-into-track';
 export { useSidewaysScroll } from './use-sideways-scroll';
 export { usePendingAction } from './use-pending-action';

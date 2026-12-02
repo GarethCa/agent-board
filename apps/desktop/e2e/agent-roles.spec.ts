@@ -51,8 +51,10 @@ test('a zone’s role template starts a reviewer on a detached checkout of the b
     const [implementer] = await agents(window);
     expect(implementer!.model).toBe('claude-opus-5-5');
 
-    // A reviewer of its branch, named in the dialog, from the zone's Reviewer template.
+    // A reviewer of its branch, named in the dialog, from the zone's Reviewer template: a plain tile, as Plain agent
+    // starts one (under Huddle it would go inside the huddle of the agent it reviews).
     await zone.getByRole('button', { name: 'New agent' }).click();
+    await form.getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Plain agent' }).click();
     await pickInChip(form, 'Role', 'Reviewer');
     await expect(form.getByRole('combobox', { name: 'Reviews' })).toHaveValue(implementer!.sessionId);
     await expect(form.getByRole('combobox', { name: 'Reviews' }).locator('option:checked')).toHaveText(`Build it · ${implementer!.branch}`);

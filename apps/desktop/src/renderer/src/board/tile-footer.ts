@@ -65,7 +65,7 @@ export function tileFooter(agent: Agent, shells = 0, jobs: readonly TakenJob[] =
     shown.push({ kind: 'setup', model: agent.model, effort: agent.effort, pending: agent.effortPending });
   }
   if (agent.role !== null) shown.push({ kind: 'role', role: agent.role, name: agent.roleName });
-  // A ticket's chat drawn as its ticket has its ticket's id in its about line, so not here as well.
+  // A huddle's chat drawn as its huddle has its issue's id in its about line, so not here as well.
   if (agent.issue !== null && !issueInAbout) shown.push({ kind: 'issue', issue: agent.issue });
   // The first job it holds rides on it as a ticket; any more fold into the "+N".
   if (jobs[0] !== undefined) shown.push({ kind: 'job', taken: jobs[0] });

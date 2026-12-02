@@ -1,5 +1,5 @@
 /*
- * A crew prefab as a board of its own (PrefabBoard.tsx), zoomed into over the main one as a ticket's board is: the
+ * A crew prefab as a board of its own (PrefabBoard.tsx), zoomed into over the main one as a huddle's board is: the
  * canvas with its breadcrumb, Save and dock, and a panel down the right that changes what is selected.
  */
 .prefab-board {
@@ -50,7 +50,7 @@ body:has(.prefab-board) .ui-toasts {
   min-width: 0;
 }
 
-/* Its bar centres on the window, as a ticket's board's does, clear of the board menu at the left: the panel down the
+/* Its bar centres on the window, as a huddle's board's does, clear of the board menu at the left: the panel down the
  * right starts under it. */
 .prefab-board-canvas > .island-top-centre {
   left: var(--prefab-bar-centre);
@@ -59,7 +59,7 @@ body:has(.prefab-board) .ui-toasts {
 .prefab-board-name {
   width: auto;
   min-width: 0;
-  max-width: var(--size-ticket-crumb-title);
+  max-width: var(--size-huddle-crumb-title);
   padding: var(--space-0-5) var(--space-1);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);

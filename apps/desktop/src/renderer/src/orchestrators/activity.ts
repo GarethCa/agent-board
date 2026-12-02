@@ -28,7 +28,7 @@ const VERBS: Record<OrchestratorAction, { done: string; tried: string; of?: stri
   move: { done: 'moved', tried: 'move', nothing: 'a tile' },
   arrange: { done: 'arranged', tried: 'arrange', nothing: 'a zone' },
   'arrange-board': { done: 'arranged', tried: 'arrange', nothing: 'the board' },
-  'arrange-ticket': { done: 'arranged', tried: 'arrange', nothing: "a ticket's board" },
+  'arrange-huddle': { done: 'arranged', tried: 'arrange', nothing: "a huddle's board" },
   'add-zone': { done: 'made', tried: 'make', of: 'the group ', nothing: 'a group' },
   'change-zone': { done: 'changed', tried: 'change', of: 'the group ', nothing: 'a group' },
   'remove-zone': { done: 'removed', tried: 'remove', of: 'the group ', nothing: 'a group' },
@@ -63,7 +63,8 @@ const VERBS: Record<OrchestratorAction, { done: string; tried: string; of?: stri
   'crew-restore': { done: 'restored', tried: 'restore', of: 'the work of the crew ', nothing: 'the work of a crew' },
   'set-status': { done: 'set the status of', tried: 'set the status of' },
   rename: { done: 'renamed', tried: 'rename' },
-  watches: { done: 'changed the ticket watches of', tried: 'change the ticket watches of' },
+  watches: { done: 'changed the huddle watches of', tried: 'change the huddle watches of' },
+  'new-agents-on': { done: 'changed where new agents go for', tried: 'change where new agents go for' },
 };
 
 /** What the line says it did to whom ("started web impl"), or tried to ("tried to close …"). */

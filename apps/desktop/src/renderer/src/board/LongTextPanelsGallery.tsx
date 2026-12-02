@@ -170,8 +170,9 @@ const DIGEST: BoardItem[] = [
   {
     id: 'long-digest',
     kind: 'agent-note',
+    boardId: 'brd_gallery',
     zoneId: null,
-    ticket: null,
+    huddle: null,
     x: 0,
     y: 0,
     width: 280,

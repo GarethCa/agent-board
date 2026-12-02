@@ -4,11 +4,11 @@ import { PortholeTileGallery } from './board/PortholeTileGallery';
 import { ShelfTileGallery } from './board/ShelfTileGallery';
 import { QueueGallery } from './board/items/QueueGallery';
 import { PrefabBoardGallery } from './crews/PrefabBoardGallery';
-import { CrewGallery, PrefabGallery, TicketGallery } from './crews/PrefabGallery';
+import { CrewGallery, PrefabGallery, NewHuddleGallery } from './crews/PrefabGallery';
 import { StatusMarkGallery } from './board/StatusMarkGallery';
 import { CrowdedOrchestratorGallery, TileGallery } from './board/TileGallery';
 import { StepsGallery } from './board/items/StepsGallery';
-import { TicketBoardGallery, TicketOpenGallery, TicketOpenReadGallery, TicketPopupRowGallery, TicketTileGallery, TicketWatchGallery } from './board/TicketTileGallery';
+import { HuddleBoardGallery, HuddlePopupRowGallery, HuddleGallery, HuddleWatchGallery } from './board/HuddleGallery';
 import { QuickAskDialogGallery, QuickAskGallery } from './board/QuickAskGallery';
 import { useSimplified } from './design';
 import { aloneRule, useGallerySection } from './gallery-section';
@@ -44,16 +44,14 @@ export function Gallery() {
       <CrowdedOrchestratorGallery />
       <ReadoutGallery />
       <QuickAskDialogGallery />
-      <TicketTileGallery />
-      <TicketWatchGallery />
-      <TicketOpenGallery />
-      <TicketGallery />
-      <TicketBoardGallery />
-      <TicketOpenReadGallery />
+      <HuddleGallery />
+      <HuddleWatchGallery />
+      <NewHuddleGallery />
+      <HuddleBoardGallery />
       <PortholeTileGallery />
       <ShelfTileGallery />
       <PrefabBoardGallery />
-      <TicketPopupRowGallery />
+      <HuddlePopupRowGallery />
       <GalleryFoot />
     </div>
   );

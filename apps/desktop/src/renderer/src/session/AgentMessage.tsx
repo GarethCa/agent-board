@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRightFromLine, ChevronDown, Clock, Info, LayoutGrid, Mail, Reply, type LucideIcon } from 'lucide-react';
+import { ArrowRightFromLine, ChevronDown, Clock, Inbox, Info, LayoutGrid, Mail, Reply, type LucideIcon } from 'lucide-react';
 import type { MessageKind, MessageSender } from '@agent-board/daemon/protocol';
 import { Captain, Sender } from '../board/Character';
 import { agentMessageParts, fromNoAgent, isLong, messageKindLabel, senderHead, senderTone, type SenderTone } from './agent-message';
 import { MessageText, useChatSetting } from './chat-parts';
 
-const KIND_ICONS: Record<MessageKind, LucideIcon> = { send: Mail, reply: Reply, 'hand-off': ArrowRightFromLine, clock: Clock, board: LayoutGrid };
+const KIND_ICONS: Record<MessageKind, LucideIcon> = { send: Mail, reply: Reply, 'hand-off': ArrowRightFromLine, clock: Clock, intake: Inbox, board: LayoutGrid };
 
 /** The colour family of the sender of a message, as the chat knows them. */
 export function useSenderTone(from: MessageSender): SenderTone {
@@ -14,8 +14,8 @@ export function useSenderTone(from: MessageSender): SenderTone {
 }
 
 /**
- * The sender's character, standing: the Captain in its tricorn where the chat dresses it, else its harness's. A clock
- * or the board has no character: its kind's icon stands in.
+ * The sender's character, standing: the Captain in its tricorn where the chat dresses it, else its harness's. A clock,
+ * an intake flow or the board has no character: its kind's icon stands in.
  */
 function SenderFigure({ tone, Kind }: { tone: SenderTone; Kind: LucideIcon }) {
   const { captainHat } = useChatSetting();

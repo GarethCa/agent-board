@@ -4,7 +4,7 @@ import { Copy, FolderGit2, Hash, Pencil, Trash2 } from 'lucide-react';
 import { SpotlightResult } from '../chrome/Spotlight';
 import type { SpotlightRow } from '../chrome/spotlight-results';
 import { CrewPromptDialog } from '../crews/CrewPromptDialog';
-import { NewTicketDialog } from '../crews/NewTicketDialog';
+import { NewHuddleDialog } from '../crews/NewHuddleDialog';
 import { Button, Dialog, ErrorText, Hint, MenuPreview, Readout, type MenuEntry } from '../ui';
 import { longAgent } from './LongTextGallery';
 import { CrewSheetRow, NewSheetTitle } from './NewAgentDialog';
@@ -93,7 +93,7 @@ const PREFAB: LibraryPrefab = {
   editedAt: null,
   members: [member('builder'), member('review', { role: 'reviewer', starts: 'handoff' })],
 };
-const TICKET_PREFAB: LibraryPrefab = { ...PREFAB, onBoard: 'ticket', ticketChat: 'implementer' };
+const HUDDLE_PREFAB: LibraryPrefab = { ...PREFAB, onBoard: 'huddle', huddleChat: 'implementer' };
 
 /** A dialog in a box of a dialog's width, drawn in place. */
 function DialogBox({ children }: { children: ReactNode }) {
@@ -142,7 +142,7 @@ export function LongTextMenusGallery() {
           <CrewPromptDialog prefab={PREFAB} zones={[LONG_ZONE]} zone={LONG_ZONE} onAddZone={noop} onStarted={noop} onCancel={noop} inline />
         </DialogBox>
         <DialogBox>
-          <NewTicketDialog prefabs={[TICKET_PREFAB]} zones={[LONG_ZONE]} zone={LONG_ZONE} onAddZone={noop} onStarted={noop} onCancel={noop} inline />
+          <NewHuddleDialog prefabs={[HUDDLE_PREFAB]} zones={[LONG_ZONE]} zone={LONG_ZONE} onAddZone={noop} onStarted={noop} onCancel={noop} inline />
         </DialogBox>
         <div className="long-text-box" style={{ width: 360 }} data-testid="long-text-box">
           <Readout label="Version">{LONG_PATH}</Readout>

@@ -320,6 +320,23 @@ test("a stopped agent's banner says why and offers Wake, which carries it on", a
   }
 });
 
+test("a stopped agent's header offers Wake beside its view switch, which carries it on as the banner's does", async () => {
+  const apps: ElectronApplication[] = [];
+  const dataDir = tempDataDir();
+  const { dir, repo, env } = scratch('waiting');
+  try {
+    const window = await stoppedAgentWindow(dir, repo, env, dataDir, apps);
+    await expect(sessionWindow(window).getByTestId('agent-blocked-banner')).toContainText('Stopped by a restart');
+    await sessionWindow(window).locator('.session-window-head').getByRole('button', { name: 'Wake' }).click();
+    await expect(tile(window)).not.toHaveAttribute('data-state', 'stopped-by-restart');
+    await expect(sessionWindow(window).getByTestId('agent-blocked-banner')).toHaveCount(0);
+  } finally {
+    for (const app of apps) await app.close().catch(() => {});
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a Wake the daemon refuses shows its reason in the banner', async () => {
   const apps: ElectronApplication[] = [];
   const dataDir = tempDataDir();

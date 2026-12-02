@@ -12,14 +12,14 @@ const zone = (id: string, layoutRule: Zone['layoutRule'], handPlaced: string[] =
 
 const issue = (id: string) => ({ provider: 'linear' as const, id, title: id, url: '' });
 const agent = (sessionId: string, fields: Partial<Agent> = {}): Agent =>
-  ({ sessionId, name: sessionId, state: 'running', endedAt: null, ticket: null, issue: null, pullRequests: [], spawnedBy: 'lead', orphanedFrom: null, ...fields }) as Agent;
+  ({ sessionId, name: sessionId, state: 'running', endedAt: null, huddle: null, issue: null, pullRequests: [], spawnedBy: 'lead', orphanedFrom: null, ...fields }) as Agent;
 const ended = (sessionId: string, fields: Partial<Agent> = {}) => agent(sessionId, { state: 'done', endedAt: '2026-11-15T10:00:00.000Z', ...fields });
 
 const tile = (subject: Agent, parentId = 'z'): TileNodeType =>
   ({ id: `agent:${subject.sessionId}`, type: 'tile', parentId, position: { x: 0, y: 0 }, data: { label: subject.name, harness: 'claude', agent: subject } }) as TileNodeType;
 
 const item = (id: string, kind: BoardItem['kind'], data: Record<string, unknown> = {}) =>
-  itemNode({ id, kind, zoneId: 'z', ticket: null, x: 0, y: 0, width: 240, height: 40, z: 1, rotation: 0, data, createdAt: '', updatedAt: '' });
+  itemNode({ id, kind, zoneId: 'z', huddle: null, boardId: 'brd_test', x: 0, y: 0, width: 240, height: 40, z: 1, rotation: 0, data, createdAt: '', updatedAt: '' });
 
 const doneLine = (members: string[], notes: string[]) =>
   item('line', 'done-line', { tickets: [{ key: 'issue:ACME-1', issue: issue('ACME-1'), title: 'ACME-1', pr: null, members, notes, doneAt: '' }] });
@@ -62,8 +62,8 @@ describe('withDoneLines', () => {
     expect(byId(nodes, 'agent:alone').className).toBeUndefined();
   });
 
-  it("dims a helper that finished while its ticket's chat goes on, and only in a Spine zone", () => {
-    const helper = ended('helper', { ticket: 'chat' });
+  it("dims a helper that finished while its huddle's chat goes on, and only in a Spine zone", () => {
+    const helper = ended('helper', { huddle: 'chat' });
     const chat = agent('chat');
     expect(byId(withDoneLines([zone('z', 'spine'), tile(chat), tile(helper)]), 'agent:helper').className).toBe(FINISHED_IN_BAND);
     expect(byId(withDoneLines([zone('z', 'off'), tile(chat), tile(helper)]), 'agent:helper').className).toBeUndefined();

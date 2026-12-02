@@ -57,7 +57,7 @@ describe('shell tiles', () => {
     const shell = await client.call('shell.create', { zoneId: repoZone.id });
     const db = new DatabaseSync(daemonPaths(dataDir).database);
     try {
-      db.prepare('INSERT INTO shells (id, zone_id, name, cwd, layout) VALUES (?, ?, ?, ?, ?)').run('bad', repoZone.id, 'Shell 9', shell.cwd, '{"type":"pane"');
+      db.prepare('INSERT INTO shells (id, zone_id, name, cwd, layout, board_id) VALUES (?, ?, ?, ?, ?, (SELECT id FROM boards))').run('bad', repoZone.id, 'Shell 9', shell.cwd, '{"type":"pane"');
     } finally {
       db.close();
     }

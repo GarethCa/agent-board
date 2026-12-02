@@ -474,8 +474,8 @@ describe('cloning a GitHub repo into a new zone', () => {
     const db = new DatabaseSync(daemonPaths(first.dataDir).database);
     migrate(db);
     db.prepare(
-      `INSERT INTO zones (id, name, color, x, y, width, height, clone_repo, clone_path, clone_made_folder, clone_made_owner)
-        VALUES ('z2', 'ops', '#4c6ef5', 0, 0, 720, 480, 'acme/ops', ?, 1, 0)`,
+      `INSERT INTO zones (id, name, color, x, y, width, height, clone_repo, clone_path, clone_made_folder, clone_made_owner, board_id)
+        VALUES ('z2', 'ops', '#4c6ef5', 0, 0, 720, 480, 'acme/ops', ?, 1, 0, (SELECT id FROM boards))`,
     ).run(left);
     db.close();
 

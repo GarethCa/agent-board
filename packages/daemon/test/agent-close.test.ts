@@ -8,7 +8,7 @@ const agent = (sessionId: string, fields: Partial<Agent> = {}): Agent =>
   ({
     sessionId,
     name: sessionId,
-    ticket: null,
+    huddle: null,
     reviewOf: null,
     endedAt: null,
     ownsWorktree: true,
@@ -89,9 +89,9 @@ describe('closing an agent', () => {
     expect(calls).toEqual(['stop impl', 'delete impl forced']);
   });
 
-  it("closes a ticket's helpers first, then its reviewers, then the chat", async () => {
+  it("closes a huddle's helpers first, then its reviewers, then the chat", async () => {
     const { closer, calls, left } = board(
-      [agent('chat'), agent('builder', { ticket: 'chat' }), agent('review', { ticket: 'chat', reviewOf: 'chat' }), agent('loose')],
+      [agent('chat'), agent('builder', { huddle: 'chat' }), agent('review', { huddle: 'chat', reviewOf: 'chat' }), agent('loose')],
       { reviewers: { chat: ['review'], builder: ['builder-review'] } },
     );
     await closer.closeAgent('chat', close);
@@ -99,9 +99,9 @@ describe('closing an agent', () => {
     expect(left()).toEqual(['loose']);
   });
 
-  it('closes none of a ticket while a helper holds unsaved work, whether it had it running or wrote it as it stopped', async () => {
+  it('closes none of a huddle while a helper holds unsaved work, whether it had it running or wrote it as it stopped', async () => {
     for (const unsaved of [{ running: { builder: 'its worktree has uncommitted changes' } }, { ended: { builder: 'its worktree has uncommitted changes' } }]) {
-      const { closer, calls, left } = board([agent('chat'), agent('builder', { ticket: 'chat' })], unsaved);
+      const { closer, calls, left } = board([agent('chat'), agent('builder', { huddle: 'chat' })], unsaved);
       const refusal = await closer.closeAgent('chat', close).catch((error: unknown) => error);
       expect(refusal).toMatchObject({ code: AGENT_ERROR.unsavedWork, message: 'builder: its worktree has uncommitted changes', sessionId: 'builder' });
       expect(calls.filter((call) => call.startsWith('delete'))).toEqual([]);
@@ -132,10 +132,10 @@ describe('closing an agent', () => {
 
   it('deletes with the worktree and branch the merge gate judged, after helpers that are clean', async () => {
     const gate: CloseHow = { why: 'the gate', ends: true, unsaved: 'lose', keep: { worktree: true, branch: false } };
-    const { closer, calls } = board([agent('chat', { endedAt: 'then' }), agent('builder', { ticket: 'chat' })]);
+    const { closer, calls } = board([agent('chat', { endedAt: 'then' }), agent('builder', { huddle: 'chat' })]);
     await expect(closer.closeAgent('chat', gate)).resolves.toBeNull();
     expect(calls).toEqual(['stop builder', 'delete builder forced', 'delete chat forced keeping its worktree']);
-    const held = board([agent('chat'), agent('builder', { ticket: 'chat' })], { running: { builder: 'its worktree has uncommitted changes' } });
+    const held = board([agent('chat'), agent('builder', { huddle: 'chat' })], { running: { builder: 'its worktree has uncommitted changes' } });
     await expect(held.closer.closeAgent('chat', gate)).rejects.toMatchObject({ sessionId: 'builder' });
     expect(held.left()).toEqual(['chat', 'builder']);
   });
@@ -150,7 +150,7 @@ describe('deleting an agent', () => {
       ['builder', remove],
       ['review', { ...remove, checkReviewers: true }],
     ] as const) {
-      const { closer, calls, left } = board([agent('chat'), agent('builder', { ticket: 'chat' }), agent('review', { reviewOf: 'chat' })], {
+      const { closer, calls, left } = board([agent('chat'), agent('builder', { huddle: 'chat' }), agent('review', { reviewOf: 'chat' })], {
         reviewers: { chat: ['review'] },
         running: { [holder]: 'its worktree has uncommitted changes' },
       });
@@ -162,7 +162,7 @@ describe('deleting an agent', () => {
 
   it('looks again just before the kill: work written while its helpers went refuses it, and the chat stays', async () => {
     const running: Record<string, string> = {};
-    const { closer, calls, left } = board([agent('chat'), agent('builder', { ticket: 'chat' })], {
+    const { closer, calls, left } = board([agent('chat'), agent('builder', { huddle: 'chat' })], {
       running,
       onDelete: (sessionId) => {
         if (sessionId === 'builder') running.chat = 'its worktree has uncommitted changes';
@@ -181,7 +181,7 @@ describe('deleting an agent', () => {
         return looks > 1 ? 'its worktree has uncommitted changes' : undefined;
       },
     } as Record<string, string>;
-    const { closer, calls, left } = board([agent('chat'), agent('builder', { ticket: 'chat' }), agent('builder-review', { reviewOf: 'builder' })], {
+    const { closer, calls, left } = board([agent('chat'), agent('builder', { huddle: 'chat' }), agent('builder-review', { reviewOf: 'builder' })], {
       reviewers: { builder: ['builder-review'] },
       running,
     });
@@ -191,7 +191,7 @@ describe('deleting an agent', () => {
   });
 
   it('kills each as it goes, never ending it first, and takes a reviewer with unsaved work unless asked to check it', async () => {
-    const { closer, calls } = board([agent('chat'), agent('builder', { ticket: 'chat' }), agent('review', { reviewOf: 'chat' })], {
+    const { closer, calls } = board([agent('chat'), agent('builder', { huddle: 'chat' }), agent('review', { reviewOf: 'chat' })], {
       reviewers: { chat: ['review'] },
       running: { review: 'its worktree has uncommitted changes' },
     });
@@ -201,10 +201,10 @@ describe('deleting an agent', () => {
 
   it("goes, helpers and all, without a look when the user forces it, or keeps every worktree when the user keeps its own", async () => {
     const unsaved = { running: { chat: 'x', builder: 'y' } };
-    const forced = board([agent('chat'), agent('builder', { ticket: 'chat' })], unsaved);
+    const forced = board([agent('chat'), agent('builder', { huddle: 'chat' })], unsaved);
     await forced.closer.closeAgent('chat', { why: 'forced', unsaved: 'lose', helpers: 'as-agent' });
     expect(forced.calls).toEqual(['delete builder forced', 'delete chat forced']);
-    const kept = board([agent('chat'), agent('builder', { ticket: 'chat' })], unsaved);
+    const kept = board([agent('chat'), agent('builder', { huddle: 'chat' })], unsaved);
     await kept.closer.closeAgent('chat', { why: 'kept', unsaved: 'refuse', keep: { worktree: true, branch: true }, helpers: 'as-agent' });
     expect(kept.calls).toEqual(['delete builder forced keeping its worktree and branch', 'delete chat forced keeping its worktree and branch']);
   });

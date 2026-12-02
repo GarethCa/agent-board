@@ -194,9 +194,9 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   const updateCutOff = db.prepare('UPDATE agents SET turn_cut_off = ?, turn_cut_off_asking = ? WHERE session_id = ?');
   const selectChildren = db.prepare('SELECT session_id FROM agents WHERE spawned_by = ?');
   const orphanCrew = db.prepare('UPDATE agents SET spawned_by = NULL, orphaned_from = ? WHERE spawned_by = ?');
-  const selectHelpers = db.prepare('SELECT session_id FROM agents WHERE ticket = ?');
-  /** A removed ticket's helpers are in no ticket now. */
-  const clearTicket = db.prepare('UPDATE agents SET ticket = NULL, ticket_x = NULL, ticket_y = NULL WHERE ticket = ?');
+  const selectHelpers = db.prepare('SELECT session_id FROM agents WHERE huddle = ?');
+  /** A removed huddle's helpers are in no huddle now. */
+  const clearHuddle = db.prepare('UPDATE agents SET huddle = NULL, huddle_x = NULL, huddle_y = NULL WHERE huddle = ?');
   const keepRemovedLead = db.prepare('INSERT OR REPLACE INTO removed_orchestrators (session_id, name, crew_depth) VALUES (?, ?, ?)');
   const dropBareLeads = db.prepare('DELETE FROM removed_orchestrators WHERE session_id NOT IN (SELECT orphaned_from FROM agents WHERE orphaned_from IS NOT NULL)');
   const keepConversation = db.prepare('INSERT INTO agent_conversations (session_id, harness_session_id, transcript_path) VALUES (?, ?, ?)');
@@ -594,7 +594,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
         remove.run(sessionId);
         if (children.length > 0) keepRemovedLead.run(sessionId, agent.name, depth);
         orphanCrew.run(sessionId, sessionId);
-        clearTicket.run(sessionId);
+        clearHuddle.run(sessionId);
         // A removed orchestrator whose last crew agent this was has nothing left to hand over.
         dropBareLeads.run();
         db.exec('COMMIT');
@@ -612,7 +612,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
       removeLaunchSettingsFile(options.launchSettingsDir, sessionId);
       void options.launchSettings.forget(sessionId);
       options.log(`deleted agent ${sessionId}${agent.ownsWorktree ? ` and its worktree ${agent.worktree}` : ''} for ${why}`);
-      options.broadcast({ type: 'agent.removed', sessionId });
+      options.broadcast({ type: 'agent.removed', sessionId, boardId: agent.boardId });
     },
 
     async stop(sessionId, why) {

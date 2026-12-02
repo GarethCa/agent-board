@@ -21,6 +21,7 @@ import { flakyTests } from '../e2e-flaky/flaky.ts';
 import { acquireLock } from '../e2e-lock/lock.ts';
 import { reapWorktree } from '../e2e-lock/reap.ts';
 import { keepAwake, readBatteryNote, readSleeps, sleepNote } from '../machine-sleep/sleeps.ts';
+import { readGrowthNote, startPortWatch } from '../mach-ports/ports.ts';
 import { releaseRulePaths, selectChecks } from './select.ts';
 import { leakCheckStep, runStages, stepsFor, type Step } from './steps.ts';
 import { filesNamingTickets } from './ticket-ids.ts';
@@ -211,6 +212,10 @@ if (plan.full) {
   const started = Date.now();
   const batteryAtStart = await readBatteryNote();
   if (!quick && batteryAtStart !== undefined) console.log(batteryAtStart);
+  // Programs started under Rosetta leave ports in its daemon, and enough of them panic the machine: log the growth and
+  // say it beside the table (scripts/mach-ports).
+  const portsLog = join(logDir, 'ports.log');
+  if (!quick) startPortWatch(process.pid, portsLog);
   const results = new Map<string, { outcome: string; seconds: number }>();
   const settle = async (step: Step): Promise<void> => {
     const r = await run(step, logDir);
@@ -280,6 +285,8 @@ if (plan.full) {
   }
   const slept = sleepNote(await readSleeps(new Date(started)), new Date(started), new Date());
   if (slept !== undefined) console.log(`\n${slept}`);
+  const ports = quick ? undefined : await readGrowthNote(portsLog, process.pid);
+  if (ports !== undefined) console.log(`\n${ports}`);
   // Read again: plugged in or unplugged since the start, the end is what the next run inherits.
   const batteryNow = await readBatteryNote();
   if (batteryNow !== undefined) console.log(`\n${batteryNow}`);

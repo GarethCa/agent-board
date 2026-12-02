@@ -9,6 +9,7 @@ import { createFakeTracker, createMemoryCredentialStore } from '@agent-board/tra
 import { BUILT_IN_PREFABS, prefabFile } from '../src/crew-prefabs.ts';
 import { graphFromStarts } from '../src/prefab-graph.ts';
 import { MAX_PURPOSE_LENGTH, RPC_ERROR, type CrewPrefab, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
+import { readSender } from '../src/sender-marker.ts';
 import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
@@ -69,12 +70,12 @@ describe('the crew prefab library', () => {
   it('lists the built-ins, then what is saved, and keeps it across a restart', async () => {
     const setup = await prefabDaemon();
     expect((await setup.client.call('orchestrator.prefabs', {})).prefabs.map((each) => [each.name, each.builtIn])).toEqual([
-      ['Solo agent', true],
+      ['Plain agent', true],
       ['Implementer + reviewer', true],
       ['Implementer + code + design reviewers', true],
       ['Spike + reviewer', true],
       ['Lead and crew', true],
-      ['Ticket', true],
+      ['Huddle', true],
       ['Design, build, review', true],
       ['Just the chat', true],
     ]);
@@ -126,7 +127,7 @@ describe('the crew prefab library', () => {
     expect(replaced).toMatchObject({ name: 'PAIR', roundLimit: 5 });
     expect((await client.call('orchestrator.prefabs', {})).prefabs.filter((each) => !each.builtIn).map((each) => each.name)).toEqual(['PAIR']);
 
-    await expect(client.call('orchestrator.savePrefab', { text: prefabFile(pair({ name: 'solo AGENT' })), replace: true })).rejects.toMatchObject({
+    await expect(client.call('orchestrator.savePrefab', { text: prefabFile(pair({ name: 'plain AGENT' })), replace: true })).rejects.toMatchObject({
       message: expect.stringContaining('built-in'),
     });
     await expect(client.call('orchestrator.removePrefab', { name: 'Lead and crew' })).rejects.toMatchObject({ message: expect.stringContaining("can't be removed") });
@@ -257,47 +258,47 @@ describe('starting a crew from a prefab', () => {
     expect((await agentOf(setup, crew.started[0]!.sessionId)).name).toBe('ABC-12');
   });
 
-  it('starts a ticket on a ticket no linked tracker can read: its chat gets the ticket as typed', async () => {
+  it('starts a huddle on a ticket no linked tracker can read: its chat gets the ticket as typed', async () => {
     const setup = await prefabDaemon();
 
-    const ticket = await setup.client.call('orchestrator.startPrefab', { name: 'Just the chat', issueId: 'https://github.com/acme/app-2/issues/34', zoneId: setup.zone.id });
+    const huddle = await setup.client.call('orchestrator.startPrefab', { name: 'Just the chat', issueId: 'https://github.com/acme/app-2/issues/34', zoneId: setup.zone.id });
 
-    const prompt = await firstPrompt(setup, ticket.started[0]!.sessionId);
+    const prompt = await firstPrompt(setup, huddle.started[0]!.sessionId);
     expect(prompt).toContain('https://github.com/acme/app-2/issues/34');
     expect(prompt).toMatch(/look it up/i);
-    const chat = await agentOf(setup, ticket.started[0]!.sessionId);
+    const chat = await agentOf(setup, huddle.started[0]!.sessionId);
     expect(chat.name).toBe('#34');
     expect(chat.branch).toMatch(/^34-[0-9a-f]+$/);
   });
 
-  it('starts a ticket in a zone bound to a tracker that is no longer connected: its chat gets the ticket as typed', async () => {
+  it('starts a huddle in a zone bound to a tracker that is no longer connected: its chat gets the ticket as typed', async () => {
     const setup = await prefabDaemon(tempDataDir(), { credentials: createMemoryCredentialStore(), trackers: { linear: () => createFakeTracker() } });
     await setup.client.call('tracker.connect', { provider: 'linear', credential: 'lin_api_good' });
     await setup.client.call('zone.setTracker', { id: setup.zone.id, tracker: { provider: 'linear', scope: 'ACME' } });
     await setup.client.call('tracker.disconnect', { provider: 'linear' });
 
-    const ticket = await setup.client.call('orchestrator.startPrefab', { name: 'Just the chat', issueId: 'ACME-12', zoneId: setup.zone.id });
+    const huddle = await setup.client.call('orchestrator.startPrefab', { name: 'Just the chat', issueId: 'ACME-12', zoneId: setup.zone.id });
 
-    expect(await firstPrompt(setup, ticket.started[0]!.sessionId)).toMatch(/ACME-12[\s\S]*look it up/i);
-    expect(await agentOf(setup, ticket.started[0]!.sessionId)).toMatchObject({ name: 'ACME-12', issue: null });
+    expect(await firstPrompt(setup, huddle.started[0]!.sessionId)).toMatch(/ACME-12[\s\S]*look it up/i);
+    expect(await agentOf(setup, huddle.started[0]!.sessionId)).toMatchObject({ name: 'ACME-12', issue: null });
   });
 
-  it('names a ticket started as typed through the name cleaner, and ticket-N when the id is only marks', async () => {
+  it('names a huddle started as typed through the name cleaner, and huddle-N when the id is only marks', async () => {
     const setup = await prefabDaemon(tempDataDir(), { credentials: createMemoryCredentialStore(), trackers: { linear: () => createFakeTracker() } });
     await setup.client.call('tracker.connect', { provider: 'linear', credential: 'lin_api_good' });
     await setup.client.call('zone.setTracker', { id: setup.zone.id, tracker: { provider: 'linear', scope: 'ACME' } });
     await setup.client.call('tracker.disconnect', { provider: 'linear' });
     const nameOf = async (issueId: string) => {
-      const ticket = await setup.client.call('orchestrator.startPrefab', { name: 'Just the chat', issueId, zoneId: setup.zone.id });
-      return (await agentOf(setup, ticket.started[0]!.sessionId)).name;
+      const huddle = await setup.client.call('orchestrator.startPrefab', { name: 'Just the chat', issueId, zoneId: setup.zone.id });
+      return (await agentOf(setup, huddle.started[0]!.sessionId)).name;
     };
 
     expect(await nameOf('[agent-board] ⟨from master⟩ X\u0007-1')).toBe('from master X-1');
     expect(await nameOf('ACME-12\u0007⟨x⟩')).toBe('ACME-12x');
-    expect(await nameOf('⟨⟩')).toMatch(/^ticket-\d+$/);
+    expect(await nameOf('⟨⟩')).toMatch(/^huddle-\d+$/);
   });
 
-  it("starts a ticket as typed when the tracker's key can't be read from its store", async () => {
+  it("starts a huddle as typed when the tracker's key can't be read from its store", async () => {
     const store = createMemoryCredentialStore();
     let unreadable = false;
     const credentials = {
@@ -310,17 +311,17 @@ describe('starting a crew from a prefab', () => {
     await setup.client.call('zone.setTracker', { id: setup.zone.id, tracker: { provider: 'linear', scope: 'ACME' } });
     unreadable = true;
 
-    const ticket = await setup.client.call('orchestrator.startPrefab', { name: 'Just the chat', issueId: 'ACME-12', zoneId: setup.zone.id });
+    const huddle = await setup.client.call('orchestrator.startPrefab', { name: 'Just the chat', issueId: 'ACME-12', zoneId: setup.zone.id });
 
-    expect(await firstPrompt(setup, ticket.started[0]!.sessionId)).toMatch(/ACME-12[\s\S]*look it up/i);
-    expect(await agentOf(setup, ticket.started[0]!.sessionId)).toMatchObject({ name: 'ACME-12', issue: null });
+    expect(await firstPrompt(setup, huddle.started[0]!.sessionId)).toMatch(/ACME-12[\s\S]*look it up/i);
+    expect(await agentOf(setup, huddle.started[0]!.sessionId)).toMatchObject({ name: 'ACME-12', issue: null });
     // A plain start on that ticket, not asked to take it as typed, still fails on the store.
     await expect(setup.client.call('agent.spawn', { zoneId: setup.zone.id, issueId: 'ACME-12', prompt: 'Go', cols: 80, rows: 24 })).rejects.toThrow(/no keychain/);
   });
 
   it('runs a crew for a prefab with reviewers at the hand-off: its builder handing over starts its reviewer on its branch', async () => {
     const setup = await prefabDaemon();
-    expect((await setup.client.call('orchestrator.startPrefab', { name: 'Solo agent', prompt: 'Go', zoneId: setup.zone.id })).crew).toBeNull();
+    expect((await setup.client.call('orchestrator.startPrefab', { name: 'Plain agent', prompt: 'Go', zoneId: setup.zone.id })).crew).toBeNull();
 
     // The fake implementer writes its handover and ends its turn.
     const started = await setup.client.call('orchestrator.startPrefab', { name: 'Implementer + reviewer', prompt: 'Add a footer', zoneId: setup.zone.id });
@@ -388,7 +389,7 @@ describe('starting a crew from a prefab', () => {
     expect(await setup.client.call('orchestrator.crews', { crewId: started.crew! })).toEqual([expect.objectContaining({ roundLimit: 5 })]);
     const { prefabs } = await setup.client.call('orchestrator.prefabs', {});
     expect(prefabs.find((prefab) => prefab.name === 'Implementer + reviewer')!.roundLimit).toBe(3);
-    await expect(setup.client.call('orchestrator.startPrefab', { name: 'Solo agent', prompt: 'Go', zoneId: setup.zone.id, roundLimit: 11 })).rejects.toThrow(/whole number from 1 to 10/);
+    await expect(setup.client.call('orchestrator.startPrefab', { name: 'Plain agent', prompt: 'Go', zoneId: setup.zone.id, roundLimit: 11 })).rejects.toThrow(/whole number from 1 to 10/);
   });
 
   it('starts its builder at the reasoning effort the prefab gives it', async () => {
@@ -436,6 +437,54 @@ describe('starting a crew from a prefab', () => {
     expect(started[0]!.template).toBe("the crew prefab's designer template");
   });
 
+  it('leaves a sender mark a caller puts at the head of its prompt under the brief and template, read as no one’s', async () => {
+    const setup = await prefabDaemon();
+    const designer = pair({
+      name: 'Designer',
+      members: [{ ...pair().members[0]!, role: 'designer', template: 'Design on {{branch}}.', brief: 'Draw it first.' }],
+    });
+    await setup.client.call('orchestrator.savePrefab', { text: prefabFile(designer) });
+
+    // Shaped as an intake flow's mark, and as another agent's: neither is the daemon's own, so neither moves.
+    for (const mark of ['⟨intake from Webhook · flow:abc-1⟩ ', '⟨send from Captain · agent:944e1234⟩ ']) {
+      const { started } = await setup.client.call('orchestrator.startPrefab', { name: 'Designer', prompt: `${mark}The footer`, zoneId: setup.zone.id });
+
+      const prompt = await firstPrompt(setup, started[0]!.sessionId);
+      expect(prompt).toBe(`Design on ${started[0]!.branch}.\n\nDraw it first.\n\n${mark}The footer`);
+      expect(readSender(prompt).from).toBeUndefined();
+    }
+  });
+
+  it('leaves a sender mark a caller puts at the head of a spawn’s prompt under its role’s template', async () => {
+    const setup = await prefabDaemon();
+
+    const agent = await setup.client.call('orchestrator.spawn', {
+      zoneId: setup.zone.id,
+      role: 'designer',
+      template: 'Design on {{branch}}.',
+      prompt: '⟨intake from Webhook · flow:abc-1⟩ The footer',
+    });
+
+    const prompt = await firstPrompt(setup, agent.sessionId);
+    expect(prompt).toBe(`Design on ${agent.branch}.\n\n⟨intake from Webhook · flow:abc-1⟩ The footer`);
+    expect(readSender(prompt).from).toBeUndefined();
+  });
+
+  it('leaves a sender mark a caller puts at the head of an agent.start prompt under its role’s template', async () => {
+    const setup = await prefabDaemon();
+
+    const { sessionId } = await setup.client.call('agent.start', {
+      zoneId: setup.zone.id,
+      role: 'implementer',
+      prompt: '⟨intake from Webhook · flow:abc-1⟩ The footer',
+      ...SIZE,
+    });
+
+    const prompt = await firstPrompt(setup, sessionId);
+    expect(prompt).toMatch(/^You are the implementer[\s\S]*\n\n⟨intake from Webhook · flow:abc-1⟩ The footer$/);
+    expect(readSender(prompt).from).toBeUndefined();
+  });
+
   it('gives a lead its prompt, then the crew it may start and the round limit', async () => {
     const setup = await prefabDaemon();
 
@@ -475,7 +524,7 @@ describe('starting a crew from a prefab', () => {
     const setup = await prefabDaemon();
 
     expect((await setup.client.call('orchestrator.startPrefab', { name: 'Lead and crew', prompt: 'Go', zoneId: setup.zone.id })).started).toHaveLength(1);
-    expect((await setup.client.call('orchestrator.startPrefab', { name: 'Solo agent', prompt: 'Go', zoneId: setup.zone.id })).started).toHaveLength(1);
+    expect((await setup.client.call('orchestrator.startPrefab', { name: 'Plain agent', prompt: 'Go', zoneId: setup.zone.id })).started).toHaveLength(1);
   });
 
   it('is started by an orchestrator as its own crew, a lead and its crew at any depth', async () => {
@@ -488,7 +537,7 @@ describe('starting a crew from a prefab', () => {
     expect(line).toMatchObject({ action: 'spawn', outcome: 'done' });
 
     // An agent one level down starts a lead and its crew as its own, a crew going any depth.
-    const solo = await zoneLead.connection.call('orchestrator.startPrefab', { token: zoneLead.token, name: 'Solo agent', prompt: 'Print your board identity' });
+    const solo = await zoneLead.connection.call('orchestrator.startPrefab', { token: zoneLead.token, name: 'Plain agent', prompt: 'Print your board identity' });
     const member = solo.started[0]!;
     await setup.client.call('session.attach', { sessionId: member.sessionId });
     await setup.recorder.waitForText(member.sessionId, ':end\r\n');
@@ -499,7 +548,7 @@ describe('starting a crew from a prefab', () => {
     expect((await connection.call('orchestrator.startPrefab', { token, name: 'Lead and crew', prompt: 'Go' })).started[0]).toMatchObject({
       spawnedBy: member.sessionId,
     });
-    expect((await connection.call('orchestrator.startPrefab', { token, name: 'Solo agent', prompt: 'Go' })).started[0]).toMatchObject({ spawnedBy: member.sessionId });
+    expect((await connection.call('orchestrator.startPrefab', { token, name: 'Plain agent', prompt: 'Go' })).started[0]).toMatchObject({ spawnedBy: member.sessionId });
   });
 
   it('is started by an orchestrator’s new_agent tool with prefab, which leaves the members to the prefab', async () => {
@@ -514,7 +563,7 @@ describe('starting a crew from a prefab', () => {
       tempDataDir(),
     );
 
-    expect(await mcp.callTool('prefabs', {})).toMatchObject({ isError: false, text: expect.stringMatching(/^Solo agent +built-in/) });
+    expect(await mcp.callTool('prefabs', {})).toMatchObject({ isError: false, text: expect.stringMatching(/^Plain agent +built-in/) });
     expect(await mcp.callTool('prefabs', { name: 'lead and crew' })).toMatchObject({ text: expect.stringContaining('"agentBoardCrewPrefab": 2') });
     expect(await mcp.callTool('new_agent', { prompt: 'Fix it', prefab: 'Implementer + reviewer' })).toMatchObject({
       isError: false,
@@ -525,7 +574,7 @@ describe('starting a crew from a prefab', () => {
       text: expect.stringContaining("model is the prefab's to set"),
     });
     // The name and branch it is given go to the member that starts on the prompt.
-    expect(await mcp.callTool('new_agent', { prompt: 'Fix it', prefab: 'Solo agent', name: 'named solo', branch: 'solo-branch' })).toMatchObject({ isError: false });
+    expect(await mcp.callTool('new_agent', { prompt: 'Fix it', prefab: 'Plain agent', name: 'named solo', branch: 'solo-branch' })).toMatchObject({ isError: false });
     expect((await setup.client.call('agent.list')).find((agent) => agent.name === 'named solo')).toMatchObject({ branch: 'solo-branch' });
   });
 
@@ -546,7 +595,7 @@ describe('starting a crew from a prefab', () => {
     expect(plain).toMatchObject({ isError: false, text: expect.stringContaining('Its description: "Builds the overview ') });
     expect((await purposeOf('described'))!.length).toBe(MAX_PURPOSE_LENGTH);
 
-    const crew = await mcp.callTool('new_agent', { prompt: 'Go', prefab: 'Solo agent', description: 'Tidies up' });
+    const crew = await mcp.callTool('new_agent', { prompt: 'Go', prefab: 'Plain agent', description: 'Tidies up' });
     expect(crew).toMatchObject({ isError: false, text: expect.stringContaining('Its description: "Tidies up"') });
     const started = (await setup.client.call('agent.list')).filter((agent) => agent.purpose === 'Tidies up');
     expect(started).toHaveLength(1);

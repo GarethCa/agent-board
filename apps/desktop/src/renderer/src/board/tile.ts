@@ -1,9 +1,9 @@
 import { createContext } from 'react';
 import type { Node } from '@xyflow/react';
-import type { Agent, DocumentSummary, Effort, ExternalSession, Harness, PullRequest, RecentFolder, Shell, TicketChatKind, TicketWatchChange } from '@agent-board/daemon/protocol';
+import type { Agent, DocumentSummary, Effort, ExternalSession, Harness, NewAgentsOn, PullRequest, RecentFolder, Shell, HuddleChatKind, HuddleWatchChange } from '@agent-board/daemon/protocol';
 import type { ClickOpens } from './click-opens';
 import type { WindowPath } from './expanded';
-import type { TicketView, TicketViews } from './ticket-view';
+import type { HuddleView, HuddleViews } from './huddle-view';
 import { renameDirect, type RenameTarget } from './rename';
 import type { ShownStart } from './use-agent-starts';
 
@@ -40,7 +40,7 @@ export type TileData = {
   implementer?: Agent;
   /** The tabs of the agent's session window, when it has any: its shells chip lists their shells. */
   tabs?: Shell[];
-  /** For a ticket's chat (`Agent.ticketChat`) drawn as its ticket's tile, the helpers it holds, in order: they have no tiles of their own, and the chat's tile shows their asks. */
+  /** For a huddle's chat (`Agent.huddleChat`) drawn as its huddle, the helpers it holds, in order: they have no tiles of their own, and the chat's tile shows their asks. */
   helpers?: Agent[];
 };
 
@@ -64,14 +64,14 @@ export interface TileActions {
   /** Unfolds a closed agent's chip to its full tile (`open`), or folds the tile back to its chip. */
   setFolded(nodeId: string, folded: boolean): void;
   /**
-   * Returns the expanded tile to compact; its session keeps running. A ticket tile in the terminal view goes to its card.
+   * Returns the expanded tile to compact; its session keeps running. A huddle in the terminal view goes to its card.
    * `via` names the way the user collapsed it, for the expanded-tile trace.
    */
   collapse(nodeId: string, via?: string): void;
-  /** Switches a ticket tile to its card, its terminal or its board (by node id); it keeps that view. */
-  setTicketView(nodeId: string, view: TicketView): void;
-  /** Zooms into the ticket's own board (by its chat's session id): its chat and helpers as tiles, beside its notes. */
-  openTicketBoard(chatSessionId: string): void;
+  /** Switches a huddle to its card, its terminal or its board (by node id); it keeps that view. */
+  setHuddleView(nodeId: string, view: HuddleView): void;
+  /** Zooms into the huddle's own board (by its chat's session id): its chat and helpers as tiles, beside its notes. */
+  openHuddleBoard(chatSessionId: string): void;
   /**
    * Saves the size the user let a compact tile go at, and its `place` if resizing from the left or top moved
    * it; both are one undo step. No size puts it back to the default.
@@ -92,8 +92,8 @@ export interface TileActions {
   /**
    * Opens the agent's pop-up over the dimmed board, collapsing it if expanded, asked by `path` ('popUp' unless given):
    * a double-click opens a pinned tile's pop-up, opening the tile (Enter, ⌘K ↵) brings a pinned one forward instead.
-   * A ticket's opens on its chat's tab, or on the helper `on` names; a helper its ticket's tile holds opens its
-   * ticket's, on its own tab. True once it is up, or the agent's popped-out window has come forward; false if nothing
+   * A huddle's opens on its chat's tab, or on the helper `on` names; a helper its huddle holds opens its
+   * huddle's, on its own tab. True once it is up, or the agent's popped-out window has come forward; false if nothing
    * opened (no tile to pop up, or a pinned one brought forward instead).
    */
   popUp(agent: Agent, path?: WindowPath, on?: string): boolean;
@@ -115,10 +115,10 @@ export interface TileActions {
    */
   stopAgent(sessionId: string): void;
   /**
-   * Closes a ticket once the user confirms: its helpers' sessions end, then its chat's; their worktrees, branches and
+   * Closes a huddle once the user confirms: its helpers' sessions end, then its chat's; their worktrees, branches and
    * conversations stay.
    */
-  closeTicket(chatSessionId: string): void;
+  closeHuddle(chatSessionId: string): void;
   /** Interrupts what the agent is doing mid-turn, as Ctrl-C at its prompt does. */
   interruptAgent(sessionId: string): void;
   /** Asks which issue to link the agent to. */
@@ -131,9 +131,9 @@ export interface TileActions {
   setPinnedExpanded(sessionId: string, pinned: boolean): void;
   /** Sets the agent's reasoning effort: typed at its prompt between turns, or kept for its next restart, as it can. */
   setEffort(sessionId: string, effort: Effort | null): void;
-  /** Changes a ticket's watches from its tile's Watches menu: the kinds named and how often. */
-  setWatches(sessionId: string, change: TicketWatchChange): void;
-  /** Marks a ticket's watch news read, from its tile's Read. */
+  /** Changes a huddle's watches from its tile's Watches menu: the kinds named and how often. */
+  setWatches(sessionId: string, change: HuddleWatchChange): void;
+  /** Marks a huddle's watch news read, from its tile's Read. */
   readWatches(sessionId: string): void;
   /**
    * Gives the agent a role (a built-in one or any name), or none with null; only its role changes, unless `sendTemplate`
@@ -186,8 +186,10 @@ export interface TileActions {
   resumeShell(shell: Shell): Promise<void>;
   /** Starts the agent's next review round, spawning its reviewer. */
   startReview(agent: Agent): void;
-  /** Who builds a ticket: its chat as the implementer, or its own lead with a builder helper, switched at a hand-off. */
-  setTicketChat(sessionId: string, kind: TicketChatKind): void;
+  /** Who builds a huddle: its chat as the implementer, or its own lead with a builder helper, switched at a hand-off. */
+  setHuddleChat(sessionId: string, kind: HuddleChatKind): void;
+  /** Where the agents a huddle and its helpers start go: inside it, or on the main board. */
+  setNewAgentsOn(sessionId: string, on: NewAgentsOn): void;
   /** Opens the implementer's session window on its Review tab. */
   openReview(implementer: string): void;
   /**
@@ -219,8 +221,8 @@ export interface TileActions {
   renameStart(sessionId: string, name: string): Promise<void>;
 }
 
-/** The ticket tiles switched by hand to the card or the terminal: the rest show as Settings › Board says. */
-export const TicketViewsContext = createContext<TicketViews>({});
+/** The huddles switched by hand to the card or the terminal: the rest show as Settings › Board says. */
+export const HuddleViewsContext = createContext<HuddleViews>({});
 
 /** What a double-click on an agent's or shell tile opens: its tiles' tooltips and ⋯ menus say so. */
 export const ClickOpensContext = createContext<ClickOpens>('window');
@@ -229,8 +231,8 @@ export const ClickOpensContext = createContext<ClickOpens>('window');
 export const NO_TILE_ACTIONS: TileActions = {
   expand: () => {},
   collapse: () => {},
-  setTicketView: () => {},
-  openTicketBoard: () => {},
+  setHuddleView: () => {},
+  openHuddleBoard: () => {},
   setFolded: () => {},
   resizeTile: () => {},
   resizeExpanded: () => {},
@@ -244,7 +246,7 @@ export const NO_TILE_ACTIONS: TileActions = {
   saveAsPrefab: () => {},
   deleteAgent: () => {},
   stopAgent: () => {},
-  closeTicket: () => {},
+  closeHuddle: () => {},
   interruptAgent: () => {},
   linkIssue: () => {},
   scheduleAgent: () => {},
@@ -275,7 +277,8 @@ export const NO_TILE_ACTIONS: TileActions = {
   turnClockOff: () => {},
   resumeShell: async () => {},
   startReview: () => {},
-  setTicketChat: () => {},
+  setHuddleChat: () => {},
+  setNewAgentsOn: () => {},
   openReview: () => {},
   openTab: () => {},
   openGate: () => {},

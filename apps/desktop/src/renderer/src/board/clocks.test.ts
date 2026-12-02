@@ -103,9 +103,10 @@ describe('clockCard', () => {
 describe('clockTethers', () => {
   const clock = (id: string, fields: Partial<ClockData>): BoardItem => ({
     id,
+    boardId: 'brd_test',
     kind: 'clock',
     zoneId: null,
-    ticket: null,
+    huddle: null,
     x: 0,
     y: 0,
     width: 256,

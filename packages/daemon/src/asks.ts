@@ -48,7 +48,7 @@ import { planDecisionText } from './plan-told.ts';
 import { oneLine } from './terminal-input.ts';
 import { cutText } from './text-words.ts';
 import { lineDiff } from './text-diff.ts';
-import { flagLeadOf } from './ticket-tiles.ts';
+import { flagLeadOf } from './huddles.ts';
 import { isInside, realPath, whyNotWritable, writeWhole } from './user-files.ts';
 import type { AgentHost } from './agent-types.ts';
 
@@ -726,7 +726,7 @@ export function createAskHost(options: AskHostOptions): AskHost {
         return me.sessionId;
       };
       /**
-       * The live orchestrator its questions and plans go to instead of the user: its ticket's chat for a helper, else the
+       * The live orchestrator its questions and plans go to instead of the user: its huddle's chat for a helper, else the
        * agent that started it; else undefined. Never the Captain (ADR-0019): what its leads ask or plan waits for the
        * user, never for it to settle.
        */

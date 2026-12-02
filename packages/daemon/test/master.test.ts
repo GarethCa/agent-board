@@ -68,8 +68,8 @@ describe('the Captain', () => {
       zoneId: null,
       spawnedBy: null,
       orphanedFrom: null,
-      ticket: null,
-      ticketChat: false,
+      huddle: null,
+      huddleChat: false,
       ownsWorktree: false,
       branch: '',
       harness: 'claude',
@@ -174,6 +174,31 @@ describe('the Captain', () => {
     await client.call('session.attach', { sessionId: started.sessionId });
     await connection.call('orchestrator.send', { token, sessionId: started.sessionId, text: 'Fix the docs build' });
     await setup.recorder.waitForText(started.sessionId, 'Fix the docs build');
+  });
+
+  it("is not woken by its crew's finishes, as nothing in the app wakes it, while another lead is", async () => {
+    const setup = await masterDaemon();
+    const { client } = setup;
+    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
+    const { master, token, connection } = await masterSide(setup);
+    const ofCaptain = await connection.call('orchestrator.spawn', { token, zoneId: zone.id, role: 'orchestrator', prompt: 'Print your board identity' });
+    const captainsMember = await sideOf(setup, ofCaptain.sessionId);
+
+    // Another lead, the user's, with a member of its own: its finish shows the crew's finishes are told.
+    const lead = await client.call('agent.spawn', { zoneId: zone.id, role: 'orchestrator', name: 'web lead', ...SIZE });
+    await until(client, lead.sessionId, atPrompt);
+    await client.call('agent.answer', { sessionId: lead.sessionId, text: 'Print your board identity' });
+    const leadSide = await sideOf(setup, lead.sessionId);
+    const ofLead = await leadSide.connection.call('orchestrator.spawn', { token: leadSide.token, prompt: 'Print your board identity', name: 'lead member' });
+    const leadsMember = await sideOf(setup, ofLead.sessionId);
+    await until(client, ofCaptain.sessionId, atPrompt);
+    await until(client, ofLead.sessionId, atPrompt);
+
+    await captainsMember.connection.call('board.setStatus', { token: captainsMember.token, summary: 'Docs build fixed', done: true });
+    await leadsMember.connection.call('board.setStatus', { token: leadsMember.token, summary: 'Login test fixed', done: true });
+
+    await setup.recorder.waitForText(lead.sessionId, 'finished: Login test fixed');
+    expect(setup.recorder.screenText(master.sessionId)).not.toMatch(/\) finished[.:]/);
   });
 
   it('shows the usage reading but has no pacing: the hold, release, pause and priorities methods are gone', async () => {

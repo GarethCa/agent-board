@@ -17,17 +17,17 @@ describe('what a reviewer started in a zone can review', () => {
     const api = agent('api', { repoRoot: '/r/api', branch: 'fix-login-flake' });
 
     expect(reviewable(zone({}), [api])).toEqual([api]);
-    expect(reviewSpawn(zone({}), api)).toEqual({ baseBranch: 'fix-login-flake', repo: { path: '/r/api' } });
+    expect(reviewSpawn(zone({}), api)).toEqual({ baseBranch: 'fix-login-flake', baseAgent: 'api', repo: { path: '/r/api' } });
   });
 
   it('starts it in the zone’s own repo for one of its agents, so nothing is added to the recent repos', () => {
-    expect(reviewSpawn(zone({}), agent('a', {}))).toEqual({ baseBranch: 'a-branch' });
+    expect(reviewSpawn(zone({}), agent('a', {}))).toEqual({ baseBranch: 'a-branch', baseAgent: 'a' });
   });
 
   it('always names the repo in a group, whose repo is its default repo or none', () => {
     const group = zone({ repoRoot: null, defaultRepo: '/r/storefront' });
 
-    expect(reviewSpawn(group, agent('a', {}))).toEqual({ baseBranch: 'a-branch', repo: { path: '/r/storefront' } });
+    expect(reviewSpawn(group, agent('a', {}))).toEqual({ baseBranch: 'a-branch', baseAgent: 'a', repo: { path: '/r/storefront' } });
   });
 
   it('reviews the checked-out branch of the zone’s repo when no agent is picked', () => {

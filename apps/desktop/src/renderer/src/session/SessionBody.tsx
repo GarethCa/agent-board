@@ -53,6 +53,7 @@ import { useGateRuns } from '../gate/GatesProvider';
 import { WebLinkContext } from './web-links';
 import { useSeenWhileShown } from './mark-seen';
 import { useSimplified } from '../design';
+import { UNSAVED_BOARD } from '../board/items/items';
 
 /**
  * What a session window or an expanded tile shows: one session's terminal (with its agent, live, for an agent's
@@ -87,7 +88,7 @@ interface SessionBodyProps {
   shelves?: boolean;
   /**
    * The one view an agent's own pane shows, with no switch to another: its live terminal, its chat, or its Timeline
-   * where `timeline` has it. A ticket's tile opened in place names one, and shows no details beside it; a split's
+   * where `timeline` has it. A huddle opened in place names one, and shows no details beside it; a split's
    * second pane, its first's; anywhere else the view is the one picked for the session.
    */
   view?: SessionView;
@@ -100,8 +101,8 @@ interface SessionBodyProps {
   /** Its view's row of tabs, drawn over the terminal's column (and any view covering it), beside the shelves. */
   row?: ReactNode;
   /**
-   * What its Terminal | Chat pick is kept under: a ticket's pop-up's one for all its agents; unless given, its ticket's
-   * for a ticket's chat, else its session's own.
+   * What its Terminal | Chat pick is kept under: a huddle's pop-up's one for all its agents; unless given, its huddle's
+   * for a huddle's chat, else its session's own.
    */
   viewKey?: string;
   /** Whether the switch over it, in its view's header, has the Timeline, as the Simplified design's has: the chat drawn as its rail. */
@@ -214,7 +215,7 @@ export function SessionBody({
   const deferredIds = useDeferredDecisions();
   const conversationAs = useConversationAs();
   const windowOpensOn = useOpeningView(agentWindow);
-  // A ticket's chat, in its pop-out or expanded, follows its ticket's pop-up's switch.
+  // A huddle's chat, in its pop-out or expanded, follows its huddle's pop-up's switch.
   const viewOf = bodyViewKey(viewKey ?? (agent && viewKeyOf(agent, [agent])), agent?.sessionId);
   const [savedView, pickView] = useSessionView(viewOf, windowOpensOn);
   const pickedView = view ?? savedView;
@@ -356,7 +357,7 @@ export function SessionBody({
       data-tab-drop={from === undefined ? undefined : dropKey(from)}
       data-drop-over={(from !== undefined && dropOver === dropKey(from)) || undefined}
     >
-      {/* A ticket's tile names its one view, and has its helpers where the details would be. */}
+      {/* A huddle's tile names its one view, and has its helpers where the details would be. */}
       {content.kind !== 'tabs' && !shelves && view === undefined && (
       <SessionDetails
         sessionId={controlSession}
@@ -734,6 +735,7 @@ function SurfaceView({
  */
 const untabbedShell = (layout: PaneLayout): Shell => ({
   id: '',
+  boardId: UNSAVED_BOARD,
   zoneId: null,
   position: null,
   name: '',

@@ -721,7 +721,8 @@ test('an orchestrator expanded in place, its crew pushed aside as one, which its
   needsBaselines('expanded-crew');
   const { dir, repo, env } = scratch('orchestrate');
   const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+  // Its crew as plain tiles (FAKE_HARNESS_PLAIN_CREW), as the shot shows them: this is about the expand, not huddles.
+  const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0', FAKE_HARNESS_PLAIN_CREW: '1' }, RENDER_ARGS);
   await listFinishedTurns(window);
   try {
     await window.setViewportSize(VIEWPORT);

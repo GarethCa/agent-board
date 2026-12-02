@@ -33,6 +33,16 @@ export interface Item {
 export interface MemberRun {
   session: string;
   since: string;
+  /**
+   * A hash of its hand-off last taken, kept until the loop sends it work or tells it more than a note, or holds a
+   * hand-off and asks for it again.
+   */
+  taken?: string;
+  /**
+   * Told a board note (a clash) since the loop last sent it work: a hand-off then the same as `taken` answered the
+   * notes, and goes to no one.
+   */
+  noted?: true;
 }
 
 /** A decider's word in a loop gate's round: whether it asks for the work again, and what it wrote. */
@@ -220,10 +230,10 @@ const FROM_OUTSIDE = new Set<PrefabInput['kind']>(['prompt', 'ticket', 'queue', 
 export const recurs = (prefab: CrewPrefab): boolean => graphOf(prefab).inputs.some((input) => input.kind === 'clock' || input.kind === 'queue');
 
 /**
- * Whether a crew of `prefab` is fed from a ticket, which it then can't start without. A ticket tile's ticket input is
- * the tile's own ticket, which its chat has as its issue and the tile watches itself: the tile may start without one.
+ * Whether a crew of `prefab` is fed from a ticket, which it then can't start without. A huddle's ticket input is
+ * the huddle's own issue, which its chat has as its issue and the huddle watches itself: the huddle may start without one.
  */
-export const fedFromTicket = (prefab: CrewPrefab): boolean => prefab.onBoard !== 'ticket' && graphOf(prefab).inputs.some((input) => input.kind === 'ticket');
+export const fedFromTicket = (prefab: CrewPrefab): boolean => prefab.onBoard !== 'huddle' && graphOf(prefab).inputs.some((input) => input.kind === 'ticket');
 
 /** Whether work comes into a crew of `prefab` from outside, past its prompt: a clock, a queue or a ticket. */
 export const fedFromOutside = (prefab: CrewPrefab): boolean => recurs(prefab) || fedFromTicket(prefab);

@@ -150,6 +150,16 @@ export class TrackerError extends Error {
   }
 }
 
+/** The tracker answered that too many requests were made: try again after `retryAfterMs`, when it said how long. */
+export class RateLimitedError extends TrackerError {
+  readonly retryAfterMs: number | null;
+
+  constructor(message: string, retryAfterMs: number | null) {
+    super('unavailable', message);
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
 /** Longest title slug in an issue's branch name. */
 const MAX_TITLE_SLUG_LENGTH = 40;
 

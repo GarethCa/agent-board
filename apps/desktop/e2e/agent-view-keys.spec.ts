@@ -124,7 +124,7 @@ test("on the board ↵ flies to the tile picked and ⇧↵ opens its view; from 
   }
 });
 
-test("⌘K opens from the terminal of every other view an agent is open in: the expanded tile, the session window and a ticket's tile", async () => {
+test("⌘K opens from the terminal of every other view an agent is open in: the expanded tile, the session window and a huddle's tile", async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -152,17 +152,21 @@ test("⌘K opens from the terminal of every other view an agent is open in: the 
     await window.getByRole('button', { name: 'Close session window' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
 
-    // A ticket's tile opens as its chat's terminal, in place.
+    // A huddle's tile switched to its terminal from its ⋯ is its chat's terminal, in place.
     const [zone] = await zones(window);
     const chat = await window.evaluate(async (zoneId) => {
-      const result = await globalThis.window.agentBoard.agents.spawn({ zoneId, prompt: 'Watch settings for a zone', ticketChat: true, cols: 100, rows: 30 });
+      const result = await globalThis.window.agentBoard.agents.spawn({ zoneId, prompt: 'Watch settings for a zone', huddleChat: true, cols: 100, rows: 30 });
       if (result.status !== 'started') throw new Error(result.message);
       return result.agent;
     }, zone!.id);
-    const ticket = `[data-testid="expanded-tile"][data-session-id="${chat.sessionId}"]`;
-    await expect(window.locator(ticket)).toHaveAttribute('data-ticket-open', 'terminal', { timeout: 30_000 });
-    await focusTerminal(window, ticket);
-    await switcherFrom(window, ticket);
+    const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await card.getByRole('button', { name: 'More' }).click();
+    await window.getByRole('menuitem', { name: 'Show as a terminal' }).click();
+    const huddle = `[data-testid="expanded-tile"][data-session-id="${chat.sessionId}"]`;
+    await expect(window.locator(huddle)).toHaveAttribute('data-huddle-open', 'terminal', { timeout: 30_000 });
+    await focusTerminal(window, huddle);
+    await switcherFrom(window, huddle);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

@@ -27,7 +27,7 @@ export interface BoardCommands {
   openTile(tile: TileRef): boolean;
   /**
    * Pops the agent's tile up in the pop-up's place, or brings its window forward if it is popped out. False for what
-   * didn't: a shell, an agent the board doesn't have, or a tile (or a helper's ticket) pinned expanded, brought to the
+   * didn't: a shell, an agent the board doesn't have, or a tile (or a helper's huddle) pinned expanded, brought to the
    * front where it is kept.
    */
   popUpIn(tile: TileRef): boolean;
@@ -43,8 +43,8 @@ export interface BoardCommands {
   opensBeside(surface: Surface): boolean;
   /** Brings the zone into view. */
   showZone(zoneId: string): boolean;
-  /** Opens the ticket's own board and shows the item on it. */
-  showTicketItem(ticket: string, itemId: string): void;
+  /** Opens the huddle's own board and shows the item on it. */
+  showHuddleItem(huddle: string, itemId: string): void;
   /** Whether there is a zone a new agent can start in from ⌘K. */
   canStartAgent(): boolean;
   /** Opens New agent with the name filled in: in the zone, if it can start there, else the one the board picks. */
@@ -77,7 +77,7 @@ export function useBoardCommands(): BoardCommands {
       openSurface: (surface, beside) => commands.current?.openSurface(surface, beside) ?? false,
       opensBeside: (surface) => commands.current?.opensBeside(surface) ?? false,
       showZone: (zoneId) => commands.current?.showZone(zoneId) ?? false,
-      showTicketItem: (ticket, itemId) => commands.current?.showTicketItem(ticket, itemId),
+      showHuddleItem: (huddle, itemId) => commands.current?.showHuddleItem(huddle, itemId),
       canStartAgent: () => commands.current?.canStartAgent() ?? false,
       newAgentNamed: (name, zoneId) => commands.current?.newAgentNamed(name, zoneId),
       startCrew: (prefab, zoneId, describe) => commands.current?.startCrew(prefab, zoneId, describe),

@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync, rmSync, statSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { homedir } from 'node:os';
@@ -52,8 +53,8 @@ import { createStepsHost } from './steps.ts';
 import { createQueueHost, type QueueHost } from './queues.ts';
 import { createCrewFlags } from './crew-flags.ts';
 import { runGit } from './git.ts';
-import { itemHandlers, itemsLeavingZone } from './items.ts';
-import { startHookIngress, type HookIngress } from './hook-ingress.ts';
+import { itemAnnouncer, itemHandlers, itemsLeavingZone } from './items.ts';
+import { reply as replyHttp, startHookIngress, type HookIngress } from './hook-ingress.ts';
 import { hashToken, newToken } from './tokens.ts';
 import { acquireDaemonLock } from './lock.ts';
 import { createHarnessPaths } from './harness-path.ts';
@@ -74,6 +75,7 @@ import {
   lineSplitter,
   waitsForYou,
   type BoardItem,
+  type Agent,
   type BuildInfo,
   type DaemonEvent,
   type AfterRestart,
@@ -104,8 +106,13 @@ import { editedFiles, gitSharedWorktree } from './crew-worktree.ts';
 import { createCrewLoop } from './crew-loop.ts';
 import { createAgentCloser, UnsavedWorkError } from './agent-close.ts';
 import { createPrefabDrafts } from './prefab-drafts.ts';
+import { createIntakeDrafts, createIntakeDryRunner } from './intake-drafts.ts';
 import { createIntakeEngine } from './intake-engine.ts';
+import { createIntakeDeciders } from './intake-nodes.ts';
+import { createIntakeOutcomes } from './intake-outcomes.ts';
 import { createIntakeStore, intakeHandlers } from './intake-flows.ts';
+import { createIntakePolls } from './intake-poll.ts';
+import { createIntakeWebhooks } from './intake-webhook.ts';
 import { createPrefabLibrary } from './prefab-library.ts';
 import { createRoleTemplates } from './role-templates.ts';
 import { createReviewHost } from './reviews.ts';
@@ -115,6 +122,7 @@ import { handleRpcLine, type RpcHandlers } from './rpc.ts';
 import { createClockHost } from './clocks.ts';
 import { createClockTemplateHost } from './clock-templates.ts';
 import { boardToolsOnly, createSettings, defaultEffort } from './settings.ts';
+import { keepingPlace } from './start-place.ts';
 import { createUsageHost } from './usage.ts';
 import { createShellHost } from './shells.ts';
 import { followSystemTimeZone } from './time-zone.ts';
@@ -124,11 +132,12 @@ import { watchPullRequests } from './pull-requests.ts';
 import { createPullRequestLookup } from './agent-pull-requests.ts';
 import { pullRequestTabHandlers } from './pull-request-tabs.ts';
 import { createTrackerHost, trackerHandlers, type TrackerFactory } from './trackers.ts';
-import { flagLeadOf, helpersOf } from './ticket-tiles.ts';
-import { createTicketChatHost, ticketChatHandlers } from './ticket-chat.ts';
-import { createTicketWatchHost, hookCommand, pushesWork, ticketWatchHandlers } from './ticket-watches.ts';
+import { flagLeadOf, helpersOf } from './huddles.ts';
+import { createHuddleChatHost, huddleChatHandlers } from './huddle-chat.ts';
+import { createHuddleWatchHost, hookCommand, pushesWork, huddleWatchHandlers } from './huddle-watches.ts';
 import { setupHandlers } from './setup-checks.ts';
 import { viewStateHandlers } from './view-state.ts';
+import { createBoards } from './boards.ts';
 import { createZoneSources, type ZoneSources } from './zone-sources.ts';
 import { linkedWorktrees, removeManagedClone, zoneDissolveHandlers } from './zone-dissolve.ts';
 import { zoneFoldHandlers } from './zone-fold.ts';
@@ -476,8 +485,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       crewCards?: CrewCards;
       /** The crews, told of files an agent's harness says it edited. */
       crewEdits?: (sessionId: string, files: string[]) => void;
+      /** The crew flags, told of the agents an orchestrator's wait answered with. */
+      heardFinished?: (by: string, agents: readonly Agent[]) => void;
       /** The items `connection` may read, as `item.list` lists them (ADR-0010). */
       visibleItems?: (list: BoardItem[], connection: BoardConnection) => BoardItem[];
+      /** An intake flow's webhook sources, which answer the hook listener's `/in/` requests. */
+      intakeWebhook?: (address: string, request: IncomingMessage, response: ServerResponse) => void;
+      /** The daemon's own calls, made once its handlers are. */
+      call?: DaemonCall;
     } = {};
     // Late-bound: the agent host is made after, with the shells' `deleteOwned`.
     const shells = createShellHost({ db, sessions, homeDir, shell, agentDeleting: (agentId) => agents.isDeleting(agentId), broadcast, log });
@@ -497,18 +512,18 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         broadcast({ type: 'hook', sessionId, event, payload });
         // The turn has ended: the agent may just have opened a pull request.
         if (payload.hook_event_name === 'Stop') void pullRequests.refresh(sessionId);
-        // A ticket's agent pushed, or opened a pull request: its watches look at once, not at their next check.
+        // A huddle's agent pushed, or opened a pull request: its watches look at once, not at their next check.
         const command = payload.hook_event_name === 'PostToolUse' ? hookCommand(payload) : undefined;
-        const chatId = command !== undefined && pushesWork(command) ? ticketWatches.chatOf(sessionId) : undefined;
-        if (chatId !== undefined) void pullRequests.refresh(sessionId).then(() => ticketWatches.checkNow(chatId));
+        const chatId = command !== undefined && pushesWork(command) ? huddleWatches.chatOf(sessionId) : undefined;
+        if (chatId !== undefined) void pullRequests.refresh(sessionId).then(() => huddleWatches.checkNow(chatId));
         // A file a crew member edited, which a crew sharing its worktree checks is in that member's own paths.
         if (payload.hook_event_name === 'PostToolUse') {
           const edited = editedFiles(payload);
           if (edited.length > 0) late.crewEdits?.(sessionId, edited);
         }
         const reply = agents.onHook(sessionId, payload, signal);
-        // A ticket's chat at its prompt again is told the watch news it was too busy for.
-        if (payload.hook_event_name === 'Stop') void Promise.resolve(reply).then(() => ticketWatches.turnEnded(sessionId));
+        // A huddle's chat at its prompt again is told the watch news it was too busy for.
+        if (payload.hook_event_name === 'Stop') void Promise.resolve(reply).then(() => huddleWatches.turnEnded(sessionId));
         return reply;
       },
       // `usage` is created below, before any agent's status line can post.
@@ -525,6 +540,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         const env = { [BOARD_SOCKET_ENV]: paths.socket, [BOARD_TOKEN_ENV]: token };
         const cwd = () => sessions.list().find((session) => session.id === sessionId)?.cwd ?? homeDir;
         return { sessionId, handlers: boardMcpHandlers({ openSession: () => openBoardSession(env), cwd }) };
+      },
+      onIntake: (address, request, response) => {
+        if (late.intakeWebhook === undefined) return replyHttp(response, 503, 'the daemon is still starting');
+        late.intakeWebhook(address, request, response);
       },
     });
     const hookPort = ingress.port;
@@ -582,8 +601,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       onChange: (sessionId) => {
         agents.announce(sessionId);
         flowEdges.recheck(sessionId);
-        // A ticket's next pull request, opened any way (the board's own open-pr, the web), or its last one reopened.
-        ticketWatches.pullRequestsChanged(sessionId);
+        // A huddle's next pull request, opened any way (the board's own open-pr, the web), or its last one reopened.
+        huddleWatches.pullRequestsChanged(sessionId);
       },
       // Its rounds start once the orchestrators' crew events hear its reads (below): a first read must reach them.
       startLater: true,
@@ -677,9 +696,63 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const roleTemplates = createRoleTemplates(db);
     const prefabs = createPrefabLibrary(db);
     const prefabDrafts = createPrefabDrafts(db);
-    // Intake flows (ADR-0029): no kind of step or outcome is registered yet, so an item reaching one is held.
-    const intakeStore = createIntakeStore(db, options.clock ?? systemClock);
-    const intake = createIntakeEngine({ store: intakeStore, clock: options.clock ?? systemClock, broadcast: (event) => broadcast(event), log });
+    // Intake flows (ADR-0029): rules and the built-in functions decide; a huddle or queue outcome starts work through
+    // the daemon's own calls, held by the hourly cap on huddles and by the crews' usage hold. A model's step (quick
+    // agent) is not registered yet, so an item reaching one is held.
+    const intakeClock = options.clock ?? systemClock;
+    const intakeStore = createIntakeStore(db, intakeClock);
+    // Shared with the dry runs of a test-fire and a proposed change's replay, which decide as the flow would.
+    const intakeDeciders = createIntakeDeciders({ history: intakeStore, now: () => intakeClock.now() });
+    const intakeDrafts = createIntakeDrafts(db);
+    // Runs an item through a flow with nothing done, for a test-fire or a change's replay.
+    const intakeDry = createIntakeDryRunner(intakeDeciders, intakeClock);
+    const intake = createIntakeEngine({
+      store: intakeStore,
+      clock: intakeClock,
+      deciders: intakeDeciders,
+      outcomes: createIntakeOutcomes({
+        call: (method, params) => {
+          if (late.call === undefined) return Promise.reject(new Error('the daemon is still starting'));
+          return late.call(method, params);
+        },
+        store: intakeStore,
+        now: () => intakeClock.now(),
+        usage: () => {
+          const used = weeklyUsed();
+          return used === null ? null : { used, hold: settings.get().crewUsageHold };
+        },
+      }),
+      broadcast: (event) => broadcast(event),
+      log,
+    });
+    // A flow's webhook sources: each an address on the hook listener, its secret in the keychain.
+    const intakeWebhooks = createIntakeWebhooks({
+      db,
+      store: intakeStore,
+      credentials,
+      clock: intakeClock,
+      port: () => hookPort,
+      put: intake.put,
+      dry: intakeDry,
+      log,
+    });
+    // A flow's GitHub and Linear sources: each asks for new issues every minute, from a cursor kept in the database.
+    const intakePolls = createIntakePolls({
+      db,
+      store: intakeStore,
+      credentials,
+      clock: intakeClock,
+      put: intake.put,
+      github: { gh },
+      linear: { apiUrl: overrides.linearApiUrl },
+      log,
+    });
+    late.intakeWebhook = (address, request, response) => {
+      intakeWebhooks.serve(address, request, response).catch((error: unknown) => {
+        log(`an intake webhook request failed: ${(error as Error).message}`);
+        replyHttp(response, 500, 'the request could not be taken');
+      });
+    };
     // An agent's questions and plans: it is `waiting` while one waits on the user.
     const asks = createAskHost({
       db,
@@ -735,6 +808,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       boardCliPath: cli === undefined ? undefined : cliPath,
       compactWindow: () => settings.get().compactWindow,
       defaultEffort: (harness, role) => defaultEffort(settings.get(), harness, role),
+      newAgentsOn: () => settings.get().newAgentsOn,
       boardToolsOnly: (role) => boardToolsOnly(settings.get(), role),
       clickableLinks: () => settings.get().clickableLinks,
       agentsRest: () => settings.get().agentsRest,
@@ -762,7 +836,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         if (finalMessage !== undefined) void selectionAsks.finished(sessionId, finalMessage);
         clocks.turnEnded(sessionId);
         late.queueHost?.turnEnded(sessionId);
-        ticketChats.handedOff(sessionId);
+        huddleChats.handedOff(sessionId);
       },
       onTurnCut: (sessionId, why) => clocks.turnCut(sessionId, why),
       endTabs: (sessionId) => shells.deleteOwned(sessionId),
@@ -776,7 +850,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         removeAsks.leave(sessionId);
       },
       onRemoving: (sessionId) => {
-        ticketChats.removed(sessionId);
+        huddleChats.removed(sessionId);
         flowEdges.dropAgent(sessionId);
         gates.forget(sessionId);
         asks.forget(sessionId);
@@ -795,21 +869,21 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       log,
     });
 
-    // Who builds a ticket, its chat or a builder the chat leads, switched at a hand-off.
-    const ticketChats = createTicketChatHost({ db, agents, log });
-    // A ticket's watches read its pull request with the user's own gh login, and only read: never approve or merge.
-    const ticketWatches = createTicketWatchHost({
+    // Who builds a huddle, its chat or a builder the chat leads, switched at a hand-off.
+    const huddleChats = createHuddleChatHost({ db, agents, log });
+    // A huddle's watches read its pull request with the user's own gh login, and only read: never approve or merge.
+    const huddleWatches = createHuddleWatchHost({
       db,
       clock: options.clock ?? systemClock,
-      pullRequestOf: (chatId) => ticketPullRequest([chatId, ...helpersOf(agents.list(), chatId).map((helper) => helper.sessionId)]),
+      pullRequestOf: (chatId) => huddlePullRequest([chatId, ...helpersOf(agents.list(), chatId).map((helper) => helper.sessionId)]),
       read: (ref) => pullRequestWatchFacts(ref, { gh }),
       viewer: () => ghLogin({ gh }),
       tell: (chatId, text) => agents.runScheduled(chatId, text, undefined, 'News of its pull request'),
       changed: (chatId) => agents.announce(chatId),
       log,
     });
-    /** The pull request of a ticket's agents: the newest open one of theirs, else the newest. */
-    const ticketPullRequest = (sessionIds: string[]) => {
+    /** The pull request of a huddle's agents: the newest open one of theirs, else the newest. */
+    const huddlePullRequest = (sessionIds: string[]) => {
       const found = sessionIds
         .flatMap((sessionId) => [...pullRequests.get(sessionId), ...pullRequests.pushed(sessionId)])
         .flatMap((pr) => {
@@ -850,6 +924,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       db,
       broadcast,
     });
+    /** The 7-day usage in percent, or null with none or a stale reading: the crews' hold and intake's read the same. */
+    const weeklyUsed = () => {
+      const reading = usage.reading();
+      return reading.stale ? null : (reading.sevenDay?.usedPercent ?? null);
+    };
     const sources: ZoneSources = createZoneSources({
       db,
       zones: zoneTable,
@@ -914,13 +993,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const zones = zoneHandlers<unknown>(db, zoneTable, trackers, (zoneId) =>
       agents.dismissStartsIn(zoneId),
     );
-    // Every close and delete: a ticket's chat after its helpers, every agent after its reviewers, unsaved work judged one way.
+    // Every close and delete: a huddle's chat after its helpers, every agent after its reviewers, unsaved work judged one way.
     const closer = createAgentCloser({ agents, reviews, log });
     const orchestrators = createOrchestratorHost({
       db,
       sessions,
       agents,
-      ticketWatches,
+      huddleWatches,
+      huddleChats,
       shells,
       zones: () => zoneTable.list(),
       flowEdges,
@@ -938,6 +1018,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ...(options.replyWindowMs === undefined ? {} : { replyWindowMs: options.replyWindowMs }),
       // The crews are made after: only read once the daemon serves calls.
       crewReview: (sessionId) => crews.reviewOf(sessionId),
+      heardFinished: (by, heard) => late.heardFinished?.(by, heard),
     });
     listeners.push((event) => orchestrators.onEvent(event));
     listeners.push((event) => clocks.onEvent(event));
@@ -981,13 +1062,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         crewJob: (itemId, sessionId) => late.queueHost?.crewJob(itemId, sessionId) ?? Promise.resolve(undefined),
         holds: (itemId, sessionId) => late.queueHost?.holds(itemId, sessionId) ?? false,
       },
-      usage: () => {
-        const reading = usage.reading();
-        return reading.stale ? null : (reading.sevenDay?.usedPercent ?? null);
-      },
+      usage: weeklyUsed,
       usageHold: () => settings.get().crewUsageHold,
       tickets: {
-        issue: async (zoneId, issueId) => {
+        issue: async (zoneId, issueId, builder) => {
+          // The crew's ticket is the issue its builder was started from: read where that start found it, whatever the
+          // zone's own tracker, and however it was typed (`#34` is stored as `acme/app#34`). A builder started on it
+          // as typed, with no tracker that could read it, has none: then the zone's tracker is tried.
+          const read = agents.get(builder)?.issue;
+          if (read != null) return trackers.issueById(read);
           if (zoneId === null) throw new Error('the crew is in no zone, so no tracker reads its ticket');
           return (await trackers.issue(zoneId, issueId)).issue;
         },
@@ -1001,19 +1084,28 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     listeners.push((event) => event.type === 'usage.updated' && crews.fed());
     late.crewEdits = (sessionId, files) => crews.edited(sessionId, files);
     crews.resume();
-    // A crew member's flag goes to its orchestrator, typed at its prompt.
+    // A crew member's flag, and its finish, go to its orchestrator, typed at its prompt.
     const crewFlags = createCrewFlags({
       agent: (sessionId) => agents.get(sessionId),
       crewOf: (sessionId) => agents.list().filter((agent) => flagLeadOf(agent) === sessionId),
       tell: (sessionId, text) => agents.tell(sessionId, text),
+      drivenByCrew: (sessionId) => crews.drives(sessionId),
+      seed: agents.list(),
       log,
     });
+    late.heardFinished = (by, heard) => crewFlags.heardFinished(by, heard);
     listeners.push((event) => {
       if (event.type === 'agent.updated') crewFlags.observe(event.agent);
+      // A send from a crew member to its orchestrator already tells it of the finish it comes with (a hand-off that
+      // reached it does too: `handingOff` below).
+      const { entry } = event.type === 'orchestrator.activity' ? event : { entry: undefined };
+      if (entry !== undefined && entry.action === 'send' && entry.outcome === 'done' && entry.targetId !== null) {
+        crewFlags.sent(entry.orchestratorId, entry.targetId);
+      }
     });
     crew.hearsPullRequests = (sessionId, own, first) => orchestrators.onPullRequestsRead(sessionId, own, first);
     pullRequests.start();
-    ticketWatches.start();
+    huddleWatches.start();
     // An agent started this run has its pull requests read as it starts, not at the next round: what it opens before
     // then is new, not there at its first read.
     const readAtStart = new Set<string>();
@@ -1110,6 +1202,18 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     let afterRestart: Promise<AfterRestart> = Promise.resolve(NOTHING_AFTER_RESTART);
     /** Set as the daemon shuts down: the start's pass resumes nothing more. */
     let restartPassStopping = false;
+    const announceItems = itemAnnouncer(db, broadcast);
+    const boards = createBoards(db, broadcast, {
+      // The same removals the user's own make, its items let go of first.
+      removeZone: (id) => call('zone.remove', { id }),
+      removeItem: (id) => call('item.delete', { id }),
+      announce: (moved) => {
+        for (const id of moved.zones) zoneTable.announce(id);
+        for (const id of moved.agents) agents.announce(id);
+        for (const id of moved.shells) shells.announce(id);
+        announceItems(moved.items);
+      },
+    });
     const handlers: RpcHandlers<DaemonMethods, SessionSubscriber & BoardConnection> = {
       'daemon.afterRestart': () => afterRestart,
       'daemon.health': (): DaemonHealth => ({
@@ -1170,7 +1274,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       // for the daemon's own hosts, which find a card by kind wherever it is: a client lists one board.
       // At once, not async: a device's snapshot reads every list in one turn of the event loop.
       'item.list': (params, context) => {
-        if (params?.allBoards !== undefined && context !== DAEMON_ITSELF) throw invalidParams("allBoards is the daemon's own: list one board, or a ticket's");
+        if (params?.allBoards !== undefined && context !== DAEMON_ITSELF) throw invalidParams("allBoards is the daemon's own: list one board, or a huddle's");
         return late.visibleItems!(items['item.list'](params, context) as BoardItem[], context);
       },
       // A queue's count is its rows': an undo that sends a card's whole data back may carry an older one. A
@@ -1189,11 +1293,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         return items['item.delete'](params, context);
       },
       ...viewStateHandlers<SessionSubscriber>(db),
+      ...boards.handlers<SessionSubscriber>(),
       ...settings.handlers<SessionSubscriber>(),
       ...roleTemplates.handlers<SessionSubscriber>(),
       ...agentHandlers(agents),
-      ...ticketWatchHandlers<SessionSubscriber>(ticketWatches, (sessionId) => agents.get(sessionId)),
-      ...ticketChatHandlers<SessionSubscriber>(ticketChats),
+      ...huddleWatchHandlers<SessionSubscriber>(huddleWatches, (sessionId) => agents.get(sessionId)),
+      ...huddleChatHandlers<SessionSubscriber>(huddleChats),
       ...boardHandlers<SessionSubscriber & BoardConnection>({
         sessions,
         agents,
@@ -1201,6 +1306,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         flowEdges,
         logActivity: orchestrators.logActivity,
         checkHandoffTarget: (from, to) => orchestrators.checkHandoffTarget(from, to),
+        handingOff: (from) => {
+          const turn = crewFlags.turnOf(from);
+          return (to) => crewFlags.sent(from, to, turn);
+        },
         refreshPullRequests: (sessionId) => pullRequests.refresh(sessionId),
       }),
       ...orchestratorHandlers,
@@ -1234,7 +1343,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       // A crew starts from a prefab as an orchestrator's agent does, through `orchestrator.spawn`.
       ...prefabs.handlers<SessionSubscriber & BoardConnection>({
         access: orchestrators.access,
-        spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](params as never, connection),
+        spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](keepingPlace(params) as never, connection),
         startCrew: (prefab, builder, startedBy, prompt, from) => crews.start(prefab, builder, startedBy, prompt, from)?.id ?? null,
         crewQueue: (queueId, zoneId) => queueHost.crewQueue(queueId, zoneId),
       }),
@@ -1245,12 +1354,29 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         agents,
         shells,
         broadcast,
-        spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](params as never, connection),
+        spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](keepingPlace(params) as never, connection),
         send: async (params, connection) => orchestratorHandlers['orchestrator.send'](params as never, connection),
         close: async (params, connection) => orchestratorHandlers['orchestrator.close'](params as never, connection),
       }),
       ...asks.handlers<SessionSubscriber & BoardConnection>({ sessions, agents, shells }),
       ...intakeHandlers<SessionSubscriber & BoardConnection>({ store: intakeStore, runner: intake, broadcast: (event) => broadcast(event) }),
+      ...intakeWebhooks.handlers,
+      ...intakePolls.handlers,
+      // A flow's drafter starts, is asked and closes as a crew's does: through the orchestrator's methods, for the user.
+      ...intakeDrafts.handlers<SessionSubscriber & BoardConnection>({
+        sessions,
+        agents,
+        shells,
+        store: intakeStore,
+        runner: intake,
+        dry: intakeDry,
+        clock: intakeClock,
+        broadcast: (event) => broadcast(event),
+        spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](keepingPlace(params) as never, connection),
+        send: async (params, connection) => orchestratorHandlers['orchestrator.send'](params as never, connection),
+        close: async (params, connection) => orchestratorHandlers['orchestrator.close'](params as never, connection),
+        drafterModel: () => settings.get().flowDrafterModel,
+      }),
       ...removeAsks.handlers<SessionSubscriber & BoardConnection>(),
       ...documents.handlers<SessionSubscriber & BoardConnection>({ sessions, agents, shells }),
       ...selectionAsks.handlers<SessionSubscriber & BoardConnection>(),
@@ -1354,11 +1480,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // A tile the user puts down in a zone with a rule leaves the rule, placed by hand; the daemon's own moves never do.
     Object.assign(handlers, markingHandMoves(handlers, zoneTable));
     const call: DaemonCall = async (method, params) => handlers[method](params as never, DAEMON_ITSELF) as never;
+    late.call = call;
     // A zone with a layout rule is laid out by it again whenever what it holds changes.
     const zoneRules = createZoneRules({ call, zones: zoneTable, clock: options.clock ?? systemClock, log });
     listeners.push((event) => zoneRules.onEvent(event));
     // A zone's flows go with it, by cascade: the engine lets go of their steps, which may be paying for a model.
     listeners.push((event) => intake.onEvent(event));
+    // A deleted flow's webhook sources let go of their secrets in the keychain.
+    listeners.push((event) => intakeWebhooks.onEvent(event));
     void zoneRules.start().catch((error: unknown) => log(`could not lay out the zones by their rules: ${(error as Error).message}`));
     // A deleted agent's jobs go back: one paused or stopped by a restart kept them, and has no exit to come.
     listeners.push((event) => {
@@ -1395,7 +1524,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         const agent = agents.get(document.sessionId);
         if (agent === undefined) return;
         const size = DOCUMENT_CARD_SIZE;
-        const spot = (await spotBesideAgent(call, agent.sessionId, size)) ?? { zoneId: agent.zoneId, x: 0, y: 0 };
+        const spot = (await spotBesideAgent(call, agent.sessionId, size)) ?? { zoneId: agent.zoneId, x: 0, y: 0, boardId: agent.boardId };
         const data: DocumentCardData = { documentId: document.id, agent: agentNoteAuthor(agent), title: document.title, format: document.format, collapsed: false };
         await call('item.create', { kind: 'document', ...spot, ...size, data: { ...data } });
       } finally {
@@ -1414,7 +1543,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         const plan = asks.latestPlan(sessionId);
         if (agent === undefined || plan === null) return;
         const size = PLAN_CARD_SIZE;
-        const spot = (await spotBesideAgent(call, sessionId, size)) ?? { zoneId: agent.zoneId, x: 0, y: 0 };
+        const spot = (await spotBesideAgent(call, sessionId, size)) ?? { zoneId: agent.zoneId, x: 0, y: 0, boardId: agent.boardId };
         const data: PlanCardData = { agent: agentNoteAuthor(agent), title: plan.title };
         await call('item.create', { kind: 'plan', ...spot, ...size, data: { ...data } });
       } finally {
@@ -1432,6 +1561,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     documents.start();
     // Items the daemon stopped in the middle of go on, and the waiting ones start.
     intake.start();
+    void intakeWebhooks.prune();
+    intakePolls.start();
     // Plans left with the command line, and what their agents were not told yet of them, from before a restart.
     asks.resume();
 
@@ -1505,13 +1636,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         crewFlags.close();
         crewCards.close();
         pullRequests.stop();
-        ticketWatches.stop();
+        huddleWatches.stop();
         flowEdges.stop();
         zoneRules.stop();
         conditionShell.stop();
         gates.stop();
         sweeper.stop();
         clocks.close();
+        // A poll under way puts nothing more once stopped; it is waited for (bounded, as gh may hang) before the flows stop.
+        await Promise.race([intakePolls.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
         // An item in the middle of a step goes on from there at the next start. Bounded, as an outcome may hang.
         await Promise.race([intake.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
         usage.close();

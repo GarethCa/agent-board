@@ -125,7 +125,7 @@ While you wait on someone else for longer than a few minutes with nothing to do,
 };
 
 /** The orchestrator role's template when neither the zone nor the app keeps one: what New agent offers as its task. */
-const ORCHESTRATOR_TEMPLATE = `Orchestrate this zone's open issues: start an agent for each one, start a reviewer on its branch when it is done, and merge on a green gate. When your crew has room, take the next item from the zone's queue with \`agent-board queue take <queue>\`, and \`queue done\` it once finished. Use \`agent-board help orchestrate\` for the commands. Record each pull request you open with \`agent-board record pr <url>\`, and ask each agent you start to record its own and its handover \`--for orchestrator\`. Keep going until the issues are done or you need the user.`;
+const ORCHESTRATOR_TEMPLATE = `Orchestrate this zone's open issues: start an agent for each one, start a reviewer on its branch when it is done, and merge on a green gate. When your crew has room, take the next item from the zone's queue with \`agent-board queue take\`, and \`queue done\` it once finished. Use \`agent-board help orchestrate\` for the commands. Record each pull request you open with \`agent-board record pr <url>\`, and ask each agent you start to record its own and its handover \`--for orchestrator\`. Keep going until the issues are done or you need the user.`;
 
 type RoleTemplateMethods = Pick<DaemonMethods, 'zone.roleTemplates' | 'zone.setRoleTemplate' | 'zone.resetRoleTemplate'>;
 type DefaultRoleMethods = Pick<DaemonMethods, 'orchestrator.roles' | 'orchestrator.setRole' | 'orchestrator.removeRole'>;

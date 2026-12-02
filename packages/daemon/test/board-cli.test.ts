@@ -1,9 +1,10 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import { userInfo } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir, userInfo } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { BOARD_HELP, COMMAND_HELP, runBoardCommand } from '../src/board-cli.ts';
+import { BOARD_HELP, COMMAND_HELP, HELP_TOPICS, runBoardCommand } from '../src/board-cli.ts';
+import { BOARD_MCP_TOOLS, ORCHESTRATOR_MCP_TOOLS } from '../src/board-mcp.ts';
 import { runAgentBoardCli } from '../src/cli.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import { daemonPaths, defaultDataDir } from '../src/paths.ts';
@@ -77,6 +78,74 @@ describe('agent-board --help', () => {
     const { code, out } = await run({}, command, '--help');
     expect(code).toBe(0);
     expect(out).toMatchSnapshot();
+  });
+
+  it('fits a first screen: concepts, refs and a one-line index naming every command', () => {
+    expect(BOARD_HELP.length).toBeLessThan(3500);
+    const index = BOARD_HELP.slice(BOARD_HELP.indexOf('\nCOMMANDS\n'), BOARD_HELP.indexOf('\nTOPICS\n'));
+    for (const command of Object.keys(COMMAND_HELP)) expect(index.split(/[\s()]+/)).toContain(command);
+    for (const topic of Object.keys(HELP_TOPICS)) expect(BOARD_HELP).toContain(`agent-board help ${topic}`);
+  });
+
+  it.each(Object.keys(HELP_TOPICS))('prints the %s topic page with help <topic>', async (topic) => {
+    const { code, out } = await run({}, 'help', topic);
+    expect(code).toBe(0);
+    expect(out).toBe(HELP_TOPICS[topic]);
+    expect(out).toMatchSnapshot();
+  });
+
+  it('makes help orchestrate a topic that opens with the loop as MCP tool calls, and orchestrate --help the handover command', async () => {
+    const topic = (await run({}, 'help', 'orchestrate')).out;
+    expect(topic).not.toMatch(/^usage:/);
+    expect(topic).not.toContain('--json');
+    for (const tool of ['new_agent', 'wait', 'read', 'send', 'close']) {
+      expect(topic.slice(0, topic.indexOf('agent-board new'))).toMatch(new RegExp(`^  ${tool} +\\{`, 'm'));
+    }
+    expect((await run({}, 'orchestrate', '--help')).out).toMatch(/^usage: agent-board orchestrate handover <from> <to>/);
+    expect((await run({}, 'help', 'handover')).out).toBe((await run({}, 'orchestrate', '--help')).out);
+  });
+
+  it('keeps every command of the old long help on help commands', () => {
+    for (const command of Object.keys(COMMAND_HELP).filter((name) => !['orchestrate', 'connector', 'unpin'].includes(name))) {
+      expect(HELP_TOPICS.commands).toMatch(new RegExp(`^  ${command}\\b`, 'm'));
+    }
+  });
+
+  it('gives the orchestrate recipe only tools and keys the MCP has', () => {
+    const recipe = HELP_TOPICS.orchestrate!.slice(0, HELP_TOPICS.orchestrate!.indexOf('From a shell'));
+    const tools = new Map([...BOARD_MCP_TOOLS, ...ORCHESTRATOR_MCP_TOOLS].map((tool) => [tool.name, tool]));
+    const keysOf = (tool: string) => Object.keys((tools.get(tool)?.inputSchema as { properties?: object } | undefined)?.properties ?? {});
+    const calls = [...recipe.matchAll(/\b([a-z_]+)\s+\{([^}]*)\}/g)].map(([, tool, args]) => ({ tool: tool!, args: args!.replace(/'[^']*'/g, "''") }));
+    expect(calls.map((call) => call.tool)).toEqual(['new_agent', 'wait', 'read', 'read', 'new_agent', 'wait', 'read', 'send', 'close']);
+    for (const { tool, args } of calls) {
+      expect(tools.has(tool), tool).toBe(true);
+      for (const [, key] of args.matchAll(/(\w+):\s/g)) expect(keysOf(tool), `${tool} ${key}`).toContain(key);
+    }
+    // The notes after the calls name wait's other keys.
+    for (const key of ['until', 'since']) {
+      expect(recipe).toMatch(new RegExp(`\\b${key}: ['[]`));
+      expect(keysOf('wait')).toContain(key);
+    }
+  });
+
+  it('names each board MCP tool in its own group of mcp --help', () => {
+    const text = COMMAND_HELP.mcp!.text;
+    const split = text.indexOf("An agent's own live session");
+    expect(split).toBeGreaterThan(0);
+    const named = (part: string, name: string) => new RegExp(`\\b${name}\\b`).test(part);
+    for (const tool of BOARD_MCP_TOOLS) expect(named(text.slice(0, split), tool.name), tool.name).toBe(true);
+    for (const tool of ORCHESTRATOR_MCP_TOOLS) {
+      expect(named(text.slice(split), tool.name), tool.name).toBe(true);
+      expect(named(text.slice(0, split), tool.name), `${tool.name} listed for every session`).toBe(false);
+    }
+  });
+
+  it('finds a command for help connections', async () => {
+    expect(await run({}, 'help', 'connections')).toMatchObject({ code: 0, out: expect.stringMatching(/^usage: agent-board edges/) });
+  });
+
+  it('refuses help for a name that is neither a command nor a topic, an inherited one too', async () => {
+    expect(await run({}, 'help', 'constructor')).toMatchObject({ code: 2, err: expect.stringContaining('no command or topic constructor') });
   });
 
   it('says doc --plan returns at once, the decision coming to the prompt later', () => {
@@ -392,10 +461,10 @@ describe('orchestrating from the command line', () => {
     expect(await run(env, 'new', '--zone', ref('zone', web.id), '--name', 'bare', '--', 'Go')).toMatchObject({ code: 0 });
     expect(await purposeOf('bare')).toBeNull();
 
-    const prefab = JSON.parse((await run(env, 'new', '--prefab', 'Solo agent', '--zone', ref('zone', web.id), '--description', 'Tidies up', '--json', '--', 'Tidy up')).out) as { started: { name: string }[] };
+    const prefab = JSON.parse((await run(env, 'new', '--prefab', 'Plain agent', '--zone', ref('zone', web.id), '--description', 'Tidies up', '--json', '--', 'Tidy up')).out) as { started: { name: string }[] };
     expect(await purposeOf(prefab.started[0]!.name)).toBe('Tidies up');
 
-    expect(await run(env, 'new', '--prefab', 'Solo agent', '--zone', ref('zone', web.id), '--name', 'named solo', '--branch', 'solo-branch', '--', 'Go')).toMatchObject({ code: 0 });
+    expect(await run(env, 'new', '--prefab', 'Plain agent', '--zone', ref('zone', web.id), '--name', 'named solo', '--branch', 'solo-branch', '--', 'Go')).toMatchObject({ code: 0 });
     expect((await client.call('agent.list')).find((agent) => agent.name === 'named solo')).toMatchObject({ branch: 'solo-branch' });
   });
 
@@ -856,7 +925,7 @@ describe('crew prefabs from the command line', () => {
     await usage('prefab', ['ls', '--add'], '--add and --replace are only for `prefab import`');
     await usage('prefab', ['copy', 'x'], 'the prefab commands are');
     await usage('new', ['--prefab', 'Pair', '--model', 'opus', '--', 'Go'], "model is the prefab's to set");
-    await usage('new', ['--prefab', 'Ticket', '--chat', 'boss', '--', 'Go'], 'chat is implementer or lead');
+    await usage('new', ['--prefab', 'Huddle', '--chat', 'boss', '--', 'Go'], 'chat is implementer or lead');
     await usage('new', ['--chat', 'lead', '--', 'Go'], 'give a prefab too');
   });
 
@@ -865,7 +934,7 @@ describe('crew prefabs from the command line', () => {
     const dir = tempDataDir();
 
     const listed = await run(env, 'prefab');
-    expect(listed.out).toMatch(/^Solo agent +built-in {2}agent {2}One agent/m);
+    expect(listed.out).toMatch(/^Plain agent +built-in {2}agent {2}One plain agent, with no board of its own/m);
     expect(listed.out).toMatch(/^Lead and crew +built-in {2}lead, impl, review/m);
     expect((await run(env, 'prefab', 'show', 'implementer + REVIEWER')).out).toContain(
       "  review  reviewer · claude, starts at the builder's first hand-off\n\n{\n  \"agentBoardCrewPrefab\": 2,",
@@ -874,6 +943,16 @@ describe('crew prefabs from the command line', () => {
     const file = join(dir, 'pair.crew.json');
     expect(await run(env, 'prefab', 'export', 'Implementer + reviewer', '--out', file)).toMatchObject({ code: 0, out: expect.stringContaining('Wrote Implementer + reviewer to') });
     expect(await run(env, 'prefab', 'export', 'Implementer + reviewer', '--out', file)).toMatchObject({ code: 1, err: expect.stringContaining('exists already') });
+    // Without --out, never into the folder it runs in (a checkout, as here): a fresh temp folder of its own, each time.
+    const exported = JSON.parse((await run(env, 'prefab', 'export', 'Implementer + reviewer', '--json')).out) as { path: string };
+    const again = JSON.parse((await run(env, 'prefab', 'export', 'Implementer + reviewer', '--json')).out) as { path: string };
+    expect(exported.path.startsWith(tmpdir())).toBe(true);
+    expect(exported.path).toMatch(/implementer-reviewer\.crew\.json$/);
+    expect(again.path).not.toBe(exported.path);
+    expect(JSON.parse(readFileSync(exported.path, 'utf8'))).toMatchObject({ name: 'Implementer + reviewer' });
+    expect(existsSync(join(process.cwd(), basename(exported.path)))).toBe(false);
+    rmSync(dirname(exported.path), { recursive: true, force: true });
+    rmSync(dirname(again.path), { recursive: true, force: true });
     const text = JSON.parse(readFileSync(file, 'utf8'));
     writeFileSync(file, JSON.stringify({ ...text, name: 'Pair', gates: [{ ...text.gates[0], cap: 4 }] }));
 
@@ -891,7 +970,7 @@ describe('crew prefabs from the command line', () => {
 
     expect((await run(env, 'activity')).out).toMatch(/you {2}save-prefab .*Pair/);
     expect((await run(env, 'prefab', 'remove', 'pair')).out).toContain('Removed the crew prefab pair.');
-    expect(await run(env, 'prefab', 'remove', 'Solo agent')).toMatchObject({ code: 1, err: expect.stringContaining("can't be removed") });
+    expect(await run(env, 'prefab', 'remove', 'Plain agent')).toMatchObject({ code: 1, err: expect.stringContaining("can't be removed") });
   });
 
   it('starts a crew with new --prefab, saying which members start later, and follows and stops it with crew', async () => {
@@ -911,18 +990,18 @@ describe('crew prefabs from the command line', () => {
     expect(await run(env, 'wait', crew, '--timeout', '5')).toMatchObject({ code: 0, out: expect.stringMatching(new RegExp(`^${crew} {2}Implementer \\+ reviewer {2}stopped after round 1 of 3`)) });
     expect(await run(env, 'wait', crew, '--until', 'finished')).toMatchObject({ code: 2, err: expect.stringContaining('wait <crew> takes the one crew alone') });
     expect(await run(env, 'crew', 'show', 'crew:nope')).toMatchObject({ code: 1, err: expect.stringContaining('there is no crew crew:nope') });
-    expect(JSON.parse((await run(env, 'new', '--prefab', 'Solo agent', '--zone', ref('zone', web.id), '--json', '--', 'Tidy up')).out)).toMatchObject({
-      prefab: 'Solo agent',
+    expect(JSON.parse((await run(env, 'new', '--prefab', 'Plain agent', '--zone', ref('zone', web.id), '--json', '--', 'Tidy up')).out)).toMatchObject({
+      prefab: 'Plain agent',
       crew: null,
       started: [{ member: 'agent' }],
       later: [],
     });
     expect((await run(env, 'new', '--prefab', 'Lead and crew', '--zone', ref('zone', web.id), '--', 'Lead it')).out).toContain('  impl: for lead to start when its work is ready');
-    const ticket = JSON.parse((await run(env, 'new', '--prefab', 'ticket', '--chat', 'lead', '--zone', ref('zone', web.id), '--json', '--', 'Build it')).out) as {
+    const huddle = JSON.parse((await run(env, 'new', '--prefab', 'huddle', '--chat', 'lead', '--zone', ref('zone', web.id), '--json', '--', 'Build it')).out) as {
       started: { member: string }[];
       later: { member: string }[];
     };
-    expect(ticket.later.map((each) => each.member)).toEqual(['build', 'review']);
+    expect(huddle.later.map((each) => each.member)).toEqual(['build', 'review']);
     expect(await run(env, 'new', '--prefab', 'Nope', '--zone', ref('zone', web.id), '--', 'Go')).toMatchObject({
       code: 1,
       err: expect.stringContaining('no crew prefab named Nope'),

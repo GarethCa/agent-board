@@ -296,9 +296,9 @@ function ClassicZone({
             >
               agent
             </Chip>
-            {/* A blank agent first, then the library's prefabs: this zone draws again when the library changes. */}
+            {/* A blank huddle first, then the library's prefabs: this zone draws again when the library changes. */}
             <Menu entries={newAgentMenu(zone, noAgents, { ...binding, newAgent })}>
-              <Chip className="zone-tab-control nodrag" icon={<ChevronDown />} aria-label="Blank agent or prefab" title="A blank agent, or a crew from a prefab" />
+              <Chip className="zone-tab-control nodrag" icon={<ChevronDown />} aria-label="Blank huddle or prefab" title="A blank huddle, or a crew from a prefab" />
             </Menu>
           </span>
           {noAgents !== undefined && (

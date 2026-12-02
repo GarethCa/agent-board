@@ -4,9 +4,10 @@ import { copied, diagramCopy, mermaidOf, parseCopied, placed, plainText, seriali
 
 const item = (id: string, x: number, y: number, data: Record<string, unknown> = {}): BoardItem => ({
   id,
+  boardId: 'brd_test',
   kind: 'sticky',
   zoneId: 'zone',
-  ticket: null,
+  huddle: null,
   x: x - 1000,
   y: y - 1000,
   width: 100,

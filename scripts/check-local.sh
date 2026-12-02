@@ -121,6 +121,9 @@ rm -f "$log_dir"/*.result "$log_dir/visual.json" "$log_dir/e2e.json" "$log_dir/t
 # gate exits, and say beside the table if it slept anyway (scripts/machine-sleep).
 gate_started=$(date +%s)
 node scripts/machine-sleep/main.ts keep-awake $$
+# Programs started under Rosetta leave ports in its daemon, and enough of them panic the machine: log the growth until
+# this gate exits, and say it beside the table (scripts/mach-ports). As in check:pr, the quick gate doesn't.
+[ -z "$quick" ] && node scripts/mach-ports/main.ts watch $$ "$log_dir/ports.log"
 battery=$(node scripts/machine-sleep/main.ts battery)
 [ -n "$battery" ] && echo "$battery"
 outcome_of() { cut -d' ' -f1 "$log_dir/$1.result" 2>/dev/null; }
@@ -220,6 +223,7 @@ if [ -z "$quick" ] && [ $failed = 0 ] && [ -z "$dirty" ] && [ -z "$(git status -
   node scripts/gate-stamp/main.ts write "$sha" "$(git rev-parse "$sha^{tree}")"
 fi
 node scripts/machine-sleep/main.ts note "$gate_started"
+[ -z "$quick" ] && node scripts/mach-ports/main.ts note "$log_dir/ports.log" $$
 # Read again: plugged in or unplugged since the start, the end is what the next run inherits.
 battery=$(node scripts/machine-sleep/main.ts battery)
 [ -n "$battery" ] && printf '\n%s\n' "$battery"

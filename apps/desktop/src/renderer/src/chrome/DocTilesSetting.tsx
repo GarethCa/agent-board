@@ -5,7 +5,7 @@ type OnError = (action: string) => (error: unknown) => void;
 
 /**
  * Whether a document or plan an agent asks to show on the board is put there as a card beside its tile. Off by default:
- * a document is listed with its agent (its window's Made, its ticket, ⌘K), and a plan waits in Needs you.
+ * a document is listed with its agent (its window's Made, its huddle, ⌘K), and a plan waits in Needs you.
  */
 export function DocTilesSetting({ onError }: { onError: OnError }) {
   const [on, setOn] = useState<boolean>();
@@ -27,7 +27,7 @@ export function DocTilesSetting({ onError }: { onError: OnError }) {
         }
       />
       <Hint>
-        Off, a document an agent shows opens in its window and is listed under Made there, on its ticket and in ⌘K, and a plan waits in Needs you. On, one an
+        Off, a document an agent shows opens in its window and is listed under Made there, on its huddle and in ⌘K, and a plan waits in Needs you. On, one an
         agent asks to put on the board gets a card beside its tile too.
       </Hint>
     </>

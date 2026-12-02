@@ -17,11 +17,13 @@ import {
   type DaemonMethods,
   type HandoffOutcome,
   type OrchestratorAction,
+  isOrchestratorRole,
+  startedByHand,
 } from './protocol.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import type { SessionHost } from './sessions.ts';
 import type { ShellHost } from './shells.ts';
-import { flagLeadOf } from './ticket-tiles.ts';
+import { flagLeadOf } from './huddles.ts';
 
 /** The queues' methods, `queues.ts`'s. */
 type QueueMethod = `board.${'new' | 'list' | 'read' | 'change'}${'Queue' | 'Queues'}` | 'board.queueHistory' | 'board.drainQueue';
@@ -32,7 +34,7 @@ type QueueMethod = `board.${'new' | 'list' | 'read' | 'change'}${'Queue' | 'Queu
  */
 type BoardMethods = Pick<
   DaemonMethods,
-  Exclude<Extract<keyof DaemonMethods, `board.${string}`>, 'board.ask' | 'board.presentPlan' | 'board.showDoc' | 'board.openPullRequest' | 'board.newSteps' | 'board.readSteps' | 'board.updateSteps' | QueueMethod | 'board.remind' | 'board.readTodos' | 'board.changeTodo' | 'board.draftPrefab'>
+  Exclude<Extract<keyof DaemonMethods, `board.${string}`>, 'board.ask' | 'board.presentPlan' | 'board.showDoc' | 'board.openPullRequest' | 'board.newSteps' | 'board.readSteps' | 'board.updateSteps' | QueueMethod | 'board.remind' | 'board.readTodos' | 'board.changeTodo' | 'board.draftPrefab' | 'board.draftIntake' | 'board.setIntake'>
 >;
 
 /**
@@ -106,6 +108,24 @@ export function isOwnLiveSession(agent: Pick<Agent, 'sessionId' | 'endedAt'>, se
 }
 
 /**
+ * Whether `agent` leads a crew, and so is told how to run one (`BoardCaller.leads`): an orchestrator, the Captain or a
+ * huddle's chat; an agent the user started by hand in no role; or one that has started agents already. It says only
+ * what the agent is told: every live agent may still orchestrate (ADR-0011).
+ */
+export function leadsCrew(agent: Agent, agents: Pick<AgentHost, 'hasCrew'>): boolean {
+  if (isOrchestratorRole(agent.roleName) || agent.master || agent.huddleChat) return true;
+  if (agent.role === null && startedByHand(agent)) return true;
+  return agents.hasCrew(agent.sessionId);
+}
+
+/** `caller` with whether it leads a crew (`BoardCaller.leads`), which only `board.identify` answers. */
+function withLeads(caller: BoardCaller, agents: Pick<AgentHost, 'get' | 'hasCrew'>): BoardCaller {
+  if (caller.side === 'user') return { ...caller, leads: true };
+  const agent = caller.orchestrates ? agents.get(caller.tileId) : undefined;
+  return { ...caller, leads: agent !== undefined && leadsCrew(agent, agents) };
+}
+
+/**
  * The tile the live session `sessionId` speaks for, as `boardCaller` says; undefined for a session with none. Only an
  * agent's own live session acts as the agent; every other acts for the user, reaching every agent.
  */
@@ -118,7 +138,7 @@ export function sessionCaller(sources: Omit<BoardCallerSources, 'sessions'>, ses
   if (agent !== undefined) {
     const own = sessionId === agent.sessionId;
     const side = own ? ({ side: 'agent' as const, orchestrates: isOwnLiveSession(agent, sessionId) }) : user;
-    return { sessionId, kind: 'agent', tileId: agent.sessionId, name: agent.name, zoneId: agent.zoneId, ...side };
+    return { sessionId, kind: 'agent', tileId: agent.sessionId, name: agent.name, zoneId: agent.zoneId, boardId: agent.boardId, ...side };
   }
   const all = shells.list();
   const holder = all.find((candidate) => paneIds(candidate.layout).includes(sessionId));
@@ -126,10 +146,10 @@ export function sessionCaller(sources: Omit<BoardCallerSources, 'sessions'>, ses
   const owner = holder?.owner;
   if (owner?.kind === 'agent') {
     const tabOf = agents.get(owner.id);
-    return tabOf === undefined ? undefined : { sessionId, kind: 'agent', tileId: tabOf.sessionId, name: tabOf.name, zoneId: tabOf.zoneId, ...user };
+    return tabOf === undefined ? undefined : { sessionId, kind: 'agent', tileId: tabOf.sessionId, name: tabOf.name, zoneId: tabOf.zoneId, boardId: tabOf.boardId, ...user };
   }
   const shell = owner?.kind === 'shell' ? all.find((candidate) => candidate.id === owner.id) : holder;
-  if (shell !== undefined) return { sessionId, kind: 'shell', tileId: shell.id, name: shell.name, zoneId: shell.zoneId, ...user };
+  if (shell !== undefined) return { sessionId, kind: 'shell', tileId: shell.id, name: shell.name, zoneId: shell.zoneId, boardId: shell.boardId, ...user };
   return undefined;
 }
 
@@ -166,11 +186,16 @@ export type ActivityLogger = (
  */
 export function boardHandlers<Context extends BoardConnection>(
   options: BoardCallerSources & {
-    agents: Pick<AgentHost, 'setStatus' | 'markFinished' | 'get' | 'flag' | 'clearFlag' | 'alert' | 'rest' | 'records' | 'pages' | 'announce'>;
+    agents: Pick<AgentHost, 'setStatus' | 'markFinished' | 'get' | 'flag' | 'clearFlag' | 'alert' | 'rest' | 'records' | 'pages' | 'announce' | 'hasCrew'>;
     flowEdges: Pick<FlowEdgeHost, 'handOffExplicitly'>;
     logActivity: ActivityLogger;
     /** Throws unless the agent may name `to` in a hand-off with no edge to it (`OrchestratorHost.checkHandoffTarget`). */
     checkHandoffTarget(from: string, to: string): void;
+    /**
+     * A hand-off from `from` starts; the function it returns is told each agent the hand-off reached: delivered, or
+     * queued for the end of its turn, never held, checking or skipped. One still checked is told once it settles.
+     */
+    handingOff?(from: string): (to: string) => void;
     /** Asks gh for the agent's pull requests now: one it just recorded may be on a branch gh wasn't asked about. */
     refreshPullRequests?(sessionId: string): Promise<void>;
   },
@@ -196,13 +221,13 @@ export function boardHandlers<Context extends BoardConnection>(
   const viaName = (me: string, via: string): string => {
     const crew = agents.get(via);
     if (crew === undefined || (crew.spawnedBy !== me && flagLeadOf(crew) !== me)) {
-      throw invalidParams(`${via} is not an agent you started or a helper of your ticket: via names the crew member whose flag you pass on`);
+      throw invalidParams(`${via} is not an agent you started or a helper of your huddle: via names the crew member whose flag you pass on`);
     }
     return crew.name;
   };
 
   return {
-    'board.identify': (params, connection) => caller(paramsObject(params), connection),
+    'board.identify': (params, connection) => withLeads(caller(paramsObject(params), connection), agents),
     'board.setStatus': (params, connection) => {
       const p = paramsObject(params);
       const who = caller(p, connection);
@@ -294,9 +319,11 @@ export function boardHandlers<Context extends BoardConnection>(
       const actor = { sessionId: who.tileId, name: who.name };
       const to = optionalStringParam(p, 'to');
       const target = to === undefined ? undefined : agents.get(to);
+      const reached = options.handingOff?.(who.tileId);
       const logOutcome = (outcome: HandoffOutcome) => {
         const reason = outcome.reason === null ? '' : ` (${outcome.reason})`;
         options.logActivity(actor, 'handoff', { on: agentTarget(agents.get(outcome.to)), detail: `${outcome.name}: ${outcome.outcome}${reason}` });
+        if (outcome.outcome === 'delivered' || outcome.outcome === 'queued') reached?.(outcome.to);
       };
       let outcomes;
       try {

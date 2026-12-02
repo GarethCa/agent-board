@@ -69,7 +69,7 @@ describe('following the agents', () => {
     followAgents(link, alerts, RETRY);
     await vi.runAllTimersAsync();
     emit({ type: 'agent.updated', agent: agent('a', 'waiting') });
-    emit({ type: 'agent.removed', sessionId: 'a' });
+    emit({ type: 'agent.removed', sessionId: 'a', boardId: 'brd_test' });
     emit({ type: 'settings.updated', settings: { ...SETTINGS, needsYouShows: 'turns' } });
 
     // One listing, though the call that made it also connected the link.

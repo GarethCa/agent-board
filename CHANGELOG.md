@@ -1,5 +1,39 @@
 # Changelog
 
+## v0.8.0 (2026-12-02)
+
+**Rolling back:** this release changes the database in a way older versions can't read (`0113_boards`, `0117_huddles`, `0120_plain_agent`). It backs the database up first. To go back to an older version afterwards, restore that backup: see [Rolling back](https://github.com/GarethCa/agent-board/blob/main/docs/rolling-back.md).
+
+- A clash note's turn neither re-sends a hand-off nor blames a crewmate's write, and a timeout passed mid-step isn't lost
+- The gates log Mach port growth (oahd, ecosystemanalyticsd, their own processes)
+- A ticket-fed crew reads its ticket from the builder's tracker; prefab export no longer writes into the cwd
+- The built-in "Solo agent" prefab is "Plain agent", and saved flows and crews follow
+- GitHub issues and Linear tickets feed a flow without any URL
+- The Wake beside Chat | Terminal wakes a stopped-by-restart, done or exited agent
+- Agents start native when the login shell runs under Rosetta
+- Every new agent a huddle; what it starts goes inside it, or on the board
+- Huddles: rename 'ticket tile' to huddle everywhere, and a huddle needs no ticket
+- A webhook source turns requests away before reading them, past its refusals or 4 at once
+- Any service can post to a flow through a signed local webhook
+- A ticket's chat is its ticket's tile from the moment it is an agent, starting and before its first message
+- Describe a flow in words and Claude drafts it for you to keep
+- Only the daemon's own intake or clock mark moves ahead of a template or brief
+- Agents across boards: lists per board with --all, boards, new --board, the board in whoami
+- Run e2e on 4 workers on a quiet machine and poll agent starts every 100 ms
+- Intake flows sort by rules and built-ins, and start ticket tiles at most 3 an hour
+- Every new agent is a ticket tile, and an open ticket is any agent's view plus a Board tab
+- Only a hand-off that reached the lead counts as telling it the finish
+- Read a newer Claude Code or Codex major's transcript as far as the adapter can, with a chat notice
+- The README says plainly what works on macOS, Linux and Windows
+- A crew member's finish wakes its orchestrator, so it need not poll wait
+- The rpc help says what the daemon allows outside a session
+- Only agents that lead a crew get the orchestrator instructions, and the base instructions are shorter
+- A short --help, help orchestrate as a topic with an MCP recipe, and docs that match the MCP
+- queue take with no queue takes from the zone's agents' queue
+- A new tile keeps the grid's gap from notes, and what is placed beside a tile keeps its zone's gap
+- A narrow pop-up's row folds its asking tabs, and tab rows scroll only themselves
+- Boards in the store: a boards table, board_id on zones, agents, shells and items, and today's board becomes My board
+
 ## v0.7.8 (2026-12-01)
 
 - MCP errors name the tool's argument, not the CLI flag; daemon hints name the tool

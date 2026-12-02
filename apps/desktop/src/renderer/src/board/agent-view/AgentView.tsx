@@ -1,6 +1,7 @@
-import { useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { Expand } from 'lucide-react';
+import { Expand, GitMerge, GitPullRequest, Hammer } from 'lucide-react';
+import { chatBuilds } from '@agent-board/daemon/huddles';
 import { useReviewTabAsked, useReviewTabRequests } from '../../review/review-tab';
 import { gated } from '../../gate/gate-view';
 import { pendingTab, requestTab, useTabRequestCount } from '../../session/tab-request';
@@ -14,19 +15,20 @@ import { adoptChatView, popUpViewKey, useSessionView } from '../../session/sessi
 import { useSidebarCollapsed } from '../../session/use-sidebar-collapsed';
 import { useSimplified } from '../../design';
 import { useNeedsYouShows } from '../../needs-you-setting';
-import { IconButton, PopOutButton, useToast, type MenuEntry } from '../../ui';
+import { Chip, IconButton, PopOutButton, useToast, type MenuEntry } from '../../ui';
 import { REVIEW_TAB, viewsOpenAtFirst } from '../agent-popup';
 import { rowBesideShelves, soloRow } from '../popup-tab-row';
-import { TicketBoard } from '../TicketBoard';
+import { HuddleBoard } from '../HuddleBoard';
 import { BackToTileButton } from '../BackToTile';
-import { ticketFace } from '../ticket-tile';
+import { huddleFace } from '../huddle';
+import { HuddleWatchesMenu, WatchIcons } from '../HuddleWatches';
 import { ClickOpensContext, TileActionsContext } from '../tile';
 import { openAgentTile } from '../click-opens';
 import { drawnIn, tileNodeId } from '../tiles';
 import { PopupViewSwitch, SplitButton, PopupPlus, AgentViewHeader } from './AgentViewHeader';
 import { PopupPanes } from './AgentViewPanes';
 import { PANEL_ID, AgentViewTabs } from './AgentViewTabs';
-import { type PopUpMenuHooks, AgentViewMenu, TicketMoreMenu } from './AgentViewMenu';
+import { type PopUpMenuHooks, AgentViewMenu, HuddleMoreMenu } from './AgentViewMenu';
 import { usePaneTabs, type PopUpSplitting, usePopUpSplit, useViewKit, usePopUpRow } from './use-agent-view-row';
 import { NowAction } from './NowAction';
 import { useAgentViewKeys, useRowKeys, viewKeysEverywhere } from './agent-view-keys';
@@ -44,7 +46,7 @@ export interface AgentViewFrame {
   notice: ReactNode;
   /** Hears how its terminal is attached. */
   onAttachState(state: AttachState): void;
-  /** Before its mark, or a ticket's id: a session window's steps through its zone's sessions. */
+  /** Before its mark, or a huddle's issue id: a session window's steps through its zone's sessions. */
   start?: ReactNode;
   /** Before ⋯, after the header's own buttons: a session window's merge gate, an expanded tile's Pin, ⤢ and Pop out. */
   lead?: ReactNode;
@@ -86,17 +88,17 @@ export interface AgentViewTile {
   standIn?: ReactNode;
 }
 
-/** What an open agent's view is given: the agent (a ticket's chat with its helpers), and where it sits. */
+/** What an open agent's view is given: the agent (a huddle's chat with its helpers), and where it sits. */
 export interface AgentViewProps {
-  /** The agent open, or a ticket's chat when `helpers` is given. */
+  /** The agent open, or a huddle's chat when `helpers` is given. */
   agent: Agent;
-  /** A ticket's helpers, each a tab after its chat's (`popUpHelpers`); undefined for an agent that is no ticket. */
+  /** A huddle's helpers, each a tab after its chat's (`popUpHelpers`); undefined for an agent that is no huddle. */
   helpers?: readonly Agent[] | undefined;
-  /** The helper's tab a ticket opens on, as Answer does; else it opens on its chat. */
+  /** The helper's tab a huddle opens on, as Answer does; else it opens on its chat. */
   on?: string | undefined;
-  /** A ticket's helpers popped out into a window of their own: a click on one's tab brings its window forward. */
+  /** A huddle's helpers popped out into a window of their own: a click on one's tab brings its window forward. */
   popped?: readonly string[] | undefined;
-  /** What a ticket's Board tab draws its board from; without it the Board tab shows the chat. */
+  /** What a huddle's Board tab draws its board from; without it the Board tab shows the chat. */
   board?: PopUpBoard | undefined;
   nodeId: string;
   /** Leaves it as its frame leaves: back to its tile, collapsed, or its window closed. */
@@ -107,18 +109,16 @@ export interface AgentViewProps {
   frame?: AgentViewFrame | undefined;
 }
 
-/** A ticket's row, which always shows, its own tab named for its agent. */
-const TICKET_ROW: ReturnType<typeof soloRow> = { shows: true, ownLabel: undefined };
-
 /**
  * An open agent, wherever it is drawn: its header, its row of tabs and its body. One agent alone has the one Chat |
  * Terminal switch, then its terminal or chat with its sidebar, the views it has listed first there, and no row of tabs
  * until a second tab opens (a view, a shell): its own tab is then named for the view it shows, and the row goes once
- * the last other tab closes. A ticket (`helpers`) has its id and title in the header, with Merge once it is ready, and
- * always its row: its Board, its chat and each helper, in the order they were dragged into. The tab the user came from
+ * the last other tab closes. A huddle (`helpers`) is the same, with its issue's id beside its name, Merge once it is
+ * ready, and its Board always in its row: its helpers are on that Board, and one opens a tab of its own from there, from
+ * Answer or from Needs you, which × closes again. Tabs keep the order they were dragged into. The tab the user came from
  * is underlined, and ⌘[ goes back to it; ⌃Tab and ⌃⇧Tab step along the row, ⌘1–⌘9 pick a place in it; ⌥-click on a
- * tab opens that agent in its own window. No row of controls anywhere: they are in the header's ⋯ (a ticket's has the
- * ticket's own rows first: its pull request with its checks, Watches…, its board) and in the row's +. In a `frame`,
+ * tab opens that agent in its own window. No row of controls anywhere: they are in the header's ⋯ (a huddle's has the
+ * huddle's own rows first: its pull request with its checks, Watches…, its board) and in the row's +. In a `frame`,
  * a window of its own or its expanded tile, the same, with the frame's own buttons in its header.
  */
 export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId, onClose, root, splitting, frame }: AgentViewProps) {
@@ -129,9 +129,9 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
   const shows = useNeedsYouShows();
   const simplified = useSimplified();
   const team = helpers ?? [];
-  // A ticket's face, from its chat and helpers; undefined for one agent alone, which has none of a ticket's.
-  const ticket = helpers === undefined ? undefined : ticketFace(own, helpers, shows, { simplified });
-  const isTicket = ticket !== undefined;
+  // A huddle's face, from its chat and helpers; undefined for one agent alone, which has none of a huddle's.
+  const huddle = helpers === undefined ? undefined : huddleFace(own, helpers, shows, { simplified });
+  const isHuddle = huddle !== undefined;
   const tile = frame?.tile;
   const panelId = tile === undefined ? PANEL_ID : `${PANEL_ID}-${tile.nodeId}`;
   const [asked, setAsked] = useState<string>();
@@ -139,16 +139,16 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
     [own, ...team],
     own,
     asked,
-    // One agent alone has no Board, though the board gives its pop-up the board's agents as it gives a ticket's.
-    isTicket && board !== undefined
+    // One agent alone has no Board, though the board gives its pop-up the board's agents as it gives a huddle's.
+    isHuddle && board !== undefined
       ? (onOpenAgent) => (
-          <TicketBoard chatId={own.sessionId} agents={board.agents} desk={board.desk} onError={board.onError} onLeave={() => row.back()} onOpenAgent={onOpenAgent} inPopUp />
+          <HuddleBoard chatId={own.sessionId} agents={board.agents} desk={board.desk} onError={board.onError} onLeave={() => row.back()} onOpenAgent={onOpenAgent} inPopUp />
         )
       : undefined,
   );
-  // A ticket's overview, the Board, is open as it opens.
-  const [openAtFirst] = useState(() => (isTicket ? viewsOpenAtFirst(kit.views) : []));
-  const row = usePopUpRow({ own, helpers: team, views: kit.views, popped: isTicket ? popped : [], on: isTicket ? on : undefined, openAtFirst, ticket: isTicket, onPopped: openAgent, root });
+  // A huddle's overview, the Board, is open as it opens.
+  const [openAtFirst] = useState(() => (isHuddle ? viewsOpenAtFirst(kit.views) : []));
+  const row = usePopUpRow({ own, helpers: team, views: kit.views, popped: isHuddle ? popped : [], on: isHuddle ? on : undefined, openAtFirst, huddle: isHuddle, onPopped: openAgent, root });
   // Its Review once asked for: opened after the render that has it, as a review dismissed comes back once asked for.
   const [reviewAsks, setReviewAsks] = useState(0);
   const askReview = (id: string) => {
@@ -189,32 +189,65 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
       window.agentBoard.gates.run(shown.sessionId).catch((failure: unknown) => toast.show({ tone: 'error', message: `Could not run the gate: ${errorMessage(failure)}` }));
     },
   });
-  const viewKey = popUpViewKey(own, isTicket);
-  // A ticket's chat's own pick moves into the ticket's the first time its pop-up opens; after that it is the pop-up's.
+  const viewKey = popUpViewKey(own, isHuddle);
+  // A huddle's chat's own pick moves into the huddle's the first time its pop-up opens; after that it is the pop-up's.
   useEffect(() => {
-    if (isTicket) adoptChatView(viewKey);
-  }, [isTicket, viewKey]);
+    if (isHuddle) adoptChatView(viewKey);
+  }, [isHuddle, viewKey]);
   const [picked] = useSessionView(viewKey);
   const [paneRow, setPaneRow] = useState<PaneRow>();
   // ⌘T, ⌘D, ⌘W and the rest, pressed in the header or on a tab of the row, go to the body's panes as in the body.
   useRowKeys(root, () => document.getElementById(panelId), (event) => paneRow?.key(event) ?? false);
   const tabs = usePaneTabs(row, paneRow);
-  const split = usePopUpSplit(splitting, row, tabs, isTicket ? popped : (splitting.popped ?? []));
+  const split = usePopUpSplit(splitting, row, tabs, isHuddle ? popped : (splitting.popped ?? []));
   const rowTabs = [...row.row, ...split.extra];
-  const solo = isTicket ? TICKET_ROW : soloRow([...rowTabs, ...(paneRow?.tabs ?? []).map((tab) => ({ key: tab.id, kind: 'shell' as const }))], picked === 'terminal' ? 'terminal' : 'chat');
+  const solo = soloRow([...rowTabs, ...(paneRow?.tabs ?? []).map((tab) => ({ key: tab.id, kind: 'shell' as const }))], picked === 'terminal' ? 'terminal' : 'chat');
   // Rename from ⋯ opens the header's name field, the one name one agent alone shows.
   const [renameAsk, setRenameAsk] = useState(0);
-  // Any other (the one beside, a ticket's) is renamed in place on its tab.
+  // Any other (the one beside, a huddle's) is renamed in place on its tab.
   const [renamingTab, setRenamingTab] = useState<string>();
+  // The agent the body shows names the header: one of a huddle's helpers, on its tab, else the chat, as for one agent alone.
+  const named = isHuddle && team.some((helper) => helper.sessionId === shown.sessionId) ? shown : own;
+  const inHuddle = named !== own;
+  // Its chat's Rename: back on the chat's tab first, so the header's name field is the chat's.
+  const renameOwn = () => {
+    if (inHuddle) row.pick(own.sessionId);
+    setRenameAsk((n) => n + 1);
+  };
   const menuOf = (of: Agent): PopUpMenuHooks =>
-    split.menuOf(of, { rename: !isTicket && of.sessionId === own.sessionId ? () => setRenameAsk((n) => n + 1) : () => setRenamingTab(of.sessionId), openBeside: undefined, drops: frame?.drops });
+    split.menuOf(of, { rename: of.sessionId === own.sessionId ? renameOwn : () => setRenamingTab(of.sessionId), openBeside: undefined, drops: frame?.drops });
   const instead = (then: () => void) => () => {
     onClose();
     then();
   };
-  const pr = ticket?.pr;
+  const pr = huddle?.pr;
   const prOwner = pr === undefined ? undefined : [own, ...team].find((agent) => agent.pullRequests.includes(pr));
-  const merge = ticket?.button?.kind === 'merge' && pr !== undefined && prOwner !== undefined ? () => openPullRequest(prOwner, pr) : undefined;
+  const openPr = pr !== undefined && prOwner !== undefined ? () => openPullRequest(prOwner, pr) : undefined;
+  const merge = huddle?.button?.kind === 'merge' ? openPr : undefined;
+  // After its issue: who builds the huddle (on the chat's own tab), its pull request, the watches it has on and its eye for its Watches.
+  const huddleFacts = huddle !== undefined && (
+    <>
+      {!inHuddle && chatBuilds(own) && (
+        <span className="huddle-builds" data-testid="huddle-builds" title="This chat builds the huddle: it writes the code">
+          <Hammer aria-hidden />
+          builds
+        </span>
+      )}
+      {/* A helper's tab on: the huddle it is in, the way back to the chat, named as the chat's tab and its card name it. */}
+      {inHuddle && (
+        <Chip className="agent-view-in-huddle nodrag" data-testid="agent-view-in-huddle" title={`In ${own.name}: back to its chat`} onClick={() => row.pick(own.sessionId)}>
+          in {own.name}
+        </Chip>
+      )}
+      {pr !== undefined && (
+        <Chip className="hybrid-tile-pr huddle-watch nodrag" data-testid="huddle-pr" data-state={pr.state} title={`#${pr.number} ${pr.title}: open it`} onClick={openPr}>
+          {huddle.merged ? <GitMerge aria-hidden /> : <GitPullRequest aria-hidden />}#{pr.number}
+        </Chip>
+      )}
+      <WatchIcons icons={huddle.watches} />
+      <HuddleWatchesMenu chat={own} name={huddle.ticketId ?? huddle.title} />
+    </>
+  );
   const place = framePlace(frame);
   // A window of its own under the Simplified design opens on the view Settings names, and answers ⌥⌘T.
   const agentWindow = simplified && frame !== undefined && tile === undefined;
@@ -237,7 +270,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
       menuOf={menuOf}
       sides={split.sides}
       beside={split.beside}
-      label={isTicket ? "The ticket's views, chat, helpers and shells" : 'Its terminal, shells and views'}
+      label={isHuddle ? "The huddle's views, chat, helpers and shells" : 'Its terminal, shells and views'}
       onSelect={split.select}
       onClose={tabs.close}
       onMove={split.move(row.move)}
@@ -249,7 +282,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
   ) : undefined;
   return (
     <>
-      <AgentViewHeader agent={own} ticket={ticket && { id: ticket.ticketId, title: ticket.title }} renameAsk={renameAsk}
+      <AgentViewHeader agent={named} issue={huddle?.ticketId} facts={huddleFacts || undefined} renameAsk={renameAsk} other={inHuddle}
         dragsWindow={place.dragsWindow}
         tile={tile}
         // A session window's says when a stopped agent stopped or wakes; a pop-up's, drawn over its tile, needn't.
@@ -267,16 +300,16 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
           <>
             <IconButton icon={<Expand />} size="sm" aria-label="Expand" tooltip="Expand it here, on its terminal" onClick={instead(() => expand(nodeId))} />
             <PopOutButton
-              tooltip={isTicket ? `Pop out ${shown.name} to its own window` : 'Pop out to its own window'}
+              tooltip={isHuddle ? `Pop out ${shown.name} to its own window` : 'Pop out to its own window'}
               onClick={instead(() => popOutAgent(shown))}
             />
           </>
         )}
         {frame?.lead}
-        {!isTicket ? (
+        {!isHuddle ? (
           <AgentViewMenu agent={own} nodeId={nodeId} menu={menuOf(own)} end={frame?.menuEnd} />
         ) : (
-          <TicketMoreMenu chat={own} helpers={team} nodeId={nodeId} name={ticket.ticketId ?? ticket.title} drops={frame?.drops} end={frame?.menuEnd} />
+          <HuddleMoreMenu chat={own} helpers={team} nodeId={nodeId} name={huddle.ticketId ?? huddle.title} rename={renameOwn} inTile={frame?.tile !== undefined} helperShown={named !== own} drops={frame?.drops} end={frame?.menuEnd} />
         )}
         {frame === undefined ? <BackToTileButton from={root} leave={onClose} label="Back to its tile" tooltip="Back to its tile; it keeps running" /> : frame.buttons}
       </AgentViewHeader>
@@ -310,10 +343,10 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
                       setAsked(undefined);
                       row.close(REVIEW_TAB);
                     },
-                    // A member of the ticket's row opens on its tab; anything else as a double-click on its tile opens it (a
-                    // helper its ticket holds, on its ticket's tile).
+                    // Its chat or one of its helpers opens on its tab, a helper's added to the row; anything else as a
+                    // double-click on its tile opens it (a helper another huddle holds, on that huddle).
                     onOpenAgent: (agent) =>
-                      order.includes(agent.sessionId)
+                      order.includes(agent.sessionId) || team.some((helper) => helper.sessionId === agent.sessionId)
                         ? tabs.select(agent.sessionId)
                         : openAgentTile(clickOpens, tileActions, tileNodeId('agent', drawnIn(board?.agents ?? [], agent.sessionId)), agent),
                   })
@@ -325,10 +358,13 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
   );
 }
 
-/** What a ticket's pop-up needs from the board to draw its Board tab: the ticket's board as the board itself has it. */
+/** What a huddle's pop-up or expanded tile needs from the board to draw its Board tab: the huddle's board as the board itself has it. */
 export interface PopUpBoard {
   agents: readonly Agent[];
   /** The board's dots, as the main board draws them. */
   desk: { gap: number; size: number };
   onError(action: string): (error: unknown) => void;
 }
+
+/** The board's `PopUpBoard`, for a huddle expanded in place; none outside the board (a gallery, a window). */
+export const PopUpBoardContext = createContext<PopUpBoard | undefined>(undefined);

@@ -36,6 +36,11 @@ export interface HookIngressOptions {
   onExternalHook?(harness: Harness, payload: Record<string, unknown>): void;
   /** The board MCP's caller for a session's board token (ADR-0010), if a live session holds it. No `/mcp` without. */
   mcpCallerFor?(boardToken: string): McpHttpCaller | undefined;
+  /**
+   * A request to an intake flow's webhook source at `address` (`intake-webhook.ts`), which checks and answers it
+   * whole: it carries the source's own secret, not a token of the board's. No `/in/` without.
+   */
+  onIntake?(address: string, request: IncomingMessage, response: ServerResponse): void;
 }
 
 type HookPayload = Record<string, unknown> & { hook_event_name: string };
@@ -62,14 +67,19 @@ export interface HookIngress {
  * - `POST /usage`: what Claude Code passed an agent's status line, with the agent's hook token. The reply is empty.
  * - `POST /mcp`: the board MCP over Streamable HTTP (ADR-0010, `board-mcp-http.ts`). The token is the session's board
  *   token, not its hook token, so the call can do what the session's `agent-board mcp` could and no more.
+ * - `POST /in/<address>`: an intake flow's webhook source (ADR-0029, `intake-webhook.ts`), from anything that can send
+ *   a webhook. It is signed with the source's own secret, or bears it, so its body (64 KB at most) is read to check it.
  *
- * Anything without a valid token is refused before its body is read. A hook's reply is 200 with the handler's JSON,
+ * Anything else without a valid token is refused before its body is read. A hook's reply is 200 with the handler's JSON,
  * or with no body when it has nothing to say.
  */
 export async function startHookIngress(options: HookIngressOptions): Promise<HookIngress> {
   const mcp = options.mcpCallerFor === undefined ? undefined : createBoardMcpHttp();
   const server = createServer((request, response) => {
     if (request.url === '/mcp' && mcp !== undefined) return mcpRequest(request, response, mcp);
+    // The query is no part of the address: a sender may add one, and the signature covers only the body.
+    const intake = /^\/in\/([^/?#]+)(?:\?[^#]*)?$/.exec(request.url ?? '')?.[1];
+    if (intake !== undefined && options.onIntake !== undefined) return options.onIntake(intake, request, response);
     if (request.url === '/usage' && options.onStatusLine !== undefined) return statusLineRequest(request, response, options.onStatusLine);
     const external = /^\/external\/(claude|codex)$/.exec(request.url ?? '')?.[1] as Harness | undefined;
     if (request.url !== '/hooks' && external === undefined) return reply(response, 404, 'not found');
@@ -195,6 +205,11 @@ function isHookPayload(value: unknown): value is HookPayload {
 }
 
 function readBody(request: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<string> {
+  return readBodyBytes(request, maxBytes).then((body) => body.toString('utf8'));
+}
+
+/** A request's body as it came, rejecting with `too large` past `maxBytes` and `aborted` if the upload stops. */
+export function readBodyBytes(request: IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -208,7 +223,7 @@ function readBody(request: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<
       }
       chunks.push(chunk);
     });
-    request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    request.on('end', () => resolve(Buffer.concat(chunks)));
     request.on('error', reject);
     // An aborted upload emits close without end; settle so nothing is left pending.
     request.on('close', () => {
@@ -222,7 +237,7 @@ function replyJson(response: ServerResponse, body: Record<string, unknown>): voi
   response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 }
 
-function reply(response: ServerResponse, status: number, message?: string, headers: Record<string, string> = {}): void {
+export function reply(response: ServerResponse, status: number, message?: string, headers: Record<string, string> = {}): void {
   if (response.headersSent) return;
   if (message === undefined) {
     response.writeHead(status, headers).end();

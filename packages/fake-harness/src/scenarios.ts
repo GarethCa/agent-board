@@ -510,11 +510,11 @@ const scripts: Record<FakeScenario, Script> = {
    * Orchestrators and their workers, by prompt. `Orchestrate: <task>` runs one through the agent-board MCP
    * tools and CLI: starts a worker with the task, waits for it, reads its handover, sends it a follow-up, waits again,
    * reads its reply and closes it. `Lead two: <task>` starts two workers with the task, one through the MCP tool and one
-   * through the CLI, and leaves them running. `Hand off: <text>` writes `<text>` into `.agent-board/handover.md` and hands
+   * through the CLI, and leaves them running: as plain tiles (`solo`, `--solo`) under `FAKE_HARNESS_PLAIN_CREW=1`. `Hand off: <text>` writes `<text>` into `.agent-board/handover.md` and hands
    * it over its edges with the MCP `handoff` tool, `Hand off to <name>: <text>` over its edge to that agent
    * alone, and `Hand off by CLI: <text>` the same with `agent-board handoff`, each then ending its turn on `Handed off.`. `Wire a worker: <message>` starts a worker, waits for
    * its first turn, joins itself to it with an edge carrying a message (`add_edge`) and hands it `<message>` along it,
-   * ending on `Wired.`. `Arrange a messy crew` starts workers `impl` and `review` with the CLI, scatters itself and them
+   * ending on `Wired.`. `Arrange a messy crew` starts workers `impl` and `review` with the CLI as plain tiles (`--solo`), scatters itself and them
    * about its zone (`agent-board move`), joins them with an edge and runs `agent-board arrange`, ending on `Arranged.`;
    * `Arrange a messy crew in columns` the same, with `--layout columns`.
    * `Arrange by itself, then start three` turns auto-arrange on and ends its turn; its next prompt starts workers `one`,
@@ -574,8 +574,9 @@ const scripts: Record<FakeScenario, Script> = {
     }
     const lead = /^Lead two: (.*)/.exec(prompt)?.[1];
     if (lead !== undefined) {
-      await session.callMcpTool('agent-board', 'new_agent', { prompt: lead, name: 'worker one' });
-      await session.runShell(`agent-board new --name 'worker two' -- '${lead.replaceAll("'", `'\\''`)}'`);
+      const plain = process.env.FAKE_HARNESS_PLAIN_CREW === '1';
+      await session.callMcpTool('agent-board', 'new_agent', { prompt: lead, name: 'worker one', ...(plain ? { solo: true } : {}) });
+      await session.runShell(`agent-board new${plain ? ' --solo' : ''} --name 'worker two' -- '${lead.replaceAll("'", `'\\''`)}'`);
       await session.say('Two workers started.');
       return session.stop();
     }
@@ -658,7 +659,7 @@ const scripts: Record<FakeScenario, Script> = {
       return session.stop();
     }
     if (prompt === 'Arrange a messy crew' || prompt === 'Arrange a messy crew in columns') {
-      await session.runShell("agent-board new --name impl -- 'Stand by' && agent-board new --name review -- 'Stand by'");
+      await session.runShell("agent-board new --solo --name impl -- 'Stand by' && agent-board new --solo --name review -- 'Stand by'");
       await session.runShell('agent-board move impl --at 620,420 && agent-board move review --at 40,420 && agent-board move me --at 900,60');
       const layout = prompt.endsWith('in columns') ? ' --layout columns' : '';
       await session.runShell(`agent-board edge add impl review --carries message && agent-board arrange${layout}`);

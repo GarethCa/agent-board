@@ -4,7 +4,7 @@ import type { Agent } from '@agent-board/daemon/protocol';
 import type { SessionWindows } from '../windows/session-windows';
 import type { WindowedTiles } from './expanded';
 import type { RowTab } from './popup-tab-row';
-import { drawnIn, drawsAsTicket, heldInCard, tileNodeId } from './tiles';
+import { drawnIn, heldInCard, tileNodeId } from './tiles';
 import { popUpViewKey } from '../session/session-view';
 
 /**
@@ -49,26 +49,26 @@ export function escClosesFromBehind(press: { escape: boolean; typing: boolean; i
 }
 
 /**
- * A ticket's helpers its pop-up has a tab for: the ones its ticket's tile holds (`heldInCard`), in the order given; none
- * for an agent that is no ticket's chat, or one that draws as an agent for now, whose helpers have tiles of their own.
+ * A huddle's helpers its pop-up has a tab for: the ones its huddle holds (`heldInCard`), in the order given, none
+ * while it holds none of them (`holdsHelpers`); undefined for an agent that is no huddle's chat.
  */
 export function popUpHelpers(agent: Agent, agents: readonly Agent[]): Agent[] | undefined {
-  if (!agent.ticketChat || !drawsAsTicket(agent)) return undefined;
-  return agents.filter((each) => each.ticket === agent.sessionId && heldInCard(each, agents));
+  if (!agent.huddleChat) return undefined;
+  return agents.filter((each) => each.huddle === agent.sessionId && heldInCard(each, agents));
 }
 
 /**
- * Where an agent's pop-up keeps its one Chat | Terminal pick (`popUpViewKey`): its ticket's, for a ticket's chat and the
+ * Where an agent's pop-up keeps its one Chat | Terminal pick (`popUpViewKey`): its huddle's, for a huddle's chat and the
  * helpers its pop-up has a tab for; its own session's for any other agent.
  */
 export function viewKeyOf(agent: Agent, agents: readonly Agent[]): string {
-  const chat = agent.ticketChat ? agent : agents.find((each) => each.sessionId === agent.ticket);
+  const chat = agent.huddleChat ? agent : agents.find((each) => each.sessionId === agent.huddle);
   const helpers = chat === undefined ? undefined : popUpHelpers(chat, agents);
   if (chat === undefined || helpers === undefined) return agent.sessionId;
   return chat === agent || helpers.some((each) => each.sessionId === agent.sessionId) ? popUpViewKey(chat, true) : agent.sessionId;
 }
 
-/** The key of a ticket's pop-up's Board tab, its overview, in its row and its kept order. */
+/** The key of a huddle's pop-up's Board tab, its overview, in its row and its kept order. */
 export const BOARD_TAB = 'board';
 /** The key of a pop-up's Activity tab: what an orchestrating agent did. */
 export const ACTIVITY_TAB = 'activity';
@@ -82,7 +82,7 @@ export interface PopUpView {
 }
 
 /**
- * The views a pop-up's sidebar lists, in their order: a ticket's Board first, its overview; Activity for an agent with
+ * The views a pop-up's sidebar lists, in their order: a huddle's Board first, its overview; Activity for an agent with
  * an activity log; then "Review · round n" once a review of its work has begun.
  */
 export function popUpViews({ board, activity, reviewRound }: { board: boolean; activity: boolean; reviewRound: number | undefined }): PopUpView[] {
@@ -93,30 +93,50 @@ export function popUpViews({ board, activity, reviewRound }: { board: boolean; a
   ];
 }
 
-/** The views open as a pop-up opens: its overview, a ticket's Board; the others open from the sidebar. */
+/** The views its sidebar lists: the Board, a tab that never closes, is left out, so it is never offered twice. */
+export const sidebarViews = (views: readonly PopUpView[]): PopUpView[] => views.filter((view) => view.key !== BOARD_TAB);
+
+/** The views open as a pop-up opens: its overview, a huddle's Board; the others open from the sidebar. */
 export const viewsOpenAtFirst = (views: readonly PopUpView[]): string[] => views.filter((view) => view.key === BOARD_TAB).map((view) => view.key);
 
-/** One tab of a pop-up: a view, or an agent and whether it is a ticket's chat. */
+/** One tab of a pop-up: a view, or an agent and whether it is a huddle's chat. */
 export interface PopUpRowTab extends RowTab {
   agent?: Agent;
   view?: PopUpView;
   chat: boolean;
+  /** A huddle's helper, opened on demand: its tab closes with ×, as a view's does. */
+  helper: boolean;
 }
 
 /**
- * A pop-up's row of tabs, before any is dragged: the views open (`views`), then its own agent (a ticket's chat, or one
- * agent alone, with `ticket` false), then each helper.
+ * A pop-up's row of tabs, before any is dragged: the views open (`views`), then its own agent (a huddle's chat, or one
+ * agent alone, with `huddle` false), then each helper opened (`opened`; every helper when it is not given), in the
+ * huddle's order.
  */
-export function popUpRow(own: Agent, helpers: readonly Agent[], views: readonly PopUpView[], { ticket = true }: { ticket?: boolean } = {}): PopUpRowTab[] {
+export function popUpRow(own: Agent, helpers: readonly Agent[], views: readonly PopUpView[], { huddle = true, opened }: { huddle?: boolean; opened?: readonly string[] } = {}): PopUpRowTab[] {
+  const shown = opened === undefined ? helpers : helpers.filter((agent) => opened.includes(agent.sessionId));
   return [
-    ...views.map((view) => ({ key: view.key, kind: 'view' as const, view, chat: false })),
-    { key: own.sessionId, kind: 'agent', agent: own, chat: ticket },
-    ...helpers.map((agent) => ({ key: agent.sessionId, kind: 'agent' as const, agent, chat: false })),
+    ...views.map((view) => ({ key: view.key, kind: 'view' as const, view, chat: false, helper: false })),
+    { key: own.sessionId, kind: 'agent', agent: own, chat: huddle, helper: false },
+    ...shown.map((agent) => ({ key: agent.sessionId, kind: 'agent' as const, agent, chat: false, helper: true })),
   ];
 }
 
-/** Whose kept order a ticket's pop-up's row is: its chat's. */
-export const popUpRowOwner = (chat: Agent) => `ticket:${chat.sessionId}`;
+/**
+ * The helpers a huddle's view opens with a tab for: those it had open last time (`kept`), in that order, then the one it
+ * was opened on (Answer, Needs you). A helper no longer the huddle's (closed) has none.
+ */
+export function helpersOpenAtFirst(on: string | undefined, helpers: readonly Agent[], kept: readonly string[] = []): string[] {
+  const live = (key: string | undefined) => helpers.some((agent) => agent.sessionId === key);
+  const open = kept.filter((key, index) => live(key) && kept.indexOf(key) === index);
+  return on !== undefined && live(on) && !open.includes(on) ? [...open, on] : open;
+}
+
+/** Where a huddle's open helpers are kept between its pop-ups, beside its row's kept order. */
+export const helpersKeptKey = (chat: Agent) => `${popUpRowOwner(chat)}:helpers`;
+
+/** Whose kept order a huddle's pop-up's row is: its chat's. */
+export const popUpRowOwner = (chat: Agent) => `huddle:${chat.sessionId}`;
 
 // A Record, so a new view's key can't be left out.
 const VIEW_KEY: Record<PopUpView['key'], true> = { [BOARD_TAB]: true, [ACTIVITY_TAB]: true, [REVIEW_TAB]: true };
@@ -135,8 +155,8 @@ export function popUpTabOn(tab: string | undefined, under: string | undefined, c
 }
 
 /**
- * The agent a ticket's pop-up shows: the helper `on` names (picked on its tab, or the one Answer opened it on) while the
- * ticket still holds it and it is not popped out into a window of its own (`popped`), so its session is never drawn
+ * The agent a huddle's pop-up shows: the helper `on` names (picked on its tab, or the one Answer opened it on) while the
+ * huddle still holds it and it is not popped out into a window of its own (`popped`), so its session is never drawn
  * twice; else its chat, which it always opens on.
  */
 export function popUpTabShown(on: string | undefined, chat: Agent, helpers: readonly Agent[], popped: readonly string[] = []): Agent {
@@ -144,8 +164,8 @@ export function popUpTabShown(on: string | undefined, chat: Agent, helpers: read
 }
 
 /**
- * Which agent's pop-up opens for `agent`, and on which tab: a helper its ticket's tile holds opens its ticket's, on its
- * own tab; any other agent its own, on the tab `on` names (a ticket's helper, as Answer does) or its chat's.
+ * Which agent's pop-up opens for `agent`, and on which tab: a helper its huddle holds opens its huddle's, on its
+ * own tab; any other agent its own, on the tab `on` names (a huddle's helper, as Answer does) or its chat's.
  */
 export function popUpTarget(agent: Agent, on: string | undefined, agents: readonly Agent[]): { agent: Agent; on?: string } | undefined {
   const chatId = drawnIn(agents, agent.sessionId);
@@ -154,12 +174,12 @@ export function popUpTarget(agent: Agent, on: string | undefined, agents: readon
   return chat === undefined ? undefined : { agent: chat, on: agent.sessionId };
 }
 
-/** What popping an agent up does: bring a window of its own forward, or pop up its ticket's (or its own) on a tab. */
+/** What popping an agent up does: bring a window of its own forward, or pop up its huddle's (or its own) on a tab. */
 export type PopUpPlan = { kind: 'forward'; agent: Agent } | { kind: 'pop-up'; chat: Agent; on?: string; minimise: string[] };
 
 /**
  * What popping `agent` up does, on the tab `on` names: the agent its tab shows, popped out into a window of its own, is
- * brought forward there instead, as is its ticket's chat; else the pop-up opens, the windows shown on the board of those
+ * brought forward there instead, as is its huddle's chat; else the pop-up opens, the windows shown on the board of those
  * it draws going to the dock.
  */
 export function popUpPlan(agent: Agent, on: string | undefined, agents: readonly Agent[], windows: SessionWindows): PopUpPlan | undefined {

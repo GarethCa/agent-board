@@ -171,7 +171,7 @@ describe('an agent deleting a board item', () => {
 
 describe('what a delete reads of an item', () => {
   const item = (kind: BoardItem['kind'], data: Record<string, unknown>): BoardItem =>
-    ({ id: 'i', kind, zoneId: null, ticket: null, x: 0, y: 0, width: 1, height: 1, z: 1, rotation: 0, data, createdAt: '', updatedAt: '' }) as BoardItem;
+    ({ id: 'i', kind, zoneId: null, huddle: null, x: 0, y: 0, width: 1, height: 1, z: 1, rotation: 0, data, createdAt: '', updatedAt: '' }) as BoardItem;
   const who = { kind: 'agent', sessionId: 's1', name: 'a' };
 
   it('finds its maker in its made_by mark, else in the data of a card made for an agent, else no one', () => {

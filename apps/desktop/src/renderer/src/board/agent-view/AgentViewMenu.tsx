@@ -4,7 +4,8 @@ import { agentMenuEntries } from '../agent-menu';
 import { withoutRows, type BesideChoice, type ModelEntry } from '../menu-model';
 import { MoreMenu } from '../MoreMenu';
 import { useAgentMenuContext } from '../use-agent-menu';
-import { useTicketChatMenu } from '../use-ticket-chat-menu';
+import { useHuddleChatMenu } from '../use-huddle-chat-menu';
+import { useSwitchHuddleView, useHuddleView, viewRows } from '../huddle-parts';
 
 /** What an agent's menu in its pop-up does that only the pop-up can: open its name field, split beside it, end the split. */
 export interface PopUpMenuHooks {
@@ -56,12 +57,19 @@ function usePopUpAgentEntries(place: 'pop-up-tab' | 'pop-up-header', agent: Agen
   return drops === undefined ? entries : withoutRows(entries, drops);
 }
 
-/** ⋯ of a ticket's pop-up: the ticket's rows (its board, Watches…, its pull request and checks, its chat's kind), then its chat's own, then Close ticket…. */
-export function TicketMoreMenu({
+/**
+ * ⋯ of a huddle's pop-up or expanded tile: in its tile, first the rows that switch the tile's view, as its tile's own ⋯
+ * has; then the huddle's rows (its board, Watches…, its pull request and checks, its chat's kind), then its chat's own,
+ * then Close huddle….
+ */
+export function HuddleMoreMenu({
   chat,
   helpers,
   nodeId,
   name,
+  rename,
+  inTile = false,
+  helperShown = false,
   drops,
   end = [],
 }: {
@@ -69,19 +77,22 @@ export function TicketMoreMenu({
   helpers: readonly Agent[];
   nodeId: string;
   name: string;
+  /** Its chat's Rename: the header's name field, as one agent alone's. */
+  rename(): void;
+  /** Drawn in its expanded tile, where it switches the tile's view. */
+  inTile?: boolean;
+  /** A helper's tab is shown: its chat's rows are headed with the chat's name, as they act on the chat. */
+  helperShown?: boolean;
   /** As `PopUpMenuHooks`' `drops`. */
   drops?: readonly string[] | undefined;
   /** Rows after the rest, a popped-out window's own. */
   end?: MenuEntry[] | undefined;
 }) {
-  const own = agentMenuEntries({ place: 'ticket-pop-up', input: { ...useAgentMenuContext(chat, nodeId, () => {}), agent: chat } });
-  const ticket = useTicketChatMenu(chat, helpers, [], own, name);
-  const entries = [...(drops === undefined ? ticket.entries : withoutRows(ticket.entries, drops)), ...(end.length > 0 ? ['separator' as const, ...end] : [])];
-  const { watches } = ticket;
-  return (
-    <>
-      <MoreMenu entries={entries} size="sm" aria-label="More" tooltip="More: its pull request, Watches, Run gate, Close ticket…" />
-      {watches}
-    </>
-  );
+  const own = agentMenuEntries({ place: 'huddle-pop-up', input: { ...useAgentMenuContext(chat, nodeId, rename), agent: chat } });
+  const view = useHuddleView(nodeId);
+  const switchView = useSwitchHuddleView(nodeId, chat.sessionId);
+  // Its header's eye opens its Watches, so its ⋯ has no Watches… of its own.
+  const huddle = useHuddleChatMenu(chat, helpers, inTile ? viewRows(view, switchView) : [], own, name, { withWatches: false, ownHeading: helperShown ? `${chat.name} (chat)` : undefined });
+  const entries = [...(drops === undefined ? huddle.entries : withoutRows(huddle.entries, drops)), ...(end.length > 0 ? ['separator' as const, ...end] : [])];
+  return <MoreMenu entries={entries} size="sm" aria-label="More" tooltip="More: its pull request, Run gate, Close huddle…" />;
 }

@@ -121,12 +121,12 @@ const boardGraph = (draft: BoardDraft): GraphPrefab => ({
   lines: draft.lines,
 });
 
-/** Whether `id` leads as an orchestrator does: an orchestrator, or a ticket's chat (the member its prompt goes to). */
+/** Whether `id` leads as an orchestrator does: an orchestrator, or a huddle's chat (the member its prompt goes to). */
 function leads(draft: BoardDraft, id: string): boolean {
   const agent = agentNamed(draft, id);
   if (agent === undefined) return false;
   if (isOrchestratorRole(agent.member.role)) return true;
-  return draft.onBoard === 'ticket' && draft.lines.some((line) => line.to === id && inputNamed(draft, line.from)?.kind === 'prompt');
+  return draft.onBoard === 'huddle' && draft.lines.some((line) => line.to === id && inputNamed(draft, line.from)?.kind === 'prompt');
 }
 
 export function lineKind(line: PrefabLine): LineKind {
@@ -544,7 +544,7 @@ export function lineWords(draft: BoardDraft, line: PrefabLine): string {
 }
 
 /** Words before which a problem's word is a plain word, not an id: `a lead line`, `the crew branch`, `Your prompt`. */
-const PLAIN_AFTER = /(?:^|\s)(?:a|an|the|your|ticket's)\s$/i;
+const PLAIN_AFTER = /(?:^|\s)(?:a|an|the|your|huddle's)\s$/i;
 
 /**
  * A graph problem in the board's words, as a sentence: its members, pills and loop gates by name, not id. A word that
@@ -633,7 +633,7 @@ export function libraryBoard(prefab: LibraryPrefab, copy = prefab.builtIn): { pr
     purpose: prefab.purpose,
     roundLimit: prefab.roundLimit,
     onBoard: prefab.onBoard,
-    ...(prefab.ticketChat === undefined ? {} : { ticketChat: prefab.ticketChat }),
+    ...(prefab.huddleChat === undefined ? {} : { huddleChat: prefab.huddleChat }),
     members: prefab.members,
     ...graphFields(prefab),
     ...(prefab.places === undefined ? {} : { places: prefab.places }),

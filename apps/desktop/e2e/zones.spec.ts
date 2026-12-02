@@ -214,12 +214,12 @@ test('Add zone opened from a crew dialog keeps the focus, so the first Escape cl
   const { app, window } = await launch(dataDir, {}, [], { design: 'simplified' });
   try {
     await connectedDaemonPid(window);
-    // The New ticket sheet opens from a menu on the toolbar, so its opener is that menu's button.
+    // The New huddle sheet opens from a menu on the toolbar, so its opener is that menu's button.
     const opener = window.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: 'More to start' });
     await opener.click();
-    await window.getByRole('menuitem', { name: /New ticket/ }).click();
+    await window.getByRole('menuitem', { name: /New huddle/ }).click();
     // A board with no zone: the sheet offers Add zone.
-    await window.getByRole('dialog', { name: 'New ticket', exact: true }).getByRole('button', { name: 'Add a zone' }).click();
+    await window.getByRole('dialog', { name: 'New huddle', exact: true }).getByRole('button', { name: 'Add a zone' }).click();
     const popover = window.getByRole('dialog', { name: 'Add zone' });
     await expect(popover).toBeVisible();
     // The sheet, closed, gives the focus back to its opener a task later: let that task run.

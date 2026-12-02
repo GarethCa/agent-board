@@ -1,6 +1,6 @@
 # Install
 
-agent-board installs from source, on macOS (Apple silicon or Intel) or [Linux](#linux) (x86-64). You need:
+agent-board installs from source, on macOS (Apple silicon or Intel) or [Linux](#linux) (x86-64). Windows isn't supported yet. You need:
 
 - [Node.js](https://nodejs.org) 24 or later, and pnpm 11: `npm install -g pnpm@11`.
 - `git`.
@@ -32,7 +32,7 @@ Linux is newer than macOS, and some things don't work there yet:
 - **x86-64 only.** An arm64 build is untested.
 - **The tar.gz needs Chromium's sandbox set up by hand.** The `.deb` does it for you. Unpacked elsewhere, the app may not start on Ubuntu 24.04 and later, which restrict the user namespaces the sandbox needs; make `chrome-sandbox` in the unpacked folder owned by root with mode 4755 (`sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox`).
 - **Unsigned, and no apt repository.** You build and install it yourself, as on macOS.
-- **macOS-only features don't apply:** the menu-bar icon, and the app staying open with no windows. On a desktop with no keyring, web tabs' logins are encrypted with a fixed key, as Chrome does there, which is no better than plain text.
+- **macOS-only features don't apply:** the menu-bar icon (Linux has no tray icon or tray count of what needs you yet), and the app staying open with no windows. On a desktop with no keyring, web tabs' logins are encrypted with a fixed key, as Chrome does there, which is no better than plain text.
 
 ## Update
 

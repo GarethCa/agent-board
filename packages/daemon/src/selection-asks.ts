@@ -361,7 +361,7 @@ export function createSelectionAsks(options: SelectionAskOptions): SelectionAsks
     const body = cutText(text === '' ? '(No answer.)' : text, MAX_STICKY_TEXT);
     const size = agentNoteSize(body);
     const data = agentNoteData({ ...agentNoteAuthor(agent), role: roleLabel(agent) }, body, { asked: cutText(record.question, MAX_QUESTION), ...(suggestions.length > 0 ? { suggestions } : {}) });
-    const note = await options.call('item.create', { kind: 'agent-note', zoneId: record.note.zoneId, x: record.note.x, y: record.note.y, ...size, data: { ...data } });
+    const note = await options.call('item.create', { kind: 'agent-note', zoneId: record.note.zoneId, x: record.note.x, y: record.note.y, ...(record.note.zoneId === null ? { boardId: agent.boardId } : {}), ...size, data: { ...data } });
     setNote.run(note.id, sessionId);
     const anchor = record.objects[record.anchor];
     if (anchor !== undefined) {

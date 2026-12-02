@@ -546,22 +546,22 @@ describe('spotlightStep, the arrow keys over Needs you beside Recent', () => {
   });
 });
 
-describe('spotlightGroups through the boards of tickets', () => {
-  const chat = agent('Ticket chat', { sessionId: 'chat', ticketChat: true, ticket: null, issue: { id: 'ENG-12', title: 'Ticket tiles' } as Agent['issue'] });
-  const builder = agent('Builder', { sessionId: 'builder', ticket: 'chat', ticketChat: false });
-  const note = (id: string, data: Record<string, unknown>, more: Partial<BoardItem> = {}) => ({ id, kind: 'sticky', ticket: 'chat', zoneId: null, data, ...more }) as BoardItem;
+describe('spotlightGroups through the boards of huddles', () => {
+  const chat = agent('Huddle chat', { sessionId: 'chat', huddleChat: true, huddle: null, issue: { id: 'ENG-12', title: 'Huddles' } as Agent['issue'] });
+  const builder = agent('Builder', { sessionId: 'builder', huddle: 'chat', huddleChat: false });
+  const note = (id: string, data: Record<string, unknown>, more: Partial<BoardItem> = {}) => ({ id, kind: 'sticky', huddle: 'chat', zoneId: null, data, ...more }) as BoardItem;
 
-  it('says a helper is on its ticket, where another agent says its zone', () => {
+  it('says a helper is on its huddle, where another agent says its zone', () => {
     const [found] = spotlightGroups('build', { agents: [chat, builder], shells: [], zones, shows: 'turns' });
     expect(found!.rows[0]).toMatchObject({ name: 'Builder', sub: 'ENG-12 · builder' });
   });
 
-  it('finds the notes and documents on a ticket’s board by their words, once something is typed, saying whose board', () => {
-    const ticketItems = [note('n1', { text: 'Make the dot\n8 px on dark' }), note('n2', { text: '' }), note('d1', { text: 'Ticket tiles mock' }, { kind: 'document' })];
-    const sources = { agents: [chat, builder], shells: [], zones, shows: 'turns' as const, ticketItems };
+  it('finds the notes and documents on a huddle’s board by their words, once something is typed, saying whose board', () => {
+    const huddleItems = [note('n1', { text: 'Make the dot\n8 px on dark' }), note('n2', { text: '' }), note('d1', { text: 'Huddles mock' }, { kind: 'document' })];
+    const sources = { agents: [chat, builder], shells: [], zones, shows: 'turns' as const, huddleItems };
     const rows = spotlightGroups('dot', sources).flatMap((group) => group.rows);
     const item = rows.find((row) => row.subject.kind === 'item');
-    expect(item).toMatchObject({ key: 'item:n1', name: 'Make the dot 8 px on dark', sub: 'Sticky note · ENG-12', subject: { kind: 'item', item: { id: 'n1' }, ticket: 'chat' } });
+    expect(item).toMatchObject({ key: 'item:n1', name: 'Make the dot 8 px on dark', sub: 'Sticky note · ENG-12', subject: { kind: 'item', item: { id: 'n1' }, huddle: 'chat' } });
     expect(spotlightGroups('mock', sources).flatMap((group) => group.rows).find((row) => row.subject.kind === 'item')).toMatchObject({ sub: 'Document · ENG-12' });
     expect(spotlightGroups('', sources).flatMap((group) => group.rows).some((row) => row.subject.kind === 'item')).toBe(false);
   });
@@ -582,8 +582,8 @@ describe('spotlightGroups through the boards of tickets', () => {
     expect(found('old-notes')).toEqual([]);
   });
 
-  it('leaves out an item whose ticket’s chat is no longer on the board as one', () => {
-    const rows = spotlightGroups('dot', { agents: [builder], shells: [], zones, shows: 'turns', ticketItems: [note('n1', { text: 'the dot' })] }).flatMap((group) => group.rows);
+  it('leaves out an item whose huddle’s chat is no longer on the board as one', () => {
+    const rows = spotlightGroups('dot', { agents: [builder], shells: [], zones, shows: 'turns', huddleItems: [note('n1', { text: 'the dot' })] }).flatMap((group) => group.rows);
     expect(rows.some((row) => row.subject.kind === 'item')).toBe(false);
   });
 });

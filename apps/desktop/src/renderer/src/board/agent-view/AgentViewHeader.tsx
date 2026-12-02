@@ -7,7 +7,7 @@ import { useSessionView, type SessionView } from '../../session/session-view';
 import { backToTerminal } from '../../session/terminal-toggle';
 import { useAddEntries, type TabAdds } from '../../session/TabStrip';
 import { useSimplified } from '../../design';
-import { AgentStatus, WindowHead } from '../../session/WindowHead';
+import { AgentStatus, IssueChip, WindowHead } from '../../session/WindowHead';
 import { IconButton, Kbd, Menu, Segmented, type MenuEntry, type SegmentedOption } from '../../ui';
 import type { PopUpView } from '../agent-popup';
 import { setPopupFill, usePopupFill } from '../popup-fill';
@@ -149,14 +149,16 @@ export function PopupPlus({
 const NOTHING_TO_ADD: TabAdds = { here: '', onNewShell: () => {}, onNewShellAt: () => {}, onRunScript: () => {}, scripts: () => Promise.resolve({ runner: 'npm', scripts: [] }), sessions: [], named: false, shells: false, onSplit: () => {} };
 
 /**
- * The header: the agent's mark, name and status, or a ticket's id and title (`ticket`), then `children`, its buttons,
+ * The header: the agent's mark, name and status, a huddle's issue id (`issue`) and its other facts (`facts`) after them, then `children`, its buttons,
  * at the end. `renameAsk` going up opens the agent's name field. In a window of its own (`dragsWindow`), it drags the
  * window, as a window's title bar; in its expanded tile, the board drags the tile by it.
  */
 export function AgentViewHeader({
   agent,
-  ticket,
+  issue,
+  facts,
   renameAsk,
+  other = false,
   dragsWindow,
   tile,
   frost = false,
@@ -166,13 +168,21 @@ export function AgentViewHeader({
   children,
 }: {
   agent: Agent;
-  ticket?: { id: string | undefined; title: string } | undefined;
+  /** A huddle's issue, as its tile's chip names it; none for a huddle with no issue, or one agent alone. */
+  issue?: string | undefined;
+  /** A huddle's pull request and watches, after its issue. */
+  facts?: ReactNode;
   renameAsk: number;
+  /**
+   * It names another agent than its tile's: a huddle's helper on its tab. Its status is then the helper's own, and the
+   * board's rename (F2) is not taken for it, as that renames the tile's chat.
+   */
+  other?: boolean;
   dragsWindow: boolean;
   tile?: AgentViewTile | undefined;
   /** Its status says when a paused, finished or scheduled agent stopped or wakes ("Scheduled · wakes 09:00"), as a session window's does. */
   frost?: boolean;
-  /** Before its mark, or a ticket's id: a session window's steps through its zone. */
+  /** Before its mark: a session window's steps through its zone. */
   start?: ReactNode;
   /** Its focus, which ⌘J gives it with the extended keys on. */
   tabIndex?: number | undefined;
@@ -186,10 +196,23 @@ export function AgentViewHeader({
       tabIndex={tabIndex}
       onDoubleClick={onDoubleClick}
       lead={start}
-      identity={
-        ticket === undefined
-          ? { kind: 'session', harness: agent.harness, agent, name: agent.name, title: agent.name, nodeId: tile?.nodeId, renameAsk, status: tile !== undefined ? tile.status : <AgentStatus agent={agent} frost={frost} /> }
-          : { kind: 'ticket', id: ticket.id, title: ticket.title, titleClassName: 'agent-popup-title' }
+      identity={{
+        kind: 'session',
+        harness: agent.harness,
+        agent,
+        name: agent.name,
+        title: agent.name,
+        nodeId: other ? undefined : tile?.nodeId,
+        renameAsk,
+        status: tile !== undefined && !other ? tile.status : <AgentStatus agent={agent} frost={frost || tile !== undefined} />,
+      }}
+      facts={
+        (issue !== undefined || facts !== undefined) && (
+          <>
+            {issue !== undefined && <IssueChip id={issue} />}
+            {facts}
+          </>
+        )
       }
     >
       {children}

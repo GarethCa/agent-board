@@ -77,8 +77,8 @@ describe("an agent's ⋯ menu, by place", () => {
     expect(rows(agentMenuEntries({ place: 'pop-up-header', input: none }))).toEqual(rows(agentMenuEntries({ place: 'pop-up-tab', input: none })));
   });
 
-  it("in a ticket's pop-up: the agent's rows less Open, Pop out and Rename", () => {
-    expect(rows(agentMenuEntries({ place: 'ticket-pop-up', input }))).toMatchInlineSnapshot(`
+  it("in a huddle's pop-up: the agent's rows less Open, Pop out and Rename", () => {
+    expect(rows(agentMenuEntries({ place: 'huddle-pop-up', input }))).toMatchInlineSnapshot(`
       [
         "pause",
         "—",
@@ -251,17 +251,20 @@ describe("an agent's ⋯ menu, by place", () => {
     `);
   });
 
-  it("on a ticket's chat: the ticket's rows around the chat's own; a plain agent's own rows as they are", () => {
+  it("on a huddle's chat: the huddle's rows around the chat's own; a plain agent's own rows as they are", () => {
     const own = agentMenuEntries({ place: 'tile', simplified: false, input: tile });
-    const chat: Agent = { ...agent, ticketChat: true, chatKind: 'implementer' };
-    const ticketActions = { openBoard: () => {}, openWatches: () => {}, openPullRequest: () => {}, setChatKind: () => {}, closeTicket: () => {} };
-    expect(rows(agentMenuEntries({ place: 'ticket', input: { chat, helpers: [], views: [], own, actions: ticketActions } }))).toMatchInlineSnapshot(`
+    const chat: Agent = { ...agent, huddleChat: true, chatKind: 'implementer' };
+    const huddleActions = { openBoard: () => {}, openWatches: () => {}, openPullRequest: () => {}, setChatKind: () => {}, setNewAgentsOn: () => {}, closeHuddle: () => {} };
+    expect(rows(agentMenuEntries({ place: 'huddle', input: { chat, helpers: [], views: [], own, actions: huddleActions } }))).toMatchInlineSnapshot(`
       [
-        "ticket-board",
-        "ticket-pr",
-        "ticket-chat",
-        "  ticket-chat-lead",
-        "  ticket-chat-implementer",
+        "huddle-board",
+        "huddle-pr",
+        "huddle-chat",
+        "  huddle-chat-lead",
+        "  huddle-chat-implementer",
+        "huddle-new-agents-on",
+        "  huddle-new-agents-on-huddle",
+        "  huddle-new-agents-on-board",
         "—",
         "watch",
         "interrupt",
@@ -322,9 +325,9 @@ describe("an agent's ⋯ menu, by place", () => {
         "—",
         "ask",
         "—",
-        "close-ticket",
+        "close-huddle",
       ]
     `);
-    expect(agentMenuEntries({ place: 'ticket', input: { chat: agent, helpers: undefined, views: [], own, actions: ticketActions } })).toBe(own);
+    expect(agentMenuEntries({ place: 'huddle', input: { chat: agent, helpers: undefined, views: [], own, actions: huddleActions } })).toBe(own);
   });
 });

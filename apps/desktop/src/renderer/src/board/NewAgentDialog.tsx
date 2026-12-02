@@ -20,6 +20,7 @@ import { useCheckoutWarning } from './checkout-warning';
 import { keyText } from '../keys/registry';
 import { useTechnicalDetails } from '../technical';
 import { parseEnvLines } from './launch-env';
+import { huddleParams, kindHint, kindOptions, kindToRemember, rememberedKindFrom, type SheetKind } from './new-agent-kind';
 
 const CHECKOUTS: readonly SegmentedOption<'main' | 'worktree'>[] = [
   { id: 'main', label: 'Main checkout' },
@@ -49,20 +50,20 @@ interface NewAgentDialogProps {
   onCrewLibrary(): void;
 }
 
-/** What was last started from the sheet (a crew, on picking its prefab), kept so someone who always starts crews sees Crew first. */
+/** What was last started from the sheet (a huddle, or a crew on picking its prefab), kept so it is picked first next time: never Plain agent. */
 const SHEET_KIND = 'agent-board.new-agent-sheet';
-const rememberedKind = (): 'agent' | 'crew' => {
+const rememberedKind = (): SheetKind => {
   try {
-    return localStorage.getItem(SHEET_KIND) === 'crew' ? 'crew' : 'agent';
+    return rememberedKindFrom(localStorage.getItem(SHEET_KIND));
   } catch {
-    return 'agent';
+    return 'huddle';
   }
 };
-const rememberKind = (kind: 'agent' | 'crew') => {
+const rememberKind = (kind: SheetKind) => {
   try {
     localStorage.setItem(SHEET_KIND, kind);
   } catch {
-    // It only remembers: the sheet opens on Agent next time.
+    // It only remembers: the sheet opens on Huddle next time.
   }
 };
 /** The most prefabs Crew lists before All prefabs…: yours first. */
@@ -85,23 +86,25 @@ type Step = { kind: 'form' } | { kind: 'bypass-notice' };
 export function NewAgentDialog({ zone, agents, issue: initialIssue, issueZoneId, name: initialName = '', position, onStarted, onCancel, onZoneChanged, onCrew, onCrewLibrary }: NewAgentDialogProps) {
   // Started for an agent already (from an issue, or a name typed in ⌘K), it has no Crew to switch to.
   const crewable = initialIssue === undefined && initialName === '';
-  const [kind, setKind] = useState<'agent' | 'crew'>(() => (crewable ? rememberedKind() : 'agent'));
+  const [kind, setKind] = useState<SheetKind>(() => (crewable ? rememberedKind() : 'huddle'));
   const prefabs = usePrefabs();
   const libraryFailed = usePrefabsFailed();
-  const kindSwitch = crewable && (
-    <Segmented<'agent' | 'crew'>
+  const [setup, setSetup] = useState<AgentSetup>(DEFAULT_SETUP);
+  const { harness, model, effort, role } = setup;
+  const kindSwitch = (
+    <Segmented<SheetKind>
       className="new-agent-kind"
       aria-label="Start"
       value={kind}
       onChange={setKind}
-      options={[
-        { id: 'agent', label: 'Agent' },
-        { id: 'crew', label: 'Crew' },
-      ]}
+      options={kindOptions(crewable)}
     />
   );
-  const [setup, setSetup] = useState<AgentSetup>(DEFAULT_SETUP);
-  const { harness, model, effort, role } = setup;
+  const kindLine = (
+    <Hint data-testid="new-agent-kind-hint">
+      {kindHint(kind)}
+    </Hint>
+  );
   // Under the Simplified design the model, reasoning and role chips go with Show technical details: switching it off puts
   // them back to their defaults, so nothing they set stays on the dialog with no chip to change it.
   const technicalShown = useTechnicalDetails();
@@ -199,6 +202,7 @@ export function NewAgentDialog({ zone, agents, issue: initialIssue, issueZoneId,
         model: model || undefined,
         effort: effort || undefined,
         role: role ?? undefined,
+        ...huddleParams(kind),
         ...(Object.keys(launchEnv.env).length > 0 ? { launchSettings: { env: launchEnv.env } } : {}),
         ...(group
           ? {
@@ -219,7 +223,7 @@ export function NewAgentDialog({ zone, agents, issue: initialIssue, issueZoneId,
         ...NEW_AGENT_SIZE,
       });
       if (options.bypassNoticeShown) markBypassNoticeSeen();
-      if (crewable) rememberKind('agent');
+      if (crewable) rememberKind(kindToRemember(kind));
       onStarted(sessionId, issue !== undefined);
     } catch (failure) {
       setError(errorMessage(failure));
@@ -291,6 +295,7 @@ export function NewAgentDialog({ zone, agents, issue: initialIssue, issueZoneId,
           </Button>
         }
       >
+        {kindLine}
         <ul className="new-crew-list" aria-label="Crew prefabs">
           {prefabs.slice(0, SHEET_PREFABS).map((prefab, index) => (
             <li key={prefab.name}>
@@ -336,6 +341,7 @@ export function NewAgentDialog({ zone, agents, issue: initialIssue, issueZoneId,
         </>
       }
     >
+      {kindLine}
       {group && (
         <RepoField
           value={repo}

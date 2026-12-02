@@ -1,6 +1,6 @@
 import { plural } from '@agent-board/daemon/text-words';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Bell, Bot, ChevronRight, Gauge, LayoutDashboard, Search, SlidersHorizontal, UserRound, Users, Wrench } from 'lucide-react';
+import { Bell, Bot, ChevronRight, Gauge, Inbox, LayoutDashboard, Search, SlidersHorizontal, UserRound, Users, Wrench } from 'lucide-react';
 import { WINDOW_QUERY } from '../../../preload/api';
 import { errorMessage } from '../../../shared/errors';
 import { ExternalHooksToggle } from '../board/ExternalHooksToggle';
@@ -19,7 +19,7 @@ import { PopupSettings } from './PopupSettings';
 import { ArrangeSpacingSetting } from './ArrangeSpacingSetting';
 import { DockSetting } from './DockSetting';
 import { DocTilesSetting } from './DocTilesSetting';
-import { AgentNoteLookSetting, ChatRunsShowSetting, ClickOpensSetting, ConnectionsSetting, TethersSetting, TicketTilesOpenAsSetting, TileShowsSetting } from './BoardViewSettings';
+import { AgentNoteLookSetting, ChatRunsShowSetting, ClickOpensSetting, ConnectionsSetting, TethersSetting, HuddlesOpenAsSetting, TileShowsSetting } from './BoardViewSettings';
 import { ChatStyleSetting } from './ChatStyleSetting';
 import { ChatThemeSetting } from './ChatThemeSetting';
 import { ClickableLinksSetting } from './ClickableLinksSetting';
@@ -27,6 +27,8 @@ import { CliInstallSetting } from './CliInstallSetting';
 import { CompactWindowSetting } from './CompactWindowSetting';
 import { BoardToolsOnlySetting } from './BoardToolsOnlySetting';
 import { EffortSetting } from './EffortSetting';
+import { FlowDrafterSetting } from './FlowDrafterSetting';
+import { NewAgentsOnSetting } from './NewAgentsOnSetting';
 import { HarnessPathSettings } from './HarnessPathSettings';
 import { KeyboardSetting } from './KeyboardSetting';
 import { NotificationsSetting } from './NotificationsSetting';
@@ -52,6 +54,7 @@ const GROUP_ICONS: Record<SettingsGroupId, ReactNode> = {
   board: <LayoutDashboard aria-hidden />,
   agents: <Bot aria-hidden />,
   prefabs: <Users aria-hidden />,
+  intake: <Inbox aria-hidden />,
   alerts: <Bell aria-hidden />,
   usage: <Gauge aria-hidden />,
   accounts: <UserRound aria-hidden />,
@@ -80,13 +83,13 @@ function AgentsChatSettings() {
   );
 }
 
-/** Settings › Board › Agent tiles: under Classic, what a tile shows at rest; how a ticket's tile opens; then when the chat's Expand all / Collapse all show. */
+/** Settings › Board › Agent tiles: under Classic, what a tile shows at rest; how a huddle opens; then when the chat's Expand all / Collapse all show. */
 function AgentTilesSettings() {
   const simplified = useSimplified();
   return (
     <>
       {!simplified && <TileShowsSetting />}
-      <TicketTilesOpenAsSetting />
+      <HuddlesOpenAsSetting />
       <ChatRunsShowSetting />
     </>
   );
@@ -147,6 +150,7 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
         <>
           <AgentTilesSettings />
           <DocTilesSetting onError={onError} />
+          <NewAgentsOnSetting onError={onError} />
         </>
       );
     case 'board.notes':
@@ -169,6 +173,8 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
       return <ClickableLinksSetting onError={onError} />;
     case 'prefabs.library':
       return <PrefabsSetting />;
+    case 'intake.drafts':
+      return <FlowDrafterSetting onError={onError} />;
     case 'alerts.notifications':
       return <MutedNotificationsSetting onError={onError} />;
     case 'usage.plan':

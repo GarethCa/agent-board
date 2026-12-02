@@ -11,7 +11,7 @@ import {
   type ZoneLayout,
 } from '@agent-board/daemon/protocol';
 import { paneIds } from '@agent-board/daemon/pane-layout';
-import { heldByTicket } from '@agent-board/daemon/ticket-tiles';
+import { heldByHuddle } from '@agent-board/daemon/huddles';
 import { inFreeArea } from '@agent-board/daemon/shelf-layout';
 import { isItemNode, type ItemNodeType } from './items/items';
 import { expandedRank, type ExpandedTiles } from './expanded';
@@ -41,35 +41,36 @@ const TILE_PREFIXES: Record<TileKind, string> = { agent: AGENT_NODE_PREFIX, shel
  */
 export const tileNodeId = (kind: TileKind, id: string): string => tileSizeKey(kind, id);
 
-/** What decides whether a ticket's chat draws as its ticket's tile, holding its helpers. */
+/** What decides whether a huddle's chat holds its helpers in its tile. */
 type CardFields = Pick<Agent, 'startup' | 'undelivered' | 'trustFolder' | 'untypedPrompt' | 'unsent' | 'hooksSilent'>;
 
 /**
- * Whether a ticket's chat draws as its ticket's tile, an agent tile that holds its helpers and takes their asks: not while
- * it starts, or while a row waits on the user's click to reach it (what it was sent, its trust screen, its first prompt,
- * what was typed and never sent, silent hooks). Those rows take its tile's body, so its helpers have tiles of their own
- * meanwhile, where their asks show. A chat a restart stopped stays its ticket's tile, which asks to resume it.
+ * Whether a huddle's chat holds its helpers in its tile and takes their asks. A huddle's chat is always its huddle's tile,
+ * from the moment it is an agent, but it holds none of them while it starts, or while a row waits on the
+ * user's click to reach it (what it was sent, its trust screen, its first prompt, what was typed and never sent, silent
+ * hooks): those rows take its tile's body, so its helpers have tiles of their own meanwhile, where their asks show. A chat
+ * a restart stopped holds them still, and asks to resume it.
  */
-export function drawsAsTicket(chat: CardFields): boolean {
+export function holdsHelpers(chat: CardFields): boolean {
   return chat.startup === null && chat.undelivered.length === 0 && chat.trustFolder === null && chat.untypedPrompt === null && chat.unsent === null && !chat.hooksSilent;
 }
 
-type HeldFields = Pick<Agent, 'sessionId' | 'zoneId' | 'ticket' | 'ticketChat'> & CardFields;
+type HeldFields = Pick<Agent, 'sessionId' | 'zoneId' | 'huddle' | 'huddleChat'> & CardFields;
 
-/** Whether its ticket's tile holds `agent`: a helper in its chat's zone (`heldByTicket`), while that chat draws as its ticket's tile. */
+/** Whether its huddle holds `agent`: a helper in its chat's zone (`heldByHuddle`), while that chat holds its helpers. */
 export function heldInCard(agent: HeldFields, agents: readonly HeldFields[]): boolean {
-  if (agent.ticket === null || !heldByTicket(agent, agents)) return false;
-  const chat = agents.find((each) => each.sessionId === agent.ticket);
-  return chat !== undefined && chat.ticketChat && drawsAsTicket(chat);
+  if (agent.huddle === null || !heldByHuddle(agent, agents)) return false;
+  const chat = agents.find((each) => each.sessionId === agent.huddle);
+  return chat !== undefined && chat.huddleChat && holdsHelpers(chat);
 }
 
 /**
- * The session whose tile draws `sessionId`'s agent: its ticket's chat, for a helper its ticket's tile holds, which has
+ * The session whose tile draws `sessionId`'s agent: its huddle's chat, for a helper its huddle holds, which has
  * no tile of its own; else its own.
  */
 export function drawnIn(agents: readonly HeldFields[], sessionId: string): string {
   const agent = agents.find((each) => each.sessionId === sessionId);
-  return agent !== undefined && heldInCard(agent, agents) ? agent.ticket! : sessionId;
+  return agent !== undefined && heldInCard(agent, agents) ? agent.huddle! : sessionId;
 }
 
 /** Which session a tile's node stands for, read from its id; undefined for any other node. */
@@ -251,12 +252,12 @@ export function withTiles(
   // An agent's or shell tile's tabs are shells of its session window, not tiles of their own; an agent's tile shows its.
   const tabs = new Map<string, Shell[]>();
   for (const shell of shells) if (shell.owner?.kind === 'agent') tabs.set(shell.owner.id, [...(tabs.get(shell.owner.id) ?? []), shell]);
-  // A ticket's helpers in its chat's zone have no tiles of their own: the chat's tile holds them, and shows the ask of any
-  // that needs the user; while a row the user must click takes the chat's tile, they keep theirs.
+  // A huddle's chat is its huddle's tile. Its helpers in its zone have no tiles of their own: the chat's tile holds them,
+  // and shows the ask of any that needs the user; while it starts, or a row the user must click takes it, they keep theirs.
   const helpers = new Map<string, Agent[]>();
-  for (const agent of agents) if (agent.ticketChat && drawsAsTicket(agent)) helpers.set(agent.sessionId, []);
+  for (const agent of agents) if (agent.huddleChat) helpers.set(agent.sessionId, []);
   const held = new Set(agents.filter((agent) => heldInCard(agent, agents)).map((agent) => agent.sessionId));
-  for (const agent of agents) if (held.has(agent.sessionId)) helpers.get(agent.ticket!)?.push(agent);
+  for (const agent of agents) if (held.has(agent.sessionId)) helpers.get(agent.huddle!)?.push(agent);
   for (const listed of agents) {
     if (held.has(listed.sessionId)) continue;
     const id = tileNodeId('agent', listed.sessionId);
@@ -266,9 +267,9 @@ export function withTiles(
     const orchestrator = agent.spawnedBy === null ? undefined : byId.get(agent.spawnedBy);
     const crew = crews.get(agent.sessionId);
     const implementer = agent.reviewOf === null ? undefined : byId.get(agent.reviewOf);
-    // A closed agent is a chip, unless the user unfolded it or it is expanded in place. A ticket's tile never is: it
+    // A closed agent is a chip, unless the user unfolded it or it is expanded in place. A huddle never is: it
     // stays as it is until the user removes it.
-    if (!agent.ticketChat && isFolded(agent, unfolded) && expandedRank(expanded, id) === undefined) folded.add(id);
+    if (!agent.huddleChat && isFolded(agent, unfolded) && expandedRank(expanded, id) === undefined) folded.add(id);
     add(id, agent.zoneId, {
       label: agent.name,
       harness: agent.harness,

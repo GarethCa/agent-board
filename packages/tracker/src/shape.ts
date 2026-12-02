@@ -1,7 +1,7 @@
 import { TrackerError } from './tracker.ts';
 
 /** The error for an answer that isn't shaped the way agent-board reads it. */
-function unexpected(what: string, source: string): TrackerError {
+export function unexpected(what: string, source: string): TrackerError {
   return new TrackerError('unavailable', `${source} answered with something unexpected (${what} is missing or malformed): try again, or update agent-board`);
 }
 

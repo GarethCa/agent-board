@@ -17,6 +17,8 @@ import { FORCED_HYPERLINK_ENV, userForcedHyperlink } from './hyperlink-env.ts';
 import { isEmptyLaunchSettings, launchSettingNamesColumn, launchSettingsParam, removeLaunchSettingsFile, withOwnSettings, writeLaunchSettingsFile } from './launch-settings.ts';
 import { keyedQueue } from './keyed-queue.ts';
 import { loginShellKind } from './login-path.ts';
+import { NATIVE_ARCH_PREFIX, runsTranslated } from './native-arch.ts';
+import { boardDefaultPath, boardPlacer } from './boards.ts';
 import { foldedName, invalidParams } from './params.ts';
 import { ASKING_PERMISSION_HOLD_MS } from './permissions.ts';
 import {
@@ -28,6 +30,7 @@ import {
   MAX_ROLE_TEMPLATE_LENGTH,
   MODEL_NAME,
   REVIEWER_ROLES,
+  isOrchestratorRole,
   type Agent,
   type AgentRole,
   type Effort,
@@ -41,9 +44,10 @@ import {
 import { folderPath, issueZoneOf, type IssueKeyTracker } from './repo-zone.ts';
 import { checkNamedTemplate, fillTemplate, roleChoice, type TemplateValues } from './role-templates.ts';
 import { RpcMethodError } from './rpc.ts';
+import { ownLeadingMark } from './sender-marker.ts';
 import { sessionEnv, type SessionHost } from './sessions.ts';
 import { oneLine } from './terminal-input.ts';
-import { isTicketChatKind } from './ticket-tiles.ts';
+import { isHuddleChatKind } from './huddles.ts';
 import { frontZ } from './tile-position.ts';
 import { hashToken, newToken } from './tokens.ts';
 import {
@@ -108,39 +112,64 @@ const START_STEP_TIMEOUT_MS = 3 * 60_000;
 /** How far a loose implementer's reviewer starts from it, down and right, in board units. */
 const REVIEWER_OFFSET = 48;
 
-/** The columns an agent starts with: a chat of its own ticket, a helper of one, or neither. */
-interface TicketPlace {
-  ticket: string | null;
-  ticketChat: boolean;
+/** The columns an agent starts with: a chat of its own huddle, a helper of one, or neither. */
+interface HuddlePlace {
+  huddle: string | null;
+  huddleChat: boolean;
   /** A chat that is its own lead (`Agent.chatKind`): false for any other agent. */
   lead: boolean;
+  /** A helper its starter, in no part of its huddle, started into it: its flags go to that starter (`Agent.reportsToStarter`). */
+  reportsToStarter?: boolean;
+}
+
+type ChatOf = (sessionId: string) => (HuddlePlace & { name: string }) | undefined;
+
+/**
+ * The huddle a `reviewer` asked to be a huddle's chat goes inside instead, by its chat's session id: that of its
+ * `baseAgent`, when that agent is in one (`startPlace`'s reviewer row, for the app's starts). Null for any other start.
+ */
+function reviewedHuddle(asked: { huddle?: string; huddleChat?: boolean; solo?: boolean; baseAgent?: string }, reviewer: boolean, chatOf: ChatOf): string | null {
+  if (!reviewer || asked.solo === true || asked.huddleChat !== true || asked.huddle !== undefined || asked.baseAgent === undefined) return null;
+  const base = chatOf(asked.baseAgent);
+  return base === undefined ? null : base.huddleChat ? asked.baseAgent : base.huddle;
 }
 
 /**
- * Where a new agent belongs, or `invalidParams` saying why it can't start so. `ticketChat` starts a chat, in no other ticket; `ticket` names
- * the chat it helps, by session id; without either, it helps the ticket its starter is in, or is the chat of.
- * `chatOf(id)` is the agent `id` as far as tickets go, undefined when there is none.
+ * Where a new agent belongs, or `invalidParams` saying why it can't start so. `huddleChat` starts a chat, in no other huddle; `huddle` names
+ * the chat it helps, by session id; `solo`, neither; without any, it helps the huddle its starter is in, or is the chat of.
+ * A `reviewer` asked to be a chat whose `baseAgent` is in a huddle helps that huddle instead, reporting to its starter
+ * unless the starter is in it too (`startPlace`'s reviewer row, for the app's starts). `chatOf(id)` is the agent `id` as
+ * far as huddles go, undefined when there is none.
  */
-function ticketPlace(
-  asked: { ticket?: string; ticketChat?: boolean; chatKind?: unknown },
+function huddlePlace(
+  asked: { huddle?: string; huddleChat?: boolean; chatKind?: unknown; solo?: boolean; reportsToStarter?: boolean; baseAgent?: string },
   starter: string | undefined,
-  chatOf: (sessionId: string) => (TicketPlace & { name: string }) | undefined,
-): TicketPlace {
-  if (asked.chatKind !== undefined && !isTicketChatKind(asked.chatKind)) throw invalidParams(`unknown ticket chat kind ${String(asked.chatKind)}`);
-  if (asked.chatKind !== undefined && asked.ticketChat !== true) throw invalidParams("only a ticket's chat has a kind: give ticketChat too");
-  if (asked.ticketChat === true) {
-    if (asked.ticket !== undefined) throw invalidParams("a ticket's chat belongs to no other ticket: give ticketChat or ticket, not both");
-    return { ticket: null, ticketChat: true, lead: asked.chatKind === 'lead' };
+  chatOf: ChatOf,
+  reviewer = false,
+): HuddlePlace {
+  if (asked.chatKind !== undefined && !isHuddleChatKind(asked.chatKind)) throw invalidParams(`unknown huddle chat kind ${String(asked.chatKind)}`);
+  if (asked.chatKind !== undefined && asked.huddleChat !== true) throw invalidParams("only a huddle's chat has a kind: give huddleChat too");
+  if (asked.solo === true && (asked.huddleChat === true || asked.huddle !== undefined)) throw invalidParams('a plain agent (solo) is in no huddle: give solo, huddleChat or huddle, one');
+  if (asked.solo === true) return { huddle: null, huddleChat: false, lead: false };
+  const inside = reviewedHuddle(asked, reviewer, chatOf);
+  if (inside !== null) {
+    const by = starter === undefined ? undefined : chatOf(starter);
+    const starterIn = starter === inside || by?.huddle === inside;
+    return { huddle: inside, huddleChat: false, lead: false, ...(starterIn ? {} : { reportsToStarter: true }) };
   }
-  if (asked.ticket !== undefined) {
-    const chat = chatOf(asked.ticket);
-    if (chat === undefined) throw invalidParams(`no agent ${asked.ticket}`);
-    if (!chat.ticketChat) throw invalidParams(`${chat.name} is not a ticket's chat: name the chat of the ticket it helps`);
-    return { ticket: asked.ticket, ticketChat: false, lead: false };
+  if (asked.huddleChat === true) {
+    if (asked.huddle !== undefined) throw invalidParams("a huddle's chat belongs to no other huddle: give huddleChat or huddle, not both");
+    return { huddle: null, huddleChat: true, lead: asked.chatKind === 'lead' };
+  }
+  if (asked.huddle !== undefined) {
+    const chat = chatOf(asked.huddle);
+    if (chat === undefined) throw invalidParams(`no agent ${asked.huddle}`);
+    if (!chat.huddleChat) throw invalidParams(`${chat.name} is not a huddle's chat: name the chat of the huddle it helps`);
+    return { huddle: asked.huddle, huddleChat: false, lead: false, ...(asked.reportsToStarter === true ? { reportsToStarter: true } : {}) };
   }
   const by = starter === undefined ? undefined : chatOf(starter);
-  if (by === undefined) return { ticket: null, ticketChat: false, lead: false };
-  return { ticket: by.ticketChat ? starter! : by.ticket, ticketChat: false, lead: false };
+  if (by === undefined) return { huddle: null, huddleChat: false, lead: false };
+  return { huddle: by.huddleChat ? starter! : by.huddle, huddleChat: false, lead: false };
 }
 
 /** What starting an agent reads of the host. */
@@ -161,6 +190,7 @@ interface AgentSpawnOptions
     | 'env'
     | 'compactWindow'
     | 'defaultEffort'
+    | 'newAgentsOn'
     | 'boardToolsOnly'
     | 'clickableLinks'
     | 'shell'
@@ -298,13 +328,15 @@ export function createAgentSpawns(
   forget(sessionId: string): void;
 } {
   const { db, sessions, getRow, get, rows, getZone, repoZoneFor, announce, watch } = options;
+  const boardFor = boardPlacer(db);
+  const boardPath = boardDefaultPath(db);
   const insertRow = db.prepare(
     `INSERT INTO agents (session_id, zone_id, repo_root, codex_bypass_hook_trust, model, effort, role, role_name, name, description,
        branch, worktree, state, issue_provider, issue_id, issue_title, issue_url, x, y, z, review_of, base_commit,
-       owns_worktree, harness_session_id, spawned_by, reviews_branch, reviews_head)
+       owns_worktree, harness_session_id, spawned_by, reviews_branch, reviews_head, board_id)
      VALUES (:sessionId, :zoneId, :repoRoot, :bypassHookTrust, :model, :effort, :role, :roleName, :name, :description,
        :branch, :worktree, 'idle', :issueProvider, :issueId, :issueTitle, :issueUrl, :x, :y, :z, :reviewOf, :baseCommit,
-       :ownsWorktree, :harnessSessionId, :spawnedBy, :reviewsBranch, :reviewsHead)`,
+       :ownsWorktree, :harnessSessionId, :spawnedBy, :reviewsBranch, :reviewsHead, :boardId)`,
   );
   /** Adds a started agent's row, idle until its SessionStart hook says it runs. */
   const insert = (agent: NewAgentRow): void => {
@@ -336,6 +368,7 @@ export function createAgentSpawns(
       spawnedBy: agent.spawnedBy ?? null,
       reviewsBranch: agent.reviews?.branch ?? null,
       reviewsHead: agent.reviews?.head ?? null,
+      boardId: agent.boardId,
     });
   };
   const setPlainFolder = db.prepare('UPDATE agents SET plain_folder = 1 WHERE session_id = ?');
@@ -347,18 +380,18 @@ export function createAgentSpawns(
   const setMaster = db.prepare('UPDATE agents SET master = 1 WHERE session_id = ?');
   /**
    * Where a lead chat's builder works: in the chat's own worktree, on its branch, which it never owns, so the chat can
-   * take the branch back at a hand-off (`ticket-chat.ts`). Only its first implementer helper with no branch, base or
+   * take the branch back at a hand-off (`huddle-chat.ts`). Only its first implementer helper with no branch, base or
    * repo of its own, while no other builder works there.
    */
-  const builderPlace = (params: SpawnAgentParams, ticket: TicketPlace): FolderPlace | undefined => {
-    if (ticket.ticket === null || params.role !== 'implementer') return undefined;
+  const builderPlace = (params: SpawnAgentParams, huddle: HuddlePlace): FolderPlace | undefined => {
+    if (huddle.huddle === null || params.role !== 'implementer') return undefined;
     if (params.branch !== undefined || params.baseBranch !== undefined || params.repo !== undefined || params.checkout !== undefined) return undefined;
-    const chat = getRow(ticket.ticket);
-    if (chat === undefined || chat.ticket_lead !== 1 || chat.plain_folder === 1 || chat.ended_at !== null) return undefined;
-    const taken = rows().some((row) => row.ticket === chat.session_id && row.ended_at === null && row.owns_worktree === 0 && row.worktree === chat.worktree);
+    const chat = getRow(huddle.huddle);
+    if (chat === undefined || chat.huddle_lead !== 1 || chat.plain_folder === 1 || chat.ended_at !== null) return undefined;
+    const taken = rows().some((row) => row.huddle === chat.session_id && row.ended_at === null && row.owns_worktree === 0 && row.worktree === chat.worktree);
     return taken ? undefined : { cwd: chat.worktree, repoRoot: chat.repo_root, readOnly: false };
   };
-  const setTicket = db.prepare('UPDATE agents SET ticket = ?, ticket_chat = ?, ticket_lead = ? WHERE session_id = ?');
+  const setHuddle = db.prepare('UPDATE agents SET huddle = ?, huddle_chat = ?, huddle_lead = ?, new_agents_on = ?, reports_to_starter = ? WHERE session_id = ?');
   const selectBranchReviews = db.prepare('SELECT * FROM branch_reviews WHERE repo_root = ? AND branch = ? ORDER BY id');
   const insertBranchReview = db.prepare('INSERT INTO branch_reviews (repo_root, branch, head, session_id) VALUES (?, ?, ?, ?)');
   /** One deeper than the agent that started it; its crew depth is kept even if that agent is deleted later. */
@@ -456,7 +489,9 @@ export function createAgentSpawns(
       }
       harnessCommand = codex;
     }
-    const { command, args } = harnessLaunch(options.shell, options.shellArgs, cwd, harnessCommand.command, harnessCommand.args);
+    const { command, args } = harnessLaunch(options.shell, options.shellArgs, cwd, harnessCommand.command, harnessCommand.args, {
+      translatedShell: runsTranslated(options.shell),
+    });
     // With the PATH of the user's interactive shell, which a script harness may need to find its interpreter.
     // Its own env vars come over the user's; the board's knobs, and the board's own env, come over them (and over its
     // --settings env block, above). A FORCE_HYPERLINK of its own counts as the user's, below, and wins there too.
@@ -524,6 +559,7 @@ export function createAgentSpawns(
     params: SpawnAgentParams,
     zone: ZoneRow | undefined,
     name: string,
+    boardId: string,
   ): Promise<{ repoRoot: string; folder: string; undo?: () => Promise<void> }> => {
     const { repo } = params;
     if (repo !== undefined && 'scratch' in repo) {
@@ -540,7 +576,12 @@ export function createAgentSpawns(
       if (found.repoRoot === null) throw invalidParams(`${found.path} is not in a git repo: add a zone for it to run agents there outside git, or pick a repo`);
       return found;
     }
-    if (zone === undefined) throw invalidParams('pick a repo to start the agent in');
+    if (zone === undefined) {
+      // Loose on the board, it starts in the board's default repo, if it has one.
+      const fallback = boardPath(boardId);
+      if (fallback === null) throw invalidParams('pick a repo to start the agent in');
+      return resolveZoneFolder(fallback);
+    }
     if (zone.repo_root !== null) return { repoRoot: zone.repo_root, folder: zone.folder };
     if (zone.clone_repo !== null) {
       throw invalidParams(`${zone.name} is still cloning ${zone.clone_repo}: start agents once it has finished`);
@@ -659,6 +700,12 @@ export function createAgentSpawns(
     return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
   };
 
+  /** The agent `sessionId` as far as huddles go, for `huddlePlace`. */
+  const chatOf: ChatOf = (sessionId) => {
+    const row = getRow(sessionId);
+    return row === undefined ? undefined : { name: row.name, huddle: row.huddle, huddleChat: row.huddle_chat === 1, lead: row.huddle_lead === 1 };
+  };
+
   /**
    * Checks what a new agent is asked for, then puts its tile on the board (an `AgentStart`) and starts it: `done`
    * settles with the agent once its session runs, or with why it failed, which its tile keeps. Nothing before the tile
@@ -670,10 +717,16 @@ export function createAgentSpawns(
     place?: FolderPlace,
     used?: SpawnUsed,
   ): { sessionId: string; done: Promise<Agent> } => {
-    const { zoneId, harness = 'claude', prompt = '', name, issueId, position } = params;
+    const { harness = 'claude', prompt = '', name, issueId, position } = params;
+    // A reviewer that goes inside the huddle of the agent it reviews sits in that huddle's chat's zone, as from the CLI.
+    const reviewsInside = params.huddleChat === true && params.baseAgent !== undefined && typeof params.role === 'string';
+    const insideChat = reviewsInside ? reviewedHuddle(params, REVIEWER_ROLES.includes(roleChoice(params.role!).role), chatOf) : null;
+    const zoneId = (insideChat === null ? undefined : getRow(insideChat)?.zone_id) ?? params.zoneId;
     const zone = zoneId === null ? undefined : getZone(zoneId);
     if (zoneId !== null && zone === undefined) throw invalidParams(`no zone ${zoneId}`);
     if (zoneId === null && position === undefined) throw invalidParams('an agent loose on the board needs a position');
+    // On the board asked for, else its zone's, else the board of the agent that starts it, else the board in view.
+    const boardId = boardFor({ boardId: params.boardId, zoneId, agentId: spawnedBy });
     if (harness !== 'claude' && harness !== 'codex') throw invalidParams(`unknown harness ${String(harness)}`);
     const model = params.model?.trim() || null;
     // Passed to the harness as an argument: never an option of its own.
@@ -709,12 +762,9 @@ export function createAgentSpawns(
     }
     // The folder outside git the group was added for, else the one the app makes for it.
     const folder = inGroup ? (zone.group_folder ?? groupFolder(options.groupsDir, zone.id)) : undefined;
-    const ticket = ticketPlace(params, spawnedBy, (sessionId) => {
-      const row = getRow(sessionId);
-      return row === undefined ? undefined : { name: row.name, ticket: row.ticket, ticketChat: row.ticket_chat === 1, lead: row.ticket_lead === 1 };
-    });
+    const huddle = huddlePlace(params, spawnedBy, chatOf, reviewer);
     const at: FolderPlace | undefined =
-      place ?? (folder === undefined ? builderPlace(params, ticket) : { cwd: folder, repoRoot: folder, readOnly: false });
+      place ?? (folder === undefined ? builderPlace(params, huddle) : { cwd: folder, repoRoot: folder, readOnly: false });
     // The repo's own checkout, with no worktree, is the user's to give (ADR-0011): an orchestrator's agents each get their own.
     const mainCheckout = params.checkout === 'main' && at === undefined;
     if (mainCheckout && spawnedBy !== undefined) throw invalidParams("an orchestrator's agents each work in a worktree of their own");
@@ -728,20 +778,20 @@ export function createAgentSpawns(
     const fromZone = issueId === undefined ? undefined : issueZone({ ...params, issueId }, zone, spawnedBy);
     const id = randomUUID();
     // Named for now by what it was given; one started from an issue is named after it once the issue is read.
-    // A ticket's chat is its ticket's tile, titled as the ticket is: by its issue, else what it is for, else `ticket-N`;
-    // never by its prompt, which is the brief its chat works from.
+    // A huddle's chat is its huddle's tile, titled as the huddle is: by its issue, else what it is for, else its prompt,
+    // as any agent's tile, else `huddle-N`. A prefab's chat has its role and starts from its brief: never by that.
     const shownName =
       name?.trim() ||
       (issueId !== undefined
-        ? ticketLabel(issueId) || freeAgentName('ticket')
-        : params.ticketChat === true
-          ? defaultName(params.purpose ?? '') || freeAgentName('ticket')
+        ? ticketLabel(issueId) || freeAgentName('huddle')
+        : params.huddleChat === true
+          ? defaultName(params.purpose ?? '') || (params.role === undefined ? defaultName(prompt) : '') || freeAgentName('huddle')
           : defaultName(prompt) || freeAgentName());
     // Kept until its agent is made or its tile dismissed, so no other start takes the name meanwhile.
     reservedNames.set(id, shownName);
-    const shown: NewStart = { sessionId: id, zoneId, position: position ?? null, name: shownName, harness, model, effort, spawnedBy: spawnedBy ?? null };
+    const shown: NewStart = { sessionId: id, boardId, zoneId, position: position ?? null, name: shownName, harness, model, effort, spawnedBy: spawnedBy ?? null, huddleChat: huddle.huddleChat };
     const run = (progress: StartProgress, allowProjectCodexConfig: boolean) =>
-      startAgent({ id, shownName, params, spawnedBy, place: at, plain: folder !== undefined, used, zone, harness, model, effort, launchSettings, choice, reviewer, mainCheckout, fromZone, ticket, allowProjectCodexConfig }, progress);
+      startAgent({ id, shownName, params, boardId, spawnedBy, place: at, plain: folder !== undefined, used, zone, harness, model, effort, launchSettings, choice, reviewer, mainCheckout, fromZone, huddle, allowProjectCodexConfig }, progress);
     const progress = starts.open(shown, {
       retry: (again, allow) => void run(again, allow).catch(() => {}),
       dismissed: () => reservedNames.delete(id),
@@ -762,6 +812,7 @@ export function createAgentSpawns(
       /** The name its tile was first shown with. */
       shownName: string;
       params: SpawnAgentParams;
+      boardId: string;
       spawnedBy: string | undefined;
       place: FolderPlace | undefined;
       /** Its place is its group's own folder, outside git. */
@@ -778,13 +829,13 @@ export function createAgentSpawns(
       mainCheckout: boolean;
       /** Where its issue is read from: a zone's tracker, by the zone's id, or the tracker its key names. */
       fromZone: IssueSource | undefined;
-      /** The ticket it is the chat or a helper of, as asked for and checked. */
-      ticket: TicketPlace;
+      /** The huddle it is the chat or a helper of, as asked for and checked. */
+      huddle: HuddlePlace;
       allowProjectCodexConfig: boolean;
     },
     progress: StartProgress,
   ): Promise<Agent> => {
-    const { id, shownName, params, spawnedBy, place, plain, used, zone, harness, model, effort, launchSettings, choice, reviewer, mainCheckout, fromZone, ticket, allowProjectCodexConfig } = start;
+    const { id, shownName, params, boardId, spawnedBy, place, plain, used, zone, harness, model, effort, launchSettings, choice, reviewer, mainCheckout, fromZone, huddle, allowProjectCodexConfig } = start;
     const { zoneId, prompt = '', name, issueId, cols, rows } = params;
     const role = choice?.role ?? null;
     // What was made for it so far, undone if it fails to start: its harness, its worktree and branch, then any scratch repo.
@@ -828,7 +879,10 @@ export function createAgentSpawns(
       else if (fromZone !== undefined && issueId !== undefined) progress.step('issue', 'done', issueId);
       stillWanted();
       const typed = issueId !== undefined && fromIssue === undefined && params.issueAsTyped === true ? typedIssuePrompt(issueId) : undefined;
-      const task = [fromIssue && issuePrompt(fromIssue.issue), typed, prompt.trim()].filter(Boolean).join('\n\n');
+      // The daemon's own mark heading the prompt (an intake flow's item, a clock's run) stays at the head of all of it,
+      // where alone it is read. A caller's mark stays where the caller put it, under the template.
+      const mark = ownLeadingMark(params, prompt.trim());
+      const task = [fromIssue && issuePrompt(fromIssue.issue), typed, prompt.trim().slice(mark.length)].filter(Boolean).join('\n\n');
       // Named after its issue as people write it in its scope (`#34`, not `acme/app#34`), else after its task, else
       // `new-agent-N` when it starts at its prompt; unless the user renamed its tile already.
       const renamed = progress.start.name !== shownName;
@@ -838,11 +892,11 @@ export function createAgentSpawns(
           (fromIssue
             ? issueName(shortIssueId(fromIssue.issue), fromIssue.issue.title)
             : typed !== undefined
-              ? // Passed on as typed: named after its ticket, and what it was asked, never the line telling it to look it up.
-                params.ticketChat === true || defaultName(prompt) === ''
+              ? // Passed on as typed: named after its huddle, and what it was asked, never the line telling it to look it up.
+                params.huddleChat === true || defaultName(prompt) === ''
                 ? shownName
                 : cutName(`${shownName}: ${defaultName(prompt)}`)
-              : task === '' || params.ticketChat === true
+              : task === '' || params.huddleChat === true
                 ? shownName
                 : defaultName(task) || shownName);
       reservedNames.set(id, agentName);
@@ -850,7 +904,7 @@ export function createAgentSpawns(
       if (place === undefined && !mainCheckout) progress.step('worktree', 'now');
       const { repoRoot, folder, undo: undoRepo } =
         place === undefined
-          ? await within(agentRepo(params, zone, agentName), 'creating the project', async (made) => made.undo?.())
+          ? await within(agentRepo(params, zone, agentName, boardId), 'creating the project', async (made) => made.undo?.())
           : { repoRoot: place.repoRoot, folder: '', undo: undefined };
       if (undoRepo !== undefined) undo.unshift(undoRepo);
       stillWanted();
@@ -925,7 +979,7 @@ export function createAgentSpawns(
               ? `the crew prefab's ${choice!.name} template`
               : options.roleTemplates.describe(templateZone, repoRoot, choice!);
       }
-      const firstMessage = [template, configNote, task].filter(Boolean).join('\n\n');
+      const firstMessage = mark + [template, configNote, task].filter(Boolean).join('\n\n');
       const bypassHookTrust = zoneBypassHookTrust(zoneId, repoRoot);
       const roleName = choice?.name ?? null;
 
@@ -957,6 +1011,8 @@ export function createAgentSpawns(
       // SessionStart hook says it runs.
       insert({
         sessionId: id,
+        // The tile may have been moved meanwhile: into a zone, it is on that zone's board.
+        boardId: tile.zoneId === null ? boardId : boardFor({ zoneId: tile.zoneId }),
         zoneId: tile.zoneId,
         repoRoot,
         bypassHookTrust,
@@ -988,7 +1044,11 @@ export function createAgentSpawns(
       if (readOnly) setReadOnly.run(id);
       if (plain) setPlainFolder.run(id);
       if (place?.master === true) setMaster.run(id);
-      if (ticket.ticket !== null || ticket.ticketChat) setTicket.run(ticket.ticket, ticket.ticketChat ? 1 : 0, ticket.lead ? 1 : 0, id);
+      if (huddle.huddle !== null || huddle.huddleChat) {
+        // A huddle puts its starts where Settings says; an orchestrator's, on the board, since it builds nothing itself.
+        const newAgentsOn = !huddle.huddleChat ? null : isOrchestratorRole(params.role ?? null) ? 'board' : (options.newAgentsOn?.() ?? 'huddle');
+        setHuddle.run(huddle.huddle, huddle.huddleChat ? 1 : 0, huddle.lead ? 1 : 0, newAgentsOn, huddle.reportsToStarter === true ? 1 : 0, id);
+      }
       if (spawnedBy !== undefined) {
         setCrewDepth.run(spawnedBy, id);
         options.records.put(spawnedBy, { kind: 'crew', key: id });
@@ -1001,8 +1061,8 @@ export function createAgentSpawns(
       // Its tile turns into the agent's: the agent first, so the board never shows neither.
       options.broadcast({ type: 'agent.updated', agent });
       if (spawnedBy !== undefined) announce(spawnedBy);
-      // A helper the chat didn't start itself shows in its ticket all the same.
-      if (ticket.ticket !== null && ticket.ticket !== spawnedBy) announce(ticket.ticket);
+      // A helper the chat didn't start itself shows in its huddle all the same.
+      if (huddle.huddle !== null && huddle.huddle !== spawnedBy) announce(huddle.huddle);
       progress.end();
       watch(id, harness, cwd, worktree, bypassed, null);
       return get(id)!;
@@ -1092,6 +1152,7 @@ export function createAgentSpawns(
       }
       insert({
         sessionId: id,
+        boardId: implementer.board_id,
         zoneId: implementer.zone_id,
         repoRoot,
         bypassHookTrust,
@@ -1170,6 +1231,7 @@ export function createAgentSpawns(
       }
       insert({
         sessionId,
+        boardId: boardFor({ zoneId }),
         zoneId,
         repoRoot: at.repoRoot,
         bypassHookTrust,
@@ -1389,6 +1451,9 @@ function projectConfigWarning(path: string, hookShimPath: string): string {
  * changes back to `cwd`, in case the profile changed directory. A login shell that is neither POSIX nor fish (nu,
  * xonsh, tcsh…) is skipped, and the harness is started directly. `command` is the harness's absolute path
  * (`harness-path.ts`), so the shell looks nothing up: it is there for its environment, not its PATH.
+ *
+ * With `translatedShell` (an Intel-only login shell on Apple silicon: `runsTranslated`) the shell execs the harness
+ * through `arch`, so the harness and every tool it starts run natively rather than under Rosetta.
  */
 export function harnessLaunch(
   shell: string,
@@ -1396,12 +1461,14 @@ export function harnessLaunch(
   cwd: string,
   command: string,
   args: string[],
+  options: { translatedShell?: boolean } = {},
 ): { command: string; args: string[] } {
   const kind = loginShellKind(shell, shellArgs);
   if (kind === undefined) return { command, args };
   // The directory, harness and arguments travel as the script's own arguments, so nothing is quoted into it.
   const script = kind === 'fish' ? 'cd $argv[1]; and exec $argv[2..-1]' : 'cd "$0" && exec "$@"';
-  return { command: shell, args: [...shellArgs, '-c', script, cwd, command, ...args] };
+  const harness = options.translatedShell === true ? [...NATIVE_ARCH_PREFIX, command] : [command];
+  return { command: shell, args: [...shellArgs, '-c', script, cwd, ...harness, ...args] };
 }
 
 /**
@@ -1448,6 +1515,8 @@ function plainText(line: string): string {
 
 /** A new agent's row, as `insert` adds it: what each start knows, the rest null unless given. */
 interface NewAgentRow {
+  /** Its zone's board, for one in a zone. */
+  boardId: string;
   sessionId: string;
   zoneId: string | null;
   repoRoot: string;

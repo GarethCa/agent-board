@@ -344,12 +344,19 @@ export function mergeChunk(current: Transcript | undefined, chunk: TranscriptChu
   const { from, ...rest } = chunk;
   const end = current ? current.first + current.entries.length : 0;
   const carriesOn = current && chunk.generation === current.generation && chunk.status === current.status && from >= current.first && from <= end;
-  if (carriesOn && chunk.entries.length === 0) return current;
+  if (carriesOn && chunk.entries.length === 0 && chunk.notice === current.notice) return current;
+  // The notice is the latest chunk's: a session resumed under a newer release gains one mid-generation.
   const next: Transcript = carriesOn
-    ? { ...current, entries: [...current.entries.slice(0, from - current.first), ...chunk.entries] }
+    ? withNotice({ ...current, entries: [...current.entries.slice(0, from - current.first), ...chunk.entries] }, chunk.notice)
     : { ...rest, first: from };
   const over = next.entries.length - MAX_SHOWN_ENTRIES;
   return over > 0 ? { ...next, first: next.first + over, earlier: true, entries: next.entries.slice(over) } : next;
+}
+
+function withNotice(transcript: Transcript, notice: string | undefined): Transcript {
+  const next = { ...transcript, notice };
+  if (notice === undefined) delete next.notice;
+  return next;
 }
 
 /** The last three parts of a path: enough to tell files apart without the worktree in front. */

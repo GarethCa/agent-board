@@ -68,17 +68,17 @@ describe('saving the memories before they are removed', () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
-  it("says a ticket's memory was on its board, and keeps the entries of one whose settings can't be read", () => {
+  it("says a huddle's memory was on its board, and keeps the entries of one whose settings can't be read", () => {
     const dir = tempDataDir();
     const db = boardWithMemories(join(dir, 'agent-board.db'));
     onTestFinished(() => db.close());
     db.exec(`INSERT INTO board_items (id, kind, zone_id, ticket, x, y, width, height, z, data) VALUES
-        ('ticket-memory', 'memory', NULL, 'chat-1', 0, 0, 340, 244, 4, '{"title":"Ticket notes","madeBy":${USER},"noAgents":false}'),
+        ('huddle-memory', 'memory', NULL, 'chat-1', 0, 0, 340, 244, 4, '{"title":"Huddle notes","madeBy":${USER},"noAgents":false}'),
         ('broken', 'memory', NULL, NULL, 0, 0, 340, 244, 5, 'null');
       INSERT INTO memory_entries (id, item_id, key, is_file, text, pinned, made_by, changed_by) VALUES
         ('e4', 'broken', NULL, 0, 'Still saved.', 0, '${USER}', '${USER}');`);
     const text = readFileSync(saveRemovedMemories(db, dir, NOW)!, 'utf8');
-    expect(text).toContain("## Ticket notes\n\nOn a ticket's board. Made by you.");
+    expect(text).toContain("## Huddle notes\n\nOn a huddle's board. Made by you.");
     expect(text).toContain("## Memory\n\nOn the board, outside any zone. Its settings couldn't be read; as stored: \"null\".\n\n- Still saved.");
   });
 
@@ -156,7 +156,7 @@ describe('a daemon starting on a board with memories', () => {
     expect(readdirSync(dataDir).filter((name) => name.startsWith('removed-memories-'))).toHaveLength(1);
   });
 
-  it('saves them from a board made before tickets had boards of their own, and drops them', async () => {
+  it('saves them from a board made before huddles had boards of their own, and drops them', async () => {
     const dataDir = tempDataDir();
     const db = new DatabaseSync(join(dataDir, 'agent-board.db'));
     migrate(db, MIGRATIONS.slice(0, MIGRATIONS.findIndex((migration) => migration.name === 'memory_and_queue') + 1));

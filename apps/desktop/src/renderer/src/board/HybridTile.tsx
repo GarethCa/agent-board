@@ -53,7 +53,7 @@ import { CrewViewContext } from './crew-chip';
 import { useFittedLines } from './use-fitted-lines';
 import { splitReviewerName } from './tile-name';
 import { ClickOpensContext, TileActionsContext, type TileData, type TileProps } from './tile';
-import { agentTileTip, answerTicket, openAgentTile } from './click-opens';
+import { agentTileTip, answerHuddle, openAgentTile } from './click-opens';
 import { panesLabel } from '../session/panes';
 import { canRestartLive, endedShellLabel } from '../session/RestartAgent';
 import { useReviews } from '../review/ReviewsProvider';
@@ -67,9 +67,9 @@ import { useMenuBarSection } from '../keys/menu-bar-bridge';
 import { CalmShellTile } from './CalmShellTile';
 import { CalmTile } from './CalmTile';
 import { ShelfTile } from './ShelfTile';
-import { ticketHead, ticketTileAsk } from './ticket-tile';
-import { useTicketChatMenu } from './use-ticket-chat-menu';
-import { OneButton as TicketOneButton, useSwitchTicketView, useTicketView, viewRows } from './ticket-parts';
+import { huddleHead, huddleAsk } from './huddle';
+import { useHuddleChatMenu } from './use-huddle-chat-menu';
+import { OneButton as HuddleOneButton, useSwitchHuddleView, useHuddleView, viewRows } from './huddle-parts';
 import { WakeButton } from './WakeButton';
 import { ShellFolderChip } from './shell-parts';
 import { useSimplified } from '../design';
@@ -144,17 +144,17 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const starting = isStarting(agent);
   // A starting reviewer has no room for a subtitle row, so its marker leads its name ("Review · r1 · Rework the…"), where a
   // long name's clamp can't cut it off.
-  // A ticket's chat named after its ticket alone shows the ticket's title, its id leading its about line.
-  const head = helpers === undefined ? undefined : ticketHead(agent);
+  // A huddle's chat named after its issue alone shows the issue's title, its id leading its about line.
+  const head = helpers === undefined ? undefined : huddleHead(agent);
   const split = agent.reviewOf === null ? { name: head?.name ?? agent.name } : splitReviewerName(agent.name);
   const shownName = starting && split.subtitle !== undefined ? { name: `${split.subtitle} · ${split.name}` } : split;
   const { renaming, clicks } = useTileRename(id, agent.name, (name) => rename({ kind: 'agent', sessionId: agent.sessionId }, name), selected);
   const menu = useAgentTileMenu(id, agent, { from, implementer }, renaming.startSoon);
-  // A ticket's chat: its ⋯ menu leads with the ticket's own items (its board, Watches…, its pull request, what kind of
-  // chat it is), and ends with Close ticket…, the one place a ticket closes.
-  const ticketView = useTicketView(id);
-  const switchView = useSwitchTicketView(id, agent.sessionId);
-  const { entries: menuEntries, watches } = useTicketChatMenu(agent, helpers, viewRows(ticketView, switchView), menu.entries, head?.id ?? split.name);
+  // A huddle's chat: its ⋯ menu leads with the huddle's own items (its board, Watches…, its pull request, what kind of
+  // chat it is), and ends with Close huddle…, the one place a huddle closes.
+  const huddleView = useHuddleView(id);
+  const switchView = useSwitchHuddleView(id, agent.sessionId);
+  const { entries: menuEntries, watches } = useHuddleChatMenu(agent, helpers, viewRows(huddleView, switchView), menu.entries, head?.id ?? split.name);
   useMenuBarSection('agent', selected, menuBarAgentEntries(menuEntries));
   const handoffs = useContext(HandoffsContext);
   const shells = windowShells({ kind: 'agent', agent }, tabs ?? []);
@@ -184,9 +184,9 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const state = sending ? 'handing-off' : agent.state;
   const mark = tileMark(agent, shows, sending, receiving);
   // Tile B: what it is for, what is true now, its state in a word with a time in steps, and at most one button.
-  // A ticket's chat takes the ask of a helper it holds, which has no tile of its own (who asks and what, and Answer opens
+  // A huddle's chat takes the ask of a helper it holds, which has no tile of its own (who asks and what, and Answer opens
   // it), else its merge, a new review or its watches' news.
-  const rolled = helpers === undefined ? undefined : ticketTileAsk(agent, helpers, shows);
+  const rolled = helpers === undefined ? undefined : huddleAsk(agent, helpers, shows);
   const asker = rolled?.asker ?? agent;
   const askerNow = useNowForSince(asker.stateSince);
   // A helper's ask takes its pill too, with how long it has asked.
@@ -376,15 +376,15 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       data-corner={look.cornerAlways ? undefined : 'hover'}
       data-seen={seen || undefined}
       data-needs-you={needsYouNow(agent, shows) || rolled?.needsYouNow || undefined}
-      data-ticket-tile={helpers === undefined ? undefined : ''}
+      data-huddle={helpers === undefined ? undefined : ''}
       data-crowded={shown.length > 1 || undefined}
       data-handoff={sending ? 'sending' : receiving ? 'receiving' : undefined}
       data-reviewer={agent.reviewOf !== null || undefined}
       data-orchestrator={crew !== undefined || undefined}
       data-master={agent.master || undefined}
       title={hoverCard !== undefined ? undefined : agentTileTip(clickOpens)}
-      // In the board view, a double-click on a ticket takes the user into its board.
-      onDoubleClick={() => (helpers !== undefined && ticketView === 'board' ? tileActions.openTicketBoard(agent.sessionId) : openAsClicked())}
+      // In the board view, a double-click on a huddle takes the user into its board.
+      onDoubleClick={() => (helpers !== undefined && huddleView === 'board' ? tileActions.openHuddleBoard(agent.sessionId) : openAsClicked())}
     >
       {agent.master && (
         <span className="hybrid-tile-master-badge" data-testid="master-badge">
@@ -422,10 +422,10 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       {/* What it is for, in one line, under its name; not while it starts, when its steps and their output take the room. */}
       {startup === null && (
         <span className="hybrid-tile-about" data-testid="tile-about" data-empty={about === undefined || undefined} title={ticketId === undefined ? about : [ticketId, about].filter(Boolean).join(' · ')}>
-          {/* A ticket's chat leads with its ticket's id, in mono: its pull request stays in its footer, as on any agent. */}
+          {/* A huddle's chat leads with its issue's id, in mono: its pull request stays in its footer, as on any agent. */}
           {ticketId !== undefined && (
             <>
-              <span className="hybrid-tile-about-id" data-testid="ticket-id">
+              <span className="hybrid-tile-about-id" data-testid="ticket-id" title={agent.issue === null ? undefined : `${ticketId} · ${agent.issue.title}`}>
                 {ticketId}
               </span>
               {about !== undefined && ' · '}
@@ -702,9 +702,9 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
             </span>
             {!sending && !receiving && continuesOnCredits(agent) && <ContinueButton onContinue={() => continueOnCredits(agent.sessionId)} />}
             {rolled?.button !== undefined && (
-              <TicketOneButton
+              <HuddleOneButton
                 button={rolled.button}
-                onOpen={() => answerTicket(clickOpens, tileActions, id, agent, asker)}
+                onOpen={() => answerHuddle(clickOpens, tileActions, id, agent, asker)}
                 onMerge={() => rolled.pullRequest !== undefined && openPullRequest(rolled.pullRequest.owner, rolled.pullRequest.pr)}
                 onWake={() => wakeAgent(asker)}
                 onRead={() => readWatches(agent.sessionId)}

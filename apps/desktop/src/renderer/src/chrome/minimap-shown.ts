@@ -1,4 +1,4 @@
-// Whether the minimap is shown, the same on every level of the board: the main board's and each ticket's own. Kept for
+// Whether the minimap is shown, the same on every level of the board: the main board's and each huddle's own. Kept for
 // the window's life, not saved: Classic shows it until turned off, the Simplified design hides it until turned on.
 import { useCallback, useSyncExternalStore } from 'react';
 import { useSimplified } from '../design';

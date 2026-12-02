@@ -15,7 +15,7 @@ type Api = { agents: Pick<AgentBoardApi['agents'], 'interrupt' | 'pause' | 'rest
   items: Pick<AgentBoardApi['items'], 'update'>;
   trackers: Pick<AgentBoardApi['trackers'], 'openLink'>;
   windows: Pick<AgentBoardApi['windows'], 'requestBoard' | 'popOut'>;
-  orchestrators: Pick<AgentBoardApi['orchestrators'], 'setTicketChat'>;
+  orchestrators: Pick<AgentBoardApi['orchestrators'], 'setHuddleChat' | 'setNewAgentsOn'>;
 };
 
 /** What the popped-out window's own parts give it: its tabs and Review view to ask for, and a way to say what failed. */
@@ -70,11 +70,12 @@ export function popOutActions(base: TileActions, { api, sessionId: own, requestT
       if (surface === undefined) void api.trackers.openLink(pr.url).catch(report('open the link'));
       else requestTab(agent.sessionId, surface);
     },
-    // Another agent's window, from a tab's or the ticket board's: brought forward if it is out, else popped out.
+    // Another agent's window, from a tab's or the huddle board's: brought forward if it is out, else popped out.
     openAgent: (agent) => void api.windows.popOut({ kind: 'session', id: agent.sessionId, title: agent.name }).catch(report('open its window')),
-    setTicketChat: (sessionId, kind) => void api.orchestrators.setTicketChat(sessionId, kind).catch(report('switch who builds the ticket')),
-    openTicketBoard: (chat) => board(chat, 'ticket-board'),
-    closeTicket: (chat) => board(chat, 'close-ticket'),
+    setHuddleChat: (sessionId, kind) => void api.orchestrators.setHuddleChat(sessionId, kind).catch(report('switch who builds the huddle')),
+    setNewAgentsOn: (sessionId, on) => void api.orchestrators.setNewAgentsOn(sessionId, on).catch(report('change where the huddle’s new agents go')),
+    openHuddleBoard: (chat) => board(chat, 'huddle-board'),
+    closeHuddle: (chat) => board(chat, 'close-huddle'),
     openLink: (url) => void api.trackers.openLink(url).catch(report('open the link')),
     deleteAgent: (sessionId) => board(sessionId, 'delete'),
     stopAgent: (sessionId) => board(sessionId, 'stop'),
@@ -97,7 +98,7 @@ export function doBoardAgentAction(actions: TileActions, agent: Agent, action: B
   else if (action === 'schedule') actions.scheduleAgent(agent);
   else if (action === 'link-issue') actions.linkIssue(agent);
   else if (action === 'open-review') actions.openReview(agent.sessionId);
-  else if (action === 'ticket-board') actions.openTicketBoard(agent.sessionId);
-  else if (action === 'close-ticket') actions.closeTicket(agent.sessionId);
+  else if (action === 'huddle-board') actions.openHuddleBoard(agent.sessionId);
+  else if (action === 'close-huddle') actions.closeHuddle(agent.sessionId);
   else actions.saveAsPrefab(agent);
 }

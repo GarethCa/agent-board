@@ -6,16 +6,16 @@ import type { BoardConnection } from './board.ts';
 import { sharerNote, type CrewFeedsFrom } from './crew-loop.ts';
 import { fedFromTicket } from './crew-run.ts';
 import { BUILT_IN_PREFABS, parsePrefab, prefabFile } from './crew-prefabs.ts';
-import { withTicketChat } from './ticket-tiles.ts';
+import { withHuddleChat } from './huddles.ts';
 import { graphOf, unrunnable } from './prefab-graph.ts';
 import type { ActivityEntry, OrchestratorAccess } from './orchestrator-types.ts';
 import { invalidParams, optionalBooleanParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
 import {
   PROMPT_PLACE,
-  DEFAULT_TICKET_CHAT_KIND,
+  DEFAULT_HUDDLE_CHAT_KIND,
   MAX_REVIEW_CAP,
   REVIEWER_ROLES,
-  TICKET_CHAT_KINDS,
+  HUDDLE_CHAT_KINDS,
   type CrewPrefab,
   type DaemonMethods,
   type LibraryPrefab,
@@ -24,9 +24,10 @@ import {
   type PrefabMember,
   type PrefabPlaces,
   type PrefabStarted,
-  type TicketChatKind,
+  type HuddleChatKind,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
+import { ownLeadingMark, withOwnMark } from './sender-marker.ts';
 import { shellQuote } from './shell-words.ts';
 
 type PrefabMethods = Pick<DaemonMethods, 'orchestrator.prefabs' | 'orchestrator.savePrefab' | 'orchestrator.removePrefab' | 'orchestrator.startPrefab'>;
@@ -99,14 +100,14 @@ function rosterLine(member: PrefabMember, builder: PrefabMember | undefined): st
 
 /**
  * The member whose branch the crew's reviewers review: the one that starts on the prompt, or, in a crew with a lead, the
- * first member the lead starts that isn't a reviewer. A ticket's chat builds when it starts no builder of its own.
+ * first member the lead starts that isn't a reviewer. A huddle's chat builds when it starts no builder of its own.
  */
 function crewBuilder(prefab: CrewPrefab): PrefabMember | undefined {
   const first = prefab.members.find((member) => member.starts === 'prompt');
   const lead = prefab.members.some((member) => member.starts === 'lead');
   if (!lead) return first;
   const started = prefab.members.find((member) => member.starts === 'lead' && !REVIEWER_ROLES.includes(member.role as never));
-  return started ?? (prefab.onBoard === 'ticket' ? first : undefined);
+  return started ?? (prefab.onBoard === 'huddle' ? first : undefined);
 }
 
 /** What a lead's first message adds after the task: the crew it may start, and when to stop. */
@@ -115,11 +116,11 @@ function leadBrief(prefab: CrewPrefab): string {
   const builder = crewBuilder(prefab);
   const helpers = 'each agent you start is its helper, whose questions and flags come to you. Start each helper when its work is ready, with the command shown:';
   const opening =
-    prefab.onBoard !== 'ticket'
+    prefab.onBoard !== 'huddle'
       ? `You lead a crew from the ${prefab.name} prefab. Start each member when its work is ready, with the command shown:`
-      : prefab.ticketChat === 'lead'
-        ? `You are this ticket's chat and its own lead: you talk to the user and run its work, and leave the code to its builder, which works on your branch in your worktree. ${helpers.replace(/^each/, 'Each')}`
-        : `You are this ticket's chat and its implementer: you build it yourself, on your branch, and run its work; ${helpers}`;
+      : prefab.huddleChat === 'lead'
+        ? `You are this huddle's chat and its own lead: you talk to the user and run its work, and leave the code to its builder, which works on your branch in your worktree. ${helpers.replace(/^each/, 'Each')}`
+        : `You are this huddle's chat and its implementer: you build it yourself, on your branch, and run its work; ${helpers}`;
   return [
     opening,
     ...crew.map((member) => rosterLine(member, builder)),
@@ -232,11 +233,11 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
               }
               prefab = { ...prefab, roundLimit };
             }
-            // For this ticket alone, as the New ticket sheet picks it: the prefab keeps its own.
-            const kind = fields.ticketChat;
-            if (kind !== undefined && !TICKET_CHAT_KINDS.includes(kind as never)) throw invalidParams(`a ticket's chat is ${TICKET_CHAT_KINDS.join(' or ')}`);
-            if (kind !== undefined && prefab.onBoard !== 'ticket') throw invalidParams(`${prefab.name} starts no ticket tile: only a ticket's chat has a kind`);
-            if (prefab.onBoard === 'ticket') prefab = { ...prefab, ...withTicketChat(prefab, (kind as TicketChatKind | undefined) ?? prefab.ticketChat ?? DEFAULT_TICKET_CHAT_KIND) };
+            // For this huddle alone, as the New huddle sheet picks it: the prefab keeps its own.
+            const kind = fields.huddleChat;
+            if (kind !== undefined && !HUDDLE_CHAT_KINDS.includes(kind as never)) throw invalidParams(`a huddle's chat is ${HUDDLE_CHAT_KINDS.join(' or ')}`);
+            if (kind !== undefined && prefab.onBoard !== 'huddle') throw invalidParams(`${prefab.name} starts no huddle: only a huddle's chat has a kind`);
+            if (prefab.onBoard === 'huddle') prefab = { ...prefab, ...withHuddleChat(prefab, (kind as HuddleChatKind | undefined) ?? prefab.huddleChat ?? DEFAULT_HUDDLE_CHAT_KIND) };
             // Checked before any agent starts: the queue its jobs come from.
             const queueId = optionalStringParam(fields, 'queueId');
             if (graphOf(prefab).inputs.some((input) => input.kind === 'queue')) from.queue = await crewQueue(queueId, zoneId);
@@ -255,42 +256,48 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
           }
           const first = prefab.members.find((member) => member.starts === 'prompt')!;
           const ledCrew = prefab.members.some((member) => member.starts === 'lead');
-          const prompt = optionalStringParam(fields, 'prompt') ?? '';
+          const given = optionalStringParam(fields, 'prompt') ?? '';
+          // A prompt headed with the daemon's own mark (an intake flow's item) keeps it at the very head, before the
+          // brief: the mark is read only there, and the chat then shows the whole first message as the flow's. A
+          // caller's mark stays where the caller put it, under the brief.
+          const mark = ownLeadingMark(fields, given);
+          const prompt = given.slice(mark.length);
           // Its own brief first, as the crew gives each member it starts.
           // A first member sharing the crew worktree with others is told so, as each it starts is.
-          const firstPrompt = [first.brief, ledCrew ? [prompt.trim(), leadBrief(prefab)].filter(Boolean).join('\n\n') : prompt, sharerNote(prefab, first.id)]
-            .filter(Boolean)
-            .join('\n\n');
+          const firstPrompt =
+            mark +
+            [first.brief, ledCrew ? [prompt.trim(), leadBrief(prefab)].filter(Boolean).join('\n\n') : prompt, sharerNote(prefab, first.id)]
+              .filter(Boolean)
+              .join('\n\n');
           const token = optionalStringParam(fields, 'token');
           const repo = optionalStringParam(fields, 'repo');
           const issueId = optionalStringParam(fields, 'issueId');
           const description = optionalStringParam(fields, 'description');
           const agentName = optionalStringParam(fields, 'agentName') ?? first.name ?? undefined;
           const branch = optionalStringParam(fields, 'branch');
-          const agent = await spawn(
-            {
-              ...(token === undefined ? {} : { token }),
-              ...(zoneId === undefined ? {} : { zoneId }),
-              ...(repo === undefined ? {} : { repo }),
-              // A ticket no linked tracker can read still starts the crew: its agent looks it up itself.
-              ...(issueId === undefined ? {} : { issueId, issueAsTyped: true }),
-              ...(description === undefined ? {} : { description }),
-              prompt: firstPrompt,
-              harness: first.harness,
-              ...(first.model === null ? {} : { model: first.model }),
-              ...(first.effort === null ? {} : { effort: first.effort }),
-              ...(first.role === null ? {} : { role: first.role }),
-              ...(agentName === undefined ? {} : { name: agentName }),
-              ...(branch === undefined ? {} : { branch }),
-              ...(first.template === null ? {} : { template: first.template }),
-              ...(prefab.onBoard === 'ticket' ? { ticketChat: true, chatKind: prefab.ticketChat ?? DEFAULT_TICKET_CHAT_KIND } : {}),
-            },
-            connection,
-          );
+          const asked = {
+            ...(token === undefined ? {} : { token }),
+            ...(zoneId === undefined ? {} : { zoneId }),
+            ...(repo === undefined ? {} : { repo }),
+            // A ticket no linked tracker can read still starts the crew: its agent looks it up itself.
+            ...(issueId === undefined ? {} : { issueId, issueAsTyped: true }),
+            ...(description === undefined ? {} : { description }),
+            prompt: firstPrompt,
+            harness: first.harness,
+            ...(first.model === null ? {} : { model: first.model }),
+            ...(first.effort === null ? {} : { effort: first.effort }),
+            ...(first.role === null ? {} : { role: first.role }),
+            ...(agentName === undefined ? {} : { name: agentName }),
+            ...(branch === undefined ? {} : { branch }),
+            ...(first.template === null ? {} : { template: first.template }),
+            ...(prefab.onBoard === 'huddle' ? { huddleChat: true, chatKind: prefab.huddleChat ?? DEFAULT_HUDDLE_CHAT_KIND } : {}),
+          };
+          // The daemon's own mark, now ahead of the brief, is still its own: the start moves it ahead of the template too.
+          const agent = await spawn(mark === '' ? asked : withOwnMark(asked), connection);
           return {
             prefab: prefab.name,
             started: [{ ...agent, member: first.id }],
-            crew: startCrew(prefab, agent.sessionId, me.agent?.sessionId ?? null, prompt, from),
+            crew: startCrew(prefab, agent.sessionId, me.agent?.sessionId ?? null, given, from),
             // The crew starts its reviewers at the hand-off, and a lead its own crew: each with the command that starts it.
             later: prefab.members.flatMap((member) =>
               member.starts === 'prompt' ? [] : [{ member: member.id, starts: member.starts, command: memberCommand(member, crewBuilder(prefab)) }],

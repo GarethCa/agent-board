@@ -23,6 +23,8 @@ const MAX_LIMIT = 100;
 const DEFAULT_LIMIT = 50;
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
+/** Whether `repo` reads as `owner/name`; neither part a dot path, which `gh api` would read as a step up its path. */
+export const isRepoName = (repo: string) => REPO.test(repo) && repo.split('/').every((part) => !/^\.+$/.test(part));
 /** An issue's ID: `owner/repo#34`, GitHub's own way to name an issue in any repo. */
 const ISSUE_ID = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 /** What gh says when there is no such repo, issue or pull request. */
@@ -159,7 +161,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions = {}): Tracker
       }));
     },
     async getScope(key) {
-      if (!REPO.test(key)) return undefined;
+      if (!isRepoName(key)) return undefined;
       return gh<{ nameWithOwner: string; name: string; description: string | null }>([
         'repo',
         'view',

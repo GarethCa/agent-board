@@ -18,7 +18,7 @@ import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo
 
 const zone = (fields: Partial<Zone> = {}) => ({ id: 'z1', name: 'web', layoutRule: 'lanes', layoutMode: 'free', spacing: 'normal', width: 1200, folded: false, handPlaced: [], free: [], ...fields }) as Zone;
 const agent = (fields: Partial<Agent> = {}) =>
-  ({ sessionId: 's1', name: 'impl', zoneId: 'z1', issue: null, role: null, reviewOf: null, reviews: null, spawnedBy: null, orphanedFrom: null, ticket: null, ticketChat: false, branch: '', endedAt: null, state: 'idle', shellSessionId: null, shellHarness: null, position: { x: 0, y: 0 }, ...fields }) as Agent;
+  ({ sessionId: 's1', name: 'impl', zoneId: 'z1', issue: null, role: null, reviewOf: null, reviews: null, spawnedBy: null, orphanedFrom: null, huddle: null, huddleChat: false, branch: '', endedAt: null, state: 'idle', shellSessionId: null, shellHarness: null, position: { x: 0, y: 0 }, ...fields }) as Agent;
 
 describe('what sets a zone off to be laid out by its rule again', () => {
   it('is a tile coming, going or changing what its lane depends on, never its place or its state', () => {
@@ -31,9 +31,9 @@ describe('what sets a zone off to be laid out by its rule again', () => {
     expect(zonesChangedBy({ type: 'agent.updated', agent: agent({ issue: { id: 'ENG-1' } as Agent['issue'], zoneId: 'z2' }) }, inputs)).toEqual(['z1', 'z2']);
     // Closed, it takes a chip's room.
     expect(zonesChangedBy({ type: 'agent.updated', agent: agent({ issue: { id: 'ENG-1' } as Agent['issue'], zoneId: 'z2', endedAt: '2026-11-12T09:00:00Z', state: 'done' }) }, inputs)).toEqual(['z2']);
-    expect(zonesChangedBy({ type: 'agent.removed', sessionId: 's1' }, inputs)).toEqual(['z2']);
+    expect(zonesChangedBy({ type: 'agent.removed', sessionId: 's1', boardId: 'brd_test' }, inputs)).toEqual(['z2']);
     // One it never heard of may have been in any zone.
-    expect(zonesChangedBy({ type: 'agent.removed', sessionId: 'gone' }, inputs)).toBe('all');
+    expect(zonesChangedBy({ type: 'agent.removed', sessionId: 'gone', boardId: 'brd_test' }, inputs)).toBe('all');
   });
 
   it("is, in a Spine zone, a move of an agent the user started (a drop may let it join), never of one an agent started", () => {
@@ -83,7 +83,7 @@ describe('what sets a zone off to be laid out by its rule again', () => {
     expect(zonesChangedBy({ type: 'item.updated', item: { ...board, height: 300 } }, inputs)).toEqual(['z1']);
     expect(zonesChangedBy({ type: 'item.updated', item: { ...board, height: 300, x: 50 } }, inputs)).toEqual(['z1']);
     expect(zonesChangedBy({ type: 'item.updated', item: { ...board, height: 300, x: 50, data: { joined: ['s1'], left: [] } } }, inputs)).toEqual(['z1']);
-    expect(zonesChangedBy({ type: 'item.removed', id: 'b1', ticket: null }, inputs)).toEqual(['z1']);
+    expect(zonesChangedBy({ type: 'item.removed', id: 'b1', huddle: null, boardId: 'brd_test' }, inputs)).toEqual(['z1']);
     expect(zonesChangedBy({ type: 'item.updated', item: { ...board, id: 'n1', kind: 'sticky' } as BoardItem }, inputs)).toEqual([]);
   });
 
@@ -98,14 +98,14 @@ describe('what sets a zone off to be laid out by its rule again', () => {
     const shell = { id: 'sh1', name: 'tests', zoneId: 'z1', owner: null } as unknown as Shell;
     expect(zonesChangedBy({ type: 'shell.updated', shell }, inputs)).toEqual(['z1']);
     expect(zonesChangedBy({ type: 'shell.updated', shell: { ...shell, id: 'tab', owner: { kind: 'agent', id: 's1' } } as unknown as Shell }, inputs)).toEqual([]);
-    expect(zonesChangedBy({ type: 'shell.removed', shellId: 'sh1' }, inputs)).toEqual(['z1']);
+    expect(zonesChangedBy({ type: 'shell.removed', shellId: 'sh1', boardId: 'brd_test' }, inputs)).toEqual(['z1']);
 
     const clock = { id: 'c1', kind: 'clock', zoneId: 'z1', width: 240, height: 120, rotation: 0, x: 0, y: 0 } as unknown as BoardItem;
     expect(zonesChangedBy({ type: 'item.updated', item: clock }, inputs)).toEqual(['z1']);
     expect(zonesChangedBy({ type: 'item.updated', item: { ...clock, x: 300 } }, inputs)).toEqual([]);
     expect(zonesChangedBy({ type: 'item.updated', item: { ...clock, id: 'n1', kind: 'sticky' } }, inputs)).toEqual([]);
-    expect(zonesChangedBy({ type: 'item.removed', id: 'n1', ticket: null }, inputs)).toEqual([]);
-    expect(zonesChangedBy({ type: 'item.removed', id: 'c1', ticket: null }, inputs)).toEqual(['z1']);
+    expect(zonesChangedBy({ type: 'item.removed', id: 'n1', huddle: null, boardId: 'brd_test' }, inputs)).toEqual([]);
+    expect(zonesChangedBy({ type: 'item.removed', id: 'c1', huddle: null, boardId: 'brd_test' }, inputs)).toEqual(['z1']);
   });
 });
 
@@ -160,10 +160,10 @@ describe('the rules engine', () => {
     const { rules, zonesTable } = engine([zone()]);
     // Before it starts too: a tile that leaves its zone loses its mark there whether or not the rules are laying out.
     rules.onEvent({ type: 'agent.updated', agent: agent({ sessionId: 'a', zoneId: 'z2' }) });
-    rules.onEvent({ type: 'agent.removed', sessionId: 'b' });
+    rules.onEvent({ type: 'agent.removed', sessionId: 'b', boardId: 'brd_test' });
     rules.onEvent({ type: 'shell.updated', shell: { id: 's', zoneId: null, owner: null } as unknown as Shell });
     rules.onEvent({ type: 'shell.updated', shell: { id: 't', zoneId: 'z1', owner: 'a' } as unknown as Shell });
-    rules.onEvent({ type: 'shell.removed', shellId: 'u' });
+    rules.onEvent({ type: 'shell.removed', shellId: 'u', boardId: 'brd_test' });
     expect(zonesTable.tileSeen.mock.calls).toEqual([
       ['agent:a', 'z2'],
       ['agent:b', undefined],
@@ -577,7 +577,7 @@ describe('a zone with a rule, on the daemon', () => {
   it('forgets the mark of a tile seen in another zone, or gone, so it is not pinned again when it comes back', () => {
     const db = new DatabaseSync(':memory:');
     migrate(db);
-    db.exec("INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, layout_rule) VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200, 'lanes')");
+    db.exec("INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, layout_rule, board_id) VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200, 'lanes', (SELECT id FROM boards))");
     const zones = createZoneTable(db, () => {}, () => undefined, '/repos', '/groups');
     const marks = () => (db.prepare('SELECT tile_key, zone_id FROM zone_hand_placed ORDER BY tile_key').all() as { tile_key: string; zone_id: string }[]).map((row) => `${row.tile_key}@${row.zone_id}`);
     for (const key of ['agent:a', 'agent:b', 'shell:s']) zones.tileMoved(key, 'z', true, null);

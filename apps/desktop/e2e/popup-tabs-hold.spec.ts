@@ -6,7 +6,7 @@ import { scratch } from './scratch.ts';
 import { openSettings } from './settings-helpers.ts';
 
 // A click on a tab in the pop-up's row, or the pointer over one, leaves every tab where it was and as wide.
-const start = (window: Page, params: { zoneId: string; prompt: string; ticketChat?: boolean; ticket?: string; role?: string }) =>
+const start = (window: Page, params: { zoneId: string; prompt: string; huddleChat?: boolean; huddle?: string; role?: string }) =>
   window.evaluate(async (asked) => {
     const result = await globalThis.window.agentBoard.agents.spawn({ ...asked, cols: 100, rows: 30 });
     if (result.status !== 'started') throw new Error(result.message);
@@ -44,16 +44,19 @@ for (const design of ['classic', 'simplified'] as const)
         return result.zone;
       }, repo);
       const settings = await openSettings(window, 'board.tiles');
-      await settings.getByRole('group', { name: 'Ticket tiles open as' }).getByRole('button', { name: 'Card' }).click();
+      await settings.getByRole('group', { name: 'Huddles open as' }).getByRole('button', { name: 'Card' }).click();
       await settings.close();
-      const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', ticketChat: true });
-      await start(window, { zoneId: zone.id, prompt: 'Build the watch settings', ticket: chat.sessionId, role: 'implementer' });
-      const card = window.locator(`[data-ticket-tile][data-session-id="${chat.sessionId}"]`);
+      const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+      await start(window, { zoneId: zone.id, prompt: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
+      const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
       await expect(card).toBeVisible({ timeout: 30_000 });
       await card.dblclick();
       const popup = window.getByTestId('agent-popup');
       const tabs = popup.getByTestId('agent-popup-tabs').getByTestId('session-tab');
-      // A view's tab (its Board, with a × while on, as a shell's tab has) and two agents' (with a ⋯ while on).
+      // A view's tab (its Board) and two agents' (with a ⋯ while on): its helper's, opened from the Board, with a × too.
+      await expect(tabs).toHaveCount(2);
+      await tabs.first().getByRole('tab').click();
+      await popup.getByTestId('huddle-board-helper').dblclick();
       await expect(tabs).toHaveCount(3);
 
       await holdsStill(window, tabs);

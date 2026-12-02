@@ -9,7 +9,7 @@ import type { SendTrail } from './send-log.ts';
 import type { HarnessPaths } from './harness-path.ts';
 import type { LaunchSettingsKeeper } from './launch-settings-keychain.ts';
 import type { HookReply } from './permissions.ts';
-import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, DaemonEvent, Effort, EffortApplies, Harness, TicketBoardPlace, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, SpawnAgentParams, TerminalSize, TilePosition, TranscriptChunk } from './protocol.ts';
+import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, DaemonEvent, Effort, EffortApplies, Harness, HuddleBoardPlace, NewAgentsOn, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, SpawnAgentParams, TerminalSize, TilePosition, TranscriptChunk } from './protocol.ts';
 import type { RunStart, ScheduleHost } from './schedules.ts';
 import type { SessionHost } from './sessions.ts';
 import type { CharacterSet } from './character.ts';
@@ -53,6 +53,8 @@ export interface AgentHostOptions {
   compactWindow: () => number;
   /** The reasoning effort Settings give a new agent not asked for one (`defaultEffort` in settings.ts), read as each starts. */
   defaultEffort: (harness: Harness, role: string | null) => Effort | null;
+  /** Where Settings put a new huddle's starts (`newAgentsOn` in settings.ts), read as each huddle starts: inside it without. */
+  newAgentsOn?: () => NewAgentsOn;
   /** Whether Settings give a new Claude agent in this role the board's MCP tools alone (`boardToolsOnly` in settings.ts), read as each starts. */
   boardToolsOnly: (role: string | null) => boolean;
   /** Whether Claude agents get `FORCE_HYPERLINK=1` (`DaemonSettings.clickableLinks`), read as each starts. */
@@ -204,6 +206,8 @@ export interface AgentHost {
   /** The name an agent started with no task would get now: the lowest free `new-agent-N`. */
   nextName(): string;
   list(): Agent[];
+  /** Whether `sessionId` has started an agent that is still on the board: one row looked up, not the list read. */
+  hasCrew(sessionId: string): boolean;
   /** The agent, if there is one. */
   get(sessionId: string): Agent | undefined;
   /**
@@ -285,8 +289,8 @@ export interface AgentHost {
   removedOrchestrator(sessionId: string): RemovedOrchestrator | undefined;
   /** Moves the agent's tile within its zone, into any other, or out onto the board. Only its tile moves. */
   move(sessionId: string, move: TileMove): Agent;
-  /** Moves the tile of a ticket's helper, or of its chat, on that ticket's own board; its main-board tile stays. */
-  placeOnTicket(sessionId: string, place: TicketBoardPlace): Agent;
+  /** Moves the tile of a huddle's helper, or of its chat, on that huddle's own board; its main-board tile stays. */
+  placeOnHuddle(sessionId: string, place: HuddleBoardPlace): Agent;
   /** The zone of the agent's own repo that speaks for it (`repoZoneOf`), if any. */
   repoZoneId(sessionId: string): string | undefined;
   /**
@@ -391,7 +395,7 @@ export interface AgentHost {
    * message. An ended agent is relaunched in its worktree with `prompt`: Claude resumes its conversation, Codex starts
    * a new one unless it was paused (a hand-off resumes it). The run is skipped, saying why, while the agent is still working, rate-limited, waiting for you (on a
    * permission prompt, or its last message asks you something) or you are typing at its prompt. `label` names it where
-   * it is kept as not delivered (a ticket's news, say); a scheduled run without.
+   * it is kept as not delivered (a huddle's news, say); a scheduled run without.
    */
   runScheduled(sessionId: string, prompt: string, notTyped?: (reason: string) => void, label?: string): RunStart;
   /** Whether the ended agent is being started again, its shell looked at first: a run started on it hasn't ended. */
@@ -492,6 +496,7 @@ export interface AgentRow extends PositionColumns {
   session_id: string;
   /** Null for a tile loose on the board. */
   zone_id: string | null;
+  board_id: string;
   repo_root: string;
   /** The Codex setting it last started with from a zone of its repo. */
   codex_bypass_hook_trust: number;
@@ -587,21 +592,25 @@ export interface AgentRow extends PositionColumns {
   spawned_by: string | null;
   /** The removed orchestrator that started it, until another takes its crew over (`Agent.orphanedFrom`). */
   orphaned_from: string | null;
-  /** The ticket's chat it is a helper of (`Agent.ticket`), or null. */
-  ticket: string | null;
-  /** 1 for a ticket tile's chat (`Agent.ticketChat`). */
-  ticket_chat: number;
-  /** For a ticket's chat, 1 while it is its own lead, 0 while it is the implementer (`Agent.chatKind`). */
-  ticket_lead: number;
-  /** For a ticket's chat, the kind it switches to at its next hand-off (`Agent.chatSwitch`), or null. */
+  /** The huddle's chat it is a helper of (`Agent.huddle`), or null. */
+  huddle: string | null;
+  /** 1 for a huddle's chat (`Agent.huddleChat`). */
+  huddle_chat: number;
+  /** For a huddle's chat, 1 while it is its own lead, 0 while it is the implementer (`Agent.chatKind`). */
+  huddle_lead: number;
+  /** For a huddle's chat, the kind it switches to at its next hand-off (`Agent.chatSwitch`), or null. */
   chat_switch: string | null;
-  /** A ticket chat's watches (`Agent.watch`): their settings, as JSON, or null while none is on. */
+  /** For a huddle's chat, where the agents it starts go (`Agent.newAgentsOn`): `huddle`, `board`, or null for inside it. */
+  new_agents_on: string | null;
+  /** 1 for a helper started from outside its huddle, whose flags go to its starter (`Agent.reportsToStarter`). */
+  reports_to_starter: number;
+  /** A huddle chat's watches (`Agent.watch`): their settings, as JSON, or null while none is on. */
   watches: string | null;
-  /** What its watches last saw, and their news, as JSON (`ticket-watches.ts`). */
+  /** What its watches last saw, and their news, as JSON (`huddle-watches.ts`). */
   watch_state: string | null;
-  /** Its place on its ticket's own board (`Agent.ticketPlace`); both null until it is placed there. */
-  ticket_x: number | null;
-  ticket_y: number | null;
+  /** Its place on its huddle's own board (`Agent.huddlePlace`); both null until it is placed there. */
+  huddle_x: number | null;
+  huddle_y: number | null;
   /**
    * How deep in a crew it was started (0 for the user's), fixed at spawn. Nothing limits it any more (a crew goes any
    * depth); it is still written so that an older daemon on this database finds it.

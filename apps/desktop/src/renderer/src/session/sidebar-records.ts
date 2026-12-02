@@ -170,7 +170,7 @@ export function pinSection(agent: Pick<Agent, 'records'>, fading = NONE_FADING):
 
 /**
  * A Documents row: a document the agent showed, or its latest plan (a document with a decision), each opening its tab.
- * On a ticket's chat, a document one of its helpers showed names that helper (`by`).
+ * On a huddle's chat, a document one of its helpers showed names that helper (`by`).
  */
 export type DocumentRow = { key: string; name: string; version: number; at: string } & (
   | { kind: 'document'; document: DocumentSummary; by?: string }
@@ -178,14 +178,14 @@ export type DocumentRow = { key: string; name: string; version: number; at: stri
 );
 
 /**
- * The Documents section: every document the agent showed, and its plan, oldest shown first; on a ticket's chat, the
- * documents its helpers showed too, as the ticket is where they are listed. Not records: none is deleted here.
+ * The Documents section: every document the agent showed, and its plan, oldest shown first; on a huddle's chat, the
+ * documents its helpers showed too, as the huddle is where they are listed. Not records: none is deleted here.
  */
-export function documentSection(agent: Pick<Agent, 'docs' | 'plan'> & Partial<Pick<Agent, 'sessionId' | 'ticketChat'>>, agents: readonly Pick<Agent, 'docs' | 'name' | 'ticket'>[] = []): DocumentRow[] {
+export function documentSection(agent: Pick<Agent, 'docs' | 'plan'> & Partial<Pick<Agent, 'sessionId' | 'huddleChat'>>, agents: readonly Pick<Agent, 'docs' | 'name' | 'huddle'>[] = []): DocumentRow[] {
   const rows: DocumentRow[] = agent.docs.map((document) => ({ key: document.id, name: document.title, version: document.version, at: document.shownAt, kind: 'document', document }));
-  if (agent.ticketChat === true) {
+  if (agent.huddleChat === true) {
     for (const helper of agents) {
-      if (helper.ticket !== agent.sessionId) continue;
+      if (helper.huddle !== agent.sessionId) continue;
       for (const document of helper.docs) rows.push({ key: document.id, name: document.title, version: document.version, at: document.shownAt, kind: 'document', document, by: helper.name });
     }
   }
@@ -194,7 +194,7 @@ export function documentSection(agent: Pick<Agent, 'docs' | 'plan'> & Partial<Pi
   return rows.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-/** A hand-off doc a ticket's helper recorded, as the ticket's chat lists it: it opens in that helper's window. */
+/** A hand-off doc a huddle's helper recorded, as the huddle's chat lists it: it opens in that helper's window. */
 export interface HelperDocRow {
   key: string;
   path: string;
@@ -202,11 +202,11 @@ export interface HelperDocRow {
   by: string;
 }
 
-/** On a ticket's chat, the hand-off docs its helpers recorded (and the handovers guessed in their worktrees); none elsewhere. */
-export function helperDocRows(agent: Partial<Pick<Agent, 'sessionId' | 'ticketChat'>>, agents: readonly Pick<Agent, 'sessionId' | 'name' | 'ticket' | 'records' | 'guessedDoc'>[]): HelperDocRow[] {
-  if (agent.ticketChat !== true) return [];
+/** On a huddle's chat, the hand-off docs its helpers recorded (and the handovers guessed in their worktrees); none elsewhere. */
+export function helperDocRows(agent: Partial<Pick<Agent, 'sessionId' | 'huddleChat'>>, agents: readonly Pick<Agent, 'sessionId' | 'name' | 'huddle' | 'records' | 'guessedDoc'>[]): HelperDocRow[] {
+  if (agent.huddleChat !== true) return [];
   return agents
-    .filter((helper) => helper.ticket === agent.sessionId)
+    .filter((helper) => helper.huddle === agent.sessionId)
     .flatMap((helper) => docSection(helper).rows.map((row) => ({ key: `${helper.sessionId}:${row.key}`, path: row.item.path, sessionId: helper.sessionId, by: helper.name })));
 }
 

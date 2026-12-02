@@ -23,7 +23,7 @@ export function ZoomControls({
   ...view
 }: {
   nodeColor(node: Node): string;
-  /** Whether a node carries the minimap's mark of a tile with its own board inside (a ticket's). */
+  /** Whether a node carries the minimap's mark of a tile with its own board inside (a huddle's). */
   nodeMarked?(node: Node): boolean;
   grid: boolean;
   onGrid(): void;
@@ -89,8 +89,8 @@ function ZoomLevel({ onFit }: { onFit(): void }) {
 }
 
 /**
- * A board's minimap, the same on every level: the main board's and each ticket's own. Its colours come from the theme
- * variables `.board` and `.ticket-board` set.
+ * A board's minimap, the same on every level: the main board's and each huddle's own. Its colours come from the theme
+ * variables `.board` and `.huddle-board` set.
  */
 export const BoardMinimap = memo(function BoardMinimap({ nodeColor, nodeMarked, label }: { nodeColor(node: Node): string; nodeMarked?(node: Node): boolean; label: string }) {
   // The same function while what marks a node is: a new one draws every node on the minimap again.
@@ -119,7 +119,7 @@ function MarkedNode(props: MiniMapNodeProps) {
   const side = Math.min(width, height) * MARK_SHARE;
   const inset = side / 3;
   return (
-    <g data-testid="minimap-ticket-mark">
+    <g data-testid="minimap-huddle-mark">
       <MiniMapNode {...props} />
       <rect className="board-minimap-mark" x={x + width - side - inset} y={y + inset} width={side} height={side} rx={side / 4} ry={side / 4} />
     </g>

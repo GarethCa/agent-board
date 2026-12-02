@@ -220,7 +220,7 @@ describe('a fold whose pauses take a while', () => {
   function slowFold() {
     const db = new DatabaseSync(':memory:');
     migrate(db);
-    db.exec("INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height) VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200)");
+    db.exec("INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, board_id) VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200, (SELECT id FROM boards))");
     const zones = createZoneTable(db, () => {}, () => undefined, '/repos', '/groups');
     const crew = { now: ['a', 'b', 'c'].map((sessionId) => ({ sessionId, name: sessionId, zoneId: 'z', endedAt: null, state: 'idle' }) as Agent) };
     const pausing = new Map<string, () => void>();

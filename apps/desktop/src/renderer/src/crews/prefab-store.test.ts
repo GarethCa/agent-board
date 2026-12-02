@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryPrefab } from '@agent-board/daemon/protocol';
 
-const SOLO = { name: 'Solo agent', builtIn: true } as LibraryPrefab;
+const PLAIN = { name: 'Plain agent', builtIn: true } as LibraryPrefab;
 
 describe('the prefab store', () => {
   beforeEach(() => {
@@ -23,10 +23,10 @@ describe('the prefab store', () => {
     expect(prefabs).toHaveBeenCalledTimes(2);
     expect(currentPrefabs()).toEqual([]);
 
-    prefabs.mockResolvedValue({ prefabs: [SOLO] });
+    prefabs.mockResolvedValue({ prefabs: [PLAIN] });
     await vi.advanceTimersByTimeAsync(5000);
     expect(prefabs).toHaveBeenCalledTimes(3);
-    expect(currentPrefabs()).toEqual([SOLO]);
+    expect(currentPrefabs()).toEqual([PLAIN]);
 
     await vi.advanceTimersByTimeAsync(60_000);
     expect(prefabs).toHaveBeenCalledTimes(3);

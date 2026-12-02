@@ -134,6 +134,55 @@ describe("a zone's spacing, for what places and sizes its tiles", () => {
     expect(freeTileSlot(padding + width + padding, [{ ...first, ...EXPANDED_TILE_SIZE }], AGENT_TILE_SIZE, grid)).toEqual({ x: padding, y: first.y + EXPANDED_TILE_SIZE.height });
   });
 
+  it.each(ARRANGE_SPACINGS)("%s: a new tile keeps its grid's gap from a note beside its slot, and its characters' room from one above", (spacing) => {
+    const grid = zoneGrid(spacing);
+    const { tile: gap, lane } = SPACING_GAPS[spacing];
+    const first = freeTileSlot(1000, [], AGENT_TILE_SIZE, grid);
+    const note = { width: 100, height: 20 };
+    const withNote = (at: { x: number; y: number }) => freeTileSlot(1000, [], AGENT_TILE_SIZE, grid, [{ ...note, ...at }]);
+    // A gap away, beside, above or below, the first slot is still free.
+    expect(withNote({ x: first.x + width + gap, y: first.y })).toEqual(first);
+    expect(withNote({ x: first.x, y: first.y - lane - note.height })).toEqual(first);
+    expect(withNote({ x: first.x, y: first.y + height + gap })).toEqual(first);
+    // Nearer, it is not: the tile would touch the note, or the note would sit on its characters.
+    expect(withNote({ x: first.x + width + gap - 1, y: first.y })).not.toEqual(first);
+    expect(withNote({ x: first.x, y: first.y - PERCH_ROOM })).not.toEqual(first);
+    expect(withNote({ x: first.x, y: first.y + height + gap - 1 })).not.toEqual(first);
+  });
+
+  it.each(ARRANGE_SPACINGS)("%s: a new tile keeps its grid's gap from a note on its left", (spacing) => {
+    const grid = zoneGrid(spacing);
+    const { tile: gap } = SPACING_GAPS[spacing];
+    const first = freeTileSlot(1000, [], AGENT_TILE_SIZE, grid);
+    const second = { x: first.x + grid.column, y: first.y };
+    // A note over the first slot, ending a gap left of the second, leaves the second free; nearer, it takes it.
+    const note = (right: number) => ({ x: first.x, y: first.y, width: right - first.x, height: 20 });
+    expect(freeTileSlot(1000, [], AGENT_TILE_SIZE, grid, [note(second.x - gap)])).toEqual(second);
+    expect(freeTileSlot(1000, [], AGENT_TILE_SIZE, grid, [note(second.x - gap + 1)])).not.toEqual(second);
+  });
+
+  it.each(ARRANGE_SPACINGS)("%s: a new tile keeps no more than a normal tile gap from a card beside another tile, so it takes the slot under that tile", (spacing) => {
+    const grid = zoneGrid(spacing);
+    const first = freeTileSlot(1000, [], AGENT_TILE_SIZE, grid);
+    const under = { x: first.x, y: first.y + grid.row };
+    const tile = { ...first, width, height };
+    // Two columns wide, so the next free slot is under the tile, and a card taller than a row a tile gap right of it.
+    const zoneWidth = first.x + grid.column + width + SPACING_GAPS[spacing].padding;
+    const card = { x: first.x + width + TILE_GAP, y: first.y, width: 280, height: 220 };
+    expect(card.y + card.height).toBeGreaterThan(under.y - PERCH_ROOM);
+    expect(freeTileSlot(zoneWidth, [tile], AGENT_TILE_SIZE, grid, [card])).toEqual(under);
+    // Nearer the tile than a normal tile gap, it keeps the slot under the tile from it too.
+    expect(freeTileSlot(zoneWidth, [tile], AGENT_TILE_SIZE, grid, [{ ...card, x: first.x + width + Math.min(TILE_GAP, SPACING_GAPS[spacing].tile) - 1 }])).not.toEqual(under);
+  });
+
+  it.each(ARRANGE_SPACINGS)("%s: a new tile keeps no more than clear of another tile's room, which keeps its own gaps", (spacing) => {
+    const grid = zoneGrid(spacing);
+    const first = freeTileSlot(1000, [], AGENT_TILE_SIZE, grid);
+    // A room that ends just short of the next column's slot leaves that slot free, gap or not.
+    const room = { ...first, width: grid.column - 1, height };
+    expect(freeTileSlot(1000, [room], AGENT_TILE_SIZE, grid)).toEqual({ x: first.x + grid.column, y: first.y });
+  });
+
   it.each(ARRANGE_SPACINGS)("%s: a zone holds its tiles with its spacing's padding and tile gap round them", (spacing) => {
     const { padding, tile } = SPACING_GAPS[spacing];
     const tiles = [{ x: padding, y: padding + 24, width, height }];

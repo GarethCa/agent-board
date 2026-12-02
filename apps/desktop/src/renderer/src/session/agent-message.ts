@@ -36,16 +36,18 @@ export function isLong(text: string): boolean {
 export function messageKindLabel(from: MessageSender): string {
   if (from.kind === 'hand-off') return from.payload === undefined ? 'Hand-off' : `Hand-off · ${from.payload}`;
   if (from.kind === 'clock') return 'Scheduled run';
+  if (from.kind === 'intake') return 'Intake';
   if (from.kind === 'board') return 'Notice';
   return from.kind === 'reply' ? 'Reply' : 'Message';
 }
 
-/** Whether a message came from no agent: a clock's run, or the board's own notice. */
-export const fromNoAgent = (from: MessageSender): boolean => from.kind === 'clock' || from.kind === 'board';
+/** Whether a message came from no agent: a clock's run, an intake flow's item, or the board's own notice. */
+export const fromNoAgent = (from: MessageSender): boolean => from.kind === 'clock' || from.kind === 'intake' || from.kind === 'board';
 
-/** Who a message's bubble says it is from: "From" an agent, a clock by its name, the board by its own. */
+/** Who a message's bubble says it is from: "From" an agent, a clock by its name, an intake item by its source, the board by its own. */
 export function senderHead(from: MessageSender): string {
   if (from.kind === 'clock') return `Clock · ${from.name}`;
+  if (from.kind === 'intake') return `Intake · ${from.name}`;
   if (from.kind === 'board') return from.name;
   return `From ${from.name}`;
 }

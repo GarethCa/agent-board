@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentStart, ExternalSession, Shell, TilePosition, Zone } from '@agent-board/daemon/protocol';
 import { AGENT_TILE_SIZE, CHIP_SIZE, freeTileSlot, PERCH_ROOM, SPACING_GAPS, tileSlot, ZONE_PADDING, zoneGrid } from '@agent-board/daemon/board-layout';
-import { boardToArrange, drawnIn, drawsAsTicket, DRAGGED_TILE_Z_INDEX, EXPANDED_DRAG_HANDLE, holdsTiles, resizesFrom, savedMove, savedPlace, shellWithPane, tileNodeId, tileSubject, withTiles, type BoardNode } from './tiles';
+import { boardToArrange, drawnIn, DRAGGED_TILE_Z_INDEX, holdsHelpers, EXPANDED_DRAG_HANDLE, holdsTiles, resizesFrom, savedMove, savedPlace, shellWithPane, tileNodeId, tileSubject, withTiles, type BoardNode } from './tiles';
 import { EXPANDED_SIZE, expandTile } from './expanded';
 import type { TileNodeType } from './tile';
 import { itemNode } from './items/items';
@@ -20,6 +20,7 @@ const external = (id: string, zoneId: string | null, position: TilePosition | nu
 
 const start = (sessionId: string, zoneId: string | null, position: { x: number; y: number } | null = null): AgentStart => ({
   sessionId,
+  boardId: 'brd_test',
   zoneId,
   position,
   name: sessionId,
@@ -27,6 +28,7 @@ const start = (sessionId: string, zoneId: string | null, position: { x: number; 
   model: null,
   effort: null,
   spawnedBy: null,
+  huddleChat: false,
   steps: [{ kind: 'worktree', state: 'now', detail: null }],
   error: null,
   confirm: false,
@@ -307,12 +309,27 @@ describe('withTiles', () => {
 
   it('slots a tile with no place clear of the zone\'s board items', () => {
     const item = itemNode({
-      id: 'i', kind: 'issue', zoneId: 'z', ticket: null, x: 30, y: 40, width: 240, height: 112, z: 1, rotation: 0, data: {}, createdAt: '', updatedAt: '',
+      id: 'i', kind: 'issue', zoneId: 'z', huddle: null, boardId: 'brd_test', x: 30, y: 40, width: 240, height: 112, z: 1, rotation: 0, data: {}, createdAt: '', updatedAt: '',
     });
     const nodes = withTiles([zone('z'), item], [agent('a', 'z')], [], []);
 
     expect(tile(nodes, 'agent:a').position).not.toEqual(tileSlot(0, 800));
     expect(tile(nodes, 'agent:a').position).toEqual(tileSlot(1, 800));
+  });
+
+  it("slots a tile with no place a grid gap clear of a note, but right beside another tile's room", () => {
+    const first = tileSlot(0, 800);
+    const { height } = AGENT_TILE_SIZE;
+    const { tile: gap } = SPACING_GAPS.normal;
+    // A note one pixel into the gap below the first slot moves the tile on.
+    const note = itemNode({
+      id: 'i', kind: 'sticky', zoneId: 'z', huddle: null, boardId: 'brd_test', x: first.x, y: first.y + height + gap - 1, width: 100, height: 20, z: 1, rotation: 0, data: {}, createdAt: '', updatedAt: '',
+    });
+    expect(tile(withTiles([zone('z'), note], [agent('a', 'z')], [], []), 'agent:a').position).toEqual(tileSlot(1, 800));
+    // A tile's room ending in the gap before the next slot leaves that slot free.
+    const held = agent('held', 'z', { ...first, z: 1 });
+    const room = [{ id: 'agent:held', width: zoneGrid('normal').column - 1, height }];
+    expect(tile(withTiles([zone('z')], [held, agent('a', 'z')], [], [], new Map(), room), 'agent:a').position).toEqual(tileSlot(1, 800));
   });
 });
 
@@ -437,10 +454,10 @@ describe('withTiles: folded chips', () => {
   });
 });
 
-describe('withTiles: ticket tiles', () => {
+describe('withTiles: huddles', () => {
   const rows = { startup: null, undelivered: [], trustFolder: null, untypedPrompt: null, unsent: null, hooksSilent: false };
-  const chat = (zoneId: string | null = 'z', fields: Partial<Agent> = {}) => ({ ...agent('chat', zoneId), ...rows, ticketChat: true, ticket: null, state: 'idle', ...fields }) as Agent;
-  const helper = (sessionId: string, zoneId: string | null = 'z') => ({ ...agent(sessionId, zoneId), ticketChat: false, ticket: 'chat', spawnedBy: 'chat', state: 'running' }) as Agent;
+  const chat = (zoneId: string | null = 'z', fields: Partial<Agent> = {}) => ({ ...agent('chat', zoneId), ...rows, huddleChat: true, huddle: null, state: 'idle', ...fields }) as Agent;
+  const helper = (sessionId: string, zoneId: string | null = 'z') => ({ ...agent(sessionId, zoneId), huddleChat: false, huddle: 'chat', spawnedBy: 'chat', state: 'running' }) as Agent;
 
   it('holds the helpers in its chat’s zone inside the chat’s tile, in order, with no tiles of their own', () => {
     const [builder, reviewer] = [helper('builder'), helper('reviewer')];
@@ -450,7 +467,7 @@ describe('withTiles: ticket tiles', () => {
     expect(tile(nodes, 'agent:other').data).not.toHaveProperty('helpers');
   });
 
-  it('draws a ticket as one tile of an agent tile’s size, with no node for a helper it holds', () => {
+  it('draws a huddle as one tile of an agent tile’s size, with no node for a helper it holds', () => {
     const nodes = withTiles([zone('z')], [chat(), helper('builder'), helper('reviewer'), agent('other', 'z')], [], []);
     expect(tiles(nodes).map((node) => node.id)).toEqual(['agent:chat', 'agent:other']);
     expect(tile(nodes, 'agent:chat')).toMatchObject({ width: AGENT_TILE_SIZE.width, height: AGENT_TILE_SIZE.height });
@@ -479,27 +496,34 @@ describe('withTiles: ticket tiles', () => {
     expect(drawnIn(agents, 'gone')).toBe('gone');
   });
 
-  it('gives the helpers their tiles back while their chat draws as its usual tile, so none of them goes missing', () => {
+  it('gives the helpers their tiles back while a row the user must click takes their chat’s tile, which stays its huddle’s', () => {
     const builder = helper('builder');
     const silent = chat('z', { hooksSilent: true });
     const nodes = withTiles([zone('z')], [silent, builder], [], []);
     expect(tiles(nodes).map((node) => node.id)).toEqual(['agent:chat', 'agent:builder']);
-    expect(tile(nodes, 'agent:chat').data).not.toHaveProperty('helpers');
+    expect(tile(nodes, 'agent:chat').data.helpers).toEqual([]);
     expect(drawnIn([silent, builder], 'builder')).toBe('builder');
   });
 
-  it('draws a chat as its ticket’s card unless it starts or a row waits on the user’s click; a restart keeps the card', () => {
-    expect(drawsAsTicket(chat())).toBe(true);
-    expect(drawsAsTicket(chat('z', { state: 'stopped-by-restart' }))).toBe(true);
-    expect(drawsAsTicket(chat('z', { startup: { failed: false } as Agent['startup'] }))).toBe(false);
-    expect(drawsAsTicket(chat('z', { hooksSilent: true }))).toBe(false);
-    expect(drawsAsTicket(chat('z', { unsent: 'Hand-off' }))).toBe(false);
-    expect(drawsAsTicket(chat('z', { untypedPrompt: 'Go' }))).toBe(false);
-    expect(drawsAsTicket(chat('z', { trustFolder: '/code/app' }))).toBe(false);
-    expect(drawsAsTicket(chat('z', { undelivered: [{}] as Agent['undelivered'] }))).toBe(false);
+  it('draws a new huddle as its huddle’s tile from the moment it is an agent: starting, and before its first message', () => {
+    const starting = chat('z', { startup: { output: null, failed: false }, description: '' });
+    expect(tile(withTiles([zone('z')], [starting], [], []), 'agent:chat').data.helpers).toEqual([]);
+    const untyped = chat('z', { untypedPrompt: '', description: '' });
+    expect(tile(withTiles([zone('z')], [untyped], [], []), 'agent:chat').data.helpers).toEqual([]);
   });
 
-  it('never folds a ticket chat to a chip, however it ended', () => {
+  it('holds its helpers in its chat’s tile unless it starts or a row waits on the user’s click; a restart keeps them held', () => {
+    expect(holdsHelpers(chat())).toBe(true);
+    expect(holdsHelpers(chat('z', { state: 'stopped-by-restart' }))).toBe(true);
+    expect(holdsHelpers(chat('z', { startup: { failed: false } as Agent['startup'] }))).toBe(false);
+    expect(holdsHelpers(chat('z', { hooksSilent: true }))).toBe(false);
+    expect(holdsHelpers(chat('z', { unsent: 'Hand-off' }))).toBe(false);
+    expect(holdsHelpers(chat('z', { untypedPrompt: 'Go' }))).toBe(false);
+    expect(holdsHelpers(chat('z', { trustFolder: '/code/app' }))).toBe(false);
+    expect(holdsHelpers(chat('z', { undelivered: [{}] as Agent['undelivered'] }))).toBe(false);
+  });
+
+  it('never folds a huddle chat to a chip, however it ended', () => {
     const ended = { ...chat(), endedAt: '2026-01-01T00:00:00Z', state: 'done', shellSessionId: null, shellHarness: null } as Agent;
     expect(tile(withTiles([zone('z')], [ended], [], []), 'agent:chat').data.folded).toBeUndefined();
   });
@@ -508,7 +532,7 @@ describe('withTiles: ticket tiles', () => {
 describe('boardToArrange', () => {
   // Two zones, one holding a pinned tile; a pinned tile and a shell loose on the board; an external session's tile; a note in a zone.
   const note = itemNode({
-    id: 'n', kind: 'sticky', zoneId: 'z', ticket: null, x: 30, y: 40, width: 200, height: 100, z: 1, rotation: 0, data: {}, createdAt: '', updatedAt: '',
+    id: 'n', kind: 'sticky', zoneId: 'z', huddle: null, boardId: 'brd_test', x: 30, y: 40, width: 200, height: 100, z: 1, rotation: 0, data: {}, createdAt: '', updatedAt: '',
   });
   const nodes = withTiles(
     [zone('z'), zone('p', 1000), note],

@@ -7,9 +7,10 @@ import { agentNoteTethers, isTether, TETHER_EDGE_TYPE } from './agent-note-tethe
 
 const note = (id: string, sessionId: string, kind: BoardItem['kind'] = 'agent-note'): BoardItem => ({
   id,
+  boardId: 'brd_test',
   kind,
   zoneId: null,
-  ticket: null,
+  huddle: null,
   x: 0,
   y: 0,
   width: 272,

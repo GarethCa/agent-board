@@ -121,7 +121,7 @@ function host(options: { agentSessions?: string[]; zones?: { repoRoot: string; f
   const db = new DatabaseSync(':memory:');
   migrate(db);
   for (const [index, zone] of (options.zones ?? []).entries()) {
-    db.prepare("INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height) VALUES (?, ?, ?, 'z', '#000', 0, 0, 1, 1)").run(
+    db.prepare("INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, board_id) VALUES (?, ?, ?, 'z', '#000', 0, 0, 1, 1, (SELECT id FROM boards))").run(
       `zone-${index}`,
       zone.repoRoot,
       zone.folder ?? '',
@@ -192,7 +192,7 @@ describe('external sessions', () => {
     const [unsorted] = unsortedGroups(db);
     expect(external.list()[0]).toMatchObject({ id: 'codex:ses-1', harness: 'codex', zoneId: unsorted!.id, position: null });
 
-    db.prepare("INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height) VALUES ('late', ?, '', 'z', '#000', 0, 0, 1, 1)").run(repo);
+    db.prepare("INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, board_id) VALUES ('late', ?, '', 'z', '#000', 0, 0, 1, 1, (SELECT id FROM boards))").run(repo);
     expect(external.list()[0]!.zoneId).toBe('late');
   });
 

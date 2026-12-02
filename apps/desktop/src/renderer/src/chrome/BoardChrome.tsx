@@ -24,7 +24,7 @@ export interface BoardChromeProps extends CreateToolbarProps {
   /** Whether the board has loaded: until then only the board menu shows, with the daemon's status. */
   loaded: boolean;
   /**
-   * Whether a ticket's own board is shown, zoomed into from its tile: its breadcrumb takes the creation toolbar's place,
+   * Whether a huddle's own board is shown, zoomed into from its tile: its breadcrumb takes the creation toolbar's place,
    * and the main board's zones, zoom controls and welcome are not shown over it.
    */
   zoomedIn?: boolean;
@@ -64,7 +64,7 @@ export interface BoardChromeProps extends CreateToolbarProps {
   onOpenShell(shell: Shell): void;
   onError(action: string): (error: unknown) => void;
   minimapColor(node: Node): string;
-  /** Whether a node carries the minimap's mark of a tile with its own board (a ticket's). */
+  /** Whether a node carries the minimap's mark of a tile with its own board (a huddle's). */
   minimapMarked?(node: Node): boolean;
   /** Whether a drag snaps to the grid, and turns that on or off. */
   grid: boolean;

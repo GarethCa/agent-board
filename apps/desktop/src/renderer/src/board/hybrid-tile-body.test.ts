@@ -76,6 +76,12 @@ describe("an agent tile's body", () => {
     expect(render({ ...idle, purpose: null, issue: null, description: '' })).toMatch(/data-testid="tile-about" data-empty="true"[^>]*>No task yet</);
   });
 
+  it("leads a huddle's about line with its issue's id, its title the id's tooltip, as the issue's own chip had it", () => {
+    const html = renderToStaticMarkup(createElement(HybridTile, { id: 't1', tile: { label: idle.name, harness: idle.harness, agent: { ...idle, purpose: 'Make the checkout test pass' }, helpers: [] } } as never));
+    expect(html).toMatch(/data-testid="ticket-id" title="ACME-18 · Workbench light theme and brand assets"[^>]*>ACME-18</);
+    expect(html).not.toContain('data-testid="tile-issue"');
+  });
+
   it('says its status line over its task', () => {
     const html = render({ ...idle, status: { summary: 'Retry fix in', progress: null, updatedAt: AT, setBy: null } });
     expect(html).toContain('>Retry fix in<');

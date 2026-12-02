@@ -1,19 +1,21 @@
 // The board as the agent-facing CLI and MCP see it (ADR-0010): one module both call, over the daemon methods the app
 // uses (plus `board.identify` and `board.setStatus`). Refs, resolving them, and each view as text and as JSON.
 import { cronWords } from './cron.ts';
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
-import { homedir, userInfo } from 'node:os';
-import { resolve as resolvePath } from 'node:path';
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir, userInfo } from 'node:os';
+import { join, resolve as resolvePath } from 'node:path';
 import { BOARD_DATA_DIR_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from './board-env.ts';
 import type { AskSpec, PlanSpec } from './asks.ts';
 import { oneLine } from './terminal-input.ts';
-import { helpersOf } from './ticket-tiles.ts';
+import { helpersOf } from './huddles.ts';
 import { connectDaemon, DaemonRpcError, type DaemonClient } from './client.ts';
 import { shortCommit } from './gate-rules.ts';
 import { daemonPaths, defaultDataDir } from './paths.ts';
 import {
   BOARD_ERROR,
   DEFAULT_ASK_WAIT_MS,
+  needsYouKind,
+  type BoardSummary as BoardRecord,
   FIRST_PROMPT,
   type Agent,
   type CrewPrefab,
@@ -61,7 +63,8 @@ import {
   type WaitState,
   type Zone,
   type WorkCategoryParams,
-  type TicketWatchChange,
+  type HuddleWatchChange,
+  type NewAgentsOn,
   type PrefabAssumption,
   type PrefabDraft,
   prefabDraftLink,
@@ -72,7 +75,7 @@ import {
   ALERT_INTERVAL_MS,
   restsFinished,
 } from './protocol.ts';
-import { ticketWatchOf, watchesSummary } from './ticket-watches.ts';
+import { huddleWatchOf, watchesSummary } from './huddle-watches.ts';
 import { cutText, plural, tildify } from './text-words.ts';
 import { characterReading, type CharacterReading, type CharacterSet } from './character.ts';
 import { WORK_CATEGORY_LABELS, workCategory } from './work-category.ts';
@@ -212,32 +215,32 @@ export async function readBoard(client: DaemonClient): Promise<Board> {
 }
 
 /**
- * The board, with the items on the caller's ticket's own board as well: what the card commands (queue, steps, to-do)
- * resolve a ref or title on, so a ticket's agents reach a card on their ticket's board as one on the main board.
+ * The board, with the items on the caller's huddle's own board as well: what the card commands (queue, steps, to-do)
+ * resolve a ref or title on, so a huddle's agents reach a card on their huddle's board as one on the main board.
  */
 export async function readCards(session: Pick<BoardSession, 'client' | 'caller'>): Promise<Board> {
   const board = await readBoard(session.client);
-  const ticket = callerTicket(board, session.caller);
-  return ticket === null ? board : { ...board, items: [...board.items, ...(await session.client.call('item.list', { ticket }))] };
+  const huddle = callerHuddle(board, session.caller);
+  return huddle === null ? board : { ...board, items: [...board.items, ...(await session.client.call('item.list', { huddle }))] };
 }
 
 /**
- * The board, with the items on every ticket's own board as well: what the layout commands (move, note, shape) resolve a
+ * The board, with the items on every huddle's own board as well: what the layout commands (move, note, shape) resolve a
  * ref on, so an agent moves or edits a note wherever it is, as it moves any tile.
  */
 export async function readEveryBoard(client: DaemonClient): Promise<Board> {
   const board = await readBoard(client);
-  const tickets = board.agents.filter((agent) => agent.ticketChat).map((agent) => agent.sessionId);
-  const nested = await Promise.all(tickets.map((ticket) => client.call('item.list', { ticket })));
+  const huddles = board.agents.filter((agent) => agent.huddleChat).map((agent) => agent.sessionId);
+  const nested = await Promise.all(huddles.map((huddle) => client.call('item.list', { huddle })));
   return { ...board, items: [...board.items, ...nested.flat()] };
 }
 
-/** The ticket whose own board the caller is on: its own if it is a ticket's chat, its chat's if it is a helper. */
-export function callerTicket(board: Board, caller: BoardCaller | null): string | null {
+/** The huddle whose own board the caller is on: its own if it is a huddle's chat, its chat's if it is a helper. */
+export function callerHuddle(board: Board, caller: BoardCaller | null): string | null {
   if (caller?.kind !== 'agent') return null;
   const agent = board.agents.find((each) => each.sessionId === caller.sessionId);
   if (agent === undefined) return null;
-  return agent.ticketChat ? agent.sessionId : agent.ticket;
+  return agent.huddleChat ? agent.sessionId : agent.huddle;
 }
 
 export const REF_KINDS = ['zone', 'agent', 'shell', 'edge', 'item', 'connector'] as const;
@@ -264,8 +267,13 @@ export class BoardRefs {
   readonly board: Board;
   private readonly refs = new Map<string, string>();
 
-  constructor(board: Board) {
+  /** With `shared`, its refs, worked out on every board, so a ref reads the same in a list of one board as of all. */
+  constructor(board: Board, shared?: BoardRefs) {
     this.board = board;
+    if (shared !== undefined) {
+      this.refs = shared.refs;
+      return;
+    }
     for (const kind of REF_KINDS) {
       const ids = this.objects(kind).map(idOf);
       for (const id of ids) {
@@ -274,6 +282,30 @@ export class BoardRefs {
         this.refs.set(`${kind}:${id}`, `${kind}:${id.slice(0, length)}`);
       }
     }
+  }
+
+  /**
+   * The same refs over only what is on board `boardId`: its zones, agents, shells and items (a huddle board's too), the
+   * edges between its agents, and the connectors with an end on it (a line never joins two boards, ADR-0030).
+   */
+  on(boardId: string): BoardRefs {
+    const { zones, agents, shells, edges, items, connectors } = this.board;
+    const onIt = <T extends { boardId: string }>(rows: T[]) => rows.filter((row) => row.boardId === boardId);
+    const here = { zones: onIt(zones), agents: onIt(agents), shells: onIt(shells), items: onIt(items) };
+    const ids = new Set<string>([
+      ...here.zones.map((zone) => zone.id),
+      ...here.agents.map((agent) => agent.sessionId),
+      ...here.shells.map((shell) => shell.id),
+      ...here.items.map((item) => item.id),
+    ]);
+    return new BoardRefs(
+      {
+        ...here,
+        edges: edges.filter((edge) => ids.has(edge.from) || ids.has(edge.to)),
+        connectors: connectors.filter((connector) => ids.has(connector.from.id) || ids.has(connector.to.id)),
+      },
+      this,
+    );
   }
 
   /** The ref of the object `id` of `kind`, or its id as is for one not on the board. */
@@ -508,8 +540,8 @@ function agentJson(refs: BoardRefs, agent: Agent, caller: BoardCaller | null) {
     issue: agent.issue,
     pullRequests: agent.pullRequests.map(({ number, url, state }) => ({ number, url, state })),
     spawnedBy: agent.spawnedBy === null ? null : refs.of('agent', agent.spawnedBy),
-    ticketChat: agent.ticketChat,
-    ticket: agent.ticket === null ? null : refs.of('agent', agent.ticket),
+    huddleChat: agent.huddleChat,
+    huddle: agent.huddle === null ? null : refs.of('agent', agent.huddle),
     orphanedFrom: agent.orphanedFrom === null ? null : { ref: refs.of('agent', agent.orphanedFrom.sessionId), name: agent.orphanedFrom.name },
   };
 }
@@ -574,28 +606,28 @@ function unsentLabel(agent: Agent): string {
   return `, ${what} not sent`;
 }
 
-/** An agent in a line. `helpers`, for a ticket's chat, is how many helpers its ticket has. */
+/** An agent in a line. `helpers`, for a huddle's chat, is how many helpers its huddle has. */
 function agentLine(refs: BoardRefs, agent: Agent, caller: BoardCaller | null, helpers?: number): string {
   const you = isCaller(caller, 'agent', agent.sessionId) ? YOU : '';
   const finished = agent.workFinishedAt === null ? '' : ', finished';
   const role = roleLabel(agent);
-  const ticket = agent.ticketChat ? `  (ticket, ${plural(helpers ?? 0, 'helper')})` : '';
-  return `${refs.of('agent', agent.sessionId)}  ${agent.name}  [${agent.state}${finished}${unsentLabel(agent)}]${role === null ? '' : `  (${role})`}${ticket}  ${agentDoing(agent)}${you}`;
+  const huddle = agent.huddleChat ? `  (huddle, ${plural(helpers ?? 0, 'helper')})` : '';
+  return `${refs.of('agent', agent.sessionId)}  ${agent.name}  [${agent.state}${finished}${unsentLabel(agent)}]${role === null ? '' : `  (${role})`}${huddle}  ${agentDoing(agent)}${you}`;
 }
 
-/** What marks a helper's line, under its ticket's chat. */
+/** What marks a helper's line, under its huddle's chat. */
 const HELPER_MARK = '  └ ';
 
 /**
- * The agents in lines, each ticket's helpers under its chat: those whose chat isn't among `agents` keep their place.
+ * The agents in lines, each huddle's helpers under its chat: those whose chat isn't among `agents` keep their place.
  * `tail` ends each line.
  */
 function agentLines(refs: BoardRefs, agents: readonly Agent[], caller: BoardCaller | null, tail: (agent: Agent) => string = () => ''): string[] {
-  const chats = new Set(agents.filter((agent) => agent.ticketChat).map((agent) => agent.sessionId));
-  const nested = (agent: Agent) => agent.ticket !== null && chats.has(agent.ticket);
+  const chats = new Set(agents.filter((agent) => agent.huddleChat).map((agent) => agent.sessionId));
+  const nested = (agent: Agent) => agent.huddle !== null && chats.has(agent.huddle);
   return agents.flatMap((agent) => {
     if (nested(agent)) return [];
-    const helpers = agent.ticketChat ? helpersOf(agents, agent.sessionId) : [];
+    const helpers = agent.huddleChat ? helpersOf(agents, agent.sessionId) : [];
     return [
       `${agentLine(refs, agent, caller, helpersOf(refs.board.agents, agent.sessionId).length)}${tail(agent)}`,
       ...helpers.map((helper) => `${HELPER_MARK}${agentLine(refs, helper, caller)}${tail(helper)}`),
@@ -681,21 +713,21 @@ function connectorZone(refs: BoardRefs, connector: Connector): string | null {
   return null;
 }
 
-/** The ticket whose own board a connector is on (both its ends are), or null for the main board. */
-function connectorTicket(refs: BoardRefs, connector: Connector): string | null {
+/** The huddle whose own board a connector is on (both its ends are), or null for the main board. */
+function connectorHuddle(refs: BoardRefs, connector: Connector): string | null {
   const { type, id } = connector.from;
-  const ticket = type === 'item' ? refs.board.items.find((each) => each.id === id)?.ticket : undefined;
-  return typeof ticket === 'string' ? ticket : null;
+  const huddle = type === 'item' ? refs.board.items.find((each) => each.id === id)?.huddle : undefined;
+  return typeof huddle === 'string' ? huddle : null;
 }
 
 /** The connectors listed under the zone `zoneId` (null for loose) on the main board. */
 export function connectorsIn(refs: BoardRefs, zoneId: string | null): Connector[] {
-  return refs.board.connectors.filter((connector) => connectorTicket(refs, connector) === null && connectorZone(refs, connector) === zoneId);
+  return refs.board.connectors.filter((connector) => connectorHuddle(refs, connector) === null && connectorZone(refs, connector) === zoneId);
 }
 
-/** The connectors on the ticket `ticket`'s own board. */
-export function connectorsOnTicket(refs: BoardRefs, ticket: string): Connector[] {
-  return refs.board.connectors.filter((connector) => connectorTicket(refs, connector) === ticket);
+/** The connectors on the huddle `huddle`'s own board. */
+export function connectorsOnHuddle(refs: BoardRefs, huddle: string): Connector[] {
+  return refs.board.connectors.filter((connector) => connectorHuddle(refs, connector) === huddle);
 }
 
 export function zoneLine(refs: BoardRefs, zone: Zone): string {
@@ -703,7 +735,7 @@ export function zoneLine(refs: BoardRefs, zone: Zone): string {
 }
 
 /** `identify`: the caller's tile and zone, or that it is outside any session. */
-export function identifyView(refs: BoardRefs, caller: BoardCaller | null, socketPath: string, face: ReadFace = 'cli'): BoardView {
+export function identifyView(refs: BoardRefs, caller: BoardCaller | null, socketPath: string, face: ReadFace = 'cli', boards: BoardRecord[] = []): BoardView {
   if (caller === null) {
     return {
       text: [
@@ -720,6 +752,8 @@ export function identifyView(refs: BoardRefs, caller: BoardCaller | null, socket
       : refs.board.shells.find((shell) => shell.id === caller.tileId);
   const what = caller.side === 'agent' ? 'an agent' : caller.kind === 'agent' ? "a shell in the agent's window" : 'a shell tile';
   const lines = [`you      ${refs.of(caller.kind, caller.tileId)}  ${caller.name}  (${what})`];
+  const board = boards.find((each) => each.id === caller.boardId);
+  lines.push(`board    ${board === undefined ? caller.boardId : `${board.name}  ${board.id}`}`);
   lines.push(`zone     ${zone === undefined ? 'none: your tile is loose on the board' : zoneLine(refs, zone)}`);
   if (caller.side === 'agent' && tile !== undefined) {
     const agent = tile as Agent;
@@ -743,6 +777,7 @@ export function identifyView(refs: BoardRefs, caller: BoardCaller | null, socket
         orchestrates: caller.orchestrates,
         role: caller.side === 'agent' && tile !== undefined ? roleLabel(tile as Agent) : null,
         character: caller.side === 'agent' && tile !== undefined ? characterReading(tile as Agent) : null,
+        board: { id: caller.boardId, name: board?.name ?? null },
         zone: zone === undefined ? null : zoneJson(refs, zone),
       },
       socket: socketPath,
@@ -803,16 +838,16 @@ function treeZone(refs: BoardRefs, caller: BoardCaller | null, zone: string | un
 /**
  * `tree`: the caller's zone (or the one `zone` names) with its tiles and items, its hibernated, ended and finished
  * agents folded into a count line; with `all`, or for a caller in no zone, every zone with everything in it, then what
- * is loose on the board. Then what is on each ticket's own board it was read with (the caller's, from `readCards`).
+ * is loose on the board. Then what is on each huddle's own board it was read with (the caller's, from `readCards`).
  */
 export function treeView(refs: BoardRefs, caller: BoardCaller | null, options: { zone?: string; face?: ReadFace } = {}): BoardView {
   const scope = treeZone(refs, caller, options.zone);
   const face = options.face ?? 'cli';
   const { agents, shells } = refs.board;
   const zones = scope === null ? refs.board.zones : refs.board.zones.filter((zone) => zone.id === scope);
-  const items = refs.board.items.filter((item) => typeof item.ticket !== 'string');
-  const tickets = [...new Set(refs.board.items.flatMap((item) => (typeof item.ticket === 'string' ? [item.ticket] : [])))];
-  const onTicket = (ticket: string) => refs.board.items.filter((item) => item.ticket === ticket);
+  const items = refs.board.items.filter((item) => typeof item.huddle !== 'string');
+  const huddles = [...new Set(refs.board.items.flatMap((item) => (typeof item.huddle === 'string' ? [item.huddle] : [])))];
+  const onHuddle = (huddle: string) => refs.board.items.filter((item) => item.huddle === huddle);
   const sections = [...zones.map((zone) => zone.id), ...(scope === null ? [null] : [])].map((zoneId) => {
     const inZone = <T extends { zoneId: string | null }>(list: T[]) => list.filter((each) => each.zoneId === zoneId);
     return { zoneId, agents: inZone(agents), shells: inZone(shells), items: inZone(items), connectors: connectorsIn(refs, zoneId) };
@@ -832,10 +867,10 @@ export function treeView(refs: BoardRefs, caller: BoardCaller | null, options: {
     lines.push(zone === undefined ? 'loose on the board' : zoneLine(refs, zone));
     lines.push(...(rows.length === 0 ? ['(empty)'] : rows).map((row) => `  ${row}`));
   }
-  for (const ticket of tickets) {
-    lines.push(`on ${ticketBoardName(refs, ticket)}`);
-    lines.push(...onTicket(ticket).map((item) => `  ${itemLine(refs, item)}`));
-    lines.push(...connectorsOnTicket(refs, ticket).map((connector) => `  ${connectorLine(refs, connector)}`));
+  for (const huddle of huddles) {
+    lines.push(`on ${huddleBoardName(refs, huddle)}`);
+    lines.push(...onHuddle(huddle).map((item) => `  ${itemLine(refs, item)}`));
+    lines.push(...connectorsOnHuddle(refs, huddle).map((connector) => `  ${connectorLine(refs, connector)}`));
   }
   const looseSection = sections.find((section) => section.zoneId === null);
   const others = refs.board.zones.length - zones.length;
@@ -861,10 +896,10 @@ export function treeView(refs: BoardRefs, caller: BoardCaller | null, options: {
         items: looseSection?.items.map((item) => itemJson(refs, item)) ?? [],
         connectors: looseSection?.connectors.map((connector) => connectorJson(refs, connector)) ?? [],
       },
-      ticketBoards: tickets.map((ticket) => ({
-        ticket: refs.of('agent', ticket),
-        items: onTicket(ticket).map((item) => itemJson(refs, item)),
-        connectors: connectorsOnTicket(refs, ticket).map((connector) => connectorJson(refs, connector)),
+      huddleBoards: huddles.map((huddle) => ({
+        huddle: refs.of('agent', huddle),
+        items: onHuddle(huddle).map((item) => itemJson(refs, item)),
+        connectors: connectorsOnHuddle(refs, huddle).map((connector) => connectorJson(refs, connector)),
       })),
     },
   };
@@ -896,15 +931,15 @@ export function shellsView(refs: BoardRefs, caller: BoardCaller | null): BoardVi
   };
 }
 
-/** Where an item is: on a ticket's own board, in a zone, or loose on the main board. */
-export function itemPlace(refs: BoardRefs, item: Pick<BoardItem, 'zoneId' | 'ticket'>): string {
-  return typeof item.ticket === 'string' ? `(on ${ticketBoardName(refs, item.ticket)})` : inZone(refs, item.zoneId);
+/** Where an item is: on a huddle's own board, in a zone, or loose on the main board. */
+export function itemPlace(refs: BoardRefs, item: Pick<BoardItem, 'zoneId' | 'huddle'>): string {
+  return typeof item.huddle === 'string' ? `(on ${huddleBoardName(refs, item.huddle)})` : inZone(refs, item.zoneId);
 }
 
-/** A ticket's own board by its chat's ref and name: `agent:ab12 Fix login's ticket board`. */
-export function ticketBoardName(refs: BoardRefs, ticket: string): string {
-  const chat = refs.board.agents.find((each) => each.sessionId === ticket);
-  return `${refs.of('agent', ticket)}${chat === undefined ? '' : ` ${chat.name}`}'s ticket board`;
+/** A huddle's own board by its chat's ref and name: `agent:ab12 Fix login's huddle board`. */
+export function huddleBoardName(refs: BoardRefs, huddle: string): string {
+  const chat = refs.board.agents.find((each) => each.sessionId === huddle);
+  return `${refs.of('agent', huddle)}${chat === undefined ? '' : ` ${chat.name}`}'s huddle board`;
 }
 
 export function inZone(refs: BoardRefs, zoneId: string | null): string {
@@ -977,12 +1012,127 @@ export function edgesView(refs: BoardRefs): BoardView {
   };
 }
 
+/** The boards, and the one a list shows unless asked for all: the caller's, else (outside a session) the one the app opens on. */
+export interface BoardList {
+  boards: BoardRecord[];
+  mine: string;
+}
+
+export async function readBoardList(session: Pick<BoardSession, 'client' | 'caller'>): Promise<BoardList> {
+  const boards = await session.client.call('boards.summary');
+  return { boards, mine: session.caller?.boardId ?? boards.find((board) => board.open)?.id ?? '' };
+}
+
+/** What a list shows: the caller's board, or with `all` every board, each under its heading. */
+export interface ListScope extends BoardList {
+  all: boolean;
+  face?: ReadFace;
+  /** How to see every board, where the list has no `all` of its own: the end of its "more on other boards" line. */
+  widen?: string;
+}
+
+const ALL_BOARDS: Record<ReadFace, string> = { cli: 'use --all', mcp: 'use `all: true`' };
+
+/** `<name>  <id>`, and `(yours)` for the board the caller's lists show. */
+function boardHeading(board: BoardRecord, mine: string): string {
+  return `board ${board.name}  ${board.id}${board.id === mine ? '  (yours)' : ''}`;
+}
+
+/**
+ * `view` of the caller's board, with a line counting what other boards hold of it (`count`), so nothing seems to have
+ * gone; with `all`, `view` of every board under its heading.
+ */
+export function perBoard(refs: BoardRefs, scope: ListScope, view: (refs: BoardRefs) => BoardView, count: (refs: BoardRefs) => number): BoardView {
+  if (!scope.all) {
+    const mine = refs.on(scope.mine);
+    const shown = view(mine);
+    const more = count(refs) - count(mine);
+    if (more <= 0) return shown;
+    return { text: `${shown.text}\n${more} more on other boards: ${scope.widen ?? ALL_BOARDS[scope.face ?? 'cli']}.`, json: shown.json };
+  }
+  const groups = scope.boards.map((board) => ({ board, view: view(refs.on(board.id)) }));
+  return {
+    text: groups.map(({ board, view: shown }) => [boardHeading(board, scope.mine), ...shown.text.split('\n').map((line) => `  ${line}`)].join('\n')).join('\n'),
+    json: { boards: groups.map(({ board, view: shown }) => ({ id: board.id, name: board.name, yours: board.id === scope.mine, view: shown.json })) },
+  };
+}
+
+/** How many zones, tiles and items a board view holds: what `tree` counts on other boards. */
+function everythingOn(refs: BoardRefs): number {
+  const { zones, agents, shells, items } = refs.board;
+  return zones.length + agents.length + shells.length + items.length;
+}
+
+/**
+ * `tree` across boards: the caller's board (a zone named is shown on its own board), or with `all` every board whole.
+ */
+export function boardTreeView(refs: BoardRefs, caller: BoardCaller | null, scope: ListScope, zone?: string): BoardView {
+  const face = scope.face ?? 'cli';
+  if (scope.all) {
+    if (zone !== undefined && zone !== 'all') throw new BoardError('a zone is on one board: give the zone or all the boards, not both');
+    return perBoard(refs, scope, (shown) => treeView(shown, caller, { zone: 'all', face }), everythingOn);
+  }
+  const named = zone === undefined || zone === 'all' ? undefined : refs.resolve(zone, caller);
+  const mine = named?.kind === 'zone' ? named.zone.boardId : scope.mine;
+  return perBoard(refs, { ...scope, mine }, (shown) => treeView(shown, caller, { zone, face }), everythingOn);
+}
+
+/** `boards`: each board with its id, its agents and how many of them wait on the user; the caller's marked. */
+export function boardsView(refs: BoardRefs, list: BoardList): BoardView {
+  const rows = list.boards.map((board) => {
+    const agents = refs.board.agents.filter((agent) => agent.boardId === board.id);
+    // The inbox's own rule, as it shows by default: only what an agent asks for, never a finished turn.
+    const needsYou = agents.filter((agent) => needsYouKind(agent, 'explicit') !== null).length;
+    return { board, agents: agents.length, needsYou };
+  });
+  const words = ({ board, agents, needsYou }: (typeof rows)[number]) =>
+    [
+      `${board.id}  ${board.name}`,
+      plural(agents, 'agent'),
+      ...(needsYou === 0 ? [] : [`${needsYou} need${needsYou === 1 ? 's' : ''} you`]),
+      ...(board.muted ? ['muted'] : []),
+      ...(board.paused ? ['paused'] : []),
+      ...(board.id === list.mine ? ['(yours)'] : []),
+    ].join('  ');
+  return {
+    text: rows.length === 0 ? 'No boards.' : rows.map(words).join('\n'),
+    json: rows.map(({ board, agents, needsYou }) => ({
+      id: board.id,
+      name: board.name,
+      agents,
+      needsYou,
+      muted: board.muted,
+      paused: board.paused,
+      yours: board.id === list.mine,
+    })),
+  };
+}
+
+/**
+ * The board `text` names: its whole id, else its name, case ignored. Throws `BoardError` for none, or for a name more
+ * than one board has, listing them.
+ */
+export function resolveBoard(boards: BoardRecord[], text: string): BoardRecord {
+  const wanted = text.trim();
+  const byId = boards.find((board) => board.id === wanted);
+  if (byId !== undefined) return byId;
+  const byName = boards.filter((board) => board.name.toLowerCase() === wanted.toLowerCase());
+  if (byName.length === 1) return byName[0]!;
+  const listed = (matches: BoardRecord[]) => matches.map((board) => `  ${board.id}  ${board.name}`).join('\n');
+  if (byName.length > 1) throw new BoardError(`${byName.length} boards are called ${JSON.stringify(wanted)}; give one's id:\n${listed(byName)}`);
+  throw new BoardError(`no board is called ${JSON.stringify(wanted)}. The boards are:\n${listed(boards)}`);
+}
+
 /**
  * The edges into and out of the caller's agent, from its side: who it hands off to, and who hands off to it, with
- * their states. Outside an agent, every edge.
+ * their states. Outside an agent, the edges on `list`'s board, as `edges` lists them.
  */
-export function connectionsView(refs: BoardRefs, caller: BoardCaller | null, face: ReadFace = 'cli'): BoardView {
-  if (caller === null || caller.kind !== 'agent') return edgesView(refs);
+export function connectionsView(refs: BoardRefs, caller: BoardCaller | null, face: ReadFace = 'cli', list?: BoardList): BoardView {
+  if (caller === null || caller.kind !== 'agent') {
+    if (list === undefined) return edgesView(refs);
+    const widen = face === 'mcp' ? 'use `list_edges` with `all: true`' : 'use `agent-board edges --all`';
+    return perBoard(refs, { ...list, all: false, face, widen }, edgesView, (shown) => shown.board.edges.length);
+  }
   const id = caller.tileId;
   const out = refs.board.edges.filter((edge) => edge.from === id);
   const into = refs.board.edges.filter((edge) => edge.to === id);
@@ -1341,6 +1491,8 @@ export interface NewAgentOptions {
   prompt: string;
   /** A zone ref; the caller's zone without. */
   zone?: string;
+  /** A board's name or id: it starts in a zone there (the caller's, if it is there; else the board's only zone). */
+  board?: string;
   harness?: string;
   model?: string;
   /** Its reasoning effort, as typed: the daemon checks it is one its harness takes. */
@@ -1348,6 +1500,10 @@ export interface NewAgentOptions {
   role?: string;
   /** Start it without its role's template: its first message is exactly `prompt`. */
   noTemplate?: boolean;
+  /** A plain tile, in no huddle and with none of its own (`startPlace`). */
+  solo?: boolean;
+  /** A huddle of its own on the main board, whatever the caller's huddle puts its starts on (`startPlace`). */
+  onBoard?: boolean;
   name?: string;
   /** In a group, the absolute path of the repo (or a folder in one) to cut its worktree from. */
   repo?: string;
@@ -1442,6 +1598,24 @@ function launchSettingsWords(agent: Agent): string {
   return `Launch settings: ${launchSettingNames(agent.launchSettings) ?? 'none of its own'}.`;
 }
 
+/**
+ * The zone a new agent on `board` starts in: the zone named (which must be there), else none on the caller's own board
+ * (it starts beside the caller, as without `--board`), else the board's only zone. Throws `BoardError` naming its zones
+ * when it has several, or saying it has none.
+ */
+function zoneOnBoard(refs: BoardRefs, board: BoardRecord, named: string | undefined, caller: BoardCaller | null): string | undefined {
+  const zones = refs.board.zones.filter((zone) => zone.boardId === board.id);
+  if (named !== undefined) {
+    if (zones.some((zone) => zone.id === named)) return named;
+    throw new BoardError(`${refs.of('zone', named)} is not on board ${board.name}`);
+  }
+  if (caller?.boardId === board.id) return undefined;
+  if (zones.length === 1) return zones[0]!.id;
+  if (zones.length === 0) throw new BoardError(`board ${board.name} has no zone yet, and an agent starts in a zone there: ask the user to add one in the app`);
+  const listed = zones.map((zone) => `${refs.of('zone', zone.id)} ${zone.name}`).join(', ');
+  throw BoardError.flagged(`board ${board.name} has ${zones.length} zones: name one with --zone (${listed})`);
+}
+
 /** `new`: starts an agent as the caller, an orchestrator. */
 export async function newAgent(session: BoardSession, options: NewAgentOptions): Promise<BoardView> {
   const { caller, token, refs } = await orchestratingCaller(session);
@@ -1451,12 +1625,16 @@ export async function newAgent(session: BoardSession, options: NewAgentOptions):
     if (object.kind !== 'zone') throw new BoardError(`${options.zone} is a ${object.kind}, not a zone`);
     zoneId = object.zone.id;
   }
+  if (options.board !== undefined) zoneId = zoneOnBoard(refs, resolveBoard((await readBoardList(session)).boards, options.board), zoneId, caller);
   // An agent's ref names its branch: a reviewer starts from its implementer's tip. A reviewer's names the branch it
   // reviews, so a follow-up can be based on the reviewer before it.
   let baseBranch = options.base;
   let repo = options.repo;
+  // The agent whose branch it starts from: a reviewer of a huddle agent's branch goes inside that huddle.
+  let baseAgent: string | undefined;
   if (baseBranch !== undefined && /^agent:|^me$/.test(baseBranch)) {
     const agent = resolveAgent(refs, baseBranch, caller);
+    baseAgent = agent.sessionId;
     if (agent.detached) {
       throw BoardError.flagged(`${options.base} is on a detached HEAD (last on ${agent.branch}): check a branch out there to start from, or name a branch with --base`, `${options.base} is on a detached HEAD (last on ${agent.branch}): check a branch out there to start from, or name a branch with \`base\``);
     }
@@ -1475,6 +1653,10 @@ export async function newAgent(session: BoardSession, options: NewAgentOptions):
     ...(options.effort === undefined ? {} : { effort: options.effort as Effort }),
     ...(options.role === undefined ? {} : { role: options.role }),
     ...(options.noTemplate === true ? { noTemplate: true } : {}),
+    // Where it goes is the daemon's to say (`startPlace`), from these and the caller's huddle.
+    ...(options.solo === true ? { solo: true } : {}),
+    ...(options.onBoard === true ? { onBoard: true } : {}),
+    ...(baseAgent === undefined ? {} : { baseAgent }),
     ...(options.name === undefined ? {} : { name: options.name }),
     ...(repo === undefined ? {} : { repo }),
     ...(options.branch === undefined ? {} : { branch: options.branch }),
@@ -1556,7 +1738,7 @@ function memberLine(member: PrefabMember, width: number): string {
 /** A crew prefab in a few lines: its name and what it is for, its round limit, and its members. */
 function prefabLines(prefab: CrewPrefab): string {
   const width = Math.max(...prefab.members.map((member) => member.id.length));
-  const tiles = prefab.onBoard === 'tiles' ? ', drawn as member tiles' : prefab.onBoard === 'ticket' ? ', drawn as a ticket tile: its first member is the chat' : '';
+  const tiles = prefab.onBoard === 'tiles' ? ', drawn as member tiles' : prefab.onBoard === 'huddle' ? ', drawn as a huddle: its first member is the chat' : '';
   return [
     `${prefab.name}${prefab.purpose === '' ? '' : `: ${prefab.purpose}`}`,
     `  At most ${prefab.roundLimit} review ${prefab.roundLimit === 1 ? 'round' : 'rounds'}${tiles}.`,
@@ -1598,15 +1780,21 @@ export async function prefabView(session: BoardSession, name: string): Promise<B
   return { text: `${prefabLines(prefab)}\n\n${prefabFile(prefab)}`, json: prefab };
 }
 
-/** `prefab export`: writes the prefab's `.crew.json` file to `out` (a file named after it, here, without), never over one. */
+/**
+ * `prefab export`: writes the prefab's `.crew.json` file to `out`, never over one. Without, a file named after it in a
+ * fresh temp folder: never the folder it runs in, which is often a checkout that a stray file would dirty.
+ */
 export async function exportPrefab(session: BoardSession, name: string, out: string | undefined): Promise<BoardView> {
   const prefab = await libraryPrefab(session, name);
-  const path = out ?? resolvePath(process.cwd(), prefabFileName(prefab));
+  let path = out;
   try {
+    path ??= join(mkdtempSync(join(tmpdir(), 'agent-board-prefab-')), prefabFileName(prefab));
     writeFileSync(path, prefabFile(prefab), { flag: 'wx' });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    throw new BoardError(code === 'EEXIST' ? `${tilde(path)} exists already: give another --out` : `can't write ${tilde(path)}: ${(error as Error).message}`);
+    // No path yet: the temp folder itself could not be made.
+    const where = tilde(path ?? tmpdir());
+    throw new BoardError(code === 'EEXIST' ? `${where} exists already: give another --out` : `can't write ${where}: ${(error as Error).message}`);
   }
   return { text: `Wrote ${prefab.name} to ${tilde(path)}. Anyone can add it with \`agent-board prefab import\`.`, json: { prefab: prefab.name, path } };
 }
@@ -1681,7 +1869,7 @@ export async function removePrefab(session: BoardSession, name: string): Promise
 }
 
 /** What a prefab sets itself, which a start with a prefab can't: the names the MCP gives them. */
-export const PREFAB_SETS = ['harness', 'model', 'effort', 'role', 'template', 'base', 'edges', 'env', 'settings'] as const;
+export const PREFAB_SETS = ['solo', 'harness', 'model', 'effort', 'role', 'template', 'base', 'edges', 'env', 'settings'] as const;
 
 /**
  * The checks a start's prefab and chat pass, the CLI's and the MCP's alike: `set` is the first of `PREFAB_SETS` given,
@@ -1689,9 +1877,10 @@ export const PREFAB_SETS = ['harness', 'model', 'effort', 'role', 'template', 'b
  */
 export function checkPrefabStart(prefab: string | undefined, chat: string | undefined, set: (typeof PREFAB_SETS)[number] | undefined): 'implementer' | 'lead' | undefined {
   if (prefab === undefined) {
-    if (chat !== undefined) throw new BoardError('chat picks the kind of ticket chat a ticket prefab starts: give a prefab too');
+    if (chat !== undefined) throw new BoardError('chat picks the kind of huddle chat a huddle prefab starts: give a prefab too');
     return undefined;
   }
+  if (set === 'solo') throw new BoardError("a prefab starts its own tiles, so solo has nothing to change there: drop solo, or the prefab");
   if (set !== undefined) throw new BoardError(`${set} is the prefab's to set: with a prefab, give only the prompt (or a file of it), zone, repo, issue, chat, name, branch and description`);
   if (chat !== undefined && chat !== 'implementer' && chat !== 'lead') throw new BoardError('chat is implementer or lead');
   return chat;
@@ -1704,7 +1893,7 @@ export interface StartPrefabOptions {
   /** In a group, the absolute path of the repo (or a folder in one) to cut its worktree from. */
   repo?: string;
   issue?: string;
-  /** For a ticket prefab, the kind of chat in place of the prefab's. */
+  /** For a huddle prefab, the kind of chat in place of the prefab's. */
   chat?: 'implementer' | 'lead';
   /** What its first agent is for, as `NewAgentOptions.description`. */
   description?: string;
@@ -1730,7 +1919,7 @@ export async function startPrefab(session: BoardSession, options: StartPrefabOpt
     ...(zoneId === undefined ? {} : { zoneId }),
     ...(options.repo === undefined ? {} : { repo: options.repo }),
     ...(options.issue === undefined ? {} : { issueId: options.issue }),
-    ...(options.chat === undefined ? {} : { ticketChat: options.chat }),
+    ...(options.chat === undefined ? {} : { huddleChat: options.chat }),
     ...(options.description === undefined ? {} : { description: options.description }),
     ...(options.agentName === undefined ? {} : { agentName: options.agentName }),
     ...(options.branch === undefined ? {} : { branch: options.branch }),
@@ -2025,18 +2214,18 @@ export async function pinAgentExpanded(session: BoardSession, ref: string, pinne
 }
 
 /**
- * `watches`: the watches of the ticket `ref` is the chat or a helper of, changed first if `change` names any (each
+ * `watches`: the watches of the huddle `ref` is the chat or a helper of, changed first if `change` names any (each
  * kind it names, and how often). They read its pull request with the user's own `gh`, and only read.
  */
-export async function ticketWatches(session: BoardSession, ref: string, change: TicketWatchChange): Promise<BoardView> {
+export async function huddleWatches(session: BoardSession, ref: string, change: HuddleWatchChange): Promise<BoardView> {
   const { token, agent } = await orchestratorTarget(session, ref);
-  let chatId = agent.ticketChat ? agent.sessionId : agent.ticket;
+  let chatId = agent.huddleChat ? agent.sessionId : agent.huddle;
   if (change.watches !== undefined || change.everyMinutes !== undefined) {
     ({ agent: { sessionId: chatId } } = await session.client.call('orchestrator.setWatches', { token, sessionId: agent.sessionId, ...change }));
   }
-  if (chatId === null) throw new BoardError(`${ref} is in no ticket: only a ticket's chat and its helpers have watches`);
+  if (chatId === null) throw new BoardError(`${ref} is in no huddle: only a huddle's chat and its helpers have watches`);
   const fresh = await freshAgentLine(session, chatId);
-  const watch = fresh.agent.watch ?? ticketWatchOf(null, null);
+  const watch = fresh.agent.watch ?? huddleWatchOf(null, null);
   const pullRequest = watch.pullRequest === null ? 'no pull request yet' : `${watch.pullRequest.repo}#${watch.pullRequest.number} (${watch.pullRequest.state})`;
   const lines = [
     `Watches of ${fresh.line}`,
@@ -2045,6 +2234,26 @@ export async function ticketWatches(session: BoardSession, ref: string, change: 
     ...watch.news.map((news) => `  New: ${news.text}`),
   ];
   return { text: lines.join('\n'), json: { ...agentJson(fresh.refs, fresh.agent, session.caller), watch } };
+}
+
+/** How `new-agents-on` says where a huddle puts its starts. */
+const NEW_AGENTS_ON_WORDS: Record<NewAgentsOn, string> = {
+  huddle: 'inside it, on its own board',
+  board: 'on the main board, each a huddle of its own',
+};
+
+/**
+ * `new-agents-on`: where the huddle `ref` is the chat or a helper of puts the agents it and its helpers start, set
+ * first to `on` if given: inside it, or on the main board.
+ */
+export async function newAgentsOn(session: BoardSession, ref: string, on: NewAgentsOn | undefined): Promise<BoardView> {
+  const { token, agent } = await orchestratorTarget(session, ref);
+  let chatId = agent.huddleChat ? agent.sessionId : agent.huddle;
+  if (on !== undefined) ({ agent: { sessionId: chatId } } = await session.client.call('orchestrator.setNewAgentsOn', { token, sessionId: agent.sessionId, on }));
+  if (chatId === null) throw new BoardError(`${ref} is in no huddle: only a huddle puts the agents it starts somewhere`);
+  const fresh = await freshAgentLine(session, chatId);
+  const now = fresh.agent.newAgentsOn ?? 'huddle';
+  return { text: `${fresh.line}\n  New agents it starts go ${NEW_AGENTS_ON_WORDS[now]} (${now})`, json: { ...agentJson(fresh.refs, fresh.agent, session.caller), newAgentsOn: now } };
 }
 
 /**
