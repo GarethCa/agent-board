@@ -153,6 +153,11 @@ kbd {
   translate: -50% 0;
 }
 
+/* Under a paused board's bar (chrome.css), which holds this spot while the board is paused. */
+.board:has(> .paused-bar) > .restart-banner {
+  top: calc(var(--island-inset) + var(--island-height) + var(--space-2) + var(--toolbar-row, 0px) + var(--size-paused-bar) + var(--space-2));
+}
+
 .session-window .restart-banner {
   position: static;
   display: flex;
@@ -388,6 +393,12 @@ kbd {
 .hybrid-tile-agent[data-master] {
   border-color: var(--master);
   box-shadow: var(--shadow-tile), 0 0 0 var(--focus-ring-width) var(--master-halo);
+}
+
+/* A glance tile draws no border, so its Captain's teal edge is an outline: an edge with no state, as the ring says the
+   state. A drop or a hand-off still takes the outline over. */
+.glance-tile.hybrid-tile-agent[data-master]:not([data-drop-over], [data-job-drop], [data-handoff]) {
+  outline: 1px solid var(--master);
 }
 
 .hybrid-tile-master-badge {
@@ -1027,6 +1038,96 @@ kbd {
   vertical-align: -2px;
 }
 
+/* The label is the cluster's handle: a press drags the whole cluster. */
+.zone-cluster-label {
+  pointer-events: auto;
+  cursor: grab;
+}
+
+.zone-cluster[data-dragging] {
+  z-index: 1;
+}
+
+.zone-cluster[data-dragging] .zone-cluster-label {
+  cursor: grabbing;
+}
+
+/* What the user did to it: placed, laid out by hand, put in their order, or pinned (a button that unpins it). */
+.zone-cluster-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  margin-left: auto;
+  padding: 0 var(--space-1-25);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: var(--weight-bold);
+}
+
+.zone-cluster-notes + .zone-cluster-mark {
+  margin-left: 0;
+}
+
+.zone-cluster-pin {
+  cursor: pointer;
+}
+
+.zone-cluster-pin:hover {
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--accent));
+}
+
+.zone-cluster-pin svg {
+  width: var(--space-2-25);
+  height: var(--space-2-25);
+}
+
+/* Islands: no box; an outline that hugs the tiles instead, its label just above it. */
+.zone-cluster[data-style='islands'] {
+  border: none;
+  background: none;
+}
+
+.zone-cluster[data-style='islands'] .zone-cluster-label {
+  top: 0;
+  left: var(--space-3-5);
+  right: var(--space-3-5);
+}
+
+/* One rounded rectangle round each tile, in the edge's colour, then each filled a little inside it: the tiles' outlines
+   run into one, and its fill is the zone's own, a touch lighter. */
+.zone-island-edge,
+.zone-island-fill {
+  position: absolute;
+}
+
+.zone-island-edge {
+  border-radius: calc(var(--radius-2xl) + var(--space-0-5));
+  background: var(--crew-edge);
+}
+
+.zone-island-fill {
+  border-radius: var(--radius-2xl);
+  background: color-mix(in srgb, var(--raised) 55%, color-mix(in srgb, var(--zone-color, var(--accent)) var(--zone-fill-mix), var(--surface)));
+}
+
+/* Across a join between two tiles: square, so the outline runs straight from one to the other. */
+.zone-island-edge.zone-island-join,
+.zone-island-fill.zone-island-join {
+  border-radius: 0;
+}
+
+.zone-cluster[data-needs-you] .zone-island-edge {
+  background: var(--state-waiting);
+}
+
+.zone-cluster[data-needs-you] .zone-island-fill {
+  background: var(--state-waiting-soft);
+}
+
 /* Paused by the user or an orchestrator, or stopped by a restart: frosted, so an agent asleep reads across the board in
    every design and pack. A solid cool border, never dashed (that is starting), on a cool fill with frost gathered in two
    corners, drawn under its name, its line and its buttons; a slate snowflake by its name. No motion: the frost is there
@@ -1136,9 +1237,12 @@ kbd {
 }
 
 /* What holds its size (usePopupSize): the board's width less its margin (no wider than the cap on a wide screen), or
-   the size dragged to, with its edges' handles round it. Until the board is measured, the board less its margin. */
+   the size dragged to, with its edges' handles round it. Until the board is measured, the board less its margin. It is
+   centred by its margins, set with its size, each edge on a whole pixel: the grid's centring would leave it on a half
+   pixel, softening its text. */
 .agent-popup-frame {
   position: relative;
+  place-self: start;
   width: 100%;
   max-width: 100%;
   height: 100%;
@@ -1572,7 +1676,8 @@ kbd {
 }
 
 /* The snowflake, by its name: in its state's ink, at the size of the head's other marks. */
-/* A reviewer's eye after its state word on a glance tile shares its shape and size, in the review ink. */
+/* A reviewer's eye, with the round it reviews, shares its shape and size, in the review ink: after its state word on a
+   Simplified tile, after its name on a glance tile. */
 :is(.tile-frost-mark, .tile-reviewer-mark) {
   display: inline-flex;
   flex: none;
@@ -1589,7 +1694,17 @@ kbd {
 }
 
 .tile-reviewer-mark {
+  gap: var(--space-0-5);
   color: var(--review-mark);
+}
+
+/* The round it reviews, beside its eye: small and in the same ink, as Classic's subtitle says it under the name. */
+.tile-reviewer-round {
+  font-size: var(--font-size-2xs);
+  /* Its own weight, so Shelf's bold band doesn't make it heavier than the eye. */
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .hybrid-tile-agent.tile-frosted .hybrid-tile-icon {
@@ -2172,6 +2287,35 @@ kbd {
   text-overflow: ellipsis;
 }
 
+/* Still too long with every badge folded and its robots tight (useFooterFold's data-squeezed): it keeps to one row as
+   well, its time and then its state word (or its state pill's label) giving way to an ellipsis, so its button never
+   drops a row onto its said line. */
+.hybrid-tile-footer[data-squeezed] {
+  flex-wrap: nowrap;
+}
+
+.hybrid-tile-footer[data-squeezed] > :not(.hybrid-tile-mark),
+.hybrid-tile-footer[data-squeezed] .hybrid-tile-mark > :not(.hybrid-tile-word, .hybrid-tile-when, .ui-pill) {
+  flex: none;
+}
+
+.hybrid-tile-footer[data-squeezed] :is(.hybrid-tile-word, .hybrid-tile-when) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The time goes first: the word shortens only once the time has gone, so "Needs you" stays whole while it fits. */
+.hybrid-tile-footer[data-squeezed] .hybrid-tile-when {
+  flex-shrink: 1000;
+}
+
+/* A pill is `flex: none` (ui.css); its label ellipsizes once the pill may shrink. */
+.hybrid-tile-footer[data-squeezed] .hybrid-tile-mark > .ui-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 /* Ready to merge and New review stand up in their own colours. */
 .hybrid-tile-mark[data-ask='merge'] .hybrid-tile-word {
   color: var(--success);
@@ -2718,6 +2862,14 @@ kbd {
   color: var(--text-soft);
   font: inherit;
   cursor: pointer;
+}
+
+/* A long board name is cut short, as the board menu's is (chrome.css). */
+.huddle-board-crumb-name {
+  overflow: hidden;
+  max-width: calc(var(--space-24) * 2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .huddle-board-crumb-back:hover {
@@ -3327,6 +3479,11 @@ kbd {
   align-items: flex-end;
 }
 
+/* The Captain's badge takes the top edge's left end, so its subagents perch after it. */
+.hybrid-tile-agent[data-master] .subagent-perch {
+  left: var(--space-22);
+}
+
 .subagent {
   display: block;
   line-height: 0;
@@ -3345,6 +3502,90 @@ kbd {
 
 .character {
   overflow: visible;
+}
+
+/* A resting huddle's crew row: its helpers' robots at the end of its footer, before its button. It scales with the
+   card, so zoomed out its robots are only small. */
+.huddle-crew {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-px);
+  align-items: flex-end;
+  padding-left: var(--space-1);
+}
+
+/* Beside a tile's status, the row sits by its button or corner, not midway. */
+:is(.calm-tile-foot, .porthole-meta, .shelf-tile-band) > .huddle-crew {
+  margin-inline-start: auto;
+}
+
+.huddle-crew + :is(.porthole-corner, .shelf-tile-corner) {
+  margin-inline-start: 0;
+}
+
+.huddle-crew-robot {
+  display: block;
+  padding: 0 var(--space-px);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.huddle-crew-robot[data-state='sleep'] {
+  opacity: 0.8;
+}
+
+.huddle-crew-robot[data-state='done'] {
+  opacity: 0.5;
+}
+
+/* The one robot with a ground: the helper that needs you. */
+.huddle-crew-robot[data-state='you'] {
+  padding: 0 var(--space-0-5);
+  background: var(--state-waiting-soft);
+  box-shadow: 0 0 0 var(--space-px) color-mix(in srgb, var(--state-waiting) var(--crew-ask-ring-mix), transparent);
+}
+
+.huddle-crew-robot .tile-character {
+  display: block;
+}
+
+.huddle-crew-icon {
+  width: var(--size-crew-icon);
+  height: var(--size-crew-icon);
+  box-shadow: inset 0 0 0 var(--size-helper-ring) currentcolor;
+}
+
+.huddle-crew-icon svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.huddle-crew-more {
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.huddle-crew-more[data-ask] {
+  border-color: var(--state-waiting);
+  color: var(--state-waiting-ink);
+}
+
+/* While a tile's footer measures what fits, none of its children shrinks, so each reads at its natural width. The chips
+   and tags in the selector lift it over the footer's own rule that lets a badge give way. */
+[data-fold-measuring] > :is(*, .ui-chip, .ui-tag) {
+  flex-shrink: 0;
+}
+
+/* A footer too crowded for the row even with its badges folded: one robot and a "+N" holding the rest. */
+.huddle-crew[data-tight] > [data-crew-rest],
+.huddle-crew[data-tight] > [data-crew-more='full'],
+.huddle-crew:not([data-tight]) > [data-crew-more='tight'] {
+  display: none;
 }
 
 .subagent-overflow {
@@ -3865,8 +4106,204 @@ kbd {
   flex: none;
 }
 
-/* At the tile's narrowest the status word gives way (an ellipsis) before the button and the crew's flags do. */
-.calm-tile-foot > .status-mark {
+/* An intake flow's tile: an agent tile's frame, with its sources, today's counts and a health word. No stacked edge, as
+   it is one thing, and no outline: Review N, in soft amber, is its only call. */
+.flow-tile[data-flow-state='draft'] {
+  border-style: dashed;
+  border-color: var(--flow-draft-edge);
+}
+
+.flow-tile-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  border-radius: var(--radius-md);
+  background: var(--flow-mark-soft);
+  box-shadow: var(--flow-mark-ring);
+  color: var(--flow-mark);
+}
+
+.flow-tile-mark svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.flow-tile .hybrid-tile-head {
+  gap: var(--space-1-5);
+}
+
+.flow-tile-sources {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.flow-tile-source {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  align-items: center;
+  padding: 0 var(--space-1-25);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-pill);
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.flow-tile-source[data-down] {
+  border-style: dashed;
+}
+
+.flow-tile-source[data-more] {
+  border-style: dotted;
+}
+
+.flow-tile-source-dot {
+  flex: none;
+  width: var(--size-flow-source-dot);
+  height: var(--size-flow-source-dot);
+  border-radius: var(--radius-pill);
+  background: var(--success);
+}
+
+.flow-tile-source[data-down] .flow-tile-source-dot {
+  background: var(--state-failed);
+}
+
+.flow-tile-counts {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-1);
+}
+
+.flow-tile-count {
+  display: grid;
+  line-height: var(--leading-tight);
+}
+
+.flow-tile-count b {
+  font-size: var(--font-size-xl);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-heavy);
+}
+
+.flow-tile-count span {
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-bold);
+}
+
+.flow-tile-count[data-tone='held'] b {
+  color: var(--warning-ink);
+}
+
+/* Muted: nought held, every drop, and every count of a paused flow. */
+.flow-tile-count[data-tone='quiet'] b,
+.flow-tile[data-flow-state='paused'] .flow-tile-count b {
+  color: var(--muted);
+}
+
+/* A draft's line, in the counts' place, on up to two lines. */
+.flow-tile-draft {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+  line-height: var(--leading-snug);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.flow-tile-footer {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.flow-tile-word {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1-25);
+  align-items: center;
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-heavy);
+  white-space: nowrap;
+}
+
+.flow-tile-word[data-tone='ok'] {
+  color: var(--success);
+}
+
+.flow-tile-word[data-tone='bad'] {
+  color: var(--state-failed-ink);
+}
+
+.flow-tile-word[data-tone='idle'] {
+  color: var(--state-idle-ink);
+}
+
+.flow-tile-word[data-tone='work'] {
+  color: var(--accent-ink);
+}
+
+.flow-tile-dot {
+  flex: none;
+  width: var(--size-dot-md);
+  height: var(--size-dot-md);
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+}
+
+.flow-tile-when {
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--font-size-badge);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-tile-action {
+  flex: none;
+}
+
+/* Review N: what it holds for the user's OK, in soft amber, where an agent's Answer sits. */
+.flow-tile .ui-button[data-held] {
+  border-color: var(--flow-held-edge);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+.flow-tile-play {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+/* Simplified's bar is this hour's ticket cap used, in green, as the design draws it. */
+.flow-tile-cap::after {
+  background: var(--success);
+}
+
+/* Its status and a reviewer's eye beside it, as one group. At the tile's narrowest the status word gives way (an
+   ellipsis) before the eye, the button and the crew's flags do. */
+.calm-tile-state {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-1-25);
+  min-width: 0;
+}
+
+.calm-tile-state > .status-mark {
   flex: 0 1 auto;
   min-width: 0;
 }
@@ -3946,8 +4383,9 @@ kbd {
   outline-color: transparent;
 }
 
-/* Done, it sits flat: no shadow, a hairline round it. A drop, a hand-off or an orchestrator's halo still shows over it. */
-.porthole-tile.hybrid-tile-agent[data-glance='done']:not([data-drop-over], [data-job-drop], [data-handoff], [data-orchestrator]) {
+/* Done, it sits flat: no shadow, a hairline round it. A drop, a hand-off, or an orchestrator's or the Captain's halo still
+   shows over it, so the Captain's badge never shows without its edge. */
+.porthole-tile.hybrid-tile-agent[data-glance='done']:not([data-drop-over], [data-job-drop], [data-handoff], [data-orchestrator], [data-master]) {
   box-shadow: none;
   outline: 1px solid var(--border);
 }
@@ -4025,7 +4463,7 @@ kbd {
   -webkit-line-clamp: none;
 }
 
-/* Its state word and a reviewer's eye after it, first in the foot, never cut short. */
+/* Its state word, first in the foot, never cut short. */
 .porthole-state {
   display: inline-flex;
   flex: none;
@@ -4156,6 +4594,7 @@ kbd {
 .react-flow__node.selected .shelf-tile .shelf-tile-corner:has(> .shelf-tile-act),
 .shelf-tile-corner:has(> .shelf-tile-act [data-state='open']) {
   flex-shrink: 0;
+  margin-inline-end: 0;
 }
 
 .porthole-tile:is(:hover, :focus-within) .porthole-corner:has(> .porthole-action) > .porthole-age,
@@ -4201,6 +4640,35 @@ kbd {
   min-width: var(--space-7);
   overflow: hidden;
   border-radius: var(--radius-pill);
+}
+
+/* A huddle's foot or band measures what fits with nothing shrunk, then hides the chips that folded (see useFooterFold).
+   The chips in the selector lift it over the rules above, and the band's own, that let a chip give way. */
+:is(.porthole-meta, .shelf-tile-band)[data-fold-measuring] > :is(*, .ui-chip) {
+  flex-shrink: 0;
+}
+
+/* A folded age that shares its cell with the action goes alone: the action, out of the cell's way until it shows, stays,
+   and the empty cell gives its gap back so the fold's sum holds. Shown, the action takes the cell (the rules above). */
+:is(.porthole-meta, .shelf-tile-band) > [data-folded]:not(:has(> :is(.porthole-action, .shelf-tile-act))),
+:is(.porthole-meta, .shelf-tile-band) > [data-folded] > :is(.porthole-age, .shelf-tile-age) {
+  display: none;
+}
+
+:is(.porthole-meta, .shelf-tile-band) > [data-folded]:has(> :is(.porthole-action, .shelf-tile-act)) {
+  margin-inline-end: calc(-1 * var(--space-1-5));
+}
+
+/* With no hover, the action always shows and takes the cell, so the cell keeps its gap. */
+@media (hover: none) {
+  :is(.porthole-meta, .shelf-tile-band) > [data-folded]:has(> :is(.porthole-action, .shelf-tile-act)) {
+    margin-inline-end: 0;
+  }
+}
+
+/* The "+1" a folded pull request leaves never shortens: clipped, it would say nothing. */
+:is(.porthole-meta, .shelf-tile-band) > .ui-chip.hybrid-tile-folded {
+  flex: none;
 }
 
 /* Its repo, its crew's flags and its other jobs: small quiet words, the repo giving way first when the row is full. */
@@ -4322,6 +4790,8 @@ kbd {
   display: grid;
   align-content: start;
   gap: var(--space-2);
+  /* Room under the last chip, so its shot takes in the chip's shadow. */
+  padding-bottom: var(--space-2);
 }
 
 /* A folded chip (FoldedChip.tsx): its status drawn as the calm tile draws it, at full strength rather than dimmed. */
@@ -9063,6 +9533,11 @@ button.chat-chip[aria-expanded='true'] {
   font-weight: var(--weight-bold);
 }
 
+/* A title edited in place: its box reaches out by its padding and edge, so its text lines up with the rest of the pane. */
+.list-full-name.queue-full-edit {
+  margin-inline: calc(-1 * (var(--space-1-5) + var(--space-px)));
+}
+
 .list-full-name[data-mono] {
   font-family: var(--font-mono);
   font-size: var(--font-size-md);
@@ -9179,6 +9654,7 @@ h4) {
 }
 
 .queue-full-title {
+  margin-inline: calc(-1 * (var(--space-1-5) + var(--space-px))); /* as a title edited in place: its text on the pane's edge */
   padding: var(--space-1) var(--space-1-5);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -14718,6 +15194,22 @@ tr[data-status='running'] .gate-step-icon {
   min-width: 0;
 }
 
+.doc-title .read-width {
+  margin-left: auto;
+}
+
+/* The width control is a quiet one beside Read / Edit: an outlined track, its choice a tint, not a raised white key.
+   Both from the text's own colour, so they suit the pane whatever its theme (the reading pane stays dark in light). */
+.read-width .ui-segmented {
+  border: 1px solid color-mix(in srgb, currentcolor 22%, transparent);
+  background: transparent;
+}
+
+.read-width .ui-segmented button[aria-pressed='true'] {
+  background: color-mix(in srgb, currentcolor 14%, transparent);
+  box-shadow: none;
+}
+
 .doc-meta code {
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
@@ -16287,6 +16779,37 @@ button.agent-shelves-row:hover {
   margin-left: auto;
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
+}
+
+/* Other boards: last, folded at first, a line for each other board anyone waits on. */
+.inbox-other-boards {
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--separator);
+}
+
+.inbox-other-boards-toggle {
+  display: flex;
+  flex: 1;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.inbox-other-boards-toggle > svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.inbox-other-boards-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .inbox[data-grouped] .inbox-items {
@@ -20023,6 +20546,187 @@ button.tile-folded-row:is(:hover, :focus-visible) {
 .todo-full-input {
   box-sizing: border-box;
   width: 100%;
+}
+
+/* The full screen's List | Board switch, in its head. */
+.todo-full .todo-full-views button[aria-pressed='true'] {
+  color: var(--todo-ink);
+}
+
+/* A line in progress, in the list: a small chip after its writer. */
+.todo-lane-chip {
+  flex: none;
+  margin-left: var(--space-1-5);
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--todo-edge);
+  border-radius: var(--radius-pill);
+  background: var(--todo-soft);
+  color: var(--todo-ink);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-semibold);
+}
+
+/* The board: its lanes side by side, To do, In progress, Done. */
+.todo-board {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+}
+
+.todo-lane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+}
+
+.todo-lane[data-over] {
+  border-color: var(--todo-edge);
+  background: var(--todo-soft);
+}
+
+.todo-lane-head {
+  display: flex;
+  gap: var(--space-1-5);
+  align-items: center;
+  margin: 0;
+  padding: var(--space-2-5) var(--space-3) var(--space-1-5);
+  color: var(--todo-ink);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-bold);
+}
+
+.todo-lane-head svg {
+  flex: none;
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+}
+
+/* Done is where work ends: its head steps back, so the lanes still open stand out. */
+.todo-lane-head[data-lane='done'] {
+  color: var(--muted);
+}
+
+.todo-lane-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-regular);
+}
+
+/* The cards take the room they need, so the foot sits just under the last one, and at the lane's foot only once the
+   lane scrolls. */
+.todo-lane-cards {
+  display: grid;
+  flex: 0 1 auto;
+  align-content: start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1-5) var(--space-2-5);
+  overflow: auto;
+  list-style: none;
+}
+
+.todo-lane-none {
+  padding: var(--space-3) var(--space-1);
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  text-align: center;
+}
+
+/* In by the cards' own inset, so the button's + sits under the cards' boxes. */
+.todo-lane-foot {
+  padding: var(--space-0-5) var(--space-2-5) var(--space-2-5);
+}
+
+.todo-lane-add.ui-button {
+  color: var(--todo-ink);
+}
+
+/* Clearing takes lines away: quieter than adding, the one coloured action in the lanes. */
+.todo-lane-clear.ui-button {
+  color: var(--muted);
+  font-weight: var(--weight-regular);
+}
+
+.todo-board-card {
+  display: grid;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  box-shadow: var(--shadow-tile);
+  cursor: grab;
+}
+
+/* The card the keys are on stays tinted, as the list's picked line does; with the focus, it gets the cursor's bar. */
+.todo-board-card[aria-current='true'] {
+  background: var(--todo-soft);
+}
+
+.todo-board-card:focus-visible,
+.todo-board-card[aria-current='true']:focus-within {
+  outline: none;
+  box-shadow: var(--todo-cursor);
+}
+
+/* Edit and Delete, at the card's top right under the pointer or the keys. */
+.todo-board-card-tools {
+  display: flex;
+  flex: none;
+  gap: var(--space-0-5);
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1-5)) 0 0;
+  visibility: hidden;
+}
+
+.todo-board-card:hover .todo-board-card-tools,
+.todo-board-card:focus-within .todo-board-card-tools {
+  visibility: visible;
+}
+
+.todo-board-card[data-dragged] {
+  opacity: 0.5;
+}
+
+.todo-board-card-top {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.todo-board-card-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+textarea.todo-board-card-text {
+  box-sizing: border-box;
+  resize: none;
+  font: inherit;
+}
+
+.todo-board-card[data-done] .todo-board-card-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.todo-board-card-meta {
+  display: flex;
+  gap: var(--space-1-25);
+  align-items: center;
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
 }
 
 /* A zone's Done line: the tickets a Clean up folded away, in one row. */

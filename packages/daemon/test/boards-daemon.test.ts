@@ -1,5 +1,6 @@
 // Boards through a real daemon: the boards.* methods over the socket, every zone, agent, shell and item landing on a
 // board and saying which in its events, and a new agent starting in its board's default repo.
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
@@ -163,6 +164,23 @@ describe('agents on a board', () => {
 
     expect(chat).toMatchObject({ boardId: work.id, huddleChat: true });
     expect((await client.call('agent.list')).find((agent) => agent.sessionId === chat.sessionId)).toMatchObject({ boardId: work.id, huddleChat: true });
+  });
+
+  it('close with their board when it is deleted closing them, keeping their worktrees, or move with it to another', async () => {
+    const { client, myBoard } = await boardDaemon();
+    const repo = tempRepo();
+    const work = await client.call('boards.create', { name: 'Work', defaultRepo: repo });
+    const moving = await client.call('boards.create', { name: 'Moving', defaultRepo: repo });
+    const closing = await client.call('agent.spawn', { zoneId: null, boardId: work.id, prompt: 'Go', position: at, ...SIZE });
+    const staying = await client.call('agent.spawn', { zoneId: null, boardId: moving.id, prompt: 'Go', position: at, ...SIZE });
+    writeFileSync(join(closing.worktree, 'notes.md'), 'work in progress\n');
+
+    await client.call('boards.delete', { id: work.id, close: true });
+    await client.call('boards.delete', { id: moving.id, move: myBoard.id });
+
+    expect((await client.call('agent.list')).map((agent) => [agent.sessionId, agent.boardId])).toEqual([[staying.sessionId, myBoard.id]]);
+    expect(existsSync(join(closing.worktree, 'notes.md'))).toBe(true);
+    expect((await client.call('boards.list')).map((board) => board.id)).toEqual([myBoard.id]);
   });
 
   it('still ask for a repo on a board with no default one', async () => {

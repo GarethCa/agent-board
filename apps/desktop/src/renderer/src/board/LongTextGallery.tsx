@@ -144,6 +144,7 @@ const TODO_ACTIONS: TodoCardActions = {
   remove: noop,
   clear: noop,
   move: noop,
+  place: noop,
   showAgent: noop,
   copy: noop,
   fold: noop,

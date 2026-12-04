@@ -12,11 +12,11 @@ import {
 } from '@agent-board/daemon/protocol';
 import { paneIds } from '@agent-board/daemon/pane-layout';
 import { heldByHuddle } from '@agent-board/daemon/huddles';
-import { inFreeArea } from '@agent-board/daemon/shelf-layout';
 import { isItemNode, type ItemNodeType } from './items/items';
 import { expandedRank, type ExpandedTiles } from './expanded';
 import { tileSizeOf, type TileSizes } from './tile-size';
-import { AGENT_TILE_SIZE, CHIP_SIZE, isFolded, PERCH_ROOM, rotatedBounds, slotUnplaced, tileSizeKey, zoneGrid, zoneMinSize, type Size } from '@agent-board/daemon/board-layout';
+import { AGENT_TILE_SIZE, CHIP_SIZE, inFreeArea, isFolded, PERCH_ROOM, rotatedBounds, slotUnplaced, tileSizeKey, zoneGrid, zoneMinSize, type Size } from '@agent-board/daemon/board-layout';
+import { zoneTileGrid } from '@agent-board/daemon/zone-top-row';
 import type { BoardToArrange } from '@agent-board/daemon/arrange-board';
 import type { TileData, TileNodeType } from './tile';
 import type { ZoneCovers, ZoneNodeType } from './ZoneNode';
@@ -359,6 +359,7 @@ export function withTiles(
   const items = new Map<string | undefined, ZoneLayout[]>();
   // A turned item is in the way by the upright box round it.
   for (const node of nodes.filter(isItemNode)) items.set(node.parentId, [...(items.get(node.parentId) ?? []), rotatedBounds(node.data.item, node.data.item.rotation)]);
+  const boardItems = nodes.filter(isItemNode).map((node) => node.data.item);
   // An orchestrator's new agent goes beside it, in its crew, when it starts where its orchestrator is.
   slotUnplaced(entries, {
     zoneOf: (entry) => entry.parentId,
@@ -369,7 +370,8 @@ export function withTiles(
     rect: slotRect,
     footprint: footprintOf,
     zoneWidth: (zoneId) => layoutOf(zones.get(zoneId)!).width,
-    zoneGrid: (zoneId) => zoneGrid(zones.get(zoneId)!.data.zone.spacing),
+    // Under the zone's top row of clocks, queues and to-do lists.
+    zoneGrid: (zoneId) => zoneTileGrid({ ...zones.get(zoneId)!.data.zone, ...layoutOf(zones.get(zoneId)!) }, boardItems),
     zones: zoneRects,
     items: (zoneId) => items.get(zoneId) ?? [],
   });
@@ -474,11 +476,27 @@ function fitToTiles(zone: ZoneNodeType, tiles: readonly ZoneLayout[], tileCount 
 export function holdsTiles(covers: ZoneCovers | undefined, now: ZoneLayout, next: ZoneLayout): boolean {
   if (covers === undefined) return true;
   return (
-    next.x <= Math.max(covers.left, now.x) &&
-    next.y <= Math.max(covers.top, now.y) &&
+    edgeHeld(covers, now, next) === undefined &&
     next.x + next.width >= Math.min(covers.right, now.x + now.width) &&
     next.y + next.height >= Math.min(covers.bottom, now.y + now.height)
   );
+}
+
+/**
+ * Where a zone resized from `now` to `next` must stop its left or top edge: no further in than `covers`, or than it is
+ * now if what it covers hangs over that edge already (the rule `holdsTiles` keeps). The width or height that puts each
+ * edge `next` carries past there; undefined if neither goes past. Its tiles stay where they are on the board as these
+ * edges move, so a size held from its top-left corner can't stop them.
+ */
+export function edgeHeld(covers: Pick<ZoneCovers, 'left' | 'top'> | undefined, now: ZoneLayout, next: ZoneLayout): { width?: number; height?: number } | undefined {
+  if (covers === undefined) return undefined;
+  const left = Math.max(covers.left, now.x);
+  const top = Math.max(covers.top, now.y);
+  const held = {
+    ...(next.x > left && { width: Math.ceil(next.x + next.width - left) }),
+    ...(next.y > top && { height: Math.ceil(next.y + next.height - top) }),
+  };
+  return held.width === undefined && held.height === undefined ? undefined : held;
 }
 
 /** A repo's name, as a tile shows it: its folder's. */

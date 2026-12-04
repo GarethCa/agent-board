@@ -86,6 +86,8 @@ export interface ContextActions {
   leadPin?: { pinned: boolean; toggle(): void };
   /** With one tile selected that was placed by hand in a zone with a layout rule: puts it back under the rule. */
   backUnderRule?: () => void;
+  /** Move to board ▸ for what is selected, when any of it can change board. */
+  moveToBoard?: MenuEntry;
 }
 
 /**
@@ -140,6 +142,7 @@ export function selectionEntries(selection: SelectionSummary, selectedConnectors
     { label: 'Copy', icon: <Copy />, shortcut: keyText('edit.copy'), disabled: !hasItems, onSelect: actions.copy },
     ...(selection.kinds.has('shape') ? [{ label: 'Copy as Mermaid', icon: <Workflow />, hint: 'The shapes and their connectors, as diagram text', onSelect: actions.copyMermaid }] : []),
     ...(connect.length > 0 ? ['separator' as const, ...connect] : []),
+    ...(actions.moveToBoard === undefined ? [] : ['separator' as const, actions.moveToBoard]),
     'separator',
     { label: 'Bring to front', icon: <ArrowUpToLine />, shortcut: keyText('edit.front'), onSelect: () => actions.restack('front') },
     { label: 'Bring forward', icon: <ArrowUp />, shortcut: keyText('edit.forward'), onSelect: () => actions.restack('forward') },

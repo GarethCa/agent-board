@@ -21,7 +21,7 @@ async function openAs(window: Page, choice: 'Terminal' | 'Card'): Promise<void> 
   await settings.close();
 }
 
-test("a huddle's tile rests as its card, opens as its terminal when Settings says so until switched by hand, opens a helper from its Board as a tab closed with ×, and ⌥-click opens the helper's window", async () => {
+test("a huddle's tile rests as its card, opens as its terminal when Settings says so until switched by hand, has a tab for each helper with no ×, and ⌥-click opens the helper's window", async () => {
   const { repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -42,21 +42,17 @@ test("a huddle's tile rests as its card, opens as its terminal when Settings say
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(opened).toBeHidden();
 
-    // Set to open as its terminal, it is any agent's view of its chat: its Board, then its chat, and no Collapse.
+    // Set to open as its terminal, it is its full view, tile-sized: its chat, then a tab for its helper with no ×, no
+    // Board tab, and Collapse as any agent's.
     await openAs(window, 'Terminal');
     await expect(opened).toHaveAttribute('data-huddle-open', 'terminal', { timeout: 30_000 });
     await expect(opened.getByTestId('session-terminal')).toBeVisible();
     await expect(tabs).toHaveCount(2);
-    await expect(tabs.first()).toContainText('Board');
-    await expect(opened.getByRole('button', { name: 'Collapse' })).toHaveCount(0);
-
-    // A helper is no tab until opened from the Board; its tab closes with ×, back to the chat.
+    await expect(tabs.last()).toContainText('Build the watch settings');
+    await expect(tabs.filter({ hasText: 'Board' })).toHaveCount(0);
+    await tabs.last().click();
+    await expect(opened.getByRole('button', { name: 'Close Build the watch settings' })).toHaveCount(0);
     await tabs.first().click();
-    await opened.getByTestId('huddle-board-helper').dblclick();
-    await expect(tabs).toHaveCount(3);
-    await expect(opened.getByTestId('session-terminal')).toBeVisible();
-    await opened.getByRole('button', { name: 'Close Build the watch settings' }).click();
-    await expect(tabs).toHaveCount(2);
 
     // The Settings default moves every tile not switched by hand: Card puts it back to its card, Terminal opens it again.
     await openAs(window, 'Card');
@@ -66,7 +62,7 @@ test("a huddle's tile rests as its card, opens as its terminal when Settings say
     await expect(opened).toHaveAttribute('data-huddle-open', 'terminal');
 
     // Switched by hand to its card, from its ⋯, it stays one, saved, whatever the default says.
-    await opened.getByRole('button', { name: 'More' }).click();
+    await opened.getByRole('button', { name: 'More', exact: true }).click();
     await window.getByRole('menuitem', { name: 'Show as a card' }).click();
     await expect(opened).toBeHidden();
     await expect(card).toBeVisible();
@@ -79,13 +75,19 @@ test("a huddle's tile rests as its card, opens as its terminal when Settings say
     // At rest it is one agent tile: its helper has no tile and no head on its face, and opens from its ⋯ menu's board.
     await expect(card.getByTestId('huddle-helper')).toHaveCount(0);
     await expect(window.locator(`[data-session-id="${helper.sessionId}"]`)).toHaveCount(0);
-    await card.getByRole('button', { name: 'More' }).click();
+    await card.getByRole('button', { name: 'More', exact: true }).click();
+    await window.getByRole('menuitem', { name: 'Show as a terminal' }).click();
+    await expect(opened).toHaveAttribute('data-huddle-open', 'terminal');
+
+    // Collapse puts it back to its card, by hand, as its ⋯ does: it stays one.
+    await opened.getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expect(opened).toBeHidden();
+    await expect(card).toBeVisible();
+    await card.getByRole('button', { name: 'More', exact: true }).click();
     await window.getByRole('menuitem', { name: 'Show as a terminal' }).click();
     await expect(opened).toHaveAttribute('data-huddle-open', 'terminal');
 
     // ⌥-click on a helper's tab opens its own session window instead.
-    await tabs.first().click();
-    await opened.getByTestId('huddle-board-helper').dblclick();
     await tabs.last().click({ modifiers: ['Alt'] });
     await expect(sessionWindow(window)).toHaveAttribute('data-session-id', helper.sessionId);
   } finally {

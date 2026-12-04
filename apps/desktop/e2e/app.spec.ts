@@ -8,7 +8,7 @@ test('the built app opens a window titled agent-board, with the commit it was bu
   try {
     const window = await app.firstWindow();
     await expect(window).toHaveTitle(/^agent-board · [0-9a-f]{7,}(-dirty)? · \d{4}-\d{2}-\d{2}$/);
-    await expect(window.getByRole('heading', { name: 'agent-board' })).toBeVisible();
+    await expect(window.getByRole('button', { name: 'Board: My board' })).toBeVisible();
     await connectedDaemonPid(window);
   } finally {
     await app.close();

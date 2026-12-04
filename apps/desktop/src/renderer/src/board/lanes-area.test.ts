@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { freeTile, inFreeArea, lanesInside } from '@agent-board/daemon/shelf-layout';
+import { inFreeArea } from '@agent-board/daemon/board-layout';
+import { freeTile, lanesInside } from '@agent-board/daemon/shelf-layout';
 import { lanesDragged } from './lanes-area';
 
 const zone = { width: 1000, height: 800 };

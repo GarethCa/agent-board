@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.9.0 (2026-12-04)
+
+- A shrunk zone saves the size it is let go at, not the size it had as the drag began
+- A zone's left and top edges stop at the tiles expanded in it
+- A huddle's pop-up has its Board tab again, beside a tab for each helper
+- A zone being resized keeps its edge under the pointer, and stops at the size its expanded tiles need
+- Terminals wait for their font, so the pop-up's text is drawn in JetBrains Mono, not a thin fallback
+- Main is green again: channel lists, the 0122 checksum, CrewRow as a scanner, Simplified baselines, and the arrange spec's top row
+- Delete a board: always ask when agents are live, Move them to \<board> first and Close them and delete second
+- Pause board — its agents rest as their turns end, its clocks hold, Resume wakes only those it paused
+- A zone's clocks, queues and to-do lists sit in a row along its top edge, clear of every agent
+- Calm and Glance tiles share one frame, with Classic's double-click, reviewer round, Captain badge and muted bell; every Open follows the click setting
+- The Boards home: every board as a card with its map, needs-you and running counts
+- A huddle draws its helpers as a crew row of robots before its button
+- A huddle holding its helpers frames its card alone, not a T round their empty slots
+- Move to board: move zones, tiles and items to another board, running agents and all
+- Needs you across boards: the pill counts this board, +N elsewhere shows the rest, the dock and notifications skip muted boards
+- ⌘K finds across every board, the board shown's first, and switches board to a result
+- The queue's refocus lets go of a move turned down and lives in one tested piece; the inset is the edit boxes' own
+- The queue full screen's counts agree, its focus settles after a move, and its title lines up
+- A to-do list full screen switches between List and a Board of lanes: To do, In progress, Done
+- Review: pin that a file's tab is never named Shell, and name the width control's off reason
+- A tab is named for what it shows, and a Markdown file reads wider with a width control
+- The tile menu's Settings group draws Restart with…, with a visual shot
+- knip skips the Hyperframes film folder, which borrows the app's install
+- The benchmark's placeholder sticky notes show on the board open, as its placeholder tiles do
+- A flow script runs in a process of its own, so running out of memory can't take the daemon down
+- A new note takes your typing again, and the e2e and visual specs follow the boards changes
+- A flow's tile in its zone, with today's counts and what's held for you
+- Blank line before the Clusters list in CONTEXT.md, so markdownlint passes
+- A terminal hidden under a chat view stops redrawing as it scrolls
+- Clusters as islands that keep where you put them, with grid rows and pins as a Settings option
+- The board you're on: one board at a time, a camera per board, opens on the last board
+- A script step that runs out of memory inside one native call says so
+- Boards in the board menu: list, switch, rename, reorder and mute boards, with ⌘⇧B and ⌘1–9
+- A flow step can be a small script, run shut away, with your edits kept and Claude's as a diff
+- An expanded huddle is its full view, tile-sized, with a tab for each agent
+
 ## v0.8.0 (2026-12-02)
 
 **Rolling back:** this release changes the database in a way older versions can't read (`0113_boards`, `0117_huddles`, `0120_plain_agent`). It backs the database up first. To go back to an older version afterwards, restore that backup: see [Rolling back](https://github.com/GarethCa/agent-board/blob/main/docs/rolling-back.md).

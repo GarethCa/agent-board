@@ -2,8 +2,9 @@ import { Expand } from 'lucide-react';
 import { useCharacterStyle } from './characters';
 import { GlanceGlyph } from './GlanceGlyph';
 import { GlanceLine } from './GlanceLine';
-import { glanceLine } from './glance-tile';
-import { GlanceTileFrame, type GlanceParts, type GlanceTileProps } from './GlanceTileFrame';
+import { GLANCE_READER, glanceLine, type GlanceFace } from './glance-tile';
+import { SimpleTileFrame, type SimpleTileParts, type SimpleTileProps } from './SimpleTileFrame';
+import { GLANCE_FOLD_RANK } from './tile-footer';
 import { TileButton } from './tile-parts';
 import { TileCharacter } from './TileCharacter';
 
@@ -17,15 +18,15 @@ const SHELF_PEEK_HEIGHT = 36;
  * (Expand, ⋯) and its one action, at the band's end in the time's place, show on hover or focus. It looks the same at
  * every zoom.
  */
-export function ShelfTile(props: GlanceTileProps) {
+export function ShelfTile(props: SimpleTileProps) {
   return (
-    <GlanceTileFrame {...props} design="shelf">
+    <SimpleTileFrame {...props} design="shelf" reader={GLANCE_READER}>
       {(parts) => <ShelfFace {...parts} />}
-    </GlanceTileFrame>
+    </SimpleTileFrame>
   );
 }
 
-function ShelfFace({ face, ask, look, head, reviewer, menu, expand, prompt, action, times, tags, repo, extras }: GlanceParts) {
+function ShelfFace({ face, ask, look, head, menu, expand, prompt, action, times, tags, repo, extras, crew, band, ageFolds }: SimpleTileParts<GlanceFace>) {
   const style = useCharacterStyle();
   // A command it asks to run is shown as the command, the same way under either glance design.
   const line = glanceLine(face.line, face.state);
@@ -45,20 +46,21 @@ function ShelfFace({ face, ask, look, head, reviewer, menu, expand, prompt, acti
         <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={expand} />
         {menu}
       </span>
-      <div className="shelf-tile-band" data-testid="tile-band" data-level={face.level} data-glance={face.state}>
+      <div className="shelf-tile-band" data-testid="tile-band" data-level={face.level} data-glance={face.state} ref={band}>
         <GlanceGlyph state={face.state} className="shelf-tile-glyph" />
         <span className="shelf-tile-word" data-testid="tile-state" data-ask={ask}>
           {face.word}
         </span>
-        {reviewer}
         {/* Its ticket and pull request ride in the band, so the line above has the card's whole width. */}
         {tags}
         {extras}
         {repo}
+        {crew}
         {/* Its age, and its one action in the age's place: shown, the action takes the cell's room, so the chips give way
-            before they reach it. */}
+            before they reach it. On a huddle's band, the age folds after the issue, and leaves the action its cell
+            (`ageFolds`). */}
         {(times !== undefined || action !== null) && (
-          <span className="shelf-tile-corner">
+          <span className="shelf-tile-corner" data-fold-rank={ageFolds && times !== undefined ? GLANCE_FOLD_RANK.age : undefined}>
             {times !== undefined && (
               <span className="shelf-tile-age" data-testid="tile-times" data-hides={action !== null || undefined} title={times}>
                 {times}

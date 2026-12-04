@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Agent, BoardItem, OpenPullRequest, Shell, Zone } from '@agent-board/daemon/protocol';
-import { fuzzyMatch, pullRequestsNote, RECENT_LIMIT, SETTINGS_LIMIT, CREWS_GROUP, FILTERS_GROUP, newAgentLeads, parseFilters, sideBySide, spotlightGroups, spotlightStep, type SpotlightRow } from './spotlight-results';
+import type { Agent, Board, BoardItem, OpenPullRequest, Shell, Zone } from '@agent-board/daemon/protocol';
+import { boardOfSubject, BOARDS_GROUP, fuzzyMatch, pullRequestsNote, RECENT_LIMIT, SETTINGS_LIMIT, CREWS_GROUP, FILTERS_GROUP, newAgentLeads, parseFilters, sideBySide, spotlightGroups, spotlightStep, type SpotlightRow } from './spotlight-results';
 import type { ReviewedPullRequest } from '../review/reviews';
 
 const zone = (id: string, name: string): Zone => ({ id, name, color: '#3b5bdb' }) as Zone;
@@ -688,5 +688,138 @@ describe('what ⌘K says when the open pull requests could not be read', () => {
     expect(pullRequestsNote('pr: keys', 'gh: not logged in')).toBe("Couldn't read GitHub's open PRs: gh: not logged in");
     expect(pullRequestsNote('Hooks', 'gh: not logged in')).toBeUndefined();
     expect(pullRequestsNote('pr:', undefined)).toBeUndefined();
+  });
+});
+
+describe('spotlightGroups across boards', () => {
+  const board = (id: string, name: string, more: Partial<Board> = {}): Board => ({ id, name, color: '#0ca678', position: 0, pausedAt: null, muted: false, ...more }) as Board;
+  const shown = board('b-main', 'Main', { position: 0 });
+  const website = board('b-web', 'Website', { position: 1, color: '#1098ad' });
+  const quiet = board('b-quiet', 'Quiet', { position: 2, muted: true });
+  const allZones = [{ ...zone('z1', 'agent-board'), boardId: 'b-main' }, { ...zone('z2', 'marketing-site'), boardId: 'b-web' }, { ...zone('z3', 'docs'), boardId: 'b-quiet' }] as Zone[];
+  const sources = { shells: [], zones: allZones, shows: 'turns' as const, boards: [shown, website, quiet], board: 'b-main' };
+  const ranked = (query: string, agents: Agent[], more = {}) => spotlightGroups(query, { ...sources, agents, ...more }).find((group) => group.label === undefined)?.rows ?? [];
+
+  it('reads b: as plain text where there are no boards, as in a pop-out window', () => {
+    const bug = agent('b:ug triage', { zoneId: 'z1' });
+    const rows = spotlightGroups('b:ug', { shells: [], zones: allZones, shows: 'turns', agents: [bug] }).find((group) => group.label === undefined)?.rows ?? [];
+    expect(names(rows)).toContain('b:ug triage');
+  });
+
+  it("ranks the board shown's agents first, then other boards', a weaker match here above a better one there", () => {
+    const there = agent('Site footer fix', { zoneId: 'z2' });
+    const here = agent('Take the site screenshots', { zoneId: 'z1' });
+    const rows = ranked('site', [there, here]);
+    expect(names(rows)).toEqual(['Take the site screenshots', 'Site footer fix', 'marketing-site']);
+    expect(rows[0]!.board).toBeUndefined();
+    expect(rows[1]!.board).toEqual({ id: 'b-web', name: 'Website', color: '#1098ad' });
+  });
+
+  it("finds another board's zones, by their own board, with its chip, after the board shown's", () => {
+    const rows = ranked('s', [], { zones: [...allZones, { ...zone('z4', 'site-here'), boardId: 'b-main' } as Zone] });
+    expect(names(rows)).toEqual(['site-here', 'marketing-site', 'docs']);
+    expect(rows.map((row) => row.board?.name)).toEqual([undefined, 'Website', 'Quiet']);
+  });
+
+  it("puts a loose agent on its own board, and one with no board on the board shown, and names another board's zone", () => {
+    const loose = agent('Loose there', { zoneId: null, boardId: 'b-web' });
+    const nowhere = agent('Loose nowhere', { zoneId: null, boardId: undefined });
+    const inZone = agent('In a zone there', { zoneId: 'z2', boardId: 'b-main' });
+    const rows = ranked('loose', [loose, nowhere]);
+    expect(names(rows)).toEqual(['Loose nowhere', 'Loose there']);
+    expect(rows[1]!.board?.id).toBe('b-web');
+    // Its zone's board wins over its own.
+    expect(ranked('in a zone', [inZone])[0]!.board?.id).toBe('b-web');
+    expect(ranked('in a zone', [inZone])[0]!.sub).toBe('marketing-site · in-a-zone-there');
+  });
+
+  it('lists the other boards whose name matches in a Boards group, ahead of the sessions, and switches to one', () => {
+    const groups = spotlightGroups('site', { ...sources, agents: [agent('Site footer fix', { zoneId: 'z2' })] });
+    expect(groups.map((group) => group.label)).toEqual([BOARDS_GROUP, undefined]);
+    const [row] = groups[0]!.rows;
+    expect(row).toMatchObject({ name: 'Website', subject: { kind: 'board', board: website }, sub: 'Switch board' });
+    expect(row!.marks).toEqual([3, 4, 5, 6]);
+    // The board shown is not one to switch to.
+    expect(spotlightGroups('main', { ...sources, agents: [] }).some((group) => group.label === BOARDS_GROUP)).toBe(false);
+  });
+
+  it('says how many agents need you on a board found', () => {
+    const asking = agent('Asks', { zoneId: 'z2', state: 'waiting', ask: { question: 'Go?' } as Agent['ask'] });
+    const [boards] = spotlightGroups('web', { ...sources, agents: [asking] });
+    expect(boards!.rows[0]!.sub).toBe('1 needs you · Switch board');
+  });
+
+  it('counts no one on a paused board, as the board menu does', () => {
+    const asking = agent('Asks', { zoneId: 'z2', state: 'waiting', ask: { question: 'Go?' } as Agent['ask'] });
+    const paused = { ...website, pausedAt: '2026-12-02T09:00:00.000Z' };
+    const [boards] = spotlightGroups('web', { ...sources, boards: [shown, paused, quiet], agents: [asking] });
+    expect(boards!.rows[0]!.sub).toBe('Paused · Switch board');
+  });
+
+  it('lists only the boards under b:, the one shown too, in their order', () => {
+    const [group, ...rest] = spotlightGroups('b:', { ...sources, agents: [agent('Main thing')] });
+    expect(rest).toEqual([]);
+    expect(group!.label).toBe(BOARDS_GROUP);
+    expect(names(group!.rows)).toEqual(['Main', 'Website', 'Quiet']);
+    expect(group!.rows[0]!.sub).toBe('This board');
+    expect(names(spotlightGroups('b:web', { ...sources, agents: [] })[0]!.rows)).toEqual(['Website']);
+    expect(names(spotlightGroups('b: qui', { ...sources, agents: [] })[0]!.rows)).toEqual(['Quiet']);
+  });
+
+  it('offers b: among the filters only with the boards', () => {
+    expect(names(spotlightGroups(':', { ...sources, agents: [] })[0]!.rows)).toEqual(['zone:', 'pr:', 'issue:', 'b:']);
+    expect(names(spotlightGroups(':', { agents: [], shells: [], zones, shows: 'turns' })[0]!.rows)).toEqual(['zone:', 'pr:', 'issue:']);
+  });
+
+  it("ranks the board shown's first under a filter too", () => {
+    const there = agent('Fix there', { zoneId: 'z2', issue: { id: 'ABC-1', title: 'Fix' } as Agent['issue'] });
+    const here = agent('Fix here', { zoneId: 'z1', issue: { id: 'ABC-2', title: 'Fix' } as Agent['issue'], createdAt: '2026-09-01T00:00:00.000Z' });
+    const [group] = spotlightGroups('issue:abc', { ...sources, agents: [there, here] });
+    expect(names(group!.rows)).toEqual(['Fix here', 'Fix there']);
+    expect(group!.rows[1]!.board?.name).toBe('Website');
+  });
+
+  it("before typing, lists the agents that need you on every board not muted, the board shown's first, and keeps Recent and Zones to the board shown", () => {
+    const waiting = { state: 'waiting', ask: { question: 'Go?' } as Agent['ask'] } as const;
+    const there = agent('Waits there', { ...waiting, zoneId: 'z2' });
+    const muted = agent('Waits muted', { ...waiting, zoneId: 'z3' });
+    const here = agent('Waits here', { ...waiting, zoneId: 'z1' });
+    const groups = spotlightGroups('', { ...sources, agents: [there, muted, here, agent('Busy there', { zoneId: 'z2' }), agent('Busy here')] });
+    expect(groups.map((group) => group.label)).toEqual(['Needs you', 'Recent', 'Zones']);
+    expect(names(groups[0]!.rows)).toEqual(['Waits here', 'Waits there']);
+    expect(groups[0]!.rows[1]!.board?.name).toBe('Website');
+    expect(names(groups[1]!.rows)).toEqual(['Busy here']);
+    expect(names(groups[2]!.rows)).toEqual(['agent-board']);
+  });
+
+  it('offers New board… among the actions, under either design, only with the boards', () => {
+    const actions = (more = {}) => names(spotlightGroups('new board', { ...sources, agents: [], ...more }).find((group) => group.label === 'Actions')?.rows ?? []);
+    expect(actions()).toEqual(['New board…']);
+    expect(actions({ simplified: true })).toEqual(['New board…']);
+    expect(actions({ boards: [] })).toEqual([]);
+  });
+
+  it('takes every row as the board shown\'s with no board given', () => {
+    const rows = spotlightGroups('site', { agents: [agent('Site fix', { zoneId: 'z2' })], shells: [], zones, shows: 'turns', boards: [shown, website] }).flatMap((group) => group.rows);
+    expect(rows.every((row) => row.board === undefined)).toBe(true);
+  });
+});
+
+describe('boardOfSubject', () => {
+  const zonesOn = [{ ...zone('z1', 'a'), boardId: 'b1' }, { ...zone('z2', 'b'), boardId: 'b2' }] as Zone[];
+  const on = (subject: Parameters<typeof boardOfSubject>[0], agents: Agent[] = []) => boardOfSubject(subject, { zones: zonesOn, board: 'b1', agents });
+
+  it("puts a session on its zone's board, a loose one on its own, and one with neither on the board shown", () => {
+    expect(on({ kind: 'agent', agent: agent('A', { zoneId: 'z2', boardId: 'b1' }) })).toBe('b2');
+    expect(on({ kind: 'shell', shell: shell('S', { zoneId: null, boardId: 'b2' }) })).toBe('b2');
+    expect(on({ kind: 'agent', agent: agent('A', { zoneId: null, boardId: undefined }) })).toBe('b1');
+  });
+
+  it("puts a document on its agent's board, an item on its huddle's, and nothing on a setting", () => {
+    const chat = agent('Chat', { zoneId: 'z2' });
+    expect(on({ kind: 'document', agent: chat, surface: {} as never })).toBe('b2');
+    expect(on({ kind: 'item', item: {} as BoardItem, huddle: chat.sessionId }, [chat])).toBe('b2');
+    expect(on({ kind: 'setting', pane: 'x' })).toBeUndefined();
+    expect(boardOfSubject({ kind: 'agent', agent: chat }, { zones: zonesOn })).toBeUndefined();
   });
 });

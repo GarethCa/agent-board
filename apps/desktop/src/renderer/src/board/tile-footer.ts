@@ -110,6 +110,13 @@ export const FOOTER_LINES = 1;
  */
 const FOLD_ORDER: TileBadge['kind'][] = ['shells', 'schedule', 'role', 'effort', 'setup', 'model', 'muted', 'pr'];
 
+/**
+ * The order a huddle's Porthole or Shelf band folds when its row is full, before its robots draw tight: the issue first,
+ * as its id is the tile's name already, then its age (as Classic's time goes before its robots), then the pull request,
+ * last as it is what a ready-to-merge huddle is opened for. An age that shares its cell with the action never folds.
+ */
+export const GLANCE_FOLD_RANK = { issue: 0, age: 1, pr: 2 } as const;
+
 /** Where the chips beside the badges fold, after every badge (those rank from 0), the lower first: docs go before the review. */
 export const EXTRA_FOLD_RANK = { docs: 100, plan: 101, review: 102, gate: 103, queued: 104, messages: 105 } as const;
 
@@ -150,8 +157,16 @@ export function badgeLine(badge: TileBadge, shells: number): string {
   }
 }
 
-/** One child of the footer, as measured: a badge that can fold, the "+N" chip, a button shown only on hover, or something that stays. */
-export type FooterItem = { kind: 'badge'; width: number; rank: number } | { kind: 'plus'; width: number } | { kind: 'hover'; width: number } | { kind: 'fixed'; width: number };
+/**
+ * One child of the footer, as measured: a badge that can fold, the "+N" chip, a button shown only on hover, a huddle's crew
+ * row (`width` drawn in full, `tightWidth` as one robot and a "+N"), or something that stays.
+ */
+export type FooterItem =
+  | { kind: 'badge'; width: number; rank: number }
+  | { kind: 'plus'; width: number }
+  | { kind: 'hover'; width: number }
+  | { kind: 'crew'; width: number; tightWidth: number }
+  | { kind: 'fixed'; width: number };
 
 /** How many lines `items` take in a row `available` wide, wrapping like the footer's flex row; one wider than it shrinks to it. */
 function linesTaken(items: FooterItem[], available: number, gap: number): number {
@@ -169,18 +184,24 @@ function linesTaken(items: FooterItem[], available: number, gap: number): number
 
 /**
  * How many of the footer's badges fold into the "+N" to keep it to `maxLines`: the lowest `rank`s go first, and the "+N"
- * takes its place once anything has (`plusShown` when pull requests past the second are already in it). `items` are in
- * the order the footer draws them. When even the fixed ones need more lines, every badge folds.
+ * takes its place once one ranked `plusFrom` or above has (`plusShown` when pull requests past the second are already in
+ * it). Classic's "+N" holds every badge (`plusFrom` 0); a huddle's band folds its issue and age quietly, and shows a "+N"
+ * only for its pull request. `items` are in the order the footer draws them. When even the fixed ones need more lines,
+ * every badge folds.
  */
-export function foldCount({ items, available, gap, maxLines, plusShown }: { items: FooterItem[]; available: number; gap: number; maxLines: number; plusShown: boolean }): number {
+export function foldCount({ items, available, gap, maxLines, plusShown, plusFrom = 0 }: FooterFit): number {
   const badges = items.filter((item): item is Extract<FooterItem, { kind: 'badge' }> => item.kind === 'badge').sort((a, b) => a.rank - b.rank);
   for (let folded = 0; folded < badges.length; folded++) {
     const gone = new Set<FooterItem>(badges.slice(0, folded));
-    const kept = items.filter((item) => !gone.has(item) && (item.kind !== 'plus' || folded > 0 || plusShown));
+    const plus = plusShown || badges.slice(0, folded).some((badge) => badge.rank >= plusFrom);
+    const kept = items.filter((item) => !gone.has(item) && (item.kind !== 'plus' || plus));
     if (linesTaken(kept, available, gap) <= maxLines) return folded;
   }
   return badges.length;
 }
+
+/** A footer to fit: its items as measured, its room and gap, its lines, and when its "+N" shows (see `foldCount`). */
+export type FooterFit = { items: FooterItem[]; available: number; gap: number; maxLines: number; plusShown: boolean; plusFrom?: number };
 
 /** What a merged setup tag says: "Opus · High", "Opus", "High"; a reasoning effort still to come reads as coming, "High…". */
 export function setupText(badge: Extract<TileBadge, { kind: 'setup' }>): string {
@@ -188,13 +209,32 @@ export function setupText(badge: Extract<TileBadge, { kind: 'setup' }>): string 
   return [...(badge.model === null ? [] : [modelLabel(badge.model)]), ...(effort === null ? [] : [effort])].join(' · ');
 }
 
+
 /**
- * How the footer keeps to `maxLines`: whether its buttons shown only on hover give way, and how many badges then fold
- * into the "+N". A hover button keeps its spot while everything fits, so showing it moves nothing; when it doesn't fit,
- * it goes first and quietly (no "+N": what it does is in the tile's ⋯ too), so it never takes a badge's place.
+ * How the footer keeps to `maxLines`: whether its buttons shown only on hover give way, how many badges then fold into the
+ * "+N", and whether a huddle's crew row draws tight. A hover button keeps its spot while everything fits, so showing it
+ * moves nothing; when it doesn't fit, it goes first and quietly (no "+N": what it does is in the tile's ⋯ too), so it
+ * never takes a badge's place. The crew row ranks above every badge: only when every badge has folded and the line is
+ * still too long does it draw tight, one robot and a "+N", and the badges that fit beside the tight row come back. When
+ * even that is too long (`squeezed`: a huddle's state word, robots and button on a narrow tile), the footer keeps to its
+ * line anyway, and its state word gives way to an ellipsis rather than its button dropping a row.
  */
-export function footerFold(fit: { items: FooterItem[]; available: number; gap: number; maxLines: number; plusShown: boolean }): { hoverHidden: boolean; folded: number } {
+export function footerFold(fit: FooterFit): { hoverHidden: boolean; folded: number; crewTight: boolean; squeezed: boolean } {
+  const crewTight = fit.items.some((item) => item.kind === 'crew') && overflowsAllFolded(fit);
+  const items = crewTight ? fit.items.map((item) => (item.kind === 'crew' ? { ...item, width: item.tightWidth } : item)) : fit.items;
+  return { ...hoverAndBadges({ ...fit, items }), crewTight, squeezed: crewTight && overflowsAllFolded({ ...fit, items }) };
+}
+
+/** Whether the hover buttons give way, and how many badges fold, with the crew row as drawn. */
+function hoverAndBadges(fit: FooterFit): { hoverHidden: boolean; folded: number } {
   const folded = foldCount(fit);
   if (folded === 0 || !fit.items.some((item) => item.kind === 'hover')) return { hoverHidden: false, folded };
   return { hoverHidden: true, folded: foldCount({ ...fit, items: fit.items.filter((item) => item.kind !== 'hover') }) };
+}
+
+/** Whether the footer is still too long with every badge folded and every hover button gone. */
+function overflowsAllFolded({ items, available, gap, maxLines, plusShown, plusFrom = 0 }: FooterFit): boolean {
+  const plus = plusShown || items.some((item) => item.kind === 'badge' && item.rank >= plusFrom);
+  const kept = items.filter((item) => item.kind !== 'badge' && item.kind !== 'hover' && (item.kind !== 'plus' || plus));
+  return linesTaken(kept, available, gap) > maxLines;
 }

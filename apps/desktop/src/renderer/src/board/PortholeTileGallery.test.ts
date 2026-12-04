@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_STATUS_LENGTH } from '@agent-board/daemon/protocol';
 import { GLANCE_STATES, glanceFace } from './glance-tile';
-import { AT_THE_CAP, PORTHOLE_TILES, WORKING_REVIEWER } from './PortholeTileGallery';
+import { AT_THE_CAP, PORTHOLE_TILES, REVIEWER_PAIR, WORKING_REVIEWER } from './PortholeTileGallery';
+import { splitReviewerName } from './tile-name';
 
 describe("the Porthole gallery's tiles", () => {
   it('show every glance state, each the one its shot is named for', () => {
@@ -14,6 +15,11 @@ describe("the Porthole gallery's tiles", () => {
   it('show a reviewer at work as Working, so only its mark says it reviews', () => {
     expect(WORKING_REVIEWER.agent.reviewOf).not.toBeNull();
     expect(glanceFace(WORKING_REVIEWER.agent, 'explicit', WORKING_REVIEWER.implementer).state).toBe('working');
+  });
+
+  it("name a reviewer as the board does, so the pair's two tiles show the same name", () => {
+    expect(REVIEWER_PAIR.reviewer.name).toBe(`${REVIEWER_PAIR.builder.name} · review r2`);
+    expect(splitReviewerName(REVIEWER_PAIR.reviewer.name).name).toBe(REVIEWER_PAIR.builder.name);
   });
 
   it('show a line as long as an agent can set', () => {

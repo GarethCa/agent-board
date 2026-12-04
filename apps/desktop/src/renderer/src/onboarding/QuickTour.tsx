@@ -26,7 +26,7 @@ const STOPS: TourStop[] = [
     title: 'Your zones, agents and settings',
     body: (
       <>
-        Every zone and session is listed here, with the settings. Press <b>{keyText('move.spotlight')}</b> anywhere to jump to one by name.
+        The board you're on: its zones, sessions and settings. Press <b>{keyText('move.spotlight')}</b> anywhere to jump to one by name.
       </>
     ),
   },

@@ -13,11 +13,13 @@ import { zoneNode } from './ZoneNode';
 // right, often on another item.
 
 const zone = (id: string, width: number, height: number) =>
-  zoneNode({ id, x: 0, y: 0, width, height, repoRoot: null, folder: '', name: id, color: '#4c6ef5', spacing: 'normal' } as Zone);
+  zoneNode({ id, x: 0, y: 0, width, height, repoRoot: null, folder: '', name: id, color: '#4c6ef5', spacing: 'normal', placements: {}, handPlaced: [] } as unknown as Zone);
 const shell = (id: string, zoneId: string | null, position: TilePosition) =>
   ({ id, zoneId, position, name: id, cwd: '/', layout: { type: 'pane', sessionId: `${id}-pane` }, endedPanes: [] }) as unknown as Shell;
 const item = (id: string, kind: string, x: number, y: number, width: number, height: number) =>
   ({ id, kind, zoneId: 'z', x, y, width, height, z: 0, rotation: 0, data: {}, createdAt: '', updatedAt: '' }) as BoardItem;
+/** A free item: one the user put somewhere by hand, out of its zone's top row, so it moves as any other does. */
+const free = (item: BoardItem): BoardItem => ({ ...item, data: { ...item.data, placedByHand: true } });
 
 const FOLDED = { width: 64, height: 64 };
 const OPEN = { width: 280, height: 320 };
@@ -91,7 +93,7 @@ describe('an item put down clear of everything drawn, in a zone with an expanded
       const next = random(seed);
       const items = Array.from({ length: 4 }, (_, index) => {
         const size = next() < 0.5 ? FOLDED : OPEN;
-        return item(`i${index}`, KINDS[index % 3]!, Math.round(next() * 1200), Math.round(next() * 800), size.width, size.height);
+        return free(item(`i${index}`, KINDS[index % 3]!, Math.round(next() * 1200), Math.round(next() * 800), size.width, size.height));
       });
       const tiles = Array.from({ length: 3 }, (_, index) => shell(`t${index}`, 'z', { x: Math.round(next() * 1200), y: Math.round(next() * 800), z: 0 }));
       const nodes = board(items, tiles);

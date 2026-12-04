@@ -1,11 +1,11 @@
 import { memo, useContext, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { usePrefabs } from '../crews/prefab-store';
-import { NodeResizer, type Node, type NodeProps } from '@xyflow/react';
+import { NodeResizeControl, ResizeControlVariant, useStoreApi, type ControlPosition, type Node, type NodeProps } from '@xyflow/react';
 import { Broom, ChevronDown, CircleDot, Ellipsis, GitBranch, Link2, ListPlus, Plus, X } from 'lucide-react';
 import { Chip, EditableName, Menu, useRenaming } from '../ui';
 import { folderLabel } from './folders';
 import { bindEntries, cleanUpHint, newAgentMenu, tidyBlocked, tidyMenu, zoneMenu, zoneTabEntries, type ModelEntry, type ZoneBindingActions, type ZoneTabChip } from './menu-model';
-import { leastZoneSize, zoneGrid } from '@agent-board/daemon/board-layout';
+import { savedOnRelease, zoneResizeMin } from './zone-resize-min';
 import { tokenNumber } from '../theme';
 import { useZoneTabFold } from './zone-tab-fold';
 import { useSimplified } from '../design';
@@ -26,11 +26,12 @@ import {
 } from './zone-contexts';
 import type { ClusterView, ShelfView } from './shelves';
 import { ClustersView, ShelvesView } from './ShelvesView';
+import { ClustersTidyChip } from './ClustersTidyChip';
 import { LanesArea } from './LanesArea';
 import { ZoneTodoBadge } from './items/ZoneTodoBadge';
 import { useMenuBarSection } from '../keys/menu-bar-bridge';
+import { MoveToBoardContext } from './use-move-to-board';
 import {
-  MIN_ZONE_SIZE,
   TRACKER_PROVIDERS,
   type ArrangeSpacing,
   type Zone,
@@ -61,6 +62,8 @@ export type ZoneNodeType = Node<
     resizeMin?: { width?: number; height?: number };
     /** Grown for now round an expanded tile and the tiles it pushed aside: no snap target meanwhile. */
     grown?: true;
+    /** While it is resized, the least size that holds the tiles expanded in it (`displaced`): its handles go no smaller. */
+    holds?: { width: number; height: number };
     /** A shelved zone's shelves, as drawn (`withShelves`): it is drawn at least big enough for them. */
     shelves?: ShelfView;
     /** A zone in clusters' outlines and labels, as drawn (`withShelves`). */
@@ -100,7 +103,7 @@ function themeFillOpacity(): number {
  * The tab's Clean up button, and the ▾ beside it: a menu of Clean up now, the zone's spacing, and where the spacing for new zones
  * is set (named as it is now, read as the menu opens).
  */
-function TidyChips({ zone, binding }: { zone: Zone; binding: ZoneBindingActions }) {
+function TidyChips({ zone, binding, clusters }: { zone: Zone; binding: ZoneBindingActions; clusters: ClusterView | undefined }) {
   const [newZones, setNewZones] = useState<ArrangeSpacing>();
   const readNewZones = (open: boolean) => {
     if (open) window.agentBoard.flowEdges.settings().then((settings) => setNewZones(settings.arrangeSpacing), () => {});
@@ -108,6 +111,7 @@ function TidyChips({ zone, binding }: { zone: Zone; binding: ZoneBindingActions 
   const blocked = tidyBlocked(zone);
   return (
     <span className="zone-tab-split">
+      <ClustersTidyChip zone={zone} view={clusters} className="zone-tab-control" />
       <Chip
         className="zone-tab-control nodrag"
         icon={<Broom />}
@@ -152,9 +156,24 @@ export function zoneNode(zone: Zone): ZoneNodeType {
   };
 }
 
+/**
+ * A zone's resize controls, as React Flow's own resizer draws them (its four sides as lines, then its four corners as
+ * handles), with the left and top edges each one moves.
+ */
+const ZONE_RESIZE_CONTROLS: readonly { position: ControlPosition; variant: ResizeControlVariant; moves: { left?: boolean; top?: boolean } }[] = [
+  { position: 'top', variant: ResizeControlVariant.Line, moves: { top: true } },
+  { position: 'right', variant: ResizeControlVariant.Line, moves: {} },
+  { position: 'bottom', variant: ResizeControlVariant.Line, moves: {} },
+  { position: 'left', variant: ResizeControlVariant.Line, moves: { left: true } },
+  { position: 'top-left', variant: ResizeControlVariant.Handle, moves: { left: true, top: true } },
+  { position: 'top-right', variant: ResizeControlVariant.Handle, moves: { top: true } },
+  { position: 'bottom-left', variant: ResizeControlVariant.Handle, moves: { left: true } },
+  { position: 'bottom-right', variant: ResizeControlVariant.Handle, moves: {} },
+];
+
 /** A zone under Classic: a tinted region with a labelled tab. */
 function ClassicZone({
-  data: { zone, tileCount = 0, resizeMin, shelves, clusters, fits, lanesArea, stageBoard },
+  data, data: { zone, shelves, clusters, lanesArea, stageBoard },
   selected,
   positionAbsoluteX,
   positionAbsoluteY,
@@ -162,13 +181,14 @@ function ClassicZone({
   height,
 }: NodeProps<ZoneNodeType>) {
   const saveLayout = useContext(SaveZoneLayoutContext);
+  const flow = useStoreApi();
+  // Read as it is let go: the resizer keeps the handler it had as the drag began.
+  const onResizeEnd = savedOnRelease(zone.id, saveLayout, () => {
+    const node = flow.getState().nodeLookup.get(zone.id);
+    return { width: node?.width, height: node?.height };
+  });
   const resize = useContext(ZoneResizeContext);
-  // Never smaller than rows of its tiles, nor than it is now if they already need more, nor than this resize can go.
-  const rows = leastZoneSize(tileCount, { width: width ?? 0, height: height ?? 0 }, zoneGrid(zone.spacing));
-  const least = {
-    width: resizeMin?.width ?? Math.min(rows.width, width ?? 0),
-    height: resizeMin?.height ?? Math.min(rows.height, height ?? 0),
-  };
+  const drawn = { width: width ?? 0, height: height ?? 0 };
   const newAgent = useContext(NewAgentContext);
   const newShell = useContext(NewShellContext);
   const pickTracker = useContext(ZoneTrackerContext);
@@ -177,6 +197,7 @@ function ClassicZone({
   const cancelClone = useContext(CancelCloneContext);
   const addIssue = useContext(AddIssueContext);
   const dropTarget = useContext(DropTargetContext) === zone.id;
+  const toBoard = useContext(MoveToBoardContext);
   const unbound = zone.repoRoot === null;
   const { clone } = zone;
   // A group starts agents too: in its default repo, or one picked for each. Only a clone holds them back.
@@ -322,7 +343,7 @@ function ClassicZone({
     },
     {
       key: 'tidy',
-      chip: <TidyChips zone={zone} binding={binding} />,
+      chip: <TidyChips zone={zone} binding={binding} clusters={clusters} />,
       entry: tabEntries.tidy,
     },
     // The first to give way: ⋯ folds the zone too, so a narrow zone keeps its + agent.
@@ -347,7 +368,15 @@ function ClassicZone({
   });
   // Its New crew lists the library as it is now, and this zone is drawn only when something of its own changes.
   usePrefabs();
-  const menu = zoneMenu({ zone, folded: foldedEntries, themeFill: themeFillOpacity(), rename: renaming.startSoon, stageBoard, actions: binding });
+  const menu = zoneMenu({
+    zone,
+    folded: foldedEntries,
+    themeFill: themeFillOpacity(),
+    rename: renaming.startSoon,
+    stageBoard,
+    ...(toBoard === undefined ? {} : { moveToBoard: toBoard.row({ zones: [zone.id], name: zone.name }) }),
+    actions: binding,
+  });
   useMenuBarSection('project', selected === true, menu);
   return (
     <div
@@ -366,18 +395,29 @@ function ClassicZone({
       {shelves !== undefined && <ShelvesView zoneId={zone.id} view={shelves} />}
       {clusters !== undefined && <ClustersView zoneId={zone.id} view={clusters} />}
       {selected && lanesArea !== undefined && <LanesArea zoneId={zone.id} lanes={lanesArea} zone={{ width: width ?? zone.width, height: height ?? zone.height }} />}
-      <NodeResizer
-        // Grown round an expanded tile, it resizes from the size it is drawn at, and saves the size it is let go at. On
-        // shelves or in clusters, what it holds reflows as it goes, and it goes no smaller than that fits.
-        isVisible={selected}
-        color={zone.color}
-        minWidth={Math.max(MIN_ZONE_SIZE.width, fits?.width ?? least.width)}
-        minHeight={Math.max(MIN_ZONE_SIZE.height, fits?.height ?? least.height)}
-        onResizeStart={() => resize.start(zone.id)}
-        // Shrinking past its tiles packs them inward as it goes, and stops once they fit no tighter.
-        shouldResize={(_event, next) => resize.resize(zone.id, next)}
-        onResizeEnd={(_event, { x, y, width, height }) => saveLayout(zone.id, { x, y, width, height })}
-      />
+      {selected &&
+        ZONE_RESIZE_CONTROLS.map(({ position, variant, moves }) => {
+          const least = zoneResizeMin(data, drawn, moves);
+          return (
+            <NodeResizeControl
+              // Grown round an expanded tile, it resizes from the size it is drawn at, and saves the size it is let go at. On
+              // shelves or in clusters, what it holds reflows as it goes, and it goes no smaller than that fits. Holding an
+              // expanded tile, it goes no smaller than that holds, and saves no smaller than it is drawn: the tiles pushed
+              // aside of it may grow it past the pointer. Each control has its own least size: a left or top edge goes in
+              // till the expanded tiles stop it.
+              key={position}
+              position={position}
+              variant={variant}
+              color={zone.color}
+              minWidth={least.width}
+              minHeight={least.height}
+              onResizeStart={() => resize.start(zone.id)}
+              // Shrinking past its tiles packs them inward as it goes, and stops once they fit no tighter.
+              shouldResize={(_event, next) => resize.resize(zone.id, next)}
+              onResizeEnd={onResizeEnd}
+            />
+          );
+        })}
       <div className="zone-tab-strip" ref={stripRef}>
         <div className="zone-tab" data-testid="zone-tab" title={path} ref={tabRef}>
           {unbound && clone === null && <span className="zone-tab-dot" aria-hidden="true" />}
@@ -408,7 +448,7 @@ function ClassicZone({
           )}
           {clone === null && (
             <Menu entries={menu} head={zone.name}>
-              <Chip className="zone-tab-control nodrag" icon={<Ellipsis />} aria-label="Zone options" title="Clean up, spacing, rename, colour, default repo, unbind, trusting its folder, board MCP, orchestrating, gate command, role templates, delete" />
+              <Chip className="zone-tab-control nodrag" icon={<Ellipsis />} aria-label="Zone options" title="Clean up, spacing, rename, colour, default repo, unbind, trusting its folder, board MCP, orchestrating, gate command, role templates, move to board, delete" />
             </Menu>
           )}
         </div>

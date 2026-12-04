@@ -9,9 +9,13 @@ import { daemonPaths } from '../src/paths.ts';
 import type { DaemonCall } from '../src/protocol.ts';
 import { zoneSnapshot, type Agent, type BoardItem, type FlowEdge, type Shell, type Zone } from '../src/protocol.ts';
 import { createZoneRules, RULE_SETTLE_MS, zonesChangedBy, type RuleInputs } from '../src/zone-rules.ts';
+import { tilesTop, topRowGap } from '../src/zone-top-row.ts';
 import { createZoneTable } from '../src/zones.ts';
 import { createFakeClock } from './fake-clock.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+
+/** The gap between a Normal zone's top-row items. */
+const TOP_ROW_GAP = topRowGap('normal');
 
 // A zone's layout rule, kept: what sets a zone off to be laid out again, the engine that does it, and the rule on a
 // real daemon.
@@ -100,12 +104,24 @@ describe('what sets a zone off to be laid out by its rule again', () => {
     expect(zonesChangedBy({ type: 'shell.updated', shell: { ...shell, id: 'tab', owner: { kind: 'agent', id: 's1' } } as unknown as Shell }, inputs)).toEqual([]);
     expect(zonesChangedBy({ type: 'shell.removed', shellId: 'sh1', boardId: 'brd_test' }, inputs)).toEqual(['z1']);
 
-    const clock = { id: 'c1', kind: 'clock', zoneId: 'z1', width: 240, height: 120, rotation: 0, x: 0, y: 0 } as unknown as BoardItem;
+    const clock = { id: 'c1', kind: 'clock', zoneId: 'z1', width: 240, height: 120, rotation: 0, x: 0, y: 0, data: {} } as unknown as BoardItem;
     expect(zonesChangedBy({ type: 'item.updated', item: clock }, inputs)).toEqual(['z1']);
     expect(zonesChangedBy({ type: 'item.updated', item: { ...clock, x: 300 } }, inputs)).toEqual([]);
     expect(zonesChangedBy({ type: 'item.updated', item: { ...clock, id: 'n1', kind: 'sticky' } }, inputs)).toEqual([]);
     expect(zonesChangedBy({ type: 'item.removed', id: 'n1', huddle: null, boardId: 'brd_test' }, inputs)).toEqual([]);
     expect(zonesChangedBy({ type: 'item.removed', id: 'c1', huddle: null, boardId: 'brd_test' }, inputs)).toEqual(['z1']);
+  });
+
+  it("is a clock, queue or to-do list coming, going, resizing or dragged out of the zone's top row; never its move", () => {
+    const inputs: RuleInputs = new Map();
+    for (const kind of ['clock', 'queue', 'todo'] as const) {
+      const item = { id: kind, kind, zoneId: 'z1', width: 240, height: 120, rotation: 0, x: 0, y: 0, data: { count: 1 } } as unknown as BoardItem;
+      expect(zonesChangedBy({ type: 'item.updated', item }, inputs), kind).toEqual(['z1']);
+      expect(zonesChangedBy({ type: 'item.updated', item: { ...item, x: 300, data: { count: 2 } } }, inputs), kind).toEqual([]);
+      expect(zonesChangedBy({ type: 'item.updated', item: { ...item, height: 200 } }, inputs), kind).toEqual(['z1']);
+      expect(zonesChangedBy({ type: 'item.updated', item: { ...item, height: 200, data: { placedByHand: true } } }, inputs), kind).toEqual(['z1']);
+      expect(zonesChangedBy({ type: 'item.removed', id: kind, huddle: null, boardId: 'brd_test' }, inputs), kind).toEqual(['z1']);
+    }
   });
 });
 
@@ -248,6 +264,41 @@ describe('a zone with a rule, on the daemon', () => {
     await client.call('zone.configure', { id: web.id, placements: { todos: 'sidebar' } });
     expect(onTop.x).toBeLessThan(agentAt.x);
     await vi.waitFor(async () => expect((await itemAt()).x).toBeGreaterThan(agentAt.x), { timeout: 5000 });
+  });
+
+  it("lays a lanes zone's clocks, queues and to-do lists in its top row and its lanes under it, again as one comes or is dragged out", async () => {
+    const { client, web } = await ruleDaemon();
+    const agent = await client.call('agent.spawn', { zoneId: web.id, name: 'impl', ...SIZE });
+    const make = (kind: 'queue' | 'todo', x: number, y: number) =>
+      client.call('item.create', {
+        kind,
+        zoneId: web.id,
+        x,
+        y,
+        width: 280,
+        height: kind === 'queue' ? 200 : 120,
+        data: kind === 'queue' ? { title: 'Backlog', madeBy: { kind: 'user' }, audience: 'user', noAgents: false, count: 0 } : { owner: { kind: 'user' }, lines: [] },
+      } as never) as Promise<BoardItem>;
+    const queue = await make('queue', 700, 400);
+    const todo = await make('todo', 40, 380);
+    const at = async (id: string) => {
+      const item = (await client.call('item.list')).find((each) => each.id === id)!;
+      return { x: item.x, y: item.y };
+    };
+    const { padding } = SPACING_GAPS.normal;
+    const next = padding + 280 + TOP_ROW_GAP;
+    // The row goes in the order they were made, then by id: the two may be made in the same millisecond.
+    const [one, two] = [queue, todo].toSorted((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1));
+    await client.call('zone.configure', { id: web.id, layoutRule: 'lanes' });
+    await vi.waitFor(async () => expect([await at(one!.id), await at(two!.id)]).toEqual([{ x: padding, y: padding }, { x: next, y: padding }]), { timeout: 5000 });
+    await vi.waitFor(async () => expect((await placeOf(client, agent.sessionId))!.y).toBe(tilesTop({ bottom: padding + 200 }, 'normal')), { timeout: 5000 });
+    // A new one goes after them.
+    const late = await make('todo', 600, 500);
+    await vi.waitFor(async () => expect(await at(late.id)).toEqual({ x: next + 280 + TOP_ROW_GAP, y: padding }), { timeout: 5000 });
+    // One the user drags out stays where they put it; the rest close up.
+    await client.call('item.update', { id: one!.id, x: 900, y: 500, data: { placedByHand: true } });
+    await vi.waitFor(async () => expect(await at(two!.id)).toEqual({ x: padding, y: padding }), { timeout: 5000 });
+    expect(await at(one!.id)).toEqual({ x: 900, y: 500 });
   });
 
   it("lays a new agent out in its lane, leaves one dragged there, and puts it back under the rule when asked", async () => {

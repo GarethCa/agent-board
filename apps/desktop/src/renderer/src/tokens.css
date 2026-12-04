@@ -27,6 +27,8 @@
   --tag: var(--hover); /* a tag's fill */
   --scrim: color-mix(in srgb, var(--text) 24%, transparent); /* behind a modal dialog */
   --minimap-mask: color-mix(in srgb, var(--surface) 60%, transparent); /* the minimap outside the view */
+  --board-map-tile: var(--raised); /* a tile on a board's small map, on the Boards home */
+  --board-map-tile-edge: var(--control-edge);
   --island: color-mix(in srgb, var(--raised) 96%, transparent); /* a floating island of controls over the board */
   --key-hint: #9a9488; /* a tool's key in its corner: a decoration, as its tooltip names the key too */
   --shadow-usage-hot: 0 0 0 1.5px var(--warning-edge), var(--shadow-island); /* the usage pill past 80% of a window */
@@ -53,6 +55,7 @@
   --toggle-on: var(--accent-soft); /* a toggle button while it is on: an armed tool, a style in use */
   --toggle-on-ink: #2b44a8;
   --on-accent: #ffffff; /* text on a saturated fill: the accent or an agent state's mark */
+  --on-light-fill: #1b1a19; /* text on a light fill a user picked, such as an amber or green board's dot, dark in every theme */
   --selection: color-mix(in srgb, var(--accent) 8%, transparent); /* the board's drag-to-select box */
   --selection-edge: var(--accent); /* the box round a selection of several, and the marquee's edge */
   --find-match: color-mix(in srgb, var(--accent) 24%, transparent); /* a find's matches in a document */
@@ -288,6 +291,7 @@
    */
   --zone-fill-mix: 8%;
   --zone-edge-mix: 45%;
+  --crew-ask-ring-mix: 45%; /* the waiting orange in the ring round a helper's robot that needs you, on a huddle's crew row */
   /*
    * A zone with a fill opacity of its own (--zone-fill-pct, a bare percent) derives both from it: the edge starts at
    * --zone-edge-base with no fill and gains --zone-edge-slope per point of fill. At the default (8) this is 45%.
@@ -384,6 +388,14 @@
   --todo-board: color-mix(in srgb, var(--paint-teal) 82%, var(--text)); /* the clipboard look's board, behind its sheet */
   --todo-clip: color-mix(in srgb, var(--muted) 50%, var(--raised)); /* the clip at the board's top */
   --todo-clip-dark: color-mix(in srgb, var(--muted) 80%, var(--raised)); /* the clip's foot, for its metal shading */
+  /* An intake flow's tile: its mark in cyan, a dashed accent edge while it is a draft, and the amber of what it holds. */
+  --flow-mark: var(--shape-ink-cyan);
+  --flow-mark-soft: var(--shape-fill-cyan);
+  --flow-mark-edge: color-mix(in srgb, var(--paint-cyan) 40%, var(--border));
+  --flow-mark-ring: inset 0 0 0 1px var(--flow-mark-edge);
+  --flow-draft-edge: color-mix(in srgb, var(--accent) 55%, var(--border));
+  --flow-held-edge: color-mix(in srgb, var(--warning-ink) 30%, var(--control-edge)); /* round Review N */
+  --size-flow-source-dot: 5px; /* a source chip's dot */
   --agent-note-term-code: var(--window-added);
   --agent-note-term-prompt: var(--harness-claude); /* the ❯ before each line */
   --agent-note-term-link: #91a7f5; /* "show agent", and a link */
@@ -818,7 +830,7 @@
   --font-size-sm: 12px; /* a label, a small button, a tooltip */
   --font-size-sm-plus: 12.5px; /* an empty state's body */
   --font-display: var(--font-sans); /* titles on link cards */
-  --font-wordmark: 'Bricolage Grotesque Variable', system-ui, sans-serif; /* the app's name atop the board menu, as the brand draws it */
+  --font-wordmark: 'Bricolage Grotesque Variable', system-ui, sans-serif; /* the board's name atop the board menu, in the brand's face */
   --font-size-md: 13px; /* body */
   --font-size-lg: 14.5px; /* a tile's name */
   --font-size-xl: 15px; /* an empty state's title */
@@ -845,7 +857,7 @@
   --tracking-display: -0.03em; /* onboarding's welcome */
   --leading-roomy: 1.45; /* onboarding's longer copy */
   /* A long document in its reading view (doc/ReadingView.tsx): a book's measure and size, not a chat message's. */
-  --measure-read: 68ch; /* its column */
+  --measure-read: 84ch; /* its column: a quarter wider than prose's, still a line to read */
   --font-size-read: 15px; /* its body */
   --font-size-read-h2: 19px;
   --font-size-read-h3: 16px;
@@ -876,6 +888,7 @@
   --size-dot-md: 8px; /* the Needs-you pill's dot */
   --size-dot-lg: 10px; /* a zone's colour beside its name */
   --size-helper-ring: 1.5px; /* the ring round a huddle's helper while it works or asks */
+  --size-crew-icon: 16px; /* a helper's icon on a huddle's crew row, with characters off */
   --size-swatch-sm: 9px; /* a zone's colour in a list */
   --size-overview-search: 230px; /* the Overview's search box */
   --size-overview-column: 210px; /* the narrowest a project's column in the Overview gets */
@@ -888,6 +901,8 @@
   --size-zoom-level: 52px; /* the zoom island's percentage */
   --size-minimap-width: 184px;
   --size-minimap-height: 118px;
+  --size-board-card: 264px; /* a board's card on the Boards home */
+  --size-board-map: 118px; /* the small map at its top */
   --size-empty-board: 420px; /* the empty board's welcome */
   --size-empty-board-mark: 72px; /* the app's mark over it */
   --size-zone-tab: 28px; /* a zone's tab */
@@ -1019,12 +1034,14 @@
   --size-tooltip: 240px; /* a tooltip's widest */
   --size-hover-card: 270px; /* a hover card's widest */
   --size-toast: 380px; /* a toast's widest */
+  --size-paused-bar: calc(var(--control-sm) + var(--space-3)); /* a paused board's bar, one line; the restart banner sits under it */
   --size-menu: 214px; /* a menu's narrowest */
   --size-menu-max: 400px; /* a menu's widest: a longer row's label ends in an ellipsis */
   --size-menu-detail: 180px; /* the widest a menu row's muted words grow, such as a path to copy, before they are cut */
   --size-popover-wide: 420px; /* the widest a list popover grows, long lines cut with an ellipsis */
   --size-empty-body: 200px; /* an empty state's text, widest */
   --size-dialog: 440px; /* a dialog's width */
+  --size-dialog-wide: 560px; /* a dialog whose footer holds three actions in a row */
   --size-view-popover: 260px; /* the zoom bar's View popover */
   --size-spotlight: 520px; /* the ⌘K switcher's width */
   --size-spotlight-list: 360px; /* how tall its list grows before it scrolls */
@@ -1323,6 +1340,8 @@
   --raised-edge: #45423d;
   --border: #34322f;
   --control-edge: #3d3a36;
+  --board-map-tile: var(--pressed); /* a step lighter than a zone's tint, so a plain tile shows on the dark map */
+  --board-map-tile-edge: color-mix(in srgb, var(--muted) 45%, var(--raised));
   --separator: #2c2a28;
   --hover: #2f2d2a;
   --panel: #201f1e;

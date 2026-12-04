@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { Agent, AgentState } from '@agent-board/daemon/protocol';
+import type { Agent, AgentState, Board } from '@agent-board/daemon/protocol';
 import { appIndicator, appStateOf } from './app-state';
 
 const agent = (sessionId: string, state: AgentState, fields: Partial<Agent> = {}): Agent =>
   ({ sessionId, name: `Agent ${sessionId}`, state, endedAt: null, permissions: [], ask: null, plan: null, flag: null, ledBy: null, ...fields }) as Agent;
+
+const board = (id: string, fields: Partial<Board> = {}): Board => ({ id, name: id, position: 0, pausedAt: null, lastOpenedAt: null, muted: false, ...fields }) as Board;
 
 describe('appStateOf', () => {
   it("leaves a crew member's finished turn out while its orchestrator is live: nothing waits on the user", () => {
@@ -45,6 +47,17 @@ describe('appStateOf', () => {
   it('ignores an ended agent, whatever state it was left in', () => {
     expect(appStateOf([agent('a', 'waiting', { endedAt: '2026-10-12T10:00:00.000Z' })], 'turns')).toEqual({ state: 'quiet', waiting: 0 });
     expect(appStateOf([agent('a', 'running', { endedAt: '2026-10-12T10:00:00.000Z' })], 'turns')).toEqual({ state: 'quiet', waiting: 0 });
+  });
+
+  it('counts every board that is neither muted nor paused, so the badge is their sum', () => {
+    const boards = [board('one'), board('two'), board('muted', { muted: true }), board('paused', { pausedAt: '2026-12-02T09:00:00.000Z' })];
+    const agents = [agent('a', 'waiting', { boardId: 'one' }), agent('b', 'needs-permission', { boardId: 'two' }), agent('c', 'waiting', { boardId: 'muted' }), agent('d', 'waiting', { boardId: 'paused' })];
+    expect(appStateOf(agents, 'turns', boards)).toEqual({ state: 'needs', waiting: 2 });
+  });
+
+  it('shows no needs, badge or dot for a muted board alone', () => {
+    const agents = [agent('a', 'waiting', { boardId: 'muted' }), agent('b', 'running', { boardId: 'one' })];
+    expect(appStateOf(agents, 'turns', [board('one'), board('muted', { muted: true })])).toEqual({ state: 'working', waiting: 0 });
   });
 });
 

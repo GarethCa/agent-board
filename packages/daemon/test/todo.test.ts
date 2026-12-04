@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { runBoardCommand } from '../src/board-cli.ts';
-import { AGENT_TILE_SIZE } from '../src/board-layout.ts';
-import { spotBesideAgent } from '../src/orchestrator-layout.ts';
-import type { DaemonCall } from '../src/protocol.ts';
-import { BOARD_ERROR, MAX_TODO_LINES, TODO_CARD_SIZE, type AgentUpdatedEvent, type BoardItem, type DaemonEvent, type DaemonMethod, type StepsWho, type TodoData, type TodoLine } from '../src/protocol.ts';
+import { overlaps, SPACING_GAPS } from '../src/board-layout.ts';
+import { BOARD_ERROR, MAX_TODO_LINES, type AgentUpdatedEvent, type BoardItem, type DaemonEvent, type StepsWho, type TodoData, type TodoLine } from '../src/protocol.ts';
 import { changeTodoLines, checkTodoData } from '../src/todos.ts';
 import { clockText } from '../src/todo-ops.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
@@ -70,6 +68,24 @@ describe('to-do lines', () => {
     expect(changeTodoLines(three, { action: 'restore', line: three[1]!, at: 1 }, USER, AT)).toEqual(three);
   });
 
+  it('places a line dropped on the board: ticks or unticks it, sets its lane and its place, in one change', () => {
+    const later = '2026-11-11T15:00:00.000Z';
+    const doing = changeTodoLines(three, { action: 'place', line: 'c', lane: 'doing', to: 0 }, USER, later);
+    expect(ids(doing)).toEqual(['c', 'a', 'b']);
+    expect(doing[0]).toMatchObject({ lane: 'doing', done: null });
+    // Dropped in Done: ticked as the box ticks it, keeping its lane.
+    const done = changeTodoLines(doing, { action: 'place', line: 'c', done: true, to: 2 }, USER, later);
+    expect(done[2]).toMatchObject({ id: 'c', lane: 'doing', done: { by: USER, at: later } });
+    // Dragged out of Done into To do: unticked, its lane gone.
+    const back = changeTodoLines(done, { action: 'place', line: 'c', done: false, lane: null }, USER, later)[2]!;
+    expect(back.done).toBeNull();
+    expect('lane' in back).toBe(false);
+    expect(changeTodoLines(three, { action: 'place', line: 'a' }, USER, AT)).toEqual(three);
+    expect(() => changeTodoLines(three, { action: 'place', line: 'a', lane: '' }, USER, AT)).toThrow(/lane must be/);
+    expect(() => changeTodoLines(three, { action: 'place', line: 'a', to: 9 }, USER, AT)).toThrow(/from 0 to 2/);
+    expect(() => changeTodoLines(three, { action: 'place', line: 'zz', lane: 'doing' }, USER, AT)).toThrow(/no line zz/);
+  });
+
   it('refuses an empty or long line, a line it lacks, and one past the most a list holds', () => {
     expect(() => changeTodoLines(three, { action: 'add', text: ' \n ' }, USER, AT)).toThrow(/needs some text/);
     expect(() => changeTodoLines(three, { action: 'add', text: 'x'.repeat(501) }, USER, AT)).toThrow(/at most 500/);
@@ -90,6 +106,10 @@ describe('to-do lines', () => {
     expect(() => checkTodoData({ owner: USER, lines: [], openSize: { width: 360 } })).toThrow(/openSize must be \{ width, height \}/);
     expect(() => checkTodoData({ owner: USER, lines: [], foldedSize: { width: 368, height: 72 } })).not.toThrow();
     expect(() => checkTodoData({ owner: USER, lines: [], foldedSize: { width: 368 } })).toThrow(/foldedSize must be \{ width, height \}/);
+    // The view its full screen was left in, and each line's lane, are kept.
+    expect(() => checkTodoData({ owner: USER, lines: [{ ...line('a', 'x'), lane: 'doing' }], fullView: 'board' })).not.toThrow();
+    expect(() => checkTodoData({ owner: USER, lines: [], fullView: 'grid' })).toThrow(/fullView/);
+    expect(() => checkTodoData({ owner: USER, lines: [{ ...line('a', 'x'), lane: 7 }] })).toThrow(/line 1/);
   });
 
   it("shows a time today as the clock, and another day's with its date", () => {
@@ -100,16 +120,16 @@ describe('to-do lines', () => {
 });
 
 describe('to-do lists', () => {
-  it("makes an agent's list under its tile with its first to-do, adds the next to it, and tells it nothing of a tick", async () => {
+  it("makes an agent's list in its zone's top row with its first to-do, adds the next to it, and tells it nothing of a tick", async () => {
     const { client, recorder, start, lists } = await boardDaemon();
     const { agent, env } = await start('Remind: Send the PR for approval ;; Restart the app');
-    await recorder.waitForText(agent.sessionId, 'under your tile');
+    await recorder.waitForText(agent.sessionId, "in your zone's top row");
     const [list] = await lists();
     expect(list!.zoneId).toBe(agent.zoneId);
-    // Under the tile: left of, and lower than, the spot to its right.
-    const right = (await spotBesideAgent(((method: DaemonMethod, params: unknown) => client.call(method, params as never)) as DaemonCall, agent.sessionId, TODO_CARD_SIZE))!;
-    expect(list!.x).toBeLessThan(right.x);
-    expect(list!.y).toBeGreaterThanOrEqual(right.y + AGENT_TILE_SIZE.height);
+    // At the start of the zone's top row; the agent's tile, slotted by the board, starts under it.
+    const zone = (await client.call('zone.list')).find((each) => each.id === agent.zoneId)!;
+    const { padding } = SPACING_GAPS[zone.spacing];
+    expect(list).toMatchObject({ x: padding, y: padding });
     expect(list!.data).toMatchObject({ owner: { kind: 'agent', sessionId: agent.sessionId, name: 'Impl' } });
     expect(linesOf(list!).map((line) => [line.text, line.by.kind, line.done])).toEqual([
       ['Send the PR for approval', 'agent', null],
@@ -117,7 +137,7 @@ describe('to-do lists', () => {
     ]);
 
     // The next to-do goes on the same list; one list per agent.
-    expect((await cli(env, 'remind', 'Reply to the CLA question')).out).toMatch(/^Added 1 to-do to your list item:\w+ under your tile: 3 open for the user\./);
+    expect((await cli(env, 'remind', 'Reply to the CLA question')).out).toMatch(/^Added 1 to-do to your list item:\w+ in your zone's top row: 3 open for the user\./);
     expect(await lists()).toHaveLength(1);
 
     // The user ticks a line: saved with who and when, and nothing typed at the agent.
@@ -136,12 +156,35 @@ describe('to-do lists', () => {
     expect(mine.out).toContain('To do, yours  2 to do of 3');
     expect(mine.out).toContain(`1. [x] Send the PR for approval · you, ${clockText(linesOf(ticked)[0]!.done!.at)}`);
     expect(mine.out).toContain('2. [ ] Restart the app');
+
+    // A line the user put in progress says so; ticked, it says who ticked it instead.
+    const second = linesOf(list!)[1]!;
+    await client.call('todo.change', { id: list!.id, change: { action: 'place', line: second.id, lane: 'doing' } });
+    expect((await cli(env, 'remind', 'ls', '--mine')).out).toContain('2. [ ] Restart the app · In progress');
+  });
+
+  it("gives lists, queues and clocks made in one zone at once each its own spot in the top row", async () => {
+    const { client, start, zone } = await boardDaemon();
+    const first = await start('Print your board identity', zone.id, 'Lead');
+    const second = await start('Print your board identity', zone.id, 'Impl');
+    await Promise.all([
+      cli(first.env, 'remind', 'Send the PR'),
+      cli(second.env, 'remind', 'Restart the app'),
+      cli(first.env, 'queue', 'new', 'Ideas'),
+      cli(second.env, 'queue', 'new', 'Bugs'),
+      client.call('clock.add', { place: { beside: first.agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } }),
+    ]);
+    const made = (await client.call('item.list')).filter((item) => item.zoneId === zone.id && ['todo', 'queue', 'clock'].includes(item.kind));
+    expect(made).toHaveLength(5);
+    for (const [at, item] of made.entries()) {
+      for (const other of made.slice(at + 1)) expect(overlaps(item, other), `${item.kind} ${item.id} on ${other.kind} ${other.id}`).toBe(false);
+    }
   });
 
   it("lets an agent tick and take off only lines it wrote on its own list, and the user change any line", async () => {
     const { client, recorder, start, lists } = await boardDaemon();
     const { agent, env, token, connection } = await start('Remind: Send the PR');
-    await recorder.waitForText(agent.sessionId, 'under your tile');
+    await recorder.waitForText(agent.sessionId, "in your zone's top row");
     const [list] = await lists();
     const yours = await client.call('todo.change', { id: list!.id, change: { action: 'add', text: 'Check the screenshots' } });
     expect(linesOf(yours)[1]!.by).toEqual({ kind: 'user' });
@@ -168,11 +211,11 @@ describe('to-do lists', () => {
   it("keeps a list to its scope: another zone's agent neither reads it nor hears of it", async () => {
     const { client, recorder, start, lists } = await boardDaemon();
     const { agent } = await start('Remind: Send the PR');
-    await recorder.waitForText(agent.sessionId, 'under your tile');
+    await recorder.waitForText(agent.sessionId, "in your zone's top row");
     const [list] = await lists();
     const billing = await client.call('zone.add', { path: tempRepo('billing'), x: 4000, y: 0, name: 'billing' });
     const stranger = await start('Remind: Rotate the key', billing.id, 'Billing');
-    await recorder.waitForText(stranger.agent.sessionId, 'under your tile');
+    await recorder.waitForText(stranger.agent.sessionId, "in your zone's top row");
     const read = await stranger.connection.call('board.readTodos', { token: stranger.token });
     expect(read.map((each) => each.id)).not.toContain(list!.id);
     expect(read).toHaveLength(1);
@@ -205,7 +248,7 @@ describe('to-do lists', () => {
   it('loses no line when the user and an agent change one list at once', async () => {
     const { client, recorder, start, lists } = await boardDaemon();
     const { agent, env } = await start('Remind: First');
-    await recorder.waitForText(agent.sessionId, 'under your tile');
+    await recorder.waitForText(agent.sessionId, "in your zone's top row");
     const [list] = await lists();
     await Promise.all([
       ...Array.from({ length: 5 }, (_, at) => cli(env, 'remind', `Agent ${at}`)),

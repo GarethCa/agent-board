@@ -302,6 +302,11 @@
   border: 0;
 }
 
+/* The display above would otherwise beat the hidden attribute. */
+.ui-fieldset[hidden] {
+  display: none;
+}
+
 .ui-fieldset > legend {
   margin-bottom: var(--space-1-5);
   padding: 0;
@@ -708,6 +713,19 @@
   max-height: calc(100vh - var(--space-8));
   translate: -50% -50%;
   animation: ui-rise var(--motion-fast) var(--ease-out);
+}
+
+/* A dialog whose footer holds three actions in a row: kept on one row, a button's own label giving way if need be. */
+.ui-dialog[data-wide='true'] {
+  width: min(var(--size-dialog-wide), calc(100vw - var(--space-8)));
+}
+
+.ui-dialog[data-wide='true'] .ui-dialog-foot {
+  flex-wrap: nowrap;
+}
+
+.ui-dialog[data-wide='true'] .ui-dialog-foot-start {
+  flex: none;
 }
 
 /* Drawn in place, not over the page: the component gallery. */
@@ -1841,7 +1859,7 @@ button.ui-row:focus-visible {
   height: var(--icon-xs);
 }
 
-.ui-segmented button:is(:hover, [data-preview='hover']) {
+.ui-segmented button:not(:disabled):is(:hover, [data-preview='hover']) {
   color: var(--text);
 }
 

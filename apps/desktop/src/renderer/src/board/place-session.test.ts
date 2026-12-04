@@ -63,7 +63,7 @@ const zoneOf = (id: string, fields: Partial<Zone> = {}): Zone => ({
   layoutMode: 'free',
   layoutRule: 'off',
   lanes: null,
-  handPlaced: [], free: [], placements: {},
+  handPlaced: [], free: [], placements: {}, clusterPlaces: { islands: { at: {}, slots: {}, order: {} }, grid: { at: {}, slots: {}, order: {} } },
   folded: false,
   tracker: null,
   clone: null,

@@ -264,9 +264,7 @@ export function agentMenu(input: AgentMenuInput): ModelEntry[] {
     },
     reasoningEntry(agent, actions),
     roleEntry(agent, actions),
-    ...(restartsInPlace(agent)
-      ? [{ id: 'restart-with', label: 'Restart with…', icon: <RotateCcw />, hint: 'Env vars it starts with; carries on its conversation', onSelect: () => actions.restartWith(agent) }]
-      : []),
+    ...restartWithEntry(agent, actions),
     'separator',
     ...reviewEntries(input),
     ...gateEntries(agent, gate, actions),
@@ -398,6 +396,8 @@ export interface TileBoardActions {
   backUnderRule?: () => void;
   /** For an ended agent in a Spine zone: folds its finished ticket into the zone's Done line. */
   moveToDone?: () => void;
+  /** Move to board ▸, where the tile can go to another board. */
+  moveToBoard?: ModelEntry;
   /** Puts the text on the clipboard, saying what it was. */
   copy(text: string, what: string): void;
   /** Selects the tile of the session and flies to it. */
@@ -505,6 +505,7 @@ function arrangeEntries({ nodeId, agent, board, actions }: AgentTileMenuInput): 
     ...(board.backUnderRule === undefined ? [] : [{ id: 'follow-rule', label: 'Put back under the rule', icon: <Rows3 />, hint: "The zone's rule lays it out again", onSelect: board.backUnderRule }]),
     ...(board.moveToDone === undefined ? [] : [{ id: 'move-to-done', label: 'Move to Done', icon: <CheckCheck />, hint: "Folds its finished ticket into the zone's Done line", onSelect: board.moveToDone }]),
     ...(board.connect === undefined ? [] : [{ id: 'connect', label: 'Connect to…', icon: <Spline />, hint: 'Then click what to join it to', onSelect: board.connect }]),
+    ...(board.moveToBoard === undefined ? [] : [board.moveToBoard]),
   ];
   return [
     { id: 'front', label: 'Bring to front', icon: <ArrowUpToLine />, shortcut: keyText('edit.front'), onSelect: () => board.restack('front') },
@@ -532,7 +533,15 @@ function settingsEntries(agent: Agent, rename: () => void, actions: AgentTileMen
     },
     reasoningEntry(agent, actions),
     roleEntry(agent, actions),
+    ...restartWithEntry(agent, actions),
   ];
+}
+
+/** Restart with…: new launch settings for an agent that restarts in place, carrying on its conversation. */
+function restartWithEntry(agent: Agent, actions: Pick<AgentMenuActions, 'restartWith'>): ModelEntry[] {
+  return restartsInPlace(agent)
+    ? [{ id: 'restart-with', label: 'Restart with…', icon: <RotateCcw />, hint: 'Env vars it starts with; carries on its conversation', onSelect: () => actions.restartWith(agent) }]
+    : [];
 }
 
 /** Copy ▸: its branch name, worktree path and session id; then Save as prefab…, after Copy as in the right-click menu. */
@@ -830,13 +839,16 @@ export interface ShellMenuInput {
   clickOpens: ClickOpens;
   rename(): void;
   actions: Pick<TileActions, 'expand' | 'openShell' | 'popOutShell' | 'deleteShell'>;
+  /** Move to board ▸, where the shell can go to another board. */
+  moveToBoard?: ModelEntry;
 }
 
 /** A shell's menu: how to open it, Rename and Delete. */
-export function shellMenu({ nodeId, shell, clickOpens, rename, actions }: ShellMenuInput): ModelEntry[] {
+export function shellMenu({ nodeId, shell, clickOpens, rename, actions, moveToBoard }: ShellMenuInput): ModelEntry[] {
   return [
     otherOpen(clickOpens, () => actions.expand(nodeId), () => actions.openShell(shell)),
     { id: 'pop-out', label: 'Pop out', icon: <SquareArrowOutUpRight />, onSelect: () => actions.popOutShell(shell) },
+    ...(moveToBoard === undefined ? [] : [moveToBoard]),
     'separator',
     { id: 'rename', label: 'Rename', icon: <Pencil />, shortcut: keyText('tile.rename'), onSelect: rename },
     'separator',
@@ -1009,13 +1021,19 @@ function spacingEntries(zone: Zone, actions: Pick<ZoneMenuActions, 'setSpacing'>
 export function tidyBlocked(zone: Pick<Zone, 'layoutMode' | 'layoutRule'>): { disabled: true; hint: string } | Record<string, never> {
   if (zone.layoutRule === 'lanes') return { disabled: true, hint: 'The zone lays its tiles out by its rule' };
   if (zone.layoutMode === 'shelves') return { disabled: true, hint: 'Not on status shelves: it would move the tiles folded into stacks' };
-  if (zone.layoutMode === 'clusters') return { disabled: true, hint: 'Not in clusters: the zone lays its tiles out itself' };
   return {};
 }
 
-/** What a zone's Clean up does, as its row's hint says: a Spine zone gathers and folds; a free one is tidied into rows. */
-export const cleanUpHint = (zone: Pick<Zone, 'layoutRule'>): string =>
-  zone.layoutRule === 'spine' ? 'Notes to their agents, finished tickets to the Done line' : 'Its tiles in rows, in reading order';
+/**
+ * What a zone's Clean up does, as its row's hint says: a Spine zone gathers and folds; one in clusters lays them out
+ * afresh; a free one is tidied into rows.
+ */
+export const cleanUpHint = (zone: Pick<Zone, 'layoutRule' | 'layoutMode'>): string =>
+  zone.layoutRule === 'spine'
+    ? 'Notes to their agents, finished tickets to the Done line'
+    : zone.layoutMode === 'clusters'
+      ? 'Its clusters laid out afresh, by status, forgetting where you put them'
+      : 'Its tiles in rows, in reading order';
 
 /** A zone's Clean up row, `label` as the menu names it, with its key. */
 const cleanUpRow = (zone: Zone, actions: Pick<ZoneMenuActions, 'tidy'>, id: string, label: string): ModelEntry => ({
@@ -1188,6 +1206,8 @@ export interface ZoneMenuInput {
   rename(): void;
   /** Whether it has its stage board already. */
   stageBoard?: boolean;
+  /** Move to board ▸, everything in it going too. */
+  moveToBoard?: ModelEntry;
   actions: ZoneMenuActions;
 }
 
@@ -1195,7 +1215,7 @@ export interface ZoneMenuInput {
  * A zone's ⋯ menu: its folded chips, then Tidy, spacing, rename, colour, fill, its binding, its agents' settings, and
  * Delete. While it clones, it holds only what folded.
  */
-export function zoneMenu({ zone, folded, themeFill, rename, stageBoard = false, actions }: ZoneMenuInput): ModelEntry[] {
+export function zoneMenu({ zone, folded, themeFill, rename, stageBoard = false, moveToBoard, actions }: ZoneMenuInput): ModelEntry[] {
   if (zone.clone !== null) return [...folded];
   const unbound = zone.repoRoot === null;
   // A crew is one more way to start something: under what starts an agent or a shell, where those folded onto this menu.
@@ -1218,6 +1238,7 @@ export function zoneMenu({ zone, folded, themeFill, rename, stageBoard = false, 
     placementRow(zone, actions),
     ...stageBoardRows(zone, stageBoard, actions),
     ...foldRows(zone, actions),
+    ...(moveToBoard === undefined ? [] : [moveToBoard]),
     { id: 'rename', label: 'Rename', icon: <Pencil />, onSelect: rename },
     {
       id: 'colour',

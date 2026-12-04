@@ -3,10 +3,11 @@
 // no agent. Where it is drawn (TodoNode on the board, TodoTab in an agent's window) saves each change.
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { AppWindow, Check, Copy, Eye, GripVertical, Maximize2, Minimize2, Pencil, Plus, SquareCheckBig, Trash2, X } from 'lucide-react';
-import type { TodoData, TodoLine } from '@agent-board/daemon/protocol';
+import type { TodoData, TodoFullView, TodoLine } from '@agent-board/daemon/protocol';
 import { ContextMenu, Tooltip, type MenuEntry } from '../../ui';
 import { HarnessMark } from '../HarnessMark';
 import { useScrollFade } from './CardSizing';
+import type { TodoPlace } from './todo-lanes';
 import { iconPress } from './full-screen';
 import { cursorAfterRemove, headCountIn, moveCursor, openWriters, pillText, todoCounts, todoKey, todoState, writerOf, type TodoLook, type TodoLookup, type Writer } from './todo-view';
 
@@ -21,6 +22,10 @@ export interface TodoCardActions {
   /** Takes the ticked lines off, with an Undo. */
   clear(): void;
   move(line: TodoLine, to: number): void;
+  /** A card dropped on the full screen's board: ticked or unticked, put in a lane and at a place, in one change. */
+  place(line: TodoLine, place: TodoPlace): void;
+  /** Keeps the view the full screen was left in, for the next time it opens. */
+  setFullView?(view: TodoFullView): void;
   showAgent?(sessionId: string): void;
   copy(text: string): void;
   fold?(folded: boolean): void;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ITerminalAddon } from '@xterm/xterm';
 import { GPU_TERMINAL_BUDGET, gpuPool, gpuTerminalsFrom, type GpuAddon, type GpuTerminal, type TerminalRenderer } from './terminal-gpu';
 
@@ -26,6 +26,15 @@ class FakeAddon implements GpuAddon {
 /** A terminal that activates what it loads, as xterm does, and lists it. */
 class FakeTerminal implements GpuTerminal {
   loaded: ITerminalAddon[] = [];
+  refreshed = 0;
+  /** What it waits for before it first draws with WebGL: nothing, unless a test gives it a font to wait for. */
+  font: true | Promise<void> = true;
+  fontReady(): true | Promise<void> {
+    return this.font;
+  }
+  refresh(): void {
+    this.refreshed++;
+  }
   loadAddon(addon: ITerminalAddon): void {
     addon.activate(undefined as never);
     this.loaded.push(addon);
@@ -153,6 +162,7 @@ describe('the GPU terminal pool', () => {
       loadAddon() {
         throw new Error('could not create a WebGL2 context');
       },
+      refresh() {},
     };
     const seat = gpu.seat(terminal);
     seat.setShown(true);
@@ -228,6 +238,106 @@ describe('the GPU terminal pool', () => {
     gpu.setEnabled(true);
     gpu.clearAtlases();
     expect(made[0]!.cleared).toBe(1);
+  });
+
+  it('redraws each live terminal as it clears its atlas, so glyphs drawn in a fallback font are drawn again at once', () => {
+    const { pool: gpu, made } = pool();
+    const shown = new FakeTerminal();
+    const hidden = new FakeTerminal();
+    gpu.seat(shown).setShown(true);
+    gpu.seat(hidden);
+    gpu.clearAtlases();
+    expect(made).toHaveLength(1);
+    expect(made[0]!.cleared).toBe(1);
+    expect(shown.refreshed).toBe(1);
+    expect(hidden.refreshed).toBe(0);
+  });
+
+  it("holds a terminal on the DOM renderer until its font is in, so WebGL never builds its glyph atlas in a fallback font", async () => {
+    vi.useFakeTimers();
+    try {
+      const { pool: gpu, made } = pool();
+      const terminal = new FakeTerminal();
+      let fontIn!: () => void;
+      terminal.font = new Promise<void>((resolve) => (fontIn = resolve));
+      const renderers: TerminalRenderer[] = [];
+      const seat = gpu.seat(terminal, (renderer) => renderers.push(renderer));
+      seat.setShown(true);
+      seat.setFocused(true);
+      expect(seat.renderer()).toBe('dom');
+      expect(made).toHaveLength(0);
+
+      terminal.font = true;
+      fontIn();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(seat.renderer()).toBe('webgl');
+      expect(made).toHaveLength(1);
+      expect(renderers).toEqual(['webgl']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('while one terminal waits for its font, gives WebGL to the others, and a terminal gone or out of view by then stays off it', async () => {
+    vi.useFakeTimers();
+    try {
+      const { pool: gpu, made } = pool();
+      const waiting = new FakeTerminal();
+      let fontIn!: () => void;
+      waiting.font = new Promise<void>((resolve) => (fontIn = resolve));
+      const other = gpu.seat(new FakeTerminal());
+      const seat = gpu.seat(waiting);
+      seat.setShown(true);
+      other.setShown(true);
+      expect(other.renderer()).toBe('webgl');
+      seat.dispose();
+      waiting.font = true;
+      fontIn();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(made).toHaveLength(1);
+      expect(gpu.live()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('seats a terminal that went out of view while it waited for its font only as it shows again', async () => {
+    vi.useFakeTimers();
+    try {
+      const { pool: gpu, made } = pool();
+      const terminal = new FakeTerminal();
+      let fontIn!: () => void;
+      terminal.font = new Promise<void>((resolve) => (fontIn = resolve));
+      const seat = gpu.seat(terminal);
+      seat.setShown(true);
+      seat.setShown(false);
+      terminal.font = true;
+      fontIn();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(made).toHaveLength(0);
+      seat.setShown(true);
+      expect(seat.renderer()).toBe('webgl');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('seats a terminal whose font failed to come, once, in the fallback, rather than keep it off WebGL', async () => {
+    vi.useFakeTimers();
+    try {
+      const { pool: gpu, made } = pool();
+      const terminal = new FakeTerminal();
+      let fontFailed!: () => void;
+      terminal.font = new Promise<void>((_, reject) => (fontFailed = () => reject(new Error('no font'))));
+      const seat = gpu.seat(terminal);
+      seat.setShown(true);
+      fontFailed();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(seat.renderer()).toBe('webgl');
+      expect(made).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('leaves a disposed terminal alone', () => {

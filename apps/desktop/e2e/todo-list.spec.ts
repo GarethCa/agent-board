@@ -146,6 +146,27 @@ test("an agent's reminders make its to-do list, counted on the zone's tab, which
     await full.getByRole('button', { name: /^Send #214 off for approval/ }).click();
     await full.getByRole('button', { name: /^Show .+ on the board$/ }).click();
     await expect(full).toHaveCount(0);
+
+    // V switches it to the board; a card dragged into Done is ticked, and the list opens on the board again.
+    await face.dblclick();
+    await window.keyboard.press('v');
+    const lanes = full.locator('.todo-board');
+    await expect(lanes).toBeVisible();
+    // ⌫ off a card, on the view switch, deletes nothing: not a card, and not the list behind the full screen.
+    await full.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Board' }).focus();
+    await window.keyboard.press('Backspace');
+    await expect(full.locator('.todo-board-card')).toHaveCount(4);
+    // Every line is ticked by now (a card is matched by its name, as its writer mark is the agent, named for both lines): a card dragged out of Done is unticked, and dragged back in is ticked again.
+    const sent = (lane: string) => full.locator(`section[data-lane="${lane}"]`).getByRole('listitem', { name: 'Send #214 off for approval', exact: true });
+    await sent('done').dragTo(full.locator('section[data-lane="todo"]'));
+    await expect.poll(async () => (await savedLines(window)).find((line) => line.text === 'Send #214 off for approval')?.done).toBeNull();
+    await sent('todo').dragTo(full.locator('section[data-lane="done"]'));
+    await expect.poll(async () => (await savedLines(window)).find((line) => line.text === 'Send #214 off for approval')?.done?.by.kind).toBe('user');
+    await expect(sent('done')).toBeVisible();
+    await window.keyboard.press('Escape');
+    await expect(full).toHaveCount(0);
+    await face.dblclick();
+    await expect(lanes).toBeVisible();
   } finally {
     await app.close();
     await removeDataDir(dataDir);

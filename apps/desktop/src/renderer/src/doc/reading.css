@@ -218,6 +218,21 @@
   padding: var(--space-7) var(--space-7) var(--space-30);
 }
 
+/* Full width, from the view's width control: the column takes the room the view has. */
+.read-view[data-width='full'] .read-col:not(.read-measure) {
+  max-width: none;
+}
+
+/* How wide the column would be, whatever the width setting: when it fills the pane, the width control has nothing to change. */
+.read-measure {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+  padding-block: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .read-decision {
   display: grid;
   gap: var(--space-2-5);

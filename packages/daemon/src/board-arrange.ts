@@ -107,6 +107,11 @@ export interface ArrangeOptions {
    * any row.
    */
   leadNotes?: readonly { id: string; size: Size }[];
+  /**
+   * How far below the zone's first row of tiles everything starts: the room the zone's top row of clocks, queues and
+   * to-do lists takes (`tilesTop`). Laid out as without it, then moved down by it, round `obstacles` where they are.
+   */
+  rowRoom?: number;
 }
 
 /** The parts of a cluster, as `arrangeTiles` places them: its label in the column before its tiles, its note after them. */
@@ -528,7 +533,25 @@ function joinedUnits(tiles: readonly ArrangeTile[], links: readonly ArrangeLink[
 export function arrangeTiles(
   tiles: readonly ArrangeTile[],
   links: readonly ArrangeLink[],
-  options: ArrangeOptions,
+  { rowRoom = 0, ...options }: ArrangeOptions,
+): { positions: Map<string, Point>; clusters: ArrangedCluster[]; size: Size; notes: Map<string, Point> } {
+  if (rowRoom === 0) return arrangedFromTop(tiles, links, options);
+  const arranged = arrangedFromTop(tiles, links, { ...options, obstacles: options.obstacles?.map((rect) => ({ ...rect, y: rect.y - rowRoom })) });
+  const down = ({ x, y }: Point): Point => ({ x, y: y + rowRoom });
+  const allDown = (points: Map<string, Point>) => new Map([...points].map(([id, at]) => [id, down(at)]));
+  return {
+    positions: allDown(arranged.positions),
+    clusters: arranged.clusters.map((cluster) => ({ ...cluster, labelAt: down(cluster.labelAt), noteAt: down(cluster.noteAt) })),
+    size: { ...arranged.size, height: arranged.size.height + rowRoom },
+    notes: allDown(arranged.notes),
+  };
+}
+
+/** `arrangeTiles` from the zone's first row of tiles. */
+function arrangedFromTop(
+  tiles: readonly ArrangeTile[],
+  links: readonly ArrangeLink[],
+  options: Omit<ArrangeOptions, 'rowRoom'>,
 ): { positions: Map<string, Point>; clusters: ArrangedCluster[]; size: Size; notes: Map<string, Point> } {
   const crew = tiles.filter((tile) => !isItem(tile));
   const lead = crew.find((tile) => tile.lead);

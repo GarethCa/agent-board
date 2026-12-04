@@ -5,6 +5,7 @@ import type { Rect } from '../geometry';
 import type { ExpandedTiles, OverlapsAllowed } from './expanded';
 import { boundsOnBoard, isItemNode } from './items/items';
 import { isGatheredKind } from '@agent-board/daemon/zone-clean-up';
+import { inTopRow } from '@agent-board/daemon/zone-top-row';
 import { clearOf, PERCH_ROOM, SPACING_GAPS, TILE_GAP, ZONE_PADDING } from '@agent-board/daemon/board-layout';
 import { drawnZoneSize } from '@agent-board/daemon/protocol';
 import { CREW_PADDING } from './crews';
@@ -437,11 +438,19 @@ export function displaced(
   if (openNodes.length === 0) return nodes;
   const partner = partnerOf(overlaps);
   const changing = (node: BoardNode) => node.dragging === true || node.resizing === true;
-  const movable = (node: BoardNode) => !open.has(node.id) && !changing(node);
+  // A zone's clocks, queues and to-do lists in its top row stay where they are: expanded tiles go round them.
+  const zones = new Map(nodes.filter(isZone).map((node) => [node.id, node.data.zone]));
+  const inRow = (node: BoardNode) => {
+    const zone = node.parentId === undefined ? undefined : zones.get(node.parentId);
+    return zone !== undefined && isItemNode(node) && inTopRow(zone, node.data.item);
+  };
+  const movable = (node: BoardNode) => !open.has(node.id) && !changing(node) && !inRow(node);
   const sizeOf = (node: BoardNode) =>
     isZone(node) && folded.has(node.id) ? drawnZoneSize(node.data.zone) : { width: node.width ?? node.measured?.width ?? 0, height: node.height ?? node.measured?.height ?? 0 };
   const positions = new Map<string, { x: number; y: number }>();
   const sizes = new Map<string, { width: number; height: number }>();
+  /** Of each zone being resized, the least size that holds its expanded tiles and the tiles pushed aside of them: its handles go no smaller. */
+  const least = new Map<string, { width: number; height: number }>();
   // Where each node was drawn as the change under way began, unless the change has moved it since.
   for (const node of nodes) {
     const was = held.get(node.id);
@@ -491,7 +500,7 @@ export function displaced(
   });
   for (const parent of parents) {
     // Its spacing's padding and tile gap: a group of an expanded tile's (no zone) keeps a normal zone's.
-    const { padding, tile: gap } = isZone(parent) ? SPACING_GAPS[parent.data.zone.spacing] : { padding: ZONE_PADDING, tile: TILE_GAP };
+    const { padding, tile: gap, lane } = isZone(parent) ? SPACING_GAPS[parent.data.zone.spacing] : { padding: ZONE_PADDING, tile: TILE_GAP, lane: 0 };
     // Grown, as `withTiles` grows a zone, right and down to hold `rects` (relative to it).
     const holding = (size: { width: number; height: number }, rects: readonly Rect[]) => ({
       width: Math.max(size.width, ...rects.map((rect) => rect.x + rect.width + padding)),
@@ -503,14 +512,22 @@ export function displaced(
     const openChildren = children.filter((node) => open.has(node.id));
     const resizing = new Set(openChildren.filter((node) => node.resizing === true || pinned.has(node.id)).map((node) => node.id));
     const apartInZone = toKeepApart(openChildren);
+    const row = children.filter((node) => inRow(node) && !changing(node)).map((node) => ({ id: node.id, rect: rectOf(node) }));
     // Where each expanded tile was before the zone kept them apart: its neighbours are sorted into blocks from there.
     const placed = new Map(openChildren.map((node) => [node.id, at(node)]));
-    move(apart(apartInZone, inside, resizing, partner), apartInZone);
+    move(apart([...row, ...apartInZone], inside, new Set([...resizing, ...row.map(({ id }) => id)]), partner), apartInZone);
     // First grown to hold the expanded tiles themselves; then its own tiles and items rearranged in that, and grown
     // further only for what had to go past its edges.
     // One being dragged grows it, but moves nothing out of its way until it is dropped: it may be dropped onto a tile.
     const room = holding(size, openChildren.map(rectOf));
-    const fixed = openChildren.filter((node) => node.dragging !== true).map((node) => ({ id: node.id, rect: rectOf(node) }));
+    if (parent.resizing === true && isZone(parent)) least.set(parent.id, holding({ width: 0, height: 0 }, openChildren.map(rectOf)));
+    const opened = openChildren.filter((node) => node.dragging !== true).map((node) => ({ id: node.id, rect: rectOf(node) }));
+    // A tile the user put down clear of the expanded tiles stays put, and the others make way for it: one pushed
+    // aside before it was put down, now back in its own place, never lands on it.
+    const settled = children
+      .filter((node) => putDown.has(node.id) && movable(node) && clearOf(rectOf(node), opened.map(({ rect }) => rect)))
+      .map((node) => ({ id: node.id, rect: rectOf(node) }));
+    const fixed = [...opened, ...row, ...settled];
     // A crew frame's tiles as one, the frame round them, unless one of them is expanded, changing or dropped onto a tile.
     const together = crews.flatMap((ids, index) => {
       const tiles = children.filter((node) => ids.includes(node.id));
@@ -519,13 +536,13 @@ export function displaced(
     const inBlock = new Set(together.flatMap(({ tiles }) => tiles.map((node) => node.id)));
     for (const { id, tiles } of together) blockTiles.set(id, tiles);
     const movables = [
-      ...children.filter((node) => movable(node) && !inBlock.has(node.id)).map((node) => ({ id: node.id, rect: rectOf(node) })),
+      ...children.filter((node) => movable(node) && !inBlock.has(node.id) && !settled.some(({ id }) => id === node.id)).map((node) => ({ id: node.id, rect: rectOf(node) })),
       ...together.map(({ id, tiles }) => ({ id, rect: framed(tiles.map(rectOf)) })),
     ];
     // What an expanded tile grew from: its neighbours are pushed aside as blocks, right and down, before any is moved clear alone.
     const compact = (id: string): Rect | undefined => {
       const node = byId.get(id);
-      return node === undefined ? undefined : { ...(placed.get(id) ?? at(node)), ...tileSizeOf(compactSizes, id) };
+      return node === undefined || !open.has(id) ? undefined : { ...(placed.get(id) ?? at(node)), ...tileSizeOf(compactSizes, id) };
     };
     const bounds = { ...inside, right: room.width - padding, bottom: room.height - padding };
     // Only its tiles, crew frames and the notes and docs gathered to them are pushed as rows and columns. Any other
@@ -534,12 +551,15 @@ export function displaced(
     // So is a tile the user put down while the tile is open: it was saved where it was drawn, pushed already.
     const gridded = (id: string) => !wasPutDown(id) && (blockTiles.has(id) || isTile(id) || gathered(id));
     const zoneGrid = (grown: readonly Grown[], all: readonly Movable[]): Grid[] => [{ grown, movables: all.filter((each) => gridded(each.id)) }];
-    const pushed = clearOfFixed(fixed, movables, bounds, partner, compact, zoneGrid, (id) => !gridded(id));
+    // What moves goes under the top row, where the zone's tiles start: never into the room beside the row's items. A
+    // tile's rect holds its character's perch above it, so the bound is that much higher than the tile itself.
+    const underRow = row.length === 0 ? bounds : { ...bounds, top: Math.max(bounds.top, ...row.map(({ rect }) => rect.y + rect.height + lane - PERCH_ROOM)) };
+    const pushed = clearOfFixed(fixed, movables, underRow, partner, compact, zoneGrid, (id) => !gridded(id));
     // What the blocks pushed past its edges goes into its empty space first, if that grows it less: it grows only by
     // what still doesn't fit, and neither wider nor taller than the blocks alone would grow it.
     const movedBy = (moves: Map<string, { x: number; y: number }>) =>
       movables.filter(({ id }) => moves.has(id)).map(({ id, rect }) => ({ ...rect, ...moves.get(id)! }));
-    const filled = intoEmptySpace(fixed.map(({ rect }) => rect), movables, pushed, bounds, (id) => partner(id).length > 0);
+    const filled = intoEmptySpace(fixed.map(({ rect }) => rect), movables, pushed, underRow, (id) => partner(id).length > 0);
     const byBlocks = holding(room, movedBy(pushed));
     const byFilling = holding(room, movedBy(filled));
     const smaller =
@@ -551,6 +571,9 @@ export function displaced(
     // No smaller than it was drawn as a change under way began: what is dragged out of it doesn't shrink it meanwhile.
     const was = parent.resizing === true ? undefined : held.get(parent.id)?.size;
     const moved = movedBy(moves);
+    // Being resized, it holds the tiles pushed aside of its expanded tiles too, where they are pushed at this size.
+    const holds = least.get(parent.id);
+    if (holds !== undefined) least.set(parent.id, holding(holds, moved));
     const grown = holding(was === undefined ? room : { width: Math.max(room.width, was.width), height: Math.max(room.height, was.height) }, moved);
     if (grown.width !== size.width || grown.height !== size.height) sizes.set(parent.id, grown);
   }
@@ -603,14 +626,15 @@ export function displaced(
     const position = positions.get(node.id);
     return position !== undefined && (position.x !== node.position.x || position.y !== node.position.y);
   };
-  if (!nodes.some(changed) && sizes.size === 0) return nodes;
+  if (!nodes.some(changed) && sizes.size === 0 && least.size === 0) return nodes;
   return nodes.map((node) => {
     const position = changed(node) ? positions.get(node.id) : undefined;
     const size = sizes.get(node.id);
-    if (position === undefined && size === undefined) return node;
+    const holds = least.get(node.id);
+    if (position === undefined && size === undefined && holds === undefined) return node;
     // A grown zone says so: its edges follow the expanded tile, so they are no snap target.
-    const grown = size !== undefined && isZone(node) ? { data: { ...node.data, grown: true as const } } : {};
-    return { ...node, ...(position && { position }), ...size, ...grown } as BoardNode;
+    const data = isZone(node) ? { data: { ...node.data, ...(size !== undefined && { grown: true as const }), ...(holds !== undefined && { holds }) } } : {};
+    return { ...node, ...(position && { position }), ...size, ...data } as BoardNode;
   });
 }
 
@@ -655,8 +679,9 @@ export function redisplaced(nodes: BoardNode[], previous: readonly BoardNode[], 
     const was = previous[index]!;
     const now = shown[index]!;
     if (now === was) return node;
-    const grown = now.data !== was.data ? { data: { ...node.data, grown: true as const } } : {};
-    return { ...node, position: now.position, width: now.width, height: now.height, ...grown } as BoardNode;
+    // What `displaced` told a zone: that it is grown, and while it is resized, what holds its expanded tiles.
+    const told = now.data !== was.data && isZone(now) ? { data: { ...node.data, ...(now.data.grown && { grown: true as const }), ...(now.data.holds && { holds: now.data.holds }) } } : {};
+    return { ...node, position: now.position, width: now.width, height: now.height, ...told } as BoardNode;
   });
 }
 

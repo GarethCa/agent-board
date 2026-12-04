@@ -1,7 +1,7 @@
 // The parts an agent's tile is made of under either design: its head's buttons, its name's class, the rows that wait on
 // the user's click (unsent, undelivered, trust, untyped), and its last message for the hover card.
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
-import { FolderCheck, Power, SendHorizontal, SquareTerminal } from 'lucide-react';
+import { BellOff, FolderCheck, Power, SendHorizontal, SquareTerminal } from 'lucide-react';
 import { permissionPrompt, planPending, questionPrompt, type Agent, type UndeliveredMessage } from '@agent-board/daemon/protocol';
 import { stepsWaitLine, toolSummary } from '../../../shared/needs-you';
 import { Button, IconButton, usePendingAction, type IconButtonProps, type MenuEntry } from '../ui';
@@ -9,6 +9,25 @@ import { cx } from '../ui/cx';
 import { MoreMenu } from './MoreMenu';
 import { askTitle, tileDialogOf } from './quick-ask';
 import { twoStep, TWO_STEP_MS, type TwoStep, type TwoStepEvent } from './two-step';
+
+/** A muted agent's bell, beside its name (or, on a Classic tile with every part shown, in its footer). */
+export function MutedBell() {
+  return (
+    <span className="hybrid-tile-muted" data-testid="tile-muted" role="img" aria-label="Notifications muted" title="Notifications muted">
+      <BellOff aria-hidden />
+    </span>
+  );
+}
+
+/** The Captain's badge on its tile's top edge, in every design: nothing on any other agent's. */
+export function CaptainBadge({ agent }: { agent: Pick<Agent, 'master'> }) {
+  if (!agent.master) return null;
+  return (
+    <span className="hybrid-tile-master-badge" data-testid="master-badge">
+      CAPTAIN
+    </span>
+  );
+}
 
 /**
  * The agent's last message for the card that shows below its tile, with the time its turn ended in the card's label:

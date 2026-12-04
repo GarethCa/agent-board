@@ -419,6 +419,70 @@ describe('intake drafts on the board', () => {
     expect(kinds).toEqual(expect.arrayContaining(['proposed', 'saved', 'dismissed']));
   });
 
+  it('keeps the user’s own script: Claude’s change to it comes as a diff to take or leave', async () => {
+    const setup = await intakeDaemon();
+    const { token, connection } = await agentOnBoard(setup);
+    const scripted = (script: string): IntakeGraph => ({
+      sources: GRAPH.sources,
+      nodes: GRAPH.nodes.map((node) => (node.id === 'spam' ? { ...node, kind: 'function', config: { script }, next: { yes: 'drop', no: 'hold', 'not sure': 'hold' } } : node)),
+    });
+    const config = (graph: IntakeGraph) => graph.nodes.find((node) => node.id === 'spam')!.config;
+    const mine = `return item.title.endsWith('spam') ? 'yes' : 'no'`;
+    const claudes = `return /spam|offer/i.test(item.title) ? 'yes' : 'no'`;
+
+    // A draft is its drafter's to change, until the user writes a script in it.
+    const { flow: draft } = await connection.call('board.draftIntake', { token, name: 'Inbox', graph: scripted(claudes) });
+    expect(config(draft.graph)).toEqual({ script: claudes, authoredBy: 'claude' });
+    const edited = await setup.client.call('intake.save', { id: draft.id, baseVersion: 1, name: 'Inbox', graph: scripted(mine) });
+    expect(config(edited.graph)).toEqual({ script: mine, authoredBy: 'you', keptScript: mine });
+    const asked = await connection.call('board.draftIntake', { token, flowId: draft.id, graph: scripted(claudes), why: 'Offers too' });
+    expect(asked.flow.version).toBe(2);
+    expect(asked.proposal!.replay.scripts).toEqual([
+      { nodeId: 'spam', name: 'Is it spam?', diff: [`- ${mine}`, `+ ${claudes}`], tried: [] },
+    ]);
+    await setup.client.call('intake.dismiss', { id: asked.proposal!.id });
+
+    // Taking the user's script out, a rule in its place, waits for them too, and the drafter's new assumptions with it
+    // are refused rather than lost: a proposal carries none.
+    const ruled = { token, flowId: draft.id, graph: GRAPH, why: 'A rule will do' };
+    await expect(connection.call('board.draftIntake', { ...ruled, assumptions: [{ text: 'Spam ends in spam', about: 'spam' }] })).rejects.toThrow(
+      /overwrites the user's own script in spam, so it waits for them as a proposal, which carries no assumptions: say them in why/,
+    );
+    const replaced = await connection.call('board.draftIntake', ruled);
+    expect(replaced.flow.version).toBe(2);
+    expect(replaced.proposal!.replay.scripts).toBeUndefined();
+    await setup.client.call('intake.dismiss', { id: replaced.proposal!.id });
+
+    // The drafter is told so, and shown the diff: not that the draft is live.
+    const env = { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
+    const cli = async (...args: string[]) => {
+      let out = '';
+      await runBoardCommand('intake', args, { out: (text) => (out += text), err: (text) => (out += text), env });
+      return out;
+    };
+    const told = await cli('set', 'Inbox', '--node', JSON.stringify(scripted(claudes).nodes[0]));
+    expect(told).toContain('Your change overwrites a script the user wrote in Inbox, so it waits for them as a proposal');
+    expect(told).not.toContain('is live');
+    expect(told).toContain(`    step spam “Is it spam?”, its script (- as kept, + as changed):\n      - ${mine}\n      + ${claudes}\n`);
+    expect(told).toContain("no items of the flow's to try it on yet");
+    for (const { id } of (await setup.client.call('intake.proposals', { flowId: draft.id })).proposals) await setup.client.call('intake.dismiss', { id });
+    await setup.client.call('intake.keep', { id: draft.id });
+
+    // On the live flow, the change is tried on its last items before the user takes it, and the agent reads what it answered.
+    endedItems(setup, draft.id, ['Win spam', 'Special offer', 'Ignore this']);
+    const tried = await cli('set', 'Inbox', '--node', JSON.stringify(scripted(`return item.title === 'Ignore this' ? 'maybe' : 'yes'`).nodes[0]));
+    expect(tried).toContain('on the last 3 items it answers: yes ×2, not sure ×1\n      ×1 not sure: it gave back "maybe", none of yes, no');
+    for (const { id } of (await setup.client.call('intake.proposals', { flowId: draft.id })).proposals) await setup.client.call('intake.dismiss', { id });
+    const { proposal } = await connection.call('board.setIntake', { token, flowId: draft.id, node: scripted(claudes).nodes[0] });
+    expect(proposal!.replay.scripts![0]!.tried.map((each) => [each.title, each.answer])).toEqual([
+      ['Ignore this', 'no'],
+      ['Special offer', 'yes'],
+      ['Win spam', 'yes'],
+    ]);
+    const applied = await setup.client.call('intake.apply', { id: proposal!.id });
+    expect(config(applied.graph)).toEqual({ script: claudes, authoredBy: 'claude', keptScript: claudes });
+  });
+
   it('test-fires an item or a sample through a flow, doing nothing', async () => {
     const setup = await intakeDaemon();
     const live = await setup.client.call('intake.save', { zoneId: setup.zone.id, name: 'Inbox', graph: GRAPH });

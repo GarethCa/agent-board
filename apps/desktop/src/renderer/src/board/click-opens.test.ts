@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agentOpenRoute, answerHuddle, clickOpensFrom, defaultClickOpens, OPEN_TILE_WINDOW_PATH, openAgentTile, tileOpenAction } from './click-opens';
+import { agentOpenRoute, answerHuddle, clickOpensFrom, defaultClickOpens, doubleClickAgentTile, OPEN_TILE_WINDOW_PATH, openAgentTile, tileOpenAction } from './click-opens';
 import { expandTile, keptOnBoard } from './expanded';
 
 describe('the click setting', () => {
@@ -78,6 +78,30 @@ describe("opening an agent's tile", () => {
 
   it('brings a tile pinned expanded forward, not into its window or pop-up, when opening it (Enter, ⌘K ⌘↵, a notification)', () => {
     expect(keptOnBoard('pinned', new Set(['pinned']), expandTile([], 'pinned'), OPEN_TILE_WINDOW_PATH)).toBe(true);
+  });
+});
+
+describe("a double-click on an agent's tile", () => {
+  const calls: string[] = [];
+  const actions = {
+    popUp: (agent: { sessionId: string }) => calls.push(`popUp ${agent.sessionId}`),
+    openAgent: (agent: { sessionId: string }) => calls.push(`openAgent ${agent.sessionId}`),
+    expand: (nodeId: string) => calls.push(`expand ${nodeId}`),
+    openHuddleBoard: (sessionId: string) => calls.push(`board ${sessionId}`),
+  };
+
+  it("takes the user into a huddle's board while the huddle shows as one", () => {
+    calls.length = 0;
+    doubleClickAgentTile('popup', actions, 'agent:s1', { sessionId: 's1' }, { huddle: true, view: 'board' });
+    expect(calls).toEqual(['board s1']);
+  });
+
+  it('opens it as the setting says otherwise: any agent, or a huddle shown as a card or a terminal', () => {
+    calls.length = 0;
+    doubleClickAgentTile('popup', actions, 'agent:s1', { sessionId: 's1' }, { huddle: false, view: 'board' });
+    doubleClickAgentTile('expand', actions, 'agent:s1', { sessionId: 's1' }, { huddle: true, view: 'card' });
+    doubleClickAgentTile('window', actions, 'agent:s1', { sessionId: 's1' }, { huddle: true, view: 'terminal' });
+    expect(calls).toEqual(['popUp s1', 'expand agent:s1', 'openAgent s1']);
   });
 });
 

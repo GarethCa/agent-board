@@ -135,7 +135,7 @@ test('an agent whose last message asks fills Answer; Stop session in ⋯ asks fi
     await expect(controls).toHaveCSS('opacity', '1');
     await tile(window).getByRole('button', { name: 'Expand', exact: true }).blur();
     // This spec turns Simplified on itself, so its group is Arrange whatever design the run is under.
-    await tile(window).getByRole('button', { name: 'More' }).click();
+    await tile(window).getByRole('button', { name: 'More', exact: true }).click();
     await openSubmenu(window, 'Arrange');
     await window.getByRole('menuitem', { name: 'Fold to a chip' }).click();
     await expect(chip(window)).toHaveCount(1);

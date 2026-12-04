@@ -43,7 +43,7 @@ export interface IntakeOutcomeOptions {
  * a bidi mark, a byte order mark) goes. Tabs and line breaks stay. The board's mark brackets become look-alikes, so no
  * line of it reads as a sender's mark.
  */
-const asData = (text: string) =>
+export const asData = (text: string) =>
   text
     .replace(/\r\n?/g, '\n')
     .replace(/[^\P{Cc}\t\n]|[\u2028\u2029]/gu, ' ')

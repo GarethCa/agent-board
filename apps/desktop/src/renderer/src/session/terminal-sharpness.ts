@@ -350,6 +350,28 @@ export function boardMoving(): void {
   nextFrame = undefined;
 }
 
+/** The window as `onResolutionChange` reads it. */
+type ResolutionWindow = Pick<Window, 'devicePixelRatio' | 'matchMedia'>;
+
+/**
+ * Hears `win` move to a screen of another pixel ratio, a window dragged between a Retina and a 1× monitor, with the new
+ * ratio. Each change asks again at the new ratio, so a move back is heard too. Returns how to stop.
+ */
+export function onResolutionChange(win: ResolutionWindow, listener: (dpr: number) => void): () => void {
+  let query: MediaQueryList | undefined;
+  const changed = () => {
+    listen();
+    listener(win.devicePixelRatio);
+  };
+  const listen = () => {
+    query?.removeEventListener('change', changed);
+    query = win.matchMedia(`(resolution: ${win.devicePixelRatio}dppx)`);
+    query.addEventListener('change', changed);
+  };
+  listen();
+  return () => query?.removeEventListener('change', changed);
+}
+
 /** Hears when the board's viewport comes to rest; `listener` returns true when it drew its terminal again. Returns how to stop. */
 export function onBoardSettled(listener: SettledListener): () => void {
   settledListeners.add(listener);

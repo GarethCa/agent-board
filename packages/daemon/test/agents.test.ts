@@ -2930,6 +2930,8 @@ describe('long-lived agents', () => {
     const agent = await spawnAttached(client, zone.id, 'Fix the tests', harness);
     await untilFirstStop(recorder, agent.sessionId);
     await client.call('agent.stop', { sessionId: agent.sessionId });
+    // Its pane drops into a shell as it stops.
+    const shellId = (await untilAgent(recorder, agent.sessionId, (a) => a.shellSessionId !== null)).shellSessionId!;
 
     const ended = await client.call('agent.setSchedule', { sessionId: agent.sessionId, schedule: { cron: '0 9 * * *', prompt: 'Check the nightly build' } });
     expect(ended).toMatchObject({ state: 'done', schedule: { nextRunAt: nineOClock.toISOString() } });
@@ -2945,8 +2947,10 @@ describe('long-lived agents', () => {
     expect(sessionStart.payload.source).toBe(harness === 'claude' ? 'resume' : 'startup');
     await recorder.waitFor(isRunPrompt('Check the nightly build'));
     await untilState(recorder, agent.sessionId, 'scheduled', fired);
-    // The shell its pane dropped into when it was stopped goes as it relaunches.
-    await expect.poll(() => client.call('session.list')).toEqual([expect.objectContaining({ id: agent.sessionId })]);
+    // The shell its pane dropped into when it was stopped goes as it relaunches: ended, not just hidden. It exits in
+    // its own time (later still on a busy machine), so wait for that rather than for a fixed time.
+    await recorder.waitFor((e): e is SessionExitedEvent => e.type === 'session.exited' && e.sessionId === shellId);
+    expect(await client.call('session.list')).toEqual([expect.objectContaining({ id: agent.sessionId })]);
   });
 
   it('starts nothing over the shell its pane dropped into while that shell runs something, keeping the run as not delivered', async () => {

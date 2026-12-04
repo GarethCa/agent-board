@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { clockTime } from './items/agent-note';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { calmFace, calmShellFace, shellPanesLine, technicalLine } from './calm-tile';
+import { calmFace, calmShellFace, shellPanesLine, technicalLine, huddleCalmFace } from './calm-tile';
+import type { HuddleAsk } from './huddle';
 import { galleryAgent, SHELL } from './TileGallery';
 
 const AT = '2026-10-22T12:00:00.000Z';
@@ -218,5 +219,23 @@ describe('calmShellFace', () => {
   it('counts its panes and the live ones for the technical layer', () => {
     expect(shellPanesLine(running)).toBe('2 panes');
     expect(shellPanesLine({ ...running, endedPanes: ['right'] })).toBe('2 panes · 1 live');
+  });
+});
+
+describe('huddleCalmFace', () => {
+  const face = { status: 'needs-you' as const, word: 'Asks you', line: 'Its own line', action: { kind: 'open' as const, label: 'Answer', prominent: true } };
+  const own = (over: Partial<Pick<HuddleAsk, 'wordKind' | 'merged' | 'word' | 'line'>>) => ({ wordKind: 'rest' as const, merged: false, word: 'Idle', line: undefined, ...over });
+
+  it("reads Ready to merge as done in the huddle's word, with no button of the chat's", () => {
+    expect(huddleCalmFace(face, own({ wordKind: 'merge', word: 'Ready to merge', line: 'Its pull request passed.' }))).toEqual({ status: 'done', word: 'Ready to merge', line: 'Its pull request passed.', action: null });
+  });
+
+  it("keeps the chat's own face for news alone, with the news as its line", () => {
+    expect(huddleCalmFace(face, own({ line: 'Two new comments' }))).toEqual({ ...face, line: 'Two new comments' });
+    expect(huddleCalmFace(face, own({}))).toEqual(face);
+  });
+
+  it("drops the chat's word, never its button, when the huddle's status differs from the chat's", () => {
+    expect(huddleCalmFace(face, own({ wordKind: 'run', word: 'Working' }))).toEqual({ status: 'working', line: 'Its own line', action: face.action });
   });
 });

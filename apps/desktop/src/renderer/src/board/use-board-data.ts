@@ -1,6 +1,5 @@
 import { huddleViewsFrom, type HuddleViews } from './huddle-view';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import type { Viewport } from '@xyflow/react';
 import type { Agent, Connector, ExternalSession, Shell } from '@agent-board/daemon/protocol';
 import type { ItemChange, ShellChange, ZoneChange } from '../../../preload/api';
 import { VIEW_KEYS } from '../../../shared/view-saver';
@@ -75,15 +74,8 @@ interface BoardDataOptions {
 export function useBoardData({ setNodes, report, setNotice, onShellChange, restoreView }: BoardDataOptions) {
   const toasts = useToast();
   const [loaded, setLoaded] = useState(false);
-  /**
-   * Whether the board had anything on it when it loaded, so the view fits it. Fixed at load: React Flow holds a
-   * fit until the first nodes appear, so on an empty board the first note would otherwise jump to the middle.
-   */
-  const [fitOnLoad, setFitOnLoad] = useState(false);
   /** Whether the board held nothing at all when it loaded: no zone, item, agent, shell or external session. */
   const [loadedEmpty, setLoadedEmpty] = useState(false);
-  /** Where the view was when the board was last left (`VIEWPORT_KEY`), to open on instead of fitting. */
-  const [savedViewport, setSavedViewport] = useState<Viewport>();
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [connectors, setConnectors] = useState<Connector[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -213,7 +205,6 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
       window.agentBoard.connectors.list(),
       // A view that can't be read opens the board fitted.
       Promise.all([
-        window.agentBoard.view.get(VIEW_KEYS.viewport),
         window.agentBoard.view.get(VIEW_KEYS.expanded),
         window.agentBoard.view.get(VIEW_KEYS.clickOpens),
         window.agentBoard.view.get(VIEW_KEYS.expandedSizes),
@@ -225,9 +216,9 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
         window.agentBoard.view.get(VIEW_KEYS.hiddenExpanded),
         window.agentBoard.view.get(VIEW_KEYS.huddleViews),
         window.agentBoard.view.get(VIEW_KEYS.putDown),
-      ]).catch(() => [null, null, null, null, null, null, null, null, null, null, null, null] as const),
+      ]).catch(() => [null, null, null, null, null, null, null, null, null, null, null] as const),
     ]).then(
-      ([zones, loadedAgents, loadedExternals, items, listedShells, listedConnectors, [viewport, savedExpanded, savedClickOpens, savedSizes, savedOverlaps, savedTileSizes, savedConnections, savedAgentNoteLook, savedUnfolded, savedHidden, savedHuddleViews, savedPutDown]]) => {
+      ([zones, loadedAgents, loadedExternals, items, listedShells, listedConnectors, [savedExpanded, savedClickOpens, savedSizes, savedOverlaps, savedTileSizes, savedConnections, savedAgentNoteLook, savedUnfolded, savedHidden, savedHuddleViews, savedPutDown]]) => {
         if (cancelled) return;
         const search = window.location.search;
         // Items after zones: a child node needs its parent first.
@@ -241,8 +232,6 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
         setNodes(loadedNodes);
         setAgents(loadedAgents);
         setExternals(loadedExternals);
-        const saved = viewportFrom(viewport);
-        setSavedViewport(saved);
         restoreView({
           expanded: expandedFrom(savedExpanded),
           hiddenExpanded: expandedFrom(savedHidden),
@@ -257,7 +246,6 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
           agentNoteLook: agentNoteLookFrom(savedAgentNoteLook),
         });
         const held = loadedNodes.length + loadedAgents.length + loadedExternals.length + listedShells.length;
-        setFitOnLoad(saved === undefined && held > 0);
         setLoadedEmpty(held === 0);
         setShells(shellBacklog.replayOver(listedShells, applyShellChange));
         setLoaded(true);
@@ -302,9 +290,7 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
 
   return {
     loaded,
-    fitOnLoad,
     loadedEmpty,
-    savedViewport,
     agents,
     agentsRef,
     externals,
@@ -323,12 +309,4 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
 /** `nodes` with a zone change from the daemon applied. */
 function withZoneChange(nodes: BoardNode[], change: ZoneChange): BoardNode[] {
   return change.type === 'zone.updated' ? withZone(nodes, change.zone) : withoutZone(nodes, change.id);
-}
-
-/** A saved viewport, if `value` is one. */
-function viewportFrom(value: unknown): Viewport | undefined {
-  if (typeof value !== 'object' || value === null) return undefined;
-  const { x, y, zoom } = value as Record<string, unknown>;
-  const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
-  return finite(x) && finite(y) && finite(zoom) && zoom > 0 ? { x, y, zoom } : undefined;
 }

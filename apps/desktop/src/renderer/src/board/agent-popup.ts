@@ -6,6 +6,7 @@ import type { WindowedTiles } from './expanded';
 import type { RowTab } from './popup-tab-row';
 import { drawnIn, heldInCard, tileNodeId } from './tiles';
 import { popUpViewKey } from '../session/session-view';
+import { endedAs } from './paused';
 
 /**
  * What popping the agent up does first: an agent popped out into a window of its own is only brought forward there,
@@ -106,19 +107,33 @@ export interface PopUpRowTab extends RowTab {
   chat: boolean;
   /** A huddle's helper, opened on demand: its tab closes with ×, as a view's does. */
   helper: boolean;
+  /** A live helper always in the row, as each is in a huddle's full view: its tab has no ×. */
+  kept?: true;
 }
 
 /**
  * A pop-up's row of tabs, before any is dragged: the views open (`views`), then its own agent (a huddle's chat, or one
  * agent alone, with `huddle` false), then each helper opened (`opened`; every helper when it is not given), in the
- * huddle's order.
+ * huddle's order. With `everyHelper`, a huddle's full view, every helper has a tab: the live ones first, kept with no ×,
+ * then the ended ones, each with its × until closed (`closed`); one closed comes back if it runs again.
  */
-export function popUpRow(own: Agent, helpers: readonly Agent[], views: readonly PopUpView[], { huddle = true, opened }: { huddle?: boolean; opened?: readonly string[] } = {}): PopUpRowTab[] {
-  const shown = opened === undefined ? helpers : helpers.filter((agent) => opened.includes(agent.sessionId));
+export function popUpRow(
+  own: Agent,
+  helpers: readonly Agent[],
+  views: readonly PopUpView[],
+  { huddle = true, opened, everyHelper = false, closed = [] }: { huddle?: boolean; opened?: readonly string[]; everyHelper?: boolean; closed?: readonly string[] } = {},
+): PopUpRowTab[] {
+  const tab = (agent: Agent, kept: boolean) => ({ key: agent.sessionId, kind: 'agent' as const, agent, chat: false, helper: true, ...(kept && { kept: true as const }) });
+  const helperTabs = everyHelper
+    ? [
+        ...helpers.filter((agent) => endedAs(agent) === undefined).map((agent) => tab(agent, true)),
+        ...helpers.filter((agent) => endedAs(agent) !== undefined && !closed.includes(agent.sessionId)).map((agent) => tab(agent, false)),
+      ]
+    : (opened === undefined ? helpers : helpers.filter((agent) => opened.includes(agent.sessionId))).map((agent) => tab(agent, false));
   return [
     ...views.map((view) => ({ key: view.key, kind: 'view' as const, view, chat: false, helper: false })),
     { key: own.sessionId, kind: 'agent', agent: own, chat: huddle, helper: false },
-    ...shown.map((agent) => ({ key: agent.sessionId, kind: 'agent' as const, agent, chat: false, helper: true })),
+    ...helperTabs,
   ];
 }
 

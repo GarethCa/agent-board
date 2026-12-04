@@ -3,7 +3,7 @@ import type { Agent, AgentState, NeedsYouShows, PullRequest, HuddleWatch, Huddle
 import { galleryAgent } from './TileGallery';
 import { glanceFace, huddleGlanceFace } from './glance-tile';
 import { calmFace } from './calm-tile';
-import { huddleHead, huddleStatus, huddleAsk, helperIcon, midRowFits, HUDDLE_ASK_KINDS, huddleAskKind, huddleFace, type HuddleAskKind } from './huddle';
+import { crewLook, crewRow, crewTip, huddleHead, huddleStatus, huddleAsk, helperIcon, midRowFits, HUDDLE_ASK_KINDS, huddleAskKind, huddleFace, type HelperIcon, type HuddleAskKind } from './huddle';
 
 const AT = '2026-11-14T09:00:00.000Z';
 const SHOWS: NeedsYouShows = 'explicit';
@@ -405,5 +405,73 @@ describe('a helper’s icon', () => {
   it('as a card has its name, its state in a word, and its status line under them, else what it is doing', () => {
     expect(helperIcon(helper('Builder', 'running', { status: status('Writing the tests') }), SHOWS)).toMatchObject({ name: 'Builder', word: 'Working', line: 'Writing the tests' });
     expect(helperIcon(helper('Reviewer', 'waiting', { ask, status: null }), SHOWS)).toMatchObject({ word: 'Needs you', line: 'Needs you' });
+  });
+});
+
+describe('a huddle’s crew row', () => {
+  const icon = (name: string, state: HelperIcon['state'], fields: Partial<HelperIcon> = {}): HelperIcon => {
+    const word = { you: 'Needs you', working: 'Working', done: 'Done', failed: 'Failed', sleep: 'Idle' }[state];
+    return { sessionId: name, harness: 'claude', kind: 'build', state, title: '', name, word, line: word, ...fields };
+  };
+  const names = (icons: readonly HelperIcon[]) => icons.map((each) => each.name);
+
+  it('puts who needs you first, then failed, working, idle and done, each state in the helpers’ own order', () => {
+    const row = crewRow([icon('a', 'done'), icon('b', 'working'), icon('c', 'sleep'), icon('d', 'you'), icon('e', 'failed'), icon('f', 'working')], { button: false });
+    expect(names([...row.shown, ...row.folded])).toEqual(['d', 'e', 'b', 'f', 'c', 'a']);
+  });
+
+  it('draws up to three robots, and past that two and a "+N" for the rest', () => {
+    expect(crewRow([icon('a', 'working'), icon('b', 'working'), icon('c', 'working')], { button: false })).toMatchObject({ folded: [] });
+    expect(names(crewRow([icon('a', 'working'), icon('b', 'working'), icon('c', 'working')], { button: false }).shown)).toEqual(['a', 'b', 'c']);
+    const four = crewRow([icon('a', 'working'), icon('b', 'working'), icon('c', 'working'), icon('d', 'done')], { button: false });
+    expect(names(four.shown)).toEqual(['a', 'b']);
+    expect(names(four.folded)).toEqual(['c', 'd']);
+  });
+
+  it('draws up to two beside a button, and past that one and a "+N"', () => {
+    expect(names(crewRow([icon('a', 'working'), icon('b', 'working')], { button: true }).shown)).toEqual(['a', 'b']);
+    const three = crewRow([icon('a', 'working'), icon('b', 'working'), icon('c', 'working')], { button: true });
+    expect(names(three.shown)).toEqual(['a']);
+    expect(three.folded).toHaveLength(2);
+  });
+
+  it('drops to one robot and a "+N" when even that does not fit its line', () => {
+    const tight = crewRow([icon('a', 'working'), icon('b', 'done')], { button: false, tight: true });
+    expect(names(tight.shown)).toEqual(['a']);
+    expect(names(tight.folded)).toEqual(['b']);
+    expect(crewRow([icon('a', 'working')], { button: true, tight: true }).folded).toEqual([]);
+  });
+
+  it('turns its "+N" orange only when a helper it holds needs you', () => {
+    const helpers = [icon('a', 'working'), icon('b', 'working'), icon('c', 'working'), icon('d', 'done')];
+    expect(crewRow(helpers, { button: false }).foldedAsks).toBe(false);
+    expect(crewRow([icon('x', 'you'), ...helpers], { button: false }).foldedAsks).toBe(false);
+    expect(crewRow([icon('x', 'you'), icon('y', 'you'), icon('z', 'you'), icon('w', 'you')], { button: false }).foldedAsks).toBe(true);
+  });
+
+  it('names every helper and its state for a screen reader, in the order it draws them', () => {
+    const row = crewRow([icon('Designer', 'done'), icon('Reviewer', 'working'), icon('Builder', 'you'), icon('Docs writer', 'sleep')], { button: false });
+    expect(row.label).toBe('4 helpers: Builder needs you, Reviewer working, Docs writer idle, Designer done');
+    expect(crewRow([icon('Builder', 'working')], { button: false }).label).toBe('1 helper: Builder working');
+  });
+
+  it('says on hover a helper’s name, state and line, the line only when it says more', () => {
+    expect(crewTip(icon('Builder', 'working', { line: 'Adding the watch settings' }))).toBe('Builder · working · Adding the watch settings');
+    expect(crewTip(icon('Builder', 'working'))).toBe('Builder · working');
+    expect(crewTip(icon('Builder', 'sleep', { word: 'Exited', line: 'Exited' }))).toBe('Builder · exited');
+  });
+
+  it('draws a working helper at its kind’s work, and each other state in its own pose', () => {
+    expect(crewLook(icon('d', 'working', { kind: 'design' }))).toEqual({ pose: 'writing', prop: 'pencil' });
+    expect(crewLook(icon('b', 'working', { kind: 'build' }))).toEqual({ pose: 'running', prop: 'wrench' });
+    expect(crewLook(icon('r', 'working', { kind: 'review' }))).toEqual({ pose: 'reading', prop: 'magnifier' });
+    expect(crewLook(icon('b', 'you'))).toEqual({ pose: 'waiting' });
+    expect(crewLook(icon('b', 'failed'))).toEqual({ pose: 'failed' });
+    expect(crewLook(icon('b', 'sleep'))).toEqual({ pose: 'hibernated' });
+    expect(crewLook(icon('b', 'done', { kind: 'review' }))).toEqual({ pose: 'done' });
+  });
+
+  it('carries each helper’s harness, for its robot’s body', () => {
+    expect(helperIcon(helper('c', 'running', { harness: 'codex' }), SHOWS).harness).toBe('codex');
   });
 });

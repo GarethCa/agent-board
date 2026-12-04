@@ -47,6 +47,41 @@ went where it did. An item's text is a stranger's, so it can never be read as in
   Text match. None takes a user's regular expression: a step can't be stopped part way, so every match runs in time
   that grows with the text, not faster. Dedupe and Rate window read the flow's past items from the store. A config a
   node can't read fails its step, and the item is held; a flow is not refused for it as it is saved.
+- **A function may run a script instead** (`intake-function.ts`), for a test a rule can't say and a model is too much
+  for. The script is the body of a function of the item's data and the step's answers; it must give back one of them,
+  and anything else, an error or a run past 50 ms answers "not sure", the step's own line out. It runs in a process
+  of its own (the daemon's executable, as Node), started per item (nothing carries from one to the next), with a 32 MB
+  heap, an empty environment and its output kept from the daemon's; the process is killed when the script overruns,
+  however it loops. Not a worker thread: a worker's heap limit is soft, and one huge allocation (an array that turns
+  sparse as it fills, say) went past it or made V8 abort, which takes down the whole process, the daemon with it. A
+  process's limit is V8's own: past it, V8 aborts the script's process alone, and the step reads "ran out of memory".
+  V8 still lets one large allocation through past the limit (up to a few times the cap), so after the run the process
+  reads two measures, and a run over either ran out of memory, whatever it answered: V8's heap past its limit (a block
+  let through and still held), or its peak resident memory grown by over one and a half times the cap (memory outside
+  the heap, or a block let through and already collected). The daemon keeps no more than a few kB of what the process
+  writes. An abort leaves a crash report, as any process's does, under the app's name: one per item for a flow whose
+  script runs out on every item. The step's reason is the record of what happened; the report says no more. Inside
+  the process it runs in a `vm` context that holds only plain JavaScript: no `require`, `process`, `fetch`, timers or
+  console, no code made from strings (`eval`, `Function`) or WebAssembly, and no dynamic import. Buffers, typed
+  arrays, `SharedArrayBuffer`, `Atomics` and `WebAssembly` are taken out of it too: their memory is outside the capped
+  heap, and one native call that fills one runs to its end, past the time limit and the process's end. `vm` alone is
+  no boundary: it shares its process's heap and event loop, and one object of the process's reached from inside (a
+  host function's `constructor`, say) leads out to all the process can do. So the context is built on an object with no
+  prototype and given no object of the process's: the item and the answers go in as JSON text parsed inside, and the
+  script is compiled as a function in the context and called from a harness compiled there too, which hands back only
+  a primitive string. The harness takes what it needs (`String`, `JSON`) before the script runs and catches all it
+  throws; the process reads nothing else that comes out of the context, not even a property, because a `Proxy`'s trap
+  is the script running past its time limit. Only Node's own errors are read, by data properties. The process's grace
+  to start and stop (2 s past the limit) bounds a process that goes wrong, not the script. What this does not guard
+  against: a flaw in V8 or Node that lets code out of a context; the process then
+  has the daemon's own rights to its files and the network, though not its environment variables. A script's step
+  keeps who wrote it (`authoredBy`: you or claude) and the script as the user last kept it (`keptScript`), set by the
+  daemon, never by the caller. An agent's change to a script the user wrote waits for them as a proposal, in a draft
+  too, and every proposal that writes a script carries its line diff from the kept one and what it answers for the
+  flow's last 50 items. Its own outcomes (an answer, a bad value, its error, its overrun, running out of memory) are
+  the script's; what the daemon couldn't do (a process that failed to start, or took the whole grace) fails the step,
+  and the item is held. A script too long (8000 characters) or that doesn't parse is refused as it is saved, never
+  run. Nothing caps how many processes run at once: one per item a flow decides, and a proposal's tries.
 - **Looks like instructions? reads past disguises.** It looks at the title, body, sender, link, and the fields' names
   and texts, with full-width and other compatibility forms folded (NFKC), Cyrillic and Greek look-alikes read as the
   Latin letters they pass for, and invisible characters dropped. It is a first sieve: the quoting below is the defence.

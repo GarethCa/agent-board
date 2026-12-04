@@ -7,6 +7,7 @@ import type { HumanStatus, ImplementerFacts } from '@agent-board/daemon/human-st
 import { calmFace, type CalmAction } from './calm-tile';
 import { huddleSaysDone, huddleStatus, type HuddleAsk } from './huddle';
 import { frozenKind } from './paused';
+import type { SimpleFaceReader } from './SimpleTileFrame';
 
 /** The states a glance tile tells apart: finer than the six statuses, so working and thinking, done and idle differ. */
 export const GLANCE_STATES = ['working', 'thinking', 'needs', 'permission', 'failed', 'idle', 'done', 'paused', 'limit', 'review', 'scheduled'] as const;
@@ -141,3 +142,10 @@ export function glanceLine(line: string | null, state: GlanceState): { text: str
   const command = state === 'permission' ? /^Bash: (.+)$/s.exec(line) : null;
   return command === null ? { text: line, command: false } : { text: command[1]!, command: true };
 }
+
+/** How a glance design reads an agent, on its own and for its huddle's own ask, with its glance state and level on its root. */
+export const GLANCE_READER: SimpleFaceReader<GlanceFace> = {
+  face: glanceFace,
+  huddle: huddleGlanceFace,
+  root: (face) => ({ 'data-glance': face.state, 'data-level': face.level }),
+};

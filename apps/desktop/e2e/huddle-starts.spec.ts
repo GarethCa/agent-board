@@ -47,13 +47,13 @@ test("an agent a huddle's chat starts, by the agent tool or the CLI, is its help
     expect(await agents(window)).toHaveLength(3);
 
     // The huddle's ⋯ says where its starts go, and opens its board, where both are helper tiles beside the chat.
-    const tile = window.locator(`[data-session-id="${chat.sessionId}"]`).filter({ has: window.getByRole('button', { name: 'More' }) }).first();
+    const tile = window.locator(`[data-session-id="${chat.sessionId}"]`).filter({ has: window.getByRole('button', { name: 'More', exact: true }) }).first();
     const openBoard = window.getByRole('menuitem', { name: "Open the huddle's board" });
     await expect(async () => {
       if (await openBoard.isVisible()) return;
       await window.keyboard.press('Escape');
       // A short try, so that a press the tile drops while it redraws a helper that has just joined is tried again.
-      await tile.getByRole('button', { name: 'More' }).click({ timeout: 2_000 });
+      await tile.getByRole('button', { name: 'More', exact: true }).click({ timeout: 2_000 });
       await expect(openBoard).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
     await expect(window.getByRole('menuitem', { name: /New agents go on: this huddle/ })).toBeVisible();

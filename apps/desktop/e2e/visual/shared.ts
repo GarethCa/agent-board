@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { agentNoteSize } from '@agent-board/daemon/agent-notes';
 import { MIN_AGENT_NOTE_SIZE } from '@agent-board/daemon/protocol';
 import { existsSync, rmSync } from 'node:fs';
@@ -46,6 +46,13 @@ export async function openSettingsForShot(window: Page, pane?: string): Promise<
 const SNAPSHOTS = join(import.meta.dirname, '..', 'visual.spec.ts-snapshots');
 
 /** Fails the test, saying how to fix it, if any of its `shots` has no baseline for this platform, unless baselines are being written. */
+/** The Captain's tile, muted with subagents at work: its badge and bell show, and its subagents perch after the badge, not under it. */
+export async function expectCaptainClear(tile: Locator): Promise<void> {
+  await expect(tile.getByTestId('tile-muted')).toBeVisible();
+  const [badge, perch] = await Promise.all([tile.getByTestId('master-badge').boundingBox(), tile.getByTestId('subagent-perch').boundingBox()]);
+  expect(perch!.x).toBeGreaterThanOrEqual(badge!.x + badge!.width);
+}
+
 export function needsBaselines(...shots: string[]) {
   const { updateSnapshots } = test.info().config;
   if (updateSnapshots === 'all' || updateSnapshots === 'changed') return;
@@ -64,6 +71,20 @@ export const nodesStill = (window: Page): Promise<void> =>
         [...document.querySelectorAll<HTMLElement>('.react-flow__node')].map((node) => `${node.dataset.id} ${node.style.transform} ${node.offsetWidth}x${node.offsetHeight}`).join('|'),
       ),
     { timeout: 4 * TURN_MS },
+  );
+
+/**
+ * Scrolls a log to its very end and waits until it holds there: its scroll position, height and shown height unchanged
+ * between two reads. A chat follows its conversation to its end, but on a slow frame a row can grow after a follow, and a
+ * shot taken before the chat's next follow catches up shows the log a pixel short of its end. Scrolling again on each
+ * read takes up any such growth.
+ */
+export const scrolledToEnd = (log: Locator): Promise<void> =>
+  untilStill(() =>
+    log.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+      return `${element.scrollTop} ${element.scrollHeight} ${element.clientHeight}`;
+    }),
   );
 
 /**

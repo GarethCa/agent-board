@@ -99,6 +99,8 @@ export interface AgentHostOptions {
   roleTemplates: Pick<RoleTemplates, 'body' | 'describe'>;
   /** Hears an agent hand off: today, its own turn ending with a final message (its Stop hook). */
   onHandoff(sessionId: string): void;
+  /** Hears an agent's turn end (its Stop hook), after its hand-off and its own rest: its board's pause may pause it then. */
+  onTurnEnded?(sessionId: string): void;
   /**
    * Hears an agent's own turn begin (`UserPromptSubmit`) or end without a `Stop` (`StopFailure`, Codex's `Interrupt`,
    * `SessionEnd`): what it handed off explicitly belongs to the turn it did it in.
@@ -109,6 +111,8 @@ export interface AgentHostOptions {
    * limited (`StopFailure`), or found over with no hook at all. `why` says which, as a run's reason.
    */
   onTurnCut?(sessionId: string, why: string): void;
+  /** Hears an agent's needs-you flag come down: its board's pause may pause it then, if its turn is over. */
+  onFlagCleared?(sessionId: string): void;
   /** An agent's branch changed in its worktree: the pull requests of the new one are wanted. */
   onBranchChanged?(sessionId: string): void;
   /** Hears an agent about to be deleted, so what goes with it can say so first: its flow edges. */
@@ -351,6 +355,10 @@ export interface AgentHost {
   rest(sessionId: string, line: string): RestResult;
   /** The line the agent rested with, while its rest has it paused: what its lead hears it waits for. */
   restedWith(sessionId: string): string | undefined;
+  /** Why the live agent may not rest now, as `rest` checks, or undefined if it may: what its board's pause checks too. */
+  restRefusal(sessionId: string): string | undefined;
+  /** The pause under way of the agent, settled once its session has stopped; undefined if it is not being paused. */
+  pausing(sessionId: string): Promise<void> | undefined;
   /**
    * Starts an ended agent (stopped by restart, or exited) again in its worktree, carrying on its conversation with no
    * new prompt: Claude with `--resume`, Codex with `codex resume` (or afresh if it can't). Ends the shell its pane

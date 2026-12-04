@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import type { Agent, Shell, Zone } from '@agent-board/daemon/protocol';
-import { LayoutDashboard, LifeBuoy, Menu as MenuIcon, Plus, Search, Settings as SettingsIcon, LibraryBig } from 'lucide-react';
-import { APP_NAME } from '../../../shared/brand';
+import { MAX_BOARD_NAME, type Agent, type Board, type Shell, type Zone } from '@agent-board/daemon/protocol';
+import { ChevronDown, LayoutDashboard, LifeBuoy, Menu as MenuIcon, Plus, Search, Settings as SettingsIcon, LibraryBig } from 'lucide-react';
 import { DaemonStatus, type DaemonStatusValue } from '../DaemonStatus';
 import { useSimplified } from '../design';
 import { binding, chordText, isActive, keyText } from '../keys/registry';
 import { Sessions } from '../Sessions';
-import { Button, EmptyState, Input, Island, IslandSeparator, Kbd, PanelRow, Popover, Section, ToolButton, Tooltip } from '../ui';
+import { Button, EditableName, EmptyState, Input, Island, IslandSeparator, Kbd, PanelRow, Popover, Section, ToolButton, Tooltip, useRenaming } from '../ui';
 import { BrandMark } from './BrandMark';
 import { useMenuSectionOpen } from './board-menu-fold';
 import { QuickSettings } from './QuickSettings';
+import { BoardDot } from './BoardDot';
+import { BoardsSection } from './BoardsSection';
+import { useBoardActions } from './board-entries';
+import { repoName } from './boards-menu';
 
 /** Whether the board menu is open, and whether it put the focus in its search field as it opened. */
 export type BoardMenuState = { open: false } | { open: true; at?: 'search'; asked?: number };
@@ -21,6 +24,14 @@ export interface BoardMenuProps {
   menu: BoardMenuState;
   onMenu(menu: BoardMenuState): void;
   status: DaemonStatusValue;
+  /** The board shown, named after the logo; undefined until the boards are listed. */
+  board?: Board;
+  /** Every board, in the user's order. */
+  boards: readonly Board[];
+  /** How many agents need you on each board, by id. */
+  needsYou: ReadonlyMap<string, number>;
+  /** Shows another board. */
+  onOpenBoard(board: Board): void;
   /** Undefined until the board has loaded them. */
   zones: readonly Zone[] | undefined;
   agents: readonly Agent[];
@@ -41,15 +52,29 @@ export interface BoardMenuProps {
   onFind(): void;
   /** Opens the Settings window. */
   onSettings(): void;
+  /** Opens a board's settings. */
+  onBoardSettings(board: Board): void;
+  /** Asks to pause a board, or resumes a paused one. */
+  onPauseBoard(board: Board): void;
+  /** Asks to delete a board. */
+  onDeleteBoard(board: Board): void;
+  /** Makes a new board, shows it, and opens its settings. */
+  onNewBoard(): void;
+  /** Opens the Boards home, with every board; the app's mark opens it too. */
+  onBoardsHome(): void;
 }
 
 /**
- * The board menu, the top-left island (chrome C): the app's mark and the board's name, the daemon's status, and a
+ * The board menu, the top-left island (chrome C): the app's mark, the board shown (its colour, name and default repo),
+ * which opens the menu too, the daemon's status, and a
  * panel with the zones, the agents and shells, and a Settings… row that opens the Settings window. Its search field
  * (⌘\ opens the menu on it) narrows the zones and agents by name; Find opens the ⌘K switcher.
  */
-export function BoardMenu({ menu, onMenu, status, zones, agents, shells, onJump, onAddZone, onArrangeBoard, onCrewLibrary, onOpenAgent, onOpenShell, onGettingStarted, onFind, onSettings }: BoardMenuProps) {
+export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpenBoard, zones, agents, shells, onJump, onAddZone, onArrangeBoard, onCrewLibrary, onOpenAgent, onOpenShell, onGettingStarted, onFind, onSettings, onBoardSettings, onPauseBoard, onDeleteBoard, onNewBoard, onBoardsHome }: BoardMenuProps) {
   const [filter, setFilter] = useState('');
+  // A rename that fails says so in a toast, as mute and reorder do; the name's tooltip still has it too.
+  const { rename, mute, reorder } = useBoardActions();
+  const islandRenaming = useRenaming(board?.name ?? '', (name) => (board === undefined ? undefined : rename(board, name)));
   const search = useRef<HTMLInputElement>(null);
   const simplified = useSimplified();
   const [zonesOpen, setZonesOpen] = useMenuSectionOpen('zones');
@@ -95,6 +120,38 @@ export function BoardMenu({ menu, onMenu, status, zones, agents, shells, onJump,
         />
       </div>
       <div className="board-menu-sections">
+        <BoardsSection
+          boards={boards}
+          current={board}
+          counts={needsYou}
+          onOpen={(picked) => {
+            close();
+            if (picked.id !== board?.id) onOpenBoard(picked);
+          }}
+          onRename={rename}
+          onMute={mute}
+          onPause={(picked) => {
+            close();
+            onPauseBoard(picked);
+          }}
+          onReorder={reorder}
+          onSettings={(shown) => {
+            close();
+            onBoardSettings(shown);
+          }}
+          onDelete={(picked) => {
+            close();
+            onDeleteBoard(picked);
+          }}
+          onNew={() => {
+            close();
+            onNewBoard();
+          }}
+          onAllBoards={() => {
+            close();
+            onBoardsHome();
+          }}
+        />
         <Section
           label="Zones"
           meta={zones === undefined ? undefined : zones.length === 0 ? 'None' : String(zones.length)}
@@ -211,15 +268,55 @@ export function BoardMenu({ menu, onMenu, status, zones, agents, shells, onJump,
         aria-label="Board menu"
         content={panel}
         className="board-menu-popover"
+        // A press on something on the board leaves the menu open until it is let go, so it can be dragged onto a
+        // board's row to move it there.
+        onInteractOutside={(event) => {
+          if (!(event.target instanceof Element) || event.target.closest('.react-flow__node') === null) return;
+          event.preventDefault();
+          if (event.type.endsWith('pointerDownOutside')) window.addEventListener('pointerup', () => setTimeout(() => onMenu({ open: false })), { once: true });
+        }}
         onCloseAutoFocus={(event) => {
           if (handedOn.current) event.preventDefault();
           handedOn.current = false;
         }}
       >
-        <ToolButton size="sm" icon={<MenuIcon />} label="Board menu" hint={`Zones, agents and settings  ${keyText('move.boardMenu')}`} />
+        <ToolButton size="sm" icon={<MenuIcon />} label="Board menu" hint={`Boards, zones, agents and settings  ${keyText('move.boardMenu')}`} />
       </Popover>
-      <BrandMark className="board-menu-logo" />
-      <h1 className="board-menu-title">{APP_NAME}</h1>
+      <button type="button" className="board-menu-logo-button" aria-label="All boards" title={`All boards  ${keyText('move.allBoards')}`} onClick={onBoardsHome}>
+        <BrandMark className="board-menu-logo" />
+      </button>
+      {board !== undefined && islandRenaming.editing && (
+        <span className="board-menu-board board-menu-board-renaming">
+          <BoardDot board={board} />
+          <EditableName value={board.name} renaming={islandRenaming} label="Board name" maxLength={MAX_BOARD_NAME} />
+        </span>
+      )}
+      {board !== undefined && !islandRenaming.editing && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="board-menu-board"
+          aria-label={`Board: ${board.name}`}
+          aria-haspopup="dialog"
+          aria-expanded={menu.open}
+          trailingIcon={<ChevronDown aria-hidden />}
+          tooltip={islandRenaming.problem ?? 'Boards, zones and settings. Double-click to rename the board'}
+          // A double-click renames: its second click neither opens nor closes the menu.
+          onClick={(event) => event.detail < 2 && onMenu(menu.open ? { open: false } : { open: true })}
+          onDoubleClick={() => {
+            close();
+            islandRenaming.start();
+          }}
+        >
+          <BoardDot board={board} />
+          <span className="board-menu-title">{board.name}</span>
+        </Button>
+      )}
+      {board?.defaultRepo != null && (
+        <span className="board-menu-repo" title={board.defaultRepo}>
+          {repoName(board.defaultRepo)}
+        </span>
+      )}
       <DaemonStatus status={status} />
       <IslandSeparator />
       <Button

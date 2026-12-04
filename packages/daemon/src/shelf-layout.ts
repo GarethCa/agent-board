@@ -8,6 +8,7 @@ import { AGENT_TILE_SIZE, CHIP_SIZE, isClosed, PERCH_ROOM, tileSizeKey, zoneGrid
 import { CARRYING_ON_STATES } from './human-status.ts';
 import { needsYouKind, type Agent, type ArrangeSpacing, type NeedsYouShows, type ZoneLayout } from './protocol.ts';
 import { workTilesOf } from './work-units.ts';
+import { gridUnder } from './zone-top-row.ts';
 
 /** The shelves, left to right. */
 export const SHELF_STAGES = ['todo', 'doing', 'waiting', 'done'] as const;
@@ -210,13 +211,15 @@ export interface ShelfInput {
   doneShown: boolean;
   /** The stack fanned out, by key, if any. */
   open?: string | null;
+  /** Where the zone's top row of clocks, queues and to-do lists ends (`topRow`): all this starts under it. None without. */
+  rowBottom?: number | null;
 }
 
 /** Earliest first; a stack with no start time (none known) last. */
 const byStart = (a: ShelfStack, b: ShelfStack) => (a.startedAt === b.startedAt ? (a.key < b.key ? -1 : 1) : a.startedAt === '' ? 1 : b.startedAt === '' ? -1 : a.startedAt < b.startedAt ? -1 : 1);
 
 /** The order a shelf lists its stacks in: what needs the user first, then by when the work started (Done newest first). */
-function shelfOrder(stage: ShelfStage, ended: ReadonlyMap<string, string>) {
+export function shelfOrder(stage: ShelfStage, ended: ReadonlyMap<string, string>) {
   return (a: ShelfStack, b: ShelfStack): number => {
     if (a.needsYou !== b.needsYou) return a.needsYou ? -1 : 1;
     if (stage === 'done') {
@@ -258,11 +261,13 @@ export function stacksOf(input: Pick<ShelfInput, 'agents' | 'zoneId' | 'pinned' 
 export const tileStep = (spacing: ArrangeSpacing): number => Math.max(zoneGrid(spacing).gaps.tile, CARD_GAP);
 
 /**
- * A shelved or clustered zone's head row, relative to the zone: its pinned leads in the order they started, then its
- * other head tiles as given, left to right; where what is under it starts (`top`), and how far right it reaches.
+ * A shelved or clustered zone's head row, relative to the zone, under its top row if it has one: its pinned leads in
+ * the order they started, then its other head tiles as given, left to right; where what is under it starts (`top`),
+ * and how far right it reaches.
  */
-function headRow(input: Pick<ShelfInput, 'agents' | 'zoneId' | 'spacing' | 'pinned' | 'heads' | 'sizeOf'>): { head: ShelfLayout['head']; top: number; right: number } {
-  const grid = zoneGrid(input.spacing);
+export function headRow(input: Pick<ShelfInput, 'agents' | 'zoneId' | 'spacing' | 'pinned' | 'heads' | 'sizeOf' | 'rowBottom'>): { head: ShelfLayout['head']; top: number; right: number } {
+  const row = { bottom: input.rowBottom ?? null };
+  const grid = gridUnder(row, input.spacing);
   const step = tileStep(input.spacing);
   const leads = input.agents
     .filter((agent) => agent.zoneId === input.zoneId && input.pinned.has(agent.sessionId))
@@ -277,11 +282,12 @@ function headRow(input: Pick<ShelfInput, 'agents' | 'zoneId' | 'spacing' | 'pinn
     x += size.width + step;
     bottom = Math.max(bottom, grid.origin.y + size.height);
   }
-  return { head, top: head.length === 0 ? grid.gaps.padding : bottom + grid.gaps.lane, right: x - step };
+  const empty = row.bottom === null ? grid.gaps.padding : row.bottom + grid.gaps.lane;
+  return { head, top: head.length === 0 ? empty : bottom + grid.gaps.lane, right: x - step };
 }
 
 /** When each stack's work ended: its last agent's close, '' while any is open. Done is listed newest first by it. */
-function endedOf(stacks: readonly ShelfStack[], agents: readonly Agent[]): ReadonlyMap<string, string> {
+export function endedOf(stacks: readonly ShelfStack[], agents: readonly Agent[]): ReadonlyMap<string, string> {
   const byId = new Map(agents.map((agent) => [agent.sessionId, agent]));
   return new Map(stacks.map((stack) => [stack.key, stack.members.map((id) => byId.get(id)?.endedAt ?? '').reduce((last, at) => (at > last ? at : last), '')]));
 }
@@ -363,135 +369,6 @@ export function layoutShelves(input: ShelfInput): ShelfLayout {
   };
 }
 
-/** A cluster: one unit of work's tiles drawn together, at their compact sizes, in a dashed outline headed by its label. */
-export interface ShelfCluster extends ShelfStack {
-  /** A single tile: the tile is the group, drawn with no outline or label of its own. */
-  solo: boolean;
-  /** Its tiles' places, by node key, relative to the zone: in rows under its label, as many across as the zone holds. */
-  tiles: { key: string; x: number; y: number }[];
-}
-
-/** What a zone in clusters draws, relative to the zone. */
-export interface ClusterLayout {
-  head: ShelfLayout['head'];
-  /**
-   * Every cluster, with its place. Done's are `placed` (drawn) only once Done is shown; while it is folded they keep the
-   * place they would be drawn at, so a jump to one knows where it will be.
-   */
-  clusters: ShelfCluster[];
-  /** Done's one line, "N done · Show", after the others, drawn while it has any. */
-  doneLine: ShelfLayout['doneLine'];
-  /** The least size the zone is drawn at to hold all this. */
-  size: Size;
-}
-
-/** The space inside a cluster's outline round its tiles. */
-export const CLUSTER_PADDING = 8;
-/** The gap between a cluster's tiles: room for the chip midway along an edge joining two of them. */
-const CLUSTER_TILE_GAP = 24;
-/** The row at the top of a cluster's outline for its label, above the room for what perches on its tiles. */
-const CLUSTER_LABEL_ROOM = 16;
-/** The gap between clusters: twice the zone's tile gap, and never less than 40, so groups read apart from their tiles. */
-const clusterGap = (spacing: ShelfInput['spacing']) => Math.max(2 * tileStep(spacing), 40);
-
-/** A cluster's place in line: what needs the user first, then Doing, Waiting and To do, then Done. */
-const clusterRank = (stack: ShelfStack) => (stack.needsYou ? 0 : stack.stage === 'doing' ? 1 : stack.stage === 'waiting' ? 2 : stack.stage === 'todo' ? 3 : 4);
-
-/**
- * Where a zone in clusters draws what it holds: its head row as on shelves, then each unit of work's tiles as a cluster,
- * what needs the user nearest the top-left, packed left to right in rows within the zone's saved width; then Done's
- * line, its clusters after it once shown. Each is ordered as on its shelf. A cluster with more tiles than fit across
- * wraps them into rows, so the zone grows downward only. Only where things are drawn: no tile's saved place is read or
- * written.
- */
-export function layoutClusters(input: Omit<ShelfInput, 'footOf' | 'open'>): ClusterLayout {
-  const grid = zoneGrid(input.spacing);
-  const { padding } = grid.gaps;
-  // Tiles in a cluster sit close, room enough between them for the chip on the edge that joins them; clusters stand
-  // well apart.
-  const step = CLUSTER_TILE_GAP;
-  const gap = clusterGap(input.spacing);
-  const { head, top, right: headRight } = headRow(input);
-  const stacks = stacksOf(input);
-  const ended = endedOf(stacks, input.agents);
-  stacks.sort((a, b) => clusterRank(a) - clusterRank(b) || shelfOrder(a.stage, ended)(a, b));
-  const clusters = stacks.map((stack): ShelfCluster => ({ ...stack, solo: stack.members.length === 1, tiles: [] }));
-  const limit = Math.max(input.width - padding, padding);
-  // The most a cluster's tiles reach across, from its outline's inside: a row of the zone's, less the outline's padding.
-  const inner = limit - padding - 2 * CLUSTER_PADDING;
-  let x = padding;
-  let y = top;
-  let rowHeight = 0;
-  let right = padding;
-  let bottom = top;
-  // Every row keeps an outline's padding and label's room above its tiles while any cluster has an outline, so a lone
-  // tile's top lines up with the framed tiles beside it and the rows stay evenly spaced: an outline grows up into it.
-  const lead = clusters.some((cluster) => !cluster.solo) ? CLUSTER_PADDING + CLUSTER_LABEL_ROOM : 0;
-  const place = (cluster: ShelfCluster, drawn: boolean) => {
-    // A solo tile has no outline to pad, and no label.
-    const pad = cluster.solo ? 0 : CLUSTER_PADDING;
-    const label = cluster.solo ? 0 : CLUSTER_LABEL_ROOM;
-    const sizes = cluster.members.map((id) => input.sizeOf(tileSizeKey('agent', id)));
-    // Its tiles in rows, as many across as fit (one at least), each row with room above for what perches on its tiles.
-    const rows: number[][] = [];
-    let across = 0;
-    for (const [at, size] of sizes.entries()) {
-      const row = rows.at(-1);
-      if (row !== undefined && across + step + size.width <= inner) {
-        row.push(at);
-        across += step + size.width;
-      } else {
-        rows.push([at]);
-        across = size.width;
-      }
-    }
-    const rowWidth = (row: number[]) => row.reduce((sum, at) => sum + sizes[at]!.width, 0) + (row.length - 1) * step;
-    const rowTall = (row: number[]) => PERCH_ROOM + Math.max(...row.map((at) => sizes[at]!.height));
-    const width = 2 * pad + Math.max(...rows.map(rowWidth));
-    const height = 2 * pad + label + rows.reduce((sum, row) => sum + rowTall(row), 0) + (rows.length - 1) * step;
-    // A new row when it would reach past the zone's edge, unless it is the first of its row.
-    if (x > padding && x + width > limit) {
-      x = padding;
-      y += rowHeight + gap;
-      rowHeight = 0;
-    }
-    // Where its own outline starts: a lone tile, with none, starts below the room the row keeps for one.
-    const offset = lead - pad - label;
-    cluster.tiles = [];
-    let tileY = y + offset + pad + label;
-    for (const row of rows) {
-      let tileX = x + pad;
-      for (const at of row) {
-        cluster.tiles.push({ key: tileSizeKey('agent', cluster.members[at]!), x: tileX, y: tileY + PERCH_ROOM });
-        tileX += sizes[at]!.width + step;
-      }
-      tileY += rowTall(row) + step;
-    }
-    Object.assign(cluster, { x, y: y + offset, width, height, placed: drawn });
-    x += width + gap;
-    rowHeight = Math.max(rowHeight, offset + height);
-    if (!drawn) return;
-    right = Math.max(right, x - gap);
-    bottom = Math.max(bottom, y + offset + height);
-  };
-  const done = clusters.filter((cluster) => cluster.stage === 'done' && !cluster.needsYou);
-  for (const cluster of clusters) if (!done.includes(cluster)) place(cluster, true);
-  let doneLine: ClusterLayout['doneLine'] = null;
-  if (done.length > 0) {
-    // On a row of its own, after the rest.
-    if (x > padding) y += rowHeight + gap;
-    doneLine = { x: padding, y, width: CHIP_SIZE.width, height: DONE_FOLD_HEIGHT, count: done.length, shown: input.doneShown };
-    right = Math.max(right, padding + CHIP_SIZE.width);
-    bottom = Math.max(bottom, y + DONE_FOLD_HEIGHT);
-    x = padding;
-    y += DONE_FOLD_HEIGHT + CARD_GAP;
-    rowHeight = 0;
-    // Placed while folded too, but not drawn, and not counted in the zone's size.
-    for (const cluster of done) place(cluster, input.doneShown);
-  }
-  return { head, clusters, doneLine, size: { width: Math.max(right, headRight) + padding, height: bottom + padding } };
-}
-
 /**
  * `lanes` (a zone's lanes area, relative to it) kept inside a zone of `size`: no wider or taller than it, and moved in
  * where it reaches past an edge.
@@ -510,12 +387,4 @@ export function freeTile(lanes: ZoneLayout | null | undefined, at: Point, size: 
   // Undefined from a daemon from before zones had lanes areas of their own.
   if (lanes === null || lanes === undefined) return false;
   return at.x + size.width <= lanes.x || at.y + size.height <= lanes.y || at.x >= lanes.x + lanes.width || at.y >= lanes.y + lanes.height;
-}
-
-/**
- * Whether the tile `key` is in its zone's free area: marked so (`Zone.free`) while the zone has a lanes area of its own.
- */
-export function inFreeArea(zone: { lanes?: ZoneLayout | null; free?: readonly string[] }, key: string): boolean {
-  // Undefined from a daemon from before zones had lanes areas of their own.
-  return zone.lanes !== null && zone.lanes !== undefined && zone.free?.includes(key) === true;
 }

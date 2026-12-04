@@ -17,6 +17,7 @@ import { AppearanceSetting } from './AppearanceSetting';
 import { BoardBackgroundSetting } from './BoardBackgroundSetting';
 import { PopupSettings } from './PopupSettings';
 import { ArrangeSpacingSetting } from './ArrangeSpacingSetting';
+import { ClusterLayoutSetting } from './ClusterLayoutSetting';
 import { DockSetting } from './DockSetting';
 import { DocTilesSetting } from './DocTilesSetting';
 import { AgentNoteLookSetting, ChatRunsShowSetting, ClickOpensSetting, ConnectionsSetting, TethersSetting, HuddlesOpenAsSetting, TileShowsSetting } from './BoardViewSettings';
@@ -156,7 +157,12 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
     case 'board.notes':
       return <AgentNoteLookSetting />;
     case 'board.tidying':
-      return <ArrangeSpacingSetting onError={onError} />;
+      return (
+        <>
+          <ArrangeSpacingSetting onError={onError} />
+          <ClusterLayoutSetting onError={onError} />
+        </>
+      );
     case 'agents.chat':
       return <AgentsChatSettings />;
     case 'agents.reasoning':

@@ -126,14 +126,41 @@ async function seedShelvedZone(page: Page, dir: string, github: ReturnType<typeo
   return zone.id;
 }
 
-/** Fit View, once nothing moves, every random look pinned. */
-async function framed(page: Page) {
+/**
+ * Fit View, once nothing moves, every random look pinned. With `tab`, the board a little lower, so the zone's tab, and
+ * its Tidy, shows under the toolbar.
+ */
+async function framed(page: Page, { tab = false } = {}) {
   await stillBoard(page);
   await page.getByRole('button', { name: 'Fit View' }).click();
   await settle(page);
+  if (tab) {
+    const board = (await page.locator('.board').boundingBox())!;
+    await page.mouse.move(board.x + 12, board.y + board.height / 2);
+    await page.mouse.wheel(0, -96);
+    await settle(page);
+  }
   await stillBoard(page);
   await pinRandomLooks(page);
   await pinPaths(page);
+}
+
+/** Nothing selected as the board is shot: a drag that selected the zone late would show its handles. */
+async function unselected(page: Page) {
+  await expect(page.locator('.react-flow__node.selected')).toHaveCount(0);
+}
+
+/** Drags the zone's first labelled cluster by its label, `dx`, `dy` on the screen, and lets it go there. */
+async function dragLabel(page: Page, dx: number, dy: number) {
+  const box = (await page.getByTestId('zone-cluster-label').first().boundingBox())!;
+  const from = { x: box.x + Math.min(24, box.width / 2), y: box.y + box.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + dx / 2, from.y + dy / 2, { steps: 4 });
+  await page.mouse.move(from.x + dx, from.y + dy, { steps: 4 });
+  await page.mouse.up();
+  // The label's drag is the cluster's: it selects nothing, the zone included.
+  await expect(page.locator('.react-flow__node.selected')).toHaveCount(0);
 }
 
 // A shelved zone of about 30 agents, so "at a glance" can be judged: zoomed out with the lead pinned top-left and Done
@@ -142,7 +169,7 @@ async function framed(page: Page) {
 test('a zone of about 30 agents on status shelves (at a glance, a stack fanned out, Done shown) and in clusters, in both designs, light and dark', async () => {
   test.setTimeout(6 * 60_000);
   const combos = (['classic', 'simplified'] as const).flatMap((design) => THEMES.map(({ theme, suffix }) => ({ design, theme, name: `${design === 'simplified' ? 'simplified-' : ''}shelves${suffix}` })));
-  needsBaselines(...combos.flatMap(({ name }) => [`${name}-overview`, `${name}-fanned`, `${name}-done`, `${name}-lanes`, `${name.replace('shelves', 'clusters')}-overview`]));
+  needsBaselines(...combos.flatMap(({ name }) => [`${name}-overview`, `${name}-fanned`, `${name}-done`, `${name}-lanes`, ...['overview', 'placed', 'grid-overview', 'grid-pinned'].map((shot) => `${name.replace('shelves', 'clusters')}-${shot}`)]));
   const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [] });
   const { dir, env } = scratch('output');
   const dataDir = tempDataDir();
@@ -233,7 +260,36 @@ test('a zone of about 30 agents on status shelves (at a glance, a stack fanned o
       await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'clusters' }), zoneId);
       await expect(page.getByTestId('clusters')).toHaveCount(1);
       await framed(page);
-      await expect.soft(page.locator('.board')).toHaveScreenshot(`${name.replace('shelves', 'clusters')}-overview.png`, SHOT);
+      const clustered = name.replace('shelves', 'clusters');
+      await expect(page.getByTestId('clusters')).toHaveAttribute('data-style', 'islands');
+      await unselected(page);
+      await expect.soft(page.locator('.board')).toHaveScreenshot(`${clustered}-overview.png`, SHOT);
+      // An island dragged by its label keeps where it was put, marked Placed, and the zone offers Tidy.
+      await dragLabel(page, 160, 40);
+      await expect(page.getByTestId('zone-cluster').filter({ hasText: 'Placed' })).toHaveCount(1);
+      await expect(page.getByTestId('zone-clusters-tidy')).toHaveText('Tidy');
+      await framed(page, { tab: true });
+      await unselected(page);
+      await expect.soft(page.locator('.board')).toHaveScreenshot(`${clustered}-placed.png`, SHOT);
+      await page.evaluate((id) => window.agentBoard.zones.placeClusters(id, 'islands', null), zoneId);
+      await expect(page.getByTestId('zone-clusters-tidy')).toHaveCount(0);
+      // Grid rows and pins, picked in Settings for every zone in clusters: dashed blocks in rows; one dragged is pinned.
+      await page.evaluate(() => window.agentBoard.flowEdges.setSettings({ clusterLayout: 'grid' }));
+      await expect(page.getByTestId('clusters')).toHaveAttribute('data-style', 'grid');
+      await framed(page);
+      await unselected(page);
+      await expect.soft(page.locator('.board')).toHaveScreenshot(`${clustered}-grid-overview.png`, SHOT);
+      await dragLabel(page, 160, 40);
+      await expect(page.getByTestId('zone-cluster-pin')).toHaveCount(1);
+      await expect(page.getByTestId('zone-clusters-tidy')).toHaveText('Re-sort');
+      await framed(page, { tab: true });
+      await unselected(page);
+      await expect.soft(page.locator('.board')).toHaveScreenshot(`${clustered}-grid-pinned.png`, SHOT);
+      // Its pin puts it back in the rows; then back to islands, as they were left.
+      await page.getByTestId('zone-cluster-pin').click();
+      await expect(page.getByTestId('zone-cluster-pin')).toHaveCount(0);
+      await page.evaluate(() => window.agentBoard.flowEdges.setSettings({ clusterLayout: 'islands' }));
+      await expect(page.getByTestId('clusters')).toHaveAttribute('data-style', 'islands');
       await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'shelves' }), zoneId);
       await expect(page.getByTestId('shelves')).toHaveCount(1);
     }

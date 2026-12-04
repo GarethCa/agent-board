@@ -3,6 +3,7 @@
 // the rules are unit-tested.
 
 import type { WindowPath } from './expanded';
+import type { HuddleView } from './huddle-view';
 
 /**
  * What opening a tile (a double-click, Enter, ⌘K ⌘↵, a notification, an Open button) asks for it as: the way the
@@ -54,6 +55,21 @@ export function openAgentTile<A>(setting: ClickOpens, actions: { popUp(agent: A)
   else if (opens === 'window') actions.openAgent(agent);
   else actions.expand(nodeId);
   return opens;
+}
+
+/**
+ * A double-click on an agent's tile, whichever design draws it: a huddle shown as a board takes the user into that
+ * board; any other opens as the setting says.
+ */
+export function doubleClickAgentTile<A extends { sessionId: string }>(
+  setting: ClickOpens,
+  actions: { popUp(agent: A): void; openAgent(agent: A): void; expand(nodeId: string): void; openHuddleBoard(chatSessionId: string): void },
+  nodeId: string,
+  agent: A,
+  shown: { huddle: boolean; view: HuddleView },
+): void {
+  if (shown.huddle && shown.view === 'board') actions.openHuddleBoard(agent.sessionId);
+  else openAgentTile(setting, actions, nodeId, agent);
 }
 
 /** What an agent tile's tooltip says a double-click does, under the setting. */

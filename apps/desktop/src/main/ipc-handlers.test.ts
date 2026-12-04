@@ -18,6 +18,7 @@ vi.mock('electron', () => ({
 }));
 
 const { registerAgentIpc } = await import('./agents');
+const { registerBoardIpc } = await import('./boards');
 const { registerConnectorIpc } = await import('./connectors');
 const { registerExternalIpc } = await import('./external');
 const { registerFlowEdgeIpc } = await import('./flow-edges');
@@ -57,6 +58,7 @@ describe('the channels main handles', () => {
 
   it.each([
     ['agents', (d: DaemonLink) => registerAgentIpc(d, '/data'), ['agent:answer', 'agent:answerQuestion', 'agent:askSelection', 'agent:captureSelection', 'agent:carryOn', 'agent:clearUndelivered', 'agent:clearUnsent', 'agent:continueOnCredits', 'agent:decidePermission', 'agent:decideRemove', 'agent:delete', 'agent:dismissStart', 'agent:interrupt', 'agent:link', 'agent:list', 'agent:markSeen', 'agent:move', 'agent:nextName', 'agent:pasteImage', 'agent:pause', 'agent:placeOnHuddle', 'agent:readDoc', 'agent:readWatches', 'agent:releasePermission', 'agent:resendUndelivered', 'agent:restart', 'agent:restartWith', 'agent:resume', 'agent:retryStart', 'agent:sendAnswers', 'agent:sendUnsent', 'agent:setEffort', 'agent:setMuted', 'agent:setName', 'agent:setPinnedExpanded', 'agent:setRecordDeleted', 'agent:setRole', 'agent:setSchedule', 'agent:setWatches', 'agent:spawn', 'agent:start', 'agent:startMaster', 'agent:starts', 'agent:stop', 'agent:subagentTranscript', 'agent:transcript', 'agent:trustFolder', 'agent:typeFirstPrompt', 'agent:updateStart']],
+    ['boards', registerBoardIpc, ['board:create', 'board:delete', 'board:list', 'board:moveItems', 'board:open', 'board:pausePreview', 'board:reorder', 'board:setMuted', 'board:setPaused', 'board:undoDelete', 'board:undoMove', 'board:update']],
     ['connectors', registerConnectorIpc, ['connector:create', 'connector:delete', 'connector:list', 'connector:update']],
     ['external', registerExternalIpc, ['external:dismiss', 'external:hooksStatus', 'external:list', 'external:move', 'external:resume', 'external:resumePlan', 'external:setHooksEnabled']],
     ['flow edges', registerFlowEdgeIpc, ['flow-edge:approve', 'flow-edge:commands', 'flow-edge:create', 'flow-edge:delete', 'flow-edge:drop', 'flow-edge:lastPayload', 'flow-edge:list', 'flow-edge:preview', 'flow-edge:send', 'flow-edge:setSettings', 'flow-edge:settings', 'flow-edge:update']],

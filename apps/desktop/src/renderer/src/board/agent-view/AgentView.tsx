@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
+import type { SessionWindows } from '../../windows/session-windows';
 import { Expand, GitMerge, GitPullRequest, Hammer } from 'lucide-react';
 import { chatBuilds } from '@agent-board/daemon/huddles';
 import { useReviewTabAsked, useReviewTabRequests } from '../../review/review-tab';
@@ -98,7 +99,9 @@ export interface AgentViewProps {
   on?: string | undefined;
   /** A huddle's helpers popped out into a window of their own: a click on one's tab brings its window forward. */
   popped?: readonly string[] | undefined;
-  /** What a huddle's Board tab draws its board from; without it the Board tab shows the chat. */
+  /** A huddle's full view, as its pop-up and its expanded tile draw it: a tab for each helper from the start. */
+  everyHelper?: boolean;
+  /** What a huddle's Board tab draws its board from: its pop-up and a window of its own are given it; without it, as in its expanded tile, it has no Board tab. */
   board?: PopUpBoard | undefined;
   nodeId: string;
   /** Leaves it as its frame leaves: back to its tile, collapsed, or its window closed. */
@@ -114,14 +117,17 @@ export interface AgentViewProps {
  * Terminal switch, then its terminal or chat with its sidebar, the views it has listed first there, and no row of tabs
  * until a second tab opens (a view, a shell): its own tab is then named for the view it shows, and the row goes once
  * the last other tab closes. A huddle (`helpers`) is the same, with its issue's id beside its name, Merge once it is
- * ready, and its Board always in its row: its helpers are on that Board, and one opens a tab of its own from there, from
- * Answer or from Needs you, which × closes again. Tabs keep the order they were dragged into. The tab the user came from
+ * ready. Given its `board`, in its pop-up or a window of its own, its Board is first in its row, with no ×: its helpers
+ * are on it. In its pop-up or expanded in place (`everyHelper`), each helper has a tab of its own from the start: the
+ * live ones with no ×, then the ended ones, which × closes. Expanded in place it has no Board tab; its board is in ⋯. In a
+ * window of its own a helper opens a tab of its own from the Board, from Answer or from Needs you, which × closes again.
+ * Tabs keep the order they were dragged into. The tab the user came from
  * is underlined, and ⌘[ goes back to it; ⌃Tab and ⌃⇧Tab step along the row, ⌘1–⌘9 pick a place in it; ⌥-click on a
  * tab opens that agent in its own window. No row of controls anywhere: they are in the header's ⋯ (a huddle's has the
  * huddle's own rows first: its pull request with its checks, Watches…, its board) and in the row's +. In a `frame`,
  * a window of its own or its expanded tile, the same, with the frame's own buttons in its header.
  */
-export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId, onClose, root, splitting, frame }: AgentViewProps) {
+export function AgentView({ agent: own, helpers, on, popped = [], board, everyHelper: tabsEveryHelper = false, nodeId, onClose, root, splitting, frame }: AgentViewProps) {
   const tileActions = useContext(TileActionsContext);
   const { expand, popOutAgent, openAgent, openPullRequest } = tileActions;
   const clickOpens = useContext(ClickOpensContext);
@@ -135,11 +141,12 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
   const tile = frame?.tile;
   const panelId = tile === undefined ? PANEL_ID : `${PANEL_ID}-${tile.nodeId}`;
   const [asked, setAsked] = useState<string>();
+  const everyHelper = isHuddle && tabsEveryHelper;
   const kit = useViewKit(
     [own, ...team],
     own,
     asked,
-    // One agent alone has no Board, though the board gives its pop-up the board's agents as it gives a huddle's.
+    // One agent alone has no Board, though its window is given the board as a huddle's is; an expanded tile is given none.
     isHuddle && board !== undefined
       ? (onOpenAgent) => (
           <HuddleBoard chatId={own.sessionId} agents={board.agents} desk={board.desk} onError={board.onError} onLeave={() => row.back()} onOpenAgent={onOpenAgent} inPopUp />
@@ -148,7 +155,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
   );
   // A huddle's overview, the Board, is open as it opens.
   const [openAtFirst] = useState(() => (isHuddle ? viewsOpenAtFirst(kit.views) : []));
-  const row = usePopUpRow({ own, helpers: team, views: kit.views, popped: isHuddle ? popped : [], on: isHuddle ? on : undefined, openAtFirst, huddle: isHuddle, onPopped: openAgent, root });
+  const row = usePopUpRow({ own, helpers: team, views: kit.views, popped: isHuddle ? popped : [], on: isHuddle ? on : undefined, openAtFirst, huddle: isHuddle, everyHelper, onPopped: openAgent, root });
   // Its Review once asked for: opened after the render that has it, as a review dismissed comes back once asked for.
   const [reviewAsks, setReviewAsks] = useState(0);
   const askReview = (id: string) => {
@@ -358,7 +365,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, nodeId,
   );
 }
 
-/** What a huddle's pop-up or expanded tile needs from the board to draw its Board tab: the huddle's board as the board itself has it. */
+/** What a huddle's pop-up or window needs from the board to draw its Board tab: the huddle's board as the board itself has it. */
 export interface PopUpBoard {
   agents: readonly Agent[];
   /** The board's dots, as the main board draws them. */
@@ -366,5 +373,5 @@ export interface PopUpBoard {
   onError(action: string): (error: unknown) => void;
 }
 
-/** The board's `PopUpBoard`, for a huddle expanded in place; none outside the board (a gallery, a window). */
-export const PopUpBoardContext = createContext<PopUpBoard | undefined>(undefined);
+/** The board's session windows, for a huddle expanded in place to find its helpers popped out; none outside the board. */
+export const BoardWindowsContext = createContext<SessionWindows>([]);

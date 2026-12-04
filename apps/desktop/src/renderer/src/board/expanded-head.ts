@@ -14,11 +14,8 @@ export type HeadButtons = {
   maximise?: HeadButton & { open: 'popUp' | 'maximise'; path: WindowPath };
   /** Pop out, into an OS window of its own. */
   popOut?: true;
-  /**
-   * Where the header ends: Unpin while pinned expanded, else Collapse; nothing for a huddle resting in its terminal, which
-   * is a tile and not expanded, unless it is pinned, as Unpin is the one way to unpin it from here.
-   */
-  closer: 'unpin' | 'collapse' | null;
+  /** Where the header ends: Unpin while pinned expanded, else Collapse, a huddle resting open as any agent. */
+  closer: 'unpin' | 'collapse';
 };
 
 /**
@@ -37,7 +34,7 @@ export function headDoubleClick(setting: ClickOpens, { agent, shell }: Pick<Tile
  * open, and it is back where it was, pinned, once they close. Only the closing button differs. An agent's ⤢ opens what
  * opening its tile would, its pop-up by default; under the other settings, its session window.
  */
-export function headButtons({ agent, shell }: Pick<TileData, 'agent' | 'shell'>, setting: ClickOpens = 'window', restsOpen = false): HeadButtons {
+export function headButtons({ agent, shell }: Pick<TileData, 'agent' | 'shell'>, setting: ClickOpens = 'window'): HeadButtons {
   const windowed = agent !== undefined || shell !== undefined;
   const popUp = agent !== undefined && setting === 'popup';
   return {
@@ -47,6 +44,6 @@ export function headButtons({ agent, shell }: Pick<TileData, 'agent' | 'shell'>,
         : { label: 'Maximise', tooltip: 'Maximise into its session window', open: 'maximise', path: 'maximise' },
       popOut: true,
     }),
-    closer: agent?.pinnedExpanded === true ? 'unpin' : restsOpen ? null : 'collapse',
+    closer: agent?.pinnedExpanded === true ? 'unpin' : 'collapse',
   };
 }

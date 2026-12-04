@@ -81,10 +81,12 @@ export function tileStepAction(state: Extract<BoardState, { type: 'tile' }>, mar
 
 /**
  * How a Clean up of `zone` goes: on Spine, the daemon gathers its notes, folds its finished tickets into the Done line
- * and lays its bands out afresh (`cleanUp`); on Free with no rule, the board tidies it into rows itself (`rows`);
- * otherwise nothing, as its shelves, clusters or rule lay it out.
+ * and lays its bands out afresh (`cleanUp`); on Free with no rule, the board tidies it into rows itself (`rows`); in
+ * clusters, what the user placed in them is let go, for them to be laid out afresh (`clusters`); otherwise nothing, as
+ * its shelves or rule lay it out.
  */
-export function zoneTidy(zone: Pick<Zone, 'layoutMode' | 'layoutRule'>): { kind: 'cleanUp' } | { kind: 'rows' } | undefined {
+export function zoneTidy(zone: Pick<Zone, 'layoutMode' | 'layoutRule'>): { kind: 'cleanUp' } | { kind: 'rows' } | { kind: 'clusters' } | undefined {
+  if (zone.layoutMode === 'clusters') return { kind: 'clusters' };
   if (zone.layoutMode !== 'free') return undefined;
   if (zone.layoutRule === 'spine') return { kind: 'cleanUp' };
   return zone.layoutRule === 'off' ? { kind: 'rows' } : undefined;

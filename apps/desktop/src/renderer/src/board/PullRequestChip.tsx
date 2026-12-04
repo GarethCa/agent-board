@@ -16,7 +16,7 @@ const CHECK_MARKS: Record<ChecksState, ReactNode> = {
  * A pull request made from the agent's branch: its number in its state's colour, and a mark for its checks. One of a
  * branch it `pushed` to leads with an arrow and says so; it is only shown, as it isn't the agent's own.
  */
-export function PullRequestChip({ pr, pushed = false, open }: { pr: PullRequest; pushed?: boolean; open(): void }) {
+export function PullRequestChip({ pr, pushed = false, open, foldRank }: { pr: PullRequest; pushed?: boolean; open(): void; foldRank?: number }) {
   const checks = checksLabel(pr);
   return (
     <Chip
@@ -27,6 +27,7 @@ export function PullRequestChip({ pr, pushed = false, open }: { pr: PullRequest;
       data-state={pr.state}
       data-checks={pr.checks}
       data-pushed={pushed || undefined}
+      data-fold-rank={foldRank}
       aria-label={`${pushed ? 'Pushed to pull request' : 'Pull request'} #${pr.number}, ${pr.state}, ${checks}`}
       title={`${pushed ? 'Pushed to ' : ''}#${pr.number} ${pr.title}\n${pr.state}, ${checks}. Open it in a PR tab.`}
       onClick={open}

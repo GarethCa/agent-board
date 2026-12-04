@@ -425,7 +425,7 @@ test('an agent is found by name from ⌘K, and its tile’s More menu works from
     await expect(switcher).toHaveCount(0);
     await expect(window.locator('.react-flow__node.selected').getByTestId('agent-tile')).toHaveCount(1);
 
-    const more = tile(window).getByRole('button', { name: 'More' });
+    const more = tile(window).getByRole('button', { name: 'More', exact: true });
     await more.focus();
     await window.keyboard.press('Enter');
     const menu = window.getByRole('menu');
@@ -473,7 +473,7 @@ test('hovering a tile moves nothing on it: its state stays at the bottom and its
     await card.hover();
     await expect(corner).toHaveCSS('opacity', '1');
     await expect(card.getByRole('button', { name: 'Expand' })).toBeVisible();
-    await expect(card.getByRole('button', { name: 'More' })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'More', exact: true })).toBeVisible();
     await expect(card.getByTestId('tile-mark')).toBeVisible();
     // The same either way: its parts are where they were.
     expect(await boxes()).toEqual(before);
@@ -514,14 +514,14 @@ test('a tile at its least width keeps its corner, Expand and ⋯, inside it', as
     // The least tile width, 200px (a tile's size is the board's to set, so the width is set on the tile itself).
     await card.evaluate((element) => ((element as HTMLElement).style.width = '200px'));
     await expect(card.getByRole('button', { name: 'Expand' })).toBeVisible();
-    await expect(card.getByRole('button', { name: 'More' })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'More', exact: true })).toBeVisible();
     const tileBox = await settledBox(card);
     const cornerBox = await settledBox(card.locator('.hybrid-tile-corner'));
     expect(cornerBox.x + cornerBox.width).toBeLessThanOrEqual(tileBox.x + tileBox.width);
     const expandBox = await settledBox(card.getByRole('button', { name: 'Expand' }));
     expect(expandBox.x).toBeGreaterThanOrEqual(tileBox.x);
 
-    await card.getByRole('button', { name: 'More' }).click();
+    await card.getByRole('button', { name: 'More', exact: true }).click();
     await expect(window.getByRole('menuitem', { name: 'Pop out' })).toBeVisible();
   } finally {
     await app.close();

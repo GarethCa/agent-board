@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { QUEUE_LATER, type HistoryVersion, type QueueJob } from '@agent-board/daemon/protocol';
 import type { NeedsYouEntry } from '../../../../shared/needs-you';
-import { fullAction, fullGroups, fullKey, headCount, lookPlace, nextRow, NO_FILTER, rowBy, rowsOf, shownGroups, standing, whoWhen } from './queue-full';
+import { chipText, fullAction, fullGroups, fullKey, groupCount, headCount, headingText, jobsMark, refocuser, refocusStep, lookPlace, nextRow, NO_FILTER, rowBy, rowsOf, sendAction, shownGroups, standing, whoWhen, type SentAction, type SentActs } from './queue-full';
 
 const NOW = new Date(2026, 10, 5, 15, 0);
 const at = (hour: number, day = 5) => new Date(2026, 10, day, hour).toISOString();
@@ -107,11 +107,185 @@ describe('standing', () => {
   });
 });
 
+describe('refocusStep', () => {
+  const before = jobsMark([job('a'), job('b')]);
+  const raised = jobsMark([job('b', { updatedAt: at(10) }), job('a')]);
+  const lowered = jobsMark([job('b'), job('a', { updatedAt: at(10) })]);
+
+  it('does nothing when no move asked for the focus', () => {
+    expect(refocusStep(null, before, true)).toEqual({ focus: false, asked: null });
+  });
+
+  it('gives the focus back to the row picked when the move lost it, and clears', () => {
+    expect(refocusStep(before, raised, true)).toEqual({ focus: true, asked: null });
+  });
+
+  it('waits while the jobs are as they were when the move was asked for', () => {
+    expect(refocusStep(before, before, false)).toEqual({ focus: false, asked: before });
+  });
+
+  it('clears once a move up or down has come in with the focus kept, so a later redraw never takes it', () => {
+    for (const after of [raised, lowered]) {
+      const step = refocusStep(before, after, false);
+      expect(step).toEqual({ focus: false, asked: null });
+      expect(refocusStep(step.asked, after, true)).toEqual({ focus: false, asked: null });
+    }
+  });
+
+  it('marks the jobs by their order and their last change', () => {
+    expect(jobsMark([job('a'), job('b')])).not.toBe(jobsMark([job('b'), job('a')]));
+    expect(jobsMark([job('a')])).not.toBe(jobsMark([job('a', { updatedAt: at(10) })]));
+  });
+});
+
+describe('refocuser: the full screen\'s refocus, from the ask to the redraw', () => {
+  const before = [job('a'), job('b')];
+  const after = [job('b', { updatedAt: at(10) }), job('a')];
+  const lost = () => true;
+  const kept = () => false;
+
+  it('gives the focus back once, on the redraw that brings the move in, when the move lost it', () => {
+    const refocus = refocuser();
+    refocus.ask(before);
+    expect(refocus.redraw(after, lost)).toBe(true);
+    expect(refocus.redraw(after, lost)).toBe(false);
+  });
+
+  it('lets go when the move comes in with the focus kept, so a later redraw that finds it lost leaves it be', () => {
+    const refocus = refocuser();
+    refocus.ask(before);
+    expect(refocus.redraw(after, kept)).toBe(false);
+    expect(refocus.redraw(after, lost)).toBe(false);
+  });
+
+  it('waits through redraws before the move comes in', () => {
+    const refocus = refocuser();
+    refocus.ask(before);
+    expect(refocus.redraw(before, kept)).toBe(false);
+    expect(refocus.redraw(after, lost)).toBe(true);
+  });
+
+  it('lets go of a move the queue turned down, though the jobs never change', async () => {
+    const refocus = refocuser();
+    await refocus.settle(refocus.ask(before), Promise.resolve(false));
+    expect(refocus.redraw(before, lost)).toBe(false);
+  });
+
+  it('keeps waiting after a move that went through, or one that says nothing back', async () => {
+    for (const moved of [Promise.resolve(true), undefined]) {
+      const refocus = refocuser();
+      await refocus.settle(refocus.ask(before), moved);
+      expect(refocus.redraw(after, lost)).toBe(true);
+    }
+  });
+
+  it("keeps a later ask when an earlier move on the same jobs is turned down", async () => {
+    const refocus = refocuser();
+    const first = refocus.ask(before);
+    refocus.ask(before);
+    await refocus.settle(first, false);
+    expect(refocus.redraw(after, lost)).toBe(true);
+  });
+
+  it('reads the focus only while an ask waits', () => {
+    const refocus = refocuser();
+    const read = vi.fn(() => true);
+    expect(refocus.redraw(after, read)).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('sendAction: what the full screen sends, and what the refocus is told', () => {
+  const before = [job('a'), job('b')];
+  const after = [job('b', { updatedAt: at(10) }), job('a')];
+  const lost = () => true;
+  const moving: readonly SentAction[] = [
+    { op: 'move', job: before[0]!, before: null },
+    { op: 'done', job: before[0]! },
+    { op: 'later', job: before[0]! },
+    { op: 'back', job: before[0]! },
+    { op: 'drop', job: before[0]! },
+  ];
+  /** Every act answers `answer`, and logs what it was asked. */
+  const actsAnswering = (answer: Promise<boolean> | undefined) => {
+    const calls: string[] = [];
+    const acts: SentActs = {
+      onMove: (j, b) => (calls.push(`move ${j.id} before ${b?.id ?? 'end'}`), answer),
+      onDone: (j) => (calls.push(`done ${j.id}`), answer),
+      onDrop: (j) => (calls.push(`drop ${j.id}`), answer),
+      onLater: (j, later) => (calls.push(`${later ? 'later' : 'back'} ${j.id}`), answer),
+      onHand: (j) => void calls.push(`hand ${j.id}`),
+    };
+    return { acts, calls };
+  };
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('sends each action to its own act', () => {
+    const { acts, calls } = actsAnswering(Promise.resolve(true));
+    for (const action of [...moving, { op: 'hand', job: before[1]! } as const]) sendAction(action, before, acts, refocuser());
+    expect(calls).toEqual(['move a before end', 'done a', 'later a', 'back a', 'drop a', 'hand b']);
+  });
+
+  it.each(moving.map((action) => [action.op, action] as const))('lets the ask go when the queue turns down %s', async (_op, action) => {
+    const refocus = refocuser();
+    sendAction(action, before, actsAnswering(Promise.resolve(false)).acts, refocus);
+    await settled();
+    expect(refocus.redraw(before, lost)).toBe(false);
+  });
+
+  it.each(moving.map((action) => [action.op, action] as const))('gives the focus back once %s comes in', async (_op, action) => {
+    const refocus = refocuser();
+    sendAction(action, before, actsAnswering(Promise.resolve(true)).acts, refocus);
+    await settled();
+    expect(refocus.redraw(after, lost)).toBe(true);
+  });
+
+  it('asks nothing for Hand, which moves no row', () => {
+    const refocus = refocuser();
+    sendAction({ op: 'hand', job: before[0]! }, before, actsAnswering(undefined).acts, refocus);
+    expect(refocus.redraw(after, lost)).toBe(false);
+  });
+
+  it('asks nothing for Later on a queue that has no Later', () => {
+    const refocus = refocuser();
+    sendAction({ op: 'later', job: before[0]! }, before, { ...actsAnswering(Promise.resolve(true)).acts, onLater: undefined }, refocus);
+    expect(refocus.redraw(after, lost)).toBe(false);
+  });
+});
+
 describe('the head', () => {
   it("counts what is left to do on an agents' queue: waiting and taken, never notes, Later or done", () => {
     expect(headCount([job('a'), job('b'), job('n', { kind: 'info' }), job('l', { hiddenUntil: QUEUE_LATER }), job('t', { state: 'taken' }), job('d', { state: 'done' })], NOW)).toBe('2 waiting · 1 taken');
     expect(headCount([job('d', { state: 'done' })], NOW)).toBe('Nothing waiting');
     expect(headCount([], NOW)).toBe('No jobs yet');
+  });
+
+  it('gives the same waiting number as the Waiting chip and heading: jobs only, never the notes among them', () => {
+    const jobs = [job('a'), job('n', { kind: 'info' }), job('b'), job('c'), job('m', { kind: 'info' }), job('d'), job('l', { hiddenUntil: QUEUE_LATER }), job('t', { state: 'taken' })];
+    const groups = fullGroups(jobs, [], 'agents', NOW);
+    const waiting = groups.find((group) => group.id === 'waiting')!;
+    expect(waiting.rows).toHaveLength(6);
+    expect(groupCount(waiting)).toBe(4);
+    expect(headCount(jobs, NOW)).toBe('4 waiting · 1 taken');
+    expect(groups.map(chipText)).toEqual(['Taken 1', 'Waiting 4', 'Later 1']);
+    expect(headingText(waiting)).toBe('Waiting, in order · 4');
+  });
+
+  it('leaves the number off a Waiting of notes alone, as the head says nothing waits', () => {
+    const jobs = [job('n', { kind: 'info' })];
+    const waiting = fullGroups(jobs, [], 'agents', NOW).find((group) => group.id === 'waiting')!;
+    expect(groupCount(waiting)).toBe(0);
+    expect(chipText(waiting)).toBe('Waiting');
+    expect(headingText(waiting)).toBe('Waiting, in order');
+    expect(headCount(jobs, NOW)).toBe('Nothing waiting');
+  });
+
+  it('counts every row of the other groups, the notes on the user queue too', () => {
+    const groups = fullGroups([job('t', { state: 'taken' }), job('i', { kind: 'info' })], [], 'user', NOW);
+    expect(groups.map((group) => [group.id, groupCount(group)])).toEqual([
+      ['read', 1],
+      ['backlog', 1],
+    ]);
   });
   it("says how far through the user's queue a row is", () => {
     const groups = fullGroups([job('r', { kind: 'review' }), job('i', { kind: 'info' }), job('d', { kind: 'review', state: 'done', doneAt: at(10) })], [asking], 'user', NOW);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
-import { continuesOnCredits, planPending, pullRequestOfUrl, shortIssueId, type Agent, type AgentAsk, type AgentFlag, type PlanSummary, type PullRequestRef, type Zone } from '@agent-board/daemon/protocol';
+import { continuesOnCredits, planPending, pullRequestOfUrl, shortIssueId, type Agent, type AgentAsk, type AgentFlag, type PlanSummary, type PullRequestRef, type Board, type Zone } from '@agent-board/daemon/protocol';
 import { InboxQuickAsk } from './InboxQuickAsk';
 import { StepsWaitBody } from './StepsWaitBody';
 import { githubBlocked, isOpenPullRequest, mergeGateBlocked } from '@agent-board/daemon/gate-rules';
@@ -26,6 +26,8 @@ import { useDismissedProblems } from './dismissed-problems';
 import { useAskAnswer } from './use-ask-answer';
 import { AlertLine, OpenAlertLink, openAlerted } from './alert-parts';
 import { DraftsList, useDraftsToReview } from './DraftsList';
+import { inboxTitle, OtherBoardsGroup } from './OtherBoards';
+import type { BoardNeeds } from '../../../shared/needs-you-boards';
 
 interface GroupedInboxProps {
   agents: readonly Agent[];
@@ -35,6 +37,14 @@ interface GroupedInboxProps {
   heading?: boolean;
   /** A row opened something in another place (a draft on its board), for a popover to close. */
   onLeave?(): void;
+  /** The board shown's name, which the heading carries when there are other boards. */
+  boardName?: string;
+  /** The other boards anyone waits on, for the folded Other boards group last (`OtherBoardsGroup`). */
+  elsewhere?: readonly BoardNeeds[];
+  /** How many wait on the other boards that aren't muted (`elsewhereCount`): Other boards' count. */
+  elsewhereCount?: number;
+  /** Shows another board, from its line in Other boards. */
+  onOpenBoard?(board: Board): void;
 }
 
 /** Each kind's glyph on its neutral tile, and its word, so the kind never rests on the glyph alone. */
@@ -58,7 +68,7 @@ const KINDS: Record<NeedsYouRowKind, { word: string; glyph: ReactNode }> = {
  * between rows, Return on a row opens its agent and never answers, and keys 1–9 answer only a question. Its requests are
  * Classic's list's; the changes and the problems are its own.
  */
-export function GroupedInbox({ agents, zones, onOpen, onSettings, onLeave, heading = true }: GroupedInboxProps) {
+export function GroupedInbox({ agents, zones, onOpen, onSettings, onLeave, heading = true, boardName, elsewhere = [], elsewhereCount = 0, onOpenBoard }: GroupedInboxProps) {
   const shows = useNeedsYouShows();
   const drafts = useDraftsToReview();
   const [dismissed, dismiss] = useDismissedProblems();
@@ -68,7 +78,7 @@ export function GroupedInbox({ agents, zones, onOpen, onSettings, onLeave, headi
     <section className="inbox" data-testid="needs-you-inbox" data-grouped aria-label="Needs you">
       {heading && (
         <header className="inbox-head">
-          <h2>Needs you</h2>
+          <h2>{inboxTitle(boardName)}</h2>
         </header>
       )}
       {sections.length === 0 ? (
@@ -96,6 +106,7 @@ export function GroupedInbox({ agents, zones, onOpen, onSettings, onLeave, headi
         ))
       )}
       <DraftsList drafts={drafts} {...(onLeave === undefined ? {} : { onOpened: onLeave })} />
+      {onOpenBoard && <OtherBoardsGroup elsewhere={elsewhere} count={elsewhereCount} onOpenBoard={onOpenBoard} />}
       <footer className="inbox-foot" data-testid="inbox-foot" data-technical-detail>
         <span>{shows === 'explicit' ? 'Explicit requests only' : 'Explicit requests and finished turns'}</span>
         {onSettings && (

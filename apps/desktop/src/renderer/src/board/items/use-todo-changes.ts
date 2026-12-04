@@ -10,7 +10,7 @@ import { todoData } from './todo-view';
 const short = (text: string) => (text.length > 40 ? `${text.slice(0, 39)}…` : text);
 
 /** The changes to the lines of list `itemId`, whose lines are now `lines`. A line taken off, or the ticked ones cleared, is one Undo from back. */
-export type TodoChanges = Pick<TodoCardActions, 'add' | 'edit' | 'tick' | 'remove' | 'clear' | 'move' | 'copy'>;
+export type TodoChanges = Pick<TodoCardActions, 'add' | 'edit' | 'tick' | 'remove' | 'clear' | 'move' | 'place' | 'copy'>;
 
 export function useTodoChanges(itemId: string, lines: readonly TodoLine[]): TodoChanges {
   const toast = useToast();
@@ -52,6 +52,7 @@ export function useTodoChanges(itemId: string, lines: readonly TodoLine[]): Todo
         }),
       clear,
       move: (line, to) => void change({ action: 'move', line: line.id, to }),
+      place: (line, place) => void change({ action: 'place', line: line.id, ...place }),
       copy: (text) =>
         void navigator.clipboard.writeText(text).then(
           () => toast.show({ message: 'Copied the to-do' }),

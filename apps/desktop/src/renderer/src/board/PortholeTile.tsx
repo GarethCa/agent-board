@@ -1,8 +1,9 @@
 import { Expand } from 'lucide-react';
 import { useCharacterStyle } from './characters';
 import { GlanceLine } from './GlanceLine';
-import { glanceLine } from './glance-tile';
-import { GlanceTileFrame, type GlanceParts, type GlanceTileProps } from './GlanceTileFrame';
+import { GLANCE_READER, glanceLine, type GlanceFace } from './glance-tile';
+import { SimpleTileFrame, type SimpleTileParts, type SimpleTileProps } from './SimpleTileFrame';
+import { GLANCE_FOLD_RANK } from './tile-footer';
 import { portholeRing, portholeWordTone } from './porthole';
 import { StatusGlyph } from './StatusMark';
 import { TileButton } from './tile-parts';
@@ -18,15 +19,15 @@ const PORTHOLE_CHARACTER_HEIGHT = 25;
  * no buttons; hover or focus shows Expand and More in its corner and its one action in the age's place. It looks the
  * same at every zoom.
  */
-export function PortholeTile(props: GlanceTileProps) {
+export function PortholeTile(props: SimpleTileProps) {
   return (
-    <GlanceTileFrame {...props} design="porthole">
+    <SimpleTileFrame {...props} design="porthole" reader={GLANCE_READER}>
       {(parts) => <PortholeFace {...parts} />}
-    </GlanceTileFrame>
+    </SimpleTileFrame>
   );
 }
 
-function PortholeFace({ face, status, ask, look, head, reviewer, menu, expand, prompt, action, times, repo, tags, extras }: GlanceParts) {
+function PortholeFace({ face, status, ask, look, head, menu, expand, prompt, action, times, repo, tags, extras, crew, band, ageFolds }: SimpleTileParts<GlanceFace>) {
   const style = useCharacterStyle();
   const tone = portholeWordTone(face);
   const line = glanceLine(face.line, face.state);
@@ -50,21 +51,21 @@ function PortholeFace({ face, status, ask, look, head, reviewer, menu, expand, p
           <GlanceLine line={line} className="porthole-line" />
         </div>
       )}
-      <span className="porthole-meta" data-testid="tile-meta">
-        {/* Its state word, then a reviewer's mark. */}
+      <span className="porthole-meta" data-testid="tile-meta" ref={band}>
         <span className="porthole-state">
           <span className="porthole-word" data-testid="tile-state" data-tone={tone} data-ask={ask}>
             {word}
           </span>
-          {reviewer}
         </span>
         {tags}
         {extras}
         {repo}
+        {crew}
         {/* Its age, and its one action in the age's place: shown, the action takes the cell's room, so the chips give way
-            before they reach it. */}
+            before they reach it. On a huddle's band, the age folds after the issue, and leaves the action its cell
+            (`ageFolds`). */}
         {(times !== undefined || action !== null) && (
-          <span className="porthole-corner">
+          <span className="porthole-corner" data-fold-rank={ageFolds && times !== undefined ? GLANCE_FOLD_RANK.age : undefined}>
             {times !== undefined && (
               <span className="porthole-age" data-testid="tile-times">
                 {times}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardPlace, expandedPlace, pickLanding, popUpPick, popUpPlace, tabHostOf, type BoardContext } from './board-spotlight';
+import { boardPlace, boardToPickOn, expandedPlace, pendingPickStep, pickLanding, popUpPick, popUpPlace, tabHostOf, type BoardContext } from './board-spotlight';
 import type { ClickOpens } from '../board/click-opens';
 import type { BoardSubject } from './spotlight-results';
 
@@ -76,5 +76,33 @@ describe('where a pick in ⌘K lands', () => {
   it('anything but an agent is taken as its row says', () => {
     expect(pickLanding('popup', 'board', { agent: false, windowedRow: true })).toEqual({ windowed: true });
     expect(pickLanding('popup', 'window', { agent: false, windowedRow: false })).toEqual({ windowed: false });
+  });
+});
+
+describe('a pick on another board', () => {
+  const boards = [{ id: 'brd_a' }, { id: 'brd_b' }];
+  it("switches to the row's board when it is another one ⌘K knows", () => {
+    expect(boardToPickOn('brd_b', 'brd_a', boards, false)).toBe('brd_b');
+    expect(boardToPickOn('brd_a', 'brd_a', boards, false)).toBeUndefined();
+    expect(boardToPickOn(undefined, 'brd_a', boards, false)).toBeUndefined();
+    expect(boardToPickOn('brd_gone', 'brd_a', boards, false)).toBeUndefined();
+  });
+
+  it('never switches for a Windows group row: its window comes back over the board shown', () => {
+    expect(boardToPickOn('brd_b', 'brd_a', boards, true)).toBeUndefined();
+  });
+
+  it("switches for an agent's Windows group row under the pop-up setting, as it is the agent's own row there", () => {
+    const { windowed } = pickLanding('popup', 'board', { agent: true, windowedRow: true });
+    expect(boardToPickOn('brd_b', 'brd_a', boards, windowed)).toBe('brd_b');
+    expect(boardToPickOn('brd_b', 'brd_a', boards, pickLanding('window', 'board', { agent: true, windowedRow: true }).windowed)).toBeUndefined();
+  });
+
+  it('waits for the switch, tries once the board is shown, and drops when another board is shown or time runs out', () => {
+    const pending = { boardId: 'brd_b', from: 'brd_a', until: 1000 };
+    expect(pendingPickStep(pending, 'brd_a', 10)).toBe('wait');
+    expect(pendingPickStep(pending, 'brd_b', 10)).toBe('try');
+    expect(pendingPickStep(pending, 'brd_c', 10)).toBe('drop');
+    expect(pendingPickStep(pending, 'brd_b', 1000)).toBe('drop');
   });
 });

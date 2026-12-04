@@ -53,6 +53,7 @@ import {
 } from './protocol.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import type { AgentHost } from './agents.ts';
+import type { PlacementTurn } from './orchestrator-layout.ts';
 
 type QueueMethods = Pick<
   DaemonMethods,
@@ -79,8 +80,10 @@ export interface QueueHostOptions extends BoardCallerSources {
   placeAgent<T>(zoneId: string, start: (position: { x: number; y: number }) => Promise<T>): Promise<T>;
   /** Closes a drained agent as every close goes, its helpers and reviewers first; refused, before any goes, by unsaved work of its own or its helpers'. */
   close(sessionId: string, why: string): Promise<void>;
-  /** Where a new card of the agent's goes: beside its tile. */
+  /** Where a new queue of the agent's goes: in its zone's top row; beside its tile when it is loose. */
   place(sessionId: string, size: { width: number; height: number }): Promise<BoardPlace | undefined>;
+  /** Runs a new queue's place and make in its zone's turn, shared with clocks, to-do lists and new agents. */
+  placementTurn: PlacementTurn;
   now?: () => Date;
 }
 
@@ -375,9 +378,12 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
     const title = rawTitle.trim();
     if (title === '' || title.length > MAX_PLAN_TITLE_LENGTH) throw invalidParams(`title must be 1 to ${MAX_PLAN_TITLE_LENGTH} characters`);
     const size = QUEUE_CARD_SIZE;
-    const spot = (await options.place(me.sessionId, size)) ?? { zoneId: me.zoneId, x: 0, y: 0, boardId: me.boardId };
     const data = { title, madeBy: agentWho(me), noAgents: false, count: 0, audience: audience ?? 'agents' };
-    return options.call('item.create', { kind: 'queue', ...spot, ...size, data });
+    // Read and made in the zone's turn: two made there together never take the same spot.
+    return options.placementTurn(me.zoneId, async () => {
+      const spot = (await options.place(me.sessionId, size)) ?? { zoneId: me.zoneId, x: 0, y: 0, boardId: me.boardId };
+      return options.call('item.create', { kind: 'queue', ...spot, ...size, data });
+    });
   };
   /** The value version `version` of the row left, refused for one that isn't the row's or a remove's. */
   const versionValue = <Row>(item: BoardItem, rowId: string, version: unknown): Row => {

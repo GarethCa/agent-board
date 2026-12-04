@@ -134,6 +134,15 @@ export function connectorRepointer(
   };
 }
 
+/** A connector by its id, or undefined when there is none. */
+export function connectorReader(db: DatabaseSync): (id: string) => Connector | undefined {
+  const selectOne = db.prepare('SELECT * FROM connectors WHERE id = ?');
+  return (id) => {
+    const row = selectOne.get(id) as ConnectorRow | undefined;
+    return row === undefined ? undefined : toConnector(row);
+  };
+}
+
 /** The connectors with an end on item `id`: what goes with it when it is deleted. */
 export function itemConnectors(db: DatabaseSync): (id: string) => Connector[] {
   const on = db.prepare("SELECT * FROM connectors WHERE (from_type = 'item' AND from_id = ?1) OR (to_type = 'item' AND to_id = ?1) ORDER BY created_at, rowid");

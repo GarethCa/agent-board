@@ -1,7 +1,12 @@
 import { useContext, useState, type ReactNode } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { ModelEntry } from './menu-model';
-import { TileActionsContext } from './tile';
+import { menuBarAgentEntries } from './menu-model';
+import { ClickOpensContext, TileActionsContext } from './tile';
+import { doubleClickAgentTile } from './click-opens';
+import { useSwitchHuddleView, useHuddleView, viewRows } from './huddle-parts';
+import type { HuddleView } from './huddle-view';
+import { useMenuBarSection } from '../keys/menu-bar-bridge';
 import { agentMenuEntries } from './agent-menu';
 import { HuddleWatchesPopover } from './HuddleWatches';
 
@@ -40,4 +45,26 @@ export function useHuddleChatMenu(
   });
   const watches = helpers === undefined || !withWatches ? null : <HuddleWatchesPopover chat={chat} name={name} open={watching} onOpenChange={setWatching} />;
   return { entries, watches };
+}
+
+/**
+ * What every agent tile design does the same for a huddle's chat and for a plain agent: its ⋯ menu (a huddle's own items
+ * first, with the views it can switch to), the same menu in the menu bar while it is selected, the view it shows, and its
+ * double-click, which takes the user into a huddle's board while it shows as one, and else opens it as the click setting says.
+ */
+export function useHuddleTileMenu(
+  nodeId: string,
+  agent: Agent,
+  helpers: readonly Agent[] | undefined,
+  own: ModelEntry[],
+  name: string,
+  selected: boolean,
+): { entries: ModelEntry[]; watches: ReactNode; view: HuddleView; onDoubleClick(): void } {
+  const actions = useContext(TileActionsContext);
+  const clickOpens = useContext(ClickOpensContext);
+  const view = useHuddleView(nodeId);
+  const switchView = useSwitchHuddleView(nodeId, agent.sessionId);
+  const { entries, watches } = useHuddleChatMenu(agent, helpers, viewRows(view, switchView), own, name);
+  useMenuBarSection('agent', selected, menuBarAgentEntries(entries));
+  return { entries, watches, view, onDoubleClick: () => doubleClickAgentTile(clickOpens, actions, nodeId, agent, { huddle: helpers !== undefined, view }) };
 }

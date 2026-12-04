@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NOTIFICATION_DEFAULTS, type Agent, type AgentFlag, type AgentState, type NotificationSettings, type PermissionPrompt } from '@agent-board/daemon/protocol';
+import { NOTIFICATION_DEFAULTS, type Agent, type AgentFlag, type Board, type AgentState, type NotificationSettings, type PermissionPrompt } from '@agent-board/daemon/protocol';
 import { createAgentAlerts, type AgentAlerts, type AgentNotification } from './alerts';
 import type { AppStatus } from './app-state';
 
@@ -107,7 +107,7 @@ function recorded(settings: NotificationSettings = TURNS, inFront = false, simpl
   const states: AppStatus[] = [];
   const created = createAgentAlerts({ notify: (n) => notifications.push(n), showState: (s) => states.push(s), inFront: () => inFront, simplified: () => simplified });
   // A listing comes with the settings, as `followAgents` reads them.
-  const alerts: AgentAlerts = { ...created, reset: (agents, given = settings) => created.reset(agents, given) };
+  const alerts: AgentAlerts = { ...created, reset: (agents, given = settings, boards, boardShown) => created.reset(agents, given, boards, boardShown) };
   return { alerts, notifications, states };
 }
 
@@ -443,6 +443,68 @@ describe('agent notifications for every finished turn too', () => {
     alerts.updated(agent('b', 'waiting'));
 
     expect(notifications.map((n) => n.sessionId)).toEqual(['b']);
+  });
+});
+
+describe('agent notifications across boards', () => {
+  const board = (id: string, fields: Partial<Board> = {}): Board =>
+    ({ id, name: id === 'site' ? 'Website' : id, position: 0, pausedAt: null, lastOpenedAt: null, muted: false, ...fields }) as Board;
+  const boards = [board('shown'), board('site', { position: 1 }), board('recipes', { position: 2, muted: true }), board('triage', { position: 3, pausedAt: '2026-12-03T09:00:00.000Z' })];
+
+  it('raises none, and no Done banner, from a muted board, and picks up again once it is unmuted', () => {
+    const { alerts, notifications } = recorded();
+    alerts.reset([agent('a', 'running', { boardId: 'recipes' })], undefined, boards);
+    alerts.updated(agent('a', 'waiting', { boardId: 'recipes' }));
+    alerts.updated(agent('a', 'waiting', { boardId: 'recipes', alert: { id: 1, line: 'Merged.', link: null, at: '2026-12-03T10:00:00.000Z', banner: true, folded: 0 } as unknown as Agent['alert'] }));
+    alerts.updated(agent('a', 'running', { boardId: 'recipes' }));
+    alerts.boardsChanged(boards.map((each) => ({ ...each, muted: false })));
+    alerts.updated(agent('a', 'waiting', { boardId: 'recipes' }));
+
+    expect(notifications.map((n) => n.sessionId)).toEqual(['a']);
+  });
+
+  it("leads with the board's name when it isn't the board shown, and names none on it", () => {
+    const { alerts, notifications } = recorded();
+    alerts.reset([agent('a', 'running', { boardId: 'site', name: 'the reviewer' }), agent('b', 'running', { boardId: 'shown' })], undefined, boards, 'shown');
+    alerts.updated(agent('a', 'waiting', { boardId: 'site', name: 'the reviewer' }));
+    alerts.updated(agent('b', 'waiting', { boardId: 'shown' }));
+
+    expect(notifications.map((n) => [n.board, n.title])).toEqual([
+      ['Website', 'Website · the reviewer is waiting for you'],
+      [undefined, 'Agent b is waiting for you'],
+    ]);
+  });
+
+  it('follows the board shown as it changes, whichever board was opened last', () => {
+    const { alerts, notifications } = recorded();
+    // Website was opened last, but the app shows the first board, as after deleting the board it was on.
+    const opened = boards.map((each) => (each.id === 'site' ? { ...each, lastOpenedAt: '2026-12-03T10:00:00.000Z' } : each));
+    alerts.reset([agent('a', 'running', { boardId: 'site', name: 'the reviewer' }), agent('b', 'running', { boardId: 'shown' })], undefined, opened, 'site');
+    alerts.boardShownChanged('shown');
+    alerts.updated(agent('a', 'waiting', { boardId: 'site', name: 'the reviewer' }));
+    alerts.updated(agent('b', 'waiting', { boardId: 'shown' }));
+
+    expect(notifications.map((n) => n.title)).toEqual(['Website · the reviewer is waiting for you', 'Agent b is waiting for you']);
+  });
+
+  it('raises none, and no Done banner, from a paused board', () => {
+    const { alerts, notifications } = recorded();
+    alerts.reset([agent('a', 'running', { boardId: 'triage' })], undefined, boards, 'shown');
+    alerts.updated(agent('a', 'waiting', { boardId: 'triage' }));
+    alerts.updated(agent('a', 'waiting', { boardId: 'triage', alert: { id: 1, line: 'Merged.', link: null, at: '2026-12-03T10:00:00.000Z', banner: true, folded: 0 } as unknown as Agent['alert'] }));
+
+    expect(notifications).toEqual([]);
+  });
+
+  it('leaves the badge out of muted boards, and recounts it as a board is muted', () => {
+    const { alerts, states } = recorded();
+    alerts.reset([agent('a', 'waiting', { boardId: 'site' }), agent('b', 'waiting', { boardId: 'recipes' })], undefined, boards);
+    alerts.boardsChanged(boards.map((each) => ({ ...each, muted: true })));
+
+    expect(states).toEqual([
+      { state: 'needs', waiting: 1 },
+      { state: 'quiet', waiting: 0 },
+    ]);
   });
 });
 

@@ -108,11 +108,12 @@ export interface ClockHostOptions {
   /** Starts a fresh agent with `start` where its tile goes in its clock's zone, as every new agent's goes: one at a time in a zone. */
   placeAgent<T>(zoneId: string | null, start: (position: { x: number; y: number }) => Promise<T>): Promise<T>;
   /**
-   * Where a new clock of `size` goes beside the agent's tile, clear of what is there: `gap` from it on the first of
-   * `sides` with room. Undefined for an agent with no tile.
+   * Where the agent's new clock of `size` goes: in its zone's top row, after the clocks, queues and to-do lists there;
+   * loose, or in a zone a rule lays out, beside its tile, clear of what is there, `gap` from it on the first of `sides`
+   * with room. Undefined for an agent with no tile.
    */
   placeBeside(sessionId: string, size: Size, sides: readonly TileSide[], gap: number): Promise<BoardPlace | undefined>;
-  /** Where a new clock of `size` goes in `zoneId` near nothing, clear of what is there. Undefined for a zone that has gone. */
+  /** Where a new clock of `size` goes in `zoneId` near no tile: in its top row, or clear of what is there. Undefined for a zone that has gone. */
   placeIn(zoneId: string, size: Size): Promise<Point | undefined>;
   /** Runs `place` in `zoneId`'s placement turn, shared with new agents' tiles: one placement at a time in each zone. */
   placementTurn: PlacementTurn;
@@ -127,8 +128,8 @@ export interface ClockHostOptions {
 }
 
 export interface ClockHost {
-  /** The scheduler, for the agents' own schedules (`Agent.schedule`) and keeping the daemon up. */
-  schedules: Pick<ScheduleHost, 'forAgent' | 'runOf' | 'hasEnabled'>;
+  /** The scheduler, for the agents' own schedules (`Agent.schedule`), keeping the daemon up, and a board's pause. */
+  schedules: Pick<ScheduleHost, 'forAgent' | 'runOf' | 'hasEnabled' | 'status'>;
   handlers<Context>(): RpcHandlers<ClockMethods, Context>;
   /** The orchestrator's clock methods: `schedule add` and `schedule remove`, logged. */
   orchestratorHandlers<Context extends BoardConnection>(access: OrchestratorAccess, zones: () => Zone[]): RpcHandlers<OrchestratorClockMethods, Context>;
@@ -588,9 +589,9 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
 
 
   /**
-   * Where a new clock goes beside an agent's tile: on its left, in its zone, or on its right without room there; with
-   * neither clear, the nearest spot clear of every tile and item there. A helper's goes on its huddle's own board,
-   * clear of what is there.
+   * Where a new clock for an agent goes: in its zone's top row, after the ones already there. Loose, or in a zone a rule
+   * lays out, beside its tile: on its left, or on its right without room there; with neither clear, the nearest spot
+   * clear of every tile and item there. A helper's goes on its huddle's own board, clear of what is there.
    */
   const besideTile = async (sessionId: string): Promise<BoardPlace> => {
     const agent = agents.get(sessionId);
@@ -601,7 +602,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     return { zoneId: agent.zoneId, x: tile.x + AGENT_TILE_SIZE.width + CLOCK_GAP, y: tile.y, boardId: agent.boardId };
   };
 
-  /** Where a new clock goes in `zoneId` beside no tile: the first spot clear of every tile and item there. */
+  /** Where a new clock goes in `zoneId` beside no tile: in its top row, or (a rule laying it out) the first spot clear of every tile and item there. */
   const inZone = async (zoneId: string): Promise<BoardPlace> => {
     const spot = await options.placeIn(zoneId, CLOCK_SIZE);
     if (spot === undefined) throw invalidParams(`no zone ${zoneId}`);

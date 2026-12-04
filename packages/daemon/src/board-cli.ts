@@ -108,6 +108,8 @@ import {
   editShape,
   exportDiagram,
   moveTile,
+  moveToBoard,
+  undoMoveToBoard,
   noteLinesOf,
   noteSizeOf,
   pointOf,
@@ -261,9 +263,9 @@ COMMANDS
                         prompt, and to-dos ticked by whoever each names. \`steps ls|read|done|
                         wait|add|answer|close\` work with cards. See \`steps --help\`.
   remind "<text>"... | remind ls [--mine] | remind done|undo|rm <n>
-                        Add a to-do for the user to your to-do list, under your tile (agents
-                        only): something only they can do. A tick tells you nothing; \`remind
-                        ls --mine\` shows which are done. See \`remind --help\`.
+                        Add a to-do for the user to your to-do list, in your zone's top row
+                        (agents only): something only they can do. A tick tells you
+                        nothing; \`remind ls --mine\` shows which are done. See \`remind --help\`.
   queue ls|read|add|take|drop|done|edit|rm|history|restore|new ...
                         Jobs to take one at a time, and notes, for agents or for the user.
                         A job you take goes back if your session ends. See \`queue --help\`.
@@ -281,7 +283,7 @@ COMMANDS
                         Hand your finished work to the next agent over your own outgoing
                         edges, once it is ready, and say it is finished. See \`handoff --help\`.
   schedule add '<cron>' --self [--after hibernate|idle] [--] <prompt>
-                        Add a clock of your own beside your tile, for a long watch: it
+                        Add a clock of your own in your zone's top row, for a long watch: it
                         messages you at each fire time (agents only). \`schedule set|stop\`
                         change what it does with you after each run, or turn it off, saying
                         why. See \`schedule --help\`.
@@ -364,6 +366,9 @@ ORCHESTRATING
   the way moving aside:
   move <ref> [--to <zone ref>] [--at <x>,<y>] [--near <ref> [--side below|right|left|above]]
                         Move a tile (an agent, a shell) or a note.
+  move <ref> --board <name|id>
+                        Move a zone, tile or note to another board, with its crew;
+                        move --undo <undo> puts it back.
   arrange [<zone ref>] [--by issue|role|state] [--layout rows|columns|cards|grid|wrap|masonry|treemap] [--auto on|off]
           [--place <kind>=cluster|sidebar|top|stay,…] [--once] [--all]
                         Lay out your zone's tiles: you first, then a lane per issue, its
@@ -948,7 +953,12 @@ run), endsWith, exists. Every test ignores case.
 A function's config names its "builtin": looksLikeInstructions (yes|no; "also": more phrases),
 dedupe (new|seen; "minutes"), rateWindow (under|over; "limit", "minutes"), lookupTable (the row's
 answer; "field", "rows": [{ "match": [words], "answer" }], "otherwise"), jsonPathMatch (yes|no;
-"path", "test", "value"), textMatch (yes|no; "field", "anyOf" or "allOf", "wholeWords").
+"path", "test", "value"), textMatch (yes|no; "field", "anyOf" or "allOf", "wholeWords"). Or it
+holds a "script" instead: the body of a function of item (title, body, from, link, source,
+receivedAt, fields) and answers (the step's lines out), returning one of the answers, as in
+return item.body.includes('@acme/') ? 'yes' : 'no'. It runs shut away, with no network, files or
+model, for 50 ms at most; anything else it does answers "not sure", so give that a line out too.
+Test it with test-fire. A change to a script the user wrote comes to them as a diff.
 A huddle outcome's config: "lane", or "laneFrom": a step whose answer names it; "prefab". A
 queue outcome's: "queue", a queue in the flow's zone by id or title.
 
@@ -1393,7 +1403,7 @@ started, made; in a shell, or outside agent-board, any edge.
   --json             Print the edge as JSON.`,
   },
   move: {
-    usage: 'agent-board move <ref> [--to <zone ref>|board|<huddle chat ref>|huddle] [--at <x>,<y>] [--near <ref> [--side below|right|left|above]] [--json]',
+    usage: 'agent-board move <ref> [--to <zone ref>|board|<huddle chat ref>|huddle] [--at <x>,<y>] [--near <ref> [--side below|right|left|above]] | move <ref> --board <name|id> [--json] | move --undo <undo> [--json]',
     text: `Moves a tile (an agent's or a shell's) or a note (any board item), as dragging it would, for an
 orchestrator (\`agent-board help orchestrate\`). In a zone it lands exactly where you say, and
 what is in the way moves aside: right along its row, a whole grid column at a time, so rows
@@ -1421,6 +1431,15 @@ the zone over another zone is refused.
   --at <x>,<y>     Where, relative to the zone (or on the huddle's board).
   --near <ref>     Beside this tile or note.
   --side <side>    below (the default), right, left or above.
+  --board <board>  Another board, by name or id: it goes there, a zone with all that is in it,
+                   an agent with its tabs, helpers, reviewers and the agents it started. It
+                   lands clear of what is there, a tile in the zone for its repo. A connector
+                   or edge it would leave joining two boards is removed, and named. Running
+                   agents keep running. Not with --to, --at, --near or --side. It prints the
+                   undo that puts it back.
+  --undo <undo>    Put back a move to another board, as it was: its rows and the lines it
+                   removed. Refused, changing nothing, while a line drawn since would join two
+                   boards: it names the line, to remove first.
   --json           Print where it went as JSON.`,
   },
   arrange: {
@@ -1867,7 +1886,7 @@ become a request or backlog.
   queue drain <queue> on|off    For a queue you made: the board starts a fresh agent (your
                                 harness) for each waiting job, its job taken for it and closed
                                 once it is done, at most --most (1 to 3, 2 at first) at once.
-  queue new <title>             Put a new queue beside your tile; --for-user, one for the user.
+  queue new <title>             Put a new queue in your zone's top row; --for-user, one for the user.
 
 <queue> is its ref or its title; <job> is its #id (the start of it will do). A job another agent
 holds is its, or the user's, to change. At most 200 open jobs a queue.
@@ -1885,7 +1904,7 @@ holds is its, or the user's, to change. At most 200 open jobs a queue.
 hour day month weekday, or @daily, @hourly…) in the machine's local time. Quote the expression.
 
 Any agent has a clock of its own: one that messages it, or whose run started it.
-\`schedule add --self\` adds one beside your tile, for a long watch, hibernating you after each
+\`schedule add --self\` adds one in your zone's top row, for a long watch, hibernating you after each
 run (--after hibernate: you are paused, and the next run wakes you in the same conversation)
 or leaving you idle (the default). \`schedule set --after hibernate|close|idle\` changes what it
 does with you after each run: close starts a fresh agent each run instead, and closes you once
@@ -2446,7 +2465,7 @@ export const COMMAND_OPTIONS: Record<string, readonly Option[]> = {
   activity: ['of', 'limit'],
   handoff: ['to', 'message', 'handover', 'data'],
   edge: ['carries', 'path', 'trigger', 'condition', 'all'],
-  move: ['to', 'at', 'near', 'side'],
+  move: ['to', 'at', 'near', 'side', 'board', 'undo'],
   arrange: ['by', 'layout', 'auto', 'place', 'once', 'all'],
   zone: ['group', 'name', 'color', 'at', 'size', 'boxes', 'sections', 'style', 'out'],
   note: ['text', 'kind', 'color', 'size', 'lines', 'to', 'at', 'near', 'side'],
@@ -2958,8 +2977,18 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       return async (session) => print(await addEdge(session, options));
     }
     case 'move': {
+      if (values.undo === true) {
+        const token = oneRef('give the undo a move to another board printed');
+        if (Object.keys(values).some((option) => option !== 'undo' && option !== 'json')) throw new UsageError('--undo takes only the undo a move to another board printed');
+        return async (session) => print(await undoMoveToBoard(session, token));
+      }
       const ref = oneRef('give one tile or note ref');
       const place = { to: string('to'), at: string('at'), near: string('near'), side: string('side') };
+      const board = string('board');
+      if (board !== undefined) {
+        if (Object.values(place).some((value) => value !== undefined)) throw new UsageError('--board takes no --to, --at, --near or --side: it places what moves clear of what is there');
+        return async (session) => print(await moveToBoard(session, ref, board));
+      }
       checked(() => checkPlace(place));
       return async (session) => print(await moveTile(session, ref, place));
     }

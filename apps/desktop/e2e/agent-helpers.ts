@@ -234,7 +234,7 @@ export async function sessionItems(window: Page): Promise<Locator> {
  * its work in Review & gate; Fold to a chip in Arrange. A shell's menu has no groups.
  */
 export async function tileAction(tile: Locator, action: string, within?: string): Promise<void> {
-  await tile.getByRole('button', { name: 'More' }).click();
+  await tile.getByRole('button', { name: 'More', exact: true }).click();
   if (within !== undefined) await openSubmenu(tile.page(), tileGroup(within));
   await tile.page().getByRole('menuitem', { name: startsWith(action) }).click();
 }

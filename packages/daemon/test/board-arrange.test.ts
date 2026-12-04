@@ -1579,3 +1579,28 @@ describe("arranging a zone's items", () => {
     expect(read.map((lane) => lane.slots.implementer.map((tile) => tile.id))).toEqual([['impl-a'], ['impl-b']]);
   });
 });
+
+describe("arrangeTiles under a zone's top row", () => {
+  const LAYOUTS = [
+    ['issue', 'rows', true],
+    ['issue', 'rows', false],
+    ['state', 'grid', false],
+    ['role', 'masonry', false],
+  ] as const;
+
+  it.each(LAYOUTS)('by %s in %s (clusters %s) lays everything out as without one, moved down by `rowRoom`', (by, layout, clusters) => {
+    const obstacle = { x: 600, y: 500, width: 200, height: 100 };
+    const options = { by, layout, width: 1400, clusters, obstacles: [obstacle] };
+    const rowRoom = 180;
+    const plain = arrangeTiles(crew, edges, { ...options, obstacles: [{ ...obstacle, y: obstacle.y - rowRoom }] });
+    const under = arrangeTiles(crew, edges, { ...options, rowRoom });
+    for (const [id, at] of plain.positions) expect(under.positions.get(id), id).toEqual({ x: at.x, y: at.y + rowRoom });
+    expect(under.clusters).toEqual(plain.clusters.map((cluster) => ({ ...cluster, labelAt: { ...cluster.labelAt, y: cluster.labelAt.y + rowRoom }, noteAt: { ...cluster.noteAt, y: cluster.noteAt.y + rowRoom } })));
+    expect(under.size).toEqual({ ...plain.size, height: plain.size.height + rowRoom });
+  });
+
+  it('starts the first row of tiles, with its characters\' perch, below `rowRoom`', () => {
+    const { positions } = arrangeTiles(crew, edges, { by: 'state', layout: 'grid', width: 1400, rowRoom: 200 });
+    expect(Math.min(...[...positions.values()].map((at) => at.y))).toBe(GRID_ROW_TOP + 200);
+  });
+});

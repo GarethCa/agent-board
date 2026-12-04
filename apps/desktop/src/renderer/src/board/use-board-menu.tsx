@@ -5,6 +5,8 @@ import { AgentContextMenu, type TileMenuBoard } from './agent-tile-menu';
 import { endOfNode } from './connectors/endpoints';
 import { boardEntries, selectionEntries, type ContextActions } from './editing/context-menu';
 import type { useEditing } from './editing/use-editing';
+import { moveRequestOf } from './move-to-board';
+import type { MoveToBoard } from './use-move-to-board';
 import type { TileNodeType } from './tile';
 import { isSessionTile, tileNodeId, type BoardNode } from './tiles';
 
@@ -54,6 +56,8 @@ interface BoardMenuOptions {
   movableToDone(nodeId: string): boolean;
   /** Folds the ticket of the agent tile `nodeId` into its zone's Done line. */
   moveToDone(nodeId: string): void;
+  /** Moves things to another board; undefined where nothing can, as on a huddle's board. */
+  moveToBoard: MoveToBoard | undefined;
 }
 
 /** Where a right-click was, on the screen. */
@@ -102,6 +106,7 @@ export function useBoardMenu({
   followRule,
   movableToDone,
   moveToDone,
+  moveToBoard,
 }: BoardMenuOptions) {
   const toasts = useToast();
   /** The context menu open, where it was asked for and on what: the selection, one agent's tile, or empty board. */
@@ -109,10 +114,12 @@ export function useBoardMenu({
 
   const [only, second] = editing.selection().nodes;
   const pinned = only === undefined || second !== undefined ? undefined : leadPinned(only.id);
+  const moving = moveToBoard === undefined ? undefined : moveRequestOf(editing.selection().nodes);
   const contextActions: ContextActions = {
     ...editing,
     ...(pinned === undefined || only === undefined ? {} : { leadPin: { pinned, toggle: () => setLeadPinned(only.id, !pinned) } }),
     ...(only === undefined || second !== undefined || !handPlaced(only.id) ? {} : { backUnderRule: () => followRule(only.id) }),
+    ...(moveToBoard === undefined || moving === undefined ? {} : { moveToBoard: moveToBoard.row(moving) }),
     // After the menu has handed the focus back, or the popover's field would lose it at once.
     askClaude: () => setTimeout(askClaude, MENU_FOCUS_RETURN_MS),
     deleteSelection: deleteSelected,

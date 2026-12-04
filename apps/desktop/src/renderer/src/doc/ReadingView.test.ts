@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { restoreViewSettings, DEFAULT_VIEW_SETTINGS } from '../board/view-settings';
 import { ReadingView } from './ReadingView';
 import { REVIEW } from './reading-fixture';
 
@@ -45,5 +46,24 @@ describe('ReadingView', () => {
     expect(short).toContain('Merge the fix first.');
     expect(short).not.toContain('read-dot');
     expect(short).not.toContain('<h1');
+  });
+});
+
+describe('ReadingView width', () => {
+  const widthOf = (props: { width?: 'column' | 'full' } = {}) =>
+    /class="read-view"[^>]*data-width="(\w+)"/.exec(renderToStaticMarkup(createElement(ReadingView, { text: '# A\n\nText.', path: '/docs/a.md', onOpenLink: () => undefined, ...props })))?.[1];
+
+  it('reads in its column by default, and at full width once the setting says so', () => {
+    expect(widthOf()).toBe('column');
+    restoreViewSettings({ readingWidth: 'full' });
+    try {
+      expect(widthOf()).toBe('full');
+    } finally {
+      restoreViewSettings(DEFAULT_VIEW_SETTINGS);
+    }
+  });
+
+  it("takes a gallery frame's width over the setting", () => {
+    expect(widthOf({ width: 'full' })).toBe('full');
   });
 });

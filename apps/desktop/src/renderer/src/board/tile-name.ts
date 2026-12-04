@@ -7,5 +7,10 @@ const REVIEWER_SUFFIX = /^(.*\S) · review (r\d+)$/;
  */
 export function splitReviewerName(name: string): { name: string; subtitle?: string } {
   const match = REVIEWER_SUFFIX.exec(name);
-  return match === null ? { name } : { name: match[1]!, subtitle: `Review · ${match[2]!}` };
+  return match === null ? { name } : { name: match[1]!, subtitle: `Review · ${reviewRound(name)!}` };
+}
+
+/** The review round a reviewer's name ends in ("r1"), as the board named it; none once the user renamed it. */
+export function reviewRound(name: string): string | undefined {
+  return REVIEWER_SUFFIX.exec(name)?.[2];
 }

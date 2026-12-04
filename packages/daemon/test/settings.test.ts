@@ -24,6 +24,21 @@ describe('the spacing new zones take', () => {
   });
 });
 
+describe('how zones in clusters draw them', () => {
+  it('is islands until it is changed, keeps grid rows, and outlasts a restart', () => {
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    onTestFinished(() => db.close());
+    const settings = createSettings(db, () => {}, {});
+    const set = (params: object) => (settings.handlers<null>()['settings.set'] as (params: object, context: null) => unknown)(params, null);
+    expect(settings.get().clusterLayout).toBe('islands');
+    set({ clusterLayout: 'grid' });
+    expect(settings.get().clusterLayout).toBe('grid');
+    expect(() => set({ clusterLayout: 'stacks' })).toThrow(/clusterLayout must be one of islands, grid/);
+    expect(createSettings(db, () => {}, {}).get().clusterLayout).toBe('grid');
+  });
+});
+
 describe('a FORCE_HYPERLINK in the environment agents start from', () => {
   it('is reported as on or off when the user set it, and null when they did not', () => {
     expect(setup().settings.get().clickableLinksFromEnvironment).toBeNull();

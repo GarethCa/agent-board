@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BoardItem, TodoData, TodoLine } from '@agent-board/daemon/protocol';
-import { cursorAfterRemove, headCount, moveCursor, newTodoData, openWriters, pillText, todoCounts, todoKey, writerOf, zoneTodos, zoneTodoLists, agentTodoList, listOwnerName, todoLookOf, headCountIn, type TodoLookup } from './todo-view';
+import { cursorAfterRemove, headCount, moveCursor, newTodoData, openWriters, pillText, todoCounts, todoKey, writerOf, zoneTodos, zoneTodoLists, agentTodoList, listOwnerName, todoLookOf, headCountIn, fullViewOf, saveFullView, type TodoLookup } from './todo-view';
 
 const AT = '2026-11-11T09:00:00.000Z';
 const agent = { kind: 'agent' as const, sessionId: 's1', name: 'Fixer' };
@@ -73,6 +73,19 @@ describe('the zone popover and the agent tab', () => {
   it("heads a list with its agent's name now, or Yours", () => {
     expect(listOwnerName(list(), lookup)).toBe('Fixer now');
     expect(listOwnerName(yours, lookup)).toBe('Yours');
+  });
+});
+
+describe('the full screen view', () => {
+  it('opens in the view it was left in, and in the list for a list that has none', () => {
+    expect(fullViewOf(newTodoData())).toBe('list');
+    expect(fullViewOf({ ...newTodoData(), fullView: 'board' })).toBe('board');
+  });
+
+  it('saves the view as no undo step, since an undo puts back only the fold', () => {
+    const update = vi.fn();
+    saveFullView(update, 'item:1', 'board');
+    expect(update).toHaveBeenCalledWith({ id: 'item:1', data: { fullView: 'board' } }, undefined, { silent: true });
   });
 });
 

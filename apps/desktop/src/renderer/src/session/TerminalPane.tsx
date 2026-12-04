@@ -14,10 +14,11 @@ import { macLineEditKey, newlineKey } from './newline-keys';
 import { keepPastedImages, pastedImages } from './composer-input';
 import { ipcErrorMessage } from '../../../shared/errors';
 import { throttled } from './throttle';
-import { compensateForScale } from './zoomed-mouse';
+import { openTerminal } from './open-terminal';
 import { useWebLinkOpener } from './web-links';
 import { gpuPool, type GpuPool } from './terminal-gpu';
-import { onBoardSettled, sharpen } from './terminal-sharpness';
+import { fontGate, namesFamily, terminalFonts } from './terminal-font';
+import { boardSettled, onBoardSettled, onResolutionChange, sharpen } from './terminal-sharpness';
 import { keptTerminals, terminalBytes, type KeptEntry } from './kept-terminals';
 import { useViewSettings, useViewSettingsLoaded } from '../board/view-settings';
 import { CACHE_BYTES, keepingOffScreen, letGoWhenTurnedOff, timing } from './keep-off-screen';
@@ -41,12 +42,25 @@ const DOM_ONLY = typeof location !== 'undefined' && new URLSearchParams(location
 /** The page's WebGL contexts for its terminals, made with its first terminal. */
 let pool: GpuPool | undefined;
 
+/**
+ * The terminals' fonts, each loaded once for every terminal that waits for it before it takes WebGL. One that comes in
+ * after a terminal drew without it (a theme's or a new size's, drawn at once in a fallback) clears the atlases once.
+ */
+const fonts = fontGate(globalThis.document?.fonts, () => pool?.clearAtlases());
+
 function gpu(): GpuPool {
   if (pool !== undefined) return pool;
   // Off until the window has read the saved setting: a terminal never takes WebGL the user turned off.
   const made = gpuPool({ createAddon: () => new WebglAddon(), enabled: false });
-  // The glyph atlas keeps the glyphs as first drawn: a font that loads later (the bundled mono, a theme's) redraws them.
-  document.fonts.addEventListener('loadingdone', () => made.clearAtlases());
+  // The glyph atlas keeps the glyphs as first drawn: a face of the terminals' family that loads later (the bundled mono's
+  // other scripts, as their glyphs first show) redraws them. Fonts the rest of the page loads (notes', emoji) never do.
+  document.fonts.addEventListener('loadingdone', (event) => {
+    const family = terminalLook(document.documentElement).fontFamily ?? '';
+    if ([...event.fontfaces].some((face) => namesFamily(family, face.family))) made.clearAtlases();
+  });
+  // Moved to a screen of another pixel ratio, every terminal in view draws again at it, one a frame, each into an atlas
+  // made fresh for that ratio: nothing is cleared.
+  onResolutionChange(window, () => boardSettled());
   pool = made;
   return made;
 }
@@ -219,6 +233,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
     // design changes its font, so its cells too: it refits, which resizes the session.
     const themeChange = new MutationObserver(() => {
       Object.assign(terminal.options, look());
+      fonts.drawing(terminalFonts(terminal.options));
       // A parked terminal has no size: it fits as it comes back.
       if (element.isConnected) fit.fit();
     });
@@ -227,6 +242,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
     // A new size refits the terminal, which resizes the session.
     const resized = onFontSize(() => {
       terminal.options.fontSize = look().fontSize;
+      fonts.drawing(terminalFonts(terminal.options));
       if (element.isConnected) fit.fit();
     });
     const size = () => chosenFontSize() ?? terminal.options.fontSize!;
@@ -290,9 +306,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
       leave,
     };
     terminalRef.current = terminal;
-    terminal.open(element);
-    // The board's zoom scales the terminal, which xterm's mouse mapping doesn't know.
-    compensateForScale(terminal);
+    openTerminal(terminal, element);
     // It stays sharp under that zoom on WebGL, redrawn each time the board comes to rest.
     const sharp = sharpen(terminal, (startedAt) => timing('terminal.raster', startedAt, sessionId));
     let disposed = false;
@@ -310,6 +324,8 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
         terminal.loadAddon(addon);
         timing('terminal.gpu', startedAt, sessionId);
       },
+      refresh: () => terminal.refresh(0, terminal.rows - 1),
+      fontReady: () => fonts.ready(terminalFonts(terminal.options)),
     };
     let shown = false;
     let everShown = false;

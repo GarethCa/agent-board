@@ -1,16 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Agent, Shell, Zone } from '@agent-board/daemon/protocol';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Agent, Board, Shell, Zone } from '@agent-board/daemon/protocol';
 import type { Node } from '@xyflow/react';
 import { VIEW_KEYS } from '../../../shared/view-saver';
 import { useDaemonStatus } from '../DaemonStatus';
 import { isTyping } from '../keys/typing';
-import { pressed } from '../keys/registry';
+import { binding, isActive, pressed } from '../keys/registry';
+import { useNeedsYouShows } from '../needs-you-setting';
+import { boardDigit, boardsInOrder } from './boards-menu';
+import { BoardsHome } from './BoardsHome';
+import type { NeedsYouHere } from '../inbox/needs-you-here';
 import { BoardMenu, type BoardMenuState } from './BoardMenu';
 import { CreateToolbar, type CreateToolbarProps } from './CreateToolbar';
 import { EmptyBoard } from './EmptyBoard';
 import { NeedsYou } from './NeedsYou';
 import type { PaneSide } from '../master/use-master-panel';
 import { BoardSpotlight } from './BoardSpotlight';
+import { BoardSettingsDialog } from './BoardSettingsDialog';
+import { DeleteBoardDialog } from './DeleteBoardDialog';
+import { PauseBoardDialog } from './PauseBoardDialog';
+import { PausedBar } from './PausedBar';
+import { useBoardActions } from './board-entries';
+import { useToast } from '../ui';
+import { errorMessage } from '../../../shared/errors';
 import type { SpotlightHandle } from './Spotlight';
 import { Onboarding } from '../onboarding/Onboarding';
 import { onboardingState, shouldOpenOnboarding, type OnboardingState } from '../onboarding/first-run';
@@ -73,6 +84,16 @@ export interface BoardChromeProps extends CreateToolbarProps {
   onRunInShell(command: string): Promise<string | undefined>;
   /** Closes a session window, leaving its tile on the board. */
   onCloseWindow(id: string): void;
+  /** The board shown, named in the board menu's island. */
+  board?: Board;
+  /** Every board, for the board menu's Boards section and ⌘1–9. */
+  boards: readonly Board[];
+  /** Every zone, of every board: ⌘K places each agent and shell on its board by them. */
+  allZones: readonly Zone[];
+  /** Shows another board. */
+  onOpenBoard(board: Board): void;
+  /** Who needs you on the board shown and on the others: the pill, its "+N elsewhere" and the Boards section's counts. */
+  needs: NeedsYouHere;
 }
 
 /**
@@ -81,13 +102,33 @@ export interface BoardChromeProps extends CreateToolbarProps {
  * right. On macOS the traffic lights sit left of the board menu, and the window drags by the thin strip along the top
  * and the board menu's empty space (DecU, U2).
  */
-export function BoardChrome({ loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, pane, onMaster, onNeedsYou, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, onOpenAgent, onOpenShell, onError, minimapColor, minimapMarked, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
+export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, pane, onMaster, onNeedsYou, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, onOpenAgent, onOpenShell, onError, minimapColor, minimapMarked, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
   const status = useDaemonStatus();
   const [menu, setMenu] = useState<BoardMenuState>({ open: false });
   const onboarding = useOnboarding(loaded, loadedEmpty, onError);
   const { connections, tethers } = useViewSettings();
 
   const spotlight = useRef<SpotlightHandle>(null);
+  const [settingsOf, setSettingsOf] = useState<Board>();
+  const [deleting, setDeleting] = useState<Board>();
+  const [pausing, setPausing] = useState<Board>();
+  const { resume } = useBoardActions();
+  /** Pause board… asks first; Resume board resumes at once. */
+  const pauseOrResume = (picked: Board) => (picked.pausedAt === null ? setPausing(picked) : void resume(picked));
+  const [home, setHome] = useState(false);
+  const toasts = useToast();
+  /** Makes a board, from the board menu or ⌘K: it is shown, its settings open for its name, repo and colour. */
+  const newBoard = () =>
+    void window.agentBoard.boards.create({ name: 'New board' }).then((made) => {
+      onOpenBoard(made);
+      setSettingsOf(made);
+    }, (error: unknown) => void toasts.show({ id: 'board make a board', tone: 'error', message: `Could not make a board: ${errorMessage(error)}` }));
+  const ordered = useMemo(() => boardsInOrder(boards), [boards]);
+  const needsYou = needs.byBoard;
+  const shows = useNeedsYouShows();
+  // The keys read the boards as they are when pressed, without listening again each time they change.
+  const boardKeys = useRef({ ordered, board, onOpenBoard });
+  boardKeys.current = { ordered, board, onOpenBoard };
 
   // ⌘\ opens the board menu on its search field, and closes it (⌘K is the switcher's, which opens anywhere). Never while
   // typing: in a field, a note, a dialog or a session window's terminal, the key is the text's.
@@ -102,6 +143,30 @@ export function BoardChrome({ loaded, zoomedIn = false, empty, loadedEmpty, zone
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // ⌘⇧B opens the Boards home, and closes it; ⌘1–9 show the nth board.
+  // Never while typing, nor in a terminal, a session window or an expanded tile, where ⌘1–9 pick a tab (and a pop-up
+  // that took one has already said so, with preventDefault).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || isTyping(event)) return;
+      if ((event.target as Element | null)?.closest?.('.xterm, .session-window, .expanded-tile')) return;
+      if (pressed('move.allBoards', event)) {
+        event.preventDefault();
+        setMenu({ open: false });
+        setHome((open) => !open);
+        return;
+      }
+      if (!isActive(binding('move.board'))) return;
+      const { ordered: now, board: shown, onOpenBoard: open } = boardKeys.current;
+      const picked = boardDigit(now, event);
+      if (picked === undefined) return;
+      event.preventDefault();
+      if (picked.id !== shown?.id) open(picked);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
     <>
       <div className="window-drag-strip" aria-hidden />
@@ -110,6 +175,10 @@ export function BoardChrome({ loaded, zoomedIn = false, empty, loadedEmpty, zone
         menu={menu}
         onMenu={setMenu}
         status={status}
+        board={board}
+        boards={ordered}
+        needsYou={needsYou}
+        onOpenBoard={onOpenBoard}
         zones={loaded ? zones : undefined}
         agents={agents}
         shells={shells}
@@ -122,12 +191,53 @@ export function BoardChrome({ loaded, zoomedIn = false, empty, loadedEmpty, zone
         onGettingStarted={onboarding.state?.showInMenu ? onboarding.reopen : undefined}
         onFind={() => spotlight.current?.open()}
         onSettings={onSettings}
+        onBoardSettings={setSettingsOf}
+        onPauseBoard={pauseOrResume}
+        onDeleteBoard={setDeleting}
+        onNewBoard={newBoard}
+        onBoardsHome={() => setHome(true)}
       />
-      {loaded && <BoardSpotlight ref={spotlight} agents={agents} shells={shells} zones={zones} />}
+      {home && (
+        <BoardsHome
+          boards={ordered}
+          current={board}
+          counts={needsYou}
+          agents={agents}
+          shells={shells ?? NO_SHELLS}
+          zones={allZones}
+          shows={shows}
+          onOpen={(picked) => {
+            setHome(false);
+            if (picked.id !== board?.id) onOpenBoard(picked);
+          }}
+          onSettings={setSettingsOf}
+          onPause={pauseOrResume}
+          onDelete={setDeleting}
+          onNew={() => {
+            setHome(false);
+            newBoard();
+          }}
+          onClose={() => setHome(false)}
+        />
+      )}
+      {pausing !== undefined && <PauseBoardDialog board={boards.find((each) => each.id === pausing.id) ?? pausing} onClose={() => setPausing(undefined)} />}
+      {deleting !== undefined && (
+        <DeleteBoardDialog
+          board={boards.find((each) => each.id === deleting.id) ?? deleting}
+          boards={ordered}
+          agents={agents}
+          shells={shells ?? []}
+          zones={allZones}
+          onClose={() => setDeleting(undefined)}
+        />
+      )}
+      {settingsOf !== undefined && <BoardSettingsDialog board={boards.find((each) => each.id === settingsOf.id) ?? settingsOf} onClose={() => setSettingsOf(undefined)} />}
+      {loaded && <BoardSpotlight ref={spotlight} agents={agents} shells={shells} zones={allZones} board={board} boards={ordered} onOpenBoard={onOpenBoard} onNewBoard={newBoard} />}
       {loaded && (
         <>
           {!zoomedIn && <CreateToolbar {...toolbar} />}
-          <NeedsYou agents={agents} onOpen={onOpenAgent} onSettings={onSettings} onMaster={onMaster} onNeedsYou={onNeedsYou} pane={pane} />
+          {board !== undefined && board.pausedAt !== null && <PausedBar board={board} agents={agents} onResume={resume} />}
+          <NeedsYou agents={agents} needs={needs} onOpen={onOpenAgent} onOpenBoard={onOpenBoard} onSettings={onSettings} onMaster={onMaster} onNeedsYou={onNeedsYou} pane={pane} />
           {!zoomedIn && (
             <>
               <ZoneJump zones={zones} current={currentZone} onJump={onJump} onKeyboardHelp={onKeyboardHelp} />
@@ -155,6 +265,9 @@ export function BoardChrome({ loaded, zoomedIn = false, empty, loadedEmpty, zone
     </>
   );
 }
+
+/** No shells, while the board has not listed them. */
+const NO_SHELLS: readonly Shell[] = [];
 
 /** Whether this window may open onboarding by itself: not when the main process says no (`?onboarding=off`, for tests). */
 const ONBOARDING_ALLOWED = new URLSearchParams(window.location.search).get('onboarding') !== 'off';

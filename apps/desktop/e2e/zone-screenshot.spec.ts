@@ -16,8 +16,12 @@ function pngSize(base64: string): { width: number; height: number } {
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
-/** What the user's board saved: where it looks, at what zoom, and the windows it has open. */
-const savedView = (page: Page) => page.evaluate(async () => [await window.agentBoard.view.get('viewport'), await window.agentBoard.view.get('windows')]);
+/** What the user's board saved: the board it shows, where it looks on it, at what zoom, and the windows it has open. */
+const savedView = (page: Page) =>
+  page.evaluate(async () => {
+    const board = await window.agentBoard.view.get('lastBoard');
+    return [board, await window.agentBoard.view.get(`camera:${String(board)}`), await window.agentBoard.view.get('windows')];
+  });
 
 /** What a capture window must never show: a terminal, a session window, its scrim, the dock or the minimap. */
 const NEVER_SHOWN = ['.xterm', '[data-testid=session-window]', '.session-window-scrim', '[data-testid=session-dock]', '.board-minimap'];

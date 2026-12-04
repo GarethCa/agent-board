@@ -98,7 +98,7 @@ describe('escClosesFromBehind', () => {
 });
 
 describe("a huddle's pop-up", () => {
-  const card = { startup: null, undelivered: [], trustFolder: null, untypedPrompt: null, unsent: null, hooksSilent: false };
+  const card = { startup: null, undelivered: [], trustFolder: null, untypedPrompt: null, unsent: null, hooksSilent: false, endedAt: null };
   const chat = { ...card, sessionId: 'chat', zoneId: 'z1', huddle: null, huddleChat: true } as unknown as Agent;
   const designer = { ...card, sessionId: 'designer', zoneId: 'z1', huddle: 'chat', huddleChat: false } as unknown as Agent;
   const builder = { ...card, sessionId: 'builder', zoneId: 'z1', huddle: 'chat', huddleChat: false } as unknown as Agent;
@@ -124,6 +124,23 @@ describe("a huddle's pop-up", () => {
     ]);
     // Opened on none, its row is a lone agent's with its Board: the helpers wait on the Board until one is opened.
     expect(popUpRow(chat, [designer, builder], [BOARD], { opened: [] }).map((tab) => tab.key)).toEqual(['board', 'chat']);
+  });
+
+  it("in its full view, puts an ended helper's tab after the live ones', closable, and drops it once closed until it runs again", () => {
+    const ended = { ...designer, endedAt: '2026-12-02T18:00:00Z', state: 'done' } as Agent;
+    const row = (closed: readonly string[], helpers: readonly Agent[]) => popUpRow(chat, helpers, [], { opened: [], everyHelper: true, closed }).map((tab) => [tab.key, tab.kept]);
+    expect(row([], [ended, builder])).toEqual([['chat', undefined], ['builder', true], ['designer', undefined]]);
+    expect(row(['designer'], [ended, builder])).toEqual([['chat', undefined], ['builder', true]]);
+    // Run again, it is live, so its tab is back, kept.
+    expect(row(['designer'], [designer, builder])).toEqual([['chat', undefined], ['designer', true], ['builder', true]]);
+  });
+
+  it('in its full view, has a tab for each live agent in the huddle, none of them closable, whatever was opened', () => {
+    expect(popUpRow(chat, [designer, builder], [], { opened: [], everyHelper: true }).map((tab) => [tab.key, tab.helper, tab.kept])).toEqual([
+      ['chat', false, undefined],
+      ['designer', true, true],
+      ['builder', true, true],
+    ]);
   });
 
   it('opens with the helper it was opened on (Answer, Needs you) as its one helper tab, or none', () => {

@@ -7,7 +7,7 @@ import { isTyping } from '../keys/typing';
 import { escClosesFromBehind } from './agent-popup';
 import { usePopupFill } from './popup-fill';
 import { usePopupFrost } from './popup-frost';
-import { capBites, dragPopup, POPUP_EDGES, popupSize, readPopupSize, writePopupSize, type PopupEdge, type Size } from './popup-size';
+import { capBites, dragPopup, placePopup, POPUP_EDGES, popupSize, readPopupSize, writePopupSize, type Box, type PopupEdge, type Size } from './popup-size';
 import type { PopupSplit } from './popup-split';
 import { useBoardCommands } from './commands';
 import { AgentView, type PopUpBoard } from './agent-view/AgentView';
@@ -40,7 +40,7 @@ export function AgentPopup({
   popped?: readonly string[] | undefined;
   nodeId: string;
   onClose(): void;
-  /** What a huddle's Board tab draws its board from; without it the Board tab shows the chat. */
+  /** What a huddle's Board tab draws its board from; its agents are the ones its split picks from too. */
   board?: PopUpBoard | undefined;
 }) {
   const root = useRef<HTMLElement>(null);
@@ -92,7 +92,7 @@ export function AgentPopup({
         >
           <PopupWideContext.Provider value={wide}>
             {/* A huddle's view is not a lone agent's, even of the same agent: a new one as its helpers come or go. */}
-            <AgentView key={helpers === undefined ? 'agent' : 'huddle'} agent={agent} helpers={helpers} on={on} popped={popped} board={huddleBoard} nodeId={nodeId} onClose={onClose} root={root} splitting={splitting} />
+            <AgentView key={helpers === undefined ? 'agent' : 'huddle'} agent={agent} helpers={helpers} on={on} popped={popped} board={huddleBoard} everyHelper nodeId={nodeId} onClose={onClose} root={root} splitting={splitting} />
           </PopupWideContext.Provider>
         </section>
         {/* Split, it has all the board: nothing to drag. */}
@@ -110,28 +110,34 @@ const DRAG_SLOP = 3;
  * edges and corners, which every pop-up keeps through restarts. A double-click on an edge gives its default size back.
  * It stays centred as it is dragged, out to the board's edges whatever the cap.
  * Split, it grows to the board's edges, and has its size back as the split ends. On a wide screen (`wide`) it stops at
- * the cap's width, centred, unless set to fill it.
+ * the cap's width, centred, unless set to fill it. Centred here, not by the CSS, so each edge is on a whole pixel.
  */
 function usePopupSize(scrim: RefObject<HTMLElement | null>, split: boolean): { style: CSSProperties | undefined; edges: ReactNode; wide: boolean } {
   const fill = usePopupFill();
-  const [room, setRoom] = useState<Size | null>(null);
+  const [room, setRoom] = useState<Box | null>(null);
   const [saved, setSaved] = useState(readPopupSize);
   const drag = useRef<{ edge: PopupEdge; x: number; y: number; start: Size; room: Size; moved: boolean; last: Size } | null>(null);
-  // The room it has: the board less the scrim's padding, its margin. Before it is painted, and again whenever the
-  // board's window is resized.
+  // The room it has: the board less the scrim's padding, its margin. Before it is painted, and again whenever the scrim
+  // or the window is resized: a window resize can move the scrim without changing its size (a sidebar opening as it
+  // shrinks), and its place is what the pop-up's whole pixels are rounded against.
   useLayoutEffect(() => {
     const element = scrim.current;
     if (!element) return;
     const measure = () => {
       const pad = getComputedStyle(element);
-      const across = Number.parseFloat(pad.paddingLeft) + Number.parseFloat(pad.paddingRight);
-      const down = Number.parseFloat(pad.paddingTop) + Number.parseFloat(pad.paddingBottom);
-      setRoom({ width: element.clientWidth - across, height: element.clientHeight - down });
+      const [left, right, top, bottom] = [pad.paddingLeft, pad.paddingRight, pad.paddingTop, pad.paddingBottom].map(Number.parseFloat) as [number, number, number, number];
+      // Where it is in the window too, so the pop-up's edges can land on whole pixels of the window.
+      const box = element.getBoundingClientRect();
+      setRoom({ x: box.left + element.clientLeft + left, y: box.top + element.clientTop + top, width: element.clientWidth - left - right, height: element.clientHeight - top - bottom });
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    return () => observer.disconnect();
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, [scrim]);
   const size = room === null ? null : popupSize(room, saved, { split, fill });
   const dragged = (event: PointerEvent, held: NonNullable<typeof drag.current>) => dragPopup(held.start, held.edge, event.clientX - held.x, event.clientY - held.y, held.room);
@@ -181,5 +187,6 @@ function usePopupSize(scrim: RefObject<HTMLElement | null>, split: boolean): { s
       onDoubleClick={onReset}
     />
   ));
-  return { style: size === null ? undefined : { width: size.width, height: size.height }, edges, wide: room !== null && capBites(room) };
+  const place = size === null || room === null ? null : placePopup(room, size);
+  return { style: place === null ? undefined : { width: place.width, height: place.height, marginLeft: place.x, marginTop: place.y }, edges, wide: room !== null && capBites(room) };
 }

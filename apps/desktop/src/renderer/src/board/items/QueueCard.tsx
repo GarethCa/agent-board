@@ -334,16 +334,17 @@ export interface JobActions {
   onEdit(job: QueueJob, line: { text: string; link: string | null }): void;
   /** Puts an open row just before another, or last for null: false when that fails. */
   onMove(job: QueueJob, before: QueueJob | null): Promise<boolean> | void;
-  onDone(job: QueueJob): void;
-  /** Puts a taken job back at the front, for someone else. */
-  onDrop(job: QueueJob): void;
+  /** Done: false when that fails. */
+  onDone(job: QueueJob): Promise<boolean> | void;
+  /** Puts a taken job back at the front, for someone else: false when that fails. */
+  onDrop(job: QueueJob): Promise<boolean> | void;
   onRemove(job: QueueJob): void;
   /** The row being edited went (an agent removed it): the user's draft, so it isn't lost. */
   onGone?(job: QueueJob, draft: string): void;
   /** Hands a waiting job to an agent: Hand on, for it. With it, its rows drag onto a tile too. */
   onHand?(job: QueueJob): void;
-  /** Marks a waiting job Later (`later` true): no take without a job starts it until it is moved up (false). */
-  onLater?(job: QueueJob, later: boolean): void;
+  /** Marks a waiting job Later (`later` true): no take without a job starts it until it is moved up (false). False when that fails. */
+  onLater?(job: QueueJob, later: boolean): Promise<boolean> | void;
 }
 
 interface QueuePeekProps extends JobActions {

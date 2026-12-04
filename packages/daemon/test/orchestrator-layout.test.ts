@@ -13,8 +13,12 @@ import { SPINE_GAPS } from '../src/spine-layout.ts';
 import { daemonPaths } from '../src/paths.ts';
 import { RULE_SETTLE_MS } from '../src/zone-rules.ts';
 import { lintLine, spareSlots } from '../src/zone-map.ts';
+import { tilesTop, TOP_ROW_MOST_WIDTH, topRow, topRowGap } from '../src/zone-top-row.ts';
 import { AGENT_NOTE_SIZE, BOARD_ERROR, CREW_CARD_SIZE, FOLDED_ZONE_SIZE, measuredText, RPC_ERROR, STICKY_SIZE, type Agent, type AgentUpdatedEvent, type ArrangeLayout, type BoardItem, type DaemonEvent, type DaemonMethod, type ExpandedBox, type MeasuredBox, type OverlapsFreedEvent, type Zone } from '../src/protocol.ts';
 import { connectTestClient, git, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
+
+/** The gap between a Normal zone's top-row items. */
+const TOP_ROW_GAP = topRowGap('normal');
 
 // Orchestrators laying out their zone: move, arrange, groups and notes, each checked against the orchestrator's scope,
 // placed clear of what is there by the board's rules, and logged.
@@ -41,6 +45,10 @@ async function layoutDaemon({ gh }: { gh?: string } = {}) {
   const other = await client.call('zone.add', { path: tempRepo('other'), x: 3000, y: 0, name: 'other' });
   return { daemon, client, recorder, zone, other, repo, dataDir };
 }
+
+/** `items` in the order a zone's top row puts them: made first, then by id (two made in the same millisecond). */
+const rowOrdered = <A extends Pick<BoardItem, 'createdAt' | 'id'>[]>(items: [...A]): A =>
+  [...items].sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1)) as A;
 
 /** Marks item `id` as made by the agent `sessionId`, as the daemon marks what an orchestrator makes. */
 function markMadeBy(setup: Setup, id: string, sessionId: string) {
@@ -961,17 +969,17 @@ describe('orchestrator.arrange', () => {
     expect({ overlaps: row.map.overlaps, offGrid: row.map.offGrid }).toEqual({ overlaps: [], offGrid: [] });
   });
 
-  it("maps its crew's clocks stair-stepped above its tile as off where they go, and a zone mostly empty as such", async () => {
+  it("maps its crew's clocks stair-stepped as off where they go, and a zone mostly empty as such", async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
     await me.connection.call('orchestrator.spawn', { token: me.token, name: 'impl' });
     await setup.client.call('view.set', { key: 'expandedTiles', value: [{ id: `agent:${me.agent.sessionId}`, width: 960, height: 600 }] });
     await me.connection.call('orchestrator.arrange', { token: me.token });
+    // Each new one lays the zone's top row out again, so they are moved once both are made.
+    const made = [];
+    for (const index of [0, 1]) made.push(await me.connection.call('orchestrator.addClock', { token: me.token, data: { cron: '@daily', does: 'fresh', prompt: `sweep ${index}` } }));
     const clocks = [];
-    for (const [index, at] of [{ x: 24, y: 24 }, { x: 300, y: 140 }].entries()) {
-      const clock = await me.connection.call('orchestrator.addClock', { token: me.token, data: { cron: '@daily', does: 'fresh', prompt: `sweep ${index}` } });
-      clocks.push(await setup.client.call('item.update', { id: clock.id, ...at }));
-    }
+    for (const [index, at] of [{ x: 24, y: 24 }, { x: 300, y: 140 }].entries()) clocks.push(await setup.client.call('item.update', { id: made[index]!.id, ...at }));
     expect((await me.connection.call('orchestrator.map', { token: me.token })).offGrid).toEqual(expect.arrayContaining(clocks.map((clock) => `item:${clock.id}`)));
     await me.connection.call('orchestrator.arrange', { token: me.token });
     const tidy = await me.connection.call('orchestrator.map', { token: me.token });
@@ -985,22 +993,26 @@ describe('orchestrator.arrange', () => {
     expect(empty.emptyBands.columns).toBeGreaterThan(2);
   });
 
-  it("puts the user's own clocks on the row under the top row, whoever arranges, but never one the user dragged unless told to tidy everything", async () => {
+  it("puts its crew's clocks and the user's own in the zone's top row, whoever arranges, its tiles under it, but never one the user dragged unless told to tidy everything", async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
     await me.connection.call('orchestrator.spawn', { token: me.token, name: 'impl' });
     const theirs = await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 700, y: 400 }, data: { prompt: 'Mine' } });
     const mine = await me.connection.call('orchestrator.addClock', { token: me.token, data: { cron: '@daily', does: 'fresh', prompt: 'sweep' } });
     await setup.client.call('item.update', { id: mine.id, x: 300, y: 300 });
+    await setup.client.call('item.update', { id: theirs.id, x: 700, y: 400 });
     const at = async (id: string) => {
       const item = (await setup.client.call('item.list')).find((each) => each.id === id)!;
       return { x: item.x, y: item.y };
     };
     await me.connection.call('orchestrator.arrange', { token: me.token });
-    const head = (await setup.client.call('agent.list')).find((agent) => agent.sessionId === me.agent.sessionId)!.position!;
-    // Its crew's clock in the top row, beside the lead; the user's on the row under it.
-    expect((await at(mine.id)).y).toBe(head.y);
-    expect((await at(theirs.id)).y).toBeGreaterThan(head.y + AGENT_TILE_SIZE.height);
+    const { padding } = SPACING_GAPS.normal;
+    // In the order they were made, along the zone's top edge; every agent under them.
+    expect(await at(theirs.id)).toEqual({ x: padding, y: padding });
+    expect(await at(mine.id)).toEqual({ x: padding + theirs.width + TOP_ROW_GAP, y: padding });
+    const under = tilesTop({ bottom: padding + Math.max(theirs.height, mine.height) }, 'normal');
+    const agents = (await setup.client.call('agent.list')).filter((agent) => agent.zoneId === setup.zone.id);
+    expect(Math.min(...agents.map((agent) => agent.position!.y))).toBe(under);
     // Dragged by the user, it stays where they put it, on the user's side too.
     await setup.client.call('item.update', { id: theirs.id, x: 700, y: 800, data: { placedByHand: true } });
     await me.connection.call('orchestrator.arrange', { token: me.token });
@@ -1008,8 +1020,138 @@ describe('orchestrator.arrange', () => {
     expect(await at(theirs.id)).toEqual({ x: 700, y: 800 });
     // Told to tidy everything, it goes back on its row, and is no longer marked dragged.
     await setup.client.call('orchestrator.arrange', { zoneId: setup.zone.id, all: true });
-    expect((await at(theirs.id)).y).toBeLessThan(800);
+    expect(await at(theirs.id)).toEqual({ x: padding, y: padding });
     expect((await setup.client.call('item.list')).find((each) => each.id === theirs.id)!.data.placedByHand).not.toBe(true);
+  });
+
+  it("steps its top row past a sticky the user left along the zone's top edge, never on it", async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    const { padding } = SPACING_GAPS.normal;
+    const [first, second] = rowOrdered([
+      await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 600 }, data: { prompt: 'First' } }),
+      await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 800 }, data: { prompt: 'Second' } }),
+    ]);
+    // Where the second clock would go with nothing in the way.
+    const sticky = await setup.client.call('item.create', { kind: 'sticky', zoneId: setup.zone.id, x: padding + first.width + 40, y: padding, ...STICKY_SIZE, data: { text: 'mine', color: '#fff3a3' } });
+    await me.connection.call('orchestrator.arrange', { token: me.token });
+    const items = await setup.client.call('item.list');
+    const rectOf = (id: string) => {
+      const item = items.find((each) => each.id === id)!;
+      return { x: item.x, y: item.y, width: item.width, height: item.height };
+    };
+    expect(rectOf(sticky.id)).toEqual({ x: padding + first.width + 40, y: padding, ...STICKY_SIZE });
+    expect(rectOf(first.id)).toMatchObject({ x: padding, y: padding });
+    expect(rectOf(second.id)).toMatchObject({ x: padding + first.width + 40 + STICKY_SIZE.width + TOP_ROW_GAP, y: padding });
+    for (const id of [first.id, second.id]) expect(rectsOverlap(rectOf(id), rectOf(sticky.id)), id).toBe(false);
+    // Arranged again, nothing moves.
+    await me.connection.call('orchestrator.arrange', { token: me.token });
+    const again = await setup.client.call('item.list');
+    for (const id of [first.id, second.id, sticky.id]) expect(again.find((each) => each.id === id)).toMatchObject(rectOf(id));
+  });
+
+  it("lays its top row where the lead's own note was, the note dragged there by hand laid out with the crew: the same again", async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    const { padding } = SPACING_GAPS.normal;
+    const [first, second] = rowOrdered([
+      await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 600 }, data: { prompt: 'First' } }),
+      await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 800 }, data: { prompt: 'Second' } }),
+    ]);
+    const note = await me.connection.call('orchestrator.addNote', { token: me.token, text: 'mine', near: { kind: 'agent', id: me.agent.sessionId } });
+    await setup.client.call('item.update', { id: note.id, zoneId: setup.zone.id, x: padding, y: padding, data: { placedByHand: true } });
+    const clocks = async () => {
+      const items = await setup.client.call('item.list');
+      return [first.id, second.id].map((id) => {
+        const item = items.find((each) => each.id === id)!;
+        return { x: item.x, y: item.y };
+      });
+    };
+    await me.connection.call('orchestrator.arrange', { token: me.token });
+    const once = await clocks();
+    expect(once).toEqual([
+      { x: padding, y: padding },
+      { x: padding + first.width + TOP_ROW_GAP, y: padding },
+    ]);
+    await me.connection.call('orchestrator.arrange', { token: me.token });
+    expect(await clocks()).toEqual(once);
+  });
+
+  it("lays a narrow zone's top row out on one line, the zone grown to hold it, or wrapped where it would grow over another zone", async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    const zoneId = setup.zone.id;
+    await setup.client.call('zone.update', { id: zoneId, x: 0, y: 0, width: 500, height: 600 });
+    const made: BoardItem[] = [];
+    for (const x of [40, 400, 800]) made.push(await setup.client.call('item.create', { kind: 'todo', zoneId, x, y: 300, width: 300, height: 196, data: { owner: { kind: 'user' }, lines: [] } } as never));
+    const lists = rowOrdered(made);
+    const { padding } = SPACING_GAPS.normal;
+    const state = async () => {
+      const items = await setup.client.call('item.list');
+      return {
+        width: (await setup.client.call('zone.list')).find((zone) => zone.id === zoneId)!.width,
+        at: lists.map((list) => items.find((each) => each.id === list.id)!).map((item) => ({ x: item.x, y: item.y })),
+      };
+    };
+    await setup.client.call('orchestrator.arrange', { zoneId });
+    const oneLine = await state();
+    expect(oneLine.at).toEqual(lists.map((_, index) => ({ x: padding + index * (300 + TOP_ROW_GAP), y: padding })));
+    expect(oneLine.width).toBe(2 * padding + 3 * 300 + 2 * TOP_ROW_GAP);
+    // Arranged again, it stays as it is.
+    await setup.client.call('orchestrator.arrange', { zoneId });
+    expect(await state()).toEqual(oneLine);
+    // With another zone just to its right, it wraps at the width it has, and keeps that width.
+    await setup.client.call('zone.update', { id: zoneId, x: 0, y: 0, width: 900, height: 600 });
+    await setup.client.call('zone.update', { id: setup.other.id, x: 910, y: 0, width: 720, height: 480 });
+    await setup.client.call('orchestrator.arrange', { zoneId });
+    const wrapped = await state();
+    expect(wrapped.width).toBe(900);
+    expect(wrapped.at.slice(0, 2)).toEqual([{ x: padding, y: padding }, { x: padding + 300 + TOP_ROW_GAP, y: padding }]);
+    expect(wrapped.at[2]).toEqual({ x: padding, y: padding + 196 + TOP_ROW_GAP });
+    // Short, with another zone below and to its right that only the zone fitted taller under a one-line row would
+    // cover: arranged with its row wrapped at the width it has, not refused.
+    await setup.client.call('zone.update', { id: zoneId, x: 0, y: 0, width: 500, height: 200 });
+    await setup.client.call('zone.update', { id: setup.other.id, x: 880, y: 320, width: 720, height: 480 });
+    await me.connection.call('orchestrator.arrange', { token: me.token });
+    const under = await state();
+    expect(under.width).toBeGreaterThanOrEqual(500);
+    expect(under.width).toBeLessThan(880);
+    // Wrapped at the width the zone ends at, as the board lays it out at it.
+    const laid = topRow(lists.map((list) => ({ id: list.id, width: list.width, height: list.height })), under.width, 'normal');
+    expect(under.at).toEqual(lists.map((list) => laid.positions.get(list.id)));
+    expect(new Set(under.at.map((spot) => spot.y)).size).toBeGreaterThan(1);
+    // The map, as an arrange lays it out, wraps it too: nothing is off where it would go.
+    expect((await me.connection.call('orchestrator.map', { token: me.token })).offGrid).toEqual([]);
+  });
+
+  it('grows a zone no wider than the most for its top row, and wraps a longer row there: ten queues, then twelve clocks', async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    const zoneId = setup.zone.id;
+    const user = { kind: 'user' };
+    await setup.client.call('zone.update', { id: zoneId, x: 0, y: 0, width: 500, height: 600 });
+    await setup.client.call('zone.update', { id: setup.other.id, x: 0, y: 4000, width: 720, height: 480 });
+    const ids: string[] = [];
+    for (let index = 0; index < 10; index += 1) {
+      const queue = await setup.client.call('item.create', { kind: 'queue', zoneId, x: 40, y: 300 + index * 10, width: 330, height: 240, data: { title: `Queue ${index}`, madeBy: user, audience: 'user', noAgents: false, count: 0 } } as never);
+      ids.push(queue.id);
+    }
+    const check = async (expectedIds: readonly string[]) => {
+      await me.connection.call('orchestrator.arrange', { token: me.token });
+      const zone = (await setup.client.call('zone.list')).find((each) => each.id === zoneId)!;
+      const items = (await setup.client.call('item.list')).filter((item) => expectedIds.includes(item.id));
+      expect(zone.width).toBe(TOP_ROW_MOST_WIDTH);
+      // Wrapped onto more lines, each inside the zone's padding.
+      expect(new Set(items.map((item) => item.y)).size).toBeGreaterThan(1);
+      for (const item of items) expect(item.x + item.width).toBeLessThanOrEqual(TOP_ROW_MOST_WIDTH - SPACING_GAPS.normal.padding);
+      expect((await me.connection.call('orchestrator.map', { token: me.token })).offGrid).toEqual([]);
+    };
+    await check(ids);
+    for (const id of ids) await setup.client.call('item.delete', { id });
+    await setup.client.call('zone.update', { id: zoneId, x: 0, y: 0, width: 500, height: 600 });
+    const clocks: string[] = [];
+    for (let index = 0; index < 12; index += 1) clocks.push((await setup.client.call('clock.add', { place: { zoneId, x: 40, y: 300 + index * 10 }, data: { prompt: `Clock ${index}` } })).id);
+    await check(clocks);
   });
 
   describe("a zone's items", () => {
@@ -1051,17 +1193,24 @@ describe('orchestrator.arrange', () => {
     }
 
     it('places every item in one arrange: the implementer’s in its lane, the rest on a row under the top row, the sticky left be; the same again', async () => {
-      const { me, rects } = await messyItems();
+      const { setup, me, ids, rects } = await messyItems();
       await me.connection.call('orchestrator.arrange', { token: me.token });
       const once = await rects();
       expect(once.sticky).toMatchObject({ x: 1100, y: 60 });
-      // On the row under the top row, side by side, by kind: the clock, the to-do list, then the queue.
-      const top = ['clock', 'todo', 'queue'].map((name) => once[name]!);
-      expect(new Set(top.map((rect) => rect.y)).size).toBe(1);
-      expect(top[0]!.y).toBeGreaterThan(once.lead!.y + AGENT_TILE_SIZE.height);
+      // In the zone's top row, side by side, in the order they were made (the clock, the to-do list, then the queue),
+      // then by id: two made in the same millisecond.
+      const made = new Map((await setup.client.call('item.list')).map((item) => [item.id, item]));
+      const order = (['clock', 'todo', 'queue'] as const).toSorted((a, b) => {
+        const [one, two] = [made.get(ids[a])!, made.get(ids[b])!];
+        return one.createdAt === two.createdAt ? (one.id < two.id ? -1 : 1) : one.createdAt < two.createdAt ? -1 : 1;
+      });
+      const top = order.map((name) => once[name]!);
+      expect(top.map((rect) => rect.y)).toEqual(top.map(() => SPACING_GAPS.normal.padding));
       expect(top.map((rect) => rect.x)).toEqual(top.map((rect) => rect.x).toSorted((a, b) => a - b));
-      // In the implementer's lane, past its tile, below the row of the top items.
-      expect(once.impl!.y).toBeGreaterThan(top[0]!.y);
+      // The lead under the row, its characters clear of it.
+      expect(once.lead!.y).toBe(tilesTop({ bottom: Math.max(...top.map((rect) => rect.y + rect.height)) }, 'normal'));
+      // In the implementer's lane, past its tile, below the row.
+      expect(once.impl!.y).toBeGreaterThan(once.lead!.y);
       for (const name of ['note', 'link']) {
         expect(once[name]!.y, name).toBe(once.impl!.y);
         expect(once[name]!.x, name).toBeGreaterThan(once.impl!.x);
@@ -1129,7 +1278,10 @@ describe('orchestrator.arrange', () => {
       const sided = await rects();
       const right = Math.max(...Object.entries(sided).filter(([name]) => name !== 'todo' && name !== 'sticky').map(([, rect]) => rect.x + rect.width));
       expect(sided.todo!.x).toBeGreaterThan(right);
-      expect(sided.note!.y).toBe(sided.clock!.y);
+      // An agent note on top goes in the row under the lead, above the lanes: only clocks, queues and to-do lists go in the
+      // zone's top row.
+      expect(sided.note!.y).toBeGreaterThan(sided.lead!.y);
+      expect(sided.note!.y).toBeLessThan(sided.impl!.y);
       expect((await setup.client.call('zone.list')).find((zone) => zone.id === setup.zone.id)!.placements).toEqual({});
       await me.connection.call('orchestrator.arrange', { token: me.token });
       expect(await rects()).toEqual(tidy);
@@ -1171,7 +1323,8 @@ describe('orchestrator.arrange', () => {
       await me.connection.call('orchestrator.close', { token: me.token, sessionId: impl.sessionId, remove: true });
       await me.connection.call('orchestrator.arrange', { token: me.token });
       const after = await rects();
-      const right = Math.max(...Object.entries(after).filter(([name]) => !['note', 'link', 'sticky'].includes(name)).map(([, rect]) => rect.x + rect.width));
+      // Right of everything under the zone's top row.
+      const right = Math.max(...Object.entries(after).filter(([name]) => !['note', 'link', 'sticky', 'clock', 'todo', 'queue'].includes(name)).map(([, rect]) => rect.x + rect.width));
       expect(after.note!.x).toBeGreaterThan(right);
       expect(after.link!.x).toBe(after.note!.x);
       expect(after.link!.y).toBeGreaterThan(after.note!.y);

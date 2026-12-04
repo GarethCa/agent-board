@@ -7,8 +7,8 @@ import { agentNoteAuthor, agentNoteData, agentNoteSize } from './agent-notes.ts'
 import { arrangeBoard, zoneRoom } from './arrange-board.ts';
 import { agentOfItem } from './item-makers.ts';
 import { arrangeTiles, CLUSTER_LABEL_SIZE, CLUSTER_NOTE_SIZE, fittedSize, lanesOf, LANE_SLOTS, parkClusters, placedAs, type ArrangeTile, type ArrangedCluster } from './board-arrange.ts';
-import { inFreeArea } from './shelf-layout.ts';
 import { layOutSpine, type SpinePlace, type SpinePlaces, type SpineTail } from './spine-layout.ts';
+import { oneLineWidth, rowItemPlan, rowItemsOf, tilesTop, TOP_ROW_MOST_WIDTH, topRow, zoneTileGrid } from './zone-top-row.ts';
 import { DONE_LINE_KIND, doneLineData, doneLineDataProblem, doneTicketOf, gatheredTo, gatherTo, isFinished, spineViewKey } from './zone-clean-up.ts';
 import {
   AGENT_TILE_SIZE,
@@ -42,6 +42,7 @@ import {
   withoutFreed,
   ZONE_GAP,
   CHIP_SIZE,
+  inFreeArea,
   isFolded,
   unfoldedFrom,
   tileSizeKey,
@@ -503,7 +504,8 @@ function placedOf(board: Board): Placed[] {
     rect: (each) => ({ ...each.at!, ...each.size }),
     footprint: (each) => sizedFootprint(each.at!, each.size),
     zoneWidth: (zoneId) => zones.get(zoneId)!.width,
-    zoneGrid: (zoneId) => zoneGrid(zones.get(zoneId)!.spacing),
+    // Under the zone's top row of clocks, queues and to-do lists, as the board slots them.
+    zoneGrid: (zoneId) => zoneTileGrid(zones.get(zoneId)!, board.items),
     zones: board.zones,
     items: (zoneId) => items.filter((item) => item.zoneId === (zoneId ?? null)).map(takenBy),
   });
@@ -887,7 +889,7 @@ export function spotFor(board: Board, zone: Zone | undefined, size: Size, place:
     const tiles = here.filter((each) => each.kind !== 'item').map((each) => each.rect);
     // A turned item by the upright box round it, as the board slots round it.
     const items = here.filter((each) => each.kind === 'item').map(takenBy);
-    return freeTileSlot(zone.width, tiles, size, zoneGrid(zone.spacing), items);
+    return freeTileSlot(zone.width, tiles, size, zoneTileGrid(zone, board.items), items);
   }
   // The region has no right or bottom edge, so a clear spot is always found.
   return nearestFreeSpot(wanted, blocking, region, size)!;
@@ -965,6 +967,49 @@ export async function spotBesideAgent(call: DaemonCall, sessionId: string, size:
   const inside = (spot: Point) => spot.x >= region.left && spot.y >= region.top;
   const spot = tried.find((each) => inside(each) && blocking.every((rect) => !overlaps({ ...each, ...size }, rect))) ?? nearestFreeSpot(tried.at(-1)!, blocking, region, size)!;
   return { zoneId: tile.zoneId, x: spot.x, y: spot.y, ...(agent === undefined ? {} : { boardId: agent.boardId }) };
+}
+
+/**
+ * Where a new clock, queue or to-do list of `size` goes in zone `zoneId`: after the ones already in its top row, the row
+ * put in order first (`topRow`). In a Free zone, everything else it holds that the row would reach moves down with
+ * the rest of it, together, clear of the row as its tiles keep (`rowShift`), the zone growing to hold them where that
+ * covers no other zone; a Lanes zone lays its tiles out under the row again itself. Undefined for a zone that has gone,
+ * or one its Spine rule lays out.
+ */
+export async function topRowSpotIn(call: DaemonCall, zoneId: string, size: Size): Promise<Point | undefined> {
+  const board = await readLayoutBoard(call);
+  const zone = board.zones.find((each) => each.id === zoneId);
+  if (zone === undefined) return undefined;
+  // A tile the board slots each time it draws is slotted under the row by itself: only a saved one is moved.
+  const tiles = placedOf(board).filter((each) => each.zoneId === zone.id && each.saved && each.kind !== 'item');
+  const plan = rowItemPlan(zone, board.items, tiles.map((each) => ({ id: `${each.kind}:${each.id}`, ...each.rect })), size);
+  if (plan === undefined) return undefined;
+  for (const [id, at] of plan.items) await call('item.update', { id, x: at.x, y: at.y });
+  for (const each of tiles) {
+    const at = plan.tiles.get(`${each.kind}:${each.id}`);
+    if (at === undefined) continue;
+    const move = { zoneId: zone.id, ...at };
+    if (each.kind === 'agent') await call('agent.move', { sessionId: each.id, ...move });
+    else if (each.kind === 'shell') await call('shell.move', { shellId: each.id, ...move });
+    else await call('external.move', { id: each.id, ...move });
+  }
+  if (plan.height > zone.height && zoneCoveredBy(board, zone, { x: zone.x, y: zone.y, width: zone.width, height: plan.height }) === undefined) {
+    await call('zone.update', { id: zone.id, x: zone.x, y: zone.y, width: zone.width, height: plan.height });
+  }
+  return plan.at;
+}
+
+/**
+ * Where an agent's new clock, queue or to-do list of `size` goes: in its zone's top row (`topRowSpotIn`), or where
+ * `beside` puts it (beside its tile) when it is loose, a helper on its huddle's own board, or in a zone laid out by
+ * Spine. Undefined for an agent with no tile.
+ */
+export async function topRowSpotFor(call: DaemonCall, sessionId: string, size: Size, beside: () => Promise<BoardPlace | undefined>): Promise<BoardPlace | undefined> {
+  const agents = await call('agent.list', undefined);
+  const agent = agents.find((each) => each.sessionId === sessionId);
+  if (agent === undefined || agent.zoneId === null || ownHuddleBoard(agent, agents) !== null) return beside();
+  const spot = await topRowSpotIn(call, agent.zoneId, size);
+  return spot === undefined ? beside() : { zoneId: agent.zoneId, ...spot, boardId: agent.boardId };
 }
 
 /** The board of what `me` makes loose (`zoneId` null): its own, not the board last opened. One in a zone is on the zone's. */
@@ -1548,8 +1593,8 @@ export function layoutHandlers<Context extends BoardConnection>({
 
   /**
    * The tiles of `zone` that `me` arranges: the agents it may act on (itself the lead) and the shells; and the clocks it or
-   * its crew made there (on the user's side, any agent; never the user's own), which go on the top row with the shells,
-   * so where they were never decides where the lanes go. Never a huddle's helpers beside their chat: their huddle holds
+   * its crew made there (on the user's side, any agent; never the user's own), which go in the zone's top row whatever
+   * their placement (`arrangedRow`), so where they were never decides where the lanes go. Never a huddle's helpers beside their chat: their huddle holds
    * them, and they stay where they are, which the tiles laid out keep clear of.
    */
   const crewOf = (me: Orchestrator, board: Board, zone: Zone): ArrangeTile[] => {
@@ -1641,8 +1686,49 @@ export function layoutHandlers<Context extends BoardConnection>({
     return { items, kept };
   };
 
-  /** How many of each kind of item go where (`ZoneMap.placed`), among `tiles`, and those left as they are (`kept`). */
-  const placedReport = (tiles: readonly ArrangeTile[], kept: readonly ArrangeItemKind[]): ZoneMapPlaced[] => {
+  /**
+   * `zone`'s top row as an arrange lays it out, before its tiles: its clocks, queues and to-do lists (`rowItemsOf`; with
+   * `all`, the ones the user dragged out of it too) of a kind its `placements` put on top, and its `crew`'s own clocks
+   * whatever their placement, at the size they are drawn (`inZone`). Never one a stage board holds, or an arrange's own
+   * part. `rowRoom` is how far below the grid's first row the tiles go. A zone the arrange `fits` lays it out on one
+   * line, grown to hold it where that covers no other zone at its height now: never wrapped to the width the zone had
+   * before, which the fit would then shrink it to. It grows no wider than `TOP_ROW_MOST_WIDTH` for that, and a longer
+   * row wraps there. Grown so, it is `wrapped` too, as it lies at the zone's width, for
+   * an arrange whose zone, fitted taller, would cover another. One that still wraps keeps the zone as wide as it
+   * wrapped at (`minWidth`), and is laid out again at the width the fit gives it (`at`) where that is wider, so the
+   * board, laying it out at the zone's width, wraps it the same. The row steps past `obstacles`: what the arrange leaves
+   * where it is, as its tiles keep clear of it, so it never lands on a sticky the user put along the top.
+   */
+  const arrangedRow = (board: Board, zone: Zone, inZone: readonly Placed[], crew: readonly ArrangeTile[], placements: ArrangePlacements, all: boolean, fits: boolean, obstacles: readonly Rect[]) => {
+    const staged = stagedIn(board, zone.id);
+    const crews = new Set(crew.map((tile) => tile.id));
+    const items = rowItemsOf(zone, board.items, { tidy: all, placements, always: crews })
+      .map((item) => ({ item, key: `item:${item.id}` }))
+      .filter(({ item, key }) => item.data.arrange === undefined && !staged.has(key))
+      .map(({ item, key }) => {
+        const rect = inZone.find((each) => each.key === key)?.rect ?? item;
+        return { id: key, item, width: rect.width, height: rect.height };
+      });
+    const keys = new Set(items.map(({ id }) => id));
+    const oneLine = oneLineWidth(items, zone.spacing, obstacles);
+    const lineAt = (width: number) => {
+      const row = topRow(items, width, zone.spacing, obstacles);
+      const rects = items.map(({ id, width, height }) => ({ ...row.positions.get(id)!, width, height }));
+      return { row, rects, minWidth: oneLine > width ? width : 0, rowRoom: tilesTop(row, zone.spacing) - zoneGrid(zone.spacing).origin.y };
+    };
+    const grownTo = Math.min(oneLine, Math.max(zone.width, TOP_ROW_MOST_WIDTH));
+    const grown = fits && grownTo > zone.width && coveredBy(board, zone, { width: grownTo, height: zone.height }) === undefined;
+    return { items, keys, ...lineAt(grown ? grownTo : zone.width), wrapped: grown ? lineAt(zone.width) : undefined, at: lineAt };
+  };
+
+  /** One way an arrange lays a zone's top row out (`arrangedRow`): at one width. */
+  type ArrangedLine = Pick<ReturnType<typeof arrangedRow>, 'row' | 'rects' | 'minWidth' | 'rowRoom'>;
+
+  /**
+   * How many of each kind of item go where (`ZoneMap.placed`), among `tiles` and the zone's top `row`, and those left as
+   * they are (`kept`).
+   */
+  const placedReport = (tiles: readonly ArrangeTile[], kept: readonly ArrangeItemKind[], row: readonly { item: BoardItem }[]): ZoneMapPlaced[] => {
     const counts = new Map<string, ZoneMapPlaced>();
     const count = (kind: ArrangeItemKind, placement: ArrangePlacement) => {
       const key = `${kind} ${placement}`;
@@ -1650,6 +1736,7 @@ export function layoutHandlers<Context extends BoardConnection>({
       counts.set(key, { ...now, count: now.count + 1 });
     };
     for (const tile of tiles) if (tile.kind === 'item') count(tile.itemKind!, placedAs(tile, tiles));
+    for (const { item } of row) count(arrangeItemKind(item.kind)!, 'top');
     for (const kind of kept) count(kind, 'stay');
     return [...counts.values()].toSorted((a, b) => ARRANGE_ITEM_KINDS.indexOf(a.kind) - ARRANGE_ITEM_KINDS.indexOf(b.kind) || ARRANGE_PLACEMENTS.indexOf(a.placement) - ARRANGE_PLACEMENTS.indexOf(b.placement));
   };
@@ -1710,27 +1797,57 @@ export function layoutHandlers<Context extends BoardConnection>({
       .map((each) => asDrawn(each));
     // As an arrange reads them: the crew the user placed by hand is in the way, not laid out, so its items go down the
     // side; a note an ended orchestrator left in a cluster's slot is that cluster's, not an item.
-    const crewTiles = crew.filter((tile) => !zone.handPlaced.includes(tile.id));
-    const first = clusters ? arrangeTiles(crewTiles, links, { by: arrange.by, layout: arrange.layout, spacing: zone.spacing, width: zone.width, window: measures.window(), clusters }).clusters : [];
+    // Its clocks, queues and to-do lists in its top row first, the crew under it; a crew clock dragged out of it in the way.
+    const placements = placementsOf(zone.placements);
+    // Who is in a cluster doesn't depend on where anything is: the first pass lays the row out round nothing.
+    const unlaid = arrangedRow(board, zone, inZone, crew, placements, false, zone.layoutRule !== 'lanes', []);
+    const laidCrew = crew.filter((tile) => tile.kind !== 'clock');
+    const crewTiles = laidCrew.filter((tile) => !zone.handPlaced.includes(tile.id));
+    const first = clusters ? arrangeTiles(crewTiles, links, { by: arrange.by, layout: arrange.layout, spacing: zone.spacing, width: zone.width, window: measures.window(), clusters, rowRoom: unlaid.rowRoom }).clusters : [];
     for (const item of clusters ? othersParts(me, zone.id, board.items, parts, first) : []) {
       parts.set(String(item.data.arrange), item);
       own.add(`item:${item.id}`);
     }
     const adopted = clusters ? [...handPlaced(me, inZone, board.items, parts, first).values()].map((item) => `item:${item.id}`) : [];
-    const { items, kept } = itemTilesOf(board, zone, inZone, placementsOf(zone.placements), false, new Set([...ids, ...zone.handPlaced, ...own, ...adopted, ...noted]));
-    const laid = new Set([...ids, ...own, ...noted, ...adopted, ...items.map((tile) => tile.id)]);
-    const arranged = arrangeTiles([...crew, ...items], links, {
-      leadNotes: leadNotes.map((item) => ({ id: item.id, size: { width: item.width, height: item.height } })),
-      by: arrange.by,
-      layout: arrange.layout,
-      spacing: zone.spacing,
-      width: zone.width,
-      window: measures.window(),
-      obstacles: inZone.filter((each) => !laid.has(each.key)).map(takenBy),
-      clusters,
-      noteHeights,
-      noteWidths,
-    }).positions;
+    const { items, kept } = itemTilesOf(board, zone, inZone, placements, false, new Set([...ids, ...zone.handPlaced, ...own, ...adopted, ...noted, ...unlaid.keys]));
+    const laid = new Set([...laidCrew.map((tile) => tile.id), ...unlaid.keys, ...own, ...noted, ...adopted, ...items.map((tile) => tile.id)]);
+    const tiles = [...laidCrew, ...items];
+    const obstacles = inZone.filter((each) => !laid.has(each.key)).map(takenBy);
+    // The row round what the tiles keep clear of too.
+    const row = arrangedRow(board, zone, inZone, crew, placements, false, zone.layoutRule !== 'lanes', obstacles);
+    // Under its top row on one line, or, as an arrange lays it out, wrapped where the zone fitted to that would cover
+    // another: the size it fits to without the parts an arrange would park.
+    const under = (line: ArrangedLine) => {
+      const laidOut = arrangeTiles(tiles, links, {
+        leadNotes: leadNotes.map((item) => ({ id: item.id, size: { width: item.width, height: item.height } })),
+        by: arrange.by,
+        layout: arrange.layout,
+        spacing: zone.spacing,
+        width: zone.width,
+        window: measures.window(),
+        obstacles,
+        clusters,
+        noteHeights,
+        noteWidths,
+        rowRoom: line.rowRoom,
+      });
+      const placed = [
+        ...line.rects,
+        ...tiles.map((tile) => sizedFootprint(laidOut.positions.get(tile.id)!, tile.size ?? AGENT_TILE_SIZE)),
+        ...leadNotes.map((item) => ({ ...laidOut.notes.get(item.id)!, width: item.width, height: item.height })),
+        ...laidOut.clusters.flatMap((cluster) => [
+          { ...cluster.labelAt, ...CLUSTER_LABEL_SIZE },
+          { ...cluster.noteAt, ...cluster.noteSize },
+        ]),
+      ];
+      const held = fittedSize(placed, obstacles, zoneGrid(zone.spacing));
+      return { line, positions: laidOut.positions, size: { ...held, width: Math.max(held.width, line.minWidth) } };
+    };
+    let laidUnder = under(row);
+    if (row.wrapped !== undefined && coveredBy(board, zone, laidUnder.size) !== undefined) laidUnder = under(row.wrapped);
+    if (laidUnder.line.minWidth > 0 && laidUnder.size.width > laidUnder.line.minWidth) laidUnder = under(row.at(laidUnder.size.width));
+    const { line, positions: tilesUnder } = laidUnder;
+    const arranged = new Map([...tilesUnder, ...row.items.map(({ id }) => [id, line.row.positions.get(id)!] as const)]);
     const map: ZoneMap = {
       zoneId: zone.id,
       name: zone.name,
@@ -1752,7 +1869,7 @@ export function layoutHandlers<Context extends BoardConnection>({
         arranged,
         measured: measures.live(),
       }),
-      placed: placedReport([...crewTiles, ...items], kept),
+      placed: placedReport([...crewTiles, ...items], kept, row.items),
     };
     return { map, zone };
   };
@@ -1807,8 +1924,12 @@ export function layoutHandlers<Context extends BoardConnection>({
           .map((each) => asDrawn(each));
         // A tile the user placed by hand stays where they put it, in the way of the rest.
         const crew = crewOf(me, board, zone);
-        const crewTiles = crew.filter((tile) => !zone.handPlaced.includes(tile.id));
-        const moving = new Set(crewTiles.map((tile) => tile.id));
+        const placements = placementsOf({ ...zone.placements, ...given });
+        // Its clocks, queues and to-do lists in its top row first, the crew under it; one dragged out of it in the way.
+        // Laid out round nothing for the first pass, who is in a cluster not depending on where anything is.
+        const unlaid = arrangedRow(board, zone, inZone, crew, placements, all, rule === undefined, []);
+        const crewTiles = crew.filter((tile) => tile.kind !== 'clock' && !zone.handPlaced.includes(tile.id));
+        const moving = new Set([...crewTiles.map((tile) => tile.id), ...unlaid.keys]);
         // What an arrange of its crew made before (each cluster's label and note) it places again, in place.
         const clusters = by === 'issue' && layout !== 'grid';
         const { parts, stale } = clusterParts(me, zone.id, board.items);
@@ -1829,7 +1950,7 @@ export function layoutHandlers<Context extends BoardConnection>({
         // the layout. Who is in a cluster doesn't depend on where anything is, so the clusters are read from a first pass.
         const { spacing } = zone;
         const grid = zoneGrid(spacing);
-        const first = clusters ? arrangeTiles(crewTiles, links, { by, layout, spacing, width: zone.width, window: measures.window(), obstacles: keep(ownParts), clusters }).clusters : [];
+        const first = clusters ? arrangeTiles(crewTiles, links, { by, layout, spacing, width: zone.width, window: measures.window(), obstacles: keep(ownParts), clusters, rowRoom: unlaid.rowRoom }).clusters : [];
         for (const item of clusters ? othersParts(me, zone.id, board.items, parts, first) : []) {
           parts.set(String(item.data.arrange), item);
           ownParts.add(`item:${item.id}`);
@@ -1837,17 +1958,18 @@ export function layoutHandlers<Context extends BoardConnection>({
         const byHand = clusters ? handPlaced(me, inZone, board.items, parts, first) : new Map<string, BoardItem>();
         const adopted = [...byHand.values()].map((item) => `item:${item.id}`);
         // The rest of the zone's items, each where its kind is placed: laid out with the crew, not kept clear of.
-        const placements = placementsOf({ ...zone.placements, ...given });
         const { items, kept } = itemTilesOf(board, zone, inZone, placements, all, new Set([...crew.map((tile) => tile.id), ...zone.handPlaced, ...ownParts, ...adopted, ...moving]));
         for (const item of items) moving.add(item.id);
         const tiles = [...crewTiles, ...items];
         const obstacles = keep(new Set([...ownParts, ...adopted]));
+        // The row round what the tiles keep clear of too.
+        const row = arrangedRow(board, zone, inZone, crew, placements, all, rule === undefined, obstacles);
         // Each lane makes room for its note at the height its text needs.
         // Read afresh, as `placeClusters` reads each: the user may have edited one in the app since the board was read.
         const current = new Map((await call('item.list', undefined)).map((item) => [item.id, item]));
         const filling = [...matchParts(first, parts).matched, ...byHand].map(([slot, item]) => [slot, current.get(item.id) ?? item] as const);
         const noteHeights = noteHeightsOf(me, first, new Map(filling), standing);
-        return { board, zone, rule, by, layout, inZone, tiles, items, kept, leadNotes, clusters, parts, stale, links, standing, spacing, grid, first, byHand, obstacles, filling, noteHeights };
+        return { board, zone, rule, by, layout, inZone, tiles, items, kept, leadNotes, clusters, parts, stale, links, standing, spacing, grid, first, byHand, obstacles, filling, noteHeights, row };
       };
       let now = await read();
       // A lane's agent note about to say something new says it first, in place, so the app can measure what its text
@@ -1899,11 +2021,11 @@ export function layoutHandlers<Context extends BoardConnection>({
           throw error;
         }
       }
-      const { board, zone, rule, by, layout, inZone, tiles, items, kept, leadNotes, clusters, parts, stale, links, standing, spacing, grid, obstacles, byHand } = now;
+      const { board, zone, rule, by, layout, inZone, tiles, items, kept, leadNotes, clusters, parts, stale, links, standing, spacing, grid, obstacles, byHand, row } = now;
       const { heights: noteHeights, widths: noteWidths } = now.noteHeights;
       const unmeasured = !measures.live() || (clusters && now.noteHeights.guessed.size > 0);
       // Laid out round `stay` too: the parts it could find no room to park, left where they are.
-      const plan = (stay: readonly Rect[]) => {
+      const plan = (stay: readonly Rect[], line: ArrangedLine) => {
         const arranged = arrangeTiles(tiles, links, {
           by,
           layout,
@@ -1915,6 +2037,7 @@ export function layoutHandlers<Context extends BoardConnection>({
           noteHeights,
           noteWidths,
           leadNotes: leadNotes.map((item) => ({ id: item.id, size: { width: item.width, height: item.height } })),
+          rowRoom: line.rowRoom,
         });
         const { positions } = arranged;
         // By issue, each cluster takes its parts, re-anchoring a note whose cluster's key changed. Arranged another way, no
@@ -1930,6 +2053,7 @@ export function layoutHandlers<Context extends BoardConnection>({
         const toPark = left.filter((item) => String(item.data.arrange).endsWith(CLUSTER_NOTE_SLOT) && edited(item));
         const parkKeys = [...new Set(toPark.map((item) => clusterKeyOf(String(item.data.arrange))))];
         const placedRects = [
+          ...line.rects,
           ...tiles.map((tile) => sizedFootprint(positions.get(tile.id)!, tile.size ?? AGENT_TILE_SIZE)),
           ...leadNotes.map((item) => ({ ...arranged.notes.get(item.id)!, width: item.width, height: item.height })),
           ...arranged.clusters.flatMap((cluster) => [
@@ -1961,14 +2085,26 @@ export function layoutHandlers<Context extends BoardConnection>({
               ) ?? []);
         return { arranged, positions, matched, left, toPark, parkKeys, parked, sizeWith };
       };
-      let laid = plan([]);
-      // Nowhere to park them: the crew is laid out again round them where they are, never on top of them.
-      if (laid.parkKeys.length > 0 && laid.parked.length === 0) laid = plan(laid.toPark.map((item) => ({ x: item.x, y: item.y, width: item.width, height: item.height })));
-      const { arranged, positions, matched, left, toPark, parked, sizeWith } = laid;
-      const fitted = sizeWith(parked);
-      // A zone kept by a rule keeps the size the user gave it (its lanes wrap to its width): only grown to fit, never
-      // shrunk, so a resize stays, and the rule's own growth is no new change to lay it out by.
-      const { width, height } = rule === undefined ? fitted : { width: Math.max(fitted.width, zone.width), height: Math.max(fitted.height, zone.height) };
+      const fitOf = (line: ArrangedLine) => {
+        let laid = plan([], line);
+        // Nowhere to park them: the crew is laid out again round them where they are, never on top of them.
+        if (laid.parkKeys.length > 0 && laid.parked.length === 0) laid = plan(laid.toPark.map((item) => ({ x: item.x, y: item.y, width: item.width, height: item.height })), line);
+        const held = laid.sizeWith(laid.parked);
+        // Never narrower than its top row wrapped at, or the board would wrap it again, differently.
+        const fitted = { ...held, width: Math.max(held.width, line.minWidth) };
+        // A zone kept by a rule keeps the size the user gave it (its lanes wrap to its width): only grown to fit, never
+        // shrunk, so a resize stays, and the rule's own growth is no new change to lay it out by.
+        const size = rule === undefined ? fitted : { width: Math.max(fitted.width, zone.width), height: Math.max(fitted.height, zone.height) };
+        return { laid, line, size };
+      };
+      // Its top row on one line, unless the zone, fitted to it, would then cover another: wrapped at the zone's width.
+      let fit = fitOf(row);
+      if (row.wrapped !== undefined && coveredBy(board, zone, fit.size) !== undefined) fit = fitOf(row.wrapped);
+      // Wrapped, and fitted wider than it wrapped at (to its crew): laid out again at that width, as the board lays it out.
+      if (fit.line.minWidth > 0 && fit.size.width > fit.line.minWidth) fit = fitOf(row.at(fit.size.width));
+      const { arranged, positions, matched, left, toPark, parked } = fit.laid;
+      const { line } = fit;
+      const { width, height } = fit.size;
       // Checked before anything moves, so a refused arrange leaves the zone as it was: its notes written first too.
       try {
         checkGrowth(board, zone, { width, height }, 'arranged,');
@@ -1981,16 +2117,16 @@ export function layoutHandlers<Context extends BoardConnection>({
       if (!once && Object.keys(given).length > 0) await call('zone.configure', { id: zone.id, placements: given });
       for (const item of stale) await call('item.delete', { id: item.id });
       const moved: LayoutMoved[] = [];
-      for (const tile of tiles) {
-        const spot = positions.get(tile.id)!;
-        const placed = inZone.find((each) => each.key === tile.id)!;
+      const spots = [...tiles.map((tile) => [tile.id, positions.get(tile.id)!] as const), ...row.items.map(({ id }) => [id, line.row.positions.get(id)!] as const)];
+      for (const [id, spot] of spots) {
+        const placed = inZone.find((each) => each.key === id)!;
         // A tile the board slotted is moved even to where it is drawn: it is saved there, so it stays.
         if (placed.saved && placed.rect.x === spot.x && placed.rect.y === spot.y) continue;
         await moveTo(placed, zone.id, spot);
         moved.push({ target: { kind: placed.kind as LayoutTarget['kind'], id: placed.id }, zoneId: zone.id, huddle: null, ...spot });
       }
       // Tidied with the rest, an item the user dragged is no longer theirs to keep.
-      for (const tile of items) {
+      for (const tile of [...items, ...row.items]) {
         const item = board.items.find((each) => `item:${each.id}` === tile.id);
         if (item?.data.placedByHand === true) await call('item.update', { id: item.id, data: { placedByHand: false } });
       }
@@ -2017,7 +2153,7 @@ export function layoutHandlers<Context extends BoardConnection>({
           if (item !== undefined && (item.x !== at.x || item.y !== at.y)) await call('item.update', { id: item.id, ...at });
         }
       }
-      return { zoneId: zone.id, width, height, moved, unmeasured, placed: placedReport(tiles, kept) };
+      return { zoneId: zone.id, width, height, moved, unmeasured, placed: placedReport(tiles, kept, row.items) };
     });
     if (!quiet) return access.logged(me, 'arrange', entry, arrange);
     return arrange().then(

@@ -4,10 +4,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, type FakeScenario } from '@agent-board/fake-harness';
 import type { DaemonClient } from '../src/client.ts';
-import { BOARD_ERROR, CLOCK_RUNS_KEPT, MAX_CLOCK_TEMPLATES, MAX_CLOCK_TEMPLATES_PER_AGENT, NOTHING_TO_DO, RPC_ERROR, type Agent, type AgentUpdatedEvent, type ClockData, type ClockStatus, type ClockUpdatedEvent, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
+import { BOARD_ERROR, CLOCK_RUNS_KEPT, MAX_CLOCK_TEMPLATES, MAX_CLOCK_TEMPLATES_PER_AGENT, NOTHING_TO_DO, RPC_ERROR, type Agent, type AgentUpdatedEvent, type ClockData, type ClockStatus, type ClockUpdatedEvent, CLOCK_SIZE, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
 import { daemonPaths } from '../src/paths.ts';
 import { runBoardCommand } from '../src/board-cli.ts';
-import { overlaps } from '../src/board-layout.ts';
+import { overlaps, SPACING_GAPS } from '../src/board-layout.ts';
+import { tilesTop, topRow, topRowGap } from '../src/zone-top-row.ts';
 import { createFakeClock } from './fake-clock.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, tileOf } from './helpers.ts';
 import { pinTimeZone } from './pin-time-zone.ts';
@@ -386,12 +387,39 @@ describe('clocks', () => {
     await untilAgent(recorder, agent.sessionId, (seen) => seen.flag === null, deleting);
   }, 20_000);
 
-  it("puts a clock made for an agent on its tile's left, joined to it, as its schedule", async () => {
+  it("puts a clock made for an agent in its zone's top row, joined to it, as its schedule, and moves the agent down clear of it", async () => {
     const { client, zone } = await clockDaemon();
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Sweep up', position: { x: 400, y: 100 }, ...SIZE });
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Sweep up', position: { x: 400, y: 30 }, ...SIZE });
     const made = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { prompt: 'Sweep again' } });
-    expect(made).toMatchObject({ zoneId: zone.id, x: 400 - 60 - 256, y: 100, data: expect.objectContaining({ does: 'message', agent: agent.sessionId, cron: '0 9 * * 1-5' }) });
+    const { padding } = SPACING_GAPS[zone.spacing];
+    expect(made).toMatchObject({ zoneId: zone.id, x: padding, y: padding, data: expect.objectContaining({ does: 'message', agent: agent.sessionId, cron: '0 9 * * 1-5' }) });
     await expect.poll(async () => (await client.call('agent.list'))[0]!.schedule).toMatchObject({ clockId: made.id, prompt: 'Sweep again', cron: '0 9 * * 1-5' });
+    // The agent's tile, its character's perch with it, is clear of the row now, as far across as it was.
+    const tile = (await client.call('agent.list'))[0]!.position!;
+    expect(tile).toMatchObject({ x: 400, y: tilesTop(topRow([{ id: made.id, ...CLOCK_SIZE }], zone.width, zone.spacing), zone.spacing) });
+  });
+
+  it("puts each new clock after the ones already in its zone's top row, and leaves an agent already clear of it where it is", async () => {
+    const { client, zone } = await clockDaemon();
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Sweep up', position: { x: 40, y: 600 }, ...SIZE });
+    const first = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { prompt: 'Sweep again' } });
+    const second = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { prompt: 'Check in', cron: '0 * * * *' } });
+    const { padding } = SPACING_GAPS[zone.spacing];
+    expect(first).toMatchObject({ x: padding, y: padding });
+    expect(second).toMatchObject({ x: padding + CLOCK_SIZE.width + topRowGap(zone.spacing), y: padding });
+    expect((await client.call('agent.list'))[0]!.position).toMatchObject({ x: 40, y: 600 });
+  });
+
+  it('leaves a clock the user dragged out of the row where it was put, and starts the row without it', async () => {
+    const { client, zone } = await clockDaemon();
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Sweep up', position: { x: 40, y: 900 }, ...SIZE });
+    const dragged = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { prompt: 'Check in' } });
+    await client.call('item.update', { id: dragged.id, x: 700, y: 500, data: { placedByHand: true } });
+    const next = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { prompt: 'Check again' } });
+    const { padding } = SPACING_GAPS[zone.spacing];
+    expect(next).toMatchObject({ x: padding, y: padding });
+    const items = await client.call('item.list', undefined);
+    expect(items.find((item) => item.id === dragged.id)).toMatchObject({ x: 700, y: 500 });
   });
 
   it('tells clients its agent has no schedule once its clock is deleted, and both agents when it is joined to another', async () => {

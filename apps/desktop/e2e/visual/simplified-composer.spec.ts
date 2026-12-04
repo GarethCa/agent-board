@@ -85,7 +85,7 @@ for (const { theme, suffix } of THEMES) {
       await tile(window).dblclick();
       await expect(sessionWindow(window).getByTestId('chat-live')).toHaveAttribute('data-live', 'done');
       const composer = sessionWindow(window).locator('.composer');
-      const more = sessionWindow(window).locator('.session-window-head').getByRole('button', { name: 'More' });
+      const more = sessionWindow(window).locator('.session-window-head').getByRole('button', { name: 'More', exact: true });
       const shoot = async (name: string) => {
         await pinRandomText(window);
         await pinChatTimes(window);

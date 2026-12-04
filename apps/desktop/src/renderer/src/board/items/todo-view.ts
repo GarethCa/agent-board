@@ -1,9 +1,19 @@
 // What a to-do list shows, worked out from its data: how many lines are left, the words for its head and its pill,
 // who wrote each line, the count on its zone's tab, and what a key does once the user has stepped into it.
-import type { BoardItem, Harness, StepsWho, TodoData, TodoLine } from '@agent-board/daemon/protocol';
+import type { BoardItem, Harness, StepsWho, TodoData, TodoFullView, TodoLine } from '@agent-board/daemon/protocol';
+import type { ItemActions } from './items';
 
 /** A to-do list's data, as it was saved. */
 export const todoData = (data: Record<string, unknown>): TodoData => data as unknown as TodoData;
+
+/** The view a list's full screen opens in: the one it was left in, or the list. */
+export const fullViewOf = (data: TodoData): TodoFullView => data.fullView ?? 'list';
+
+/**
+ * Saves the view a list's full screen was left in. The view is a preference, not an edit, so it is no undo step: an undo
+ * puts back a list's fold alone (`restoredData`), and a step for it would undo nothing.
+ */
+export const saveFullView = (update: ItemActions['update'], id: string, fullView: TodoFullView): void => update({ id, data: { fullView } }, undefined, { silent: true });
 
 /** The data of a new, empty list of the user's, from the board's menus. */
 export const newTodoData = (): TodoData => ({ owner: { kind: 'user' }, lines: [] });

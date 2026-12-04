@@ -5,6 +5,7 @@ import type { NeedsYouEntry } from '../../../../shared/needs-you';
 import { needsLine } from './to-look-at';
 import { whenText, whoText } from './list-card-text';
 import { handable, isLaterRow, matchingJobs, moveTarget, ordinal, puttable } from './queue-card';
+import type { JobActions } from './QueueCard';
 
 /** The groups a full screen lists: the user's queue by kind, an agents' queue by state. */
 export type FullGroupId = 'needs' | (typeof USER_QUEUE_KINDS)[number] | 'taken' | 'waiting' | 'later' | 'done';
@@ -90,6 +91,96 @@ function matches(row: FullRow, search: string): boolean {
   const words = search.toLowerCase().split(/\s+/).filter((word) => word !== '');
   const text = `${row.entry.agent.name} ${needsLine(row.entry).line}`.toLowerCase();
   return words.every((word) => text.includes(word));
+}
+
+/**
+ * How many a group holds, as its chip, its heading and the head say it: Waiting counts its jobs alone (the ones with a
+ * place in line), never the notes among them; every other group counts its rows.
+ */
+export function groupCount(group: FullGroup): number {
+  if (group.id !== 'waiting') return group.rows.length;
+  return group.rows.filter((row) => row.kind === 'job' && row.place !== undefined).length;
+}
+
+/** A group's chip: its name and how many it holds, the number left off when it holds none (a Waiting of notes alone). */
+export function chipText(group: FullGroup): string {
+  const name = group.id === 'needs' ? 'Agents ask' : group.label.replace(', in order', '');
+  const count = groupCount(group);
+  return count === 0 ? name : `${name} ${count}`;
+}
+
+/** A group's heading in the list: its label and how many it holds, the number left off when it holds none. */
+export function headingText(group: FullGroup): string {
+  const count = groupCount(group);
+  return count === 0 ? group.label : `${group.label} · ${count}`;
+}
+
+/** The jobs as a redraw sees them: each one's place, and its last change. */
+export const jobsMark = (jobs: readonly QueueJob[]): string => jobs.map((job) => `${job.id}@${job.updatedAt}`).join(' ');
+
+/**
+ * What a redraw does about the focus a key or button moving the picked row may have lost, the jobs marked as they were
+ * when it was asked for (null: nothing asked). Lost: the row picked gets it back, and that's that. Kept, once the jobs
+ * have changed (the move came in, up or down, and the focus stayed put): nothing is left waiting, so a later redraw
+ * never takes the focus. Kept, with the jobs as they were: it waits for the change.
+ */
+export function refocusStep(asked: string | null, mark: string, lost: boolean): { focus: boolean; asked: string | null } {
+  if (asked === null) return { focus: false, asked: null };
+  if (lost) return { focus: true, asked: null };
+  return { focus: false, asked: mark === asked ? asked : null };
+}
+
+/** The full screen's hold on the focus a key or button moving the picked row may lose, from the ask to the redraw. */
+export interface Refocus {
+  /** A move, done, later, hand or drop is asked for on these jobs: the redraws after it watch the focus. Returns the ask. */
+  ask(jobs: readonly QueueJob[]): number;
+  /**
+   * What that ask's move came to. Turned down (false), the jobs stay as they were and no redraw would let the ask go, so
+   * it goes here, unless a later ask has taken its place.
+   */
+  settle(ask: number, moved: Promise<boolean> | boolean | void): Promise<void>;
+  /** A redraw, on these jobs: true when the row picked takes the focus back. Lost is read only while an ask waits. */
+  redraw(jobs: readonly QueueJob[], lost: () => boolean): boolean;
+}
+
+export function refocuser(): Refocus {
+  let asks = 0;
+  let waiting: { ask: number; mark: string } | null = null;
+  return {
+    ask(jobs) {
+      waiting = { ask: ++asks, mark: jobsMark(jobs) };
+      return asks;
+    },
+    async settle(ask, moved) {
+      if ((await moved) === false && waiting?.ask === ask) waiting = null;
+    },
+    redraw(jobs, lost) {
+      if (waiting === null) return false;
+      const step = refocusStep(waiting.mark, jobsMark(jobs), lost());
+      if (step.asked === null) waiting = null;
+      return step.focus;
+    },
+  };
+}
+
+/** An action on a row the full screen sends to the queue: a key's, or a row button's (Drop has a button, not a key). */
+export type SentAction = Exclude<FullAction, { op: 'edit' }> | { op: 'drop'; job: QueueJob };
+
+export type SentActs = Pick<JobActions, 'onMove' | 'onDone' | 'onDrop' | 'onHand' | 'onLater'>;
+
+/**
+ * Sends an action to the queue, with the refocus told. Every action that moves a row asks for the focus back, and lets
+ * the ask go when the queue turns it down. Hand moves no row (it opens Hand on and closes the full screen): it asks nothing.
+ */
+export function sendAction(action: SentAction, jobs: readonly QueueJob[], acts: SentActs, refocus: Refocus): void {
+  const { job } = action;
+  if (action.op === 'hand') return void acts.onHand?.(job);
+  const { onLater } = acts;
+  if ((action.op === 'later' || action.op === 'back') && onLater === undefined) return;
+  const asked = refocus.ask(jobs);
+  const sent =
+    action.op === 'move' ? acts.onMove(job, action.before) : action.op === 'done' ? acts.onDone(job) : action.op === 'drop' ? acts.onDrop(job) : onLater?.(job, action.op === 'later');
+  void refocus.settle(asked, sent);
 }
 
 /** The rows in the order the list draws them. */
@@ -191,9 +282,13 @@ export function standing(job: QueueJob, place: number | undefined, audience: Que
 /** An agents' queue's head: what is left to do, waiting and taken; its chips carry the rest. */
 export function headCount(jobs: readonly QueueJob[], now: Date): string {
   if (jobs.length === 0) return 'No jobs yet';
-  const at = now.toISOString();
-  const waiting = jobs.filter((job) => job.state === 'queued' && isQueueWork(job.kind) && !isPutOff(job, at)).length;
-  const taken = jobs.filter((job) => job.state === 'taken').length;
+  const groups = fullGroups(jobs, [], 'agents', now);
+  const count = (id: FullGroupId) => {
+    const group = groups.find((each) => each.id === id);
+    return group === undefined ? 0 : groupCount(group);
+  };
+  const waiting = count('waiting');
+  const taken = count('taken');
   if (waiting + taken === 0) return 'Nothing waiting';
   return [waiting > 0 && `${waiting} waiting`, taken > 0 && `${taken} taken`].filter(Boolean).join(' · ');
 }

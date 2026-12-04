@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AGENT_TILE_SIZE, overlaps, PERCH_ROOM, SPACING_GAPS, TILE_GAP, tileSlot, ZONE_PADDING, zoneHeightFor } from '../src/board-layout.ts';
 import { ARRANGE_SPACINGS } from '../src/protocol.ts';
 import { tidyLoose, tidyZone } from '../src/board-tidy.ts';
+import { tilesTop, topRow } from '../src/zone-top-row.ts';
 
 const STEP = { x: AGENT_TILE_SIZE.width + TILE_GAP, y: PERCH_ROOM + AGENT_TILE_SIZE.height + TILE_GAP };
 
@@ -76,11 +77,61 @@ describe('tidyZone', () => {
     });
   });
 
-  it('leaves a zone with no tiles as it is: there is nothing to fit it to', () => {
+  it('leaves a zone with no tiles and no row as it is: there is nothing to fit it to', () => {
     expect(tidyZone({ width: 720, height: 900 }, [], [{ x: 40, y: 40, width: 200, height: 200 }])).toEqual({
       positions: new Map(),
+      row: new Map(),
       size: { width: 720, height: 900 },
     });
+  });
+});
+
+describe('tidyZone with a top row', () => {
+  const CLOCK = { width: 256, height: 76 };
+  const QUEUE = { width: 340, height: 244 };
+  const row = [
+    { id: 'clock', ...CLOCK },
+    { id: 'queue', ...QUEUE },
+  ];
+
+  it("lays the zone's clocks, queues and to-do lists out first, in its top row, and its tiles below them", () => {
+    const tiles = [
+      { id: 'a', x: 40, y: 60 },
+      { id: 'b', x: 400, y: 60 },
+    ];
+    const tidied = tidyZone({ width: 1200, height: 400 }, tiles, [], 'normal', row);
+    const laid = topRow(row, 1200, 'normal');
+    expect(tidied.row).toEqual(laid.positions);
+    const top = tilesTop(laid, 'normal');
+    expect(tidied.positions.get('a')).toEqual({ x: SPACING_GAPS.normal.padding, y: top });
+    expect(tidied.positions.get('b')!.y).toBe(top);
+    for (const tile of tiles) {
+      const at = tidied.positions.get(tile.id)!;
+      const footprint = { ...at, y: at.y - PERCH_ROOM, width: AGENT_TILE_SIZE.width, height: AGENT_TILE_SIZE.height + PERCH_ROOM };
+      for (const item of row) expect(overlaps({ ...tidied.row.get(item.id)!, ...item }, footprint)).toBe(false);
+    }
+    expect(tidied.size.height).toBeGreaterThanOrEqual(top + AGENT_TILE_SIZE.height + SPACING_GAPS.normal.padding);
+  });
+
+  it('moves the tiles down with a row that wraps in a narrow zone', () => {
+    const tiles = [{ id: 'a', x: 40, y: 60 }];
+    const wide = tidyZone({ width: 1200, height: 400 }, tiles, [], 'normal', row);
+    const narrow = tidyZone({ width: 400, height: 400 }, tiles, [], 'normal', row);
+    expect(narrow.row.get('queue')!.y).toBeGreaterThan(wide.row.get('queue')!.y);
+    expect(narrow.positions.get('a')!.y).toBeGreaterThan(wide.positions.get('a')!.y);
+  });
+
+  it('lays out the row of a zone with no tiles, fitting its height to it', () => {
+    const tidied = tidyZone({ width: 1200, height: 100 }, [], [], 'normal', row);
+    expect(tidied.row).toEqual(topRow(row, 1200, 'normal').positions);
+    expect(tidied.size.height).toBe(SPACING_GAPS.normal.padding + QUEUE.height + SPACING_GAPS.normal.padding);
+  });
+
+  it('has no row with no clocks, queues or to-do lists, and lays tiles out as before', () => {
+    const tiles = [{ id: 'a', x: 40, y: 60 }];
+    const tidied = tidyZone({ width: 720, height: 400 }, tiles);
+    expect(tidied.row.size).toBe(0);
+    expect(tidied.positions.get('a')).toEqual(tileSlot(0, 720));
   });
 });
 

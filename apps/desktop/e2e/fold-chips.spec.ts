@@ -97,7 +97,7 @@ test('an agent that has only ended, its pane a live shell, keeps its tile and it
     await expect(tile(window)).toHaveAttribute('data-state', 'done');
     // Wake is its tile's one button, and leads its ⋯ menu.
     await expect(tile(window).getByTestId(runDesign() === 'simplified' ? 'tile-action' : 'wake')).toHaveText('Wake');
-    await tile(window).getByRole('button', { name: 'More' }).click();
+    await tile(window).getByRole('button', { name: 'More', exact: true }).click();
     await expect(window.getByRole('menuitem', { name: /^Wake/ }).first()).toBeVisible();
     await window.keyboard.press('Escape');
     await expect(chip(window)).toHaveCount(0);

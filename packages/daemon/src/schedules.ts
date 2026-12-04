@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Clock } from './clock.ts';
 import { nextRun, parseCron, type Cron, type WaitingSkips } from './cron.ts';
-import { CLOCK_RUNS_KEPT, WAITING_FOR_YOU, type AgentSchedule, type ClockChange, type ClockData, type ClockRun, type ClockRunOutcome, type ClockSkips, type ClockStatus } from './protocol.ts';
+import { BOARD_PAUSED, CLOCK_RUNS_KEPT, WAITING_FOR_YOU, type AgentSchedule, type ClockChange, type ClockData, type ClockRun, type ClockRunOutcome, type ClockSkips, type ClockStatus } from './protocol.ts';
 
 /**
  * The longest the scheduler sleeps before it looks at the clock again. Timers don't count time the machine spends
@@ -201,6 +201,11 @@ export function createScheduleHost(options: ScheduleHostOptions): ScheduleHost {
     `UPDATE clock_runs SET outcome = 'failed', reason = 'its turn never ended before the next run', finished_at = ?
      WHERE clock_id = ? AND awaits_turn = 1 AND finished_at IS NULL AND id < ?`,
   );
+  // A clock on a huddle's own board has no board of its own: it is on its huddle's.
+  const selectBoardPaused = db.prepare(
+    `SELECT 1 FROM board_items i JOIN boards b ON b.id = coalesce(i.board_id, (SELECT board_id FROM agents WHERE session_id = i.huddle))
+     WHERE i.id = ? AND b.paused_at IS NOT NULL`,
+  );
   const updateRunRow = db.prepare(
     `UPDATE clock_runs SET outcome = coalesce(?, outcome), reason = ?, session_id = ?, agent_name = ?, finished_at = ?, result = ?, flag_reason = ?, awaits_turn = coalesce(?, awaits_turn) WHERE id = ?`,
   );
@@ -248,7 +253,11 @@ export function createScheduleHost(options: ScheduleHostOptions): ScheduleHost {
     cancelTimer = clock.setTimer(tick, Math.min(Math.max(0, earliest - clock.now()), MAX_TIMER_MS));
   };
 
-  const fire = (firing: FiringClock, dueAt: number, now: number) => {
+  /**
+   * Fires the clock, or records why it skipped. A fire time that comes due on a paused board (`held`) skips, recorded
+   * and nothing more: a held clock never wakes or flags its agent, and its runs are never caught up on.
+   */
+  const fire = (firing: FiringClock, dueAt: number, now: number, held: boolean) => {
     const times = [new Date(dueAt).toISOString(), new Date(now).toISOString()] as const;
     const insert = (outcome: ClockRunOutcome, reason: string | null, sessionId: string | null = null, agentName: string | null = null, awaitsTurn = false, joins = false) =>
       (insertRun.get(firing.id, ...times, outcome, reason, sessionId, agentName, awaitsTurn ? 1 : 0, joins ? 1 : 0) as { id: number }).id;
@@ -263,6 +272,12 @@ export function createScheduleHost(options: ScheduleHostOptions): ScheduleHost {
         options.log(`clock ${firing.id}: after its run: ${(error as Error).message}`);
       }
     };
+    if (held && selectBoardPaused.get(firing.id) !== undefined) {
+      insert('skipped', BOARD_PAUSED);
+      options.log(`clock ${firing.id} skipped: its board is paused`);
+      options.onChange(firing.id);
+      return;
+    }
     if (selectRunningOf.get(firing.id) !== undefined) {
       insert('skipped', 'its last run is still going');
       options.log(`clock ${firing.id} skipped: its last run is still going`);
@@ -304,7 +319,7 @@ export function createScheduleHost(options: ScheduleHostOptions): ScheduleHost {
           due.delete(id);
           continue;
         }
-        fire(parsedRow(row), entry.at, now);
+        fire(parsedRow(row), entry.at, now, true);
       }
       // Once for however many fire times were missed, then on from now. One not yet due is worked out again too: the
       // same time unless the clock went back or the time zone changed.
@@ -394,7 +409,8 @@ export function createScheduleHost(options: ScheduleHostOptions): ScheduleHost {
       const row = selectOne.get(clockId) as ItemRow | undefined;
       if (row === undefined) return undefined;
       const now = clock.now();
-      fire(parsedRow(row), now, now);
+      // Asked for by the user, so it fires on a paused board too.
+      fire(parsedRow(row), now, now, false);
       return status(clockId) ?? undefined;
     },
 

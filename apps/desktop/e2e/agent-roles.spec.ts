@@ -150,7 +150,7 @@ test('a running agent takes a role from its tile menu at once, orchestrator amon
 
     // ⋯ › Settings › Role ▸ ticks its own (None), and a pick is the agent's role at once.
     const pick = async (role: string) => {
-      await agentTile.getByRole('button', { name: 'More' }).click();
+      await agentTile.getByRole('button', { name: 'More', exact: true }).click();
       await openSubmenu(window, tileGroup('Settings'));
       await openSubmenu(window, 'Role');
       await window.getByRole('menuitem', { name: role, exact: true }).click();
@@ -187,7 +187,7 @@ test("Role ▸ With its template ▸ gives a running agent the role and sends it
     await spawnAgent(window, 'monorepo', 'Plan the release');
     const agentTile = tile(window).filter({ hasText: 'Plan the release' });
 
-    await agentTile.getByRole('button', { name: 'More' }).click();
+    await agentTile.getByRole('button', { name: 'More', exact: true }).click();
     await openSubmenu(window, tileGroup('Settings'));
     await openSubmenu(window, 'Role');
     // The Role menu under it has an Implementer row of its own, which gives the role without the template. The row is

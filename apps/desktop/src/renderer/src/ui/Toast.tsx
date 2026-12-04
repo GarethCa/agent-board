@@ -16,6 +16,8 @@ export interface ToastOptions {
    */
   /** `keepsOpen`: pressing it doesn't dismiss the toast, for one that puts away only what its action dealt with. */
   action?: { label: string; onClick(): void; shortcut?: string; icon?: ReactNode; keepsOpen?: boolean };
+  /** A second, quieter action before it, such as Go there beside Undo. Taking it dismisses the toast. */
+  secondary?: { label: string; onClick(): void };
   /** False for a toast with no ×: one that goes by itself, and its action, are enough. */
   dismissible?: boolean;
   /** Stays until dismissed, as an error does, for a toast that says what mode the app is in. */
@@ -114,6 +116,7 @@ export function ToastView({
   message,
   tone = 'info',
   action,
+  secondary,
   dismissible = true,
   onDismiss,
   preview,
@@ -129,6 +132,19 @@ export function ToastView({
         {message}
       </span>
       <span className="ui-toast-actions">
+        {secondary !== undefined && (
+          <Button
+            size="sm"
+            variant="ghost"
+            data-preview={preview}
+            onClick={() => {
+              onDismiss();
+              secondary.onClick();
+            }}
+          >
+            {secondary.label}
+          </Button>
+        )}
         {action !== undefined && (
           <Button
             size="sm"

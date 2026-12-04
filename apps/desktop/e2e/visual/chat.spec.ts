@@ -6,7 +6,7 @@ import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from 
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
 import { crowdedPanel, LONG } from '../master-helpers.ts';
-import { SHOT, needsBaselines, PACK_SHOTS, pinChatTimes } from './shared.ts';
+import { SHOT, needsBaselines, PACK_SHOTS, pinChatTimes, scrolledToEnd } from './shared.ts';
 import { showTileParts } from '../settings-helpers.ts';
 
 test.use({ viewport: null });
@@ -110,10 +110,12 @@ for (const style of ['Cards', 'Timeline', 'Status line'] as const) {
         await pinRandomText(window);
         await pinChatTimes(window);
         restorePointer = await ignorePointer(window);
-        await settle(window);
         // Its chat at its end, where it follows the conversation to, the usage limit's row in view.
         const log = panel.getByTestId('chat-view');
         await expect.poll(() => log.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeLessThanOrEqual(1);
+        // Then held at its very end, so a row that grew after the follow on a slow frame doesn't shift the shot a pixel.
+        await scrolledToEnd(log);
+        await settle(window);
         await expect.soft(panel).toHaveScreenshot(`${shots[1]}.png`, SHOT);
         await restorePointer();
       } finally {

@@ -13,7 +13,7 @@ const terminalKey = process.platform === 'darwin' ? 'Meta+Alt+t' : 'Control+Shif
 
 const header = (window: Page) => sessionWindow(window).locator('.session-window-head');
 const view = (window: Page) => header(window).getByRole('group', { name: 'View' });
-const picked = (window: Page, name: 'Chat' | 'Timeline' | 'Terminal') => expect(view(window).getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+const picked = (window: Page, name: 'Chat' | 'Timeline' | 'Terminal') => expect(view(window).getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
 
 test("an agent's window opens on its chat, and the header's switch and ⌥⌘T reach its live terminal and back", async () => {
   const { dir, repo, env } = scratch('waiting');
@@ -30,7 +30,7 @@ test("an agent's window opens on its chat, and the header's switch and ⌥⌘T r
     // are in ⋯.
     await expect(header(window).getByTestId('session-window-zone')).toHaveText('monorepo');
     await expect(header(window).getByTestId('status-mark')).toBeVisible();
-    await expect(header(window).getByRole('button', { name: 'More' })).toBeVisible();
+    await expect(header(window).getByRole('button', { name: 'More', exact: true })).toBeVisible();
     for (const shown of ['Minimise session window', 'Restore session window', 'Close session window']) {
       await expect(header(window).getByRole('button', { name: shown })).toBeVisible();
     }
@@ -73,7 +73,7 @@ test("an agent's window opens on its chat, and the header's switch and ⌥⌘T r
     await picked(window, 'Timeline');
 
     // ⋯ is the agent's menu, with Pop out, and Stop session above Delete; Close closes the window and the agent keeps running.
-    await header(window).getByRole('button', { name: 'More' }).click();
+    await header(window).getByRole('button', { name: 'More', exact: true }).click();
     const menu = window.getByRole('menu');
     await expect(menu.getByRole('menuitem', { name: 'Pop out', exact: true })).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: /^Stop session/ })).toBeVisible();
@@ -163,7 +163,7 @@ test("the header's one action stops a step with ⌘. and wakes a paused agent, a
     await spawnAgent(window, 'monorepo', 'Run the tests');
     await tile(window).dblclick();
     await view(window).getByRole('button', { name: 'Terminal' }).click();
-    const more = header(window).getByRole('button', { name: 'More' });
+    const more = header(window).getByRole('button', { name: 'More', exact: true });
     const menu = window.getByRole('menu');
 
     // Working: Stop, and ⌘. pressed in the window (Playwright's press, which macOS's own cancel never sees) stops the step;
@@ -229,7 +229,7 @@ test("the header shows a long name, keeps its buttons in view, and Tab reaches e
     await window.mouse.move(2, 2);
     await expect(sessionWindow(window).getByRole('heading')).toHaveText(longName);
     for (const name of ['More', 'Minimise session window', 'Close session window']) {
-      await expect(header(window).getByRole('button', { name })).toBeVisible();
+      await expect(header(window).getByRole('button', { name, exact: true })).toBeVisible();
     }
 
     // ⌘. stops the step.

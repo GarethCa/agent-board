@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
 import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
@@ -20,9 +20,11 @@ const TILE_SHOTS = [
   { design: 'classic', prefix: 'shelf-huddles', tileDesign: 'shelf' },
 ] as const;
 
+const crewOf = (window: Page, name: string) => window.getByTestId(`huddle-${name}`).getByTestId('huddle-crew');
+
 for (const { design, prefix, tileDesign } of TILE_SHOTS) {
   for (const { theme, suffix } of THEMES) {
-    test(`a huddle's tile: its chat's agent tile with its issue in its about line and one ask, at rest, needing you, ready to merge and merged, ${tileDesign ?? design}, ${theme}`, async () => {
+    test(`a huddle's tile: its chat's agent tile with its issue in its about line and one ask, at rest, needing you, ready to merge and merged, and its crew row of none, three and six helpers, ${tileDesign ?? design}, ${theme}`, async () => {
       needsBaselines(`${prefix}${suffix}`);
       const dataDir = tempDataDir();
       const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('huddle-gallery'));
@@ -37,7 +39,14 @@ for (const { design, prefix, tileDesign } of TILE_SHOTS) {
         const gallery = window.getByTestId('huddle-gallery');
         // Each design draws a huddle as its chat's agent tile, a helper's ask rolled up on it: who asks and what, in a line
         // that keeps its room, and a button that answers that helper.
-        await expect(gallery.locator('[data-huddle]')).toHaveCount(4);
+        await expect(gallery.locator('[data-huddle]')).toHaveCount(6);
+        // Its helpers as robots before its button: needing you, the one that asks and a "+2" beside Answer; none with no
+        // helpers; six, two robots and a "+4".
+        await expect(crewOf(window, 'needs-you').getByTestId('huddle-crew-robot')).toHaveCount(1);
+        await expect(crewOf(window, 'needs-you').getByTestId('huddle-crew-robot')).toHaveAttribute('data-state', 'you');
+        await expect(window.getByTestId('huddle-no-helpers').getByTestId('huddle-crew')).toHaveCount(0);
+        await expect(crewOf(window, 'six-helpers').getByTestId('huddle-crew-robot')).toHaveCount(2);
+        await expect(crewOf(window, 'six-helpers').locator('[data-crew-more="full"]')).toHaveText('+4');
         const needsYou = window.getByTestId('huddle-needs-you');
         // Classic's own tile, not a glance design drawn over it.
         const classic = design === 'classic' && tileDesign === undefined;
@@ -74,6 +83,12 @@ for (const { design, prefix, tileDesign } of TILE_SHOTS) {
           const act = (await needsYou.getByTestId('tile-act').boundingBox())!;
           expect(line.y + line.height).toBeLessThanOrEqual(mark.y);
           expect(Math.abs(act.y + act.height / 2 - (mark.y + mark.height / 2))).toBeLessThan(mark.height / 2);
+          // Squeezed, its time gives way before its state word: the word is cut only once its time has gone.
+          const squeeze = await needsYou.getByTestId('tile-mark').evaluate((mark) => {
+            const word = mark.querySelector('.hybrid-tile-word')!;
+            return { word: word.clientWidth, wordText: word.scrollWidth, when: mark.querySelector('.hybrid-tile-when')?.clientWidth ?? 0 };
+          });
+          expect.soft(squeeze.wordText <= squeeze.word || squeeze.when === 0, JSON.stringify(squeeze)).toBe(true);
         }
         await expect.soft(gallery).toHaveScreenshot(`${prefix}${suffix}.png`, SHOT);
       } finally {
@@ -94,6 +109,7 @@ for (const { design, zoomed } of DESIGNS) {
         const gallery = window.getByTestId('huddle-board-gallery');
         await gallery.scrollIntoViewIfNeeded();
         await expect(gallery.getByTestId('huddle-board-crumb')).toContainText('ACME-726');
+        await expect(gallery.getByTestId('huddle-board-back')).toHaveText('My board');
         await expect(gallery.getByTestId('huddle-board-watches').getByTestId('huddle-watch-icon')).toHaveCount(2);
         await expect(gallery.getByTestId('huddle-board-chat').getByTestId('huddle-board-open')).toHaveText('Open');
         await expect(gallery.getByTestId('huddle-board-chat').getByRole('textbox', { name: 'Message to the agent' })).toHaveAttribute('placeholder', 'Message the huddle…');
@@ -114,7 +130,7 @@ for (const { design, zoomed } of DESIGNS) {
 }
 
 for (const { theme, suffix } of THEMES) {
-  test(`a huddle pop-up's one row of tabs: its Board, its chat underlined as the tab it came from, its helpers, the one that asks amber, the reviewer on with its ⋯; and the row folded into "+n", ${theme}`, async () => {
+  test(`a huddle pop-up's one row of tabs: its Board, its chat underlined as the tab it came from, a tab for each helper with the ended one last, the one that asks amber, the reviewer on with its ⋯ and no ×; and the row folded into "+n", ${theme}`, async () => {
     needsBaselines(`huddle-popup-row${suffix}`);
     const dataDir = tempDataDir();
     const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('huddle-popup-row-gallery'));
@@ -125,6 +141,8 @@ for (const { theme, suffix } of THEMES) {
       const narrow = gallery.getByTestId('huddle-popup-row-narrow');
       const tab = (row: typeof wide, key: string) => row.locator(`[data-testid="session-tab"][data-tab="${key}"]`);
       await expect(wide.getByTestId('session-tab')).toHaveCount(5);
+      expect(await wide.getByTestId('session-tab').evaluateAll((tabs) => tabs.map((each) => each.getAttribute('data-tab')))).toEqual(['board', 'huddle-you', 'huddle-you-build', 'huddle-you-review', 'huddle-you-design']);
+      await expect(wide.getByRole('button', { name: /^Close / })).toHaveCount(0);
       await expect(tab(wide, 'huddle-you-review')).toHaveAttribute('data-active', 'true');
       await expect(tab(wide, 'huddle-you-review').getByTestId('agent-popup-tab-more')).toBeVisible();
       await expect(tab(wide, 'huddle-you')).toHaveAttribute('data-from', 'true');

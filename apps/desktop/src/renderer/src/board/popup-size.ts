@@ -77,6 +77,31 @@ export function popupSize(room: Size, saved: Size | null, { split = false, fill 
   return { width, height: fit.height };
 }
 
+/** A box in the window, in CSS px: where it starts and how big it is. */
+export interface Box extends Size {
+  x: number;
+  y: number;
+}
+
+/**
+ * Where a pop-up of `size` sits in `room` (the room's box in the window): centred, its edges on whole pixels of the
+ * window, and inside the room's whole pixels. Centring alone puts it on a half pixel when the room is an odd number of
+ * pixels wider or taller, and a half pixel softens its text and resamples its terminal. Its place is from the room's
+ * own corner.
+ */
+export function placePopup(room: Box, size: Size): Box {
+  const along = (start: number, span: number, want: number) => {
+    const first = Math.ceil(start);
+    const last = Math.floor(start + Math.max(0, span));
+    const length = Math.max(0, Math.min(Math.floor(want), last - first));
+    const at = clamp(Math.round(start + (span - length) / 2), first, last - length);
+    return { offset: Math.max(0, at - start), length };
+  };
+  const across = along(room.x, room.width, size.width);
+  const down = along(room.y, room.height, size.height);
+  return { x: across.offset, y: down.offset, width: across.length, height: down.length };
+}
+
 /**
  * Its size as `edge` is dragged by (dx, dy) from where the drag started, at `start`. It stays centred, so an edge moved
  * by a pixel grows or shrinks it by two, the far edge moving with it.

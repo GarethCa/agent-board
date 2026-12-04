@@ -88,6 +88,8 @@ import {
   editShape,
   exportDiagram,
   moveTile,
+  moveToBoard,
+  undoMoveToBoard,
   removeConnector,
   removeNote,
   deleteItem,
@@ -602,7 +604,7 @@ export const BOARD_MCP_TOOLS: Tool[] = [
   },
   {
     name: 'queue_new',
-    description: 'Put a new queue beside your tile: jobs for the agents of its zone (every agent, if it is loose) to take one at a time, and info to read; with for_user, a queue of things for the user to look at, which no agent takes from.',
+    description: "Put a new queue in your zone's top row (beside your tile when you are loose): jobs for the agents of its zone (every agent, if it is loose) to take one at a time, and info to read; with for_user, a queue of things for the user to look at, which no agent takes from.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -670,7 +672,7 @@ export const BOARD_MCP_TOOLS: Tool[] = [
   {
     name: 'remind',
     description:
-      'Add to-dos for the user to your to-do list, under your tile (made by your first): things only they can do, such as ' +
+      "Add to-dos for the user to your to-do list, in your zone's top row (made by your first): things only they can do, such as " +
       'sending a pull request for approval. Nothing is done for them, and nothing tells you when they tick one: ' +
       'remind_read with mine shows which are done. For questions they answer together, use steps_new.',
     inputSchema: {
@@ -797,7 +799,7 @@ export const BOARD_MCP_TOOLS: Tool[] = [
   {
     name: 'clock_add',
     description:
-      'Add a clock of your own, beside your tile: at each fire time of cron (five fields, local time) it messages you with ' +
+      "Add a clock of your own, in your zone's top row: at each fire time of cron (five fields, local time) it messages you with " +
       'prompt, and keeps your final message in its run history. after says what it does with you once each run is over: ' +
       'hibernate pauses you until the next run, which wakes you in the same conversation; idle (the default) leaves you at ' +
       'your prompt. With template it starts from a saved clock template, whose cron and prompt stand unless given.',
@@ -1265,11 +1267,17 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
     description:
       'Move a tile (an agent, a shell, or you) or a note, as dragging it would: into a zone ' +
       "or a group you made, exactly at a place (on the zone's grid) or beside another, what is in the way moving aside. " +
-      "A note, shape or card also goes onto a huddle's own board (to its chat's ref, with at or near) and back off it (to a zone or board, with at or near); a tile stays on the main board.",
+      "A note, shape or card also goes onto a huddle's own board (to its chat's ref, with at or near) and back off it (to a zone or board, with at or near). " +
+      'With board, it (or a whole zone) goes to another board with its crew, clear of what is there, and the lines it would leave joining two boards are removed; ' +
+      'undo, with the undo that move gave, puts it back.',
     inputSchema: {
       type: 'object',
-      properties: { tile: { type: 'string', description: 'The tile or note, by ref (agent:9c1e, shell:07bd, item:31f0) or name.' }, ...PLACE_PROPERTIES },
-      required: ['tile'],
+      properties: {
+        tile: { type: 'string', description: 'The tile or note, by ref (agent:9c1e, shell:07bd, item:31f0) or name; with board, a zone too.' },
+        ...PLACE_PROPERTIES,
+        board: { type: 'string', description: 'Another board, by name or id, to move it to: not with to, at, near or side.' },
+        undo: { type: 'string', description: 'The undo a move to another board gave: puts it back. Takes nothing else.' },
+      },
       additionalProperties: false,
     },
   },
@@ -2291,7 +2299,18 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     return perBoard(new BoardRefs(board), scope, (refs) => edgesView(refs), (refs) => refs.board.edges.length).text;
   },
   remove_edge: async (session, args) => (await removeEdge(session, stringArg(args, 'edge'))).text,
-  move: async (session, args) => (await moveTile(session, stringArg(args, 'tile'), placeArgs(args))).text,
+  move: async (session, args) => {
+    const undo = stringArg(args, 'undo', true);
+    if (undo !== undefined) {
+      if (Object.keys(args).some((name) => name !== 'undo')) throw new BoardError('undo takes nothing else: it puts back the move that gave it');
+      return (await undoMoveToBoard(session, undo)).text;
+    }
+    const board = stringArg(args, 'board', true);
+    const place = placeArgs(args);
+    if (board === undefined) return (await moveTile(session, stringArg(args, 'tile'), place)).text;
+    if (Object.values(place).some((value) => value !== undefined)) throw new BoardError('board takes no to, at, near or side: it places what moves clear of what is there');
+    return (await moveToBoard(session, stringArg(args, 'tile'), board, 'mcp')).text;
+  },
   arrange: async (session, args) =>
     (
       await arrangeZone(session, stringArg(args, 'zone', true), {

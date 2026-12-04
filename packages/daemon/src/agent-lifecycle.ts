@@ -205,6 +205,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   const updateBypass = db.prepare('UPDATE agents SET codex_bypass_hook_trust = ? WHERE session_id = ?');
   // One statement for all three, so whatever wakes or closes a paused agent also forgets the fold that paused it.
   const updateHibernated = db.prepare('UPDATE agents SET hibernated_at = ?, hibernated_by = ?, hibernated_fold = ? WHERE session_id = ?');
+  const clearBoardPause = db.prepare('UPDATE agents SET board_pause = NULL WHERE session_id = ? AND hibernated_at IS NOT NULL');
   /** Live Codex agents running with the bypass flag, watched for project config appearing. */
   const guards = new Map<string, CodexConfigGuard>();
   const remove = db.prepare('DELETE FROM agents WHERE session_id = ?');
@@ -378,7 +379,8 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
     }
     subagents.set(sessionId, []);
     hookStates.relaunched(sessionId);
-    // Whatever started it, it is awake now.
+    // Whatever started it, it is awake now: woken, it is no longer one its board's pause paused, and stays awake.
+    clearBoardPause.run(sessionId);
     updateHibernated.run(null, null, null, sessionId);
     // A resume after a restart is normal and says nothing. Only a conversation really lost says so: an agent that never
     // had a turn has nothing to lose.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capBites, clampPopup, dragPopup, fitPopup, parsePopupSize, POPUP_CAP, POPUP_LAPTOP, POPUP_MIN, POPUP_SIZE_KEY, popupRoom, popupSize, readPopupSize, splitPopupSize, writePopupSize } from './popup-size';
+import { capBites, clampPopup, dragPopup, fitPopup, parsePopupSize, placePopup, POPUP_CAP, POPUP_LAPTOP, POPUP_MIN, POPUP_SIZE_KEY, popupRoom, popupSize, readPopupSize, splitPopupSize, writePopupSize } from './popup-size';
 
 // The room each board leaves the pop-up: the board less the 16px margin round it.
 const LAPTOP = { width: 1408, height: 828 };
@@ -222,5 +222,38 @@ describe('on a wide screen the pop-up stops at 1600px, unless set to fill it', (
       }
     }
     expect(popupSize(AT, null, { split: true })).toEqual(AT);
+  });
+});
+
+describe('the pop-up sits on whole pixels of the window, where its text and its terminal are drawn sharp', () => {
+  const sharp = (room: { x: number; y: number }, place: { x: number; y: number; width: number; height: number }) =>
+    [room.x + place.x, room.y + place.y, place.width, place.height].every(Number.isInteger);
+
+  it('centred in a room an odd number of pixels wider than it, it rounds to a whole pixel rather than a half', () => {
+    // A 3440px window's room, 16px in, the 16:10 fit 1213px narrower.
+    const room = { x: 16, y: 52, ...ULTRAWIDE };
+    const place = placePopup(room, { width: 2195, height: 1348 });
+    expect(place).toEqual({ x: 607, y: 0, width: 2195, height: 1348 });
+    expect(sharp(room, place)).toBe(true);
+  });
+
+  it('in a room that starts part-way through a pixel, its edges still land on whole pixels of the window', () => {
+    const room = { x: 16.5, y: 40.25, width: 1407.5, height: 827.75 };
+    const place = placePopup(room, { width: 1200, height: 750 });
+    expect(sharp(room, place)).toBe(true);
+    // Still centred, to within a pixel.
+    expect(Math.abs(place.x - (room.width - place.width) / 2)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(place.y - (room.height - place.height) / 2)).toBeLessThanOrEqual(0.5);
+  });
+
+  it('a size of part of a pixel, such as a split filling a room of part of a pixel, is whole and never wider than the room', () => {
+    const room = { x: 16, y: 52, width: 1407.5, height: 827.5 };
+    const place = placePopup(room, splitPopupSize(room));
+    expect(place).toEqual({ x: 0, y: 0, width: 1407, height: 827 });
+    expect(sharp(room, place)).toBe(true);
+  });
+
+  it('never runs negative where there is no room', () => {
+    expect(placePopup({ x: 0, y: 0, width: -4, height: 0 }, { width: 560, height: 360 })).toEqual({ x: 0, y: 0, width: 0, height: 0 });
   });
 });

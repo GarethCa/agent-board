@@ -599,6 +599,8 @@ describe('laying out the board from the command line', () => {
     await usage(['move', 'a', '--side', 'right'], '--side is only with --near');
     await usage(['move', 'a', '--near', 'b', '--side', 'under'], '--side must be below, right, left, above');
     await usage(['move', 'a', '--near', 'b', '--at', '1,2'], 'give --at or --near, not both');
+    await usage(['move', 'a', '--board', 'Side', '--at', '1,2'], '--board takes no --to, --at, --near or --side');
+    await usage(['move', '--undo', 'mv_1', '--board', 'Side'], '--undo takes only the undo a move to another board printed');
     await usage(['arrange', '--by', 'mood'], '--by must be issue, role, state');
     await usage(['arrange', '--layout', 'spiral'], '--layout must be rows, columns, cards, grid, wrap, masonry, treemap');
     await usage(['arrange', 'a', 'b'], 'give at most one zone ref');
@@ -628,6 +630,26 @@ describe('laying out the board from the command line', () => {
     await usage(['note', 'add', '--size', '300x200', '--', 'hi'], '--size is only for `note edit`');
     await usage(['note', 'edit', 'item:1', '--near', 'a'], '--near is only for `note add`');
     await usage(['note', 'remove'], 'give one note ref');
+  });
+
+  it('moves a zone to another board with what is in it, its agents still running, and says which lines it removed', async () => {
+    const { env, client, web, fixTests, edge } = await board();
+    const side = await client.call('boards.create', { name: 'Side' });
+    const moved = await run(env, 'move', ref('zone', web.id), '--board', 'side');
+    expect(moved).toMatchObject({ code: 0, err: '' });
+    expect(moved.out).toContain(`Moved ${ref('zone', web.id)} web and 2 more to Side.`);
+    expect(moved.out).toContain(`Removed ${ref('edge', edge.id)}, as its ends are on two boards now.`);
+    const agent = (await client.call('agent.list')).find((each) => each.sessionId === fixTests.sessionId)!;
+    expect(agent).toMatchObject({ boardId: side.id, zoneId: web.id, state: 'waiting' });
+    expect((await client.call('flowEdge.list')).some((each) => each.id === edge.id)).toBe(false);
+    // The output says how to put it back, and that puts back the zone and the edge.
+    const token = /agent-board move --undo (mv_\S+)/.exec(moved.out)?.[1];
+    expect(token).toBeDefined();
+    expect(await run(env, 'move', '--undo', token!)).toMatchObject({ code: 0, out: 'Put back 3 on the boards they came from.\n' });
+    expect((await client.call('agent.list')).find((each) => each.sessionId === fixTests.sessionId)).toMatchObject({ boardId: expect.not.stringMatching(side.id), zoneId: web.id });
+    expect((await client.call('flowEdge.list')).some((each) => each.id === edge.id)).toBe(true);
+    expect(await run(env, 'move', '--undo', token!)).toMatchObject({ code: 1, err: expect.stringContaining('too old to put back, or already was') });
+    expect(await run(env, 'move', ref('zone', web.id), '--board', 'Nowhere')).toMatchObject({ code: 1, err: expect.stringContaining('no board is called "Nowhere"') });
   });
 
   it('arranges the whole board, its zones and loose tiles, and arranged, moves nothing', async () => {

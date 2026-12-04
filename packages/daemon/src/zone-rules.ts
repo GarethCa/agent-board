@@ -11,6 +11,7 @@ import { startedByHand, type Agent, type BoardItem, type DaemonCall, type Daemon
 import type { RpcHandlers } from './rpc.ts';
 import { STAGE_BOARD_KIND } from './stage-board.ts';
 import { atRest, DONE_LINE_KIND, doneLineData, hasEnded, spineViewKey } from './zone-clean-up.ts';
+import { TOP_ROW_KINDS } from './zone-top-row.ts';
 import type { ZoneTable } from './zones.ts';
 
 /** How long after the last change a zone waits to be laid out again: a burst of changes is laid out once. */
@@ -51,12 +52,13 @@ const agentInputs = (agent: Agent, spines: ReadonlySet<string> = new Set(), fold
   };
 };
 const shellInputs = (shell: Shell): Seen => ({ zoneId: shell.zoneId, shape: JSON.stringify([shell.name]) });
-const clockInputs = (item: BoardItem): Seen => ({ zoneId: item.zoneId, shape: JSON.stringify([item.width, item.height, item.rotation]) });
+/** A clock, queue or to-do list goes in its zone's top row, at its size, unless the user dragged it out of it. */
+const rowItemInputs = (item: BoardItem): Seen => ({ zoneId: item.zoneId, shape: JSON.stringify([item.width, item.height, item.rotation, item.data.placedByHand === true]) });
 /** A stage board is in the rule's way where it is, at its size, and takes the agents it holds out of the rule's hands. */
 const stageInputs = (item: BoardItem): Seen => ({ zoneId: item.zoneId, shape: JSON.stringify([item.x, item.y, item.width, item.height, item.data]) });
-/** What the rule lays out by of an item, for the kinds it reads: an agent's clock, and a stage board. */
+/** What the rule lays out by of an item, for the kinds it reads: a clock, queue or to-do list, and a stage board. */
 const itemInputs = (item: BoardItem): Seen | null =>
-  item.kind === 'clock' ? clockInputs(item) : item.kind === STAGE_BOARD_KIND ? stageInputs(item) : null;
+  TOP_ROW_KINDS.includes(item.kind) ? rowItemInputs(item) : item.kind === STAGE_BOARD_KIND ? stageInputs(item) : null;
 const zoneInputs = (zone: Zone): Seen => ({
   zoneId: zone.id,
   shape: JSON.stringify([zone.layoutRule, zone.spacing, zone.width, zone.folded, zone.handPlaced, zone.placements]),
@@ -93,8 +95,8 @@ export function zonesChangedBy(event: DaemonEvent, inputs: RuleInputs, spines?: 
       return inputs.has(key) ? zones(heard(inputs, key, undefined)) : [];
     }
     case 'item.updated': {
-      // Of the board's items, only a clock an agent made is laid out with its crew, and a stage board holds agents out of
-      // it; the rest are in the way, wherever.
+      // Of the board's items, a clock, queue or to-do list goes in the zone's top row, and a stage board holds agents out
+      // of it; the rest are in the way, wherever.
       const seen = itemInputs(event.item);
       return seen === null ? [] : zones(heard(inputs, `item:${event.item.id}`, seen));
     }

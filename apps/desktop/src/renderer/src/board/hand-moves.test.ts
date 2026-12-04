@@ -129,6 +129,10 @@ describe('a Clean up of a zone', () => {
     expect(zoneTidy({ layoutMode: 'shelves', layoutRule: 'spine' })).toBeUndefined();
   });
 
+  it("lays a zone in clusters out afresh, letting go of what the user placed in it", () => {
+    expect(zoneTidy({ layoutMode: 'clusters', layoutRule: 'off' })).toEqual({ kind: 'clusters' });
+  });
+
   it('says what it did', () => expect(cleanUpMessage('Crew', 3, 1)).toBe('Cleaned up Crew · 3 moved · 1 to Done'));
   it('says where a ticket moved to Done by hand went', () => expect(movedToDoneMessage('Crew')).toBe("Moved to Crew's Done line"));
 });

@@ -1,8 +1,9 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
+import { AGENT_TILE_SIZE, SPACING_GAPS } from '@agent-board/daemon/board-layout';
 import { STICKY_SIZE, type BoardItem } from '@agent-board/daemon/protocol';
+import { topRowGap } from '@agent-board/daemon/zone-top-row';
 import { agents, launch, openSubmenu, spawnAgent, tile, zoneNamed, zones } from './agent-helpers.ts';
 import { drag, tokenOf, untilStill, withDaemon } from './board-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
@@ -14,6 +15,11 @@ import { scratch } from './scratch.ts';
 type Rect = { x: number; y: number; width: number; height: number };
 
 const overlap = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+/** The pairs of `places` that overlap, by name. */
+const overlapping = (places: Record<string, Rect>): string[] => {
+  const named = Object.entries(places);
+  return named.flatMap(([a, at], index) => named.slice(index + 1).filter(([, bt]) => overlap(at, bt)).map(([b]) => `${a} on ${b}`));
+};
 
 /** The zone's lead tile and its items, by name, relative to the zone. */
 async function placesIn(window: Page, zoneId: string, ids: Record<string, string>): Promise<Record<string, Rect>> {
@@ -90,19 +96,25 @@ test("arrange places a zone's to-do down the side as its menu says, the agent's 
       return placesIn(window, zone!.id, ids);
     };
     const once = await arrange();
+    const { spacing } = (await zones(window))[0]!;
     // The sticky stays; the lead's note and file in its lane after its tile; the queues and the clock on
-    // rows under the lead; the to-do in a column right of all of them.
+    // the zone's top row, above the lead, stepping past the sticky (on the first line, or on the next one, a gap under
+    // that line's items); the to-do in a column right of the lead's lane.
     expect(once.sticky).toEqual(before.sticky);
     for (const name of ['note', 'file']) {
       expect(once[name]!.y).toBe(once.lead!.y);
       expect(once[name]!.x).toBeGreaterThanOrEqual(once.lead!.x + once.lead!.width);
     }
-    expect(once.queue!.y).toBe(once.later!.y);
-    for (const name of ['queue', 'later', 'clock']) expect(once[name]!.y).toBeGreaterThan(once.lead!.y + AGENT_TILE_SIZE.height);
-    for (const name of ['lead', 'note', 'file', 'queue', 'later', 'clock']) expect(once.todo!.x).toBeGreaterThanOrEqual(once[name]!.x + once[name]!.width);
+    const inRow = ['queue', 'later', 'clock'];
+    const top = Math.min(...inRow.map((name) => once[name]!.y));
+    const firstLine = inRow.filter((name) => once[name]!.y === top);
+    const nextLine = Math.max(...firstLine.map((name) => once[name]!.y + once[name]!.height)) + topRowGap(spacing);
+    for (const name of inRow) expect([top, nextLine], name).toContain(once[name]!.y);
+    for (const name of ['queue', 'later', 'clock']) expect(once[name]!.y + once[name]!.height).toBeLessThanOrEqual(once.lead!.y);
+    for (const name of ['lead', 'note', 'file']) expect(once.todo!.x).toBeGreaterThanOrEqual(once[name]!.x + once[name]!.width);
     // Nothing on top of anything, and the zone holds all of it.
     const rects = Object.values(once);
-    rects.forEach((a, index) => rects.slice(index + 1).forEach((b) => expect(overlap(a, b)).toBe(false)));
+    expect(overlapping(once)).toEqual([]);
     const fitted = (await zones(window))[0]!;
     for (const rect of rects) expect(rect.x + rect.width).toBeLessThanOrEqual(fitted.width);
     const map = await withDaemon(dataDir, (client) => client.call('orchestrator.map', { zoneId: zone!.id }));
@@ -136,20 +148,26 @@ test("arrange places a zone's to-do down the side as its menu says, the agent's 
     const dragged = await placesIn(window, zone!.id, ids);
     expect(dragged.queue!.y).toBeGreaterThan(once.queue!.y);
 
-    // Arrange may lay out anything again, but the shape holds: the queue stays where it was dropped, the lead and the
-    // sticky don't move, the note and file keep the lead's lane, the to-do stays down the side, and nothing overlaps.
+    // Arrange may lay out anything again, but the shape holds: the queue stays where it was dropped, and the sticky
+    // doesn't move. The queue was dropped into the lead's space, and the top row steps round it (a line it leaves no room
+    // on goes under it), so the lead keeps its x and moves down just far enough to stay clear of what is above it, a lane
+    // gap under the lowest. The note and file keep the lead's lane, the to-do stays down the side, and nothing overlaps.
     // Without the queue the row under the top row is narrower, so the lane and the side column may come in.
     const again = await arrange();
     expect(again.queue).toEqual(dragged.queue);
-    for (const name of ['lead', 'sticky']) expect(again[name]).toEqual(once[name]);
+    expect(again.sticky).toEqual(once.sticky);
+    expect(again.lead!.x).toBe(once.lead!.x);
+    const aboveLead = Math.max(...['queue', 'later', 'clock'].map((name) => again[name]!.y + again[name]!.height));
+    expect(again.lead!.y).toBeCloseTo(aboveLead + SPACING_GAPS[spacing].lane, 5);
     for (const name of ['note', 'file']) {
       expect(again[name]!.y).toBe(again.lead!.y);
       expect(again[name]!.x).toBeGreaterThanOrEqual(again.lead!.x + again.lead!.width);
     }
-    expect(again.todo!.y).toBe(once.todo!.y);
-    for (const name of ['lead', 'note', 'file', 'later', 'clock']) expect(again.todo!.x).toBeGreaterThanOrEqual(again[name]!.x + again[name]!.width);
-    const after = Object.values(again);
-    after.forEach((a, index) => after.slice(index + 1).forEach((b) => expect(overlap(a, b)).toBe(false)));
+    // The side column starts level with the lead, as it did the first time.
+    expect(once.todo!.y).toBe(once.lead!.y);
+    expect(again.todo!.y).toBe(again.lead!.y);
+    for (const name of ['lead', 'note', 'file']) expect(again.todo!.x).toBeGreaterThanOrEqual(again[name]!.x + again[name]!.width);
+    expect(overlapping(again)).toEqual([]);
     // Arranged once more, nothing moves.
     expect(await arrange()).toEqual(again);
   } finally {

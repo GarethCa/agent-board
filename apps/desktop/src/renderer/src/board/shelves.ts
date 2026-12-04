@@ -1,18 +1,21 @@
-// Drawing a zone laid out by status (`Zone.layoutMode`). On shelves: its pinned leads and shells in the head row, every
+// Drawing a zone laid out by status (`Zone.layoutMode`). Either way, its clocks, queues and to-do lists first, in its
+// top row, and everything else under it. On shelves: its pinned leads and shells in the head row, every
 // other agent folded into its stack's card on a shelf, and the stack the user opened fanned out below the shelves. In
 // clusters: the same head row, then each unit of work's tiles drawn together, Done's folded behind one line. Only the
-// nodes as drawn change: no tile's saved place is touched, so a zone set back to free shows as it was. Pure, so it is
-// unit-tested.
-import { inFreeArea, layoutClusters, layoutShelves, tileStep, type ClusterLayout, type ShelfCluster, type ShelfLayout, type ShelfStack } from '@agent-board/daemon/shelf-layout';
-import type { Agent, NeedsYouShows, ZoneLayout } from '@agent-board/daemon/protocol';
+// nodes as drawn change: no tile's or item's saved place is touched, so a zone set back to free shows as it was.
+// Pure, so it is unit-tested.
+import { layoutShelves, tileStep, type ShelfLayout, type ShelfStack } from '@agent-board/daemon/shelf-layout';
+import { droppedCluster, droppedTile, layoutClusters, type ClusterLayout, type ShelfCluster } from '@agent-board/daemon/cluster-layout';
+import { NO_CLUSTER_PLACES, type Agent, type ClusterPlaces, type ClusterSlot, type ClusterStyle, type NeedsYouShows, type Zone, type ZoneLayout } from '@agent-board/daemon/protocol';
 import { isLead } from '@agent-board/daemon/work-units';
+import { rowItemsOf, topRow } from '@agent-board/daemon/zone-top-row';
 import { agentNoteData } from './items/agent-note';
 import { isItemNode } from './items/items';
 import { stagedTile } from './stage-boards';
 import type { TileNodeType } from './tile';
-import { AGENT_TILE_SIZE, CHIP_SIZE } from '@agent-board/daemon/board-layout';
+import { AGENT_TILE_SIZE, CHIP_SIZE, inFreeArea } from '@agent-board/daemon/board-layout';
 import type { Rect } from '../geometry';
-import { isSessionTile, isZone, sizeOfNode, tileNodeId, tileSubject, type BoardNode } from './tiles';
+import { heldInCard, isSessionTile, isZone, sizeOfNode, tileNodeId, tileSubject, type BoardNode } from './tiles';
 import type { ZoneNodeType } from './ZoneNode';
 
 /** A stack as its card draws it: with its agents, and how many agent notes they wrote that its card stands for. */
@@ -40,7 +43,23 @@ export interface ClusterView extends Omit<ClusterLayout, 'clusters'> {
   clusters: DrawnCluster[];
   /** Where its lanes area's top-left is in the zone: what every place of it is from. */
   origin: { x: number; y: number };
+  /** The cluster being dragged by its label, and how far: drawn moved, though its place here is where it was. */
+  draft: { key: string; dx: number; dy: number } | null;
+  /** The same zone laid out with other places: what a drop works out from while the zone as drawn has yet to catch up. */
+  relaid: (places: ClusterPlaces) => ClusterLayout;
 }
+
+/** A cluster being dragged by its label, before it is let go and placed. */
+export interface ClusterDraft {
+  zoneId: string;
+  key: string;
+  dx: number;
+  dy: number;
+}
+
+/** What the user placed in `zone`'s clusters in `style`: nothing, from a daemon that kept none. */
+export const clusterPlacesOf = (zone: Pick<Zone, 'clusterPlaces'>, style: ClusterStyle): ClusterPlaces =>
+  (zone.clusterPlaces as Zone['clusterPlaces'] | undefined)?.[style] ?? NO_CLUSTER_PLACES;
 
 /** What the user chose for the shelved zones, in this window. */
 export interface ShelvesChoice {
@@ -79,11 +98,21 @@ export function withShelves(
     shows,
     choice,
     lanesDraft = null,
-  }: { agents: readonly Agent[]; links: readonly { from: string; to: string }[]; shows: NeedsYouShows; choice: ShelvesChoice; lanesDraft?: LanesDraft | null },
+    clusterStyle = 'islands',
+  }: {
+    agents: readonly Agent[];
+    links: readonly { from: string; to: string }[];
+    shows: NeedsYouShows;
+    choice: ShelvesChoice;
+    lanesDraft?: LanesDraft | null;
+    /** How every zone in clusters draws them, as the settings choose. */
+    clusterStyle?: ClusterStyle;
+  },
 ): BoardNode[] {
   const laidOut = nodes.filter((node): node is ZoneNodeType => isZone(node) && node.data.zone.layoutMode !== 'free');
   if (laidOut.length === 0) return [...nodes];
   const byId = new Map(allAgents.map((agent) => [agent.sessionId, agent]));
+  const held = new Set(allAgents.filter((agent) => heldInCard(agent, allAgents)).map((agent) => agent.sessionId));
   const drawn = new Map<string, Partial<BoardNode>>();
   for (const zone of laidOut) {
     // Undefined from a daemon from before zones had lanes areas of their own.
@@ -110,14 +139,24 @@ export function withShelves(
       notes.set(owner, [...(notes.get(owner) ?? []), node.id]);
     }
     const noteCount = (members: readonly string[]) => members.reduce((sum, id) => sum + (notes.get(id)?.length ?? 0), 0);
+    // As saved: never as drawn, which this draws bigger only when what it lays out doesn't fit it. Being resized, at the
+    // width it is being dragged to, so what it holds reflows as it goes. A lanes area of its own lays it out at its width.
+    const width = area !== null ? area.width : zone.resizing === true && zone.width !== undefined ? zone.width : zone.data.zone.width;
+    // Its clocks, queues and to-do lists in a row along the top of what it lays out, everything else under it; one the
+    // user dragged out of the row stays where it was put.
+    const itemNodes = new Map(nodes.filter(isItemNode).filter((node) => node.parentId === zone.id).map((node) => [node.data.item.id, node]));
+    const rowItems = rowItemsOf(zone.data.zone, [...itemNodes.values()].map((node) => node.data.item));
+    const row = topRow(rowItems, width, zone.data.zone.spacing);
+    for (const item of rowItems) {
+      const at = row.positions.get(item.id)!;
+      drawn.set(itemNodes.get(item.id)!.id, { position: { x: origin.x + at.x, y: origin.y + at.y } });
+    }
     const common = {
       agents,
       zoneId: zone.id,
       spacing: zone.data.zone.spacing,
-      // As saved: never as drawn, which this draws bigger only when what it lays out doesn't fit it. Being resized, at
-      // the width it is being dragged to, so what it holds reflows as it goes.
-      // A lanes area of its own lays them out at its width.
-      width: area !== null ? area.width : zone.resizing === true && zone.width !== undefined ? zone.width : zone.data.zone.width,
+      width,
+      rowBottom: row.bottom,
       pinned: new Set(agents.filter((agent) => agent.zoneId === zone.id && pinnedLead(agent, agents, choice.freed)).map((agent) => agent.sessionId)),
       // Its shells, external sessions and agents being started: by id, so the row is the same however they are listed.
       heads: tiles.filter((node) => tileSubject(node.id)?.kind !== 'agent').map((node) => node.id).sort(),
@@ -127,6 +166,8 @@ export function withShelves(
       doneShown: choice.doneShown.has(zone.id),
     };
     const places = new Map<string, { x: number; y: number; z?: number }>();
+    // A cluster's tiles may be dragged, to lay it out by hand or move it; the head row's and a stack's may not.
+    const draggable = new Set<string>();
     let members: readonly (readonly string[])[];
     let data: Partial<ZoneNodeType['data']>;
     let size: { width: number; height: number };
@@ -134,13 +175,22 @@ export function withShelves(
     const sizing = zone.selected === true || zone.resizing === true || lanesDraft?.zoneId === zone.id;
     let leastWidth = 0;
     if (zone.data.zone.layoutMode === 'clusters') {
-      const layout = layoutClusters(common);
-      if (sizing) leastWidth = layoutClusters({ ...common, width: 0 }).size.width;
+      // The helpers a huddle holds in its card have no tiles: they count toward its unit, but its outline frames only
+      // the tiles drawn, never slots for them. Held as the board's tiles have it, from every agent.
+      const styled = { ...common, held, style: clusterStyle, places: clusterPlacesOf(zone.data.zone, clusterStyle) };
+      const layout = layoutClusters(styled);
+      if (sizing) leastWidth = layoutClusters({ ...styled, width: 0 }).size.width;
       for (const place of layout.head) places.set(place.key, place);
-      for (const cluster of layout.clusters) if (cluster.placed) for (const place of cluster.tiles) places.set(place.key, place);
+      for (const cluster of layout.clusters) {
+        if (!cluster.placed) continue;
+        for (const place of cluster.tiles) {
+          places.set(place.key, place);
+          draggable.add(place.key);
+        }
+      }
       const clusters = layout.clusters.map((cluster): DrawnCluster => ({ ...cluster, notes: noteCount(cluster.members) }));
       members = clusters.map((cluster) => cluster.members);
-      data = { clusters: { ...layout, clusters, origin } };
+      data = { clusters: { ...layout, clusters, origin, draft: null, relaid: (kept: ClusterPlaces) => layoutClusters({ ...styled, places: kept }) } };
       size = layout.size;
     } else {
       const open = choice.open?.zoneId === zone.id ? choice.open.key : null;
@@ -157,7 +207,9 @@ export function withShelves(
     for (const node of tiles) {
       const at = places.get(node.id);
       if (at === undefined) drawn.set(node.id, { hidden: true });
-      else drawn.set(node.id, { position: { x: origin.x + at.x, y: origin.y + at.y }, draggable: false, ...(at.z === undefined ? {} : { zIndex: at.z }) });
+      // Being dragged, it is where the pointer has it until it is let go.
+      else if (node.dragging === true && draggable.has(node.id)) drawn.set(node.id, { draggable: true });
+      else drawn.set(node.id, { position: { x: origin.x + at.x, y: origin.y + at.y }, draggable: draggable.has(node.id), ...(at.z === undefined ? {} : { zIndex: at.z }) });
     }
     // The notes its stacks stand for are counted where they are drawn, and stay folded.
     for (const ids of members) for (const id of ids) for (const note of notes.get(id) ?? []) drawn.set(note, { hidden: true });
@@ -202,6 +254,119 @@ export function laidOutTile(node: BoardNode, nodes: readonly BoardNode[]): boole
   const zone = nodes.find((each): each is ZoneNodeType => each.id === node.parentId && isZone(each));
   // One in its free area, outside its lanes area, is where it was put.
   return (zone !== undefined && zone.data.zone.layoutMode !== 'free' && !inFreeArea(zone.data.zone, node.id)) || stagedTile(node, nodes);
+}
+
+/** The zone as drawn in clusters: what it draws, and what the user placed in it in the style it draws. */
+/**
+ * `zone`'s clusters as a drop works them out: as drawn, or laid out afresh from `base`, the places last sent for it,
+ * when the zone as drawn has yet to catch up with them.
+ */
+const clustersOf = (zone: ZoneNodeType, base?: ClusterPlaces) => {
+  const view = zone.data.clusters;
+  if (view === undefined) return undefined;
+  if (base === undefined) return { view, places: clusterPlacesOf(zone.data.zone, view.style) };
+  return { view: { ...view.relaid(base), origin: view.origin }, places: base };
+};
+
+/** Two of an island's tiles, by index, whose outlines a straight join runs between: side by side, or a row apart. */
+export interface IslandJoin {
+  from: number;
+  to: number;
+  way: 'across' | 'down';
+}
+
+/**
+ * The joins in an island laid out in `slots`: tiles side by side in a row, and tiles a row apart that overlap across.
+ * Their rounded outlines alone would pinch where they meet.
+ */
+export function islandJoins(slots: readonly ClusterSlot[]): IslandJoin[] {
+  const joins: IslandJoin[] = [];
+  slots.forEach((a, from) => {
+    slots.forEach((b, to) => {
+      if (to <= from) return;
+      if (a.v === b.v && Math.abs(a.u - b.u) === 1) joins.push({ from, to, way: 'across' });
+      else if (Math.abs(a.v - b.v) === 1 && Math.abs(a.u - b.u) < 1) joins.push({ from, to, way: 'down' });
+    });
+  });
+  return joins;
+}
+
+/**
+ * What is placed once the cluster `key` of `zone` (as drawn) is let go, moved `by` from its place; null if it can't be.
+ * Worked out from `base` when given: the places last sent, so a second quick drop keeps the first.
+ */
+export function clusterMoved(zone: ZoneNodeType, key: string, by: { x: number; y: number }, base?: ClusterPlaces): ClusterPlaces | null {
+  const drawn = clustersOf(zone, base);
+  const cluster = drawn?.view.clusters.find((each) => each.key === key);
+  if (drawn === undefined || cluster === undefined) return null;
+  return droppedCluster(drawn.view, drawn.places, key, { x: cluster.x + by.x, y: cluster.y + by.y });
+}
+
+/**
+ * What is placed once the tile `tileId` of `zone` (as drawn) is dropped at `to`, its place in the zone (a lone tile
+ * moving its cluster with it): null when nothing changes, and `outside` when it was dropped out of the zone's lanes
+ * area, to go where the board puts any tile.
+ */
+export function clusterTileMoved(zone: ZoneNodeType, tileId: string, to: { x: number; y: number }, base?: ClusterPlaces): ClusterPlaces | null | 'outside' {
+  const drawn = clustersOf(zone, base);
+  if (drawn === undefined) return 'outside';
+  const { view, places } = drawn;
+  const cluster = view.clusters.find((each) => each.tiles.some((tile) => tile.key === tileId));
+  if (cluster === undefined) return 'outside';
+  // Its lanes area as drawn: the zone's own, else all of the zone.
+  const lanes = zone.data.zone.lanes;
+  const area = lanes === null || lanes === undefined ? { x: 0, y: 0, width: zone.width ?? zone.data.zone.width, height: zone.height ?? zone.data.zone.height } : lanes;
+  const centre = { x: to.x + cluster.cell.width / 2, y: to.y + cluster.cell.height / 2 };
+  if (centre.x < area.x || centre.y < area.y || centre.x > area.x + Math.max(area.width, view.size.width) || centre.y > area.y + Math.max(area.height, view.size.height)) return 'outside';
+  const at = { x: to.x - view.origin.x, y: to.y - view.origin.y };
+  // A lone tile is its cluster, a huddle holding its helpers too: dragging it moves the cluster.
+  if (cluster.tiles.length === 1) {
+    const tile = cluster.tiles[0]!;
+    if (Math.round(at.x) === tile.x && Math.round(at.y) === tile.y) return null;
+    return droppedCluster(view, places, cluster.key, { x: cluster.x + at.x - tile.x, y: cluster.y + at.y - tile.y });
+  }
+  return droppedTile(view, places, tileId, at);
+}
+
+/** A tile let go at the end of a drag: its node id, its zone, and where the drag left it in the zone. */
+export interface DroppedTile {
+  id: string;
+  parentId?: string | undefined;
+  position: { x: number; y: number };
+}
+
+/**
+ * What a drag of `dropped` tiles keeps in the clusters of `nodes` (as drawn): the tiles dropped in their own zone's
+ * clusters, to go back to their own places, which they keep; and, by zone, the places all of its drops make, each
+ * worked out from the one before (from `sent`, the places last sent for the zone, if any), to send as one write.
+ * A tile not in the list goes where the board puts any tile dropped.
+ */
+export function clusterTileDrops(nodes: readonly BoardNode[], dropped: readonly DroppedTile[], sent: (zoneId: string) => ClusterPlaces | undefined = () => undefined): { back: Set<string>; places: Map<string, ClusterPlaces> } {
+  const back = new Set<string>();
+  const places = new Map<string, ClusterPlaces>();
+  for (const tile of dropped) {
+    const zone = tile.parentId === undefined ? undefined : nodes.find((node): node is ZoneNodeType => node.id === tile.parentId && isZone(node));
+    if (zone === undefined) continue;
+    const moved = clusterTileMoved(zone, tile.id, tile.position, places.get(zone.id) ?? sent(zone.id));
+    if (moved === 'outside') continue;
+    back.add(tile.id);
+    if (moved !== null) places.set(zone.id, moved);
+  }
+  return { back, places };
+}
+
+/** `nodes` with the cluster `draft` is dragging by its label drawn moved, its tiles with it, the zone not laid out again. */
+export function withClusterDraft(nodes: readonly BoardNode[], draft: ClusterDraft | null): readonly BoardNode[] {
+  if (draft === null) return nodes;
+  const zone = nodes.find((node): node is ZoneNodeType => node.id === draft.zoneId && isZone(node));
+  const cluster = zone?.data.clusters?.clusters.find((each) => each.key === draft.key);
+  if (zone === undefined || cluster === undefined) return nodes;
+  const tiles = new Set(cluster.tiles.map((tile) => tile.key));
+  return nodes.map((node): BoardNode => {
+    if (node === zone) return { ...zone, data: { ...zone.data, clusters: { ...zone.data.clusters!, draft: { key: draft.key, dx: draft.dx, dy: draft.dy } } } };
+    if (node.parentId !== zone.id || !tiles.has(node.id)) return node;
+    return { ...node, position: { x: node.position.x + draft.dx, y: node.position.y + draft.dy } } as BoardNode;
+  });
 }
 
 /** How to show an agent folded out of sight: its zone and stack, whether Done must be shown first, and what to bring into view. */

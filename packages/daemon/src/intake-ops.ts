@@ -5,7 +5,8 @@ import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { agentToken, BoardError, faceOf, type BoardSession, type BoardView } from './board-ops.ts';
 import { DaemonRpcError } from './client.ts';
-import { oneLine, quoted } from './intake-outcomes.ts';
+import { NOT_SURE } from './intake-function.ts';
+import { asData, oneLine, quoted } from './intake-outcomes.ts';
 import {
   RPC_ERROR,
   type IntakeAssumption,
@@ -13,6 +14,7 @@ import {
   type IntakeFlow,
   type IntakeItemStatus,
   type IntakeProposal,
+  type IntakeScriptChange,
   type IntakeWho,
 } from './protocol.ts';
 import { plural, tildify } from './text-words.ts';
@@ -94,11 +96,39 @@ export async function listFlows(session: BoardSession, zone?: string): Promise<B
   return { text: flows.map((flow) => flowLine(flow, zones)).join('\n'), json: flows };
 }
 
+/** The most lines of a script's diff, and of its "not sure" reasons, a proposal shows. */
+const MAX_DIFF_SHOWN = 40;
+const MAX_REASONS_SHOWN = 5;
+
+/** A script a change writes: its diff, cut to fit, then what it answered for the last items, counted, and why not. */
+function scriptText(change: IntakeScriptChange): string[] {
+  const lines = [`    step ${change.nodeId} “${oneLine(change.name)}”, its script (- as kept, + as changed):`];
+  for (const line of change.diff.slice(0, MAX_DIFF_SHOWN)) lines.push(`      ${asData(line)}`.trimEnd());
+  if (change.diff.length > MAX_DIFF_SHOWN) lines.push(`      … and ${plural(change.diff.length - MAX_DIFF_SHOWN, 'line')} more`);
+  if (change.tried.length === 0) {
+    lines.push('    no items of the flow\'s to try it on yet: test-fire it on a sample');
+    return lines;
+  }
+  const answers = new Map<string, number>();
+  const reasons = new Map<string, number>();
+  for (const each of change.tried) {
+    const answer = each.answer ?? 'held, the step failing';
+    answers.set(answer, (answers.get(answer) ?? 0) + 1);
+    if (each.answer === null || each.answer === NOT_SURE) reasons.set(oneLine(each.reason), (reasons.get(oneLine(each.reason)) ?? 0) + 1);
+  }
+  const counted = [...answers].sort((a, b) => b[1] - a[1]).map(([answer, n]) => `${oneLine(answer)} ×${n}`).join(', ');
+  lines.push(`    on the last ${plural(change.tried.length, 'item')} it answers: ${counted}`);
+  for (const [reason, n] of [...reasons].slice(0, MAX_REASONS_SHOWN)) lines.push(`      ×${n} ${reason}`);
+  if (reasons.size > MAX_REASONS_SHOWN) lines.push(`      … and ${plural(reasons.size - MAX_REASONS_SHOWN, 'other reason')}`);
+  return lines;
+}
+
 function proposalText(proposal: IntakeProposal): string {
   const lines = [`  ${proposal.id}  by ${who(proposal.by)} to v${proposal.baseVersion}${proposal.why === '' ? '' : `: ${proposal.why}`}`];
-  const { items, changed } = proposal.replay;
+  const { items, changed, scripts } = proposal.replay;
   lines.push(`    on the last ${plural(items, 'item')}: ${changed.length === 0 ? 'none would end elsewhere' : `${changed.length} would end elsewhere`}`);
   for (const each of changed) lines.push(`    “${oneLine(each.title)}”  ${endText(each.before)} → ${endText(each.after)}`);
+  for (const each of scripts ?? []) lines.push(...scriptText(each));
   return lines.join('\n');
 }
 
@@ -167,7 +197,9 @@ export async function flowLog(session: BoardSession, ref: string, limit?: number
 function changedText(flow: IntakeFlow, proposal: IntakeProposal | null, verb: string): string {
   if (proposal !== null) {
     return [
-      `${flow.name} is live, so your change waits for the user as a proposal (${proposal.id}): they apply or dismiss it.`,
+      flow.draft === null
+        ? `${flow.name} is live, so your change waits for the user as a proposal (${proposal.id}): they apply or dismiss it.`
+        : `Your change overwrites a script the user wrote in ${flow.name}, so it waits for them as a proposal (${proposal.id}): they apply or dismiss it.`,
       proposalText(proposal),
     ].join('\n');
   }

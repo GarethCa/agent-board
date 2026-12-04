@@ -15,8 +15,10 @@ export const repoParam = (value: RepoValue): AgentRepo | undefined =>
 
 interface RepoFieldProps {
   value: RepoValue;
-  /** The group's default repo, tagged on the field while it is the one picked. */
+  /** The group's default repo (the board's, for an agent with no zone), tagged on the field while it is the one picked. */
   defaultRepo: string | null;
+  /** What the default is called in its tag: the group's, or the board's for an agent with no zone. */
+  defaultFrom?: 'group' | 'board';
   /** The group's own folder, offered as No repo while the group has no default repo; null for none. */
   groupFolder: string | null;
   /** The repo's branch to cut it from: its HEAD without. */
@@ -41,7 +43,7 @@ interface RepoFieldProps {
  * The first field of New agent in a group (a zone with no repo of its own): which repo the agent works in, with its
  * base branch and new branch folded in one quiet line under it. A repo zone has no such field.
  */
-export function RepoField({ value, defaultRepo, groupFolder, baseBranch, branch, reviewer, inPlace = false, reviewsPicked = false, onRecents, onPick, onBaseBranch, onBranch, onError }: RepoFieldProps) {
+export function RepoField({ value, defaultRepo, defaultFrom = 'group', groupFolder, baseBranch, branch, reviewer, inPlace = false, reviewsPicked = false, onRecents, onPick, onBaseBranch, onBranch, onError }: RepoFieldProps) {
   const { folders } = useRecentFolders(onRecents);
   const scratch = value.kind === 'scratch';
   const none = value.kind === 'none';
@@ -94,7 +96,7 @@ export function RepoField({ value, defaultRepo, groupFolder, baseBranch, branch,
         <Button variant="secondary" className="repo-field-button" aria-label={`Repo: ${value.kind === 'folder' ? shown : scratch ? 'scratch repo' : 'none'}`} trailingIcon={<ChevronDown />}>
           {scratch ? <Sparkles aria-hidden /> : none ? <Folder aria-hidden /> : <FolderOpen aria-hidden />}
           <span className="repo-field-name">{shown}</span>
-          {value.kind === 'folder' && value.path === defaultRepo && <span className="repo-field-tag">group default</span>}
+          {value.kind === 'folder' && value.path === defaultRepo && <span className="repo-field-tag">{defaultFrom} default</span>}
         </Button>
       </Menu>
       <div className="repo-field-branches">

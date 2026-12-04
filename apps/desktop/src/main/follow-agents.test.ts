@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Agent, AgentState, DaemonEvent, DaemonSettings } from '@agent-board/daemon/protocol';
+import type { Agent, AgentState, Board, DaemonEvent, DaemonSettings } from '@agent-board/daemon/protocol';
 import type { AgentAlerts } from './alerts';
 import { followAgents, type FollowedLink } from './follow-agents';
 
 const agent = (sessionId: string, state: AgentState) => ({ sessionId, state }) as Agent;
 
+const BOARDS = [{ id: 'brd_1', name: 'Website', muted: true }] as Board[];
+
 const SETTINGS = { needsYouShows: 'explicit', notifications: true, notifyInFront: false } as DaemonSettings;
 
 /**
- * A daemon link whose `agent.list` answers from `listings` in turn (an Error rejects), and its `settings.get` with
- * `SETTINGS`, and that connects on a call when it is not connected, as the real link does. `calls` are its listings.
+ * A daemon link whose `agent.list` answers from `listings` in turn (an Error rejects), its `settings.get` with
+ * `SETTINGS`, its `boards.list` with `BOARDS`, its `boards.summary` with `shown` the board open, and that connects on a call when it is not connected, as the real link does. `calls` are its listings.
  */
-function fakeLink(listings: (Agent[] | Error)[]) {
+function fakeLink(listings: (Agent[] | Error)[], shown = { id: 'brd_1' }) {
   const events = new Set<(event: DaemonEvent) => void>();
   const connected = new Set<() => void>();
   const disconnected = new Set<() => void>();
@@ -20,6 +22,8 @@ function fakeLink(listings: (Agent[] | Error)[]) {
   const link: FollowedLink = {
     call: (async (method: string) => {
       if (method === 'settings.get') return SETTINGS;
+      if (method === 'boards.list') return BOARDS;
+      if (method === 'boards.summary') return [{ id: 'brd_1', open: shown.id === 'brd_1' }, { id: 'brd_2', open: shown.id === 'brd_2' }];
       calls.push(method);
       if (!up) {
         up = true;
@@ -47,13 +51,20 @@ function fakeLink(listings: (Agent[] | Error)[]) {
 
 function recordingAlerts() {
   const log: unknown[] = [];
+  /** The boards each listing came with. */
+  const boards: (readonly Board[] | undefined)[] = [];
   const alerts: AgentAlerts = {
-    reset: (agents, settings) => log.push(['reset', agents.map((a) => a.sessionId), settings?.needsYouShows]),
+    reset: (agents, settings, listed, boardShown) => {
+      boards.push(listed);
+      log.push(['reset', agents.map((a) => a.sessionId), settings?.needsYouShows, boardShown]);
+    },
     updated: (a) => log.push(['updated', a.sessionId]),
     removed: (sessionId) => log.push(['removed', sessionId]),
     settingsChanged: (settings) => log.push(['settings', settings.needsYouShows]),
+    boardsChanged: (changed) => log.push(['boards', changed.map((board) => board.name)]),
+    boardShownChanged: (boardId) => log.push(['shown', boardId]),
   };
-  return { alerts, log };
+  return { alerts, log, boards };
 }
 
 const RETRY = [100, 200, 400];
@@ -62,19 +73,48 @@ describe('following the agents', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('lists the agents and reads the settings once at start, then follows their events', async () => {
+  it('lists the agents and reads the settings and boards once at start, then follows their events', async () => {
     const { link, calls, emit } = fakeLink([[agent('a', 'idle')]]);
-    const { alerts, log } = recordingAlerts();
+    const { alerts, log, boards } = recordingAlerts();
 
     followAgents(link, alerts, RETRY);
     await vi.runAllTimersAsync();
     emit({ type: 'agent.updated', agent: agent('a', 'waiting') });
     emit({ type: 'agent.removed', sessionId: 'a', boardId: 'brd_test' });
     emit({ type: 'settings.updated', settings: { ...SETTINGS, needsYouShows: 'turns' } });
+    emit({ type: 'boards.changed', boards: [{ ...BOARDS[0]!, name: 'Site' }] });
+    await vi.runAllTimersAsync();
 
     // One listing, though the call that made it also connected the link.
     expect(calls).toEqual(['agent.list']);
-    expect(log).toEqual([['reset', ['a'], 'explicit'], ['updated', 'a'], ['removed', 'a'], ['settings', 'turns']]);
+    expect(boards).toEqual([BOARDS]);
+    expect(log).toEqual([
+      ['reset', ['a'], 'explicit', 'brd_1'],
+      ['updated', 'a'],
+      ['removed', 'a'],
+      ['settings', 'turns'],
+      ['boards', ['Site']],
+      ['shown', 'brd_1'],
+    ]);
+  });
+
+  it('reads the board shown again as the boards change, as when the board shown is deleted', async () => {
+    const shown = { id: 'brd_2' };
+    const { link, emit } = fakeLink([[agent('a', 'idle')]], shown);
+    const { alerts, log } = recordingAlerts();
+
+    followAgents(link, alerts, RETRY);
+    await vi.runAllTimersAsync();
+    // The daemon falls back to the first board as the shown one goes.
+    shown.id = 'brd_1';
+    emit({ type: 'boards.changed', boards: BOARDS });
+    await vi.runAllTimersAsync();
+
+    expect(log).toEqual([
+      ['reset', ['a'], 'explicit', 'brd_2'],
+      ['boards', ['Website']],
+      ['shown', 'brd_1'],
+    ]);
   });
 
   it('retries a failed listing, backing off, until one succeeds', async () => {
@@ -89,7 +129,7 @@ describe('following the agents', () => {
     await vi.advanceTimersByTimeAsync(200);
 
     expect(calls).toHaveLength(3);
-    expect(log).toEqual([['reset', ['a'], 'explicit']]);
+    expect(log).toEqual([['reset', ['a'], 'explicit', 'brd_1']]);
   });
 
   it('reconnects after a drop, without waiting for anything else to call, and lists the agents again', async () => {
@@ -102,7 +142,7 @@ describe('following the agents', () => {
     await vi.advanceTimersByTimeAsync(100);
 
     expect(calls).toEqual(['agent.list', 'agent.list']);
-    expect(log).toEqual([['reset', ['a'], 'explicit'], ['reset', ['a', 'b'], 'explicit']]);
+    expect(log).toEqual([['reset', ['a'], 'explicit', 'brd_1'], ['reset', ['a', 'b'], 'explicit', 'brd_1']]);
   });
 
   it('lists the agents again when something else reconnects the link first', async () => {
@@ -117,7 +157,7 @@ describe('following the agents', () => {
     await vi.runAllTimersAsync();
 
     expect(calls).toEqual(['agent.list', 'agent.list', 'agent.list']);
-    expect(log).toEqual([['reset', ['a'], 'explicit'], ['reset', ['a'], 'explicit']]);
+    expect(log).toEqual([['reset', ['a'], 'explicit', 'brd_1'], ['reset', ['a'], 'explicit', 'brd_1']]);
   });
 
   it('stops retrying once stopped', async () => {

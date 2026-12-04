@@ -135,13 +135,18 @@ export interface ZoneGrid {
 /** The board's dot grid: tiles in a row are never closer. */
 const DOT_STEP = 16;
 
+/** The gap between two tiles side by side in a zone at `spacing`: its tile gap, never under the dot grid's step. */
+export function tileGap(spacing: ArrangeSpacing): number {
+  return Math.max(DOT_STEP, SPACING_GAPS[spacing].tile);
+}
+
 /** A zone's grid at `spacing`. */
 export function zoneGrid(spacing: ArrangeSpacing): ZoneGrid {
   const gaps = SPACING_GAPS[spacing];
   return {
     gaps,
     origin: { x: gaps.padding, y: gaps.padding + PERCH_ROOM },
-    column: AGENT_TILE_SIZE.width + Math.max(DOT_STEP, gaps.tile),
+    column: AGENT_TILE_SIZE.width + tileGap(spacing),
     row: AGENT_TILE_SIZE.height + gaps.lane,
   };
 }
@@ -637,4 +642,12 @@ export function leastZoneSize(tileCount: number, size: { width: number; height: 
   const rows = Math.max(1, Math.floor(rowsRoom / grid.row) + 1);
   const perRow = Math.ceil(tileCount / rows);
   return { width: 2 * padding + perRow * width + (perRow - 1) * (grid.column - width), height: zoneHeightFor(tileCount, size.width, grid) };
+}
+
+/**
+ * Whether the tile `key` is in its zone's free area: marked so (`Zone.free`) while the zone has a lanes area of its own.
+ */
+export function inFreeArea(zone: { lanes?: ZoneLayout | null; free?: readonly string[] }, key: string): boolean {
+  // Undefined from a daemon from before zones had lanes areas of their own.
+  return zone.lanes !== null && zone.lanes !== undefined && zone.free?.includes(key) === true;
 }

@@ -1,8 +1,10 @@
 // What an intake flow's rule and function nodes decide by (ADR-0029): a rule's tests on the item's fields, and the
 // built-in functions. Each answers from the item and its node's config alone, with no model and nothing run: an item
-// can be sorted onto a wrong line, never made to do anything. Dedupe and Rate window read the flow's history, which
-// the store keeps. A node whose config these can't read fails its step, and the engine holds the item.
+// can be sorted onto a wrong line, never made to do anything. A function step with a script runs it shut away, in
+// `intake-function.ts`. Dedupe and Rate window read the flow's history, which the store keeps. A node whose config
+// these can't read fails its step, and the engine holds the item.
 import type { IntakeDecider, IntakeDeciders, IntakeDecision } from './intake-engine.ts';
+import { decideScript, scriptOf } from './intake-function.ts';
 import type { IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeItem, IntakeNode, IntakeSource } from './protocol.ts';
 
 /** What Dedupe and Rate window read of a flow's past items. */
@@ -418,10 +420,13 @@ export function decideBuiltin(node: IntakeDeciderNode, item: IntakeItem, flow: I
   return BUILTINS[name as IntakeBuiltin]({ node, item, flow, history, now });
 }
 
-/** The rule and function deciders, reading the flow's history from `history` and the time from `now`. */
+/** The rule and function deciders (a function by its built-in, or its script), reading the flow's history from `history` and the time from `now`. */
 export function createIntakeDeciders(options: { history: IntakeHistory; now: () => number }): IntakeDeciders {
   const rule: IntakeDecider = { decide: (node, item, { flow }) => decideRule(node, item, flow) };
-  const fn: IntakeDecider = { decide: (node, item, { flow }) => decideBuiltin(node, item, flow, options.history, options.now()) };
+  const fn: IntakeDecider = {
+    decide: (node, item, { flow, signal }) =>
+      scriptOf(node) === undefined ? decideBuiltin(node, item, flow, options.history, options.now()) : decideScript(node, item, flow, { signal }),
+  };
   return { rule, function: fn };
 }
 

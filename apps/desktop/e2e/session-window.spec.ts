@@ -60,7 +60,7 @@ test('a session window minimises to the dock and restores, pops out into its own
       clickPopOut(sessionWindow(window)),
     ]);
     await expect(sessionWindow(again)).toHaveAttribute('data-state', 'attached');
-    await again.getByRole('button', { name: 'More' }).click();
+    await again.getByRole('button', { name: 'More', exact: true }).click();
     await clickClosing(again, again.getByRole('menuitem', { name: 'Close window' }));
     await expect(dockItem(window)).toHaveCount(0);
     await expect(sessionWindow(window)).toBeHidden();

@@ -8,7 +8,8 @@ import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomTe
 import { scratch } from '../scratch.ts';
 import { settingsSection, showTileParts } from '../settings-helpers.ts';
 import { SETTINGS_GROUPS } from '../../src/renderer/src/chrome/settings-ia.ts';
-import { CUT_SETTINGS_GROUPS, SHOT, needsBaselines, openSettingsForShot, viewSettled } from './shared.ts';
+import { withDaemon } from '../board-helpers.ts';
+import { CUT_SETTINGS_GROUPS, SHOT, THEMES, gallerySection, launchGallery, needsBaselines, openSettingsForShot, viewSettled } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -591,6 +592,181 @@ test('the board menu with a dozen zones in a short window stays inside it and sc
   }
 });
 
+/**
+ * The top-left island names the board shown, with nothing needing you: an amber board with a default repo (its dot's
+ * letter dark, the repo as a chip), then a long name, cut short. At 1280 px, and in a 1440 px window, where Classic has
+ * room for the mark and the chip. Shot as the top row alone, so the toolbar's place beside the island is in the picture.
+ */
+for (const { label, theme, design, width, suffix } of [
+  { label: 'Classic, light', theme: 'light', design: 'classic', width: VIEWPORT.width, suffix: '' },
+  { label: 'Classic, dark', theme: 'dark', design: 'classic', width: VIEWPORT.width, suffix: '-dark' },
+  { label: 'Classic, light, 1440 px', theme: 'light', design: 'classic', width: 1440, suffix: '-1440' },
+  { label: 'Simplified, light', theme: 'light', design: 'simplified', width: VIEWPORT.width, suffix: '-simplified' },
+  { label: 'Simplified, dark', theme: 'dark', design: 'simplified', width: VIEWPORT.width, suffix: '-simplified-dark' },
+] as const) {
+  test(`the board's name in the top-left island: an amber board with a default repo, and a long name, ${label}`, async () => {
+    needsBaselines(`board-island-repo${suffix}`, `board-island-long${suffix}`);
+    const dataDir = tempDataDir();
+    const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
+    const { app, window } = await launch(dataDir, { ...RENDER_ENV, ...appearance, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { design });
+    try {
+      await window.setViewportSize({ ...VIEWPORT, width });
+      await window.emulateMedia({ colorScheme: theme });
+      await pinFonts(window);
+      const [board] = await window.evaluate(() => globalThis.window.agentBoard.boards.list());
+      const topRow = async (shot: string) => {
+        // The board menu's folds go in their order, none skipped.
+        const order = ['hint', 'mark', 'name', 'title', 'caret'];
+        const folds = ((await window.locator('.board').getAttribute('data-folds')) ?? '').split(' ').filter((token) => order.includes(token));
+        expect.soft(folds, `${shot}: ${folds.join(' ')}`).toEqual(order.slice(0, folds.length));
+        await window.mouse.move(width - 4, VIEWPORT.height / 2);
+        await pinRandomText(window);
+        const restorePointer = await ignorePointer(window);
+        await settle(window);
+        await expect.soft(window).toHaveScreenshot(shot, { ...SHOT, clip: { x: 0, y: 0, width, height: 72 } });
+        await restorePointer();
+      };
+
+      await withDaemon(dataDir, (client) => client.call('boards.update', { id: board!.id, name: 'Payments', color: '#f59f00', defaultRepo: '/Users/me/code/checkout-service' }));
+      await expect(window.getByRole('button', { name: 'Board: Payments' })).toBeVisible();
+      await expect(window.locator('.board-dot')).toHaveAttribute('data-ink', 'dark');
+      await topRow(`board-island-repo${suffix}.png`);
+
+      await withDaemon(dataDir, (client) => client.call('boards.update', { id: board!.id, name: 'Infrastructure migrations Q1', color: '#4c6ef5', defaultRepo: null }));
+      await expect(window.getByRole('button', { name: 'Board: Infrastructure migrations Q1' })).toBeVisible();
+      await topRow(`board-island-long${suffix}.png`);
+    } finally {
+      await app.close().catch(() => {});
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
+/**
+ * The board menu's Boards section, drawn open in the gallery: the board shown ticked, counts of the agents that need
+ * you, a muted board's count grey with its bell off, a paused board, a long name cut short, then New board and All
+ * boards. Beside it a board's settings sheet with a default repo and folder, each with its ×.
+ */
+for (const { theme, suffix } of THEMES) {
+  test(`the Boards section in the board menu, and a board's settings sheet, ${theme}`, async () => {
+    needsBaselines(`board-menu-boards${suffix}`);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('boards-gallery'));
+    try {
+      const gallery = window.getByTestId('boards-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      await expect(gallery.getByTestId('board-row')).toHaveCount(5);
+      await expect(gallery.locator('[data-testid="board-row"][data-current="true"]')).toContainText('Payments');
+      await expect(gallery.locator('[data-testid="board-row"][data-muted="true"]')).toContainText('Docs');
+      await expect(gallery.getByRole('button', { name: 'No default folder' })).toBeVisible();
+      await expect(gallery.getByTestId('board-settings-repo').nth(1)).toHaveText('None');
+      // Each of the two sheets holds the People heading, hidden.
+      const people = gallery.getByText('People · later');
+      await expect(people).toHaveCount(2);
+      for (const heading of await people.all()) await expect(heading).toBeHidden();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`board-menu-boards${suffix}.png`, SHOT);
+    } finally {
+      await app.close().catch(() => {});
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
+/**
+ * Delete…'s confirm, drawn open in the gallery: a board with live agents (Cancel on the left, Close them and delete,
+ * then Move them to the board used last, picked above), and a board with only notes, deleted plainly.
+ */
+for (const { theme, suffix } of THEMES) {
+  test(`a board's delete confirm, ${theme}`, async () => {
+    needsBaselines(`delete-board${suffix}`);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('delete-board-gallery'));
+    try {
+      const gallery = window.getByTestId('delete-board-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      const [live, plain] = [gallery.getByTestId('delete-board').first(), gallery.getByTestId('delete-board').last()];
+      await expect(live.getByTestId('delete-board-contents')).toHaveText('It has 3 live agents, 1 shell and 5 notes.');
+      await expect(live.getByTestId('delete-board-to')).toHaveValue('brd-payments');
+      await expect(live.getByRole('button', { name: 'Move them to Payments' })).toBeVisible();
+      await expect(live.getByRole('button', { name: 'Close them and delete' })).toBeVisible();
+      await expect(plain.getByTestId('delete-board-contents')).toHaveText('No live agents. Its 4 notes go too.');
+      await expect(plain.getByRole('button', { name: 'Delete board' })).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`delete-board${suffix}.png`, SHOT);
+    } finally {
+      await app.close().catch(() => {});
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
+/**
+ * The Boards home, drawn open in the gallery: a card per board with its map, the board shown ringed, a count of the
+ * agents that need you, a muted board's count grey with its bell off, a paused board veiled, an empty board, and the
+ * line in the head with how many need you on how many boards. Under Classic in both themes, and under Simplified.
+ */
+for (const { label, theme, design, suffix } of [
+  ...THEMES.map((each) => ({ ...each, label: each.theme, design: 'classic' as const })),
+  { label: 'Simplified', theme: 'light', design: 'simplified' as const, suffix: '-simplified' },
+]) {
+  test(`the Boards home, ${label}`, async () => {
+    needsBaselines(`boards-home${suffix}`);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, { design }, gallerySection('boards-home-gallery'));
+    try {
+      const gallery = window.getByTestId('boards-home-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      await expect(gallery.getByTestId('boards-home-card')).toHaveCount(5);
+      await expect(gallery.locator('[data-testid="boards-home-card"][data-current="true"]')).toContainText('Payments');
+      await expect(gallery.locator('[data-testid="boards-home-card"][data-muted="true"]')).toContainText('Docs');
+      await expect(gallery.locator('[data-testid="boards-home-card"][data-paused="true"]')).toContainText('Paused');
+      await expect(gallery.getByTestId('boards-home-asking')).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`boards-home${suffix}.png`, SHOT);
+    } finally {
+      await app.close().catch(() => {});
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
+/**
+ * Needs you across boards, drawn in the gallery: "+3 elsewhere" beside the pill, the list it opens (each other board's
+ * count with its waiting agents under it, the muted board last, grey, with its bell off), and the inbox's heading with
+ * the board's name over its Other boards group, unfolded.
+ */
+for (const { theme, suffix } of THEMES) {
+  test(`needs you on other boards: +N elsewhere, its list, and the inbox's Other boards, ${theme}`, async () => {
+    needsBaselines(`needs-you-elsewhere${suffix}`);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('elsewhere-gallery'));
+    try {
+      const gallery = window.getByTestId('elsewhere-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      await expect(gallery.getByTestId('needs-you-elsewhere-count')).toHaveText('+3 elsewhere');
+      await expect(gallery.getByTestId('elsewhere-board')).toHaveCount(3);
+      await expect(gallery.locator('[data-testid="elsewhere-board"][data-muted]')).toContainText('Recipes app · muted');
+      await expect(gallery.getByTestId('elsewhere-agent')).toHaveCount(3);
+      await expect(gallery.getByTestId('inbox-other-board')).toHaveCount(3);
+      await expect(gallery.getByRole('heading', { name: 'Needs you · Payments' })).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`needs-you-elsewhere${suffix}.png`, SHOT);
+    } finally {
+      await app.close().catch(() => {});
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
 test('the compact window setting: Off by default, then a custom window with its field', async () => {
   needsBaselines('settings-compact-window', 'settings-compact-window-custom');
   const { dir, env } = scratch('waiting');
@@ -637,6 +813,7 @@ for (const { theme, suffix } of [
     const shots = [
       ...SHOT_GROUPS.map((group) => `settings-window-${group.id}${suffix}`),
       `settings-window-advanced-service${suffix}`,
+      `settings-window-board-tidying${suffix}`,
       `settings-window-search${suffix}`,
     ];
     needsBaselines(...shots);
@@ -666,6 +843,16 @@ for (const { theme, suffix } of [
       await settle(settings);
       await expect.soft(service).toHaveScreenshot(`settings-window-advanced-service${suffix}.png`, SHOT);
       await restoreServicePointer();
+
+      // Board › Tidying, below the fold on its group's page: the cluster layout's two choices and its hint.
+      await openSettingsForShot(window, 'board.tidying');
+      const tidying = settings.locator('#settings-section-board-tidying');
+      await expect(tidying.getByText('Grid rows and pins', { exact: true })).toBeVisible();
+      await pinRandomText(settings);
+      const restoreTidyingPointer = await ignorePointer(settings);
+      await settle(settings);
+      await expect.soft(tidying).toHaveScreenshot(`settings-window-board-tidying${suffix}.png`, SHOT);
+      await restoreTidyingPointer();
 
       // Searching: the sidebar filtered to what holds "path", the page those sections with the matches highlighted.
       await settings.getByRole('searchbox', { name: 'Search settings' }).fill('path');

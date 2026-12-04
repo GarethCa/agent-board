@@ -1,0 +1,339 @@
+import { memo, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
+import { MAX_BOARD_NAME, type Agent, type Board, type NeedsYouShows, type Shell, type Zone } from '@agent-board/daemon/protocol';
+import { BellOff, FolderGit2, LayoutGrid, Pause, Plus, Search } from 'lucide-react';
+import { keyText } from '../keys/registry';
+import { MoreMenu } from '../board/MoreMenu';
+import { FullScreen } from '../board/items/FullScreen';
+import { Badge, Button, ContextMenu, EditableName, Input, Tag, useRenaming } from '../ui';
+import { boardEntries, useBoardActions } from './board-entries';
+import { BoardDot } from './BoardDot';
+import { boardPreview, boardsMatching, boardTally, homeKey, keepUnchanged, listsByBoard, type HomeFocus, needsYouLine, type BoardLists, type BoardTally } from './boards-home';
+import { movedOrder, repoName } from './boards-menu';
+
+/** The drag's type: a board's card moved within the grid, and nothing dropped from outside it. */
+const CARD_DRAG = 'application/x-agent-board-board-card';
+
+/** A board with nothing on it, for a card drawn before its board's lists are sliced. */
+const NOTHING: BoardLists = { agents: [], shells: [], zones: [] };
+
+/** Where `element`, the focus, is in the home, for its keys (`homeKey`). */
+function focusOf(element: EventTarget | null): HomeFocus {
+  if (element instanceof HTMLInputElement && element.classList.contains('boards-home-search')) return { in: 'search', text: element.value };
+  return element instanceof Element && element.closest('.editable-name-field') !== null ? { in: 'rename' } : { in: 'elsewhere' };
+}
+
+/** The Esc key, for asking `homeKey` whether Esc stays in the home. */
+const ESCAPE = { key: 'Escape', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
+
+export interface BoardsHomeProps {
+  /** Every board, in the user's order. */
+  boards: readonly Board[];
+  /** The board shown, outlined. */
+  current: Board | undefined;
+  /** How many agents need you on each board, by id: the board menu's counts. */
+  counts: ReadonlyMap<string, number>;
+  /** Every board's agents, shells and zones, which the previews and counts are drawn from. */
+  agents: readonly Agent[];
+  shells: readonly Shell[];
+  zones: readonly Zone[];
+  shows: NeedsYouShows;
+  /** Shows the board picked; the home closes. */
+  onOpen(board: Board): void;
+  /** Opens a board's settings sheet. */
+  onSettings(board: Board): void;
+  /** Asks to pause a board, or resumes a paused one. */
+  onPause(board: Board): void;
+  /** Asks to delete a board. */
+  onDelete(board: Board): void;
+  /** Makes a board and opens it. */
+  onNew(): void;
+  onClose(): void;
+  /** Drawn open in place, not over the board: for a gallery. */
+  inline?: boolean;
+}
+
+/**
+ * The Boards home: every board as a card, in the user's order, with a small map of it drawn from its zones' and tiles'
+ * stored places, how many agents need you on it and how many run. A click or Enter on a card shows that board; its ⋯ or
+ * a right-click has the board menu's own; a card dragged onto another reorders them. Search narrows the cards by name,
+ * and Enter in it shows the first.
+ */
+export function BoardsHome({ boards, current, counts, agents, shells, zones, shows, onOpen, onSettings, onPause, onDelete, onNew, onClose, inline }: BoardsHomeProps) {
+  const [query, setQuery] = useState('');
+  const [dragging, setDragging] = useState<string>();
+  const [over, setOver] = useState<string>();
+  const { rename, mute, reorder } = useBoardActions();
+  const shown = boardsMatching(boards, query);
+  // Each board's own lists, in one pass, a board's slice kept while nothing on it changes, so its card's map is drawn
+  // again only when its own agents, shells or zones do.
+  const sliced = useRef<ReadonlyMap<string, BoardLists>>(new Map());
+  const slices = useMemo(() => {
+    sliced.current = keepUnchanged(sliced.current, listsByBoard(boards.map((board) => board.id), { agents, shells, zones }));
+    return sliced.current;
+  }, [boards, agents, shells, zones]);
+  const line = needsYouLine(boards, counts);
+  const drop = (target: string) => {
+    const order = dragging === undefined ? undefined : movedOrder(boards.map((board) => board.id), dragging, target);
+    setDragging(undefined);
+    setOver(undefined);
+    if (order !== undefined) reorder(order);
+  };
+  return (
+    <FullScreen
+      className="boards-home"
+      testId="boards-home"
+      title="Boards"
+      face={<LayoutGrid />}
+      count={boards.length}
+      beside={
+        line !== undefined && (
+          <Tag tone="warning" className="boards-home-asking" data-testid="boards-home-asking">
+            {line}
+          </Tag>
+        )
+      }
+      headEnd={
+        <Button size="sm" variant="primary" icon={<Plus />} onClick={onNew}>
+          New board
+        </Button>
+      }
+      bar={
+        <Input
+          size="sm"
+          type="search"
+          icon={<Search />}
+          className="boards-home-search"
+          aria-label="Find a board"
+          placeholder="Find a board…"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      }
+      keys={[
+        { keys: '↵', label: 'Show the board' },
+        { keys: keyText('move.board'), label: 'Board 1–9' },
+        { keys: keyText('move.allBoards'), label: 'Close' },
+      ]}
+      initialFocus={(root) => root.querySelector<HTMLElement>('.boards-home-search')}
+      // Esc clears the search's text or cancels a rename before it closes the home. The frame closes on Esc itself, in
+      // the capture phase, before the field's own handler: it is asked first.
+      escapeStays={(focused) => homeKey(ESCAPE, focusOf(focused), boards, shown)?.do !== 'close'}
+      onKeyDown={(event) => {
+        // The home answers its own keys, from the search field too, where the board's keys are the text's.
+        const action = homeKey(event.nativeEvent, focusOf(event.target), boards, shown);
+        if (action === undefined || action.do === 'stay') return;
+        if (action.do === 'clear') {
+          setQuery('');
+          return;
+        }
+        // The frame closes on Esc itself.
+        if (action.do === 'close' && event.key === 'Escape') return;
+        event.preventDefault();
+        if (action.do === 'show') onOpen(action.board);
+        else onClose();
+      }}
+      onClose={onClose}
+      inline={inline}
+    >
+      {shown.length === 0 ? (
+        <p className="boards-home-none">No board is called that.</p>
+      ) : (
+        <ul className="boards-home-grid" aria-label="Boards" onDragLeave={(event) => event.currentTarget.contains(event.relatedTarget as Node | null) || setOver(undefined)}>
+          {shown.map((board) => (
+            <BoardCard
+              key={board.id}
+              board={board}
+              current={board.id === current?.id}
+              count={counts.get(board.id) ?? 0}
+              own={slices.get(board.id) ?? NOTHING}
+              shows={shows}
+              dragging={dragging === board.id}
+              over={over === board.id && dragging !== board.id}
+              onOpen={() => onOpen(board)}
+              onRename={(name) => rename(board, name)}
+              onMute={() => mute(board, !board.muted)}
+              onPause={() => onPause(board)}
+              onSettings={() => onSettings(board)}
+              only={boards.length === 1}
+              onDelete={() => onDelete(board)}
+              onDragStart={(event) => {
+                event.dataTransfer.setData(CARD_DRAG, board.id);
+                event.dataTransfer.effectAllowed = 'move';
+                setDragging(board.id);
+              }}
+              onDragOver={(event) => {
+                if (dragging === undefined || !event.dataTransfer.types.includes(CARD_DRAG)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                setOver(board.id);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                drop(board.id);
+              }}
+              onDragEnd={() => {
+                setDragging(undefined);
+                setOver(undefined);
+              }}
+            />
+          ))}
+          {query.trim() === '' && (
+            <li className="boards-home-new-card">
+              <button type="button" className="boards-home-new" onClick={onNew}>
+                <Plus aria-hidden />
+                New board
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </FullScreen>
+  );
+}
+
+interface BoardCardProps {
+  board: Board;
+  current: boolean;
+  count: number;
+  /** The board's own agents, shells and zones (`listsByBoard`). */
+  own: BoardLists;
+  shows: NeedsYouShows;
+  dragging: boolean;
+  over: boolean;
+  onOpen(): void;
+  onRename(name: string): Promise<unknown>;
+  onMute(): void;
+  onPause(): void;
+  onSettings(): void;
+  /** Whether it is the only board, which can't be deleted. */
+  only: boolean;
+  onDelete(): void;
+  onDragStart(event: DragEvent<HTMLLIElement>): void;
+  onDragOver(event: DragEvent<HTMLLIElement>): void;
+  onDrop(event: DragEvent<HTMLLIElement>): void;
+  onDragEnd(): void;
+}
+
+function BoardCard({ board, current, count, own, shows, dragging, over, onOpen, onRename, onMute, onPause, onSettings, only, onDelete, ...drag }: BoardCardProps) {
+  const renaming = useRenaming(board.name, onRename);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number }>();
+  const entries = boardEntries(board, only, { rename: renaming.startSoon, mute: onMute, pause: onPause, settings: onSettings, delete: onDelete });
+  const paused = board.pausedAt !== null;
+  const tally = useMemo(() => boardTally(own), [own]);
+  const name = <EditableName value={board.name} renaming={renaming} label="Board name" maxLength={MAX_BOARD_NAME} className="boards-home-name" />;
+  const head = (
+    <span className="boards-home-card-head">
+      <BoardDot board={board} />
+      {renaming.editing ? name : <span className="boards-home-name-wrap">{name}</span>}
+      <span className="boards-home-count">
+        {paused ? (
+          <Tag className="boards-home-paused">
+            <Pause aria-hidden /> Paused
+          </Tag>
+        ) : (
+          <>
+            {board.muted && <BellOff className="boards-home-muted" aria-label="Muted" />}
+            <Badge tone={board.muted || count === 0 ? 'neutral' : 'attention'} data-quiet={count === 0 || undefined} aria-label={`${count} need${count === 1 ? 's' : ''} you`}>
+              {count}
+            </Badge>
+          </>
+        )}
+      </span>
+    </span>
+  );
+  const body = (
+    <>
+      {/* A paused board marks no tile, as its count is 0. */}
+      <BoardMap own={own} shows={shows} marks={!paused} paused={paused} resting={tally.live} empty={isEmpty(tally)} />
+      {head}
+      <span className="boards-home-meta">
+        {board.defaultRepo !== null && (
+          <span className="boards-home-repo" title={board.defaultRepo}>
+            <FolderGit2 aria-hidden />
+            <span className="boards-home-repo-name">{repoName(board.defaultRepo)}</span>
+          </span>
+        )}
+        <span className="boards-home-tally">{board.muted ? `Muted · ${tallyText(tally)}` : tallyText(tally)}</span>
+      </span>
+    </>
+  );
+  return (
+    <li
+      className="boards-home-card"
+      data-testid="boards-home-card"
+      data-id={board.id}
+      data-current={current || undefined}
+      data-muted={board.muted || undefined}
+      data-paused={paused || undefined}
+      data-dragging={dragging || undefined}
+      data-over={over || undefined}
+      draggable={!renaming.editing}
+      style={{ '--board-color': board.color } as CSSProperties}
+      onContextMenu={(event) => {
+        if (renaming.editing) return;
+        event.preventDefault();
+        setMenuAt({ x: event.clientX, y: event.clientY });
+      }}
+      {...drag}
+    >
+      {renaming.editing ? (
+        <div className="boards-home-open">{body}</div>
+      ) : (
+        <button type="button" className="boards-home-open" aria-current={current ? 'page' : undefined} onClick={onOpen}>
+          {body}
+        </button>
+      )}
+      <MoreMenu entries={entries} size="xs" aria-label={`More for ${board.name}`} className="boards-home-more" />
+      {menuAt !== undefined && <ContextMenu at={menuAt} entries={entries} label={`${board.name} menu`} onClose={() => setMenuAt(undefined)} />}
+    </li>
+  );
+}
+
+/** A card's line under its name: its zones and agents running, or that it is empty. */
+/** A board with no zone and no agent. */
+function isEmpty(tally: BoardTally): boolean {
+  return tally.zones === 0 && tally.live === 0;
+}
+
+function tallyText(tally: BoardTally): string {
+  if (isEmpty(tally)) return 'Empty board';
+  return `${tally.zones} zone${tally.zones === 1 ? '' : 's'} · ${tally.running} running`;
+}
+
+/**
+ * A board's small map: its zones' outlines in their colours and its tiles as boxes, the ones waiting on you ringed, in one
+ * SVG drawn from stored places. A paused board's is veiled, with how many agents rest on it.
+ */
+interface BoardMapProps {
+  own: BoardLists;
+  shows: NeedsYouShows;
+  marks: boolean;
+  paused: boolean;
+  resting: number;
+  empty: boolean;
+}
+
+const BoardMap = memo(function BoardMap({ own, shows, marks, paused, resting, empty }: BoardMapProps) {
+  const preview = useMemo(() => boardPreview(own, shows, { marks }), [own, shows, marks]);
+  const { frame } = preview;
+  return (
+    <span className="boards-home-map" aria-hidden>
+      {frame !== undefined && (
+        <svg viewBox={`${frame.x} ${frame.y} ${frame.width} ${frame.height}`} preserveAspectRatio="xMidYMid meet">
+          {preview.zones.map((zone) => (
+            <rect key={zone.id} className="boards-home-map-zone" x={zone.x} y={zone.y} width={zone.width} height={zone.height} rx={16} style={{ '--zone-color': zone.color } as CSSProperties} />
+          ))}
+          {preview.tiles.map((tile) => (
+            <rect key={tile.id} className="boards-home-map-tile" data-waiting={tile.waiting || undefined} x={tile.x} y={tile.y} width={tile.width} height={tile.height} rx={10} />
+          ))}
+        </svg>
+      )}
+      {empty && !paused && <span className="boards-home-map-empty">Empty board</span>}
+      {paused && (
+        <span className="boards-home-veil">
+          <Pause aria-hidden /> Paused · {resting} resting
+        </span>
+      )}
+    </span>
+  );
+});

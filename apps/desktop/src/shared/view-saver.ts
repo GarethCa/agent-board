@@ -3,7 +3,6 @@ import { EXPANDED_HIDDEN_VIEW_KEY, EXPANDED_SIZES_VIEW_KEY, EXPANDED_VIEW_KEY, O
 
 /** The view state keys the app uses (`view.get`/`view.set`). */
 export const VIEW_KEYS = {
-  viewport: 'viewport',
   windows: 'windows',
   popOutBounds: 'popOutBounds',
   restartDismissed: 'restartBanner.dismissed',
@@ -53,6 +52,8 @@ export const VIEW_KEYS = {
   chatRunsShow: 'chatRunsShow',
   /** How a huddle opens, Settings › Board › Agent tiles: its chat's terminal unless set to the clean card. */
   huddlesOpenAs: 'huddles.openAs',
+  /** How wide a Markdown document's text reads: in its column unless set to full width. */
+  readingWidth: 'reading.width',
   /** The huddles switched by hand to the card or the terminal, by node id: each keeps its own view. */
   huddleViews: 'huddles.views',
   /** Which board the window shows: a huddle's own board, zoomed into from its tile (`{ huddle }`, its chat's session id), else the main board. */

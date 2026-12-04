@@ -20,15 +20,10 @@ describe("an expanded tile's header", () => {
     expect(keptOnBoard('agent:1', new Set(['agent:1']), expandTile([], 'agent:1'), maximise!.path)).toBe(false);
   });
 
-  it('ends in Unpin while pinned expanded, and Collapse otherwise', () => {
+  it('ends in Unpin while pinned expanded, and Collapse otherwise, a huddle resting open as any agent', () => {
     expect(headButtons({ agent: { ...galleryAgent('waiting'), pinnedExpanded: true } }).closer).toBe('unpin');
     expect(headButtons({ agent: { ...galleryAgent('waiting'), pinnedExpanded: false } }).closer).toBe('collapse');
     expect(headButtons({ shell: { id: 's1' } as Shell }).closer).toBe('collapse');
-  });
-
-  it('ends in nothing for a huddle resting in its terminal, a tile and not expanded, but in Unpin once it is pinned there', () => {
-    expect(headButtons({ agent: { ...galleryAgent('waiting'), pinnedExpanded: false } }, 'window', true).closer).toBeNull();
-    expect(headButtons({ agent: { ...galleryAgent('waiting'), pinnedExpanded: true } }, 'window', true).closer).toBe('unpin');
   });
 
   it("opens an agent's pop-up from ⤢ under the pop-up's setting, and its session window under the others", () => {

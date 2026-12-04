@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { contrast, fillUnder, mix, readable } from './colour';
+import { contrast, fillUnder, mix, readable, takesDarkInk } from './colour';
 
 describe('colour maths', () => {
+  it('writes dark on a light fill, such as an amber or green board, and white on a dark one', () => {
+    for (const light of ['#f59f00', '#12b886', '#82c91e']) expect(takesDarkInk(light)).toBe(true);
+    for (const dark of ['#4c6ef5', '#7950f2']) expect(takesDarkInk(dark)).toBe(false);
+    expect(takesDarkInk('var(--accent)')).toBe(false);
+  });
+
   it('measures contrast as WCAG does', () => {
     expect(contrast('#000000', '#ffffff')).toBeCloseTo(21);
     expect(contrast('#777777', '#ffffff')).toBeCloseTo(4.48, 2);

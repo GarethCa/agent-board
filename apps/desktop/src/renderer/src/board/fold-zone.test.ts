@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { BOARD_ARRANGE_GAP, laidOut, type BoardZone } from '@agent-board/daemon/arrange-board';
+import { arrangeBoard, BOARD_ARRANGE_GAP, laidOut, type BoardZone } from '@agent-board/daemon/arrange-board';
 import { AGENT_TILE_SIZE, overlaps, sizedFootprint, type Rect } from '@agent-board/daemon/board-layout';
 import { FOLDED_ZONE_SIZE, type Agent, type Shell, type Zone } from '@agent-board/daemon/protocol';
 import { chipLine, foldedSessionIds, foldedToast, roomToUnfold, unfoldedToast, unfoldMoves, withFoldedExternals, withFoldedZones, type InTheWay } from './fold-zone';
 import { zoneNode } from './ZoneNode';
-import { tileNodeId, type BoardNode } from './tiles';
+import { boardToArrange, tileNodeId, type BoardNode } from './tiles';
+import { onBoard } from './current-board';
 import { galleryAgent } from './TileGallery';
 
 const zone = (id: string, folded: boolean): Zone => ({
@@ -28,7 +29,7 @@ const zone = (id: string, folded: boolean): Zone => ({
   layoutMode: 'free',
   layoutRule: 'off',
   lanes: null,
-  handPlaced: [], free: [], placements: {},
+  handPlaced: [], free: [], placements: {}, clusterPlaces: { islands: { at: {}, slots: {}, order: {} }, grid: { at: {}, slots: {}, order: {} } },
   folded,
   tracker: null,
   clone: null,
@@ -280,5 +281,30 @@ describe('what the board says once a zone is unfolded', () => {
       tone: 'info',
       message: 'web is unfolded. 2 agents waking. Still paused: ada, as its worktree is gone; bob, as claude is running in its shell. 1 agent stays paused until you wake it.',
     });
+  });
+});
+
+describe('on one of two boards', () => {
+  // Two boards share one plane: the other board's zone sits right where this one's opens, and in this board's rows.
+  const mine = zoneNode({ ...zone('mine', true), boardId: 'brd_a', x: 0, y: 0, width: 1200, height: 700 });
+  const theirs = zoneNode({ ...zone('theirs', false), boardId: 'brd_b', x: 340, y: 0 });
+  const looseTheirs = { id: tileNodeId('agent', 'theirs'), type: 'tile', position: { x: 100, y: 300 }, data: { agent: { boardId: 'brd_b' } } } as unknown as BoardNode;
+  const nodes = [mine, theirs, looseTheirs];
+
+  it("unfolding a zone moves nothing of the other board's", () => {
+    expect([...unfoldMoves(nodes, 'mine', () => AGENT_TILE_SIZE).keys()].sort()).toEqual(['theirs', tileNodeId('agent', 'theirs')].sort());
+    expect(unfoldMoves(onBoard(nodes, 'brd_a'), 'mine', () => AGENT_TILE_SIZE).size).toBe(0);
+  });
+
+  it("arranging the board lays out only its own zones and tiles", () => {
+    const arrange = (shown: readonly BoardNode[]) => arrangeBoard(boardToArrange(shown, new Set(), () => AGENT_TILE_SIZE));
+    const open = zoneNode({ ...zone('mine', false), boardId: 'brd_a', x: 0, y: 0, width: 1200, height: 700 });
+    const farTheirs = zoneNode({ ...zone('theirs', false), boardId: 'brd_b', x: 2400, y: 0 });
+    const nodes = [open, farTheirs, looseTheirs];
+    // Seen whole, the other board's zone takes a slot in this board's rows; on its own board, it isn't there.
+    expect(arrange(nodes).zones.has('theirs')).toBe(true);
+    const arranged = arrange(onBoard(nodes, 'brd_a'));
+    expect(arranged.zones.has('theirs')).toBe(false);
+    expect(arranged.tiles.has(tileNodeId('agent', 'theirs'))).toBe(false);
   });
 });
