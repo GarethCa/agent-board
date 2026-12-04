@@ -1222,11 +1222,15 @@ kbd {
   animation: ui-fade var(--motion-fast) var(--ease-out);
 }
 
-/* Frosted (Settings › Appearance, on by default): the board blurred as well as dimmed. One layer the size of the board,
-   up only while a pop-up is; nothing on the board takes a filter of its own. */
+/* Frosted (the slider in Settings › Appearance, halfway by default): the board blurred as well as dimmed, as heavily as
+   --popup-frost (0 to 1) says. Its first half goes from the plain dim to the frost the pop-up always had, its second on
+   to the heaviest: a strong blur and a deep dim. At 0 it isn't frosted at all, so it takes no filter. One layer the size
+   of the board, up only while a pop-up is; nothing on the board takes a filter of its own. */
 .agent-popup-scrim[data-frost] {
-  backdrop-filter: blur(var(--blur-popup));
-  background: var(--scrim-popup-frost);
+  --popup-frost-light: clamp(0, var(--popup-frost) * 2, 1);
+  --popup-frost-heavy: clamp(0, var(--popup-frost) * 2 - 1, 1);
+  backdrop-filter: blur(calc(var(--blur-popup) * var(--popup-frost-light) + (var(--blur-popup-heavy) - var(--blur-popup)) * var(--popup-frost-heavy)));
+  background: color-mix(in srgb, var(--scrim-popup-heavy) calc(var(--popup-frost-heavy) * 100%), color-mix(in srgb, var(--scrim-popup-frost) calc(var(--popup-frost-light) * 100%), var(--scrim-popup)));
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -6390,6 +6394,14 @@ kbd {
   flex: 1;
   min-width: 0;
   padding: var(--space-2) var(--space-3);
+}
+
+/* The hidden canvas the WebGL renderer draws each glyph on, which it puts in the terminal's own element. Its text takes
+   the font smoothing of its style: the browser's default until the page's styles reach it, the page's antialiased after,
+   so the same glyph came out heavier or thinner by when it was drawn. The default throughout, so every glyph is drawn
+   the same, at once. Only the canvas: a terminal on the DOM renderer keeps the page's smoothing. */
+.xterm > canvas {
+  -webkit-font-smoothing: auto;
 }
 
 /* A kept terminal's own element, which moves from pane to pane (kept-terminals.ts). */

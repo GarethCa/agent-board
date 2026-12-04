@@ -1408,6 +1408,24 @@ describe('displaced, growing a zone only by what does not fit', () => {
     expect((displaced(withTiles([zone('z', 0, 0, 2000, 1000)], [], grid.slice(0, 1), [], new Map(), expanded), expanded).find((node) => node.id === 'z') as ZoneNodeType).data.holds).toBeUndefined();
   });
 
+  it('never holds or grows a zone in clusters or on shelves by where its expanded tile was saved: its layout draws it elsewhere', () => {
+    const expanded = expandTile([], s('far'));
+    // Saved far right, from before the zone was laid out; its layout draws it at the zone's left.
+    const far = shell('far', 'z', at(3828, ZONE_PADDING + PERCH_ROOM));
+    for (const layoutMode of ['clusters', 'shelves'] as const) {
+      const laidOut = withTiles([zone('z', 0, 0, 5028, 1000)], [], [far], [], new Map(), expanded).map((node) =>
+        node.id === 'z' ? ({ ...node, data: { ...node.data, zone: { ...(node as ZoneNodeType).data.zone, layoutMode } } } as BoardNode) : node,
+      );
+      const shown = displaced(
+        laidOut.map((node) => (node.id === 'z' ? { ...node, resizing: true, width: 1200, height: 1000 } : node)),
+        expanded,
+      );
+      const z = shown.find((node) => node.id === 'z') as ZoneNodeType;
+      expect(z.data.holds, layoutMode).toBeUndefined();
+      expect(z.width, layoutMode).toBe(1200);
+    }
+  });
+
   it('draws a zone being resized round an expanded tile no bigger than its handles let it go, the tiles pushed aside of it held too, and that is the size it saves', () => {
     const expanded = expandTile([], s('A1'));
     const resting = withTiles([zone('z', 0, 0, 2000, 1000)], [], grid, [], new Map(), expanded);

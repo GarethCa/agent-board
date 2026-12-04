@@ -181,6 +181,32 @@ export const Radio = makeCheckControl('radio', undefined, 'ui-radio');
 /** An on/off setting that takes effect at once: a checkbox with the switch role. */
 export const Switch = makeCheckControl('checkbox', 'switch', 'ui-switch');
 
+type SliderProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & {
+  /** Its name, leading the row. */
+  label: ReactNode;
+  /** The words at each end of its track, such as Clear and Frosted. */
+  start: ReactNode;
+  end: ReactNode;
+};
+
+/** A setting picked on a scale that takes effect as it moves: its name leads the row, its track ends it, with a word at each end. */
+export function Slider({ label, start, end, className, ...rest }: SliderProps) {
+  return (
+    <label className={cx('ui-slider', className)}>
+      <span className="ui-slider-name">{label}</span>
+      <span className="ui-slider-track">
+        <span className="ui-slider-end" aria-hidden="true">
+          {start}
+        </span>
+        <input type="range" {...rest} />
+        <span className="ui-slider-end" aria-hidden="true">
+          {end}
+        </span>
+      </span>
+    </label>
+  );
+}
+
 interface ChoiceProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
   label: ReactNode;
   /** A line under the label: a model, a mode. */

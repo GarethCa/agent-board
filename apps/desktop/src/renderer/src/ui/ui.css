@@ -1102,6 +1102,43 @@
   gap: var(--space-1-75);
 }
 
+/* A setting on a scale (Slider): its name leads the row, its track ends it, a word at each end in the muted ink. */
+.ui-slider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--text);
+  font-size: var(--font-size-md);
+}
+
+.ui-slider-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ui-slider-track {
+  width: var(--size-settings-control);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+}
+
+.ui-slider-track input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ui-slider:has(:disabled) {
+  color: var(--disabled-ink);
+}
+
 /* A labelled slider, with its value beside it. */
 .ui-menu-slider {
   padding: var(--space-1) var(--space-2) var(--space-1-5);

@@ -179,11 +179,8 @@ test("the header's one action stops a step with ⌘. and wakes a paused agent, a
     await expect(header(window).getByRole('button', { name: 'Stop' })).toHaveCount(0);
     await expect(screen(window)).not.toContainText('All tests pass.');
 
-    // Paused from ⋯, the header's action is Wake, which wakes it.
-    await more.click();
-    await menu.getByRole('menuitem', { name: /^Pause/ }).click();
-    // The next ⋯ click must not land on a menu still closing, which it would shut.
-    await expect(menu).toBeHidden();
+    // At its prompt, its turn over, the header's action is Pause; paused, it is Wake, which wakes it.
+    await header(window).getByRole('button', { name: 'Pause', exact: true }).click();
     await expect(tile(window)).toHaveAttribute('data-state', 'hibernated');
     const wake = header(window).getByRole('button', { name: 'Wake' });
     await wake.click();

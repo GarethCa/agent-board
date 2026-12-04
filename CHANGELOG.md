@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.1 (2026-12-04)
+
+- A zone in clusters or on shelves is held by its expanded tiles where its layout draws them, not where they were saved
+- A terminal's glyphs are drawn with the default font smoothing, so a pop-up's first draw is as heavy as its tile's
+- A zone's resize-end handler comes from one hook, and a shrink saved a step behind keeps its far edge
+- An agent whose turn has ended shows Pause in its header, not Stop
+- One slider sets how heavy the frost behind a pop-up is, in place of the Frosted switch
+
 ## v0.9.0 (2026-12-04)
 
 - A shrunk zone saves the size it is let go at, not the size it had as the drag began

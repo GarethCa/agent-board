@@ -8,7 +8,7 @@ import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, type L
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinNow, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
 import { openSettings } from '../settings-helpers.ts';
-import { untilStill, viewTransform } from '../board-helpers.ts';
+import { untilStill, viewTransform, withDaemon } from '../board-helpers.ts';
 
 // Visual regression for the Workbench theme, in one spec file per surface so Playwright runs them on several workers.
 // Baselines are per platform (`-linux`, `-darwin`) and both are committed, in `e2e/visual.spec.ts-snapshots/` (the
@@ -140,6 +140,26 @@ export async function pinChatTimes(page: Page) {
       turn.querySelectorAll('[data-testid="timeline-time"]').forEach((time, index) => (time.textContent = index === 0 ? '9:14' : ''));
     }
   });
+}
+
+/** An orchestrator's signature at the end of a note it writes: 🤖, its name and the time of day it wrote it. */
+const SIGNED_AT = /(\n\n🤖 [^\n]* · )\d\d:\d\d$/;
+
+/**
+ * The time an orchestrator signed its notes with, pinned to `at` in the notes themselves, as the daemon wrote them at
+ * the time of day the run happened. Pinned in the stored text, not the drawn one, as a sticky's font size is fitted to
+ * its text. Only the time changes, so the orchestrator still takes each note for its own. Call it once the crew holds
+ * still, as a note it writes again is signed again.
+ */
+export async function pinNoteSignatures(window: Page, dataDir: string, at = '11:56') {
+  const signed = await withDaemon(dataDir, async (client) => {
+    const notes = (await client.call('item.list', undefined)).filter((item) => item.kind === 'sticky' && typeof item.data.text === 'string' && SIGNED_AT.test(item.data.text));
+    for (const note of notes) await client.call('item.update', { id: note.id, data: { ...note.data, text: (note.data.text as string).replace(SIGNED_AT, `$1${at}`) } });
+    return notes.length;
+  });
+  expect(signed, 'the orchestrator signed notes to pin').toBeGreaterThan(0);
+  const stickies = window.getByTestId('sticky');
+  await expect.poll(async () => (await stickies.allInnerTexts()).filter((text) => /🤖/.test(text) && !text.trimEnd().endsWith(at)), { message: `every signed note drawn at ${at}` }).toEqual([]);
 }
 
 /** Each theme the galleries are shot in: the light one under the original names, the dark one with `-dark`. */

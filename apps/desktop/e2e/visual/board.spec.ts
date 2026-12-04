@@ -8,7 +8,7 @@ import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from 
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinNow, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
 import { showTethers, tokenOf, untilStill, withDaemon, zoomUntil } from '../board-helpers.ts';
-import { SHOT, needsBaselines, viewSettled, nodesStill, PACK_SHOTS, pinChatTimes, THEMES } from './shared.ts';
+import { SHOT, needsBaselines, viewSettled, nodesStill, PACK_SHOTS, pinChatTimes, pinNoteSignatures, THEMES } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -948,6 +948,9 @@ for (const design of ['classic', 'simplified'] as const) {
         await viewSettled(window);
         await window.getByRole('button', { name: 'Zoom Out' }).click();
         await viewSettled(window);
+        // The crew's notes are signed with the time of day the run made them.
+        await pinNoteSignatures(window, dataDir);
+        await nodesStill(window);
         await pinRandomText(window);
         const restorePointer = await ignorePointer(window);
         await settle(window);
