@@ -165,6 +165,10 @@ const readsIn = (source: string) =>
  * those a library sets on its own elements, such as how much room Radix leaves a popover.
  */
 const LOCAL = [
+  // How heavy the frost behind a pop-up is: the pop-up sets its level from the setting, and its rule derives the halves.
+  '--popup-frost',
+  '--popup-frost-light',
+  '--popup-frost-heavy',
   // A folded card's icon, scaled as a picture to the frame it was resized to: the node sets it from its size.
   '--picture-scale',
   // A board background's pattern: the board sets where it is and how big on a moving one, and the rules derive the rest.

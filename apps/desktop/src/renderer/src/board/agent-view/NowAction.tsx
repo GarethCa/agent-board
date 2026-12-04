@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { GitMerge, Play, Square } from 'lucide-react';
+import { GitMerge, Pause, Play, Square } from 'lucide-react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { humanStatus } from '@agent-board/daemon/human-status';
 import { keyText, pressed } from '../../keys/registry';
@@ -7,18 +7,19 @@ import { useNeedsYouShows } from '../../needs-you-setting';
 import { Button, useToast } from '../../ui';
 import { errorMessage } from '../../../../shared/errors';
 import { wakeFromWindow } from '../../windows/pop-out-actions';
-import { wakeAct, wakeLabel } from '../paused';
+import { PAUSE_HINT, wakeAct, wakeLabel } from '../paused';
 import { TileActionsContext } from '../tile';
-import { nowActions, wakeFromHeader } from './now-action';
+import { nowActions, pauseFromHeader, wakeFromHeader } from './now-action';
 
 /**
- * The header's buttons for what the agent is doing now (`nowActions`): Stop (⌘.) while it works, Wake whenever its
- * tile's Wake would wake it (paused, stopped by a restart, done or exited), then a huddle's Merge once its pull request is ready (`onMerge`, which opens it to merge there).
+ * The header's buttons for what the agent is doing now (`nowActions`): Stop (⌘.) while a turn is under way, Wake whenever its
+ * tile's Wake would wake it (paused, stopped by a restart, done or exited), else Pause at its prompt once its turn has
+ * ended, then a huddle's Merge once its pull request is ready (`onMerge`, which opens it to merge there).
  */
 export function NowAction({ agent, placement, onMerge }: { agent: Agent; placement: 'board' | 'own-window'; onMerge?: (() => void) | undefined }) {
   const toast = useToast();
-  // On the board, Wake is the tile's own; in its own window, the bar's, where a busy shell asks with the board's confirm.
-  const { wakeAgent } = useContext(TileActionsContext);
+  // On the board, Wake and Pause are the tile's own; in its own window, Wake is the bar's, where a busy shell asks with the board's confirm.
+  const { wakeAgent, pauseAgent } = useContext(TileActionsContext);
   const wake = () => wakeFromHeader(agent, placement, { boardWake: wakeAgent, windowWake: (sessionId) => wakeFromWindow(window.agentBoard, sessionId) });
   const act = wakeAct(agent);
   const wakeWords = act === undefined ? undefined : wakeLabel(act);
@@ -32,6 +33,7 @@ export function NowAction({ agent, placement, onMerge }: { agent: Agent; placeme
       .catch((failure: unknown) => toast.show({ tone: 'error', message: `Could not ${what}: ${errorMessage(failure)}` }))
       .finally(() => setBusy(false));
   };
+  const pause = () => pauseFromHeader(agent.sessionId, placement, { boardPause: pauseAgent, windowPause: (sessionId) => window.agentBoard.agents.pause(sessionId) });
   const stop = useRef(() => {});
   stop.current = () => run('stop its step', () => window.agentBoard.agents.interrupt(agent.sessionId));
   // ⌘. while it works, wherever the focus is in the window, before the terminal takes it.
@@ -50,6 +52,10 @@ export function NowAction({ agent, placement, onMerge }: { agent: Agent; placeme
     action === 'stop' ? (
       <Button key={action} size="sm" icon={<Square />} loading={busy} onClick={() => stop.current()} tooltip={`Stop what it is doing now; it keeps its conversation  ${keyText('window.stopStep')}`}>
         Stop
+      </Button>
+    ) : action === 'pause' ? (
+      <Button key={action} size="sm" icon={<Pause />} loading={busy} onClick={() => run('pause it', pause)} tooltip={PAUSE_HINT}>
+        Pause
       </Button>
     ) : action === 'wake' ? (
       <Button key={action} size="sm" icon={<Play />} loading={busy} onClick={() => run('wake it', wake)} tooltip={wakeWords?.hint}>

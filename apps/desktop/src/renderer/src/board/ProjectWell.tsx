@@ -1,10 +1,11 @@
 import { createContext, useContext, useState, type CSSProperties, type MouseEvent } from 'react';
-import { NodeResizer, useStoreApi, type NodeProps } from '@xyflow/react';
+import { NodeResizer, type NodeProps } from '@xyflow/react';
 import { ClustersView, ShelvesView } from './ShelvesView';
 import { ClustersTidyChip } from './ClustersTidyChip';
 import { LanesArea } from './LanesArea';
 import { Ellipsis } from 'lucide-react';
-import { savedOnRelease, zoneResizeMin } from './zone-resize-min';
+import { zoneResizeMin } from './zone-resize-min';
+import { useSavedOnRelease } from './use-saved-on-release';
 import type { ArrangeSpacing } from '@agent-board/daemon/protocol';
 import { Chip, ContextMenu, EditableName, Menu, useRenaming } from '../ui';
 import { useTechnicalDetails } from '../technical';
@@ -20,7 +21,6 @@ import {
   DropTargetContext,
   NewAgentContext,
   NewShellContext,
-  SaveZoneLayoutContext,
   whyNoAgents,
   ZoneBindingContext,
   ZoneResizeContext,
@@ -40,13 +40,7 @@ const NO_ROWS: readonly ModelEntry[] = [];
  * right-click menu, from the menu model; a double-click on the name still renames it.
  */
 export function ProjectWell({ data, data: { zone, shelves, clusters, lanesArea, stageBoard }, selected, positionAbsoluteX, positionAbsoluteY, width, height }: NodeProps<ZoneNodeType>) {
-  const saveLayout = useContext(SaveZoneLayoutContext);
-  const flow = useStoreApi();
-  // Read as it is let go: the resizer keeps the handler it had as the drag began.
-  const onResizeEnd = savedOnRelease(zone.id, saveLayout, () => {
-    const node = flow.getState().nodeLookup.get(zone.id);
-    return { width: node?.width, height: node?.height };
-  });
+  const onResizeEnd = useSavedOnRelease(zone.id);
   const resize = useContext(ZoneResizeContext);
   const least = zoneResizeMin(data, { width: width ?? 0, height: height ?? 0 });
   const newAgent = useContext(NewAgentContext);

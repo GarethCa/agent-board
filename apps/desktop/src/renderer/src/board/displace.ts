@@ -6,7 +6,7 @@ import type { ExpandedTiles, OverlapsAllowed } from './expanded';
 import { boundsOnBoard, isItemNode } from './items/items';
 import { isGatheredKind } from '@agent-board/daemon/zone-clean-up';
 import { inTopRow } from '@agent-board/daemon/zone-top-row';
-import { clearOf, PERCH_ROOM, SPACING_GAPS, TILE_GAP, ZONE_PADDING } from '@agent-board/daemon/board-layout';
+import { clearOf, inFreeArea, PERCH_ROOM, SPACING_GAPS, TILE_GAP, ZONE_PADDING } from '@agent-board/daemon/board-layout';
 import { drawnZoneSize } from '@agent-board/daemon/protocol';
 import { CREW_PADDING } from './crews';
 import { tileSizeOf, type TileSizes } from './tile-size';
@@ -509,7 +509,12 @@ export function displaced(
     const children = nodes.filter((node) => node.parentId === parent.id);
     const size = sizeOf(parent);
     const inside = { left: padding, top: padding, right: size.width - padding, bottom: size.height - padding };
-    const openChildren = children.filter((node) => open.has(node.id));
+    // A zone on shelves or in clusters draws its tiles where its layout puts them, its expanded ones at their expanded
+    // size, and grows round them itself: only the tiles in its free area are where they were saved, to hold it here.
+    const laidOut = (node: BoardNode) =>
+      isZone(parent) && (parent.data.zone.layoutMode === 'clusters' || parent.data.zone.layoutMode === 'shelves') && !inFreeArea(parent.data.zone, node.id);
+    const openChildren = children.filter((node) => open.has(node.id) && !laidOut(node));
+    if (openChildren.length === 0) continue;
     const resizing = new Set(openChildren.filter((node) => node.resizing === true || pinned.has(node.id)).map((node) => node.id));
     const apartInZone = toKeepApart(openChildren);
     const row = children.filter((node) => inRow(node) && !changing(node)).map((node) => ({ id: node.id, rect: rectOf(node) }));
@@ -647,7 +652,7 @@ export function geometryKey(nodes: readonly BoardNode[]): string {
   return nodes
     .map((node) => {
       const own = isZone(node)
-        ? `${node.data.zone.folded}|${node.data.zone.width}|${node.data.zone.height}|${node.data.zone.spacing}`
+        ? `${node.data.zone.folded}|${node.data.zone.width}|${node.data.zone.height}|${node.data.zone.spacing}|${node.data.zone.layoutMode}|${node.data.zone.free?.join(',') ?? ''}`
         : isItemNode(node)
           ? `${node.data.item.kind}|${node.data.item.rotation}|${node.data.item.data.placedByHand === true}`
           : '';

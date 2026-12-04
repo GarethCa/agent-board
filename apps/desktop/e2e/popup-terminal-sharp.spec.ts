@@ -56,9 +56,13 @@ const audit = (terminal: Locator) =>
     const gl = canvas.getContext('webgl2');
     const measureElement = pane.querySelector<HTMLElement>('.xterm-char-measure-element');
     const font = measureElement === null ? null : getComputedStyle(measureElement);
+    const glyphCanvas = pane.querySelector('.xterm > canvas') ?? pane.ownerDocument.querySelector('.xterm > canvas');
     return {
       drawingBuffer: gl === null ? null : { width: gl.drawingBufferWidth, height: gl.drawingBufferHeight },
       font: font === null ? null : { family: font.fontFamily, size: font.fontSize, weight: font.fontWeight },
+      // The smoothing of the hidden canvas the glyphs are drawn on: this terminal's, or the one it shares with terminals
+      // of its font and size, in whichever terminal's element that sits now. Null with no such canvas on the page.
+      smoothing: glyphCanvas === null ? null : getComputedStyle(glyphCanvas).getPropertyValue('-webkit-font-smoothing'),
     };
   });
 
@@ -197,6 +201,10 @@ for (const screen of SCREENS) {
         // A drawing buffer smaller than its canvas (a GPU's limit) is stretched to it.
         const { canvas } = await measure(inPopup);
         expect(popupAudit.drawingBuffer).toEqual({ width: canvas.width, height: canvas.height });
+        // The browser's default smoothing, the one a glyph's canvas has before the page's styles reach it: under the
+        // page's own, a glyph drawn before they did is heavier than one drawn after. Only a tripwire (should the canvas
+        // move out of the terminal's element): the weight test after this one is what checks the glyphs come out the same.
+        expect(popupAudit.smoothing).toBe('auto');
         // Its first draw: the first terminal on the page, so its glyphs are drawn as the app's font comes in.
         const popupEdges = await crop(app, inPopup, `${screen.name}-popup`);
 
@@ -223,6 +231,7 @@ for (const screen of SCREENS) {
         await expect(inTile.locator('.xterm')).toHaveAttribute('data-renderer', 'webgl');
         const tileAudit = await audit(inTile);
         expect(popupAudit.font).toEqual(tileAudit.font);
+        expect(tileAudit.smoothing).toBe('auto');
         weights = { popup: popupEdges, tile: await crop(app, inTile, `${screen.name}-tile`) };
       } finally {
         await app.close();
@@ -231,13 +240,10 @@ for (const screen of SCREENS) {
     });
 
     test("the pop-up's first draw is as crisp and as heavy as its tile's", () => {
-      // At 1×, a glyph atlas's own canvas can draw the same font lighter some while after its first glyphs, where a new
-      // canvas still draws it as heavy: the next glyphs it draws, or all of them once cleared, come out lighter. Until
-      // that is pinned, this check waits at 1×; the one before still checks the geometry there.
-      test.fixme(screen.scale === '1', "an atlas's canvas can draw the same font lighter later on at 1×");
       expect(weights, 'the test before measured both').toBeDefined();
       const { popup, tile } = weights!;
-      // Glyphs drawn in a fallback font, before the app's loaded, are thinner and softer than the tile's, drawn later.
+      // Glyphs drawn in a fallback font, before the app's loaded, are thinner and softer than the tile's, drawn later; so
+      // are glyphs drawn under the page's antialiased smoothing rather than the default.
       expect(popup.partial, JSON.stringify(weights)).toBeLessThanOrEqual(tile.partial + 0.05);
       expect(popup.ink, JSON.stringify(weights)).toBeGreaterThanOrEqual(tile.ink - 0.03);
     });

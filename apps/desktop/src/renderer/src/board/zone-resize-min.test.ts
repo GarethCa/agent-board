@@ -44,20 +44,51 @@ describe('resizedTo', () => {
   });
 });
 
+/** A flow store holding the zone `zone-1` drawn at `rect`, as the resizer's handler reads it. */
+const flowAt = (rect: { x: number; y: number; width: number; height: number }) => {
+  let state = { nodeLookup: new Map([['zone-1', { width: rect.width, height: rect.height, position: { x: rect.x, y: rect.y } }]]) };
+  return {
+    getState: () => state,
+    drawAt(next: typeof rect) {
+      state = flowAt(next).getState();
+    },
+  };
+};
+
 describe('savedOnRelease', () => {
-  // The resizer keeps the handler it had as the drag began, so the size it is drawn at is read as it is let go.
-  it('saves no smaller than the zone is drawn as it is let go, not as the drag began', () => {
+  it('reads the size the zone is drawn at from the flow store as it is let go, not as the handler was made', () => {
     const save = vi.fn();
-    let drawn = { width: 720, height: 480 };
-    const onEnd = savedOnRelease('zone-1', save, () => drawn);
-    drawn = { width: 300, height: 260 };
+    const flow = flowAt({ x: 10, y: 20, width: 720, height: 480 });
+    // The resizer keeps this handler from the render the drag began in.
+    const onEnd = savedOnRelease('zone-1', save, flow);
+    flow.drawAt({ x: 10, y: 20, width: 300, height: 260 });
     onEnd(undefined, { x: 10, y: 20, width: 300, height: 260 });
     expect(save).toHaveBeenCalledWith('zone-1', { x: 10, y: 20, width: 300, height: 260 });
   });
 
+  it('keeps its far edge where it was when the size drawn at a left or top shrink is a step behind', () => {
+    const save = vi.fn();
+    // Let go with its left edge at 110 and its top at 50; it is still drawn a step before that.
+    savedOnRelease('zone-1', save, flowAt({ x: 100, y: 40, width: 510, height: 410 }))(undefined, { x: 110, y: 50, width: 500, height: 400 });
+    expect(save).toHaveBeenCalledWith('zone-1', { x: 100, y: 40, width: 510, height: 410 });
+  });
+
+  it('saves where a left or top grow was let go when the size drawn is a step behind', () => {
+    const save = vi.fn();
+    // Grown out to the left and up to 90, 30; still drawn a step before that, smaller.
+    savedOnRelease('zone-1', save, flowAt({ x: 100, y: 40, width: 510, height: 410 }))(undefined, { x: 90, y: 30, width: 520, height: 420 });
+    expect(save).toHaveBeenCalledWith('zone-1', { x: 90, y: 30, width: 520, height: 420 });
+  });
+
+  it('saves where it was let go when the zone is not in the flow store', () => {
+    const save = vi.fn();
+    savedOnRelease('zone-2', save, flowAt({ x: 0, y: 0, width: 900, height: 900 }))(undefined, { x: 5, y: 6, width: 600, height: 400 });
+    expect(save).toHaveBeenCalledWith('zone-2', { x: 5, y: 6, width: 600, height: 400 });
+  });
+
   it('keeps the size it is drawn at when that is bigger than where it was let go', () => {
     const save = vi.fn();
-    savedOnRelease('zone-1', save, () => ({ width: 900, height: undefined }))(undefined, { x: 0, y: 0, width: 600, height: 400 });
+    savedOnRelease('zone-1', save, flowAt({ x: 0, y: 0, width: 900, height: 300 }))(undefined, { x: 0, y: 0, width: 600, height: 400 });
     expect(save).toHaveBeenCalledWith('zone-1', { x: 0, y: 0, width: 900, height: 400 });
   });
 });

@@ -6,7 +6,7 @@ import { pressed } from '../keys/registry';
 import { isTyping } from '../keys/typing';
 import { escClosesFromBehind } from './agent-popup';
 import { usePopupFill } from './popup-fill';
-import { usePopupFrost } from './popup-frost';
+import { popupFrostScrim, usePopupFrost } from './popup-frost';
 import { capBites, dragPopup, placePopup, POPUP_EDGES, popupSize, readPopupSize, writePopupSize, type Box, type PopupEdge, type Size } from './popup-size';
 import type { PopupSplit } from './popup-split';
 import { useBoardCommands } from './commands';
@@ -73,9 +73,9 @@ export function AgentPopup({
   const [split, setSplit] = useState<PopupSplit>();
   const { style, edges, wide } = usePopupSize(scrim, split !== undefined);
   const splitting: PopUpSplitting = { split, onSplit: setSplit, agents: huddleBoard?.agents ?? [] };
-  const frost = usePopupFrost();
+  const frost = popupFrostScrim(usePopupFrost());
   return (
-    <div ref={scrim} className="agent-popup-scrim" data-testid="agent-popup-scrim" data-frost={frost || undefined} onPointerDown={onScrimDown} onClick={onScrim}>
+    <div ref={scrim} className="agent-popup-scrim" data-testid="agent-popup-scrim" {...frost} onPointerDown={onScrimDown} onClick={onScrim}>
       <div className="agent-popup-frame" style={style}>
         {/* nokey: the board's own keys (Delete, the arrows) leave the tiles behind it be. */}
         <section

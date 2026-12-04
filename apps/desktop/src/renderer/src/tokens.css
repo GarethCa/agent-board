@@ -36,6 +36,7 @@
   --scrim-window: color-mix(in srgb, var(--text) 42%, transparent); /* behind a session window shown on the board */
   --scrim-popup: color-mix(in srgb, var(--surface) 62%, transparent); /* behind an agent's pop-up: the board dimmed, still there */
   --scrim-popup-frost: color-mix(in srgb, var(--surface) 48%, transparent); /* the same, frosted: the blur does part of the dimming */
+  --scrim-popup-heavy: color-mix(in srgb, var(--surface) 72%, transparent); /* the frost at its heaviest: a deep dim under a strong blur */
   --scrim-popup-solid: color-mix(in srgb, var(--surface) 82%, transparent); /* the frost with reduced transparency: no blur, a deeper dim */
 
   /* Text */
@@ -1060,6 +1061,7 @@
   --onboarding-veil: color-mix(in srgb, var(--surface) 50%, transparent); /* over the board, under a step's card */
   --blur-veil: 6px;
   --blur-popup: 10px; /* the frost on the board behind an agent's pop-up: enough to quiet it, small enough to stay cheap */
+  --blur-popup-heavy: 24px; /* the same frost at its heaviest, the slider's far end */
   --tour-scrim: rgb(36 35 32 / 56%); /* the tour's dimming, round its spotlight */
   --step-done: #91a7ff; /* a step's bar once done */
   --step-todo: var(--border);

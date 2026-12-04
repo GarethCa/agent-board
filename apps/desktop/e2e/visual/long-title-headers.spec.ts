@@ -6,7 +6,7 @@ import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomTe
 import { scratch } from '../scratch.ts';
 import { SHOT, THEMES, needsBaselines } from './shared.ts';
 
-/** Where the frost behind a pop-up is kept, as Settings › Appearance sets it. */
+/** Where the pop-up's frost level is kept, as Settings › Appearance's slider sets it. */
 const FROST_KEY = 'agent-board.popup-frost';
 
 test.use({ viewport: null });
@@ -125,28 +125,30 @@ for (const design of ['classic', 'simplified'] as const) for (const { theme, suf
       await window.mouse.move(4, 4);
       await settle(window);
 
-      // The board behind it, round the pop-up at that smaller size: frosted by default, only dimmed with the switch off,
-      // and with reduced transparency asked for, dimmed deeper with no blur. The pop-up's session is masked: only what is
-      // round it is the point here.
+      // The board behind it, round the pop-up at that smaller size: frosted by default, only dimmed at the slider's clear
+      // end, blurred harder at its far end, and with reduced transparency asked for, dimmed deeper with no blur. The
+      // pop-up's session is masked: only what is round it is the point here.
       const whole = { ...SHOT, mask: [popup] };
       await expect(scrim).toHaveAttribute('data-frost', 'true');
       await expect(scrim).toHaveCSS('backdrop-filter', /blur/);
       await expect.soft(window).toHaveScreenshot(`popup-frost${suffix}.png`, whole);
-      const setFrost = (on: boolean) =>
+      const setFrost = (level: string | null) =>
         window.evaluate(
           ([key, value]) => {
             if (value === null) localStorage.removeItem(key!);
             else localStorage.setItem(key!, value);
             globalThis.dispatchEvent(new StorageEvent('storage', { key }));
           },
-          [FROST_KEY, on ? null : 'off'] as const,
+          [FROST_KEY, level] as const,
         );
-      await setFrost(false);
+      await setFrost('100');
+      await expect(scrim).toHaveCSS('backdrop-filter', 'blur(24px)');
+      await setFrost('0');
       await expect(scrim).not.toHaveAttribute('data-frost');
       await expect(scrim).toHaveCSS('backdrop-filter', 'none');
       await settle(window);
       await expect.soft(window).toHaveScreenshot(`popup-dim${suffix}.png`, whole);
-      await setFrost(true);
+      await setFrost(null);
       const cdp = await window.context().newCDPSession(window);
       await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
       await expect(scrim).toHaveAttribute('data-frost', 'true');

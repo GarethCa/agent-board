@@ -1,11 +1,12 @@
 import { memo, useContext, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { usePrefabs } from '../crews/prefab-store';
-import { NodeResizeControl, ResizeControlVariant, useStoreApi, type ControlPosition, type Node, type NodeProps } from '@xyflow/react';
+import { NodeResizeControl, ResizeControlVariant, type ControlPosition, type Node, type NodeProps } from '@xyflow/react';
 import { Broom, ChevronDown, CircleDot, Ellipsis, GitBranch, Link2, ListPlus, Plus, X } from 'lucide-react';
 import { Chip, EditableName, Menu, useRenaming } from '../ui';
 import { folderLabel } from './folders';
 import { bindEntries, cleanUpHint, newAgentMenu, tidyBlocked, tidyMenu, zoneMenu, zoneTabEntries, type ModelEntry, type ZoneBindingActions, type ZoneTabChip } from './menu-model';
-import { savedOnRelease, zoneResizeMin } from './zone-resize-min';
+import { zoneResizeMin } from './zone-resize-min';
+import { useSavedOnRelease } from './use-saved-on-release';
 import { tokenNumber } from '../theme';
 import { useZoneTabFold } from './zone-tab-fold';
 import { useSimplified } from '../design';
@@ -18,7 +19,6 @@ import {
   DropTargetContext,
   NewAgentContext,
   NewShellContext,
-  SaveZoneLayoutContext,
   whyNoAgents,
   ZoneBindingContext,
   ZoneResizeContext,
@@ -180,13 +180,7 @@ function ClassicZone({
   width,
   height,
 }: NodeProps<ZoneNodeType>) {
-  const saveLayout = useContext(SaveZoneLayoutContext);
-  const flow = useStoreApi();
-  // Read as it is let go: the resizer keeps the handler it had as the drag began.
-  const onResizeEnd = savedOnRelease(zone.id, saveLayout, () => {
-    const node = flow.getState().nodeLookup.get(zone.id);
-    return { width: node?.width, height: node?.height };
-  });
+  const onResizeEnd = useSavedOnRelease(zone.id);
   const resize = useContext(ZoneResizeContext);
   const drawn = { width: width ?? 0, height: height ?? 0 };
   const newAgent = useContext(NewAgentContext);

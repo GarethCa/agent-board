@@ -36,7 +36,7 @@ export interface FontGate {
  *
  * `redraw` runs once a font comes in that a terminal drew without: one that drew while it loaded, or that stopped
  * waiting for it. Fonts that come in together redraw once, and a font in already, or one every terminal waited for,
- * never does: redrawing a glyph atlas is not free, and its glyphs drawn again can come out lighter than first drawn.
+ * never does: redrawing a glyph atlas is not free.
  */
 export function fontGate(set: FontSet | undefined, redraw: () => void, waitMs = FONT_WAIT_MS): FontGate {
   /** Fonts a terminal may draw in: in already, loaded, failed, or waited for as long as a terminal waits. */

@@ -25,6 +25,7 @@
   "board --scrim-window": "rgb(0 0 0 / 60%)",
   "board --scrim-popup": "#1917249e",
   "board --scrim-popup-frost": "#1917247a",
+  "board --scrim-popup-heavy": "#191724b8",
   "board --scrim-popup-solid": "#191724d1",
   "board --text": "#e0def4",
   "board --text-soft": "#bcb9d3",
