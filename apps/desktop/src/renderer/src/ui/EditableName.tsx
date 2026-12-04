@@ -73,6 +73,8 @@ interface EditableNameProps {
   /** What the field starts with, when it should not be `value` (a pane label starts empty when it has none). */
   initial?: string;
   placeholder?: string;
+  /** The longest name the field takes; `MAX_NAME_LENGTH` without. */
+  maxLength?: number;
   /** Renames on a slow click of a selected tile instead (see `useSlowClickRename`); a double-click then reaches whatever holds the name. */
   clicks?: NameClicks;
 }
@@ -80,9 +82,9 @@ interface EditableNameProps {
 /**
  * A name that becomes a field on a double-click, or on a slow click of a selected tile's name when it has `clicks` (or when
  * its `renaming` is started, by a pencil button, F2 or a menu).
- * Enter or blur saves, Escape cancels. Capped to `MAX_NAME_LENGTH`.
+ * Enter or blur saves, Escape cancels. Capped to `maxLength`, `MAX_NAME_LENGTH` without.
  */
-export function EditableName({ value, renaming, as: Tag = 'span', className, title, shown = value, label, initial = value, placeholder, clicks }: EditableNameProps) {
+export function EditableName({ value, renaming, as: Tag = 'span', className, title, shown = value, label, initial = value, placeholder, maxLength = MAX_NAME_LENGTH, clicks }: EditableNameProps) {
   if (renaming.editing) {
     const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
       // Not for the board or the window behind: Escape closes the field only, and letters are just letters.
@@ -98,7 +100,7 @@ export function EditableName({ value, renaming, as: Tag = 'span', className, tit
         aria-label={label}
         data-testid="rename-field"
         defaultValue={initial}
-        maxLength={MAX_NAME_LENGTH}
+        maxLength={maxLength}
         placeholder={placeholder}
         spellCheck={false}
         onFocus={(event) => event.currentTarget.select()}

@@ -106,7 +106,7 @@ export function AgentViewTabs({
 }) {
   const shows = useNeedsYouShows();
   const style = useCharacterStyle();
-  const tabs: StripTab[] = row.map(({ key, agent, view, chat: isChat, helper }) => {
+  const tabs: StripTab[] = row.map(({ key, agent, view, chat: isChat, helper, kept }) => {
     if (agent === undefined)
       return {
         id: key,
@@ -127,9 +127,9 @@ export function AgentViewTabs({
       id: key,
       label: agent.name,
       beside: side !== undefined,
-      // A huddle's helper, opened from its Board, closes again with × while it is on.
-      closable: helper && key === active,
-      closeHint: helper ? `Close ${agent.name}` : '',
+      // A huddle's helper, opened from its Board, closes again with × while it is on; one kept in the row has none.
+      closable: helper && kept !== true && key === active,
+      closeHint: helper && kept !== true ? `Close ${agent.name}` : '',
       lead:
         style === 'off' ? (
           <HarnessMark harness={agent.harness} />
@@ -142,7 +142,7 @@ export function AgentViewTabs({
           <TabDot status={status} since={agent.stateSince} />
           {key === active || side !== undefined ? <TabMoreMenu agent={agent} nodeId={nodeId} menu={menuOf(agent)} /> : <TabEndSlot />}
           {/* A helper's × slot while it is off, so turning it on moves no tab. */}
-          {helper && key !== active ? <TabEndSlot /> : null}
+          {helper && kept !== true && key !== active ? <TabEndSlot /> : null}
         </>
       ),
       ask: status === 'needs-you',

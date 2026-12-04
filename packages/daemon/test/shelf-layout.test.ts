@@ -1,51 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { CHIP_SIZE, tileSizeKey } from '../src/board-layout.ts';
+import { tileSizeKey } from '../src/board-layout.ts';
 import type { Agent } from '../src/protocol.ts';
-import { CARD_GAP, cardHeight, CLUSTER_PADDING, doingColumns, layoutClusters, layoutShelves, MIN_SHELF_WIDTHS, needsUser, SHELF_GAP, shelfRows, stageOf, WAITING_ROW_HEIGHT, type ShelfInput } from '../src/shelf-layout.ts';
-
-const T0 = '2026-01-05T09:00:00.000Z';
-const at = (minutes: number) => new Date(Date.parse(T0) + minutes * 60_000).toISOString();
-
-/** An agent in zone `z`, idle and never started, with what a test says. */
-function agent(sessionId: string, fields: Partial<Agent> = {}): Agent {
-  return {
-    sessionId,
-    name: sessionId,
-    zoneId: 'z',
-    repoRoot: '/repo',
-    branch: `${sessionId}-a1b2c3`,
-    reviews: null,
-    reviewOf: null,
-    role: null,
-    roleName: null,
-    master: false,
-    spawnedBy: null,
-    orphanedFrom: null,
-    huddle: null,
-    huddleChat: false,
-    issue: null,
-    state: 'idle',
-    endedAt: null,
-    exitCode: null,
-    shellSessionId: null,
-    shellHarness: null,
-    permissions: [],
-    ask: null,
-    removeAsk: null,
-    plan: null,
-    flag: null,
-    ledBy: null,
-    seen: false,
-    pullRequests: [],
-    finishedAt: null,
-    lastMessage: null,
-    createdAt: T0,
-    ...fields,
-  } as Agent;
-}
-
-const pr = (state: 'open' | 'draft' | 'merged' | 'closed') => ({ number: 7, title: 'Fix it', url: 'https://example.com/pr/7', state, checks: 'none' as const });
-const closed = { endedAt: at(30), exitCode: 0, state: 'done' as const };
+import { CARD_GAP, cardHeight, doingColumns, layoutShelves, MIN_SHELF_WIDTHS, needsUser, SHELF_GAP, shelfRows, stageOf, WAITING_ROW_HEIGHT } from '../src/shelf-layout.ts';
+import { agent, at, closed, crew, input, pr } from './shelf-fixtures.ts';
 
 describe('stageOf', () => {
   it('puts work that runs, needs the user or failed on Doing', () => {
@@ -138,34 +95,6 @@ describe('stageOf', () => {
 });
 
 /** A shelved zone's input over `agents`, every tile the default size and no card with a footer. */
-function input(agents: Agent[], fields: Partial<ShelfInput> = {}): ShelfInput {
-  return {
-    agents,
-    zoneId: 'z',
-    spacing: 'normal',
-    width: 1600,
-    pinned: new Set(),
-    heads: [],
-    links: [],
-    shows: 'explicit',
-    sizeOf: (key) => (key.startsWith('agent:closed') ? CHIP_SIZE : { width: 256, height: 136 }),
-    footOf: () => false,
-    doneShown: false,
-    ...fields,
-  };
-}
-
-const crew = () => [
-  agent('lead', { state: 'running' }),
-  agent('impl-1', { role: 'implementer', issue: { id: 'ACME-1', title: 'Login redirect' } as Agent['issue'], state: 'running', createdAt: at(1) }),
-  agent('rev-1', { role: 'reviewer', reviewOf: 'impl-1', state: 'idle', createdAt: at(2) }),
-  agent('impl-2', { role: 'implementer', issue: { id: 'ACME-2', title: 'Export CSV' } as Agent['issue'], state: 'needs-permission', createdAt: at(3) }),
-  agent('impl-3', { role: 'implementer', finishedAt: at(9), pullRequests: [pr('open')], createdAt: at(4) }),
-  agent('impl-4', { role: 'implementer', state: 'scheduled', createdAt: at(5) }),
-  agent('closed-5', { role: 'implementer', ...closed, createdAt: at(6) }),
-  agent('elsewhere', { zoneId: 'other', state: 'running' }),
-];
-
 describe('layoutShelves', () => {
   it('stacks each unit of work once, a reviewer with what it reviews, on the shelf its agents put it on', () => {
     const layout = layoutShelves(input(crew(), { pinned: new Set(['lead']) }));
@@ -314,128 +243,27 @@ describe('layoutShelves', () => {
   });
 });
 
-describe('layoutClusters', () => {
-  // Clusters take no footer or open stack, which only shelves draw: what a shelf's input has besides is ignored.
-  const clusterInput = (agents: Agent[], fields: Partial<ShelfInput> = {}) => input(agents, fields);
+describe("shelves under the zone's top row", () => {
+  // A zone's clocks, queues and to-do lists: a row 96 px tall from its padding (20 at normal spacing), ending at 116.
+  const rowBottom = 116;
+  const tilesTop = rowBottom + 40;
 
-  it("draws each unit of work's tiles together, what needs the user first, then Doing, Waiting and To do, the lead pinned top-left", () => {
-    const layout = layoutClusters(clusterInput(crew(), { pinned: new Set(['lead']) }));
-    expect(layout.head).toEqual([{ key: 'agent:lead', x: 20, y: 44 }]);
-    expect(layout.clusters.filter((cluster) => cluster.placed).map((cluster) => cluster.key)).toEqual(['issue:ACME-2', 'issue:ACME-1', 'agent:impl-3', 'agent:impl-4']);
-    const redirect = layout.clusters.find((cluster) => cluster.key === 'issue:ACME-1')!;
-    // Its implementer and reviewer side by side inside its outline, close, under its label's row and the room for what
-    // perches on them, room between them for the chip on the edge joining them.
-    expect(redirect.solo).toBe(false);
-    expect(redirect.tiles).toEqual([
-      { key: 'agent:impl-1', x: redirect.x + CLUSTER_PADDING, y: redirect.y + CLUSTER_PADDING + 16 + 24 },
-      { key: 'agent:rev-1', x: redirect.x + CLUSTER_PADDING + 256 + 24, y: redirect.y + CLUSTER_PADDING + 16 + 24 },
+  it('starts the head row under it, its tiles\' perch clear of it, and the shelves under that', () => {
+    const layout = layoutShelves(input(crew(), { pinned: new Set(['lead']), heads: ['shell:s1'], rowBottom }));
+    expect(layout.head).toEqual([
+      { key: 'agent:lead', x: 20, y: tilesTop },
+      { key: 'shell:s1', x: 20 + 256 + 16, y: tilesTop },
     ]);
-    expect(redirect.width).toBe(2 * CLUSTER_PADDING + 2 * 256 + 24);
-    // A lone tile is its own group: no outline round it, nor label over it.
-    const alone = layout.clusters.find((cluster) => cluster.key === 'agent:impl-3')!;
-    expect(alone.solo).toBe(true);
-    expect(alone.tiles).toEqual([{ key: 'agent:impl-3', x: alone.x, y: alone.y + 24 }]);
-    expect(alone).toMatchObject({ width: 256, height: 24 + 136 });
-    // Under the head row.
-    expect(Math.min(...layout.clusters.filter((cluster) => cluster.placed).map((cluster) => cluster.y))).toBe(44 + 136 + 40);
+    expect(layout.shelves[0]!.y).toBe(tilesTop + 136 + 40);
+    expect(layout.size.height).toBeGreaterThan(tilesTop + 136 + 40);
   });
 
-  it("lines a framed cluster's tiles up with the lone tiles in its row: its outline and label grow up, and every row keeps their room", () => {
-    // Narrow enough that the clusters wrap onto three rows: ACME-2 and ACME-1, then impl-3 and impl-4, then Done.
-    const layout = layoutClusters(clusterInput(crew(), { pinned: new Set(['lead']), width: 900, doneShown: true }));
-    const placed = layout.clusters.filter((cluster) => cluster.placed);
-    const tops = (cluster: (typeof placed)[number]) => cluster.tiles.map((tile) => tile.y);
-    const rows = Map.groupBy(placed, (cluster) => Math.min(...tops(cluster)));
-    // Each row's tiles share one top, framed or lone.
-    for (const row of rows.values()) expect(new Set(row.flatMap(tops)).size).toBe(1);
-    const framed = placed.find((cluster) => cluster.key === 'issue:ACME-1')!;
-    const alone = placed.find((cluster) => cluster.key === 'agent:impl-3')!;
-    const doneTile = placed.find((cluster) => cluster.stage === 'done')!;
-    expect(new Set(placed.map((cluster) => cluster.y)).size).toBeGreaterThan(2);
-    // The outline starts its padding and label's height above its tiles' perch; a lone tile has none of its own.
-    expect(framed.tiles[0]!.y - framed.y).toBe(CLUSTER_PADDING + 16 + 24);
-    expect(alone.tiles[0]!.y - alone.y).toBe(24);
-    // Rows of lone tiles keep the label's room too, so the rows stay evenly spaced.
-    const [first, second, third] = [...rows.keys()];
-    expect(second! - first!).toBe(framed.height + 40);
-    // A row of lone tiles is as tall as the room it keeps and its tallest tile, so Done's line comes a gap under it.
-    const lead = CLUSTER_PADDING + 16;
-    expect(layout.doneLine!.y).toBe(second! - lead - 24 + lead + alone.height + 40);
-    expect(third!).toBe(layout.doneLine!.y + layout.doneLine!.height + CARD_GAP + lead + 24);
-    expect(doneTile.tiles[0]!.y).toBe(third!);
-    // Nothing overlaps: no outline reaches into the head row or another cluster.
-    expect(Math.min(...placed.map((cluster) => cluster.y))).toBe(44 + 136 + 40);
-    for (const [at, a] of placed.entries()) {
-      for (const b of placed.slice(at + 1)) expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
-    }
+  it('starts the shelves under it, a lane gap clear, with no head row', () => {
+    const layout = layoutShelves(input(crew(), { rowBottom }));
+    expect(layout.shelves[0]!.y).toBe(rowBottom + 40);
   });
 
-  it('packs clusters in rows within the zone, never one over another, well apart, and grows the zone only downwards', () => {
-    const layout = layoutClusters(clusterInput(crew(), { pinned: new Set(['lead']), width: 900 }));
-    const placed = layout.clusters.filter((cluster) => cluster.placed);
-    // Clusters stand further apart than a cluster's tiles do: 40 at the least.
-    const [first, second] = placed;
-    if (first!.tiles[0]!.y === second!.tiles[0]!.y) expect(second!.x - (first!.x + first!.width)).toBe(40);
-    else expect(second!.y - (first!.y + first!.height)).toBeGreaterThanOrEqual(40);
-    for (const cluster of placed) expect(cluster.x + cluster.width).toBeLessThanOrEqual(900 - 20);
-    for (const [at, a] of placed.entries()) {
-      for (const b of placed.slice(at + 1)) expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
-    }
-    expect(layout.size.width).toBeLessThanOrEqual(900);
-    expect(layout.size.height).toBe(Math.max(...placed.map((cluster) => cluster.y + cluster.height), layout.doneLine!.y + layout.doneLine!.height) + 20);
-  });
-
-  it("folds Done's clusters behind one line until shown, then lays them out after it", () => {
-    const folded = layoutClusters(clusterInput(crew()));
-    expect(folded.doneLine).toMatchObject({ count: 1, shown: false });
-    expect(folded.clusters.find((cluster) => cluster.stage === 'done')?.placed).toBe(false);
-    const shown = layoutClusters(clusterInput(crew(), { doneShown: true }));
-    const done = shown.clusters.find((cluster) => cluster.stage === 'done')!;
-    expect(done.placed).toBe(true);
-    expect(done.y).toBeGreaterThan(shown.doneLine!.y);
-    expect(done.tiles).toEqual([{ key: 'agent:closed-5', x: 20, y: done.y + 24 }]);
-  });
-
-  it('wraps the tiles of a cluster wider than the zone into rows of their own, so the zone keeps its width', () => {
-    // A ticket with an implementer, two reviewers and a follow-up: four tiles across is 1088 wide, in a 720 zone.
-    const ticket = { id: 'ACME-9', title: 'Rate limits' } as Agent['issue'];
-    const agents = [
-      agent('impl-9', { issue: ticket, state: 'running', createdAt: at(1) }),
-      agent('rev-9a', { reviewOf: 'impl-9', state: 'running', createdAt: at(2) }),
-      agent('rev-9b', { reviewOf: 'impl-9', state: 'running', createdAt: at(3) }),
-      agent('fix-9', { issue: ticket, state: 'running', createdAt: at(4) }),
-    ];
-    const layout = layoutClusters(clusterInput(agents, { width: 720 }));
-    const [cluster] = layout.clusters;
-    expect(layout.clusters).toHaveLength(1);
-    expect(cluster!.x + cluster!.width).toBeLessThanOrEqual(720 - 20);
-    expect(layout.size.width).toBeLessThanOrEqual(720);
-    // Two across (2 × 256 + 24 fits in 720 less the padding; three don't), in two rows under the label's, each with room
-    // for its perch.
-    const rows = [...new Set(cluster!.tiles.map((tile) => tile.y))];
-    expect(rows).toEqual([cluster!.y + CLUSTER_PADDING + 16 + 24, cluster!.y + CLUSTER_PADDING + 16 + 24 + 136 + 24 + 24]);
-    expect(cluster!.height).toBe(2 * CLUSTER_PADDING + 16 + 2 * (24 + 136) + 24);
-    for (const tile of cluster!.tiles) expect(tile.x + 256).toBeLessThanOrEqual(cluster!.x + cluster!.width - CLUSTER_PADDING);
-    for (const [at, a] of cluster!.tiles.entries()) {
-      for (const b of cluster!.tiles.slice(at + 1)) expect(a.x + 256 <= b.x || b.x + 256 <= a.x || a.y + 136 <= b.y || b.y + 136 <= a.y).toBe(true);
-    }
-  });
-
-  it("lists Done newest first, as its shelf does, and keeps each Done cluster's place while folded, so a jump knows where it goes", () => {
-    // Six finished tickets, closed one after another: three rows deep in a narrow zone.
-    const agents = [1, 2, 3, 4, 5, 6].map((n) => agent(`closed-${n}`, { ...closed, endedAt: at(30 + n), createdAt: at(n) }));
-    const folded = layoutClusters(clusterInput(agents, { width: 500 }));
-    const shown = layoutClusters(clusterInput(agents, { width: 500, doneShown: true }));
-    expect(shown.clusters.map((cluster) => cluster.key)).toEqual(['agent:closed-6', 'agent:closed-5', 'agent:closed-4', 'agent:closed-3', 'agent:closed-2', 'agent:closed-1']);
-    expect(new Set(shown.clusters.map((cluster) => cluster.y)).size).toBe(3);
-    expect(folded.clusters.every((cluster) => !cluster.placed)).toBe(true);
-    expect(folded.clusters.map(({ x, y, width, height, tiles }) => ({ x, y, width, height, tiles }))).toEqual(shown.clusters.map(({ x, y, width, height, tiles }) => ({ x, y, width, height, tiles })));
-    // Folded, they take no room: the zone ends at Done's line.
-    expect(folded.size.height).toBe(folded.doneLine!.y + folded.doneLine!.height + 20);
-  });
-
-  it('lays out the same board the same way, whatever order it is listed in', () => {
-    const agents = crew();
-    expect(layoutClusters(clusterInput(agents.toReversed(), { pinned: new Set(['lead']) }))).toEqual(layoutClusters(clusterInput(agents, { pinned: new Set(['lead']) })));
+  it('draws as before with no row', () => {
+    expect(layoutShelves(input(crew(), { rowBottom: null }))).toEqual(layoutShelves(input(crew())));
   });
 });

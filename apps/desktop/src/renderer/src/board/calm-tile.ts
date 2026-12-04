@@ -11,6 +11,7 @@ import { panesLabel } from '../session/panes';
 import { STATE_LABELS } from '../states';
 import { branchLine, effortText, modelLabel } from './AgentSetup';
 import { clockWakes, exitedLine, frozenKind, wakeAct } from './paused';
+import { huddleSaysDone, huddleStatus, type HuddleAsk } from './huddle';
 
 /**
  * The calm tile's one button: what it does (`CalmTile` wires each kind to the board), its words, and whether it is filled.
@@ -140,4 +141,17 @@ export function shellPanesLine(shell: Pick<Shell, 'layout' | 'endedPanes'>): str
   const panes = paneIds(shell.layout).length;
   const live = livePanes(shell);
   return `${panesLabel(panes)}${live < panes ? ` · ${live} live` : ''}`;
+}
+
+/**
+ * A calm tile's face for its huddle's own ask (`huddleAsk` with no dot): Ready to merge, New review and a merged Done
+ * read as done in Classic's word, with no button of the chat's; otherwise the chat keeps its own button, and its word only
+ * while the huddle's status is the chat's own. The huddle's line, when it has one, takes the chat's.
+ */
+export function huddleCalmFace(face: CalmFace, own: Pick<HuddleAsk, 'wordKind' | 'merged' | 'word' | 'line'>): CalmFace {
+  const status = huddleStatus(own, face.status);
+  const line = own.line ?? face.line;
+  if (huddleSaysDone(own)) return { status, word: own.word, line, action: null };
+  if (status === face.status) return { ...face, line };
+  return { status, line, action: face.action };
 }

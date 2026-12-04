@@ -144,12 +144,12 @@ export function versionNumber(value: unknown): number {
 
 // ---- queue ----
 
-/** `queue new`: a queue beside the caller's tile, for agents or, with `forUser`, the user. */
+/** `queue new`: a queue in the caller's zone's top row (beside its tile when loose), for agents or, with `forUser`, the user. */
 export async function newQueue(session: BoardSession, title: string, forUser: boolean): Promise<BoardView> {
   const item = await session.client.call('board.newQueue', { token: agentToken(session, 'make a queue'), title, audience: forUser ? 'user' : 'agents' });
   const refs = new BoardRefs(await readCards(session));
   const add = faceOf(session) === 'mcp' ? '`queue_update` with `action: "add"`' : `\`agent-board queue add ${refs.of('item', item.id)} <job>\``;
-  return { text: `Put ${cardLine(refs, item)} beside your tile. ${add} queues a job.`, json: item };
+  return { text: `Put ${cardLine(refs, item)} ${item.zoneId === null ? 'beside your tile' : "in your zone's top row"}. ${add} queues a job.`, json: item };
 }
 
 /** `queue ls`: the queues the caller reads, on its board, or with `all` on every board. */
@@ -159,7 +159,7 @@ export async function listQueues(session: BoardSession, all = false): Promise<Bo
   // The queues it reads, with refs worked out on the whole board.
   const refs = new BoardRefs({ ...board, items }, new BoardRefs(board));
   const make = faceOf(session) === 'mcp' ? '`queue_new` with `title`' : '`agent-board queue new "<title>"`';
-  const none = `No queues you can read on this board. ${make} puts one beside your tile: in a zone, for its agents; on the open board, for all.`;
+  const none = `No queues you can read on this board. ${make} puts one in your zone's top row, for its agents; loose, beside your tile, for all.`;
   const view = (shown: BoardRefs): BoardView => {
     const queues = shown.board.items.filter((item) => item.kind === 'queue');
     return { text: queues.length === 0 ? none : queues.map((item) => cardLine(shown, item)).join('\n'), json: queues };

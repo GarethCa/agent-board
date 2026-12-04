@@ -13,6 +13,7 @@ import { documentSurfaceOf } from '../session/tabs';
 import { Button, ErrorText, Segmented, Tag, Textarea, type SegmentedOption } from '../ui';
 import { useAction } from '../use-action';
 import { ReadingView, type ReadingStatus } from './ReadingView';
+import { ReadingWidthSwitch } from './ReadingWidthSwitch';
 import { changedLineCount, docMeta, docTypeTag, editHint } from './doc-view';
 
 const openLink = (url: string) => void window.agentBoard.trackers.openLink(url).catch(() => {});
@@ -125,6 +126,9 @@ export function DocumentTab({ agent, document, visible, onFocus, onPaneKey }: Do
   // Markdown being read; an HTML document's page finds in itself (PlanPage).
   const find = useFindKey(() => viewer.current, visible && markdown && !editing && text !== null);
   const showsReading = markdown && !editing && text !== null;
+  // Why the width control is off while no text is being read: it is for reading, and there is none to widen.
+  const unreadable = problem !== undefined || content?.problem !== undefined;
+  const widthOff = editing ? 'The text width is for reading: Read to change it' : text === null ? (unreadable ? 'The file can’t be shown, so there is no text to widen' : 'Reading it…') : undefined;
   return (
     <div className="doc-viewer" ref={viewer} data-testid="document-view" data-mode={mode} data-format={document.format} data-unsaved={changed > 0 ? JSON.stringify(documentSurfaceOf(document)) : undefined}>
       <header className="doc-head">
@@ -132,6 +136,7 @@ export function DocumentTab({ agent, document, visible, onFocus, onPaneKey }: Do
           <FileText aria-hidden />
           <h4>{document.title}</h4>
           <Tag mono>{docTypeTag(document.format)}</Tag>
+          {markdown && <ReadingWidthSwitch fits={reading?.fits} off={widthOff} />}
         </div>
         <div className="doc-meta">
           {document.editable ? (

@@ -19,6 +19,15 @@ export function contrast(a: string, b: string): number {
   return (light! + 0.05) / (dark! + 0.05);
 }
 
+/**
+ * Whether text on `fill` reads better in a near-black (the `--on-light-fill` token's) than in white: a light fill, such as
+ * amber or green. False for anything that isn't `#rrggbb`, which keeps the white default.
+ */
+export function takesDarkInk(fill: string): boolean {
+  if (!/^#[0-9a-f]{6}$/i.test(fill)) return false;
+  return contrast('#1b1a19', fill) > contrast('#ffffff', fill);
+}
+
 /** `share` of `a` mixed into `b`, in sRGB as CSS's `color-mix(in srgb, a share, b)` does. */
 export function mix(a: string, b: string, share: number): string {
   const [x, y] = [channels(a), channels(b)];

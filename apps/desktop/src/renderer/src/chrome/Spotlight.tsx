@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react';
 import * as RadixDialog from '@radix-ui/react-dialog';
-import { pullRequestOfUrl, type Agent, type BoardItem, type OpenPullRequest, type Shell, type Zone } from '@agent-board/daemon/protocol';
+import { pullRequestOfUrl, type Agent, type Board, type BoardItem, type OpenPullRequest, type Shell, type Zone } from '@agent-board/daemon/protocol';
 import { BookOpen, CircleDot, FileText, GitPullRequest, Globe, Link, MessageCircleDashed, MessageSquareText, Plus, Search, Settings, LibraryBig, ListFilter, Shapes, StickyNote, type LucideIcon } from 'lucide-react';
 import { CrewFaces } from '../crews/icons';
+import { BoardDot } from './BoardDot';
 import { usePrefabs } from '../crews/prefab-store';
 import { usePrefabDrafts } from '../crews/prefab-drafts';
 import { appKeysReach } from '../board/board-shortcuts';
@@ -97,6 +98,16 @@ export interface SpotlightProps<C> {
   onNewAgent(context: C, name: string): void;
   /** Opens the prompt box of a crew from the prefab named, or with none, the crew library; with `describe`, Describe a crew. */
   onCrew(context: C, prefab: string | null, describe?: boolean): void;
+  /**
+   * Every board, in the user's order, with the one shown (`board`): its zones are `zones`, every board's. Set, ⌘K finds
+   * the boards and every board's sessions, zones and items, the board shown's first; the other windows leave it out.
+   */
+  boards?: readonly Board[];
+  board?: Board;
+  /** Shows the board picked. */
+  onBoard?(board: Board): void;
+  /** Makes a new board, as the board menu's New board does. */
+  onNewBoard?(): void;
 }
 
 interface Opened<C> {
@@ -177,7 +188,7 @@ export function focusKeeper(at: Element | null): () => void {
  * window's: the board's shows the tile or switches the view in focus (`BoardSpotlight`), a popped-out window switches
  * its session (`PopOutSpotlight`).
  */
-export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems, placeOf, onPick, canStartAgent, onNewAgent, onCrew }: SpotlightProps<C>) {
+export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems, placeOf, onPick, canStartAgent, onNewAgent, onCrew, boards, board, onBoard, onNewBoard }: SpotlightProps<C>) {
   const prefabs = usePrefabs();
   const waiting = usePrefabDrafts().drafts;
   const drafts = useMemo(() => waiting.map((draft) => ({ id: draft.id, name: draft.prefab.name, drafter: draft.drafter.name })), [waiting]);
@@ -228,8 +239,8 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
   const reviewed = useMemo(() => reviewedPullRequests(rounds, agents), [rounds, agents]);
   const groups = useMemo(
     () =>
-      spotlightGroups(query, { agents, shells: shells ?? [], zones, shows, windows: listedWindows, current, canStartAgent, prefabs, drafts, simplified, windowsListed: simplified || dock !== 'all', huddleItems, openPullRequests, pastedPullRequest, reviewed }),
-    [query, agents, shells, zones, shows, listedWindows, current, canStartAgent, prefabs, drafts, simplified, dock, huddleItems, openPullRequests, pastedPullRequest, reviewed],
+      spotlightGroups(query, { agents, shells: shells ?? [], zones, shows, windows: listedWindows, current, canStartAgent, prefabs, drafts, simplified, windowsListed: simplified || dock !== 'all', huddleItems, openPullRequests, pastedPullRequest, reviewed, boards, board: board?.id }),
+    [query, agents, shells, zones, shows, listedWindows, current, canStartAgent, prefabs, drafts, simplified, dock, huddleItems, openPullRequests, pastedPullRequest, reviewed, boards, board],
   );
   const rows = groups.flatMap((group) => group.rows);
   const place = opened?.place;
@@ -277,6 +288,9 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
     if (subject.kind === 'action' && subject.action === 'newAgent') return onNewAgent(opened.place.context, '');
     // The field opens over where ⌘K was pressed, and gives the focus back there.
     if (subject.kind === 'action' && subject.action === 'parkThought') return openParkThought(opened.restore);
+    // The board shown is left as it is.
+    if (subject.kind === 'board') return subject.board.id === board?.id ? dismiss(opened) : onBoard?.(subject.board);
+    if (subject.kind === 'action' && subject.action === 'newBoard') return onNewBoard?.();
     // A draft opens on its board, in the board's window, wherever ⌘K was pressed.
     if (subject.kind === 'crew' && subject.draft !== undefined) return void window.agentBoard.windows.requestBoard({ kind: 'prefabDraft', id: subject.draft });
     if (subject.kind === 'crew') return onCrew(opened.place.context, subject.prefab, subject.describe === true);
@@ -580,7 +594,9 @@ export function SpotlightResult({ id, row, active, compact = false, onHover, onP
             <CrewFaces members={crewMembers} most={3} />
           )
         ) : subject.kind === 'setting' || subject.kind === 'action' ? (
-          subject.kind === 'action' && subject.action === 'newAgent' ? <Plus /> : subject.kind === 'action' && subject.action === 'parkThought' ? <MessageCircleDashed /> : <Settings />
+          subject.kind === 'action' && (subject.action === 'newAgent' || subject.action === 'newBoard') ? <Plus /> : subject.kind === 'action' && subject.action === 'parkThought' ? <MessageCircleDashed /> : <Settings />
+        ) : subject.kind === 'board' ? (
+          <BoardDot board={subject.board} />
         ) : subject.kind === 'item' ? (
           <ItemIcon kind={subject.item.kind} />
         ) : subject.kind === 'document' ? (
@@ -613,6 +629,12 @@ export function SpotlightResult({ id, row, active, compact = false, onHover, onP
           </span>
         )}
       </span>
+      {row.board !== undefined && (
+        // A board's colour is its data, not a theme token.
+        <span className="spotlight-board-chip" data-testid="spotlight-board-chip" style={{ '--board-color': row.board.color } as CSSProperties} title={`On ${row.board.name}`}>
+          {row.board.name}
+        </span>
+      )}
       {compact ? null : subject.kind === 'agent' ? (
         <StatusPill {...agentPill(subject.agent, shows, TILE_STATE_LABELS)} title={STATE_LABELS[subject.agent.state]} />
       ) : subject.kind === 'shell' ? (
@@ -631,6 +653,8 @@ export function SpotlightResult({ id, row, active, compact = false, onHover, onP
         <span className="spotlight-act">run</span>
       ) : subject.kind === 'filter' ? (
         <span className="spotlight-act">filter</span>
+      ) : subject.kind === 'board' ? (
+        <span className="spotlight-act">switch board</span>
       ) : (
         <span className="spotlight-act">{subject.kind === 'crew' ? 'open' : 'open setting'}</span>
       )}

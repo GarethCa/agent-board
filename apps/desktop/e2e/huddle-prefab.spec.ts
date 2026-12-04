@@ -77,7 +77,7 @@ test('a huddle starts from its prefab with either kind of chat, and its ⋯ swit
     // Each huddle opens as its terminal, and the second is slotted clear of the first's expanded room, so the two can be
     // more than a window apart: the view is fitted round both, as the board draws only the tiles in view.
     await fitView(window);
-    await footer.getByRole('button', { name: 'More' }).click();
+    await footer.getByRole('button', { name: 'More', exact: true }).click();
     // Chat kind ▸ names the kind it is, and holds the pick.
     await window.getByRole('menuitem', { name: 'Chat kind: the implementer' }).hover();
     await expect(window.getByRole('menuitemradio', { name: /The implementer/ })).toHaveAttribute('aria-checked', 'true');
@@ -96,7 +96,7 @@ test('a huddle starts from its prefab with either kind of chat, and its ⋯ swit
     const asked = await setChat(window, built.sessionId, 'implementer');
     expect(asked).toMatchObject({ chatKind: 'lead', chatSwitch: 'implementer' });
     await fitView(window);
-    await footer.getByRole('button', { name: 'More' }).click();
+    await footer.getByRole('button', { name: 'More', exact: true }).click();
     await window.getByRole('menuitem', { name: 'Chat kind: its own lead' }).hover();
     await expect(window.getByRole('menuitemradio', { name: /The implementer/ })).toContainText('after the builder hands off');
     await window.keyboard.press('Escape');

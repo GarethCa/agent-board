@@ -126,11 +126,11 @@ describe('queues', () => {
 
     const billing = await client.call('zone.add', { path: tempRepo('billing'), x: 4000, y: 0, name: 'billing' });
     const impl = await start('Print your board identity', billing.id, 'Impl');
-    expect((await cli(impl.env, 'queue', 'ls')).out).toMatch(/^No queues you can read on this board\. `agent-board queue new "<title>"` puts one beside your tile/);
+    expect((await cli(impl.env, 'queue', 'ls')).out).toMatch(/^No queues you can read on this board\. `agent-board queue new "<title>"` puts one in your zone's top row/);
     // Over the MCP, the same answers name the tool and its argument.
     const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, ...impl.env } }, tempDataDir());
-    expect((await mcp.callTool('queue_read', {})).text).toMatch(/^No queues you can read on this board\. `queue_new` with `title` puts one beside your tile/);
-    expect((await mcp.callTool('queue_new', { title: 'Ideas' })).text).toMatch(/^Put .* beside your tile\. `queue_update` with `action: "add"` queues a job\.$/);
+    expect((await mcp.callTool('queue_read', {})).text).toMatch(/^No queues you can read on this board\. `queue_new` with `title` puts one in your zone's top row/);
+    expect((await mcp.callTool('queue_new', { title: 'Ideas' })).text).toMatch(/^Put .* in your zone's top row\. `queue_update` with `action: "add"` queues a job\.$/);
   });
 
   it('keeps a job through a pause, and puts it back once its taker is deleted with no exit to come', async () => {

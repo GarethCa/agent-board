@@ -13,7 +13,7 @@ import { TodoFull } from './TodoFull';
 import { TodoPeek } from './ZoneTodoPopover';
 import { TodoCardView, TodoPillView, type TodoCardActions } from './TodoCard';
 import { useTodoLook } from './todo-look';
-import { listAgent, todoData } from './todo-view';
+import { listAgent, saveFullView, todoData } from './todo-view';
 import { TodoLookupContext } from './todo-lookup';
 import { useTodoChanges } from './use-todo-changes';
 
@@ -89,11 +89,12 @@ export const TodoNode = memo(function TodoNode({ id: nodeId, data, selected: pic
             },
           }),
       fold,
+      setFullView: (fullView) => saveFullView(update, item.id, fullView),
       openFull,
       deleteList: () => remove(item.id),
       leave,
     }),
-    [agentId, changes, commands, fold, item.id, leave, lookup, openFull, remove],
+    [agentId, changes, commands, fold, item.id, leave, lookup, openFull, remove, update],
   );
 
   const toolbar = <ListCardToolbar visible={selected && !dragging} folded={folded} onFold={fold} noun="to-do list" onDelete={() => remove(item.id)} />;

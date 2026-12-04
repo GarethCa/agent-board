@@ -76,6 +76,16 @@ describe("an agent's menu", () => {
     expect(menuIds(agentMenu(agentInput({ ...running, reviewOf: 'impl' })))).not.toContain('restart-with');
   });
 
+  it("puts Restart with… in a tile's Settings rows, in both tile menus, for any agent that restarts in place", () => {
+    const settingsOf = (entries: ModelEntry[], group: string) => menuIds((row(entries, group) as { entries: ModelEntry[] }).entries);
+    expect(settingsOf(agentTileMenu(tileInput(running)), 'settings')).toContain('restart-with');
+    expect(settingsOf(stateTileMenu(tileInput(running)), 'agent')).toContain('restart-with');
+    for (const agent of [{ ...running, reviewOf: 'impl' }, { ...running, shellHarness: 'claude' as const }]) {
+      expect(settingsOf(agentTileMenu(tileInput(agent)), 'settings')).not.toContain('restart-with');
+      expect(settingsOf(stateTileMenu(tileInput(agent)), 'agent')).not.toContain('restart-with');
+    }
+  });
+
   it("offers the reasoning levels its harness takes, its own ticked, and says when it takes a new one", () => {
     const claude = row(agentMenu(agentInput({ ...running, harness: 'claude', effort: 'high' })), 'reasoning') as Extract<ModelEntry, { entries: unknown }>;
     expect(claude).toMatchObject({ label: 'Reasoning', detail: 'High' });
@@ -317,6 +327,7 @@ describe("an agent tile's menu, grouped", () => {
       'settings/role', 'settings/role/none', 'settings/role/orchestrator', 'settings/role/implementer', 'settings/role/reviewer', 'settings/role/follow-up-reviewer',
       'settings/role/with-template', 'settings/role/with-template/send-orchestrator', 'settings/role/with-template/send-implementer', 'settings/role/with-template/send-reviewer',
       'settings/role/with-template/send-follow-up-reviewer',
+      'settings/restart-with',
       'review', 'review/open-pr', 'review/start-review', 'review/run-gate',
       'arrange', 'arrange/front', 'arrange/forward', 'arrange/backward', 'arrange/back', 'arrange/align', 'arrange/pin-expanded',
       'ask',
@@ -432,6 +443,14 @@ describe("an agent tile's menu, grouped", () => {
     expect(calls).toEqual([['backUnderRule', []], ['moveToDone', []]]);
   });
 
+  it('moves the tile to another board from where it sits, in both tile menus', () => {
+    const moveToBoard: ModelEntry = { id: 'move-to-board', label: 'Move to board', entries: [{ id: 'new-board', label: 'New board…', onSelect: () => {} }] };
+    expect(menuIds(sub(agentTileMenu(tileInput(running)), 'arrange'))).not.toContain('move-to-board');
+    const input = tileInput(running, { board: boardSpies([], { connect: () => {}, moveToBoard }) });
+    expect(menuIds(sub(agentTileMenu(input), 'arrange')).slice(-3)).toEqual(['connect', 'move-to-board', 'move-to-board/new-board']);
+    expect(menuIds(sub(stateTileMenu(input), 'board')).slice(-2)).toEqual(['move-to-board', 'move-to-board/new-board']);
+  });
+
   it('copies its branch name, worktree path and session id, and says when it has none, then saves it as a prefab', () => {
     const copy = sub(agentTileMenu(tileInput({ ...running, branch: '', worktree: '/w/fix' })), 'copy');
     expect(copy).toMatchObject([
@@ -464,6 +483,12 @@ describe("a shell's and an external session's menus", () => {
     expect(menuIds(shellMenu({ nodeId: 'n1', shell, clickOpens: 'window', rename: () => {}, actions: spies() }))).toEqual(['expand', 'pop-out', 'rename', 'delete']);
   });
 
+  it('moves a shell to another board, under Pop out', () => {
+    const shell = { id: 's1' } as Shell;
+    const moveToBoard: ModelEntry = { id: 'move-to-board', label: 'Move to board', entries: [{ id: 'new-board', label: 'New board…', onSelect: () => {} }] };
+    expect(menuIds(shellMenu({ nodeId: 'n1', shell, clickOpens: 'window', rename: () => {}, actions: spies(), moveToBoard }))).toEqual(['expand', 'pop-out', 'move-to-board', 'move-to-board/new-board', 'rename', 'delete']);
+  });
+
   it("lists an external session's rows", () => {
     expect(menuIds(externalMenu({ id: 'e1' } as ExternalSession, spies()))).toEqual(['resume', 'delete']);
   });
@@ -491,7 +516,7 @@ const repoZone: Zone = {
   layoutMode: 'free',
   layoutRule: 'off',
   lanes: null,
-  handPlaced: [], free: [], placements: {},
+  handPlaced: [], free: [], placements: {}, clusterPlaces: { islands: { at: {}, slots: {}, order: {} }, grid: { at: {}, slots: {}, order: {} } },
   folded: false,
   clone: null,
   managedClone: false,
@@ -540,6 +565,12 @@ describe("a zone's ⋯ menu", () => {
       'role-templates',
       'delete',
     ]);
+  });
+
+  it('moves the zone, with everything in it, to another board, above Rename', () => {
+    const moveToBoard: ModelEntry = { id: 'move-to-board', label: 'Move to board', entries: [{ id: 'new-board', label: 'New board…', onSelect: () => {} }] };
+    const ids = menuIds(zoneMenu({ ...zoneInput(repoZone), moveToBoard }));
+    expect(ids.slice(ids.indexOf('fold'), ids.indexOf('rename') + 1)).toEqual(['fold', 'move-to-board', 'move-to-board/new-board', 'rename']);
   });
 
   it("gives a group a default repo in place of Unbind, and a user's folder git init, with no folder to trust", () => {
@@ -647,12 +678,14 @@ describe("a zone's Add stage board", () => {
 });
 
 describe("a zone's tab menus", () => {
-  it('disables every Tidy on status shelves, saying why: it would move the tiles folded into stacks', () => {
+  it('disables every Tidy on status shelves, saying why: it would move the tiles folded into stacks; in clusters it lays them out afresh', () => {
     const shelved = { ...repoZone, layoutMode: 'shelves' as const };
     const why = { disabled: true, hint: expect.stringMatching(/folded into stacks/) };
     expect(row(tidyMenu(shelved, undefined, spies()), 'tidy')).toMatchObject(why);
     expect(row(zoneMenu(zoneInput(shelved)), 'tidy')).toMatchObject(why);
-    expect(row(tidyMenu({ ...repoZone, layoutMode: 'clusters' }, undefined, spies()), 'tidy')).toMatchObject({ disabled: true, hint: expect.stringMatching(/lays its tiles out itself/) });
+    const clustersTidy = row(tidyMenu({ ...repoZone, layoutMode: 'clusters' }, undefined, spies()), 'tidy');
+    expect(clustersTidy).toMatchObject({ hint: expect.stringMatching(/clusters laid out afresh/) });
+    expect(clustersTidy).not.toHaveProperty('disabled');
     expect(row(tidyMenu(repoZone, undefined, spies()), 'tidy')).not.toHaveProperty('disabled');
     const ruled = { ...repoZone, layoutRule: 'lanes' as const };
     expect(row(tidyMenu(ruled, undefined, spies()), 'tidy')).toMatchObject({ disabled: true, hint: 'The zone lays its tiles out by its rule' });
@@ -2257,6 +2290,7 @@ describe("every row's handler", () => {
         "settings/role/with-template/send-implementer → setRole("a1", "implementer", true)",
         "settings/role/with-template/send-reviewer → setRole("a1", "reviewer", true)",
         "settings/role/with-template/send-follow-up-reviewer → setRole("a1", "follow-up-reviewer", true)",
+        "settings/restart-with → restartWith(#a1)",
         "review/open-pr → openPullRequest(#a1, #?)",
         "review/open-review → openReview("a1")",
         "review/start-review → startReview(#a1)",

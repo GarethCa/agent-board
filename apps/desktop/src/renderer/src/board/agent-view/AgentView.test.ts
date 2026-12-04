@@ -11,7 +11,7 @@ import { NowAction } from './NowAction';
 const board: PopUpBoard = { agents: [], desk: { gap: 16, size: 1 }, onError: () => () => {} };
 
 // Drawn in a tile whose body stands in, as a capture window's does: the header and the row are what is checked here.
-const draw = (helpers: readonly ReturnType<typeof galleryAgent>[] | undefined, given: { board?: PopUpBoard; popped?: readonly string[]; on?: string; agent?: Partial<Agent> } = {}, more: Partial<AgentViewFrame> = {}) =>
+const draw = (helpers: readonly ReturnType<typeof galleryAgent>[] | undefined, given: { board?: PopUpBoard; popped?: readonly string[]; on?: string; everyHelper?: boolean; agent?: Partial<Agent> } = {}, more: Partial<AgentViewFrame> = {}) =>
   renderToStaticMarkup(
     createElement(
       ToastProvider,
@@ -122,6 +122,46 @@ describe("an open agent's view", () => {
   it("gives a huddle its Board, a tab in its row", () => {
     expect(draw([])).not.toContain('>Board<');
     expect(draw([], { board })).toContain('>Board<');
+  });
+
+  it("draws a huddle's pop-up with its Board first, never closed, then its chat, then a tab for each helper from the start, opening on its chat", () => {
+    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix', endedAt: null };
+    const html = draw([helper], { board, everyHelper: true });
+    const at = (text: string) => html.indexOf(text);
+    expect(at('>Board<')).toBeGreaterThan(-1);
+    expect(html).not.toContain('Close Board');
+    expect(at('>Board<')).toBeLessThan(at('data-tab="gallery-waiting"'));
+    expect(at('data-tab="gallery-waiting"')).toBeLessThan(at('<span class="session-tab-label">Build the fix</span>'));
+    expect(html).toMatch(/data-active="true"[^>]*data-tab="gallery-waiting"/);
+    expect(html).not.toContain('Close Build the fix');
+  });
+
+  it("draws a huddle expanded in place, given no board, with a tab for each helper from the start and no Board", () => {
+    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix', endedAt: null };
+    for (const on of [undefined, 'helper-1']) {
+      const html = draw([helper], { everyHelper: true, ...(on !== undefined && { on }) });
+      expect(html).not.toContain('>Board<');
+      expect(html).toContain('<span class="session-tab-label">Build the fix</span>');
+      // A live helper's tab has no ×, on or not.
+      expect(html).not.toContain('Close Build the fix');
+    }
+  });
+
+  it("gives an ended helper's tab in a huddle's full view its ×, after the live ones", () => {
+    const live = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix', endedAt: null };
+    const ended = { ...galleryAgent('waiting'), sessionId: 'helper-2', name: 'Review the fix', endedAt: '2026-12-02T18:00:00Z', state: 'done' as const };
+    const html = draw([ended, live], { board, everyHelper: true, on: 'helper-2' });
+    expect(html).toContain('Close Review the fix');
+    const label = (name: string) => html.indexOf(`<span class="session-tab-label">${name}</span>`);
+    expect(label('Build the fix')).toBeGreaterThan(-1);
+    expect(label('Build the fix')).toBeLessThan(label('Review the fix'));
+  });
+
+  it("keeps a huddle's Board without its full view, as a window of its own draws it, its helpers opening there on demand", () => {
+    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix', endedAt: null };
+    const html = draw([helper], { board });
+    expect(html).toContain('>Board<');
+    expect(html).not.toContain('<span class="session-tab-label">Build the fix</span>');
   });
 });
 

@@ -1,7 +1,8 @@
 // Tidy: a zone's tiles, or the loose ones on the board, laid out in neat rows in board reading order. Unlike
 // the room made round an expanded tile, a tidy is saved, and can be undone. Pure, so every case is unit-tested.
 import { MIN_ZONE_SIZE, type ArrangeSpacing } from './protocol.ts';
-import { AGENT_TILE_SIZE, intoSlots, ROW_STEP, sizeOfZoneTile, TILE_GAP, tileSlot, zoneGrid, zoneHeightFor, type Point, type Rect, type ZoneTile } from './board-layout.ts';
+import { AGENT_TILE_SIZE, intoSlots, ROW_STEP, sizeOfZoneTile, TILE_GAP, tileSlot, zoneHeightFor, type Point, type Rect, type Size, type ZoneTile } from './board-layout.ts';
+import { gridUnder, topRow } from './zone-top-row.ts';
 
 /**
  * `tiles` in board reading order: by rows a row of tiles apart from the topmost, so ones a little out of line read as
@@ -33,19 +34,22 @@ export function settledSlots(tiles: readonly ZoneTile[], obstacles: readonly Rec
 }
 
 /**
- * Where a zone `size`'s `tiles` (relative to it) go when it is tidied, and its size then: in the rows `tileSlot` lays
- * out at its width on the grid of its `spacing`, in reading order, round its notes and cards (`items`, which stay where
- * they are). It keeps its width, at least one tile wide, and its height fits what it holds. A zone with no tiles stays
- * as it is.
+ * Where a zone `size`'s `tiles` (relative to it) go when it is tidied, and its size then: its clocks, queues and to-do
+ * lists first, in its top row (`row`, in its order: `topRow`), then the tiles below it, in the rows `tileSlot` lays out
+ * at its width on the grid of its `spacing`, in reading order, round its other notes and cards (`items`, which stay
+ * where they are). It keeps its width, at least one tile wide, and its height fits what it holds. A zone with neither
+ * tiles nor a row stays as it is.
  */
 export function tidyZone(
-  size: { width: number; height: number },
+  size: Size,
   tiles: readonly ZoneTile[],
   items: readonly Rect[] = [],
   spacing: ArrangeSpacing = 'normal',
-): { positions: Map<string, { x: number; y: number }>; size: { width: number; height: number } } {
-  if (tiles.length === 0) return { positions: new Map(), size };
-  const grid = zoneGrid(spacing);
+  row: readonly (Size & { id: string })[] = [],
+): { positions: Map<string, Point>; row: Map<string, Point>; size: Size } {
+  if (tiles.length === 0 && row.length === 0) return { positions: new Map(), row: new Map(), size };
+  const top = topRow(row, size.width, spacing);
+  const grid = gridUnder(top, spacing);
   const { tile: gap, padding } = grid.gaps;
   const width = Math.max(size.width, ...tiles.map((tile) => 2 * padding + sizeOfZoneTile(tile).width));
   const positions = intoSlots(sized(inReadingOrder(tiles)), items, (index) => tileSlot(index, width, grid), {
@@ -54,11 +58,12 @@ export function tidyZone(
   });
   const height = Math.max(
     MIN_ZONE_SIZE.height,
-    zoneHeightFor(0, width, grid),
+    tiles.length === 0 ? 0 : zoneHeightFor(0, width, grid),
+    top.bottom === null ? 0 : top.bottom + padding,
     ...tiles.map((tile) => positions.get(tile.id)!.y + sizeOfZoneTile(tile).height + gap + padding),
     ...items.map((item) => item.y + item.height + padding),
   );
-  return { positions, size: { width, height } };
+  return { positions, row: top.positions, size: { width, height } };
 }
 
 /** `tiles` with their sizes, as `intoSlots` takes them. */

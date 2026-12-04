@@ -13,7 +13,7 @@ import { editText, QueueAddBox, queueGlyph, rowChip, type JobActions } from './Q
 import { handable, isLaterRow, jobLine, nextJob, puttable } from './queue-card';
 import { itemKind, lookCount, needsLine } from './to-look-at';
 import { whenText, whoText } from './list-card-text';
-import { fullAction, fullGroups, fullKey, headCount, lookPlace, nextRow, NO_FILTER, rowBy, rowsOf, shownGroups, standing, whoWhen, type FullAction, type FullFilter, type FullRow } from './queue-full';
+import { chipText, fullAction, fullGroups, fullKey, headCount, headingText, lookPlace, nextRow, NO_FILTER, refocuser, rowBy, sendAction, type SentAction, rowsOf, shownGroups, standing, whoWhen, type FullAction, type FullFilter, type FullRow } from './queue-full';
 
 export interface QueueFullProps extends JobActions {
   title: string;
@@ -48,6 +48,12 @@ export interface QueueFullProps extends JobActions {
 const escapeStays = (focused: Element | null) =>
   focused instanceof HTMLElement && (focused.closest('.queue-full-edit, .queue-full-add') !== null || (focused.closest('.list-full-search') !== null && (focused as HTMLInputElement).value !== ''));
 
+/** The focus has gone nowhere a user put it: to the page, out of the document, or to the dialog itself. */
+function focusLost(): boolean {
+  const active = document.activeElement;
+  return !(active instanceof HTMLElement) || active === document.body || !active.isConnected || active.getAttribute('role') === 'dialog';
+}
+
 /** A queue full screen, over the board: Esc, the close button or a click outside closes it. */
 export function QueueFull(props: QueueFullProps) {
   const { title, scope, audience, jobs, needs = [], now, history, agentOf, onOpenAgent, openLink, onStart, drain, onDrain, onClose, inline = false, initial, object, ...acts } = props;
@@ -73,14 +79,10 @@ export function QueueFull(props: QueueFullProps) {
   });
   // A key or button that moves the picked row loses the focus with it (React moves or remounts its row), so the row
   // picked is given the focus back once the list has redrawn, unless the user has gone to another field.
-  const refocus = useRef(false);
+  // It waits only until the jobs change, so a move that kept the focus leaves nothing set for a later redraw.
+  const [refocus] = useState(refocuser);
   useEffect(() => {
-    if (!refocus.current) return;
-    const active = document.activeElement;
-    const lost = !(active instanceof HTMLElement) || active === document.body || !active.isConnected || active.getAttribute('role') === 'dialog';
-    if (!lost) return;
-    refocus.current = false;
-    list.current?.querySelector<HTMLElement>('.queue-full-item[aria-current="true"]')?.focus();
+    if (refocus.redraw(jobs, focusLost)) list.current?.querySelector<HTMLElement>('.queue-full-item[aria-current="true"]')?.focus();
   });
   // A chip whose group has emptied is let go, so it doesn't come back on by itself when the group does.
   const groupIds = groups.map((group) => group.id).join(' ');
@@ -111,19 +113,15 @@ export function QueueFull(props: QueueFullProps) {
     if (line !== undefined && (line.text !== job.text || line.link !== job.link)) onEdit(job, line);
     setEditing(undefined);
   };
-  const run = (action: FullAction | undefined) => {
+  const run = (action: FullAction | SentAction | undefined) => {
     if (action === undefined) return;
-    const { job } = action;
-    if (action.op === 'edit') return startEditing(job);
-    refocus.current = true;
-    if (action.op === 'move') void onMove(job, action.before);
-    else if (action.op === 'done') {
+    if (action.op === 'edit') return startEditing(action.job);
+    if (action.op === 'done') {
       // Done goes through: the next row still to do is picked, as Next ▸ does.
-      const after = nextRow(rows, job.id);
+      const after = nextRow(rows, action.job.id);
       if (after !== undefined) setPicked(after.key);
-      onDone(job);
-    } else if (action.op === 'later' || action.op === 'back') onLater?.(job, action.op === 'later');
-    else onHand?.(job);
+    }
+    sendAction(action, jobs, { onMove, onDone, onDrop, onHand, onLater }, refocus);
   };
   const can = { hand: onHand !== undefined, later: onLater !== undefined };
 
@@ -237,7 +235,7 @@ export function QueueFull(props: QueueFullProps) {
               aria-pressed={filter.group === group.id}
               onClick={() => set({ group: filter.group === group.id ? null : group.id })}
             >
-              {group.id === 'needs' ? 'Agents ask' : group.label.replace(', in order', '')} {group.rows.length}
+              {chipText(group)}
             </button>
           ))}
           <span className="full-screen-bar-end">
@@ -252,7 +250,7 @@ export function QueueFull(props: QueueFullProps) {
           {shown.map((group) => (
             <li key={group.id} className="queue-full-group">
               <span className="list-full-group" aria-hidden="true">
-                {group.label} · {group.rows.length}
+                {headingText(group)}
               </span>
               <ul className="queue-full-rows">{group.rows.map(row)}</ul>
             </li>
@@ -312,7 +310,7 @@ export function QueueFull(props: QueueFullProps) {
             acts={{
               onMove: (job, before) => run({ op: 'move', job, before }),
               onDone: (job) => run({ op: 'done', job }),
-              onDrop: (job) => ((refocus.current = true), onDrop(job)),
+              onDrop: (job) => run({ op: 'drop', job }),
               onRemove,
               onHand,
             }}

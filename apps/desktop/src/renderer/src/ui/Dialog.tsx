@@ -28,6 +28,8 @@ interface DialogProps {
   onSubmit?(event: FormEvent<HTMLFormElement>): void;
   /** Drawn open in place, not over the page: for the component gallery. */
   inline?: boolean;
+  /** Wider, for a footer of three actions, kept on one row: a button whose label is long gives way with an ellipsis. */
+  wide?: boolean;
   'data-testid'?: string;
 }
 
@@ -37,7 +39,7 @@ interface DialogProps {
  * hand-over to Add zone), which keeps it; Esc closes it. It opens on the body's first field (or the one
  * marked autoFocus), else on the footer's last button, the primary action; an alertdialog on its first, the safe answer.
  */
-export function Dialog({ title, headEnd, onClose, footer, footerStart, children, role = 'dialog', onSubmit, inline = false, ...rest }: DialogProps) {
+export function Dialog({ title, headEnd, onClose, footer, footerStart, children, role = 'dialog', onSubmit, inline = false, wide = false, ...rest }: DialogProps) {
   const alert = role === 'alertdialog';
   // Its parent opens it by mounting it, so Radix has no trigger to give focus back to: this is that trigger.
   const [opener] = useState(() => openerOf(document.activeElement));
@@ -66,6 +68,7 @@ export function Dialog({ title, headEnd, onClose, footer, footerStart, children,
     ...(rest['aria-label'] !== undefined && { 'aria-label': rest['aria-label'], 'aria-labelledby': undefined }),
     'data-testid': rest['data-testid'],
     'data-inline': inline || undefined,
+    'data-wide': wide || undefined,
     // The dialog's text is the title and body; no separate description is wired.
     'aria-describedby': undefined,
   };

@@ -36,7 +36,7 @@ test('the Reasoning chip with a level picked, and a running agent’s Reasoning 
     await form.getByRole('button', { name: 'Cancel' }).click();
     await expect(form).toBeHidden();
 
-    await tile(window).getByRole('button', { name: 'More' }).click();
+    await tile(window).getByRole('button', { name: 'More', exact: true }).click();
     await openSubmenu(window, tileGroup('Settings'));
     await window.getByRole('menuitem', { name: /^Reasoning/ }).focus();
     await window.keyboard.press('ArrowRight');

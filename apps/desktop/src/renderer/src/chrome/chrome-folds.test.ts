@@ -57,7 +57,11 @@ describe('the top row’s folds', () => {
 describe('which folds the top row takes', () => {
   /** What each fold saves, in px, from the left island, the toolbar or the right island. */
   const SAVES: Record<string, { left?: number; toolbar?: number; right?: number }> = {
-    title: { left: 80 },
+    hint: { left: 10 },
+    mark: { left: 20 },
+    name: { left: 30 },
+    title: { left: 40 },
+    caret: { left: 10 },
     find: { left: 40 },
     'needs-word': { right: 90 },
     draw: { toolbar: 120 },
@@ -75,23 +79,44 @@ describe('which folds the top row takes', () => {
   });
 
   it('takes as few fit folds as let the toolbar fit, and moves it the least way clear', () => {
-    const picked = pickFolds('', measuring({ left: 300, toolbar: 330, right: 160 }), 14);
-    expect(picked.folds).toBe('title draw');
+    const picked = pickFolds('', measuring({ left: 320, toolbar: 330, right: 160 }), 14);
+    expect(picked.folds).toBe('hint mark name title caret draw');
     expect(picked.shift).toBeGreaterThan(0);
+  });
+
+  it("gives up Find's hint, then the app's mark and repo chip, to keep the toolbar in the board's middle", () => {
+    // Centred, the 260 px toolbar starts at 190, so the left island keeps its 14 px gap ending at 176.
+    expect(pickFolds('', measuring({ left: 176, toolbar: 260, right: 160 }), 14)).toEqual({ folds: '', shift: 0 });
+    expect(pickFolds('', measuring({ left: 186, toolbar: 260, right: 160 }), 14)).toEqual({ folds: 'hint', shift: 0 });
+    expect(pickFolds('', measuring({ left: 206, toolbar: 260, right: 160 }), 14)).toEqual({ folds: 'hint mark', shift: 0 });
+  });
+
+  it("moves the toolbar off the board's middle, once the hint and the mark have gone, before the board's name", () => {
+    // Folded 'hint mark', the left island ends at 186: the toolbar moves 10 px right, and its right gap is still 14.
+    expect(pickFolds('', measuring({ left: 216, toolbar: 260, right: 160 }), 14)).toEqual({ folds: 'hint mark', shift: 10 });
+  });
+
+  it('cuts a long board name short before it folds the board to its dot', () => {
+    expect(pickFolds('', measuring({ left: 230, toolbar: 260, right: 160 }), 14).folds).toBe('hint mark name');
+    expect(pickFolds('', measuring({ left: 260, toolbar: 260, right: 160 }), 14).folds).toBe('hint mark name title');
+  });
+
+  it('keeps the caret beside the dot until the drawing tools are the next to go', () => {
+    expect(pickFolds('', measuring({ left: 300, toolbar: 260, right: 160 }), 14).folds).toBe('hint mark name title caret');
   });
 
   it('puts the toolbar on its own row where no fold lets it fit between the islands, unfolding what its row has room for', () => {
     // As at 640 px with the traffic lights pushing the board menu in: every fold leaves the toolbar too little room. On
     // its own row the board's name still goes, as the islands would meet without it, but the toolbar keeps its tools.
-    const picked = pickFolds('1240 1100 960', measuring({ left: 330, toolbar: 560, right: 300 }), 14);
-    expect(picked).toEqual({ folds: '1240 1100 960 title row', shift: 0 });
+    const picked = pickFolds('1240 1100 960', measuring({ left: 400, toolbar: 560, right: 300 }), 14);
+    expect(picked).toEqual({ folds: '1240 1100 960 hint mark name title row', shift: 0 });
   });
 
   it('on its own row, folds the islands only as far as keeps them clear of each other, and the toolbar as far as the board needs', () => {
-    const picked = pickFolds('', measuring({ left: 420, toolbar: 700, right: 300 }), 14);
-    // The name's fold leaves the islands 340 and 340, closer than 14; Find's clears them. 700 is wider than the board less
-    // its gaps (612), and Draw's fold brings it to 580.
-    expect(picked.folds).toBe('title find draw row');
+    const picked = pickFolds('', measuring({ left: 440, toolbar: 700, right: 300 }), 14);
+    // The menu's own folds leave the islands 330 and 340, closer than 14; Find's clears them. 700 is wider than the
+    // board less its gaps (612), and Draw's fold brings it to 580.
+    expect(picked.folds).toBe('hint mark name title caret find draw row');
     expect(picked.shift).toBe(0);
   });
 

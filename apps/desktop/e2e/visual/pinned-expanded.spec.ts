@@ -26,7 +26,7 @@ for (const design of ['classic', 'simplified'] as const) {
       await expect(tile(window).first()).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
 
       await tile(window).hover();
-      await tile(window).getByRole('button', { name: 'More' }).click();
+      await tile(window).getByRole('button', { name: 'More', exact: true }).click();
       const menu = window.getByRole('menu').filter({ has: window.getByRole('menuitem', { name: 'Delete agent' }) });
       const group = await openSubmenu(window, design === 'simplified' ? 'Arrange' : 'Board');
       await expect(group.getByRole('menuitem', { name: /^Pin expanded/ })).toBeVisible();

@@ -1,4 +1,5 @@
 import { useCallback, useRef, type RefCallback } from 'react';
+import { onRestyle } from './on-restyle';
 
 /** A step's text size and line height, as the tokens that hold them, so each design gets its own sizes. */
 export type LineStep = readonly [size: string, lineHeight: string];
@@ -92,22 +93,12 @@ export function useShrinkingLine(): RefCallback<HTMLElement> {
     resized.observe(element);
     const changed = new MutationObserver(fit);
     changed.observe(element, { childList: true, characterData: true, subtree: true, attributeFilter: ['data-command'] });
-    let live = true;
-    void document.fonts?.ready.then(() => {
-      if (live) fit();
-    });
-    // A new style sheet, a design or theme set on the root, or a font loaded later changes its sizes, not its box. Not
-    // on a frame: a hidden window draws none.
-    const restyled = new MutationObserver(fit);
-    restyled.observe(document.documentElement, { attributes: true });
-    restyled.observe(document.head, { childList: true });
-    document.fonts?.addEventListener('loadingdone', fit);
+    // A new style sheet, a design or theme set on the root, or a font loaded later changes its sizes, not its box.
+    const unwatch = onRestyle(fit);
     watchers.current = () => {
-      live = false;
       resized.disconnect();
       changed.disconnect();
-      restyled.disconnect();
-      document.fonts?.removeEventListener('loadingdone', fit);
+      unwatch();
     };
   }, []);
 }

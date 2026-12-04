@@ -15,9 +15,16 @@ export interface GpuAddon extends ITerminalAddon {
   clearTextureAtlas(): void;
 }
 
-/** A terminal, as far as the pool uses it: what an xterm `Terminal` has. */
+/** A terminal, as far as the pool uses it: what an xterm `Terminal` has, and what it waits for. */
 export interface GpuTerminal {
   loadAddon(addon: ITerminalAddon): void;
+  /** Draws every row again. */
+  refresh(): void;
+  /**
+   * True once its font is in, else what settles as it is (`terminal-font.ts`): it takes WebGL only then, so its glyph
+   * atlas is never drawn in a fallback font.
+   */
+  fontReady?(): true | Promise<void>;
 }
 
 export type TerminalRenderer = 'webgl' | 'dom';
@@ -44,7 +51,7 @@ export interface GpuPool {
    * again, even those whose context was lost try WebGL once more.
    */
   setEnabled(enabled: boolean): void;
-  /** Clears every WebGL terminal's glyph atlas, so a font that loaded after it drew is drawn in that font. */
+  /** Clears every WebGL terminal's glyph atlas and draws it again, so a font that loaded after it drew is drawn in that font. */
   clearAtlases(): void;
   /** How many terminals draw with WebGL now. */
   live(): number;
@@ -63,6 +70,10 @@ interface Seat {
   /** Lost its context: it stays on the DOM renderer until it comes back into view, or the setting is turned on again. */
   failed: boolean;
   addon?: GpuAddon;
+  /** Waiting for its font before it takes WebGL. */
+  waiting?: Promise<void>;
+  /** The last wait for its font that settled. */
+  waited?: Promise<void>;
   loss?: IDisposable;
   onRenderer?: (renderer: TerminalRenderer) => void;
 }
@@ -97,6 +108,21 @@ export function gpuPool({ createAddon, budget = GPU_TERMINAL_BUDGET, enabled: st
   };
 
   const acquire = (seat: Seat): boolean => {
+    if (seat.waiting !== undefined) return true;
+    const font = seat.terminal.fontReady?.() ?? true;
+    if (font !== true && font !== seat.waited) {
+      // On the DOM renderer until its font is in, or failed: then it is seated again, if it is still on the page, shows
+      // and has the budget. The same wait, settled, never holds it again.
+      seat.waiting = font;
+      const settle = () => {
+        if (seat.waiting !== font) return;
+        seat.waiting = undefined;
+        seat.waited = font;
+        assign();
+      };
+      font.then(settle, settle);
+      return true;
+    }
     let addon: GpuAddon | undefined;
     try {
       addon = createAddon();
@@ -195,7 +221,11 @@ export function gpuPool({ createAddon, budget = GPU_TERMINAL_BUDGET, enabled: st
       assign();
     },
     clearAtlases() {
-      for (const seat of seats) seat.addon?.clearTextureAtlas();
+      for (const seat of seats) {
+        if (seat.addon === undefined) continue;
+        seat.addon.clearTextureAtlas();
+        seat.terminal.refresh();
+      }
     },
     live: holding,
     unavailable: () => broken,

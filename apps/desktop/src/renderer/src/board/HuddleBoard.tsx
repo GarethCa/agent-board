@@ -74,6 +74,8 @@ interface HuddleBoardProps {
   /** The huddle chat's session id: whose board this is. */
   chatId: string;
   agents: readonly Agent[];
+  /** The name of the board the huddle is on, which the breadcrumb starts with; "Board" without one. */
+  boardName?: string;
   /** Zooms back out to the main board. */
   onLeave(): void;
   onOpenAgent(agent: Agent): void;
@@ -107,7 +109,7 @@ export function HuddleBoard(props: HuddleBoardProps) {
   );
 }
 
-function HuddleBoardShown({ chatId, agents, onLeave, onOpenAgent, onError, desk, focus, shownItems, inPopUp = false }: HuddleBoardProps) {
+function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onError, desk, focus, shownItems, inPopUp = false }: HuddleBoardProps) {
   const shows = useNeedsYouShows();
   const { screenToFlowPosition, getInternalNode, setViewport } = useReactFlow();
   const flowStore = useStoreApi();
@@ -312,7 +314,7 @@ function HuddleBoardShown({ chatId, agents, onLeave, onOpenAgent, onError, desk,
         <Island className="huddle-board-crumb" data-testid="huddle-board-crumb" role="navigation" aria-label="Board level">
           <button type="button" className="huddle-board-crumb-back" data-testid="huddle-board-back" title="Back to the board (Esc)" onClick={onLeave}>
             <ChevronLeft aria-hidden />
-            Board
+            <span className="huddle-board-crumb-name">{boardName ?? 'Board'}</span>
           </button>
           <ChevronRight aria-hidden className="huddle-board-crumb-sep" />
           <span className="huddle-board-crumb-here" aria-current="page">

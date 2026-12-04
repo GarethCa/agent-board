@@ -1,7 +1,7 @@
 import { FIRST_PROMPT, type Agent } from '@agent-board/daemon/protocol';
 import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
 import { GLANCE_STATES } from './glance-tile';
-import { AT_THE_CAP, PORTHOLE_TILES, REVIEWER_LONG, WORKING_REVIEWER } from './PortholeTileGallery';
+import { AT_THE_CAP, CAPTAIN, PAIR_CELL, PORTHOLE_TILES, REVIEWER_LONG, REVIEWER_PAIR, WORKING_REVIEWER } from './PortholeTileGallery';
 import { ShelfTile } from './ShelfTile';
 
 const PEEK_ROOM = { paddingTop: 'var(--space-4-5)' };
@@ -31,7 +31,7 @@ const UNSENT: Agent = { ...PORTHOLE_TILES.idle.agent, sessionId: 'shelf-unsent',
 
 /**
  * An agent's tile in the Shelf design in each glance state, at rest and on hover: the same agents the Porthole gallery
- * draws, so the two designs can be set side by side. Then a reviewer at work, one with a long name, one with the most to fit in the tile's fixed size, a reviewer with the fullest band, and one with a prompt row in its line's place.
+ * draws, so the two designs can be set side by side. Then a reviewer at work, one with a long name, a builder beside its reviewer, the Captain, one with the most to fit in the tile's fixed size, a reviewer with the fullest band, and one with a prompt row in its line's place.
  */
 export function ShelfTileGallery() {
   return (
@@ -55,6 +55,18 @@ export function ShelfTileGallery() {
       <div style={PEEK_ROOM} data-testid="shelf-tile-reviewer-long">
         <div style={AGENT_TILE_SIZE}>
           <ShelfTile id="shelf-reviewer-long" selected={false} agent={{ ...REVIEWER_LONG, sessionId: 'shelf-reviewer-long' }} implementer={WORKING_REVIEWER.implementer} />
+        </div>
+      </div>
+      <div style={{ ...PEEK_ROOM, ...PAIR_CELL }} data-testid="shelf-tile-reviewer-pair">
+        {[REVIEWER_PAIR.builder, REVIEWER_PAIR.reviewer].map((agent) => (
+          <div key={agent.sessionId} style={AGENT_TILE_SIZE}>
+            <ShelfTile id={`shelf-pair-${agent.sessionId}`} selected={false} agent={{ ...agent, sessionId: `shelf-pair-${agent.sessionId}` }} implementer={agent.reviewOf === null ? undefined : REVIEWER_PAIR.builder} />
+          </div>
+        ))}
+      </div>
+      <div style={PEEK_ROOM} data-testid="shelf-tile-captain">
+        <div style={AGENT_TILE_SIZE}>
+          <ShelfTile id="shelf-captain" selected={false} agent={{ ...CAPTAIN, sessionId: 'shelf-captain' }} />
         </div>
       </div>
       <div style={PEEK_ROOM} data-testid="shelf-tile-long">

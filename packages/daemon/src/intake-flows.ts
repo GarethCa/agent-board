@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Clock } from './clock.ts';
+import { stampScripts } from './intake-function.ts';
 import { withInstructionCheck } from './intake-nodes.ts';
 import { invalidParams, optionalBooleanParam, optionalCountParam, optionalStringParam, paramsObject, plainLine, stringParam } from './params.ts';
 import { HIDDEN } from './prefab-paths.ts';
@@ -636,10 +637,11 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
       const graph = parseIntakeGraph(fields.graph);
       const id = optionalStringParam(fields, 'id');
       // A new flow checks every item for instruction-like text first; the user may take the check out after.
-      if (id === undefined) return updated(store.create(stringParam(fields, 'zoneId'), name, parseIntakeGraph(withInstructionCheck(graph)), USER));
+      if (id === undefined) return updated(store.create(stringParam(fields, 'zoneId'), name, stampScripts(parseIntakeGraph(withInstructionCheck(graph)), null, USER, true), USER));
       const baseVersion = optionalCountParam(fields, 'baseVersion');
       if (baseVersion === undefined) throw invalidParams('baseVersion must be the version the change was made to');
-      return updated(store.save(id, baseVersion, name, graph, USER));
+      // A script the user changes is theirs, and kept as they saved it.
+      return updated(store.save(id, baseVersion, name, stampScripts(graph, store.mustFlow(id).graph, USER, true), USER));
     },
     'intake.delete': (params) => {
       const id = stringParam(paramsObject(params), 'id');

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Agent, BoardItem, Zone } from '@agent-board/daemon/protocol';
+import type { Agent, BoardItem, ClusterPlaces, Zone } from '@agent-board/daemon/protocol';
 import { itemNode } from './items/items';
-import { foldedStack, laidOutTile, pinnedLead, withShelves, type ShelfView, type ShelvesChoice } from './shelves';
+import { clusterMoved, clusterTileDrops, clusterTileMoved, foldedStack, islandJoins, laidOutTile, pinnedLead, withClusterDraft, withShelves, type ShelfView, type ShelvesChoice } from './shelves';
 import type { TileNodeType } from './tile';
 import type { BoardNode } from './tiles';
 import { freedFrom, withFreed } from './use-shelves';
@@ -11,7 +11,7 @@ import { zoneNode, type ZoneNodeType } from './ZoneNode';
 const T0 = '2026-01-05T09:00:00.000Z';
 
 const zone = (id: string, layoutMode: Zone['layoutMode']): Zone =>
-  ({ id, kind: 'unbound', name: id, x: 0, y: 0, width: 720, height: 480, spacing: 'normal', layoutMode, repoRoot: null, lanes: null }) as Zone;
+  ({ id, kind: 'unbound', name: id, x: 0, y: 0, width: 720, height: 480, spacing: 'normal', layoutMode, repoRoot: null, lanes: null, placements: {}, handPlaced: [] }) as unknown as Zone;
 
 function agent(sessionId: string, fields: Partial<Agent> = {}): Agent {
   return {
@@ -242,7 +242,7 @@ describe('withShelves in clusters', () => {
     const view = (byId(drawn, 'z') as ZoneNodeType).data.clusters!;
     const worker = view.clusters.find((cluster) => cluster.key === 'agent:worker')!;
     expect(byId(drawn, 'agent:lead')).toMatchObject({ position: { x: 20, y: 44 }, draggable: false });
-    expect(byId(drawn, 'agent:worker')).toMatchObject({ position: { x: worker.tiles[0]!.x, y: worker.tiles[0]!.y }, draggable: false });
+    expect(byId(drawn, 'agent:worker')).toMatchObject({ position: { x: worker.tiles[0]!.x, y: worker.tiles[0]!.y }, draggable: true });
     expect(byId(drawn, 'agent:worker').hidden).toBeUndefined();
     expect(worker.notes).toBe(1);
     expect(byId(drawn, 'item:n1').hidden).toBe(true);
@@ -253,6 +253,65 @@ describe('withShelves in clusters', () => {
     const shown = withShelves(before, { agents: crew, links: [], shows: 'explicit', choice: { ...none, doneShown: new Set(['z']) } });
     expect(byId(shown, 'agent:closed').hidden).toBeUndefined();
     expect(byId(before, 'agent:worker').position).toEqual({ x: 40, y: 40 });
+  });
+
+  describe('a huddle holding its helpers in its card', () => {
+    // Its chat holds them while no row waits on the user's click (`holdsHelpers`).
+    const card = { startup: null, undelivered: [], trustFolder: null, untypedPrompt: null, unsent: null, hooksSilent: false } as unknown as Partial<Agent>;
+    const chat = agent('chat', { ...card, huddleChat: true });
+    const helper = (id: string, fields: Partial<Agent> = {}) => agent(id, { huddle: 'chat', role: 'reviewer', reviewOf: 'chat', ...fields });
+    const huddle = [chat, helper('rev'), helper('design')];
+    // The helpers it holds have no tiles of their own: only the chat's is on the board, with a note about one helper.
+    const board = (): BoardNode[] => [zoneNode({ ...zone('z', 'clusters'), width: 1400, height: 900 } as Zone), tile('agent:chat', 40, 40), note('n1', 'rev')];
+    const draw = (nodes: BoardNode[], crew: Agent[] = huddle) => withShelves(nodes, { agents: crew, links: [], shows: 'explicit', choice: none });
+    const viewOf = (nodes: readonly BoardNode[]) => (byId(nodes, 'z') as ZoneNodeType).data.clusters!;
+    const unitOf = (nodes: readonly BoardNode[]) => viewOf(nodes).clusters.find((cluster) => cluster.members.includes('chat'))!;
+
+    it('frames its card alone, one slot round the one tile drawn, never the slots of the helpers it holds', () => {
+      const drawn = draw(board());
+      const unit = unitOf(drawn);
+      expect([...unit.members].sort()).toEqual(['chat', 'design', 'rev']);
+      expect(unit.slots).toEqual([{ u: 0, v: 0 }]);
+      expect(unit.tiles.map((each) => each.key)).toEqual(['agent:chat']);
+      // Still a unit of work of its own: outlined and labelled.
+      expect(unit.solo).toBe(false);
+      expect(byId(drawn, 'agent:chat')).toMatchObject({ position: { x: unit.tiles[0]!.x, y: unit.tiles[0]!.y } });
+      // A held helper's note is folded into the huddle's label.
+      expect(unit.notes).toBe(1);
+      expect(byId(drawn, 'item:n1').hidden).toBe(true);
+    });
+
+    it('takes its stage and needs-you from the helpers it holds too: a helper asking, or running after its chat ended', () => {
+      const asking = unitOf(draw(board(), [{ ...chat, state: 'waiting' } as Agent, helper('rev', { ask: { question: 'Redis?' } as Agent['ask'] }), helper('design')]));
+      expect(asking.needsYou).toBe(true);
+      const ended = unitOf(draw(board(), [{ ...chat, endedAt: T0, exitCode: 0, state: 'done' } as Agent, helper('rev'), helper('design')]));
+      expect(ended.stage).not.toBe('done');
+      expect(ended.placed).toBe(true);
+    });
+
+    it('moves its cluster when its card is dragged, as a lone tile does', () => {
+      const drawn = draw(board());
+      const unit = unitOf(drawn);
+      const tile = unit.tiles[0]!;
+      const zoneNodeDrawn = byId(drawn, 'z') as ZoneNodeType;
+      const moved = clusterTileMoved(zoneNodeDrawn, 'agent:chat', { x: tile.x + 200, y: tile.y });
+      expect(moved).not.toBeNull();
+      expect(moved).not.toBe('outside');
+      expect((moved as ClusterPlaces).at[unit.key]).toMatchObject({ x: unit.x + 200 - viewOf(drawn).start.x, byHand: true });
+    });
+
+    it('leaves no gaps for its helpers when its card is in the free area', () => {
+      const nodes = board().map((node) => (node.id === 'z' ? ({ ...zoneNode({ ...zone('z', 'clusters'), width: 1400, height: 900, lanes: { x: 0, y: 0, width: 1000, height: 900 }, free: ['agent:chat'] } as Zone) } as BoardNode) : node));
+      expect(viewOf(draw(nodes)).clusters).toEqual([]);
+    });
+
+    it('frames its helpers too once they have tiles of their own, while a row waits on the user', () => {
+      const waiting = [{ ...chat, trustFolder: '/repo' } as Agent, helper('rev'), helper('design')];
+      const nodes = [...board(), tile('agent:rev', 300, 40), tile('agent:design', 600, 40)];
+      const unit = unitOf(draw(nodes, waiting));
+      expect([...unit.members].sort()).toEqual(['chat', 'design', 'rev']);
+      expect(unit.tiles).toHaveLength(3);
+    });
   });
 
   it('makes room for an expanded tile, in its cluster or the head row: no tile over another, and the zone holds them all', () => {
@@ -307,6 +366,126 @@ describe('withShelves in clusters', () => {
   });
 });
 
+describe('clusters the user arranges', () => {
+  const pair = [agent('lead', {}), agent('builder', { spawnedBy: 'lead', role: 'implementer' }), agent('rev', { spawnedBy: 'lead', role: 'reviewer', reviewOf: 'builder' })];
+  const arranged = (places?: Zone['clusterPlaces']): BoardNode[] => [
+    zoneNode({ ...zone('z', 'clusters'), width: 1400, height: 900, ...(places === undefined ? {} : { clusterPlaces: places }) } as Zone),
+    tile('agent:lead', 600, 300),
+    tile('agent:builder', 40, 40),
+    tile('agent:rev', 300, 40),
+  ];
+  const viewOf = (nodes: readonly BoardNode[]) => (byId(nodes, 'z') as ZoneNodeType).data.clusters!;
+  const draw = (nodes: BoardNode[], fields: Partial<Parameters<typeof withShelves>[1]> = {}) => withShelves(nodes, { agents: pair, links: [], shows: 'explicit', choice: none, ...fields });
+  const unit = (nodes: readonly BoardNode[]) => viewOf(nodes).clusters.find((cluster) => cluster.members.includes('builder'))!;
+
+  it("lets a cluster's tiles be dragged, never the head row's, and leaves a tile being dragged where the pointer has it", () => {
+    const drawn = draw(arranged());
+    expect(byId(drawn, 'agent:lead').draggable).toBe(false);
+    expect(byId(drawn, 'agent:builder').draggable).toBe(true);
+    const dragging = draw(arranged().map((node) => (node.id === 'agent:rev' ? { ...node, position: { x: 999, y: 888 }, dragging: true } : node)));
+    expect(byId(dragging, 'agent:rev').position).toEqual({ x: 999, y: 888 });
+  });
+
+  it("draws each cluster style from the zone's own places for it: islands keep theirs, a grid its own", () => {
+    const islands = { at: { 'agent:builder': { x: 500, y: 60, byHand: true } }, slots: {}, order: {} };
+    const nodes = arranged({ islands, grid: { at: {}, slots: {}, order: {} } });
+    const placed = draw(nodes);
+    const view = viewOf(placed);
+    expect(view.style).toBe('islands');
+    expect(view.arranged).toBe(true);
+    expect(unit(placed)).toMatchObject({ x: view.start.x + 500, y: view.start.y + 60, mark: 'placed' });
+    const grid = draw(nodes, { clusterStyle: 'grid' });
+    expect(viewOf(grid)).toMatchObject({ style: 'grid', arranged: false });
+    expect(unit(grid).x).toBe(viewOf(grid).start.x);
+    // A zone from a daemon that kept no places draws as nothing placed.
+    expect(viewOf(draw(arranged())).arranged).toBe(false);
+  });
+
+  it("moves a cluster being dragged by its label, its tiles with it, until it is let go", () => {
+    const before = draw(arranged());
+    const was = unit(before);
+    // Drawn moved from the board as laid out, without laying the zone out again at each move of the pointer.
+    const moving = withClusterDraft(before, { zoneId: 'z', key: was.key, dx: 120, dy: 40 });
+    expect(viewOf(moving).draft).toEqual({ key: was.key, dx: 120, dy: 40 });
+    // The cluster keeps its place in the view, drawn moved; its tiles move with it.
+    expect(unit(moving).x).toBe(was.x);
+    expect(byId(moving, 'agent:builder').position).toEqual({ x: byId(before, 'agent:builder').position.x + 120, y: byId(before, 'agent:builder').position.y + 40 });
+    expect(byId(moving, 'agent:lead').position).toEqual(byId(before, 'agent:lead').position);
+  });
+
+  it("works out what a cluster let go, or one of its tiles dropped, places, from the zone as drawn", () => {
+    const drawn = draw(arranged());
+    const zoneDrawn = byId(drawn, 'z') as ZoneNodeType;
+    const was = unit(drawn);
+    expect(clusterMoved(zoneDrawn, was.key, { x: 300, y: 80 })?.at[was.key]).toEqual({ x: was.x + 300 - viewOf(drawn).start.x, y: was.y + 80 - viewOf(drawn).start.y, byHand: true });
+    expect(clusterMoved(zoneDrawn, 'agent:nobody', { x: 300, y: 80 })).toBeNull();
+    // A tile dropped below its partner, in the zone: the cluster laid out by hand.
+    const builder = byId(drawn, 'agent:builder').position;
+    const dropped = clusterTileMoved(zoneDrawn, 'agent:rev', { x: builder.x, y: builder.y + 200 });
+    expect(dropped).not.toBeNull();
+    expect(dropped).not.toBe('outside');
+    expect((dropped as ClusterPlaces).slots[was.key]).toBeDefined();
+    // Dropped out past the zone, it leaves the clusters: the board's own drop takes it.
+    expect(clusterTileMoved(zoneDrawn, 'agent:rev', { x: 5000, y: 40 })).toBe('outside');
+    // Back where it was, nothing changes.
+    expect(clusterTileMoved(zoneDrawn, 'agent:rev', byId(drawn, 'agent:rev').position)).toBeNull();
+  });
+
+  it('keeps both of two quick drops: a second one is worked out from what the first placed, not the zone as drawn', () => {
+    const three = [...pair, agent('solo', { spawnedBy: 'lead' })];
+    const drawn = draw([...arranged(), tile('agent:solo', 40, 400)], { agents: three });
+    const zoneDrawn = byId(drawn, 'z') as ZoneNodeType;
+    const was = unit(drawn);
+    const solo = viewOf(drawn).clusters.find((cluster) => cluster.members.includes('solo'))!;
+    const first = clusterMoved(zoneDrawn, was.key, { x: 600, y: 0 })!;
+    const second = clusterMoved(zoneDrawn, solo.key, { x: 0, y: 300 }, first)!;
+    expect(second.at[was.key]).toEqual(first.at[was.key]);
+    expect(second.at[solo.key]?.byHand).toBe(true);
+  });
+
+  it('decides what a drag of tiles in clusters keeps: each tile back at its own place, and one write per zone with every drop in it', () => {
+    const three = [...pair, agent('solo', { spawnedBy: 'lead' })];
+    const nodes = [...arranged(), tile('agent:solo', 40, 400), zoneNode({ ...zone('free', 'free') } as Zone), tile('agent:loose', 40, 40, 'free')];
+    const drawn = draw(nodes, { agents: three });
+    const was = unit(drawn);
+    const solo = viewOf(drawn).clusters.find((cluster) => cluster.members.includes('solo'))!;
+    const builder = byId(drawn, 'agent:builder').position;
+    const soloAt = byId(drawn, 'agent:solo').position;
+    const drops = clusterTileDrops(drawn, [
+      { id: 'agent:rev', parentId: 'z', position: { x: builder.x, y: builder.y + 200 } },
+      { id: 'agent:solo', parentId: 'z', position: { x: soloAt.x, y: soloAt.y + 300 } },
+      { id: 'agent:lead', parentId: 'z', position: { x: 5000, y: 40 } },
+      { id: 'agent:loose', parentId: 'free', position: { x: 90, y: 90 } },
+    ]);
+    // Dropped in their zone's clusters, they go back to their own places; the rest go where the board puts any tile.
+    expect([...drops.back].sort()).toEqual(['agent:rev', 'agent:solo']);
+    expect([...drops.places.keys()]).toEqual(['z']);
+    const kept = drops.places.get('z')!;
+    expect(kept.slots[was.key]).toBeDefined();
+    expect(kept.at[solo.key]).toMatchObject({ byHand: true });
+    // Laid out from what was last sent, while the zone as drawn has yet to catch up.
+    const sent: ClusterPlaces = { at: {}, slots: {}, order: { [was.key]: ['rev', 'builder'] } };
+    const after = clusterTileDrops(drawn, [{ id: 'agent:solo', parentId: 'z', position: { x: soloAt.x, y: soloAt.y + 300 } }], (id) => (id === 'z' ? sent : undefined));
+    expect(after.places.get('z')!.order).toEqual(sent.order);
+    // Back where it was: back at its place, and nothing to keep.
+    const still = clusterTileDrops(drawn, [{ id: 'agent:rev', parentId: 'z', position: byId(drawn, 'agent:rev').position }]);
+    expect([...still.back]).toEqual(['agent:rev']);
+    expect(still.places.size).toBe(0);
+  });
+
+  it('moves a lone tile\'s cluster with it: the tile is its cluster', () => {
+    const alone = [agent('lead', {}), agent('builder', { spawnedBy: 'lead' })];
+    const drawn = draw(arranged().filter((node) => node.id !== 'agent:rev'), { agents: alone });
+    const zoneDrawn = byId(drawn, 'z') as ZoneNodeType;
+    const was = unit(drawn);
+    expect(was.solo).toBe(true);
+    const builder = byId(drawn, 'agent:builder').position;
+    const moved = clusterTileMoved(zoneDrawn, 'agent:builder', { x: builder.x + 400, y: builder.y + 30 }) as ClusterPlaces;
+    expect(moved.at[was.key]).toEqual({ x: was.x + 400 - viewOf(drawn).start.x, y: was.y + 30 - viewOf(drawn).start.y, byHand: true });
+    expect(clusterTileMoved(zoneDrawn, 'agent:builder', builder)).toBeNull();
+  });
+});
+
 describe('laidOutTile', () => {
   it('tells a session tile drawn where its zone lays it out (shelves, clusters) from one at its own place', () => {
     const nodes: BoardNode[] = [
@@ -350,7 +529,7 @@ describe('nudgedTiles', () => {
 
 describe('pinnedLead', () => {
   it('pins a lead (its crew, its role, the Captain) until the user frees it, never an agent with no crew or role', () => {
-    const crew = [agent('lead'), agent('worker', { spawnedBy: 'lead' })];
+    const crew = [agent('lead'), agent('builder', { spawnedBy: 'lead' })];
     expect(pinnedLead(crew[0]!, crew, new Set())).toBe(true);
     expect(pinnedLead(crew[0]!, crew, new Set(['lead']))).toBe(false);
     expect(pinnedLead(agent('planner', { roleName: 'orchestrator' }), [], new Set())).toBe(true);
@@ -383,5 +562,72 @@ describe('withFreed', () => {
     const live = new Set(['a', 'b']);
     expect(withFreed(['gone', 'a'], 'b', false, live)).toEqual(['a', 'b']);
     expect(withFreed(['a', 'b', 'gone'], 'a', true, live)).toEqual(['b']);
+  });
+});
+
+describe("withShelves and the zone's top row", () => {
+  const rowItem = (id: string, kind: BoardItem['kind'], x: number, y: number, fields: Partial<BoardItem> = {}): BoardNode =>
+    itemNode({ id, kind, zoneId: 'z', x, y, width: 256, height: 76, rotation: 0, z: null, data: {}, createdAt: T0, ...fields } as unknown as BoardItem) as BoardNode;
+
+  it.each(['shelves', 'clusters'] as const)('draws a %s zone\'s clocks, queues and to-do lists in its top row, and everything else under it', (mode) => {
+    const nodes: BoardNode[] = [
+      zoneNode(zone('z', mode)),
+      tile('agent:lead', 600, 300),
+      tile('agent:worker', 40, 40),
+      rowItem('c1', 'clock', 500, 400),
+      rowItem('q1', 'queue', 30, 30, { width: 340, height: 244, createdAt: '2026-01-05T09:01:00.000Z' }),
+      rowItem('dragged', 'clock', 700, 10, { data: { placedByHand: true } }),
+    ];
+    const drawn = withShelves(nodes, { agents, links: [], shows: 'explicit', choice: none });
+    expect(byId(drawn, 'item:c1').position).toEqual({ x: 20, y: 20 });
+    expect(byId(drawn, 'item:q1').position).toEqual({ x: 20 + 256 + 16, y: 20 });
+    // One the user dragged out of the row stays where it was put.
+    expect(byId(drawn, 'item:dragged').position).toEqual({ x: 700, y: 10 });
+    // The lead's tile, its character's perch with it, starts under the row: the queue, 244 tall, ends it.
+    expect(byId(drawn, 'agent:lead').position).toEqual({ x: 20, y: 20 + 244 + 40 });
+    // No saved place moves.
+    expect(nodes.find((node) => node.id === 'item:c1')!.position).toEqual({ x: 500, y: 400 });
+  });
+
+  it('leaves a free zone\'s clocks where they were saved', () => {
+    const nodes: BoardNode[] = [zoneNode(zone('z', 'free')), rowItem('c1', 'clock', 500, 400)];
+    expect(byId(withShelves(nodes, { agents, links: [], shows: 'explicit', choice: none }), 'item:c1').position).toEqual({ x: 500, y: 400 });
+  });
+});
+
+describe('islandJoins', () => {
+  it("joins an island's tiles side by side across and those a row apart and overlapping down, never those only corner to corner", () => {
+    // Two over one: each of the top two joins the other across, and the one under it down.
+    expect(
+      islandJoins([
+        { u: 0, v: 0 },
+        { u: 1, v: 0 },
+        { u: 0.5, v: 1 },
+      ]),
+    ).toEqual([
+      { from: 0, to: 1, way: 'across' },
+      { from: 0, to: 2, way: 'down' },
+      { from: 1, to: 2, way: 'down' },
+    ]);
+    // A square: no join corner to corner; a gap left by hand: no join across it.
+    expect(
+      islandJoins([
+        { u: 0, v: 0 },
+        { u: 1, v: 0 },
+        { u: 0, v: 1 },
+        { u: 1, v: 1 },
+      ]).map(({ from, to }) => [from, to]),
+    ).toEqual([
+      [0, 1],
+      [0, 2],
+      [1, 3],
+      [2, 3],
+    ]);
+    expect(
+      islandJoins([
+        { u: 0, v: 0 },
+        { u: 2, v: 0 },
+      ]),
+    ).toEqual([]);
   });
 });

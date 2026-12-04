@@ -12,6 +12,7 @@ import { invalidParams, paramsObject, stringParam } from './params.ts';
 import {
   BOARD_ERROR,
   isCardSize,
+  MAX_TODO_LANE_ID,
   MAX_TODO_LINES,
   MAX_TODO_TEXT,
   TODO_CARD_SIZE,
@@ -28,6 +29,7 @@ import {
 } from './protocol.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import type { AgentHost } from './agents.ts';
+import type { PlacementTurn } from './orchestrator-layout.ts';
 
 type TodoMethods = Pick<DaemonMethods, 'board.remind' | 'board.readTodos' | 'board.changeTodo' | 'todo.change'>;
 
@@ -35,8 +37,10 @@ export interface TodoHostOptions extends BoardCallerSources {
   agents: Pick<AgentHost, 'get' | 'fallbackOwner'>;
   /** The daemon's own methods: a to-do list is a board item, made and changed through them. */
   call: DaemonCall;
-  /** Where an agent's new list goes: under its tile. */
+  /** Where an agent's new list goes: in its zone's top row; under its tile when it is loose. */
   place(sessionId: string, size: { width: number; height: number }): Promise<BoardPlace | undefined>;
+  /** Runs a new list's place and make in its zone's turn, shared with clocks, queues and new agents. */
+  placementTurn: PlacementTurn;
   now?: () => Date;
 }
 
@@ -45,6 +49,7 @@ const agentWho = (agent: Pick<Agent, 'sessionId' | 'name'>): StepsWho => ({ kind
 const isAgentWho = (who: StepsWho, sessionId: string) => who.kind === 'agent' && who.sessionId === sessionId;
 const isWho = (who: unknown): who is StepsWho =>
   isObject(who) && (who.kind === 'user' || (who.kind === 'agent' && typeof who.sessionId === 'string' && typeof who.name === 'string'));
+const isLaneId = (lane: unknown): lane is string => typeof lane === 'string' && lane !== '' && lane.length <= MAX_TODO_LANE_ID;
 const isLine = (line: unknown): line is TodoLine =>
   isObject(line) &&
   typeof line.id === 'string' &&
@@ -53,6 +58,7 @@ const isLine = (line: unknown): line is TodoLine =>
   line.text.length <= MAX_TODO_TEXT &&
   isWho(line.by) &&
   typeof line.at === 'string' &&
+  (line.lane === undefined || isLaneId(line.lane)) &&
   (line.done === null || (isObject(line.done) && isWho(line.done.by) && typeof line.done.at === 'string'));
 
 /** Checks a to-do list's data, as `item.create` and `item.update` save it. */
@@ -69,6 +75,7 @@ export function checkTodoData(data: Record<string, unknown>): void {
   if (data.folded !== undefined && typeof data.folded !== 'boolean') throw fail('folded must be true or false');
   if (data.openSize !== undefined && !isCardSize(data.openSize)) throw fail('openSize must be { width, height }');
   if (data.foldedSize !== undefined && !isCardSize(data.foldedSize)) throw fail('foldedSize must be { width, height }');
+  if (data.fullView !== undefined && data.fullView !== 'list' && data.fullView !== 'board') throw fail("fullView must be 'list' or 'board'");
 }
 
 /** A line's text as kept: on one line, its ends trimmed; refused if empty or too long. */
@@ -78,6 +85,14 @@ function todoText(raw: unknown): string {
   if (text === '') throw invalidParams('a to-do needs some text');
   if (text.length > MAX_TODO_TEXT) throw invalidParams(`a to-do is at most ${MAX_TODO_TEXT} characters`);
   return text;
+}
+
+/** The line in lane `lane`, or in To do (no lane) for null. */
+function inLane(line: TodoLine, lane: string | null): TodoLine {
+  if (lane !== null) return { ...line, lane };
+  const rest = { ...line };
+  delete rest.lane;
+  return rest;
 }
 
 /** The lines after `change`, made by `by` at `at`: a pure function of the list, so the app's undo and the daemon agree. */
@@ -119,6 +134,14 @@ export function changeTodoLines(lines: readonly TodoLine[], change: TodoChange, 
       const rest = lines.filter((_, at_) => at_ !== place);
       return [...rest.slice(0, change.to), lines[place]!, ...rest.slice(change.to)];
     }
+    case 'place': {
+      const place = placeOf(change.line);
+      if (change.done !== undefined && typeof change.done !== 'boolean') throw invalidParams('done must be true or false');
+      if (change.lane !== undefined && change.lane !== null && !isLaneId(change.lane)) throw invalidParams(`lane must be null or an id of 1 to ${MAX_TODO_LANE_ID} characters`);
+      let next = change.done === undefined ? [...lines] : changeTodoLines(lines, { action: 'tick', line: change.line, done: change.done }, by, at, newId);
+      if (change.lane !== undefined) next = next.map((line, at_) => (at_ === place ? inLane(line, change.lane ?? null) : line));
+      return change.to === undefined ? next : changeTodoLines(next, { action: 'move', line: change.line, to: change.to }, by, at, newId);
+    }
     case 'restore': {
       if (!isLine(change.line)) throw invalidParams('restore needs the line as it was');
       if (lines.some((line) => line.id === change.line.id)) return [...lines];
@@ -129,7 +152,7 @@ export function changeTodoLines(lines: readonly TodoLine[], change: TodoChange, 
   }
 }
 
-const CHANGES = ['add', 'edit', 'tick', 'remove', 'clear', 'move', 'restore'];
+const CHANGES = ['add', 'edit', 'tick', 'remove', 'clear', 'move', 'restore', 'place'];
 
 function todoChange(value: unknown): TodoChange {
   if (!isObject(value) || !CHANGES.includes(value.action as string)) throw invalidParams(`change.action must be one of ${CHANGES.join(', ')}`);
@@ -185,9 +208,12 @@ export function createTodoHost(options: TodoHostOptions): TodoHost {
       const by = agentWho(me);
       let item = await ownList(me.sessionId);
       if (item === undefined) {
-        const spot = (await options.place(me.sessionId, TODO_CARD_SIZE)) ?? { zoneId: me.zoneId, x: 0, y: 0, boardId: me.boardId };
         const data: TodoData = { owner: by, lines: [] };
-        item = await options.call('item.create', { kind: 'todo', ...spot, ...TODO_CARD_SIZE, data: { ...data } });
+        // Read and made in the zone's turn: two made there together never take the same spot.
+        item = await options.placementTurn(me.zoneId, async () => {
+          const spot = (await options.place(me.sessionId, TODO_CARD_SIZE)) ?? { zoneId: me.zoneId, x: 0, y: 0, boardId: me.boardId };
+          return options.call('item.create', { kind: 'todo', ...spot, ...TODO_CARD_SIZE, data: { ...data } });
+        });
       }
       let lines = dataOf(item).lines;
       if (lines.length + clean.length > MAX_TODO_LINES) {

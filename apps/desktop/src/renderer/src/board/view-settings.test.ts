@@ -26,7 +26,7 @@ afterEach(() => {
 
 describe('the board view settings', () => {
   it('start with a double-click opening the pop-up, the rest as the board has always opened', () => {
-    expect(DEFAULT_VIEW_SETTINGS).toEqual({ clickOpens: 'popup', connections: 'all', tethers: false, agentNoteLook: 'document', gpuTerminals: true, keepTerminals: false, tileShows: QUIET_TILE, chatRunsShow: 'always', huddlesOpenAs: 'card' });
+    expect(DEFAULT_VIEW_SETTINGS).toEqual({ clickOpens: 'popup', connections: 'all', tethers: false, agentNoteLook: 'document', gpuTerminals: true, keepTerminals: false, tileShows: QUIET_TILE, chatRunsShow: 'always', huddlesOpenAs: 'card', readingWidth: 'column' });
   });
 
   it('change at once and are saved in the view state under their keys', () => {

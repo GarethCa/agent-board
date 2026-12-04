@@ -4,9 +4,10 @@ import type { ZoneLayout } from '@agent-board/daemon/protocol';
 import type { Rect } from '../geometry';
 import { isItemNode } from './items/items';
 import { AGENT_TILE_SIZE, packTiles, PERCH_ROOM, zoneGrid, type ZoneGrid } from '@agent-board/daemon/board-layout';
-import { holdsTiles, isSessionTile, isZone, layoutOf, laysOutItsTiles, resizesFrom, sizeOfNode, type BoardNode } from './tiles';
+import { edgeHeld, holdsTiles, isSessionTile, isZone, layoutOf, laysOutItsTiles, resizesFrom, sizeOfNode, type BoardNode } from './tiles';
 import { isDefaultSize } from './tile-size';
 import type { ZoneResize } from './zone-contexts';
+import type { ZoneCovers } from './ZoneNode';
 
 /** How many halvings find how far a refused resize could have gone. */
 const LIMIT_STEPS = 12;
@@ -14,7 +15,7 @@ const LIMIT_STEPS = 12;
 type Places = Map<string, { x: number; y: number }>;
 
 /** A zone being resized, in board coordinates. */
-interface Resizing {
+export interface Resizing {
   id: string;
   /** The layout it last took. */
   last: ZoneLayout;
@@ -26,6 +27,12 @@ interface Resizing {
   obstacles: Rect[];
   /** Its grid, at its spacing: the padding kept round its tiles and the slots a cut tile takes. */
   grid: ZoneGrid;
+  /** What its expanded tiles need it to cover: its left and top edges go no further in. */
+  reach: ZoneCovers | undefined;
+  /** The least size its expanded tiles leave it, along a side whose left or top edge reached them. */
+  held: { width?: number; height?: number };
+  /** The least size packing its tiles leaves it, as the last step that couldn't pack them found. */
+  packed: { width?: number; height?: number };
 }
 
 interface ZoneResizeOptions {
@@ -55,6 +62,7 @@ export function useZoneResize({ nodesRef, setNodes, onNodesChange }: ZoneResizeO
         const laidOut = laysOutItsTiles(zone.data.zone);
         if (laidOut) setNodes((current) => current.map((node) => (node.id === id && isZone(node) ? resizesFrom(node) : node)));
         const children = nodesRef.current.filter((node) => node.parentId === id && !(laidOut && isSessionTile(node)));
+        const grid = zoneGrid(zone.data.zone.spacing);
         resizing.current = {
           id,
           last,
@@ -66,22 +74,22 @@ export function useZoneResize({ nodesRef, setNodes, onNodesChange }: ZoneResizeO
             width: node.width ?? node.data.item.width,
             height: node.height ?? node.data.item.height,
           })),
-          grid: zoneGrid(zone.data.zone.spacing),
+          grid,
+          reach: coversOf(
+            children.filter(isSessionTile).filter((node) => node.data.expanded === true).map((node) => ({ x: last.x + node.position.x, y: last.y + node.position.y, ...sizeOfNode(node) })),
+            grid,
+          ),
+          held: {},
+          packed: {},
         };
       },
       resize(id, next) {
         const state = resizing.current;
         if (state?.id !== id) return true;
-        const packed = packAt(state, next);
-        if (packed === undefined) {
-          // The next step stops at how far this one could have gone.
-          const resizeMin = limitOf(state, next);
-          setNodes((current) => current.map((node) => (isZone(node) && node.id === id ? { ...node, data: { ...node.data, resizeMin } } : node)));
-          return false;
-        }
-        state.tiles = packed;
-        state.last = next;
-        return true;
+        const resizeMin = resizeStep(state, next);
+        if (resizeMin === undefined) return true;
+        setNodes((current) => current.map((node) => (isZone(node) && node.id === id ? { ...node, data: { ...node.data, resizeMin } } : node)));
+        return false;
       },
     }),
     [nodesRef, setNodes],
@@ -125,6 +133,31 @@ export function useZoneResize({ nodesRef, setNodes, onNodesChange }: ZoneResizeO
 
   return { zoneResize, onNodesChange: onResizeNodesChange, finish };
 }
+
+/**
+ * Takes the step of `state`'s resize to `next`, packing its tiles, and gives undefined; or refuses it and gives the
+ * zone's least size for the rest of this resize, so the next step stops where this one should have. A left or top edge
+ * carried past where its expanded tiles start stops there for the whole resize, as they stay put on the board; the
+ * least size packing allows is how far the last refused step could have gone. Each side takes the larger of the two.
+ */
+export function resizeStep(state: Resizing, next: ZoneLayout): { width?: number; height?: number } | undefined {
+  const held = edgeHeld(state.reach, state.last, next);
+  if (held !== undefined) {
+    state.held = { width: most(state.held.width, held.width), height: most(state.held.height, held.height) };
+  } else {
+    const packed = packAt(state, next);
+    if (packed !== undefined) {
+      state.tiles = packed;
+      state.last = next;
+      return undefined;
+    }
+    state.packed = limitOf(state, next);
+  }
+  return { width: most(state.held.width, state.packed.width), height: most(state.held.height, state.packed.height) };
+}
+
+/** The larger of two least sizes, either of which may be unset. */
+const most = (one: number | undefined, other: number | undefined) => (one === undefined ? other : other === undefined ? one : Math.max(one, other));
 
 /** What a zone on `grid` must cover to hold tiles at `places` (board coordinates) with its padding round them. */
 function coversOf(places: readonly { x: number; y: number; width: number; height: number }[], { gaps }: ZoneGrid) {

@@ -8,12 +8,12 @@ import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinNow, pin
 import { scratch } from '../scratch.ts';
 import { centreOf, drag, settledBox } from '../board-helpers.ts';
 import { putDocsOnBoard, settingsSection } from '../settings-helpers.ts';
-import { SHOT, needsBaselines, viewSettled, nodesStill, coloursSettled, THEMES, launchGallery, gallerySection, openSettingsForShot, shootSimplifiedNotes } from './shared.ts';
+import { SHOT, expectCaptainClear, needsBaselines, viewSettled, nodesStill, coloursSettled, THEMES, launchGallery, gallerySection, openSettingsForShot, shootSimplifiedNotes } from './shared.ts';
 
 test.use({ viewport: null });
 
-// An agent's calm tile in the Simplified design: one in each status, then the technical layer added to one.
-const CALM_STATUSES = ['working', 'waiting', 'done', 'paused', 'scheduled', 'problem', 'stopped'];
+// An agent's calm tile in the Simplified design: one in each status, a reviewer with its round and the Captain, then the technical layer added to one.
+const CALM_STATUSES = ['working', 'waiting', 'done', 'paused', 'scheduled', 'problem', 'stopped', 'reviewer', 'captain'];
 for (const { theme, suffix } of THEMES) {
   test(`an agent's calm tile in each status in the Simplified design: name, window controls, one grey line, the status and a button only when it needs you, ${theme}`, async () => {
     needsBaselines(...CALM_STATUSES.map((status) => `simplified-tile-${status}${suffix}`));
@@ -22,13 +22,14 @@ for (const { theme, suffix } of THEMES) {
     try {
       await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
       // The gallery's folded chips are agent tiles too, in a section of their own.
-      await expect(window.getByTestId('calm-tile-gallery').locator('[data-testid^="simplified-tile-"]').getByTestId('agent-tile')).toHaveCount(8);
+      await expect(window.getByTestId('calm-tile-gallery').locator('[data-testid^="simplified-tile-"]').getByTestId('agent-tile')).toHaveCount(10);
       await pinFonts(window);
       await ignorePointer(window);
       await settle(window);
       for (const status of CALM_STATUSES) {
         await expect.soft(window.getByTestId(`simplified-tile-${status}`)).toHaveScreenshot(`simplified-tile-${status}${suffix}.png`, SHOT);
       }
+      await expectCaptainClear(window.getByTestId('simplified-tile-captain'));
     } finally {
       await app.close();
       await removeDataDir(dataDir);

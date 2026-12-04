@@ -4,6 +4,7 @@ import { userForcedHyperlink } from './hyperlink-env.ts';
 import { invalidParams, oneOf, optionalBooleanParam, paramsObject, stringParam } from './params.ts';
 import {
   ARRANGE_SPACINGS,
+  CLUSTER_STYLES,
   COMPACT_WINDOW_RANGE,
   CREW_USAGE_HOLD_RANGE,
   DEFAULT_CREW_USAGE_HOLD,
@@ -36,6 +37,7 @@ const DEFAULT_SETTINGS: DaemonSettings = {
   ...NOTIFICATION_DEFAULTS,
   agentsRest: true,
   arrangeSpacing: DEFAULT_ARRANGE_SPACING,
+  clusterLayout: 'islands',
   keepWebLogins: true,
   placeDocTiles: false,
   defaultEffort: null,
@@ -72,6 +74,7 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
       if ((key === 'claudePath' || key === 'codexPath') && typeof JSON.parse(value) === 'string') settings[key] = JSON.parse(value);
       if (key === 'needsYouShows' && NEEDS_YOU_SHOWS.includes(JSON.parse(value))) settings.needsYouShows = JSON.parse(value);
       if (key === 'arrangeSpacing' && ARRANGE_SPACINGS.includes(JSON.parse(value))) settings.arrangeSpacing = JSON.parse(value);
+      if (key === 'clusterLayout' && CLUSTER_STYLES.includes(JSON.parse(value))) settings.clusterLayout = JSON.parse(value);
       if (key === 'flowDrafterModel' && FLOW_DRAFTER_MODELS.includes(JSON.parse(value))) settings.flowDrafterModel = JSON.parse(value);
       if (key === 'newAgentsOn' && NEW_AGENTS_ON.includes(JSON.parse(value))) settings.newAgentsOn = JSON.parse(value);
       for (const name of SWITCHES) if (key === name && typeof JSON.parse(value) === 'boolean') settings[name] = JSON.parse(value);
@@ -102,6 +105,7 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
         if (fields.crewUsageHold !== undefined) upsert.run('crewUsageHold', JSON.stringify(crewUsageHoldParam(fields)));
         if (fields.needsYouShows !== undefined) upsert.run('needsYouShows', JSON.stringify(oneOf(fields, 'needsYouShows', NEEDS_YOU_SHOWS)));
         if (fields.arrangeSpacing !== undefined) upsert.run('arrangeSpacing', JSON.stringify(oneOf(fields, 'arrangeSpacing', ARRANGE_SPACINGS)));
+        if (fields.clusterLayout !== undefined) upsert.run('clusterLayout', JSON.stringify(oneOf(fields, 'clusterLayout', CLUSTER_STYLES)));
         if (fields.flowDrafterModel !== undefined) upsert.run('flowDrafterModel', JSON.stringify(oneOf(fields, 'flowDrafterModel', FLOW_DRAFTER_MODELS)));
         if (fields.newAgentsOn !== undefined) upsert.run('newAgentsOn', JSON.stringify(oneOf(fields, 'newAgentsOn', NEW_AGENTS_ON)));
         for (const name of SWITCHES) {

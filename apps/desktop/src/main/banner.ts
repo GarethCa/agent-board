@@ -20,7 +20,7 @@ export interface Banner {
  * a permission has no answers, so clicking it opens the agent.
  */
 export function bannerOf(notification: AppNotification, simplified: boolean): Banner {
-  const { kind, title, body, name, ask } = notification;
+  const { kind, title, body, name, board, ask } = notification;
   // The app's own notifications (the test one) have no agent or kind to draw.
   if (!simplified || kind === undefined) return { title, body, answers: [] };
   // Past what a banner can list, none: the agent's window shows every choice, rather than a partial menu here.
@@ -28,7 +28,9 @@ export function bannerOf(notification: AppNotification, simplified: boolean): Ba
   // The answers are buttons, so the question alone is the body.
   // An alert that something is done asks nothing: it is no request, and has no request's words.
   const subtitle = kind === 'done' ? 'Done' : REQUEST_WORDS[kind].tag;
-  return { title: name ?? title, subtitle, body: answers.length > 0 ? ask!.question : body, answers };
+  // Led by its board's name, as the Classic title is, when it is another board's.
+  const named = name === undefined ? title : board === undefined ? name : `${board} · ${name}`;
+  return { title: named, subtitle, body: answers.length > 0 ? ask!.question : body, answers };
 }
 
 /** What answering a banner needs of the daemon and the app. */

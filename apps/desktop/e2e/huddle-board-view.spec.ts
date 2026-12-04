@@ -38,7 +38,7 @@ test("with Board picked in Settings a huddle's tile rests as its card and a doub
     const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
     const board = window.getByTestId('huddle-board');
     const menuRow = async (on: typeof card, name: string) => {
-      await on.getByRole('button', { name: 'More' }).click();
+      await on.getByRole('button', { name: 'More', exact: true }).click();
       await window.getByRole('menuitem', { name }).click();
     };
     const views = () => window.evaluate(() => globalThis.window.agentBoard.view.get('huddles.views'));

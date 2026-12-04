@@ -133,6 +133,22 @@ export function withKeptOrder(orders: KeptOrders, owner: string, order: readonly
 }
 
 /**
+ * A row's new kept order (`next`), with each of `keys` it has no tab for kept where the order before (`before`) had it:
+ * after the nearest tab before it there that is still in the row, else first. A huddle's pop-up and its tile expanded
+ * in place keep one order, and only the pop-up has a Board, so a drag in the tile leaves the Board where it was.
+ */
+export function keptBeside(before: readonly string[] | undefined, next: readonly string[], keys: readonly string[]): string[] {
+  const order = [...next];
+  if (before === undefined) return order;
+  before.forEach((key, index) => {
+    if (!keys.includes(key) || order.includes(key)) return;
+    const after = before.slice(0, index).findLast((each) => order.includes(each));
+    order.splice(after === undefined ? 0 : order.indexOf(after) + 1, 0, key);
+  });
+  return order;
+}
+
+/**
  * The views open after a click on `key`'s row in the sidebar: its tab opens at the end of the views open, or, open
  * already, is gone to, never opened twice.
  */

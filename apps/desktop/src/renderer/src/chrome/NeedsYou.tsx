@@ -1,23 +1,27 @@
 import { useState } from 'react';
-import type { Agent } from '@agent-board/daemon/protocol';
+import type { Agent, Board } from '@agent-board/daemon/protocol';
 import { ChevronDown, ChevronUp, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react';
 import { StatusGlyph } from '../board/StatusMark';
 import { useSimplified } from '../design';
 import { Inbox } from '../inbox/Inbox';
 import { RunningCount } from './RunningCount';
-import { unseenCount } from '../../../shared/needs-you';
 import { Button, Island, Popover, ToolButton } from '../ui';
-import { useNeedsYouShows } from '../needs-you-setting';
 import { UsageIsland } from './UsagePill';
 import { useUsageOnBoard } from './usage-on-board';
 import { keyText } from '../keys/registry';
 import { useMenuBarAction } from '../keys/menu-bar-bridge';
 import type { PaneSide } from '../master/use-master-panel';
+import { ElsewhereButton } from '../inbox/OtherBoards';
+import type { NeedsYouHere } from '../inbox/needs-you-here';
 
 export interface NeedsYouProps {
   agents: readonly Agent[];
-  /** Opens the agent's session window. */
+  /** Who needs you on the board shown and on the others (`useNeedsYouHere`). */
+  needs: NeedsYouHere;
+  /** Opens the agent's session window, on its own board. */
   onOpen(agent: Agent): void;
+  /** Shows another board, from the inbox's Other boards. */
+  onOpenBoard(board: Board): void;
   /** Opens the Settings window. */
   onSettings(): void;
   /** Opens or closes the Captain's panel. */
@@ -28,12 +32,22 @@ export interface NeedsYouProps {
   pane: PaneSide | undefined;
 }
 
+/**
+ * A count badge: the count, or with none an empty badge the stylesheet hides, there for the top row's folds to measure
+ * the island at its widest (chrome-folds.ts), so they don't change as something comes to need you.
+ */
+const Count = ({ className, count }: { className: string; count: number }) => (
+  <span className={className} data-none={count === 0 || undefined}>
+    {count > 0 ? count : null}
+  </span>
+);
+
 /** What Classic's pill says: how many agents need the user. */
 const pillWords = (count: number): string => (count === 0 ? 'Nothing needs you' : `${count} need${count === 1 ? 's' : ''} you`);
 
 /**
- * The top-right island (chrome C): the Needs-you pill, which says how many agents wait for you and opens the inbox
- * over the board, the quiet count of agents on a command beside it, the Captain's button, with the same count, and
+ * The top-right island (chrome C): the Needs-you pill, which says how many agents wait for you on the board shown and
+ * opens its inbox over the board, with "+N elsewhere" beside it while agents wait on other boards that aren't muted, the quiet count of agents on a command beside it, the Captain's button, with the same count, and
  * a gear that opens the Settings window.
  *
  * Under the Simplified design it is three buttons: Needs you with its count, the Captain as plain text, with no
@@ -41,9 +55,9 @@ const pillWords = (count: number): string => (count === 0 ? 'Nothing needs you' 
  * docked pane on their own side, and a second click on the open side closes it. When Settings › Usage shows usage on the
  * board, its figures come first, before Needs you.
  */
-export function NeedsYou({ agents, onOpen, onSettings, onMaster, onNeedsYou, pane }: NeedsYouProps) {
+export function NeedsYou({ agents, needs, onOpen, onOpenBoard, onSettings, onMaster, onNeedsYou, pane }: NeedsYouProps) {
   const [open, setOpen] = useState(false);
-  const count = unseenCount(agents, useNeedsYouShows());
+  const count = needs.here;
   const simplified = useSimplified();
   const [usageOnBoard] = useUsageOnBoard();
   // Window › Needs You: the pill's pane, or under Classic its popover.
@@ -64,7 +78,7 @@ export function NeedsYou({ agents, onOpen, onSettings, onMaster, onNeedsYou, pan
           onClick={onNeedsYou}
         >
           Needs you
-          {count > 0 && <span className="needs-you-count">{count}</span>}
+          <Count className="needs-you-count" count={count} />
         </Button>
       ) : (
         <Popover
@@ -75,7 +89,14 @@ export function NeedsYou({ agents, onOpen, onSettings, onMaster, onNeedsYou, pan
           className="needs-you-popover"
           content={
             <Inbox
-              agents={agents}
+              agents={needs.agents}
+              {...(needs.boardName === undefined ? {} : { boardName: needs.boardName })}
+              elsewhere={needs.elsewhere}
+              elsewhereCount={needs.elsewhereCount}
+              onOpenBoard={(board) => {
+                setOpen(false);
+                onOpenBoard(board);
+              }}
               onOpen={(agent) => {
                 setOpen(false);
                 onOpen(agent);
@@ -101,10 +122,13 @@ export function NeedsYou({ agents, onOpen, onSettings, onMaster, onNeedsYou, pan
             title={pillWords(count)}
           >
             {/* On a narrow top row the words give way (chrome-folds.ts): the dot, which shows attention, and the chevron stay. */}
-            <span className="needs-you-words">{pillWords(count)}</span>
+            <span className="needs-you-words" data-widest={pillWords(0)}>
+              {pillWords(count)}
+            </span>
           </Button>
         </Popover>
       )}
+      <ElsewhereButton elsewhere={needs.elsewhere} count={needs.elsewhereCount} onOpen={onOpen} />
       {!simplified && <RunningCount agents={agents} onOpen={onOpen} />}
       <Button
         size="md"
@@ -124,7 +148,7 @@ export function NeedsYou({ agents, onOpen, onSettings, onMaster, onNeedsYou, pan
         onClick={onMaster}
       >
         <span className="master-button-label">Captain</span>
-        {!simplified && count > 0 && <span className="master-button-count">{count}</span>}
+        {!simplified && <Count className="master-button-count" count={count} />}
       </Button>
       <ToolButton size="sm" icon={simplified ? <SlidersHorizontal /> : <SettingsIcon />} label="Settings" hint="Settings" onClick={onSettings} />
     </Island>

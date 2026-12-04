@@ -163,7 +163,7 @@ test('renames from the session window header, the menus and a popped-out window,
     await field(window).press('Enter');
     await expect(name).toHaveText('From context menu');
     await tile(window).hover();
-    await tile(window).getByRole('button', { name: 'More' }).click();
+    await tile(window).getByRole('button', { name: 'More', exact: true }).click();
     await openSubmenu(window, tileGroup('Settings'));
     await window.getByRole('menuitem', { name: /^Rename/ }).click();
     await expect(field(window)).toBeFocused();

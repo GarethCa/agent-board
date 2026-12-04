@@ -136,13 +136,16 @@ export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLText
 
 export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'size'> {
   size?: ControlSize;
+  /** Drawn inside the field before the choice, as an Input's icon is: what the choice is, at a glance. */
+  icon?: ReactNode;
 }
 
 /** A native select, so the platform's own list and keyboard handling come with it, in the app's look. */
-export function Select({ size = 'md', className, children, ...rest }: SelectProps) {
+export function Select({ size = 'md', icon, className, children, ...rest }: SelectProps) {
   return (
     <span className="ui-select-wrap">
-      <select className={cx('ui-input', 'ui-select', className)} data-size={size} {...rest}>
+      {icon !== undefined && <span className="ui-input-icon">{icon}</span>}
+      <select className={cx('ui-input', 'ui-select', className)} data-size={size} data-icon={icon !== undefined || undefined} {...rest}>
         {children}
       </select>
       <ChevronDown className="ui-select-chevron" />

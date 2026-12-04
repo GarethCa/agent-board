@@ -92,7 +92,7 @@ const start = (window: Page, params: { zoneId: string; prompt: string; huddleCha
     return result.agent;
   }, params);
 
-test("a huddle's pop-up has one row of tabs, its Board, its chat and its helper; its sidebar lists its views, a click opening one or going to its tab; a click, ⌃Tab, ⌘1–9 and ⌘[ move along it, a drag reorders it and the order stays", async () => {
+test("a huddle's pop-up has one row of tabs, its Board, its chat and a tab for its helper from the start; its sidebar lists its views, a click opening one or going to its tab; a click, ⌃Tab, ⌘1–9 and ⌘[ move along it, a drag reorders it and the order stays", async () => {
   const { repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
@@ -112,24 +112,22 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and its helper;
     const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
     await expect(card).toBeVisible({ timeout: 30_000 });
 
-    // It opens on its chat. The row: its Board, then the chat's tab with its pill; + ends it. Its helper has no tab until
-    // opened from the Board, then it is last.
+    // It opens on its chat. The row: its Board, then the chat's tab with its pill, then its helper's, there from the start
+    // with no ×, as in its tile expanded in place (which has no Board); + ends it.
     await card.dblclick();
     const popup = window.getByTestId('agent-popup');
     await expect(popup).toHaveAttribute('data-huddle', 'true');
     const tabs = popup.getByTestId('agent-popup-tabs').getByTestId('session-tab');
     const tab = (key: string) => popup.getByTestId('agent-popup-tabs').locator(`[data-testid="session-tab"][data-tab="${key}"]`);
-    await expect(tabs).toHaveCount(2);
-    await tab('board').getByRole('tab').click();
-    await popup.getByTestId('huddle-board-helper').dblclick();
-    await expect(tab(helper.sessionId)).toHaveAttribute('data-active', 'true');
-    await tab(chat.sessionId).getByRole('tab').click();
     await expect(tabs).toHaveCount(3);
     await expect(tabs.nth(0)).toHaveAttribute('data-tab', 'board');
     await expect(tabs.nth(1)).toHaveAttribute('data-tab', chat.sessionId);
     await expect(tabs.nth(1)).toContainText('chat');
     await expect(tabs.nth(1)).toHaveAttribute('data-active', 'true');
     await expect(tabs.nth(2)).toHaveAttribute('data-tab', helper.sessionId);
+    await tab(helper.sessionId).getByRole('tab').click();
+    await expect(popup.getByRole('button', { name: 'Close Build the watch settings' })).toHaveCount(0);
+    await tab(chat.sessionId).getByRole('tab').click();
     await expect(popup.getByTestId('agent-popup-tab-dot')).toHaveCount(2);
     await expect(popup.getByTestId('agent-popup-plus')).toBeVisible();
     // The tab that is on has its ⋯; one row of tabs, the session under it drawing no strip of its own: its one + is the
@@ -245,6 +243,15 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and its helper;
     // Within a pixel: a tab's character changes its pose, by a fraction of a pixel, as it turns on; a shift is a slot's width.
     const plusAt = async () => (await popup.getByTestId('agent-popup-plus').boundingBox())?.x ?? Number.NaN;
     const heldStill = (before: number, after: number) => expect(Math.abs(after - before)).toBeLessThan(1);
+    // Measured once the row, just opened again, has settled: two reads a frame apart agree.
+    await expect(tab(chat.sessionId)).toHaveAttribute('data-active', 'true');
+    await expect
+      .poll(async () => {
+        const first = await plusAt();
+        await window.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        return Math.abs((await plusAt()) - first);
+      })
+      .toBeLessThan(0.5);
     const plusBefore = await plusAt();
     await tab(helper.sessionId).getByRole('tab').click();
     heldStill(plusBefore, await plusAt());
@@ -274,8 +281,7 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and its helper;
     await expect(tab(chat.sessionId)).toHaveAttribute('data-active', 'true');
     heldStill(plusOnBoard, await plusAt());
 
-    // A drag puts the helper's tab before the chat's; closed and opened again, the row keeps its helper open and that
-    // order, on its chat.
+    // A drag puts the helper's tab before the chat's; closed and opened again, the row keeps that order, on its chat.
     await tab(helper.sessionId).dragTo(tab(chat.sessionId), { targetPosition: { x: 4, y: 8 } });
     await expect(tabs.nth(1)).toHaveAttribute('data-tab', helper.sessionId);
     await expect(tabs.nth(2)).toHaveAttribute('data-tab', chat.sessionId);
@@ -286,7 +292,7 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and its helper;
 
     // Too narrow for the row, the tabs fold into "+n" from the right; the tab that is on stays, and none is clipped.
     const strip = popup.getByTestId('agent-popup-tabs');
-    // Room for the chat's tab, +, and "+n", but not the Board's tab beside them.
+    // Room for the chat's tab, +, and "+n", but not the Board's or the helper's tab beside them.
     const chatWidth = (await tab(chat.sessionId).boundingBox())?.width ?? 0;
     await strip.evaluate((element, width) => (element.style.width = `${width}px`), Math.round(chatWidth + 110));
     await expect(popup.getByTestId('agent-popup-more')).toHaveText(/^\+2/);
@@ -370,19 +376,12 @@ test("a narrow huddle pop-up whose helpers all ask folds them into \"+n\" with a
       const [more] = await popup.getByTestId('agent-popup-more').allTextContents();
       return (await strip.getByTestId('session-tab').count()) + Number(/\+(\d+)/.exec(more ?? '')?.[1] ?? 0);
     };
-    // A helper has a tab once it is opened: each from the Board, then back to the chat, so no helper's tab is the one on.
-    // Each by its own tile, as the Board's tiles are not kept in the order the helpers started in. A tab just opened is
-    // the one on, which never folds; one opened before it may fold into "+n" while the row is short of room.
-    for (const [n, helper] of helpers.entries()) {
-      await tab('board').getByRole('tab').click();
-      await popup.locator(`.react-flow__node[data-id="member:${helper.sessionId}"]`).getByTestId('huddle-board-helper').dblclick();
-      await expect(tab(helper.sessionId)).toHaveAttribute('data-active', 'true');
-      await expect.poll(reachable).toBe(3 + n);
-    }
-    await tab(chat.sessionId).getByRole('tab').click();
+    // Every helper has a tab from the start, beside the Board and the chat, the chat's the one on.
+    await expect.poll(reachable).toBe(2 + helpers.length);
+    await expect(tab(chat.sessionId)).toHaveAttribute('data-active', 'true');
     for (const helper of helpers) await expect(tab(helper.sessionId)).toHaveAttribute('data-ask', 'true', { timeout: 30_000 });
     const shownTabs = () => strip.getByTestId('session-tab').evaluateAll((tabs) => tabs.map((tab) => (tab as HTMLElement).dataset.tab));
-    // The helpers in the row's order, the order they were opened in.
+    // The helpers in the row's order.
     const ids = new Set(helpers.map((helper) => helper.sessionId));
     const inRow = (await shownTabs()).filter((key) => key !== undefined && ids.has(key));
     expect(inRow).toHaveLength(helpers.length);

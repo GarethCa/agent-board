@@ -47,3 +47,32 @@ describe.each(DESIGNS)('a huddle’s tile in %s', (_, Tile, wordClass) => {
     expect(draw(Tile, HUDDLES['needs-you']!)).toContain('Its builder asks: ');
   });
 });
+
+describe.each(DESIGNS.slice(1))('a huddle’s band in %s', (_, Tile) => {
+  it('folds its pull request last, into a "+1" that lists and opens it, drawn for the fold to measure', () => {
+    const html = draw(Tile, HUDDLES['ready-to-merge']!);
+    expect(html).toMatch(/data-testid="tile-pr"[^>]*data-fold-rank="2"/);
+    expect(html).toMatch(/data-folded-chip=""[^>]*aria-label="1 more: #647 [^"]*: open, /);
+  });
+
+  it('folds its age even where it shares its cell with Merge, so the "+1" never squeezes it to a stub', () => {
+    const html = draw(Tile, HUDDLES['ready-to-merge']!);
+    expect(act(html)).toBe('Merge');
+    expect(html).toMatch(/class="(porthole|shelf-tile)-corner" data-fold-rank="1"/);
+  });
+
+  it('keeps its corner whole while selected shows Merge in it, so the band folds the rest around Merge’s full width', () => {
+    const { chat, helpers } = HUDDLES['ready-to-merge']!;
+    const html = renderToStaticMarkup(createElement(Tile as FunctionComponent<TileProps & { selected: boolean }>, { id: `agent:${chat.sessionId}`, agent: chat, helpers, selected: true }));
+    expect(act(html)).toBe('Merge');
+    expect(html).toMatch(/class="(porthole|shelf-tile)-corner">/);
+    expect(html).toMatch(/data-testid="tile-pr"[^>]*data-fold-rank="2"/);
+  });
+
+  it('draws no "+1" on a tile with no helpers, whose band never folds', () => {
+    const { chat } = HUDDLES['ready-to-merge']!;
+    const html = renderToStaticMarkup(createElement(Tile as FunctionComponent<Omit<TileProps, 'helpers'>>, { id: `agent:${chat.sessionId}`, agent: chat }));
+    expect(html).toContain('data-testid="tile-pr"');
+    expect(html).not.toContain('data-folded-chip');
+  });
+});

@@ -90,12 +90,27 @@ export const HUDDLES: Record<string, { chat: Agent; helpers: Agent[] }> = {
     chat: chat('huddle-merged', 'idle', { pullRequests: [pr(645, 'merged')] }),
     helpers: crew('huddle-merged', ['done', 'done', 'done'], [{}, { endedAt: AT }, { endedAt: AT }]),
   },
+  // Its chat alone, before it starts a helper: no crew row.
+  'no-helpers': {
+    chat: chat('huddle-alone', 'running', { status: line('Reading the issue before it starts its helpers.') }),
+    helpers: [],
+  },
+  // Six helpers: the one that failed and two working lead the row, the rest in its "+N".
+  'six-helpers': {
+    chat: chat('huddle-six', 'running', { status: line('Two builders and a tester at work; the fixer stopped.') }),
+    helpers: [
+      ...crew('huddle-six', ['done', 'running', 'idle']),
+      helper('huddle-six', 'test', 'Tester', 'running', { role: 'custom', roleName: 'tester', harness: 'codex' }),
+      helper('huddle-six', 'docs', 'Docs writer', 'idle', { role: 'custom', roleName: 'docs writer' }),
+      helper('huddle-six', 'fix', 'Fixer', 'failed', { role: 'implementer' }),
+    ],
+  },
 };
 
 /** Every huddle here as a card, whatever Settings says they open as. */
 const AS_CARDS = Object.fromEntries(Object.values(HUDDLES).map(({ chat: each }) => [`agent:${each.sessionId}`, 'card' as const]));
 
-/** Huddles at rest, needing the user, ready to merge and merged: the gallery shows them, in either design. */
+/** Huddles at rest, needing the user, ready to merge and merged, then with no helpers and with six: the gallery shows them, in either design. */
 export function HuddleGallery() {
   return (
     <HuddleViewsContext value={AS_CARDS}>
@@ -213,19 +228,19 @@ const ZOOMED_AGENTS = [ZOOMED.chat, ...ZOOMED.helpers];
 const ZOOMED_ITEMS = [ZOOMED_NOTE];
 const NO_ERROR = () => () => {};
 
-/** A huddle's own board, zoomed into, under its breadcrumb and its watches' news; or as its pop-up's Board tab draws it. */
+/** A huddle's own board, zoomed into, under its breadcrumb (from a board named My board) and its watches' news; or as its pop-up's Board tab draws it. */
 export function HuddleBoardGallery({ inPopUp = false }: { inPopUp?: boolean }) {
   const desk = useMemo(() => ({ gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }), []);
   return (
     <div className="huddle-board-gallery" data-testid="huddle-board-gallery">
-      <HuddleBoard chatId={ZOOMED.chat.sessionId} agents={ZOOMED_AGENTS} onLeave={() => {}} onOpenAgent={() => {}} onError={NO_ERROR} desk={desk} shownItems={ZOOMED_ITEMS} inPopUp={inPopUp} />
+      <HuddleBoard chatId={ZOOMED.chat.sessionId} boardName="My board" agents={ZOOMED_AGENTS} onLeave={() => {}} onOpenAgent={() => {}} onError={NO_ERROR} desk={desk} shownItems={ZOOMED_ITEMS} inPopUp={inPopUp} />
     </div>
   );
 }
 
 const ROW = HUDDLES['needs-you']!;
 const ROW_VIEWS = [{ key: 'board', label: 'Board' }] as const;
-const ROW_TABS = popUpRow(ROW.chat, ROW.helpers, ROW_VIEWS);
+const ROW_TABS = popUpRow(ROW.chat, ROW.helpers, ROW_VIEWS, { everyHelper: true });
 const REVIEWER = ROW.helpers[2]!.sessionId;
 /** Wide enough for the whole row; and narrow enough that it folds, but holds the Board, the amber tab and the one on. */
 const ROW_WIDE = { width: 960 };
@@ -233,8 +248,9 @@ const ROW_NARROW = { width: 560 };
 const nothing = () => {};
 
 /**
- * A huddle pop-up's one row of tabs: its Board, its chat, and its helpers, the reviewer's on and the chat underlined as
- * the one it came from, the builder amber as it asks; then the same row folded into "+n".
+ * A huddle pop-up's one row of tabs: its Board, its chat, then a tab for each helper, the live ones first with no × and
+ * the ended designer last; the reviewer's on, the chat underlined as the one it came from, the builder
+ * amber as it asks; then the same row folded into "+n".
  */
 export function HuddlePopupRowGallery() {
   const row = (testId: string, size: { width: number }) => (

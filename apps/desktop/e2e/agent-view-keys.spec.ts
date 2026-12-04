@@ -161,7 +161,7 @@ test("⌘K opens from the terminal of every other view an agent is open in: the 
     }, zone!.id);
     const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
     await expect(card).toBeVisible({ timeout: 30_000 });
-    await card.getByRole('button', { name: 'More' }).click();
+    await card.getByRole('button', { name: 'More', exact: true }).click();
     await window.getByRole('menuitem', { name: 'Show as a terminal' }).click();
     const huddle = `[data-testid="expanded-tile"][data-session-id="${chat.sessionId}"]`;
     await expect(window.locator(huddle)).toHaveAttribute('data-huddle-open', 'terminal', { timeout: 30_000 });

@@ -10,6 +10,7 @@ import { itemNode } from './items/items';
 import { isSessionTile, tileNodeId, withTiles, type BoardNode } from './tiles';
 import type { ZoneNodeType } from './ZoneNode';
 import { zoneNode } from './ZoneNode';
+import { resizedTo, zoneResizeMin } from './zone-resize-min';
 
 const tile = (id: string, x: number, y: number, width = 100, height = 100): Movable => ({ id, rect: { x, y, width, height } });
 
@@ -245,7 +246,7 @@ describe('pushedAside', () => {
 });
 
 const zone = (id: string, x: number, y: number, width = 800, height = 300) =>
-  zoneNode({ id, x, y, width, height, repoRoot: null, folder: '', name: id, color: '#4c6ef5', spacing: 'normal' } as Zone);
+  zoneNode({ id, x, y, width, height, repoRoot: null, folder: '', name: id, color: '#4c6ef5', spacing: 'normal', placements: {}, handPlaced: [] } as unknown as Zone);
 const shell = (id: string, zoneId: string | null, position: TilePosition) =>
   ({ id, zoneId, position, name: id, cwd: '/', layout: { type: 'pane', sessionId: `${id}-pane` }, endedPanes: [] }) as unknown as Shell;
 const at = (x: number, y: number): TilePosition => ({ x, y, z: 0 });
@@ -607,6 +608,100 @@ describe('displaced', () => {
       expect(clear, id).toBe(true);
       expect(rect.x).toBeGreaterThanOrEqual(ZONE_PADDING);
     }
+  });
+
+  it("moves nothing in a zone's top row and covers nothing in it, its clocks, queues and to-do lists fixed where they are", () => {
+    const item = (id: string, kind: BoardItem['kind'], x: number, y: number, data = {}): BoardItem =>
+      ({ id, kind, zoneId: 'z', x, y, width: 256, height: 76, z: 0, rotation: 0, data, createdAt: '', updatedAt: '' }) as BoardItem;
+    // A tile put by hand just under the row, and a clock beside it where it would grow, so it would cover the clock.
+    const first = { x: ZONE_PADDING, y: ZONE_PADDING + 76 + 10 + PERCH_ROOM };
+    const row = [item('clock', 'clock', ZONE_PADDING, ZONE_PADDING), item('queue', 'queue', 300, ZONE_PADDING), item('todo', 'todo', 600, ZONE_PADDING)];
+    const expanded = expandTile([], s('a'));
+    const nodes = withTiles([zone('z', 0, 0, 1600, 900), ...row.map(itemNode)], [], [shell('a', 'z', at(first.x, first.y))], [], new Map(), expanded);
+    const shown = displaced(nodes, expanded);
+    const open = boardRect(shown, shown.find((node) => node.id === s('a'))!);
+    const perched = { ...open, y: open.y - PERCH_ROOM, height: open.height + PERCH_ROOM };
+    for (const { id } of row) {
+      const node = shown.find((known) => known.id === `item:${id}`)!;
+      expect(node.position, id).toEqual(nodes.find((known) => known.id === `item:${id}`)!.position);
+      expect(crowded(boardRect(shown, node), perched), `${id} under the expanded tile`).toBe(false);
+    }
+  });
+
+  it("covers no row item beside a tile at the row's height as the tile grows across it", () => {
+    const item = (id: string, x: number): BoardItem =>
+      ({ id, kind: 'clock', zoneId: 'z', x, y: ZONE_PADDING, width: 256, height: 76, z: 0, rotation: 0, data: {}, createdAt: '', updatedAt: '' }) as BoardItem;
+    // The tile put by hand level with the row, the clocks right of it where it grows.
+    const row = [item('near', ZONE_PADDING + 256 + 40), item('far', ZONE_PADDING + 2 * (256 + 40))];
+    const expanded = expandTile([], s('a'));
+    const nodes = withTiles([zone('z', 0, 0, 1600, 900), ...row.map(itemNode)], [], [shell('a', 'z', at(ZONE_PADDING, ZONE_PADDING + PERCH_ROOM))], [], new Map(), expanded);
+    const shown = displaced(nodes, expanded);
+    const open = boardRect(shown, shown.find((node) => node.id === s('a'))!);
+    for (const { id } of row) {
+      const node = shown.find((known) => known.id === `item:${id}`)!;
+      expect(node.position, id).toEqual({ x: row.find((each) => each.id === id)!.x, y: ZONE_PADDING });
+      expect(crowded(boardRect(shown, node), open), `${id} under the expanded tile`).toBe(false);
+    }
+  });
+
+  it("keeps the tiles it pushes aside under a zone's top row, never in the room beside the row", () => {
+    const item = (id: string, kind: BoardItem['kind'], x: number, y: number, width: number, height: number): BoardItem =>
+      ({ id, kind, zoneId: 'z', x, y, width, height, z: 0, rotation: 0, data: {}, createdAt: '', updatedAt: '' }) as BoardItem;
+    // A row wrapped onto two lines: a clock and a tall queue, then a to-do list; room to the queue's right.
+    const row = [item('clock', 'clock', ZONE_PADDING, ZONE_PADDING, 256, 76), item('queue', 'queue', ZONE_PADDING + 256 + TILE_GAP, ZONE_PADDING, 330, 240), item('todo', 'todo', ZONE_PADDING, ZONE_PADDING + 240 + TILE_GAP, 300, 196)];
+    const rowBottom = Math.max(...row.map(({ y, height }) => y + height));
+    const top = rowBottom + PERCH_ROOM + TILE_GAP;
+    // Two tiles in a column under it, in a zone just big enough to hold them.
+    const width = 2 * ZONE_PADDING + 256 + TILE_GAP + 330 + 400;
+    const height = top + 2 * (AGENT_TILE_SIZE.height + PERCH_ROOM + TILE_GAP) + ZONE_PADDING;
+    const expanded = expandTile([], s('a'));
+    const nodes = withTiles(
+      [zone('z', 0, 0, width, height), ...row.map(itemNode)],
+      [],
+      [shell('a', 'z', at(ZONE_PADDING, top)), shell('b', 'z', at(ZONE_PADDING, top + AGENT_TILE_SIZE.height + PERCH_ROOM + TILE_GAP))],
+      [],
+      new Map(),
+      expanded,
+    );
+    const shown = displaced(nodes, expanded);
+    const pushed = shown.find((node) => node.id === s('b'))!;
+    expect(pushed.position).not.toEqual(nodes.find((node) => node.id === s('b'))!.position);
+    expect(pushed.position.y, 'pushed tile under the row').toBeGreaterThanOrEqual(top);
+  });
+
+  it("moves a note in an expanded tile's way to a spot under the zone's top row, never into the room beside the row", () => {
+    const item = (id: string, kind: BoardItem['kind'], x: number, y: number, width: number, height: number, data = {}): BoardItem =>
+      ({ id, kind, zoneId: 'z', x, y, width, height, z: 0, rotation: 0, data, createdAt: '', updatedAt: '' }) as BoardItem;
+    const row = [item('clock', 'clock', ZONE_PADDING, ZONE_PADDING, 256, 76), item('queue', 'queue', ZONE_PADDING + 256 + TILE_GAP, ZONE_PADDING, 330, 240), item('todo', 'todo', ZONE_PADDING, ZONE_PADDING + 240 + TILE_GAP, 300, 196)];
+    const top = Math.max(...row.map(({ y, height }) => y + height)) + PERCH_ROOM + TILE_GAP;
+    // A note just right of the tile, where it grows: the nearest clear spot is beside the row, up and to the right.
+    const note = item('note', 'sticky', ZONE_PADDING + AGENT_TILE_SIZE.width + TILE_GAP, top, 180, 136, { text: 'Found it', color: '#fff3a3' });
+    const width = 2 * ZONE_PADDING + 256 + TILE_GAP + 330 + 400;
+    const expanded = expandTile([], s('a'));
+    const nodes = withTiles([zone('z', 0, 0, width, top + 400), ...[...row, note].map(itemNode)], [], [shell('a', 'z', at(ZONE_PADDING, top))], [], new Map(), expanded);
+    const shown = displaced(nodes, expanded);
+    const moved = shown.find((node) => node.id === 'item:note')!;
+    expect(moved.position).not.toEqual({ x: note.x, y: note.y });
+    // A note has no character above it: it may come up to the row's gap, where a tile's character would perch.
+    expect(moved.position.y, 'note under the row').toBeGreaterThanOrEqual(top - PERCH_ROOM);
+  });
+
+  it("moves a clock its zone places in the sidebar clear of an expanded tile, as it is not in the row", () => {
+    const clock = { id: 'side', kind: 'clock', zoneId: 'z', x: 400, y: 100, width: 256, height: 76, z: 0, rotation: 0, data: {}, createdAt: '', updatedAt: '' } as unknown as BoardItem;
+    const expanded = expandTile([], s('a'));
+    const sidebar = zoneNode({ ...zone('z', 0, 0, 1600, 900).data.zone, placements: { clocks: 'sidebar' } });
+    const nodes = withTiles([sidebar, itemNode(clock)], [], [shell('a', 'z', at(ZONE_PADDING, ZONE_PADDING + PERCH_ROOM))], [], new Map(), expanded);
+    const shown = displaced(nodes, expanded);
+    expect(shown.find((node) => node.id === 'item:side')!.position).not.toEqual({ x: 400, y: 100 });
+  });
+
+  it("moves a clock the user dragged out of the row clear of an expanded tile, as any free item", () => {
+    const dragged = { id: 'dragged', kind: 'clock', zoneId: 'z', x: 400, y: 100, width: 256, height: 76, z: 0, rotation: 0, data: { placedByHand: true }, createdAt: '', updatedAt: '' } as unknown as BoardItem;
+    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
+    const expanded = expandTile([], s('a'));
+    const nodes = withTiles([zone('z', 0, 0, 1600, 900), itemNode(dragged)], [], [shell('a', 'z', at(first.x, first.y))], [], new Map(), expanded);
+    const shown = displaced(nodes, expanded);
+    expect(shown.find((node) => node.id === 'item:dragged')!.position).not.toEqual({ x: 400, y: 100 });
   });
 
   it("moves a rotated note clear by the box round it, not its straight one", () => {
@@ -1291,5 +1386,49 @@ describe('displaced, growing a zone only by what does not fit', () => {
     const shown = displaced(nodes, expanded);
     expect(sizeOf(shown)).toMatchObject({ width: 2200, height: 800 });
     expectHeld(shown, ['A1', 'B1', 'A2', 'B2']);
+  });
+
+  it('tells a zone being resized the least size that holds its expanded tile, however far it is dragged', () => {
+    const expanded = expandTile([], s('A1'));
+    const resized = (width: number, height: number) =>
+      displaced(
+        withTiles([zone('z', 0, 0, 2000, 1000)], [], grid.slice(0, 1), [], new Map(), expanded).map((node) => (node.id === 'z' ? { ...node, resizing: true, width, height } : node)),
+        expanded,
+      );
+    const holds = (shown: BoardNode[]) => (shown.find((node) => node.id === 'z') as ZoneNodeType).data.holds;
+    const open = resized(2400, 1200).find((node) => node.id === s('A1'))!;
+    // Its padding past the expanded tile's right edge, and its tile gap and padding under it.
+    expect(holds(resized(2400, 1200))).toEqual({
+      width: open.position.x + open.width! + ZONE_PADDING,
+      height: open.position.y + open.height! + TILE_GAP + ZONE_PADDING,
+    });
+    // Dragged in past it, the same: its least size doesn't follow the drag.
+    expect(holds(resized(400, 300))).toEqual(holds(resized(2400, 1200)));
+    // At rest it is told nothing.
+    expect((displaced(withTiles([zone('z', 0, 0, 2000, 1000)], [], grid.slice(0, 1), [], new Map(), expanded), expanded).find((node) => node.id === 'z') as ZoneNodeType).data.holds).toBeUndefined();
+  });
+
+  it('draws a zone being resized round an expanded tile no bigger than its handles let it go, the tiles pushed aside of it held too, and that is the size it saves', () => {
+    const expanded = expandTile([], s('A1'));
+    const resting = withTiles([zone('z', 0, 0, 2000, 1000)], [], grid, [], new Map(), expanded);
+    const resized = (width: number, height: number) =>
+      displaced(
+        resting.map((node) => (node.id === 'z' ? { ...node, resizing: true, width, height } : node)),
+        expanded,
+      );
+    const z = (shown: BoardNode[]) => shown.find((node) => node.id === 'z') as ZoneNodeType;
+    // Out, in a little, and in past its tiles, in one side, the other or both.
+    for (const [width, height] of [[2400, 1200], [1100, 900], [400, 900], [1100, 300], [400, 300]] as const) {
+      const shown = resized(width, height);
+      const least = zoneResizeMin(z(shown).data, { width, height });
+      // Drawn where the pointer is, or where its handles stop: never past both.
+      expect({ width: z(shown).width, height: z(shown).height }, `${width}×${height}`).toEqual({ width: Math.max(width, least.width), height: Math.max(height, least.height) });
+      expectHeld(shown, ['A1', 'B1', 'A2', 'B2']);
+      // Let go where its handles stop, it is drawn at that size, and saves it.
+      const stopped = resized(Math.max(width, least.width), Math.max(height, least.height));
+      const drawn = { width: z(stopped).width!, height: z(stopped).height! };
+      expect(drawn, `${width}×${height} stopped`).toEqual({ width: Math.max(width, least.width), height: Math.max(height, least.height) });
+      expect(resizedTo({ x: 0, y: 0, ...drawn }, drawn)).toEqual({ x: 0, y: 0, ...drawn });
+    }
   });
 });

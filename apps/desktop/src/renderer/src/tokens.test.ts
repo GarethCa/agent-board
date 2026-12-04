@@ -207,6 +207,8 @@ const LOCAL = [
   '--pane-strip',
   '--zone-color',
   '--zone-fill-pct',
+  // A board's own colour, set on its dot by the board.
+  '--board-color',
   // A work category's colours in the Overview, set on a card or group by its category.
   '--overview-cat',
   '--overview-cat-ink',
@@ -370,6 +372,7 @@ const WINDOW_PALETTE = new Set([
 const SAME_IN_EVERY_THEME = new Set([
   '--desk-vignette',
   '--on-accent',
+  '--on-light-fill',
   '--on-primary',
   '--on-zone',
   '--snap-guide',

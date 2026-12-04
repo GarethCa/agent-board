@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { migrate } from '../src/migrate.ts';
-import type { ClockData } from '../src/protocol.ts';
+import { BOARD_PAUSED, type ClockData } from '../src/protocol.ts';
 import { createScheduleHost, type Fired, type ScheduleHost } from '../src/schedules.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
 import { pinTimeZone } from './pin-time-zone.ts';
@@ -422,5 +422,81 @@ describe('schedules', () => {
     clock.advance(10 * 60_000);
     expect(runs).toEqual([]);
     expect(clock.pending()).toBe(0);
+  });
+
+  it("holds a paused board's clocks: each fire time is recorded as skipped (board paused), and nothing fires", () => {
+    const { db, clock, schedules, runs, set } = scheduler();
+    set('c', { cron: '*/15 * * * *' });
+    db.prepare("UPDATE boards SET paused_at = '2026-10-10T06:31:00.000Z'").run();
+
+    clock.advanceTo(at(2026, 10, 10, 8, 0));
+
+    expect(runs).toEqual([]);
+    expect(schedules.status('c')!.runs.map((run) => [run.outcome, run.reason, run.dueAt])).toEqual([
+      ['skipped', BOARD_PAUSED, at(2026, 10, 10, 8, 0).toISOString()],
+      ['skipped', BOARD_PAUSED, at(2026, 10, 10, 7, 45).toISOString()],
+    ]);
+  });
+
+  it("holds a clock on a huddle's own board while the huddle's board is paused", () => {
+    const { db, clock, runs, set } = scheduler();
+    db.prepare("INSERT INTO sessions (id, harness, hook_token_sha256) VALUES ('h', 'claude', 'h')").run();
+    db.prepare(
+      "INSERT INTO agents (session_id, name, description, branch, worktree, state, repo_root, codex_bypass_hook_trust, board_id) VALUES ('h', 'Huddle', '', 'main', '/repo', 'idle', '/repo', 0, (SELECT id FROM boards))",
+    ).run();
+    set('c', { cron: '*/15 * * * *' });
+    db.prepare("UPDATE board_items SET board_id = NULL, zone_id = NULL, huddle = 'h' WHERE id = 'c'").run();
+    db.prepare("UPDATE boards SET paused_at = '2026-10-10T06:31:00.000Z'").run();
+
+    clock.advanceTo(at(2026, 10, 10, 7, 45));
+
+    expect(runs).toEqual([]);
+  });
+
+  it('tells its caller nothing of a run skipped for its paused board: a held clock never flags its agent', () => {
+    const fired: string[] = [];
+    const db = database();
+    const clock = createFakeClock(START);
+    const schedules = createScheduleHost({
+      db,
+      clock,
+      fire: () => ({ started: true }),
+      afterFire: (firing) => fired.push(firing.id),
+      onChange: () => {},
+      log: () => {},
+    });
+    db.prepare("INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data, board_id) VALUES ('c', 'clock', 'z', 0, 0, 256, 76, 1, ?, (SELECT id FROM boards))").run(
+      JSON.stringify(clockData({ cron: '*/1 * * * *' })),
+    );
+    schedules.replan('c');
+    db.prepare("UPDATE boards SET paused_at = '2026-10-10T06:31:00.000Z'").run();
+
+    clock.advanceTo(at(2026, 10, 10, 7, 40));
+
+    expect(fired).toEqual([]);
+    expect(schedules.status('c')!.skips).toMatchObject({ count: 10, reasons: [BOARD_PAUSED] });
+  });
+
+  it('fires again from its next fire time once its board is resumed, catching up on none it skipped', () => {
+    const { db, clock, runs, set } = scheduler();
+    set('c', { cron: '*/15 * * * *' });
+    db.prepare("UPDATE boards SET paused_at = '2026-10-10T06:31:00.000Z'").run();
+    clock.advanceTo(at(2026, 10, 10, 8, 10));
+    db.prepare('UPDATE boards SET paused_at = NULL').run();
+
+    clock.advanceTo(at(2026, 10, 10, 8, 14, 59));
+    expect(runs).toEqual([]);
+    clock.advanceTo(at(2026, 10, 10, 8, 15));
+    expect(runs.map((run) => run.at)).toEqual([at(2026, 10, 10, 8, 15)]);
+  });
+
+  it('runs a clock on a paused board when asked to run it now: the user asked for that run', () => {
+    const { db, schedules, runs, set } = scheduler();
+    set('c', { cron: '0 9 * * *' });
+    db.prepare("UPDATE boards SET paused_at = '2026-10-10T06:31:00.000Z'").run();
+
+    schedules.runNow('c');
+
+    expect(runs).toHaveLength(1);
   });
 });

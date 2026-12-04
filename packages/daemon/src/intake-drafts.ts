@@ -8,6 +8,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { boardCaller, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
 import type { Clock } from './clock.ts';
 import { walkIntake, type IntakeDeciders, type IntakeWalkEnd } from './intake-engine.ts';
+import { overwritesYours, stampScripts, tryScripts } from './intake-function.ts';
 import { intakeItemInput, parseIntakeGraph, type IntakeRunner, type IntakeStore } from './intake-flows.ts';
 import { withAgentInstructionCheck } from './intake-nodes.ts';
 import { invalidParams, optionalCountParam, optionalStringParam, paramsObject, plainLine, stringParam } from './params.ts';
@@ -174,21 +175,27 @@ export function createIntakeDryRunner(deciders: IntakeDeciders, clock: Clock, st
 
 const ENDED = ['routed', 'held', 'dropped'] as const;
 
-/** Runs the flow's last items (those that ended, newest first) on `flow` as it is and with `graph`: those that end elsewhere. */
+/**
+ * Runs the flow's last items (those that ended, newest first) on `flow` as it is and with `graph`: those that end
+ * elsewhere, and each script step the change writes, with its diff and what it answers for them.
+ */
 export async function replayChange(store: IntakeStore, dry: IntakeDryRunner, flow: IntakeFlow, graph: IntakeGraph): Promise<IntakeReplay> {
   const changed: IntakeReplay['changed'] = [];
   const recent = ENDED.flatMap((status) => store.items(flow.id, { status, limit: INTAKE_REPLAY_ITEMS }))
     .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
     .slice(0, INTAKE_REPLAY_ITEMS);
   const proposed: IntakeFlow = { ...flow, graph };
+  const items: IntakeItem[] = [];
   for (const summary of recent) {
     const item = store.item(summary.id);
     if (item === undefined) continue;
+    items.push(item);
     const before = (await dry.run(flow, item)).end;
     const after = (await dry.run(proposed, item)).end;
     if (endKey(before) !== endKey(after)) changed.push({ itemId: item.id, title: item.title, before, after });
   }
-  return { items: recent.length, changed };
+  const scripts = await tryScripts(flow, graph, items);
+  return { items: recent.length, changed, ...(scripts.length === 0 ? {} : { scripts }) };
 }
 
 /** What a drafter's first message (or its message) says: how to draft, then the user's description. */
@@ -300,10 +307,18 @@ export function createIntakeDrafts(db: DatabaseSync) {
         by: IntakeWho,
         why: string,
         assumptions: IntakeAssumption[] | undefined,
+        newAssumptions: boolean,
       ): Promise<{ flow: IntakeFlow; proposal: IntakeProposal | null }> => {
         // Only the user takes the instruction check out: an agent's graph that goes around it gets it back, first.
-        graph = parseIntakeGraph(withAgentInstructionCheck(graph, flow.draft === null ? flow.graph : null));
-        if (flow.draft !== null) return { flow: updated(store.save(flow.id, flow.version, name, graph, by, assumptions)), proposal: null };
+        graph = stampScripts(parseIntakeGraph(withAgentInstructionCheck(graph, flow.draft === null ? flow.graph : null)), flow.graph, by, false);
+        // A draft is its drafter's to change, but for a script the user wrote: a change to that waits for them.
+        if (flow.draft !== null) {
+          const yours = overwritesYours(graph, flow.graph);
+          if (yours.length === 0) return { flow: updated(store.save(flow.id, flow.version, name, graph, by, assumptions)), proposal: null };
+          if (newAssumptions) {
+            throw invalidParams(`your change overwrites the user's own script in ${yours.join(', ')}, so it waits for them as a proposal, which carries no assumptions: say them in why`);
+          }
+        }
         if ((countProposals.get(flow.id) as { n: number }).n >= MAX_INTAKE_PROPOSALS) {
           throw invalidParams(`flow ${flow.name} has ${MAX_INTAKE_PROPOSALS} changes waiting for the user already: ask them to apply or dismiss some`);
         }
@@ -342,13 +357,13 @@ export function createIntakeDrafts(db: DatabaseSync) {
             if (flow.draft === null && fields.assumptions !== undefined) throw invalidParams(`${flow.name} is live: a proposal carries no assumptions, so say them in why`);
             const name = fields.name === undefined ? flow.name : flowName(fields.name);
             const graph = parseIntakeGraph(fields.graph);
-            return change(flow, name, graph, who, why, draftAssumptions(flow, graph, fields.assumptions));
+            return change(flow, name, graph, who, why, draftAssumptions(flow, graph, fields.assumptions), fields.assumptions !== undefined);
           }
           const zoneId = optionalStringParam(fields, 'zoneId') ?? caller.zoneId;
           if (zoneId === null) throw invalidParams('name the zone to draft the flow in: you are in none');
           const name = flowName(fields.name);
           // A new flow checks every item for instruction-like text first, a draft as much as one the user makes.
-          const graph = parseIntakeGraph(withAgentInstructionCheck(parseIntakeGraph(fields.graph), null));
+          const graph = stampScripts(parseIntakeGraph(withAgentInstructionCheck(parseIntakeGraph(fields.graph), null)), null, who, false);
           const assumptions = assumptionsParam(fields.assumptions, graph);
           // Only an agent the user started to draft closes as its draft is kept, and only from its own live session.
           const agent = caller.kind === 'agent' ? options.agents.get(caller.tileId) : undefined;
@@ -361,7 +376,7 @@ export function createIntakeDrafts(db: DatabaseSync) {
           const { who } = agentWho(fields, connection);
           const flow = store.mustFlow(stringParam(fields, 'flowId'));
           const graph = parseIntakeGraph(changeOneNode(flow.graph, { node: fields.node, remove: optionalStringParam(fields, 'remove') }));
-          return change(flow, flow.name, graph, who, whyParam(fields.why), draftAssumptions(flow, graph, undefined));
+          return change(flow, flow.name, graph, who, whyParam(fields.why), draftAssumptions(flow, graph, undefined), false);
         },
         'intake.testFire': async (params) => {
           const fields = paramsObject(params);
@@ -461,7 +476,9 @@ export function createIntakeDrafts(db: DatabaseSync) {
         'intake.apply': (params) => {
           const proposal = mustProposal(stringParam(paramsObject(params), 'id'));
           // Saved by the user, who applied it; the log's proposed line says whose change it was.
-          const flow = store.save(proposal.flowId, proposal.baseVersion, proposal.name, parseIntakeGraph(proposal.graph), USER);
+          // Its scripts keep their author, and are now as the user kept them.
+          const graph = parseIntakeGraph(proposal.graph);
+          const flow = store.save(proposal.flowId, proposal.baseVersion, proposal.name, stampScripts(graph, graph, USER, true), USER);
           deleteProposal.run(proposal.id);
           broadcast({ type: 'intake.proposal', flowId: flow.id, id: proposal.id, proposal: null });
           return updated(flow);

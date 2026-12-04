@@ -1,6 +1,8 @@
 import { plural } from '@agent-board/daemon/text-words';
 import { useEffect, useMemo, useState } from 'react';
 import type { Agent, NeedsYouShows, Zone } from '@agent-board/daemon/protocol';
+import { listsOnBoard } from '../board/current-board';
+import { useCurrentBoard } from '../board/use-current-board';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { useLiveLists } from '../windows/use-live-lists';
 import { filterCounts, overviewColumns, overviewThreads, type GroupSort, type OverviewFilter, type ProjectSort, when } from './overview-model';
@@ -9,9 +11,13 @@ import { ProjectColumn } from './ProjectColumn';
 
 const MINUTE = 60_000;
 
-/** The Overview window: the board's agents and zones, kept live, and the last look, which main keeps. */
+/** The Overview window: the agents and zones of the board shown, kept live, and the last look, which main keeps. */
 export function OverviewWindow() {
-  const { agents, zones, listed } = useLiveLists();
+  const lists = useLiveLists();
+  const { board, ready } = useCurrentBoard();
+  const boardId = board?.id;
+  const { agents: allAgents, zones: allZones } = lists;
+  const { agents, zones } = useMemo(() => listsOnBoard({ agents: allAgents, zones: allZones }, boardId), [allAgents, allZones, boardId]);
   const shows = useNeedsYouShows();
   const [seenAt, setSeenAt] = useState<string>();
   const [now, setNow] = useState(() => new Date());
@@ -27,7 +33,7 @@ export function OverviewWindow() {
   }, []);
 
   // Until the lists and the last look are in, a blank window: an empty board's message would flash first.
-  if (seenAt === undefined || !listed) return <div className="overview-window" />;
+  if (seenAt === undefined || !lists.listed || !ready) return <div className="overview-window" />;
   return (
     <OverviewView
       agents={agents}

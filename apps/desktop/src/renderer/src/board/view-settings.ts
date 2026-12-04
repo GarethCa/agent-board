@@ -11,6 +11,7 @@ import { keepTerminalsFrom } from '../session/kept-terminals';
 import { chatRunsShowFrom, type ChatRunsShow } from '../session/chat-runs-show';
 import { sameLook, tileShowsFrom, type TileShows } from './tile-shows';
 import { huddlesOpenAsFrom, type HuddlesOpenAs } from './huddle-view';
+import { readingWidthFrom, type ReadingWidth } from '../doc/reading-width';
 
 export interface ViewSettings {
   clickOpens: ClickOpens;
@@ -24,6 +25,8 @@ export interface ViewSettings {
   chatRunsShow: ChatRunsShow;
   /** How a huddle opens: its chat's terminal, or the clean card. */
   huddlesOpenAs: HuddlesOpenAs;
+  /** How wide a Markdown document's text reads: in its column, or at the view's full width. */
+  readingWidth: ReadingWidth;
 }
 
 export const DEFAULT_VIEW_SETTINGS: ViewSettings = {
@@ -36,6 +39,7 @@ export const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   tileShows: tileShowsFrom(undefined),
   chatRunsShow: chatRunsShowFrom(undefined),
   huddlesOpenAs: huddlesOpenAsFrom(undefined),
+  readingWidth: readingWidthFrom(undefined),
 };
 
 /** Each setting's view state key and the reader of what was saved under it (read back untyped). */
@@ -49,6 +53,7 @@ const SETTINGS = {
   tileShows: { key: VIEW_KEYS.tileShows, from: tileShowsFrom },
   chatRunsShow: { key: VIEW_KEYS.chatRunsShow, from: chatRunsShowFrom },
   huddlesOpenAs: { key: VIEW_KEYS.huddlesOpenAs, from: huddlesOpenAsFrom },
+  readingWidth: { key: VIEW_KEYS.readingWidth, from: readingWidthFrom },
 } as const;
 
 let current: ViewSettings = DEFAULT_VIEW_SETTINGS;
@@ -138,6 +143,13 @@ const chatRunsShowNow = () => current.chatRunsShow;
 /** When the chat's Expand all / Collapse all show, for a session window: it draws again only when that changes. */
 export function useChatRunsShow(): ChatRunsShow {
   return useSyncExternalStore(subscribe, chatRunsShowNow, chatRunsShowNow);
+}
+
+const readingWidthNow = () => current.readingWidth;
+
+/** How wide a Markdown document's column reads, for its view: it draws again only when that changes. */
+export function useReadingWidth(): ReadingWidth {
+  return useSyncExternalStore(subscribe, readingWidthNow, readingWidthNow);
 }
 
 /** The settings, for a component that shows them; rendered to markup (as the tile tests do), the ones held now. */

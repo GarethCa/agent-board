@@ -1,10 +1,12 @@
 // What the ⌘K switcher lists: grouped before anything is typed, one ranked fuzzy list after. Pure, so the
 // grouping and the ranking are unit-tested.
 import { plural } from '@agent-board/daemon/text-words';
-import { needsYouNow, permissionPrompt, planPending, pullRequestKey, pullRequestOfUrl, questionPrompt, REQUEST_WORDS, type Agent, type BoardItem, type LibraryPrefab, type NeedsYouShows, type OpenPullRequest, type PullRequestRef, type Shell, type Zone } from '@agent-board/daemon/protocol';
+import { needsYouNow, permissionPrompt, planPending, pullRequestKey, pullRequestOfUrl, questionPrompt, REQUEST_WORDS, type Agent, type Board, type BoardItem, type LibraryPrefab, type NeedsYouShows, type OpenPullRequest, type PullRequestRef, type Shell, type Zone } from '@agent-board/daemon/protocol';
 import type { Placement, SessionWindows } from '../windows/session-windows';
 import { extendedShortcuts } from '../keys/extended-shortcuts';
 import { binding, isActive, keyText, type KeyId } from '../keys/registry';
+import { sessionBoard } from '../../../shared/session-board';
+import { needsYouAcrossBoards } from '../../../shared/needs-you-boards';
 import { SETTINGS_GROUPS } from './settings-ia';
 import { controlsIn, drawnSections, searchable } from './settings-search';
 import { itemKindTitle } from '../board/items/kind-labels';
@@ -30,6 +32,8 @@ export type SpotlightSubject =
   | { kind: 'action'; action: SpotlightAction }
   /** A crew from the prefab named, the library with none, or with `describe`, Describe a crew. */
   | { kind: 'crew'; prefab: string | null; describe?: true; draft?: string }
+  /** A board, to switch to. */
+  | { kind: 'board'; board: Board }
   | { kind: 'filter'; prefix: FilterPrefix };
 
 /** A pull request a row opens: by its repo and number, and its page. */
@@ -37,14 +41,17 @@ export interface SpotlightPullRequest extends PullRequestRef {
   url: string;
 }
 
-/** What an action row does: start an agent, open the Settings window, or park a thought. */
-export type SpotlightAction = 'newAgent' | 'openSettings' | 'parkThought';
+/** What an action row does: start an agent, open the Settings window, park a thought, or make a board. */
+export type SpotlightAction = 'newAgent' | 'openSettings' | 'parkThought' | 'newBoard';
 
 /** A row's subject that the window ⌘K opened in shows: a session or a zone. */
-export type BoardSubject = Exclude<SpotlightSubject, { kind: 'setting' | 'action' | 'crew' | 'filter' }>;
+export type BoardSubject = Exclude<SpotlightSubject, { kind: 'setting' | 'action' | 'crew' | 'filter' | 'board' }>;
 
-/** What a colon prefix narrows the sessions to: those in a zone, with a pull request, or on an issue. */
-export type FilterPrefix = 'zone:' | 'pr:' | 'issue:';
+/** What a colon prefix narrows the list to: the sessions in a zone, with a pull request, or on an issue; or the boards. */
+export type FilterPrefix = 'zone:' | 'pr:' | 'issue:' | 'b:';
+
+/** What a row on another board than the one shown carries, for its chip: that board's name and colour. */
+export type SpotlightBoard = Pick<Board, 'id' | 'name' | 'color'>;
 
 /** The field a row's snippet came from, as its label reads. */
 export type SnippetLabel = 'issue' | 'PR' | 'desc' | 'branch' | 'zone' | 'status' | 'said';
@@ -71,6 +78,8 @@ export interface SpotlightRow {
   snippet?: SpotlightSnippet;
   /** Set on a row of the Windows group: where its session window is (its sub line says so too). */
   window?: Placement;
+  /** Set on a row of another board than the one shown: picking it switches to that board first. */
+  board?: SpotlightBoard;
 }
 
 /** A run of rows, under a heading before anything is typed; one with no heading once something is. */
@@ -143,12 +152,22 @@ const FILTERS: readonly { prefix: FilterPrefix; sub: string }[] = [
   { prefix: 'zone:', sub: 'Only the sessions in one zone' },
   { prefix: 'pr:', sub: "Pull requests: the agents' and the open ones in the board's repos, by number or title" },
   { prefix: 'issue:', sub: 'Only agents on an issue, by its id or title' },
+  { prefix: 'b:', sub: 'Only the boards, to switch to one' },
 ];
 
 export interface SpotlightSources {
+  /** Every board's, when `board` is set; else the board's own. */
   agents: readonly Agent[];
   shells: readonly Shell[];
+  /** Every board's, when `board` is set: a zone is on its own board, and a session in it on the zone's. */
   zones: readonly Zone[];
+  /** Every board, for the Boards group, the `b:` filter, New board and the chips; none if unset. */
+  boards?: readonly Board[];
+  /**
+   * The id of the board shown: its rows come first and the others' carry their board's chip. Unset, every row is taken
+   * as the board's own.
+   */
+  board?: string;
   /** What the needs-you inbox lists: the agents in it lead, as there. */
   shows: NeedsYouShows;
   /** The board's session windows, listed first under the Simplified design (it has no dock); none if unset. */
@@ -195,6 +214,9 @@ export const CREWS_GROUP = 'Crews';
 /** The heading the actions found are listed under, above the settings. */
 export const ACTIONS_GROUP = 'Actions';
 
+/** The heading the boards found are listed under, to switch to, above the sessions and zones. */
+export const BOARDS_GROUP = 'Boards';
+
 /**
  * What ⌘K can do besides jump: the name it is found by, the other words that find it, and whether Classic offers it
  * too (the rest are the Simplified design's).
@@ -203,6 +225,7 @@ const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; al
   { action: 'newAgent', name: 'New agent', sub: 'Start an agent in a zone', also: 'start create run' },
   { action: 'openSettings', name: 'Open Settings', sub: 'Settings window', also: 'preferences options' },
   { action: 'parkThought', name: 'Park a thought', sub: 'A line at the back of your queue', also: 'note idea later remember jot', classic: true, key: 'move.parkThought' },
+  { action: 'newBoard', name: 'New board…', sub: 'A board of its own for a repo or project', also: 'create add make space project workspace', classic: true },
 ];
 
 /**
@@ -219,9 +242,28 @@ const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; al
  * matches once something is typed, and a session with a window is listed there only; and once something is typed an
  * Actions group, with New agent (where one can start) and Open Settings, comes above Settings. Classic has no Windows
  * group, and its Actions group holds Park a thought alone.
+ *
+ * With the boards (`boards`, and `board`, the one shown), the sessions, zones and items found come from every board:
+ * the board shown's first, each part ranked as above, and another board's rows carry its chip (`SpotlightRow.board`).
+ * Before typing, Needs you lists the agents of every board not muted, the board shown's first; Recent and Zones are the
+ * board shown's. Once something is typed a Boards group, the other boards whose name matches, comes before the
+ * sessions, and New board… is among the actions; `b:` lists only the boards, the one shown too.
  */
-export function spotlightGroups(query: string, { agents, shells, zones, shows, windows = [], current, canStartAgent = false, prefabs = [], drafts = [], simplified = false, windowsListed = simplified, extended = extendedShortcuts(), huddleItems = [], openPullRequests = [], pastedPullRequest, reviewed }: SpotlightSources): SpotlightGroup[] {
-  const zoneName = (zoneId: string | null) => (zoneId === null ? 'Loose' : (zones.find((zone) => zone.id === zoneId)?.name ?? 'Loose'));
+export function spotlightGroups(query: string, sources: SpotlightSources): SpotlightGroup[] {
+  const { agents, shells, shows, windows = [], current, canStartAgent = false, prefabs = [], drafts = [], simplified = false, windowsListed = simplified, extended = extendedShortcuts(), huddleItems = [], openPullRequests = [], pastedPullRequest, reviewed, boards = [], board } = sources;
+  const zones = board === undefined ? sources.zones : sources.zones.filter((zone) => zone.boardId === board);
+  const allZones = sources.zones;
+  const zoneName = (zoneId: string | null) => (zoneId === null ? 'Loose' : (allZones.find((zone) => zone.id === zoneId)?.name ?? 'Loose'));
+  const homeOf = (subject: SpotlightSubject) => boardOfSubject(subject, sources);
+  const here = (row: SpotlightRow) => board === undefined || homeOf(row.subject) === board;
+  /** The row with its board's chip, when that is another board than the one shown. */
+  const chipped = (row: SpotlightRow): SpotlightRow => {
+    const other = here(row) ? undefined : boards.find((each) => each.id === homeOf(row.subject));
+    return other === undefined ? row : { ...row, board: { id: other.id, name: other.name, color: other.color } };
+  };
+  /** The rows chipped, the board shown's first, each part in the order it was. */
+  const homeFirst = (rows: readonly SpotlightRow[]): SpotlightRow[] => rows.map(chipped).sort((a, b) => Number(a.board !== undefined) - Number(b.board !== undefined));
+  const muted = new Set(boards.filter((each) => each.muted).map((each) => each.id));
   // A helper is on its huddle's board: its huddle is where it is, as a zone is another agent's.
   const placeOf = (agent: Agent) => (agent.huddle === null ? undefined : huddleName(agent.huddle, agents)) ?? zoneName(agent.zoneId);
   // A shell that is a tab is its owner's window's, not a tile of its own.
@@ -241,22 +283,28 @@ export function spotlightGroups(query: string, { agents, shells, zones, shows, w
       if (marks === undefined) continue;
       // The session the view shows already goes last: ↵ on it only closes, so the others are the ones to reach.
       const score = PLACEMENT_ORDER.indexOf(entry.placement) + (entry.id === current ? PLACEMENT_ORDER.length : 0);
-      found.push({ score, id: entry.id, row: { ...base, key: `window:${entry.id}`, sub: joined(PLACEMENT_LABELS[entry.placement], base.sub), marks, window: entry.placement } });
+      found.push({ score, id: entry.id, row: chipped({ ...base, key: `window:${entry.id}`, sub: joined(PLACEMENT_LABELS[entry.placement], base.sub), marks, window: entry.placement }) });
     }
     // Open before minimised before out in an OS window; the order they were opened within each.
     return found.sort((a, b) => a.score - b.score);
   };
   if (wanted === '') {
-    const needing = agents.filter((agent) => needsYouNow(agent, shows) && !listed.has(agent.sessionId));
+    // Every board's that is not muted, as a muted board raises no alert (the dock leaves them out too); the board
+    // shown's whatever it is. The board menu's Boards section still lists a muted board, greyed.
+    const needing = agents.filter((agent) => {
+      if (!needsYouNow(agent, shows) || listed.has(agent.sessionId)) return false;
+      const home = homeOf({ kind: 'agent', agent });
+      return home === board || home === undefined || !muted.has(home);
+    });
     const rest = [
       ...agents.filter((agent) => !needsYouNow(agent, shows) && !listed.has(agent.sessionId)).map((agent) => ({ at: agent.finishedAt ?? agent.createdAt, row: agentRow(agent, placeOf, [], shows, reviewed) })),
       ...tiles.filter((shell) => !listed.has(shell.id)).map((shell) => ({ at: shell.createdAt, row: shellRow(shell, zoneName, []) })),
-    ];
+    ].filter(({ row }) => here(row));
     const recent = rest.sort((a, b) => b.at.localeCompare(a.at)).slice(0, RECENT_LIMIT);
     const groups: SpotlightGroup[] = [
       { label: WINDOWS_GROUP, rows: windowRows(() => []).map(({ row }) => row) },
       // A narrow column beside Recent: what it asks, without its zone.
-      { label: NEEDS_YOU_GROUP, rows: needing.map((agent) => ({ ...agentRow(agent, placeOf, [], shows, reviewed), sub: askOf(agent) })) },
+      { label: NEEDS_YOU_GROUP, rows: homeFirst(needing.map((agent) => ({ ...agentRow(agent, placeOf, [], shows, reviewed), sub: askOf(agent) }))) },
       { label: RECENT_GROUP, rows: recent.map(({ row }) => row) },
       { label: 'Zones', rows: [...zones].sort((a, b) => a.name.localeCompare(b.name)).map((zone) => zoneRow(zone, agents, tiles, [])) },
     ];
@@ -266,15 +314,17 @@ export function spotlightGroups(query: string, { agents, shells, zones, shows, w
   // A colon alone, or a colon and the start of a filter's name, offers the filters.
   if (wanted.startsWith(':')) {
     const typed = wanted.slice(1).toLowerCase();
-    const offered = FILTERS.filter(({ prefix }) => prefix.startsWith(typed));
+    const offered = FILTERS.filter(({ prefix }) => prefix.startsWith(typed) && (prefix !== 'b:' || boards.length > 0));
     if (offered.length > 0) return [{ label: FILTERS_GROUP, rows: offered.map(({ prefix, sub }) => ({ key: `filter:${prefix}`, subject: { kind: 'filter', prefix }, name: prefix, sub, marks: [] })) }];
   }
   // A pasted link is the page it names: a pull request's in its PR tab, or the page itself.
   const pasted = linkRows(wanted, openPullRequests, pastedPullRequest);
   if (pasted !== undefined) return [{ rows: pasted }];
 
-  const { filters, rest } = parseFilters(wanted);
-  const onBoard = filters.length > 0 ? filteredRows(filters, rest, { agents, tiles, zoneName, placeOf, shows, reviewed }) : [];
+  const { filters, rest } = parseFilters(wanted, boards.length > 0);
+  const boardFilter = filters.find((filter) => filter.prefix === 'b:');
+  if (boardFilter !== undefined) return [{ label: BOARDS_GROUP, rows: boardRows([boardFilter.value, rest].filter((part) => part !== '').join(' '), { boards, board, agents, zones: allZones, shows, withShown: true }) }].filter((group) => group.rows.length > 0);
+  const onBoard = filters.length > 0 ? homeFirst(filteredRows(filters, rest, { agents, tiles, zoneName, placeOf, shows, reviewed })) : [];
   if (filters.length === 1 && filters[0]!.prefix === 'pr:' && openPullRequests.length > 0) return pullRequestGroups(filters[0]!.value, rest, onBoard, agents, openPullRequests);
   if (filters.length > 0) return [{ rows: onBoard }];
 
@@ -297,7 +347,7 @@ export function spotlightGroups(query: string, { agents, shells, zones, shows, w
     if (inWindows.has(shell.id)) continue;
     consider(shell.name, [{ text: zoneName(shell.zoneId), weight: FIELD_WEIGHTS.zone, label: 'zone' }], (marks) => shellRow(shell, zoneName, marks));
   }
-  for (const zone of zones) consider(zone.name, [], (marks) => zoneRow(zone, agents, tiles, marks));
+  for (const zone of allZones) consider(zone.name, [], (marks) => zoneRow(zone, agents, tiles, marks));
   // The documents agents showed, by title, and the hand-off docs they recorded, by file: listed with their agents, not
   // on the board, so ⌘K finds them.
   for (const agent of agents) {
@@ -317,7 +367,14 @@ export function spotlightGroups(query: string, { agents, shells, zones, shows, w
     consider(words, [], (marks) => ({ key: `item:${item.id}`, subject: { kind: 'item', item, huddle }, name: words, sub: joined(itemKindTitle(item.kind), where), marks }));
   }
   ranked.sort((a, b) => b.score - a.score || a.row.name.localeCompare(b.row.name));
-  const groups: SpotlightGroup[] = [{ label: matchedWindows.length > 0 ? WINDOWS_GROUP : undefined, rows: matchedWindows.map(({ row }) => row) }, { rows: ranked.map(({ row }) => row) }, { label: ACTIONS_GROUP, rows: actionRows(wanted, canStartAgent, simplified, extended) }, { label: CREWS_GROUP, rows: [...draftRows(wanted, drafts), ...(canStartAgent ? crewRows(wanted, prefabs) : [])] }, { label: SETTINGS_GROUP, rows: settingRows(wanted, simplified) }];
+  const groups: SpotlightGroup[] = [
+    { label: matchedWindows.length > 0 ? WINDOWS_GROUP : undefined, rows: matchedWindows.map(({ row }) => row) },
+    { label: BOARDS_GROUP, rows: boardRows(wanted, { boards, board, agents, zones: allZones, shows, withShown: false }) },
+    { rows: homeFirst(ranked.map(({ row }) => row)) },
+    { label: ACTIONS_GROUP, rows: actionRows(wanted, canStartAgent, simplified, extended, boards.length > 0) },
+    { label: CREWS_GROUP, rows: [...draftRows(wanted, drafts), ...(canStartAgent ? crewRows(wanted, prefabs) : [])] },
+    { label: SETTINGS_GROUP, rows: settingRows(wanted, simplified) },
+  ];
   return groups.filter((group) => group.rows.length > 0);
 }
 
@@ -354,13 +411,61 @@ function draftRows(wanted: string, drafts: NonNullable<SpotlightSources['drafts'
   return found.sort((a, b) => b.score - a.score).map(({ row }) => row);
 }
 
+/**
+ * The boards whose name holds `wanted` as a run of letters, in the user's order, or all of them for nothing; the one
+ * shown only `withShown`, as the `b:` filter lists it. Each says how many of its agents need you, as the board menu counts
+ * them (`needsYouAcrossBoards`: a paused board other than the one shown counts none), and switches to it.
+ */
+function boardRows(wanted: string, { boards, board, agents, zones, shows, withShown }: { boards: readonly Board[]; board: string | undefined; agents: readonly Agent[]; zones: readonly Zone[]; shows: NeedsYouShows; withShown: boolean }): SpotlightRow[] {
+  const found: { score: number; position: number; row: SpotlightRow }[] = [];
+  const needs = needsYouAcrossBoards(boards, agents, shows, board, zones).byBoard;
+  for (const each of boards) {
+    if (each.id === board && !withShown) continue;
+    const named = wanted === '' ? { score: 1, positions: [] } : fuzzyMatch(wanted, each.name, true);
+    if (named === undefined) continue;
+    const needing = needs.get(each.id) ?? 0;
+    const what = each.id === board ? 'This board' : each.pausedAt === null ? 'Switch board' : 'Paused · Switch board';
+    const sub = joined(needing === 0 ? '' : `${needing} need${needing === 1 ? 's' : ''} you`, what);
+    found.push({ score: named.score, position: each.position, row: { key: `board:${each.id}`, subject: { kind: 'board', board: each }, name: each.name, sub, marks: named.positions } });
+  }
+  return found.sort((a, b) => b.score - a.score || a.position - b.position).map(({ row }) => row);
+}
+
+/**
+ * The board a row's subject is on, by the board rule (`sessionBoard`): a session in a zone is on its zone's board, a loose one
+ * on its own, and one with neither on `board`, the one shown; a zone on its own; an item on a huddle's board, or a
+ * document, on its agent's. Undefined for anything on no board (a setting, a pull request), or with no `board` given.
+ */
+export function boardOfSubject(subject: SpotlightSubject, { zones, board, agents = [] }: { zones: readonly Zone[]; board?: string; agents?: readonly Agent[] }): string | undefined {
+  if (board === undefined) return undefined;
+  const onBoard = (session: { zoneId: string | null; boardId?: string }): string => sessionBoard(session, zones, board);
+  switch (subject.kind) {
+    case 'agent':
+      return onBoard(subject.agent);
+    case 'shell':
+      return onBoard(subject.shell);
+    case 'zone':
+      return subject.zone.boardId;
+    case 'document':
+      return onBoard(subject.agent);
+    case 'item': {
+      const chat = agents.find((agent) => agent.sessionId === subject.huddle);
+      return chat === undefined ? board : onBoard(chat);
+    }
+    case 'board':
+      return subject.board.id;
+    default:
+      return undefined;
+  }
+}
+
 /** The actions whose name or other words hold `wanted`, a match in the name first. */
-function actionRows(wanted: string, canStartAgent: boolean, simplified: boolean, extended: boolean): SpotlightRow[] {
+function actionRows(wanted: string, canStartAgent: boolean, simplified: boolean, extended: boolean, canMakeBoard: boolean): SpotlightRow[] {
   const found: { score: number; row: SpotlightRow }[] = [];
   for (const { action, name, sub: what, also, classic, key: id } of ACTIONS) {
     // Its key, while it works: with the extended keys off it is only here.
     const sub = id !== undefined && isActive(binding(id), extended, simplified) ? `${what} · ${keyText(id)}` : what;
-    if ((action === 'newAgent' && !canStartAgent) || (!simplified && classic !== true)) continue;
+    if ((action === 'newAgent' && !canStartAgent) || (action === 'newBoard' && !canMakeBoard) || (!simplified && classic !== true)) continue;
     const named = fuzzyMatch(wanted, name, true);
     const other = fuzzyMatch(wanted, also, true);
     const score = Math.max(named?.score ?? 0, (other?.score ?? 0) * FIELD_WEIGHTS.also);
@@ -484,11 +589,11 @@ export interface SpotlightFilter {
  * The filters in what was typed, and the words left to rank by: `zone:hiit review` is the zone filter `hiit` and
  * `review`. A filter's value runs to the next space; it may be empty (`pr:` alone keeps any agent with a pull request).
  */
-export function parseFilters(query: string): { filters: SpotlightFilter[]; rest: string } {
+export function parseFilters(query: string, withBoards = false): { filters: SpotlightFilter[]; rest: string } {
   const filters: SpotlightFilter[] = [];
   const words: string[] = [];
   for (const word of query.trim().split(/\s+/)) {
-    const prefix = FILTERS.find((filter) => word.toLowerCase().startsWith(filter.prefix))?.prefix;
+    const prefix = FILTERS.find((filter) => word.toLowerCase().startsWith(filter.prefix) && (withBoards || filter.prefix !== 'b:'))?.prefix;
     if (prefix === undefined) words.push(word);
     else filters.push({ prefix, value: word.slice(prefix.length) });
   }

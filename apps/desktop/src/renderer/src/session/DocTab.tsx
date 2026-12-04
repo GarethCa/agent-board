@@ -10,6 +10,7 @@ import { FindBar } from '../find/FindBar';
 import { domFinder } from '../find/dom-find';
 import { useFindKey } from '../find/use-find';
 import { ReadingView, type ReadingStatus } from '../doc/ReadingView';
+import { ReadingWidthSwitch } from '../doc/ReadingWidthSwitch';
 import { docName } from './tabs';
 
 const openLink = (url: string) => void window.agentBoard.trackers.openLink(url).catch(() => {});
@@ -77,6 +78,7 @@ export function DocTab({ doc, agent, visible, onFocus, onPaneKey }: DocTabProps)
                 Back to the top
               </Button>
             )}
+            {text !== undefined && isMarkdown(path) && <ReadingWidthSwitch fits={reading?.fits} />}
             <IconButton icon={<RotateCw />} size="sm" aria-label="Reload" tooltip="Read the file again" onClick={() => setReads((count) => count + 1)} />
           </header>
           {find.finding > 0 && <FindBar finder={finder} focusSignal={find.finding} onClose={find.close} />}

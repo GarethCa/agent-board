@@ -52,7 +52,7 @@ for (const design of ['classic', 'simplified'] as const) for (const { theme, suf
       await expect(tile(window).first()).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
 
       await tile(window).hover();
-      await tile(window).getByRole('button', { name: 'More' }).click();
+      await tile(window).getByRole('button', { name: 'More', exact: true }).click();
       const group = await openSubmenu(window, design === 'simplified' ? 'Arrange' : 'Board');
       await group.getByRole('menuitem', { name: /^Pin expanded/ }).click();
       const expanded = window.getByTestId('expanded-tile');

@@ -1,10 +1,11 @@
 import { createContext, useContext, useState, type CSSProperties, type MouseEvent } from 'react';
-import { NodeResizer, type NodeProps } from '@xyflow/react';
+import { NodeResizer, useStoreApi, type NodeProps } from '@xyflow/react';
 import { ClustersView, ShelvesView } from './ShelvesView';
+import { ClustersTidyChip } from './ClustersTidyChip';
 import { LanesArea } from './LanesArea';
 import { Ellipsis } from 'lucide-react';
-import { leastZoneSize, zoneGrid } from '@agent-board/daemon/board-layout';
-import { MIN_ZONE_SIZE, type ArrangeSpacing } from '@agent-board/daemon/protocol';
+import { savedOnRelease, zoneResizeMin } from './zone-resize-min';
+import type { ArrangeSpacing } from '@agent-board/daemon/protocol';
 import { Chip, ContextMenu, EditableName, Menu, useRenaming } from '../ui';
 import { useTechnicalDetails } from '../technical';
 import { FoldButton } from './FoldedZone';
@@ -38,14 +39,16 @@ const NO_ROWS: readonly ModelEntry[] = [];
  * many of its agents need the user and a count of the rest. Every control of the Classic zone's tab is in its ⋯ and its
  * right-click menu, from the menu model; a double-click on the name still renames it.
  */
-export function ProjectWell({ data: { zone, tileCount = 0, resizeMin, shelves, clusters, fits, lanesArea, stageBoard }, selected, positionAbsoluteX, positionAbsoluteY, width, height }: NodeProps<ZoneNodeType>) {
+export function ProjectWell({ data, data: { zone, shelves, clusters, lanesArea, stageBoard }, selected, positionAbsoluteX, positionAbsoluteY, width, height }: NodeProps<ZoneNodeType>) {
   const saveLayout = useContext(SaveZoneLayoutContext);
+  const flow = useStoreApi();
+  // Read as it is let go: the resizer keeps the handler it had as the drag began.
+  const onResizeEnd = savedOnRelease(zone.id, saveLayout, () => {
+    const node = flow.getState().nodeLookup.get(zone.id);
+    return { width: node?.width, height: node?.height };
+  });
   const resize = useContext(ZoneResizeContext);
-  const rows = leastZoneSize(tileCount, { width: width ?? 0, height: height ?? 0 }, zoneGrid(zone.spacing));
-  const least = {
-    width: resizeMin?.width ?? Math.min(rows.width, width ?? 0),
-    height: resizeMin?.height ?? Math.min(rows.height, height ?? 0),
-  };
+  const least = zoneResizeMin(data, { width: width ?? 0, height: height ?? 0 });
   const newAgent = useContext(NewAgentContext);
   const newShell = useContext(NewShellContext);
   const newNote = useContext(NewNoteContext);
@@ -111,11 +114,11 @@ export function ProjectWell({ data: { zone, tileCount = 0, resizeMin, shelves, c
       <NodeResizer
         isVisible={selected}
         color={zone.color}
-        minWidth={Math.max(MIN_ZONE_SIZE.width, fits?.width ?? least.width)}
-        minHeight={Math.max(MIN_ZONE_SIZE.height, fits?.height ?? least.height)}
+        minWidth={least.width}
+        minHeight={least.height}
         onResizeStart={() => resize.start(zone.id)}
         shouldResize={(_event, next) => resize.resize(zone.id, next)}
-        onResizeEnd={(_event, { x, y, width, height }) => saveLayout(zone.id, { x, y, width, height })}
+        onResizeEnd={onResizeEnd}
       />
       <div className="project-heading" data-testid="zone-tab">
         <span className="project-dot" aria-hidden="true" />
@@ -137,6 +140,7 @@ export function ProjectWell({ data: { zone, tileCount = 0, resizeMin, shelves, c
         )}
         {/* Takes the room left, so the folder Show technical details adds moves nothing else. */}
         <span className="project-heading-gap" />
+        <ClustersTidyChip zone={zone} view={clusters} className="project-options" />
         {folder !== null && (
           <span className="project-folder" data-technical-detail>
             {folder}

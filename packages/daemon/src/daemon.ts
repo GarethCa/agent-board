@@ -32,12 +32,12 @@ import { boardMcpHandlers } from './board-mcp.ts';
 import { openBoardSession } from './board-ops.ts';
 import { createCaptureHost } from './zone-captures.ts';
 import { createLayoutMeasures } from './layout-measures.ts';
-import { freeSpotIn, layoutHandlers, newAgentPlacer, placementTurns, spotBesideAgent } from './orchestrator-layout.ts';
+import { freeSpotIn, layoutHandlers, newAgentPlacer, placementTurns, spotBesideAgent, topRowSpotFor, topRowSpotIn } from './orchestrator-layout.ts';
 import { createTodoHost } from './todos.ts';
 import { REMOVE_MEMORIES, saveRemovedMemories, tellRemovedMemories } from './removed-memories.ts';
 import { agentNoteAuthor } from './agent-notes.ts';
 import { createOrchestratorHost, type OrchestratorHost } from './orchestrators.ts';
-import { connectorHandlers } from './connectors.ts';
+import { connectorHandlers, connectorReader } from './connectors.ts';
 import { commandPlan } from './flow-approvals.ts';
 import { createConditionChecker, createShellRunner } from './flow-conditions.ts';
 import { createFlowEdgeHost } from './flow-edges.ts';
@@ -137,6 +137,7 @@ import { createHuddleChatHost, huddleChatHandlers } from './huddle-chat.ts';
 import { createHuddleWatchHost, hookCommand, pushesWork, huddleWatchHandlers } from './huddle-watches.ts';
 import { setupHandlers } from './setup-checks.ts';
 import { viewStateHandlers } from './view-state.ts';
+import { createBoardPause } from './board-pause.ts';
 import { createBoards } from './boards.ts';
 import { createZoneSources, type ZoneSources } from './zone-sources.ts';
 import { linkedWorktrees, removeManagedClone, zoneDissolveHandlers } from './zone-dissolve.ts';
@@ -617,8 +618,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // `agents` and `handlers` are made below; a clock first fires from a timer, once they exist.
     const clocks = createClockHost({
       db,
-      placeBeside: (sessionId, size, sides, gap) => spotBesideAgent(call, sessionId, size, sides, gap),
-      placeIn: (zoneId, size) => freeSpotIn(call, zoneId, size),
+      // In the agent's zone's top row; beside its tile when it is loose, or a rule lays its zone out.
+      placeBeside: (sessionId, size, sides, gap) => topRowSpotFor(call, sessionId, size, () => spotBesideAgent(call, sessionId, size, sides, gap)),
+      placeIn: async (zoneId, size) => (await topRowSpotIn(call, zoneId, size)) ?? freeSpotIn(call, zoneId, size),
       placementTurn,
       clock: options.clock ?? systemClock,
       agents: {
@@ -838,7 +840,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         late.queueHost?.turnEnded(sessionId);
         huddleChats.handedOff(sessionId);
       },
-      onTurnCut: (sessionId, why) => clocks.turnCut(sessionId, why),
+      onTurnEnded: (sessionId) => boardPause.mayPause(sessionId),
+      onTurnCut: (sessionId, why) => {
+        clocks.turnCut(sessionId, why);
+        boardPause.mayPause(sessionId);
+      },
+      onFlagCleared: (sessionId) => boardPause.mayPause(sessionId),
       endTabs: (sessionId) => shells.deleteOwned(sessionId),
       beforeWorktreeRemoved: (sessionId, worktree) => documents.keepFilesIn(sessionId, worktree),
       onBranchChanged: (sessionId) => void pullRequests.refresh(sessionId),
@@ -1142,7 +1149,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       placeAgent: (zoneId, start) => placeNewAgent(zoneId, start),
       // As `agent.delete` without force: the agent's or its helpers' unsaved work refuses it before any goes.
       close: (sessionId, why) => closer.closeAgent(sessionId, { why, unsaved: 'refuse' }).then(() => {}),
-      place: (sessionId, size) => spotBesideAgent(call, sessionId, size),
+      place: (sessionId, size) => topRowSpotFor(call, sessionId, size, () => spotBesideAgent(call, sessionId, size)),
+      placementTurn,
     });
     late.queueHost = queueHost;
     // A running crew's card: the crew loop's own record of it, as a board item.
@@ -1164,7 +1172,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       agents,
       shells,
       call: (method, params) => call(method, params),
-      place: (sessionId, size) => spotBesideAgent(call, sessionId, size, ['below']),
+      place: (sessionId, size) => topRowSpotFor(call, sessionId, size, () => spotBesideAgent(call, sessionId, size, ['below'])),
+      placementTurn,
     });
     late.visibleItems = (list, connection) => todos.visible(crewCards.visible(queueHost.visible(steps.visible(list, connection), connection), connection), connection);
     const captures = createCaptureHost({ ...(options.captureTimeoutMs === undefined ? {} : { timeoutMs: options.captureTimeoutMs }) });
@@ -1203,15 +1212,46 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     /** Set as the daemon shuts down: the start's pass resumes nothing more. */
     let restartPassStopping = false;
     const announceItems = itemAnnouncer(db, broadcast);
+    const readConnector = connectorReader(db);
+    const boardPause = createBoardPause({
+      db,
+      agents: {
+        list: () => agents.list(),
+        get: (sessionId) => agents.get(sessionId),
+        restRefusal: (sessionId) => agents.restRefusal(sessionId),
+        pausing: (sessionId) => agents.pausing(sessionId),
+        pause: (sessionId, by, why) => agents.pause(sessionId, by, why),
+        resume: (sessionId, why, force) => agents.resume(sessionId, why, force),
+      },
+      clockPlanned: (clockId) => (schedules.status(clockId)?.nextRunAt ?? null) !== null,
+      log,
+    });
     const boards = createBoards(db, broadcast, {
+      pauseChanged: (boardId, paused) => (paused ? boardPause.paused(boardId) : boardPause.resumed(boardId)),
+      pausePreview: (boardId) => boardPause.preview(boardId),
       // The same removals the user's own make, its items let go of first.
       removeZone: (id) => call('zone.remove', { id }),
       removeItem: (id) => call('item.delete', { id }),
+      // A board deleted with its agents closed keeps their work, as the user's own close keeping the worktree does.
+      closeAgent: (sessionId) => call('agent.delete', { sessionId, keepWorktree: true }),
+      closeShell: (shellId) => call('shell.delete', { shellId }),
       announce: (moved) => {
         for (const id of moved.zones) zoneTable.announce(id);
         for (const id of moved.agents) agents.announce(id);
         for (const id of moved.shells) shells.announce(id);
         announceItems(moved.items);
+      },
+      removeFlowEdge: (id) => flowEdges.remove(id),
+      log,
+      announceLines: ({ connectors, edges }) => {
+        for (const id of connectors) {
+          const connector = readConnector(id);
+          if (connector !== undefined) broadcast({ type: 'connector.updated', connector });
+        }
+        for (const id of edges) {
+          const edge = flowEdges.get(id);
+          if (edge !== undefined) broadcast({ type: 'flowEdge.updated', edge });
+        }
       },
     });
     const handlers: RpcHandlers<DaemonMethods, SessionSubscriber & BoardConnection> = {
@@ -1624,6 +1664,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         log(`shutting down (${reason})`);
         clearInterval(idleTimer);
         restartPassStopping = true;
+        // A board deleted with an Undo still to run out goes now, before the clients do, so it is not back at the next start.
+        await Promise.race([boards.close(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
         // The start's pass resumes nothing more, and the one it is resuming is up before the sessions are killed, so
         // none is left running past them. Bounded: a resume that hangs doesn't hold the daemon up.
         await Promise.race([afterRestart, new Promise((resolve) => setTimeout(resolve, 5000).unref())]);

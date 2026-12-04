@@ -27,10 +27,11 @@ import { agentSetupLine, branchLine, EFFORT_LABELS, effortText, modelLabel, role
 import { useNow, useNowForSince } from '../inbox/use-now';
 import { clockBadge } from './schedule';
 import { commandLine } from './command-row';
-import { BellOff, Brain, Check, ClipboardList, Clock, Coins, Expand, FileCheck, FileText, Folder, GitBranch, Hammer, Network, Pause, PenLine, Play, RefreshCw, Search, ShieldCheck, Timer, TriangleAlert } from 'lucide-react';
+import { Brain, Check, ClipboardList, Clock, Coins, Expand, FileCheck, FileText, Folder, GitBranch, Hammer, Network, Pause, PenLine, Play, RefreshCw, Search, ShieldCheck, Timer, TriangleAlert } from 'lucide-react';
 import { Button, Chip, EditableName, FlowPill, HoverCard, RenameButton, Spinner, StatusPill, Tag, usePendingAction } from '../ui';
 import { useCharacterStyle } from './characters';
 import { TileCharacter } from './TileCharacter';
+import { CrewRow } from './CrewRow';
 import { PortholeTile } from './PortholeTile';
 import { PullRequestChip } from './PullRequestChip';
 import { useTileDesign } from './tile-design';
@@ -58,18 +59,18 @@ import { panesLabel } from '../session/panes';
 import { canRestartLive, endedShellLabel } from '../session/RestartAgent';
 import { useReviews } from '../review/ReviewsProvider';
 import { roundsOf } from '../review/reviews';
+import { MoveToBoardContext } from './use-move-to-board';
 import { dropKey, dropOver as dropOverValue } from '../session/shell-moves';
 import { frostedClasses, pausedLine, shellWakeLabel, WAKE_ENDED_HINT, WAKE_HINT, WAKE_NOW_HINT, wakeAct } from './paused';
 import { FrostMark } from './FrostMark';
-import { externalMenu, menuBarAgentEntries, shellMenu } from './menu-model';
+import { externalMenu, shellMenu } from './menu-model';
 import { useAgentTileMenu } from './agent-tile-menu';
-import { useMenuBarSection } from '../keys/menu-bar-bridge';
 import { CalmShellTile } from './CalmShellTile';
 import { CalmTile } from './CalmTile';
 import { ShelfTile } from './ShelfTile';
-import { huddleHead, huddleAsk } from './huddle';
-import { useHuddleChatMenu } from './use-huddle-chat-menu';
-import { OneButton as HuddleOneButton, useSwitchHuddleView, useHuddleView, viewRows } from './huddle-parts';
+import { helperIcon, huddleHead, huddleAsk } from './huddle';
+import { useHuddleTileMenu } from './use-huddle-chat-menu';
+import { OneButton as HuddleOneButton } from './huddle-parts';
 import { WakeButton } from './WakeButton';
 import { ShellFolderChip } from './shell-parts';
 import { useSimplified } from '../design';
@@ -79,7 +80,7 @@ import { TileDialogAsk } from './DialogQuickAsk';
 import { pillShowsAge, sinceLabel, stateAge, tileDetails, tileHistory, tileProgress, timeToGo, type TileShows } from './tile-shows';
 import { useTileShows } from './view-settings';
 import { FLAT_STATES, reviewablePr, tileAbout, tileMark, footerFoldKey, tileNow, tileSince, tileTime, tileWord, type TileButton as OneButton } from './tile-headline';
-import { askOf, HooksSilentRow, lastMessageCard, nameClass, stopPropagation, TileButton, TileHead, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
+import { askOf, CaptainBadge, HooksSilentRow, lastMessageCard, MutedBell, nameClass, stopPropagation, TileButton, TileHead, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
 import { useTileRename } from './use-tile-rename';
 
 /** How tall an agent's character stands at the leading edge of its tile's body, in px. */
@@ -152,10 +153,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const menu = useAgentTileMenu(id, agent, { from, implementer }, renaming.startSoon);
   // A huddle's chat: its ⋯ menu leads with the huddle's own items (its board, Watches…, its pull request, what kind of
   // chat it is), and ends with Close huddle…, the one place a huddle closes.
-  const huddleView = useHuddleView(id);
-  const switchView = useSwitchHuddleView(id, agent.sessionId);
-  const { entries: menuEntries, watches } = useHuddleChatMenu(agent, helpers, viewRows(huddleView, switchView), menu.entries, head?.id ?? split.name);
-  useMenuBarSection('agent', selected, menuBarAgentEntries(menuEntries));
+  const { entries: menuEntries, watches, onDoubleClick } = useHuddleTileMenu(id, agent, helpers, menu.entries, head?.id ?? split.name, selected);
   const handoffs = useContext(HandoffsContext);
   const shells = windowShells({ kind: 'agent', agent }, tabs ?? []);
   const held = useHeldJobs(agent.sessionId);
@@ -305,9 +303,12 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       ),
     });
   }
+  const continues = !sending && !receiving && continuesOnCredits(agent);
+  // The footer's one button, beside which a huddle's crew row draws a robot fewer.
+  const footerButton = continues || (rolled === undefined ? mark.button !== undefined : rolled.button !== undefined);
   const footer = useFooterFold({
     key: footerFoldKey(
-      [shown, shells.length, latestRound?.round, gate?.status, gate === undefined ? '' : gateBadge(gate), agent.state, receiving, sending, agent.shellSessionId, agent.endedAt, crewFlags, extras.map((each) => each.line)],
+      [shown, shells.length, latestRound?.round, gate?.status, gate === undefined ? '' : gateBadge(gate), agent.state, receiving, sending, agent.shellSessionId, agent.endedAt, crewFlags, extras.map((each) => each.line), helpers?.map((each) => `${each.sessionId} ${helperIcon(each, shows).state}`)],
       { mark, statePill: look.statePill, age, stateTime, character: markCharacter, onCredits: continuesOnCredits(agent) },
     ),
     badges: look.chips ? shown.length : 0,
@@ -383,14 +384,9 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       data-orchestrator={crew !== undefined || undefined}
       data-master={agent.master || undefined}
       title={hoverCard !== undefined ? undefined : agentTileTip(clickOpens)}
-      // In the board view, a double-click on a huddle takes the user into its board.
-      onDoubleClick={() => (helpers !== undefined && huddleView === 'board' ? tileActions.openHuddleBoard(agent.sessionId) : openAsClicked())}
+      onDoubleClick={onDoubleClick}
     >
-      {agent.master && (
-        <span className="hybrid-tile-master-badge" data-testid="master-badge">
-          CAPTAIN
-        </span>
-      )}
+      <CaptainBadge agent={agent} />
       <TileHead
         mark={startup !== null && !startup.failed ? <Spinner /> : <HarnessMark className="hybrid-tile-icon" harness={agent.harness} />}
         name={<EditableName className={nameClass(shownName.name)} value={agent.name} title={agent.name} shown={shownName.name} renaming={renaming} clicks={clicks} label="Agent name" />}
@@ -700,7 +696,8 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
                 </>
               )}
             </span>
-            {!sending && !receiving && continuesOnCredits(agent) && <ContinueButton onContinue={() => continueOnCredits(agent.sessionId)} />}
+            {helpers !== undefined && <CrewRow chat={agent} helpers={helpers} shows={shows} button={footerButton} />}
+            {continues && <ContinueButton onContinue={() => continueOnCredits(agent.sessionId)} />}
             {rolled?.button !== undefined && (
               <HuddleOneButton
                 button={rolled.button}
@@ -733,15 +730,6 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   );
 }
 
-/** A muted agent's bell, beside its name (or, with every part shown, in its footer). */
-function MutedBell() {
-  return (
-    <span className="hybrid-tile-muted" data-testid="tile-muted" role="img" aria-label="Notifications muted" title="Notifications muted">
-      <BellOff aria-hidden />
-    </span>
-  );
-}
-
 /** A tile's hover card: its last message, then the details the quiet tile leaves off; nothing when it has neither. */
 function hoverCardContent(lastMessage: string | undefined, details: string[]): ReactNode {
   if (details.length === 0) return lastMessage;
@@ -770,6 +758,7 @@ function ShellTile({ id, shell, selected }: { id: string; shell: Shell; selected
   const tileActions = useContext(TileActionsContext);
   const { expand, openShell, resumeShell, rename } = tileActions;
   const clickOpens = useContext(ClickOpensContext);
+  const toBoard = useContext(MoveToBoardContext);
   const { renaming, clicks } = useTileRename(id, shell.name, (name) => rename({ kind: 'shell', shellId: shell.id }, name), selected);
   const dropOver = dropOverValue.use();
   const panes = paneIds(shell.layout).length;
@@ -797,7 +786,7 @@ function ShellTile({ id, shell, selected }: { id: string; shell: Shell; selected
         controls={
           <>
             <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its panes" onClick={() => expand(id)} />
-            <TileMenu entries={shellMenu({ nodeId: id, shell, clickOpens, rename: renaming.startSoon, actions: tileActions })} />
+            <TileMenu entries={shellMenu({ nodeId: id, shell, clickOpens, rename: renaming.startSoon, actions: tileActions, ...(toBoard === undefined ? {} : { moveToBoard: toBoard.row({ shells: [shell.id], name: shell.name }) }) })} />
           </>
         }
       >

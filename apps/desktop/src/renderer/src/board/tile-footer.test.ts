@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentSchedule, LinkedIssue, PullRequest, TakenJob } from '@agent-board/daemon/protocol';
-import { badgeLine, foldCount, footerFold, foldRanking, setupText, tileFooter, type FooterItem } from './tile-footer';
+import { badgeLine, foldCount, footerFold, foldRanking, GLANCE_FOLD_RANK, setupText, tileFooter, type FooterItem } from './tile-footer';
 import { QUIET_TILE } from './tile-shows';
 
 const issue = { provider: 'linear', id: 'ACME-58', title: 'Movable sessions', url: 'https://linear.app/x' } as LinkedIssue;
@@ -243,14 +243,86 @@ describe('a button shown only on hover, in the footer', () => {
   const scheduled = (wake: number) => [badge(90, 1), badge(100, 0), plus(25), fixed(90), hover(wake)];
 
   it('keeps its spot while everything fits, so showing it moves nothing', () => {
-    expect(footerFold({ items: scheduled(60), available: 360, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: false, folded: 0 });
+    expect(footerFold({ items: scheduled(60), available: 360, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: false, folded: 0, crewTight: false, squeezed: false });
   });
 
   it('gives way first when it doesn’t fit, and the clock stays: no badge folds for it, and no "+N" shows', () => {
-    expect(footerFold({ items: scheduled(80), available: 300, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: true, folded: 0 });
+    expect(footerFold({ items: scheduled(80), available: 300, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: true, folded: 0, crewTight: false, squeezed: false });
   });
 
   it('gives way before the badges that still fold without it', () => {
-    expect(footerFold({ items: scheduled(80), available: 250, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: true, folded: 1 });
+    expect(footerFold({ items: scheduled(80), available: 250, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: true, folded: 1, crewTight: false, squeezed: false });
+  });
+});
+
+describe('a huddle’s crew row, in the footer', () => {
+  const badge = (width: number, rank: number): FooterItem => ({ kind: 'badge', width, rank });
+  const fixed = (width: number): FooterItem => ({ kind: 'fixed', width });
+  const plus = (width: number): FooterItem => ({ kind: 'plus', width });
+  const crew = (width: number, tightWidth: number): FooterItem => ({ kind: 'crew', width, tightWidth });
+  // A huddle's footer: a badge, the "+N", its state word, its crew of three, and its button.
+  const huddle = [badge(60, 0), plus(25), fixed(90), crew(60, 40), fixed(50)];
+  const fit = (available: number) => footerFold({ items: huddle, available, gap: 5, maxLines: 1, plusShown: false });
+
+  it('stays whole while everything fits', () => {
+    expect(fit(280)).toEqual({ hoverHidden: false, folded: 0, crewTight: false, squeezed: false });
+  });
+
+  it('ranks above every badge: the badges fold first, and the row stays whole', () => {
+    expect(fit(240)).toEqual({ hoverHidden: false, folded: 1, crewTight: false, squeezed: false });
+  });
+
+  it('draws tight, one robot and a "+N", only once every badge has folded and the line is still too long', () => {
+    expect(fit(220)).toEqual({ hoverHidden: false, folded: 1, crewTight: true, squeezed: false });
+  });
+
+  it('keeps to its line when even the tight row leaves no room, its state word giving way rather than its button dropping a row', () => {
+    // Ready to merge with two helpers: the word (140), the tight row (one robot and "+2", as tight as it gets beside a
+    // button) and Merge (70) are 275 wide in a 245 footer. Nothing folds; the footer is squeezed.
+    const ready = [fixed(140), crew(55, 55), fixed(70)];
+    expect(footerFold({ items: ready, available: 245, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: false, folded: 0, crewTight: true, squeezed: true });
+    expect(footerFold({ items: ready, available: 275, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: false, folded: 0, crewTight: false, squeezed: false });
+  });
+
+  it('brings back the badges that fit beside the tight row', () => {
+    const items = [badge(30, 0), badge(30, 1), plus(25), fixed(90), crew(80, 30), fixed(50)];
+    expect(footerFold({ items, available: 250, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: false, folded: 0, crewTight: true, squeezed: false });
+  });
+
+  it('goes tight beside a state word that fits only by shrinking: its natural width counts, not its shrunk one', () => {
+    // Needing you, the footer doesn't wrap: the word "Needs you" and its time (150 wide) would shrink to the 85 left
+    // beside a whole row and the Answer button, and the row would draw over it.
+    const needsYou = (word: number) => [fixed(word), crew(60, 40), fixed(50)];
+    expect(footerFold({ items: needsYou(85), available: 205, gap: 5, maxLines: 1, plusShown: false }).crewTight).toBe(false);
+    expect(footerFold({ items: needsYou(150), available: 205, gap: 5, maxLines: 1, plusShown: false }).crewTight).toBe(true);
+  });
+
+  it("folds a huddle band's issue chip, then its age, then its pull request, before its robots go tight", () => {
+    // A Porthole or Shelf band: its state word, its issue and pull request chips, the "+N", its robots, then its age (350
+    // wide with nothing folded).
+    const band = [fixed(110), badge(70, GLANCE_FOLD_RANK.issue), badge(50, GLANCE_FOLD_RANK.pr), plus(25), crew(60, 40), badge(40, GLANCE_FOLD_RANK.age)];
+    const fit = (available: number) => footerFold({ items: band, available, gap: 5, maxLines: 1, plusShown: false, plusFrom: GLANCE_FOLD_RANK.pr });
+    expect(fit(350)).toEqual({ hoverHidden: false, folded: 0, crewTight: false, squeezed: false });
+    // The issue and the age fold quietly: no "+N" takes room for them.
+    expect(fit(275)).toEqual({ hoverHidden: false, folded: 1, crewTight: false, squeezed: false });
+    expect(fit(270)).toEqual({ hoverHidden: false, folded: 2, crewTight: false, squeezed: false });
+    // The pull request, which a ready-to-merge huddle is opened for, goes last, and leaves a "+1" in its place.
+    expect(fit(205)).toEqual({ hoverHidden: false, folded: 3, crewTight: false, squeezed: false });
+    expect(fit(200)).toEqual({ hoverHidden: false, folded: 3, crewTight: true, squeezed: false });
+    expect(fit(170)).toEqual({ hoverHidden: false, folded: 3, crewTight: true, squeezed: true });
+  });
+
+  it('keeps Classic\'s "+N" for every badge: one folded below `plusFrom` takes its room too', () => {
+    const items = [badge(70, 0), badge(50, 1), plus(25), fixed(100)];
+    // 70 + 50 + 100 and two gaps fit 230; folding the first badge leaves 50 + 25 + 100 and two gaps, 185.
+    expect(foldCount({ items, available: 200, gap: 5, maxLines: 1, plusShown: false })).toBe(1);
+    expect(foldCount({ items, available: 180, gap: 5, maxLines: 1, plusShown: false })).toBe(2);
+    // From rank 1 on, the first folds quietly (155 fits 180) and only the second brings the "+N".
+    expect(foldCount({ items, available: 180, gap: 5, maxLines: 1, plusShown: false, plusFrom: 1 })).toBe(1);
+  });
+
+  it('draws tight with no badges at all, when its state word and button leave it no room', () => {
+    expect(footerFold({ items: [fixed(90), crew(60, 40), fixed(50)], available: 190, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: false, folded: 0, crewTight: true, squeezed: false });
+    expect(footerFold({ items: [fixed(90), crew(60, 40), fixed(50)], available: 210, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: false, folded: 0, crewTight: false, squeezed: false });
   });
 });

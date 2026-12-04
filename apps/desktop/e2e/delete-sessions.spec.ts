@@ -166,7 +166,7 @@ test('⌫ inside a session window never deletes its session, even with focus in 
     await expect(shellTiles(window).getByRole('button', { name: 'Expand' })).toBeVisible();
     await expect(shellTiles(window).getByRole('button', { name: 'Pop out' })).toHaveCount(0);
     await expect(shellTiles(window).getByRole('button', { name: /^Delete/ })).toHaveCount(0);
-    await shellTiles(window).getByRole('button', { name: 'More' }).click();
+    await shellTiles(window).getByRole('button', { name: 'More', exact: true }).click();
     await expect(window.getByRole('menuitem', { name: 'Pop out' })).toBeVisible();
     await window.getByRole('menuitem', { name: 'Delete shell' }).click();
     const confirm = window.getByRole('alertdialog', { name: 'Delete shell?' });
@@ -195,7 +195,7 @@ test('a plain click selects an agent tile and ⌫ asks to delete it; the hover c
     await expect(tile(window).getByRole('button', { name: 'Expand' })).toBeVisible();
     await expect(tile(window).getByRole('button', { name: 'Pop out' })).toHaveCount(0);
     await expect(tile(window).getByRole('button', { name: /^Delete/ })).toHaveCount(0);
-    await tile(window).getByRole('button', { name: 'More' }).click();
+    await tile(window).getByRole('button', { name: 'More', exact: true }).click();
     await expect(window.getByRole('menuitem', { name: 'Delete agent' })).toBeVisible();
     await expect(window.getByRole('menuitem', { name: 'Pop out' })).toBeVisible();
     await window.keyboard.press('Escape');

@@ -41,7 +41,7 @@ test('an external session resumed in agent-board becomes a running agent in the 
     const sessionId = await page.evaluate(async () => (await window.agentBoard.external.list())[0]!.sessionId);
 
     // From its menu: the dialog says where it will work and that it is the main checkout, and Cancel is the default.
-    await external.getByRole('button', { name: 'More' }).click();
+    await external.getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Resume in agent-board…' }).click();
     await expect(resumeDialog(page)).toContainText(repo);
     await expect(resumeDialog(page)).toContainText("your repo's main checkout");

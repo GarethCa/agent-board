@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { ChevronDown, ChevronRight, Crosshair, SquareArrowOutUpRight, X } from 'lucide-react';
 import { NEW_AGENT_SIZE } from '@agent-board/daemon/board-layout';
-import type { Agent, BoardItem, Zone } from '@agent-board/daemon/protocol';
+import type { Agent, Board, BoardItem, Zone } from '@agent-board/daemon/protocol';
 import { Button, ErrorText, StatusPill, Tag, ToolButton } from '../ui';
 import { useAction } from '../use-action';
 import { WAKE_HINT } from '../board/paused';
@@ -24,6 +24,7 @@ import { askLine, boardMaster, captainRevival, latestDigest, watchRows } from '.
 import { Captain } from '../board/Character';
 import { useSimplified } from '../design';
 import { Inbox } from '../inbox/Inbox';
+import type { NeedsYouHere } from '../inbox/needs-you-here';
 import { SinceYouLooked } from './SinceYouLooked';
 import type { PaneSide } from './use-master-panel';
 import { PanelHandle } from './PanelHandle';
@@ -48,6 +49,10 @@ import {
 interface MasterPanelProps {
   agents: readonly Agent[];
   zones: readonly Zone[];
+  /** Who needs you on the board shown, which its Needs-you list lists, and on the others, its Other boards. */
+  needs: NeedsYouHere;
+  /** Shows another board, from the list's Other boards. */
+  onOpenBoard(board: Board): void;
   items: readonly BoardItem[];
   /** Under the Simplified design, which side of the one pane shows; Classic's panel is always the Captain's. */
   side: PaneSide;
@@ -74,7 +79,7 @@ const RUNS: RunsChoice = { mode: 'auto', at: 0 };
  * of two views of the master, beside its tile: closing it stops nothing. With no master yet it offers to start one,
  * which only this click does.
  */
-export function MasterPanel({ agents, zones, items, side, focusRequest, onSettings, onClose, onShowAgent, onShowZone, onOpenAgent, onOpenPlan, onOpenLink }: MasterPanelProps) {
+export function MasterPanel({ agents, zones, needs, onOpenBoard, items, side, focusRequest, onSettings, onClose, onShowAgent, onShowZone, onOpenAgent, onOpenPlan, onOpenLink }: MasterPanelProps) {
   const master = boardMaster(agents);
   // Under the Simplified design the one pane has two sides; Classic's has only the Captain's, with its sections.
   const simplified = useSimplified();
@@ -172,7 +177,7 @@ export function MasterPanel({ agents, zones, items, side, focusRequest, onSettin
       {listSide ? (
         <div className="master-panel-needs-you">
           <ToLookAtRows items={items} agents={agents} />
-          <Inbox agents={agents} zones={zones} onOpen={onOpenAgent} onSettings={onSettings} heading={false} />
+          <Inbox agents={needs.agents} zones={zones} elsewhere={needs.elsewhere} elsewhereCount={needs.elsewhereCount} onOpenBoard={onOpenBoard} onOpen={onOpenAgent} onSettings={onSettings} heading={false} />
           <SinceYouLooked agents={agents} onOpenAgent={onOpenAgent} />
         </div>
       ) : master === undefined ? (

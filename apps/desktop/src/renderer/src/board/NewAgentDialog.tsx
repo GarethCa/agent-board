@@ -30,6 +30,8 @@ const CHECKOUTS: readonly SegmentedOption<'main' | 'worktree'>[] = [
 interface NewAgentDialogProps {
   /** The zone it starts in; none for an agent loose on the board, which needs a `position`. */
   zone?: Zone;
+  /** Where an agent with no zone starts: the board's default repo, or the folder in it; null to ask. */
+  boardStart?: string | null;
   /** The agents on the board: a reviewer reviews the branch of one of its zone's repo. */
   agents: readonly Agent[];
   /** The issue to start from, picked already (from an issue card), and the zone whose tracker it is in. */
@@ -83,7 +85,7 @@ type Step = { kind: 'form' } | { kind: 'bypass-notice' };
  * its branch. The zone's Codex setting is saved only when a Codex agent starts, so Cancel leaves it as it was. Start
  * closes it as soon as the agent's tile is on the board: what fails after that stays on the tile.
  */
-export function NewAgentDialog({ zone, agents, issue: initialIssue, issueZoneId, name: initialName = '', position, onStarted, onCancel, onZoneChanged, onCrew, onCrewLibrary }: NewAgentDialogProps) {
+export function NewAgentDialog({ zone, boardStart = null, agents, issue: initialIssue, issueZoneId, name: initialName = '', position, onStarted, onCancel, onZoneChanged, onCrew, onCrewLibrary }: NewAgentDialogProps) {
   // Started for an agent already (from an issue, or a name typed in ⌘K), it has no Crew to switch to.
   const crewable = initialIssue === undefined && initialName === '';
   const [kind, setKind] = useState<SheetKind>(() => (crewable ? rememberedKind() : 'huddle'));
@@ -116,7 +118,8 @@ export function NewAgentDialog({ zone, agents, issue: initialIssue, issueZoneId,
   const [reviewed, setReviewed] = useState(candidates[0]?.sessionId ?? '');
   /** A group (a zone with no repo of its own) asks which repo the agent works in; a repo zone's agent works in its own. */
   const group = zone === undefined || zone.repoRoot === null;
-  const defaultRepo = zone?.defaultRepo ?? null;
+  // With no zone, the board's default place stands in for a group's default repo.
+  const defaultRepo = zone === undefined ? boardStart : zone.defaultRepo;
   /** Where its agent runs given no repo: the group's own folder, while the group has no default repo. */
   const groupFolder = group && defaultRepo === null ? (zone?.groupFolder ?? null) : null;
   // A group added for a folder of the user's outside git starts its agents in that folder.
@@ -346,6 +349,7 @@ export function NewAgentDialog({ zone, agents, issue: initialIssue, issueZoneId,
         <RepoField
           value={repo}
           defaultRepo={defaultRepo}
+          defaultFrom={zone === undefined ? 'board' : 'group'}
           groupFolder={groupFolder}
           baseBranch={baseBranch}
           branch={newBranch}

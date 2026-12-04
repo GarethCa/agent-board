@@ -3449,11 +3449,11 @@ describe('agents setting their characters’ poses', () => {
     expect(await mcp.callTool('clock_set', { stop: true, why: 'Done' })).toMatchObject({ isError: true, text: expect.stringContaining('you have no clock: add one with `clock_add`') });
     expect((await mcp.callTool('list_clock_templates', {})).text).toBe('No clock templates. `save_clock_template` with `name` and `from` saves one.');
     expect(await mcp.callTool('remove_schedule', { schedule: to })).toMatchObject({ isError: true, text: `${to} is not a schedule: \`list_schedules\` lists them` });
-    expect((await mcp.callTool('remind_read', { mine: true })).text).toBe('You have no to-do list yet: `remind` with `text` makes one under your tile.');
+    expect((await mcp.callTool('remind_read', { mine: true })).text).toBe("You have no to-do list yet: `remind` with `text` makes one in your zone's top row.");
     // Errors name the tool's argument, never the CLI's flag.
     expect(await mcp.callTool('add_schedule', { cron: '0 9 * * *', prompt: 'hi', fresh: true, result: 'handoff' })).toMatchObject({ isError: true, text: '`result` handoff goes with `handoff_to` <agent>' });
     expect(await mcp.callTool('save_clock_template', { name: 'T', cron: '0 9 * * *', prompt: 'hi', harness: 'claude' })).toMatchObject({ isError: true, text: '`harness` is only for `after` close: a fresh agent each run' });
-    expect(await mcp.callTool('remind_update', { action: 'done', line: 1 })).toMatchObject({ isError: true, text: 'You have no to-do list yet: `remind` with `text` makes one under your tile.' });
+    expect(await mcp.callTool('remind_update', { action: 'done', line: 1 })).toMatchObject({ isError: true, text: "You have no to-do list yet: `remind` with `text` makes one in your zone's top row." });
     expect(await mcp.callTool('add_schedule', { cron: '@daily', to, prompt: long })).toMatchObject({ isError: false });
     expect(await mcp.callTool('add_schedule', { cron: '@hourly', to, prompt: exact })).toMatchObject({ isError: false });
 

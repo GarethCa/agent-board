@@ -20,6 +20,12 @@ describe('bannerOf', () => {
     expect(bannerOf(note({}), true)).toEqual({ title: 'Fix login redirect', subtitle: 'Needs you', body: 'PR #241 is ready for review.', answers: [] });
   });
 
+  it("leads with the agent's board, on another board, in either design", () => {
+    const elsewhere = note({ board: 'Website', name: 'Site footer fix', title: 'Website · Site footer fix needs you' });
+    expect(bannerOf(elsewhere, true).title).toBe('Website · Site footer fix');
+    expect(bannerOf(elsewhere, false).title).toBe('Website · Site footer fix needs you');
+  });
+
   it('draws an alert that something is done as Done, in either design', () => {
     const done = note({ kind: 'done', title: 'Fix login redirect is done', body: 'PR #241 is merged.' });
     expect(bannerOf(done, true)).toEqual({ title: 'Fix login redirect', subtitle: 'Done', body: 'PR #241 is merged.', answers: [] });

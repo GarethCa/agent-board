@@ -3,7 +3,7 @@
 // and when. A line is named by its place in the caller's own list, as `remind ls --mine` numbers it.
 import { plural } from './text-words.ts';
 import { agentToken, BoardError, BoardRefs, faceOf, itemPlace, readCards, type BoardSession, type BoardView, type Hint } from './board-ops.ts';
-import type { BoardItem, StepsWho, TodoData, TodoLine } from './protocol.ts';
+import { TODO_LANES, type BoardItem, type StepsWho, type TodoData, type TodoLine } from './protocol.ts';
 
 /** A time as the user's clock shows it: `14:06` today, `2026-11-10 14:06` before. */
 export function clockText(at: string, now = new Date()): string {
@@ -30,11 +30,17 @@ function listHead(refs: BoardRefs, item: BoardItem, me: string | undefined): str
   return `${refs.of('item', item.id)}  To do, ${whose}  ${count}  ${itemPlace(refs, item)}`;
 }
 
-/** A line: its place, its tick, its text, who ticked it and when, and who wrote it when not the list's owner. */
+/** The lane an open line is in on the list's board, past To do: ` · In progress`. */
+function laneText(line: TodoLine): string {
+  const lane = line.done === null ? TODO_LANES.find((each) => each.id === line.lane) : undefined;
+  return lane === undefined ? '' : ` · ${lane.name}`;
+}
+
+/** A line: its place, its tick, its text, its lane past To do, who ticked it and when, and who wrote it when not the list's owner. */
 function lineText(refs: BoardRefs, owner: StepsWho, line: TodoLine, place: number, me: string | undefined): string {
   const by = owner.kind === line.by.kind && (owner.kind === 'user' || (line.by.kind === 'agent' && owner.sessionId === line.by.sessionId)) ? '' : `  (written by ${whoText(refs, line.by, me)})`;
   const done = line.done === null ? '' : ` · ${whoText(refs, line.done.by, me)}, ${clockText(line.done.at)}`;
-  return `  ${place}. [${line.done === null ? ' ' : 'x'}] ${line.text}${done}${by}`;
+  return `  ${place}. [${line.done === null ? ' ' : 'x'}] ${line.text}${laneText(line)}${done}${by}`;
 }
 
 function listText(refs: BoardRefs, item: BoardItem, me: string | undefined): string {
@@ -47,12 +53,12 @@ const NO_LIST: Hint = { cli: '`agent-board remind "<text>"`', mcp: '`remind` wit
 
 /** That the caller has no to-do list yet, and how it makes one. */
 function noList(hint: string): string {
-  return `You have no to-do list yet: ${hint} makes one under your tile.`;
+  return `You have no to-do list yet: ${hint} makes one in your zone's top row.`;
 }
 
 const READ_MINE: Hint = { cli: '`agent-board remind ls --mine`', mcp: '`remind_read` with `mine: true`' };
 
-/** `remind "<text>" …`: adds lines to the caller's to-do list for the user, making it under its tile if it has none. */
+/** `remind "<text>" …`: adds lines to the caller's to-do list for the user, making it in its zone's top row if it has none. */
 export async function remind(session: BoardSession, texts: string[]): Promise<BoardView> {
   const lines = texts.flatMap((text) => text.split('\n')).filter((text) => text.trim() !== '');
   if (lines.length === 0) throw BoardError.hinted({ cli: '`agent-board remind "<what the user must do>"`', mcp: '`text`, what the user must do' }, (hint) => `give the to-do: ${hint}`);
@@ -61,7 +67,7 @@ export async function remind(session: BoardSession, texts: string[]): Promise<Bo
   const open = (item.data as unknown as TodoData).lines.filter((line) => line.done === null).length;
   return {
     text:
-      `Added ${plural(added.length, 'to-do')} to your list ${refs.of('item', item.id)} under your tile: ${open} open for the user. ` +
+      `Added ${plural(added.length, 'to-do')} to your list ${refs.of('item', item.id)} ${item.zoneId === null ? 'under your tile' : "in your zone's top row"}: ${open} open for the user. ` +
       `Nothing tells you when the user ticks one: ${READ_MINE[faceOf(session)]} shows which are done.`,
     json: { item, added },
   };

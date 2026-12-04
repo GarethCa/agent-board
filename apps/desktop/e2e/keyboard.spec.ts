@@ -205,7 +205,7 @@ test('a control mounts its tooltip when the pointer or the focus first comes, on
 
     // The focus coming to it (as Tab does) shows the hint at once, and the focus stays on the same button.
     await button.evaluate((element: HTMLElement) => element.focus());
-    await expect(tooltip).toHaveText(/Zones, agents and settings/);
+    await expect(tooltip).toHaveText(/Boards, zones, agents and settings/);
     await expect(button).toBeFocused();
     await expect(button).toHaveAttribute('aria-describedby', /.+/);
     await button.evaluate((element: HTMLElement) => element.blur());
@@ -214,7 +214,7 @@ test('a control mounts its tooltip when the pointer or the focus first comes, on
     // The pointer resting on a button that was never focused or hovered shows it too.
     await window.mouse.move(700, 500);
     await button.hover();
-    await expect(tooltip).toHaveText(/Zones, agents and settings/);
+    await expect(tooltip).toHaveText(/Boards, zones, agents and settings/);
 
     await expect(button).toHaveAccessibleName('Board menu');
     expect(await button.evaluate((element: HTMLElement) => (element as HTMLElement & { wokenFrom?: string }).wokenFrom)).toBe('first');
@@ -243,7 +243,7 @@ test("Esc closes the board menu with the focus back on its button, whose tooltip
     // Shut, the button's tooltip shows on focus as ever.
     await button.evaluate((element: HTMLElement) => element.blur());
     await button.evaluate((element: HTMLElement) => element.focus());
-    await expect(window.locator('.ui-tooltip')).toHaveText(/Zones, agents and settings/);
+    await expect(window.locator('.ui-tooltip')).toHaveText(/Boards, zones, agents and settings/);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

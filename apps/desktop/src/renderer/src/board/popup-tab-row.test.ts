@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterClose, closedView, foldRow, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, loneShell, rowPaneTabs, shellDragOf, soloRow, steppedTab, viewRow, withKeptOrder, rowBesideShelves } from './popup-tab-row';
+import { afterClose, closedView, foldRow, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, loneShell, rowPaneTabs, shellDragOf, soloRow, steppedTab, viewRow, withKeptOrder, rowBesideShelves, keptBeside } from './popup-tab-row';
 
 const tab = (key: string, kind: 'view' | 'agent' | 'shell' = 'agent') => ({ key, kind });
 const keys = (tabs: readonly { key: string }[]) => tabs.map(({ key }) => key);
@@ -152,6 +152,18 @@ describe('kept orders', () => {
     expect(Object.keys(withKeptOrder(orders, 'huddle:a', ['w'], 3))).toEqual(['huddle:b', 'huddle:c', 'huddle:a']);
     expect(withKeptOrder(orders, 'huddle:d', ['v'], 3)).toEqual({ 'huddle:b': ['y'], 'huddle:c': ['z'], 'huddle:d': ['v'] });
   });
+
+  it('keeps a tab the row being saved has not, such as the Board a huddle expanded in place has no tab for, where it was', () => {
+    // The Board dragged after the helpers in the pop-up, then a helper dragged in the expanded tile, which has no Board.
+    expect(keptBeside(['chat', 'build', 'board', 'review'], ['review', 'chat', 'build'], ['board'])).toEqual(['review', 'chat', 'build', 'board']);
+    // First when no tab before it is in the new order.
+    expect(keptBeside(['board', 'chat', 'build'], ['build', 'chat'], ['board'])).toEqual(['board', 'build', 'chat']);
+    // Only the keys asked for: a helper's tab closed since is let go.
+    expect(keptBeside(['chat', 'gone', 'build'], ['build', 'chat'], ['board'])).toEqual(['build', 'chat']);
+    // The new order's own place for it wins, and nothing kept before is needed.
+    expect(keptBeside(['board', 'chat'], ['chat', 'board'], ['board'])).toEqual(['chat', 'board']);
+    expect(keptBeside(undefined, ['chat', 'build'], ['board'])).toEqual(['chat', 'build']);
+  });
 });
 
 describe('a view opened from the sidebar', () => {
@@ -221,6 +233,12 @@ describe("one agent's shell tab", () => {
     expect(loneShell(['session:agent:a2', 'shell:s1'])).toBe('shell:s1');
     expect(loneShell(['pr:acme/app#4', 'web:w1'])).toBeUndefined();
     expect(loneShell(['shell:s1', 'shell:s2'])).toBeUndefined();
+  });
+
+  it("never names a file's or a document's tab \"Shell\": a Markdown file keeps its name", () => {
+    expect(loneShell(['doc:a1:/repo/docs/plan.md'])).toBeUndefined();
+    expect(loneShell(['document:d1'])).toBeUndefined();
+    expect(loneShell(['doc:a1:/repo/docs/plan.md', 'shell:s1'])).toBe('shell:s1');
   });
 });
 

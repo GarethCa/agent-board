@@ -53,10 +53,7 @@ for (const design of ['classic', 'simplified'] as const)
       await card.dblclick();
       const popup = window.getByTestId('agent-popup');
       const tabs = popup.getByTestId('agent-popup-tabs').getByTestId('session-tab');
-      // A view's tab (its Board) and two agents' (with a ⋯ while on): its helper's, opened from the Board, with a × too.
-      await expect(tabs).toHaveCount(2);
-      await tabs.first().getByRole('tab').click();
-      await popup.getByTestId('huddle-board-helper').dblclick();
+      // A view's tab (its Board) and two agents' (with a ⋯ while on): its chat's and its helper's, there from the start.
       await expect(tabs).toHaveCount(3);
 
       await holdsStill(window, tabs);

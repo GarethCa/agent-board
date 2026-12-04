@@ -72,3 +72,34 @@ function agentPickLands(setting: ClickOpens, context: BoardContext['kind'], wind
   if (context === 'window') return 'switch';
   return 'board';
 }
+
+/**
+ * The board a pick switches to first, or undefined to do it on the board shown: the board its row is on (`home`, by
+ * `boardOfSubject`), when that is another board ⌘K can switch to. A pick taken as a Windows group row (`windowed`, by
+ * `pickLanding`) never switches: it brings its window back over the board shown, as that window is open whichever
+ * board is shown.
+ */
+export function boardToPickOn(home: string | undefined, shown: string | undefined, boards: readonly { id: string }[], windowed: boolean): string | undefined {
+  if (home === undefined || home === shown || windowed) return undefined;
+  return boards.some((board) => board.id === home) ? home : undefined;
+}
+
+/** How long a pick on another board waits, in ms, for that board to be shown and its tile drawn, before it gives up. */
+export const SWITCH_WAIT_MS = 3000;
+
+/** A pick on another board, done once that board is shown: switched from `from`, given up at `until` (ms). */
+export interface PendingPick {
+  boardId: string;
+  from: string | undefined;
+  until: number;
+}
+
+/**
+ * What a pending pick does now, the board shown being `shown`, at `now` (ms): `try` it there, `wait` for the switch, or
+ * `drop` it, as another board was shown instead (⌘1 to a third) or time ran out (the switch failed, or the tile never drew).
+ */
+export function pendingPickStep(pending: PendingPick, shown: string | undefined, now: number): 'try' | 'wait' | 'drop' {
+  if (now >= pending.until) return 'drop';
+  if (shown === pending.boardId) return 'try';
+  return shown === pending.from ? 'wait' : 'drop';
+}

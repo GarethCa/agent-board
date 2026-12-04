@@ -42,7 +42,7 @@ const openWindows = (window: Page) =>
  * can drop a menu opened over it, so the press is tried again until the menu is up.
  */
 async function openAsBoard(window: Page, chatId: string, helpers = 1): Promise<void> {
-  const tile = window.locator(`[data-session-id="${chatId}"]`).filter({ has: window.getByRole('button', { name: 'More' }) }).first();
+  const tile = window.locator(`[data-session-id="${chatId}"]`).filter({ has: window.getByRole('button', { name: 'More', exact: true }) }).first();
   await expect
     .poll(() => window.evaluate(async (id) => (await globalThis.window.agentBoard.agents.list()).filter((agent) => agent.huddle === id).length, chatId), { timeout: 30_000 })
     .toBe(helpers);
@@ -51,7 +51,7 @@ async function openAsBoard(window: Page, chatId: string, helpers = 1): Promise<v
     if (await item.isVisible()) return;
     await window.keyboard.press('Escape');
     // A short try, so that a press the tile drops, or one that can't land while it redraws, is tried again.
-    await tile.getByRole('button', { name: 'More' }).click({ timeout: 2_000 });
+    await tile.getByRole('button', { name: 'More', exact: true }).click({ timeout: 2_000 });
     await expect(item).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 20_000 });
   await item.click();
@@ -83,7 +83,7 @@ test("a huddle's tile zooms into its own board, with its helpers and a note on i
     // In: its chat and helper as tiles, the note on its board, and the breadcrumb in the creation toolbar's place.
     await openAsBoard(window, chat.sessionId);
     await expect(board).toBeVisible();
-    await expect(crumb).toContainText('Board');
+    await expect(crumb).toContainText('My board');
     await expect(board.getByTestId('huddle-board-chat')).toHaveCount(1);
     await expect(board.getByTestId('huddle-board-helper')).toHaveCount(1);
     await expect(board.getByTestId('huddle-board-helper')).toContainText('Build the watch settings');
@@ -174,13 +174,13 @@ test("a huddle's ⋯ opens its Watches sheet, and Close huddle… asks, then end
       );
     // Huddles rest as their card by default.
     await expect(window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`)).toBeVisible({ timeout: 15_000 });
-    const tile = window.locator(`[data-session-id="${chat.sessionId}"]`).filter({ has: window.getByRole('button', { name: 'More' }) }).first();
+    const tile = window.locator(`[data-session-id="${chat.sessionId}"]`).filter({ has: window.getByRole('button', { name: 'More', exact: true }) }).first();
     const menuItem = async (name: string) => {
       const item = window.getByRole('menuitem', { name });
       await expect(async () => {
         if (await item.isVisible()) return;
         await window.keyboard.press('Escape');
-        await tile.getByRole('button', { name: 'More' }).click({ timeout: 2_000 });
+        await tile.getByRole('button', { name: 'More', exact: true }).click({ timeout: 2_000 });
         await expect(item).toBeVisible({ timeout: 2_000 });
       }).toPass({ timeout: 20_000 });
       await item.click();

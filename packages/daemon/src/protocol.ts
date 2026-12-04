@@ -111,6 +111,11 @@ export interface DaemonHealth {
   cliPath: string | null;
 }
 
+/** Longest board name, in characters. */
+export const MAX_BOARD_NAME = 80;
+/** Longest board icon, in characters (code points): an emoji or a letter. */
+export const MAX_BOARD_ICON = 4;
+
 /**
  * A board: the level above zones, each with its own zones, agents, shells and items (ADR 0030). Connectors and flow
  * edges are on their ends' board. An item on a huddle's board is on its huddle chat's. A session started outside the
@@ -130,7 +135,10 @@ export interface Board {
   defaultFolder: string | null;
   /** Its place in the list of boards, lowest first. */
   position: number;
-  /** When it was paused, or null while it runs. */
+  /**
+   * When it was paused (`boards.setPaused`), or null while it runs. A paused board's agents pause as their turns end,
+   * one waiting on the user once it is answered, and its clocks skip each time they come due.
+   */
   pausedAt: string | null;
   createdAt: string;
   /** When it was last opened, or null if never. */
@@ -151,6 +159,18 @@ export interface BoardSummary {
   paused: boolean;
   /** Whether it is the board the app opens on: the one last opened, else the first. */
   open: boolean;
+}
+
+/** What pausing a board would do now (`boards.pausePreview`), for the user to confirm. */
+export interface BoardPausePreview {
+  /** Its agents that pause at once: between turns, asking the user nothing. */
+  pausesNow: number;
+  /** Its agents mid-turn (or rate-limited, or with a command running), which pause as their turn ends. */
+  midTurn: number;
+  /** Its agents waiting on the user's answer, or flagged for a look, which stay until they are answered. */
+  waitingOnYou: number;
+  /** Its clocks with a next fire time, which skip each time they come due while it is paused. */
+  clocks: number;
 }
 
 /** A new board (`boards.create`): the name, and what isn't given is the default. */
@@ -174,13 +194,89 @@ export interface UpdateBoardParams {
   defaultFolder?: string | null;
 }
 
-/** What `boards.moveItems` moves to board `to`: whole zones (with what is in them), agents, shells and items. */
+/**
+ * What `boards.moveItems` moves to board `to`: whole zones (with what is in them), agents, shells and items. An agent
+ * always takes its tabs and its huddle's helpers.
+ */
 export interface MoveToBoardParams {
-  to: string;
+  /** The board to move to; or, in its place, `newBoard`. */
+  to?: string;
+  /** The name of a board the move makes to move to, made only if the move is made: not for a dry run or a refusal. */
+  newBoard?: string;
   zones?: string[];
   agents?: string[];
   shells?: string[];
   items?: string[];
+  /** Takes each moved agent's crew too: its reviewers, and the agents it started and theirs. */
+  crew?: boolean;
+  /** Removes each connector and flow edge the move would leave joining two boards, rather than refuse the move. */
+  prune?: boolean;
+  /** Says what the move would take and remove, and changes nothing. */
+  dryRun?: boolean;
+  /**
+   * What a dry run said the move takes as crew and removes: the move is refused (`BOARDS_ERROR.changed`) if that is no
+   * longer so, as the user agreed to what the dry run said.
+   */
+  expect?: { crew: string[]; pruned: { connectors: string[]; edges: string[] } };
+}
+
+/** What `boards.moveItems` did, or with `dryRun` would do. */
+export interface MoveToBoardResult {
+  /** The board moved to: with `newBoard`, the one made (for a dry run, as it would be). */
+  to: Board;
+  /** How many zones, agents, shells and items changed board, each with a place of its own: not a tab or a huddle's helper. */
+  moved: number;
+  /** The agents that went as a moved agent's crew, not asked for themselves. */
+  crew: string[];
+  /** The lines left joining two boards: removed, or with `dryRun` the ones a move with `prune` would remove. */
+  pruned: { connectors: string[]; edges: string[] };
+  /** What `boards.undoMove` takes to put it all back; null for a dry run. */
+  undo: string | null;
+}
+
+/** What `boards.undoMove` did. */
+export interface UndoMoveResult {
+  /** How many zones, agents, shells and items went back, counted as `MoveToBoardResult.moved` counts them. */
+  restored: number;
+}
+
+/**
+ * Which board to delete, and what becomes of the agents and shells on it. With any there, one of `move` and `close` is
+ * needed: the delete never takes a session or a worktree with it unasked.
+ */
+export interface DeleteBoardParams {
+  id: string;
+  /**
+   * Moves everything on the board to this board first, as `boards.moveItems` would, running agents still running, and
+   * removes the lines from it to a third board. Refused before anything moves while a helper on it has its huddle elsewhere.
+   */
+  move?: string;
+  /** Closes its agents and shells first, as the user's own close keeping the worktree and branch does. */
+  close?: boolean;
+  /**
+   * Hides the board at once and removes it once `BOARD_DELETE_UNDO_MS` has gone, unless `boards.undoDelete` puts it back
+   * first. Only for a board with no agents or shells (neither `move` nor `close`).
+   */
+  undoable?: boolean;
+}
+
+export interface DeleteBoardResult {
+  /** What `boards.undoDelete` takes to put the board back, while it is still only hidden; null once it is gone. */
+  undo: string | null;
+  /** The board shown next, when the board deleted was the one shown: the one everything moved to, else the one used last; else null. */
+  opened: string | null;
+}
+
+/** How long an undoable delete keeps the board hidden before it removes it: as long as its toast's Undo is there. */
+export const BOARD_DELETE_UNDO_MS = 10_000;
+
+/**
+ * The board used last other than `except`: the one opened latest, else the first in order (a board never opened has
+ * no `lastOpenedAt`). Where the app goes when the board shown is deleted, and where a delete's move goes by default.
+ */
+export function lastUsedBoard<B extends Pick<Board, 'id' | 'lastOpenedAt'>>(boards: readonly B[], except: string): B | undefined {
+  const others = boards.filter((board) => board.id !== except);
+  return others.reduce<B | undefined>((best, board) => ((board.lastOpenedAt ?? '') > (best?.lastOpenedAt ?? '') ? board : best), others[0]);
 }
 
 /**
@@ -267,6 +363,11 @@ export interface Zone {
    * tile slotted or spawned in the zone never is. Empty while its lanes fill it.
    */
   free: string[];
+  /**
+   * In clusters, what the user placed there, for each cluster style (`ClusterStyle`) on its own, so a switch of the
+   * Cluster layout setting and back finds each as it was left. Empty for both until the user moves a cluster or a tile.
+   */
+  clusterPlaces: ZoneClusterPlaces;
   /**
    * Whether it is folded to a chip while it is not needed (`zone.fold`). Its place and size stay as they were, so
    * unfolding puts it back exactly; its agents were paused when it folded, and unfolding wakes none unless asked.
@@ -499,6 +600,47 @@ export interface ZoneSettings {
  */
 export const ZONE_LAYOUT_MODES = ['free', 'shelves', 'clusters'] as const;
 export type ZoneLayoutMode = (typeof ZONE_LAYOUT_MODES)[number];
+
+/**
+ * How every zone in clusters draws them (`DaemonSettings.clusterLayout`): `islands`, each cluster's tiles in centred rows
+ * in an outline that hugs them, kept where the user puts it, nothing re-sorting once anything is moved; `grid`, blocks up
+ * to three tiles across packed in rows by status, a moved cluster snapped to the tile grid and pinned there.
+ */
+export const CLUSTER_STYLES = ['islands', 'grid'] as const;
+export type ClusterStyle = (typeof CLUSTER_STYLES)[number];
+
+/** Where a cluster was put, from where its zone's clusters start (under the head row, inside the zone's padding). */
+export interface ClusterPlace {
+  x: number;
+  y: number;
+  /** The user put it there: as islands, marked Placed; one the daemon kept only so nothing re-sorts has no mark. */
+  byHand?: boolean;
+}
+
+/** A tile's slot in its cluster, in tile steps: across (`u`, in halves, as an island's centred rows sit) and down (`v`). */
+export interface ClusterSlot {
+  u: number;
+  v: number;
+}
+
+/** What the user placed in a zone's clusters, in one cluster style. Clusters by their key, tiles by their session id. */
+export interface ClusterPlaces {
+  /**
+   * Clusters kept where they are: as islands, every cluster once the user has moved anything (so nothing re-sorts),
+   * those the user moved `byHand`; in a grid, only those pinned.
+   */
+  at: Record<string, ClusterPlace>;
+  /** As islands: a cluster laid out by hand, each of its tiles' slots. */
+  slots: Record<string, Record<string, ClusterSlot>>;
+  /** In a grid: a cluster's tiles in the order the user put them. */
+  order: Record<string, string[]>;
+}
+
+/** A zone's `ClusterPlaces`, one for each cluster style. */
+export type ZoneClusterPlaces = Record<ClusterStyle, ClusterPlaces>;
+
+/** Nothing placed. */
+export const NO_CLUSTER_PLACES: ClusterPlaces = { at: {}, slots: {}, order: {} };
 
 /**
  * The layout rule a zone keeps (`Zone.layoutRule`): `off`, each tile where it was put; `lanes`, a lane per ticket, its
@@ -1638,6 +1780,8 @@ export interface DaemonSettings {
   alertBanners: boolean;
   /** The spacing a new zone starts with (`Zone.spacing`). Roomy by default. */
   arrangeSpacing: ArrangeSpacing;
+  /** How every zone in clusters draws them (`ClusterStyle`). Islands by default. */
+  clusterLayout: ClusterStyle;
   /**
    * Whether web tabs share one session kept on disk, so their logins, cookies and storage outlast closing the tab and
    * restarting the app, as a browser's do. On by default. Off, each web tab opened afterwards is private: its own session,
@@ -1917,6 +2061,11 @@ export function restsFinished(agent: Pick<Agent, 'workFinishedAt' | 'state'>): b
   return agent.workFinishedAt !== null && (agent.state === 'idle' || agent.state === 'waiting');
 }
 
+/** Whether the agent waits on the user's answer: a permission prompt, a question, a plan, or an ask to remove it. */
+export function isWaitingOnYou(agent: Pick<Agent, 'state' | 'ask' | 'removeAsk' | 'plan' | 'permissions'>): boolean {
+  return agent.state === 'needs-permission' || agent.permissions.length > 0 || waitsOnUser(agent) || asksToRemove(agent) || planPending(agent);
+}
+
 /**
  * Why the agent can't be paused (hibernated) now, or undefined if it can: only a live agent between turns, asking the
  * user nothing, pauses. The daemon checks its prompt too (the user typing there, a message never sent).
@@ -1924,7 +2073,7 @@ export function restsFinished(agent: Pick<Agent, 'workFinishedAt' | 'state'>): b
 export function pauseRefusal(agent: Pick<Agent, 'endedAt' | 'state' | 'ask' | 'removeAsk' | 'plan' | 'permissions'>): string | undefined {
   if (agent.state === 'hibernated') return 'it is already paused';
   if (agent.endedAt !== null) return 'it has ended';
-  if (agent.state === 'needs-permission' || agent.permissions.length > 0 || waitsOnUser(agent) || asksToRemove(agent) || planPending(agent)) return 'it is waiting on you';
+  if (isWaitingOnYou(agent)) return 'it is waiting on you';
   if (agent.state === 'rate-limited') return 'it is rate-limited';
   // A pause would end the command with its session.
   if (agent.state === 'on-command') return 'a command it left running still runs';
@@ -3009,6 +3158,9 @@ export const STILL_WORKING = 'it was still working';
 /** Why a run skips when its agent waits for the user: a question, a permission prompt (`whyNotReady`). */
 export const WAITING_FOR_YOU = 'it was waiting for you';
 
+/** Why a run skips while its clock's board is paused (`boards.setPaused`): held, not fired, and never caught up on. */
+export const BOARD_PAUSED = 'board paused';
+
 /**
  * What a clock is doing: when it next fires (null while not planned), its latest runs, newest first, and the skips its
  * latest runs are, if they are (`skips`, null when its latest run is not a skip).
@@ -3767,7 +3919,27 @@ export interface TodoLine {
   by: StepsWho;
   at: string;
   done: { by: StepsWho; at: string } | null;
+  /**
+   * The lane it is in on the list's board, by id (`doing` for In progress); none for To do. A ticked line is in Done
+   * whatever its lane, and keeps it, so unticking puts it back there. An id no lane has reads as To do.
+   */
+  lane?: string;
 }
+
+/** A lane on a to-do list's board, between To do (a line with no lane) and Done (a ticked line). */
+export interface TodoLane {
+  id: string;
+  name: string;
+}
+
+/** The lanes every list's board has between To do and Done. */
+export const TODO_LANES: readonly TodoLane[] = [{ id: 'doing', name: 'In progress' }];
+
+/** The longest lane id a line keeps. */
+export const MAX_TODO_LANE_ID = 40;
+
+/** How a to-do list's full screen shows its lines: a list beside the one picked, or a board of lanes. */
+export type TodoFullView = 'list' | 'board';
 
 /**
  * A to-do list's `data`: reminders for the user. An agent's list (`owner` the agent) is made by its first `remind`,
@@ -3782,12 +3954,15 @@ export interface TodoData {
   openSize?: CardSize;
   /** The size the user gave its folded icon, kept while it is open so folding gives it back. */
   foldedSize?: CardSize;
+  /** The view its full screen opens in: the one it was left in; the list without. */
+  fullView?: TodoFullView;
 }
 
 /**
  * A change to a to-do list. `line` names a line by its id. `add` puts its text after the line `after`, or last;
  * `move` puts a line at place `to` (from 0); `clear` takes the ticked lines off; `restore` puts a line taken off back at
- * place `at`, as it was (an undo).
+ * place `at`, as it was (an undo). `place` is a drop on the board's lanes, in one change: it ticks or unticks the line
+ * (`done`, as `tick` does), puts it in lane `lane` (null for To do) and at place `to`, each only when given.
  */
 export type TodoChange =
   | { action: 'add'; text: string; after?: string | null }
@@ -3796,7 +3971,8 @@ export type TodoChange =
   | { action: 'remove'; line: string }
   | { action: 'clear' }
   | { action: 'move'; line: string; to: number }
-  | { action: 'restore'; line: TodoLine; at: number };
+  | { action: 'restore'; line: TodoLine; at: number }
+  | { action: 'place'; line: string; done?: boolean; lane?: string | null; to?: number };
 
 /** A change an agent makes to a line it wrote on its own list: ticks it, unticks it, or takes it off. */
 export type AgentTodoChange = { action: 'tick'; line: string; done: boolean } | { action: 'remove'; line: string };
@@ -4545,7 +4721,7 @@ export type ArrangeLayout = (typeof ARRANGE_LAYOUTS)[number];
 /**
  * The kinds of a zone's items an arrange places, each as its zone's placements say (`Zone.placements`): an agent's notes,
  * files (documents, plans, images, link and issue cards), clocks the crew didn't make, to-do lists, queues, step
- * lists, stickies, shapes and text. A crew's own clocks go on the top row, as shells do, whatever their placement.
+ * lists, stickies, shapes and text. A crew's own clocks go in the zone's top row whatever their placement.
  */
 export const ARRANGE_ITEM_KINDS = ['notes', 'files', 'clocks', 'todos', 'queues', 'steps', 'stickies', 'shapes', 'text'] as const;
 export type ArrangeItemKind = (typeof ARRANGE_ITEM_KINDS)[number];
@@ -4553,8 +4729,10 @@ export type ArrangeItemKind = (typeof ARRANGE_ITEM_KINDS)[number];
 /**
  * Where an arrange puts the items of a kind: `cluster`, beside the agent they belong to (in its lane, after its tiles;
  * the lead's in the block beside the crew), or in the sidebar when none in the zone does; `sidebar`, in one column down
- * the zone's right, past the lanes; `top`, in a row under the top row of the lead, the shells and the clocks, above the
- * lanes (in columns, the column after the top row's, left of the lanes); `stay`, left where they are, as everything is that the user dragged.
+ * the zone's right, past the lanes; `top`, clocks, queues and to-do lists in the zone's top row along its top edge, above
+ * everything else, and the other kinds in a row under the top row of the lead and the shells, above the lanes (in
+ * columns, the column after the top row's, left of the lanes); `stay`, left where they are, as everything is that the
+ * user dragged.
  */
 export const ARRANGE_PLACEMENTS = ['cluster', 'sidebar', 'top', 'stay'] as const;
 export type ArrangePlacement = (typeof ARRANGE_PLACEMENTS)[number];
@@ -5822,10 +6000,37 @@ export interface IntakeReplayChange {
   after: IntakeDryEnd;
 }
 
+/** Who wrote a script step's script as it is: the user, or Claude (an agent). */
+export type IntakeScriptAuthor = 'you' | 'claude';
+
+/**
+ * What a script step answered for one of the flow's last items, with the change: an answer, or "not sure", and why.
+ * `answer` is null when the daemon couldn't run the script on it: the step would fail, and hold the item.
+ */
+export interface IntakeScriptTry {
+  itemId: string;
+  title: string;
+  answer: string | null;
+  reason: string;
+}
+
+/**
+ * A script step a change writes or rewrites: its script as a line diff (`"  "` both, `"- "` taken out, `"+ "` put in)
+ * from the script as the user last kept it, and what the new script answers for the flow's last items.
+ */
+export interface IntakeScriptChange {
+  nodeId: string;
+  name: string;
+  diff: string[];
+  tried: IntakeScriptTry[];
+}
+
 /** A change run on the flow's last items (at most `INTAKE_REPLAY_ITEMS`), now and changed: how many, and those that end elsewhere. */
 export interface IntakeReplay {
   items: number;
   changed: IntakeReplayChange[];
+  /** The script steps the change writes, each with its diff and its tries; none when it writes no script. */
+  scripts?: IntakeScriptChange[];
 }
 
 /**
@@ -6293,6 +6498,11 @@ export interface DaemonMethods {
    * size.
    */
   'zone.update': { params: { id: string } & ZoneLayout & { lanes?: ZoneLayout | null }; result: Zone };
+  /**
+   * Sets what the user placed in a zone's clusters in one cluster style (`Zone.clusterPlaces`), or clears it with null:
+   * Tidy, or Re-sort. Fails with `invalidParams` for an unknown id, or places that aren't places.
+   */
+  'zone.placeClusters': { params: { id: string; style: ClusterStyle; places: ClusterPlaces | null }; result: Zone };
   /**
    * Removes a zone that has nothing in it. Fails with `invalidParams` for an unknown id, or a zone that still has agents.
    * No app surface calls it: the app deletes a zone with `zone.dissolve`. It stays as the daemon's own seam, which its
@@ -7417,21 +7627,39 @@ export interface DaemonMethods {
   'boards.reorder': { params: { ids: string[] }; result: Board[] };
   /** Mutes or unmutes a board, for this viewer only. */
   'boards.setMuted': { params: { id: string; muted: boolean }; result: Board };
-  /** Marks a board paused, or running again. */
+  /**
+   * Pauses a board, or resumes it. A pause pauses each of its agents as its turn ends, as `agent.pause` would, forcing
+   * none: one waiting on the user stays until it is answered. Its clocks skip each fire time until it resumes. A resume
+   * wakes the agents the pause paused, and no others, and its clocks fire again from their next fire time.
+   */
   'boards.setPaused': { params: { id: string; paused: boolean }; result: Board };
+  /** What pausing a board would do now: its agents that pause at once, at their turn's end, or once answered, and its clocks. */
+  'boards.pausePreview': { params: { id: string }; result: BoardPausePreview };
   /** Records that the user opened a board: its `lastOpenedAt`, and the board the app opens on next (`lastBoard`). */
   'boards.open': { params: { id: string }; result: Board };
   /**
-   * Deletes a board with its zones and items. Fails with `BOARDS_ERROR.lastBoard` for the only board, and
-   * `BOARDS_ERROR.notEmpty` while an agent or a shell is on it.
+   * Deletes a board with its zones and items; with `move` or `close`, its agents and shells move or close first
+   * (`DeleteBoardParams`). Fails with `BOARDS_ERROR.lastBoard` for the only board, and `BOARDS_ERROR.notEmpty` while an
+   * agent or a shell is on it, running or not, unless the call says `move` or `close`.
    */
-  'boards.delete': { params: { id: string }; result: null };
+  'boards.delete': { params: DeleteBoardParams; result: DeleteBoardResult };
+  /**
+   * Puts back a board an undoable delete has hidden but not yet removed, by its `undo`, and shows it again if it was the
+   * one shown. Fails with `invalidParams` once it is gone.
+   */
+  'boards.undoDelete': { params: { undo: string }; result: Board };
   /**
    * Moves zones (with their tiles and items), agents (with their tabs), shells and items to another board, keeping
    * their places. A tile or item moved without its zone leaves it. Fails with `BOARDS_ERROR.crossesBoards`, moving
    * nothing, when a connector or flow edge would join two boards.
    */
-  'boards.moveItems': { params: MoveToBoardParams; result: { moved: number } };
+  'boards.moveItems': { params: MoveToBoardParams; result: MoveToBoardResult };
+  /**
+   * Puts back a recent move by its `undo`: each row's board, zone and place, and the lines it removed. Fails with
+   * `BOARDS_ERROR.crossesBoards`, changing nothing and keeping the undo, while a line drawn since would join two boards:
+   * it never removes one.
+   */
+  'boards.undoMove': { params: { undo: string }; result: UndoMoveResult };
   /** The items on one board, lowest `z` first: the main board's unless `huddle` names a huddle chat's (`ListItemsParams`). */
   'item.list': { params: ListItemsParams | undefined; result: BoardItem[] };
   /** Adds an item on top of the others. Fails with `invalidParams` for an unknown kind or zone, or a size under 1. */
@@ -7711,8 +7939,10 @@ export const BOARDS_ERROR = {
   lastBoard: -32030,
   /** Agents or shells are on the board: move or close them first. */
   notEmpty: -32031,
-  /** The move would leave a connector or a flow edge joining two boards. */
+  /** The move, or its undo, would leave a connector or a flow edge joining two boards. */
   crossesBoards: -32032,
+  /** The move would take or remove other than its `expect` said: what is on the board changed since its dry run. */
+  changed: -32033,
 } as const;
 
 /** Errors of the `board.*` methods, which the agent-facing CLI and MCP call (ADR-0010). */

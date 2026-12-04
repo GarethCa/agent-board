@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createElement, createRef } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -63,6 +65,15 @@ describe("an agent's expanded tile, drawn as its pop-up", () => {
     const html = draw();
     expect(html).not.toContain('data-testid="agent-popup-tabs"');
     expect(html).not.toContain('data-testid="agent-popup-split"');
+  });
+
+  // An expanded tile renders nothing until its view settings load, so what it gives its view is read from its source.
+  it("gives a huddle's view a tab for each helper and no board, so it has no Board tab, as its pop-up has", () => {
+    const source = readFileSync(join(import.meta.dirname, 'ExpandedTile.tsx'), 'utf8');
+    const view = /<AgentView\b([\s\S]*?)\/>\s*\) :/.exec(source)?.[1] ?? '';
+    expect(view).toContain('everyHelper');
+    expect(view).toContain('splitting={NO_SPLIT}');
+    expect(view).not.toMatch(/\bboard=/);
   });
 
   it("puts its body in the tile's, which the board neither drags nor pans", () => {

@@ -122,6 +122,7 @@ export const SETTINGS_CONTROLS: readonly SettingsControl[] = [
   { id: 'agentNoteLook', label: 'How a note an agent writes looks', home: 'board.notes', classicOnly: true, also: 'document terminal card' },
   { id: 'dock', label: 'Dock', home: 'board.opening', also: 'minimised windows pin pinned off hide taskbar' },
   { id: 'arrangeSpacing', label: 'Arrange spacing', home: 'board.tidying', also: 'tidy gap layout' },
+  { id: 'clusterLayout', label: 'Cluster layout', home: 'board.tidying', also: 'clusters islands grid rows pins pinned re-sort blocks' },
   { id: 'opensOn', label: 'Agent windows open on', home: 'agents.chat', simplifiedOnly: true, also: 'chat terminal timeline view default open' },
   { id: 'conversationAs', label: 'Show the conversation as', home: 'agents.chat', simplifiedOnly: true, also: 'terminal style timeline rail tui transcript' },
   { id: 'chatStyle', label: 'Style', home: 'agents.chat', also: 'cards timeline rail status line conversation' },

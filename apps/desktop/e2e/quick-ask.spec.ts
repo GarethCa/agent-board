@@ -112,7 +112,7 @@ test('two questions in words each start empty, and ↵ on ⋯ opens its menu rat
 
     // On the answers, ↵ on ⋯ is ⋯'s: its menu opens, and nothing is sent.
     await expect(quickAsk(window).getByTestId('quick-ask-send')).toContainText('Send 2 answers');
-    await quickAsk(window).getByRole('button', { name: 'More' }).focus();
+    await quickAsk(window).getByRole('button', { name: 'More', exact: true }).focus();
     await window.keyboard.press('Enter');
     await expect(window.getByRole('menuitem', { name: /Put on the board/ })).toBeVisible();
     await window.keyboard.press('Escape');
@@ -126,7 +126,7 @@ test('⋯ › Put on the board turns the ask into a steps card, whose Send answe
     await chip(window).click();
     await window.keyboard.press('1');
 
-    await quickAsk(window).getByRole('button', { name: 'More' }).click();
+    await quickAsk(window).getByRole('button', { name: 'More', exact: true }).click();
     await window.getByRole('menuitem', { name: /Put on the board/ }).click();
     const card = window.getByTestId('steps-card');
     await expect(card).toBeVisible();

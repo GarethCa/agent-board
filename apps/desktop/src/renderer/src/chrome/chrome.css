@@ -126,8 +126,23 @@
 .board-menu-logo {
   width: var(--size-logo);
   height: var(--size-logo);
-  margin: 0 var(--space-1) 0 var(--space-0-5);
   pointer-events: none;
+}
+
+/* The app's mark is a button: it opens the Boards home. */
+.board-menu-logo-button {
+  display: inline-flex;
+  margin: 0 var(--space-1) 0 var(--space-0-5);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: pointer;
+}
+
+.board-menu-logo-button:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: var(--focus-ring-offset);
 }
 
 /* The app's mark (BrandMark): the desk-blue one, or the dark colourway in any dark theme. */
@@ -152,10 +167,11 @@
 }
 
 .board-menu-title {
-  margin: 0;
+  overflow: hidden;
   font-family: var(--font-wordmark);
   font-size: var(--font-size-md);
-  font-weight: var(--weight-semibold);
+  max-width: calc(var(--space-24) * 2);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -235,6 +251,47 @@
   flex: 1;
 }
 
+/* The board shown, after the logo: its dot, its name and a caret, which open the board menu. Its padding is the island's
+   own gap, so the name sits with the logo and the daemon's dot, not apart in a pill of its own. */
+.board-menu .board-menu-board.ui-button {
+  gap: var(--space-1-5);
+  padding-inline: var(--space-1);
+  font-weight: var(--weight-semibold);
+}
+
+.board-dot {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-swatch);
+  height: var(--size-swatch);
+  border-radius: var(--radius-pill);
+  background: var(--board-color);
+  color: var(--on-accent);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+}
+
+/* A light board colour, such as amber or green, takes dark ink so its letter reads (BoardDot). */
+.board-dot[data-ink='dark'] {
+  color: var(--on-light-fill);
+}
+
+/* The board's default repo, a quiet chip beside its name. */
+.board-menu-repo {
+  max-width: calc(var(--space-24) + var(--space-6));
+  overflow: hidden;
+  padding: var(--space-0-5) var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: var(--tag);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .board-menu-swatch {
   flex: none;
   width: var(--size-swatch-sm);
@@ -248,6 +305,296 @@
   flex-wrap: wrap;
   gap: var(--space-1);
   margin-top: var(--space-1-5);
+}
+
+/* The board menu's first section, Boards: a head with All boards and its key, a row per board, then its actions. Its
+   head holds a button of its own, so it is not a Section, whose whole head is one. */
+/* Its rows and actions keep the inset of a section's body, so they line up with the zones below. */
+.board-menu-boards {
+  padding: 0 var(--space-2) var(--space-2-5) var(--space-3-5);
+  border-bottom: 1px solid var(--separator);
+}
+
+/* Its head matches a section's head: the board icon stands where their chevron is, and the label is the same. */
+.board-menu-boards-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-75);
+  height: var(--control-section);
+  margin-left: calc(var(--space-2-5) - var(--space-3-5));
+  padding-right: var(--space-1);
+}
+
+.board-menu-boards-icon {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--muted);
+}
+
+/* All boards and its key: opens the Boards home. */
+.board-menu-boards .board-menu-all-boards {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-medium);
+}
+
+.board-menu-boards .board-menu-all-boards:hover {
+  color: var(--text);
+}
+
+/* A board's row: a grip shown under the pointer, the row that shows the board, and its ⋯ shown under the pointer or
+   the focus. */
+.board-menu-board-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  border-radius: var(--radius-item);
+}
+
+.board-menu-board-row .board-menu-board-open {
+  flex: 1;
+  min-width: 0;
+}
+
+.board-menu-board-row .ui-row-name {
+  flex: 1;
+}
+
+/* The grip stands in the section's left padding, so a board's dot lines up with a zone's swatch. */
+.board-menu-grip {
+  position: absolute;
+  left: calc(-1 * var(--icon-xs));
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  color: var(--muted);
+  cursor: grab;
+  opacity: 0;
+}
+
+.board-menu-board-more {
+  flex: none;
+  opacity: 0;
+}
+
+.board-menu-board-row:is(:hover, :focus-within, [data-preview='hover']) :is(.board-menu-grip, .board-menu-board-more),
+.board-menu-board-more[aria-expanded='true'] {
+  opacity: 1;
+}
+
+/* The board shown: an accent wash and its name in the accent. */
+.board-menu-board-row[data-current] {
+  background: var(--accent-soft);
+}
+
+.board-menu-board-row[data-current] .board-menu-board-name {
+  color: var(--accent-ink);
+  font-weight: var(--weight-bold);
+}
+
+.board-menu-board-row[data-current] button.ui-row:is(:hover, [data-preview='hover']) {
+  background: transparent;
+}
+
+.board-menu-tick {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--accent-ink);
+}
+
+/* A muted board: a bell crossed out, and its count grey (the badge's neutral tone). */
+.board-menu-muted {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  color: var(--muted);
+}
+
+.board-menu-paused svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.board-menu-board-row[data-paused] .board-dot {
+  opacity: 0.5;
+}
+
+/* A muted or paused board steps back: its name is muted, unless it is the board shown. */
+.board-menu-board-row:is([data-muted], [data-paused]):not([data-current]) .board-menu-board-name {
+  color: var(--muted);
+}
+
+/* Dragging a row: the row dragged fades, and the row it would drop on is marked by a line above it. */
+.board-menu-board-row[data-dragging] {
+  opacity: 0.5;
+}
+
+.board-menu-board-row[data-over] {
+  box-shadow: inset 0 var(--focus-ring-width) 0 var(--accent);
+}
+
+/* The island's board name, being renamed in place. */
+.board-menu .board-menu-board-renaming {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding-inline: var(--space-1);
+}
+
+/* Board settings: the sheet's title with the board's mark, the colours in a row, and its default place. */
+.board-settings-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Pause board's confirm (Boards, Direction A): what the pause does, its counts in the text's own colour. */
+.pause-board-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.pause-board-title svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+
+.pause-board-line {
+  color: var(--muted);
+}
+
+.pause-board-count {
+  color: var(--text);
+}
+
+.pause-board-clock {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  vertical-align: -1px;
+}
+
+/*
+ * A paused board's bar: under the top islands, centred on the board, where the restart toast sits (`--toolbar-row` when
+ * the toolbar takes a row of its own). It stays while the board is paused; Resume is its one action.
+ */
+.paused-bar {
+  position: absolute;
+  top: calc(var(--island-inset) + var(--island-height) + var(--space-2) + var(--toolbar-row, 0px));
+  left: calc((100% - var(--captain-push, 0px)) / 2);
+  z-index: var(--layer-chrome);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  /* One line, of a set height, so the restart banner can sit under it (app.css). */
+  box-sizing: border-box;
+  height: var(--size-paused-bar);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+  box-shadow: var(--shadow-island);
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
+.paused-bar-icon {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  color: var(--muted);
+}
+
+.board-settings-icon {
+  width: calc(var(--space-24) / 2);
+}
+
+/* Delete…'s confirm: what is on the board, and the board its agents move to. */
+.delete-board-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.delete-board-title svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+
+.delete-board-line {
+  color: var(--muted);
+}
+
+.delete-board-count {
+  color: var(--text);
+}
+
+.delete-board-move {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* A long board name gives way with an ellipsis, so the three actions stay on one row; the tooltip has it in full. */
+.delete-board-move-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.board-settings-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+/* The default repo and its folder: a label, the path, its × and, for the repo, Choose…, in columns so both × line up. */
+.board-settings-place-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2);
+}
+
+.board-settings-place-label {
+  grid-column: 1;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+.board-settings-place-grid .board-settings-path {
+  grid-column: 2;
+}
+
+.board-settings-clear {
+  grid-column: 3;
+}
+
+.board-settings-choose {
+  grid-column: 4;
+}
+
+.board-settings-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-settings-path[data-none] {
+  color: var(--muted);
+  font-family: var(--font-sans);
 }
 
 /* Quick settings: a segmented control and switches, one per row, each label at the leading edge. */
@@ -577,6 +924,36 @@
   height: var(--icon-xs);
 }
 
+/*
+ * While the top row's folds are measured (chrome-folds.ts), the right island takes its widest form, so the folds don't
+ * change as something comes to need you: the pill as wide as its widest words, and an empty count badge on the pill and
+ * the Captain button. Otherwise the pill fits its words and a count of none shows no badge.
+ */
+.board[data-folds~='widest'] .needs-you-words {
+  display: inline-grid;
+}
+
+.board[data-folds~='widest'] .needs-you-words::after {
+  grid-area: 1 / 1;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: attr(data-widest);
+}
+
+:is(.needs-you-count, .master-button-count)[data-none] {
+  display: none;
+}
+
+.board[data-folds~='widest'] :is(.needs-you-count, .master-button-count)[data-none] {
+  display: inline;
+  visibility: hidden;
+}
+
+.board[data-folds~='widest'] :is(.needs-you-count, .master-button-count)[data-none]::before {
+  content: '9';
+}
+
 .needs-you-dot {
   width: var(--size-dot-md);
   height: var(--size-dot-md);
@@ -601,6 +978,66 @@
   max-height: calc(100vh - var(--island-height) - var(--space-8));
   padding: 0;
   overflow: hidden;
+}
+
+/* "+N elsewhere": a quiet count of who waits on the other boards, in the waiting ink, beside the pill. */
+.needs-you-elsewhere.ui-button {
+  color: var(--state-waiting-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-popover.elsewhere-popover {
+  width: var(--size-inbox);
+  max-height: calc(100vh - var(--island-height) - var(--space-8));
+  padding: var(--space-2);
+  overflow-y: auto;
+}
+
+.elsewhere-head {
+  padding: var(--space-1) var(--space-1-5) var(--space-1-5);
+}
+
+.elsewhere-boards,
+.elsewhere-agents {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A board's waiting agents sit under it, indented past its dot. */
+.elsewhere-agents {
+  padding-left: calc(var(--size-swatch) + var(--space-2));
+}
+
+.elsewhere-agent .ui-row-name {
+  font-weight: var(--weight-medium);
+}
+
+.elsewhere-agent .ui-row-meta {
+  margin-left: auto;
+  font-family: var(--font-sans);
+}
+
+.elsewhere-rule {
+  margin: var(--space-1-5) 0;
+  border: 0;
+  border-top: 1px solid var(--separator);
+}
+
+/* A muted board reaches you no other way: greyed, with its bell crossed out. */
+[data-muted] > .elsewhere-board,
+[data-muted] > .inbox-other-board {
+  color: var(--muted);
+}
+
+[data-muted] > :is(.elsewhere-board, .inbox-other-board) .board-dot {
+  filter: grayscale(1);
+}
+
+.elsewhere-muted {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  color: var(--muted);
 }
 
 /* Beside it, quietly, the agents on a command (RunningCount): in their teal, never the needs-you look. */
@@ -1165,6 +1602,21 @@
 .spotlight-field-label[data-field='desc'] {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent-ink);
+}
+
+/* The board a row of another board is on: its name, tinted its colour. */
+.spotlight-board-chip {
+  flex: none;
+  max-width: 12em;
+  overflow: hidden;
+  padding: var(--space-0-5) var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--board-color) 12%, transparent);
+  color: color-mix(in srgb, var(--board-color) 60%, var(--text));
+  font-size: var(--font-size-badge);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .spotlight-act {
@@ -1915,11 +2367,13 @@
 }
 
 /*
- * Where the toolbar still can't sit clear of the islands either side, the row gives way in turn (chrome-folds.ts): the
- * board's name (its mark stays, and the name is still read out), then Classic's drawing tools fold into one Draw menu
- * (each tool keeps its key) and Draw drops its word, then Find (⌘K still opens it), then New agent's and Shell's words
- * (their names and tooltips say what they are), then Classic's Needs-you words (its dot still shows attention, and its
- * name and tooltip say them). Past those, the toolbar takes a row of its own under the islands (above).
+ * Where the toolbar can't sit clear of the islands either side, the row gives way in turn (chrome-folds.ts): first the
+ * board menu's island, Find's key hint and the app's mark with the repo chip (to keep the toolbar in the middle), then a
+ * long name cut short, the name (its dot
+ * stays, and the name is still read out), then the caret; then Classic's drawing tools fold into one Draw menu (each tool keeps its key) and Draw drops its word, then Find (⌘K
+ * still opens it), then New agent's and Shell's words (their names and tooltips say what they are), then Classic's
+ * Needs-you words (its dot still shows attention, and its name and tooltip say them). Past those, the toolbar takes a
+ * row of its own under the islands (above).
  */
 .create-toolbar-drawing {
   display: contents;
@@ -1945,6 +2399,22 @@
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+}
+
+/* First Find's key hint gives way (the magnifier stays), then the app's mark and the repo chip, as decoration; the
+   board's name stays. */
+.board[data-folds~='hint'] .board-menu-find .ui-kbd,
+.board[data-folds~='mark'] :is(.board-menu-logo-button, .board-menu-repo) {
+  display: none;
+}
+
+/* Then a long name is cut short, before it goes; the caret stays beside the dot a while, so it still reads as a menu. */
+.board[data-folds~='name'] .board-menu-title {
+  max-width: var(--space-24);
+}
+
+.board[data-folds~='caret'] .board-menu-board > svg {
+  display: none;
 }
 
 .board[data-folds~='find'] .board-menu-find,
@@ -2440,4 +2910,317 @@
 
 .park-thought .spotlight-field {
   border-bottom: 0;
+}
+
+/* The board menu's Boards section and a board's settings sheet in the gallery (BoardsGallery.tsx), side by side. */
+.boards-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-6);
+  padding: var(--space-6);
+  background: var(--surface);
+}
+
+.ui-popover.boards-gallery-menu {
+  max-height: none;
+}
+
+.boards-gallery-sheet {
+  width: var(--size-dialog);
+}
+
+.boards-gallery-sheet-wide {
+  width: var(--size-dialog-wide);
+}
+
+/* The Boards home drawn open in the gallery (BoardsGallery.tsx). */
+.boards-home-gallery {
+  padding: var(--space-6);
+  background: var(--surface);
+}
+
+/* The Boards home (BoardsHome.tsx): every board as a card, in a grid, over the board. */
+.boards-home-asking {
+  flex: none;
+}
+
+.boards-home-search {
+  flex: 0 1 320px;
+  background: var(--raised);
+}
+
+.boards-home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--size-board-card), 1fr));
+  grid-auto-rows: 1fr; /* every row as tall as a card, so a New board alone in its row is a card's height */
+  align-content: start;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-4);
+  list-style: none;
+}
+
+.boards-home-none {
+  margin: 0;
+  padding: var(--space-6) var(--space-4);
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+}
+
+/* A card: the map, then the board's mark, name and count, then its repo and tally. Its ⋯ sits over the map's corner. */
+.boards-home-card {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-raised);
+}
+
+.boards-home-card[data-current='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.boards-home-card[data-dragging='true'] {
+  opacity: 0.5;
+}
+
+.boards-home-card[data-over='true'] {
+  border-color: var(--accent);
+}
+
+.boards-home-open {
+  display: grid;
+  gap: var(--space-1-5);
+  width: 100%;
+  padding: 0 0 var(--space-2-5);
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.boards-home-open:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.boards-home-map {
+  position: relative;
+  display: block;
+  height: var(--size-board-map);
+  overflow: hidden;
+  border-bottom: 1px solid var(--separator);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background-color: var(--sunken);
+  background-image: radial-gradient(circle, var(--surface-dot) 0.75px, transparent 1.35px);
+  background-size: var(--space-3) var(--space-3);
+}
+
+.boards-home-map svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: var(--space-2);
+}
+
+.boards-home-map-zone {
+  fill: color-mix(in srgb, var(--zone-color) var(--zone-fill-mix), transparent);
+  stroke: color-mix(in srgb, var(--zone-color) var(--zone-edge-mix), transparent);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.boards-home-map-tile {
+  fill: var(--board-map-tile);
+  stroke: var(--board-map-tile-edge);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.boards-home-map-tile[data-waiting='true'] {
+  fill: var(--warning-soft);
+  stroke: var(--warning);
+  stroke-width: 2px;
+}
+
+/* A paused board's map, veiled, saying how many agents rest on it. */
+.boards-home-veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  background: color-mix(in srgb, var(--sunken) 80%, transparent);
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-medium);
+}
+
+/* An empty board's map says so, rather than look not loaded yet. */
+.boards-home-map-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+.boards-home-veil svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.boards-home-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0 var(--space-3);
+}
+
+.boards-home-name-wrap {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* A long name ends in an ellipsis before the count. */
+.boards-home-name {
+  display: block;
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A muted or paused board steps back, as in the board menu: its name is muted, unless it is the board shown. */
+.boards-home-card:is([data-muted], [data-paused]):not([data-current]) .boards-home-name {
+  color: var(--muted);
+}
+
+.boards-home-card[data-paused] .board-dot {
+  opacity: 0.5;
+}
+
+.boards-home-paused svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.boards-home-count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.boards-home-count .ui-badge[data-quiet='true'] {
+  background: none;
+  color: var(--muted);
+}
+
+.boards-home-muted {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--muted);
+}
+
+.boards-home-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--size-pill); /* the repo chip's height, so a card's tally lines up with its neighbours' */
+  padding: 0 var(--space-3);
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+.boards-home-repo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  height: var(--size-pill);
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  color: var(--text-soft);
+}
+
+/* A long repo name ends in an ellipsis inside its chip. */
+.boards-home-repo-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.boards-home-repo svg {
+  flex: none;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.boards-home-tally {
+  flex: none;
+}
+
+/* The ⋯, over the map's top right corner: shown under the pointer, on the focus, or while its menu is open. */
+.boards-home-more {
+  position: absolute;
+  top: var(--space-1-5);
+  right: var(--space-1-5);
+  background: var(--raised);
+  opacity: 0;
+}
+
+.boards-home-card:is(:hover, :focus-within) .boards-home-more,
+.boards-home-more[data-state='open'] {
+  opacity: 1;
+}
+
+/* The last card: a dashed New board. */
+.boards-home-new {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+  width: 100%;
+  height: 100%;
+  min-height: var(--size-board-map);
+  border: 1px dashed var(--control-edge);
+  border-radius: var(--radius-card);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.boards-home-new:hover {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.boards-home-new:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.boards-home-new svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
 }

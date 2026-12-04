@@ -40,9 +40,10 @@ for (const { design, opener, shot, narrow } of DESIGNS) {
   }
 }
 
-// Narrower, Classic's toolbar can't keep clear of the islands either side, so its drawing tools fold into one Draw menu
-// rather than the islands meeting, and then words give way: every tool is still a click or a Tab away. At 1100 px, at
-// 900 px with Draw open, and at 640 px, the narrowest the window goes.
+// Narrower, Classic's toolbar can't keep clear of the islands either side: the board menu's island gives way first, then
+// the drawing tools fold into one Draw menu rather than the islands meeting, and then words give way: every tool is
+// still a click or a Tab away. At 1100 px, where the island's folds may leave the tools room, at 900 px with Draw open,
+// and at 640 px, the narrowest the window goes.
 test('the classic toolbar folded into Draw, 1100, 900 and 640 px wide', async () => {
   needsBaselines('toolbar-classic-1100', 'toolbar-classic-900', 'toolbar-classic-640');
   const dataDir = tempDataDir();
@@ -59,8 +60,10 @@ test('the classic toolbar folded into Draw, 1100, 900 and 640 px wide', async ()
       });
     for (const width of [1100, 900, 640]) {
       await window.setViewportSize({ width, height: VIEWPORT.height });
-      await expect(draw).toBeVisible();
-      await expect(toolbar.getByRole('button', { name: 'Sticky note' })).toBeHidden();
+      if (width < 1100) {
+        await expect(draw).toBeVisible();
+        await expect(toolbar.getByRole('button', { name: 'Sticky note' })).toBeHidden();
+      }
       await expect.poll(async () => Math.min(...(await gaps())), { message: `the islands' room at ${width} px` }).toBeGreaterThanOrEqual(14);
       if (width === 900) {
         await draw.focus();

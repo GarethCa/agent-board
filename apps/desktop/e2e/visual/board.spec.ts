@@ -8,7 +8,7 @@ import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from 
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinNow, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
 import { showTethers, tokenOf, untilStill, withDaemon, zoomUntil } from '../board-helpers.ts';
-import { SHOT, needsBaselines, viewSettled, nodesStill, PACK_SHOTS, pinChatTimes } from './shared.ts';
+import { SHOT, needsBaselines, viewSettled, nodesStill, PACK_SHOTS, pinChatTimes, THEMES } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -565,7 +565,13 @@ test('linked sessions as one rail: a pair waiting for Send beside a one-way link
     await expect(token).toHaveAttribute('data-state', 'waiting');
     await window.getByRole('button', { name: /^Fit view/ }).click();
     await viewSettled(window);
+    /**
+     * The rail with nothing hovered or focused: the pointer off the toolbar, whose tools sit under it wherever the top row
+     * lays them, and no control keeping focus to show its tooltip, as one does once a dismissed toast hands focus on.
+     */
     const shoot = async (name: string) => {
+      await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2);
+      await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await pinRandomText(window);
       const restorePointer = await ignorePointer(window);
       await settle(window);
@@ -889,6 +895,72 @@ test("arrange places a zone's items beside their agent, down the side, or under 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/**
+ * A zone too narrow for its top row, with another zone to its right so a Tidy can't widen it: a clock and a queue with a
+ * long title on the first line, its to-do list wrapped onto a second, and its crew under the row with the lead expanded
+ * in place. Framed a step out from Fit view, so the zone's header shows below the toolbar.
+ */
+for (const design of ['classic', 'simplified'] as const) {
+  for (const { theme, suffix } of THEMES) {
+    test(`a narrow zone's top row wrapped onto two lines over its crew, the lead expanded in place under it, ${design}, ${theme}`, async () => {
+      const shot = `top-row-wrapped${design === 'simplified' ? '-simplified' : ''}${suffix}`;
+      needsBaselines(shot);
+      const { dir, repo, env } = scratch('orchestrate');
+      const dataDir = tempDataDir();
+      const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0', FAKE_HARNESS_PLAIN_CREW: '1' }, RENDER_ARGS, { design });
+      await listFinishedTurns(window);
+      try {
+        await window.setViewportSize(VIEWPORT);
+        await window.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' });
+        await pinFonts(window);
+        await pickFolderNext(app, repo);
+        await browseForZone(window);
+        await spawnAgent(window, 'monorepo', 'Lead two: Fix the flaky test');
+        if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+        await expect(tile(window)).toHaveCount(3, { timeout: 2 * TURN_MS });
+        for (const at of [0, 1, 2]) await expect(tile(window).nth(at)).toHaveAttribute('data-state', 'waiting', { timeout: 2 * TURN_MS });
+        const [zone] = await zones(window);
+        await withDaemon(dataDir, async (client) => {
+          const user = { kind: 'user' };
+          await client.call('clock.add', { place: { zoneId: zone!.id, x: zone!.x + 400, y: zone!.y + 500 }, data: { prompt: 'Check the nightly build' } });
+          await client.call('item.create', { kind: 'queue', zoneId: zone!.id, x: zone!.x + 40, y: zone!.y + 600, width: 330, height: 240, data: { title: 'Release blockers for the spring launch', madeBy: user, audience: 'user', noAgents: false, count: 0 } } as never);
+          // The row goes in the order its items were made, to the millisecond: the to-do list is made after the queue.
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          await client.call('item.create', { kind: 'todo', zoneId: zone!.id, x: zone!.x + 500, y: zone!.y + 700, width: 300, height: 196, data: { owner: user, lines: [] } } as never);
+          await client.call('zone.update', { id: zone!.id, x: zone!.x, y: zone!.y, width: 720, height: zone!.height });
+          await client.call('zone.addUnbound', { name: 'docs', x: zone!.x + 900, y: zone!.y, width: 400, height: 300 });
+          await client.call('orchestrator.arrange', { zoneId: zone!.id, all: true });
+        });
+        await nodesStill(window);
+        const orchestrator = window.locator('[data-testid="agent-tile"][data-orchestrator]');
+        await orchestrator.click({ position: { x: 4, y: 4 } });
+        await tileAction(orchestrator, 'Expand in place');
+        await expect(window.getByTestId('expanded-tile')).toHaveCount(1);
+        await window.evaluate(async () => {
+          const { agents } = globalThis.window.agentBoard;
+          const lead = (await agents.list()).find((agent) => agent.spawnedBy === null);
+          await agents.markSeen(lead!.sessionId);
+        });
+        await expect(window.locator('[data-testid="expanded-tile"][data-opening]')).toHaveCount(0);
+        await nodesStill(window);
+        await window.getByRole('button', { name: /^Fit view/ }).click();
+        await viewSettled(window);
+        await window.getByRole('button', { name: 'Zoom Out' }).click();
+        await viewSettled(window);
+        await pinRandomText(window);
+        const restorePointer = await ignorePointer(window);
+        await settle(window);
+        await expect.soft(window.locator('.board')).toHaveScreenshot(`${shot}.png`, { ...SHOT, mask: [screen(window)] });
+        await restorePointer();
+      } finally {
+        await app.close();
+        await removeDataDir(dataDir);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+}
 
 /**
  * Folded board objects beside a note, at the fitted zoom and zoomed far out: a queue (and one made twice its size by

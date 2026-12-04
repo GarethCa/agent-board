@@ -10,9 +10,10 @@ import type { ShelfViews } from '../../session/AgentShelves';
 import type { PaneRow } from '../../session/SessionBody';
 import { tabAtDigit } from '../../session/tabs';
 import { ACTIVITY_TAB, BOARD_TAB, helpersKeptKey, helpersOpenAtFirst, isViewKey, sidebarViews, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpViews, REVIEW_TAB, type PopUpRowTab, type PopUpView } from '../agent-popup';
-import { afterClose, closedView, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, steppedTab, viewRow, withKeptOrder, type KeptOrders, type RowKey } from '../popup-tab-row';
+import { afterClose, closedView, keptBeside, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, steppedTab, viewRow, withKeptOrder, type KeptOrders, type RowKey } from '../popup-tab-row';
 import { besideCandidates, canDropInSplit, dropAtEdge, dropInSplit, openSplit, selectInSplit, tabOnInSplit, type PopupSplit, type SplitSide } from '../popup-split';
 import type { BesideChoice } from '../menu-model';
+import { endedAs } from '../paused';
 import type { PopUpMenuHooks } from './AgentViewMenu';
 import { viewIcon } from './view-icon';
 
@@ -189,6 +190,7 @@ export function usePopUpRow({
   on,
   openAtFirst,
   huddle,
+  everyHelper = false,
   onPopped,
   root,
 }: {
@@ -199,6 +201,8 @@ export function usePopUpRow({
   on: string | undefined;
   openAtFirst: readonly string[];
   huddle: boolean;
+  /** A huddle's full view: every helper has a tab, a live one's with no ×, and none is kept between opens. */
+  everyHelper?: boolean;
   /** Brings forward a helper popped out into a window of its own, never drawn here as well. */
   onPopped(agent: Agent): void;
   root: RefObject<HTMLElement | null>;
@@ -210,9 +214,14 @@ export function usePopUpRow({
   // The views open, and a huddle's helpers with a tab: only the one it was opened on, at first; the rest open on demand.
   const [opened, setOpened] = useState<readonly string[]>(() => [...openAtFirst, ...helpersOpenAtFirst(on, helpers)]);
   const [kept, keep] = useKeptOrders();
+  // In a huddle's full view, the ended helpers whose tabs were closed: only their tabs go.
+  const [closedEnded, setClosedEnded] = useState<readonly string[]>([]);
+  // A closed helper that runs again is no longer closed: should it end again, its tab is back.
+  const runningAgain = closedEnded.filter((key) => helpers.some((each) => each.sessionId === key && endedAs(each) === undefined));
+  if (runningAgain.length > 0) setClosedEnded((before) => before.filter((key) => !runningAgain.includes(key)));
   const owner = huddle ? popUpRowOwner(own) : `agent:${own.sessionId}`;
   // A huddle's helpers open last time open again, kept beside its row's order; one closed since has no tab.
-  const helpersKey = huddle ? helpersKeptKey(own) : undefined;
+  const helpersKey = huddle && !everyHelper ? helpersKeptKey(own) : undefined;
   const keptHelpers = helpersKey === undefined ? [] : helpersOpenAtFirst(undefined, helpers, kept[helpersKey]);
   const keepHelpers = (next: readonly string[]) => {
     if (helpersKey !== undefined) keep(helpersKey, next);
@@ -221,7 +230,7 @@ export function usePopUpRow({
   const openViews = views.filter((view) => opened.includes(view.key));
   const open = openViews.map((view) => view.key);
   const openHelpers = [...opened, ...keptHelpers.filter((key) => !opened.includes(key))];
-  const row = rowOrder(popUpRow(own, helpers, openViews, { huddle, opened: openHelpers }), kept[owner]);
+  const row = rowOrder(popUpRow(own, helpers, openViews, { huddle, opened: openHelpers, everyHelper, closed: closedEnded }), kept[owner]);
   const order = row.map((each) => each.key);
   const showing = popUpTabOn(tab, agentTab, own, helpers, popped, open);
   const view = typeof showing === 'string' ? showing : undefined;
@@ -230,6 +239,8 @@ export function usePopUpRow({
   const pick = (key: string) => {
     const helper = helpers.find((each) => each.sessionId === key);
     if (helper !== undefined && popped.includes(helper.sessionId)) return onPopped(helper);
+    // A closed ended helper opened again (from Answer or Needs you) has its tab back.
+    if (closedEnded.includes(key)) setClosedEnded((before) => before.filter((each) => each !== key));
     if (key === active) return;
     const isView = views.some((each) => each.key === key);
     if (isView || helper !== undefined) setOpened((before) => openedView(before, key));
@@ -242,6 +253,12 @@ export function usePopUpRow({
   // Closing the tab that is on goes back to the one it came from, or its own; that one is on now, so nothing is
   // underlined, and a closed tab is never the one ⌘[ goes back to.
   const close = (key: string) => {
+    // In a huddle's full view a live helper's tab stays; an ended one's closes, and only its tab goes.
+    const helper = helpers.find((each) => each.sessionId === key);
+    if (everyHelper && helper !== undefined) {
+      if (endedAs(helper) === undefined) return;
+      setClosedEnded((before) => [...before, key]);
+    }
     if (key === active) {
       // A helper closed goes back to the chat under it, not to itself.
       const under = shown.sessionId === key ? own.sessionId : shown.sessionId;
@@ -274,7 +291,7 @@ export function usePopUpRow({
   const openReview = () => {
     if (views.some((each) => each.key === REVIEW_TAB)) pick(REVIEW_TAB);
   };
-  return { row, order, open, view, shown, active, from, pick, back, close, openReview, move: (key: string, index: number) => keep(owner, movedTab(order, key, index)), shelfViews, keysRef };
+  return { row, order, open, view, shown, active, from, pick, back, close, openReview, move: (key: string, index: number) => keep(owner, keptBeside(kept[owner], movedTab(order, key, index), [BOARD_TAB])), shelfViews, keysRef };
 }
 
 /**

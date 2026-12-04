@@ -9,6 +9,8 @@ import {
   type Zone,
   type ZoneBinding,
   type ZoneLayout,
+  type ClusterPlaces,
+  type ClusterStyle,
   type ZoneSettings,
   type ZoneSnapshot,
   type ZoneTracker,
@@ -99,6 +101,9 @@ export function registerZoneIpc(daemon: DaemonLink): void {
   });
   ipcMain.handle(ZONE_IPC.update, (_event, id: string, layout: ZoneLayout & { lanes?: ZoneLayout | null }) =>
     daemon.call('zone.update', { id, ...layout }),
+  );
+  ipcMain.handle(ZONE_IPC.placeClusters, (_event, id: string, style: ClusterStyle, places: ClusterPlaces | null) =>
+    daemon.call('zone.placeClusters', { id, style, places }),
   );
   ipcMain.handle(ZONE_IPC.configure, (_event, id: string, settings: Partial<ZoneSettings>) => {
     const { codexBypassHookTrust, trustsFolder, boardMcp, gateCommand, spacing, placements, layoutMode, layoutRule } = settings;

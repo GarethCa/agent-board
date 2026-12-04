@@ -25,6 +25,7 @@ import { BUILD } from './build';
 import { chromeOptions } from './chrome';
 import { chromeFor } from '../shared/traffic-lights';
 import { registerExternalIpc } from './external';
+import { registerBoardIpc } from './boards';
 import { registerConnectorIpc } from './connectors';
 import { registerFlowEdgeIpc } from './flow-edges';
 import { registerPullRequestIpc } from './pull-requests';
@@ -283,6 +284,7 @@ ipcMain.handle(DAEMON_IPC.restart, async (event, force: unknown): Promise<Restar
 });
 registerSessionIpc(daemon, () => ensureDaemon(daemonConnection));
 registerZoneIpc(daemon);
+registerBoardIpc(daemon);
 registerImageScheme();
 registerItemIpc(daemon, dataDir);
 registerConnectorIpc(daemon);

@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { plural } from './text-words.ts';
-import { BoardError, BoardRefs, callerHuddle, connectorLine, connectorsIn, connectorsOnHuddle, itemLine, itemPlace, readEveryBoard, huddleBoardName, REF_KINDS, resolveAgent, shapeSectionLines, zoneLine, type BoardSession, type BoardView, type ReadFace, type RefKind } from './board-ops.ts';
+import { BoardError, BoardRefs, callerHuddle, connectorLine, connectorsIn, connectorsOnHuddle, itemLine, itemPlace, readEveryBoard, readBoardList, resolveBoard, huddleBoardName, REF_KINDS, resolveAgent, shapeSectionLines, zoneLine, type BoardSession, type BoardView, type ReadFace, type RefKind } from './board-ops.ts';
 import { checkPlacements } from './params.ts';
 import {
   ARRANGE_BYS,
@@ -165,6 +165,41 @@ export async function moveTile(session: BoardSession, ref: string, options: Plac
   const target = layoutTarget(refs, ref, session.caller);
   const moved = await session.client.call('orchestrator.move', { token: session.token, target, ...placeOf(refs, options, session.caller) });
   return { text: `Moved ${label(refs, target)} ${itemPlace(refs, moved)} ${where(moved.x, moved.y)}.`, json: moved };
+}
+
+/**
+ * `move --board`: a zone with what is in it, or a tile or note, to another board, with its crew. It removes the
+ * connectors and edges that would join two boards, and says which, and how to put it all back. Running agents keep
+ * running.
+ */
+export async function moveToBoard(session: BoardSession, ref: string, boardText: string, face: 'cli' | 'mcp' = 'cli'): Promise<BoardView> {
+  const refs = new BoardRefs(await readEveryBoard(session.client));
+  const board = resolveBoard((await readBoardList(session)).boards, boardText);
+  const object = refs.resolve(ref, session.caller);
+  let named: string;
+  let asked: { zones?: string[]; agents?: string[]; shells?: string[]; items?: string[] };
+  if (object.kind === 'zone') {
+    named = `${refs.of('zone', object.zone.id)} ${object.zone.name}`;
+    asked = { zones: [object.zone.id] };
+  } else {
+    const target = layoutTarget(refs, ref, session.caller);
+    named = label(refs, target);
+    asked = { [`${target.kind}s`]: [target.id] };
+  }
+  const result = await session.client.call('boards.moveItems', { to: board.id, ...asked, crew: true, prune: true });
+  const more = result.moved - 1;
+  const lines = [`Moved ${named}${more > 0 ? ` and ${more} more` : ''} to ${board.name}.`];
+  if (result.crew.length > 0) lines.push(`Its crew went with it: ${result.crew.map((id) => label(refs, { kind: 'agent', id })).join(', ')}.`);
+  const pruned = [...result.pruned.edges.map((id) => refs.of('edge', id)), ...result.pruned.connectors.map((id) => refs.of('connector', id))];
+  if (pruned.length > 0) lines.push(`Removed ${pruned.join(', ')}, as ${pruned.length === 1 ? 'its ends are' : 'their ends are'} on two boards now.`);
+  if (result.undo !== null) lines.push(face === 'mcp' ? `To put it back: move with undo ${result.undo}.` : `To put it back: agent-board move --undo ${result.undo}`);
+  return { text: lines.join('\n'), json: { board: board.id, ...result } };
+}
+
+/** `move --undo`: puts back a move to another board; refused while a line drawn since would join two boards. */
+export async function undoMoveToBoard(session: BoardSession, undo: string): Promise<BoardView> {
+  const result = await session.client.call('boards.undoMove', { undo });
+  return { text: `Put back ${result.restored} on the boards they came from.`, json: result };
 }
 
 export interface ArrangeOptions {

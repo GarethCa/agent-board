@@ -72,6 +72,9 @@ export const KEYS = [
   // Getting round the board, and the keys that work anywhere.
   { id: 'move.spotlight', label: 'Jump to a session, zone or setting', section: 'move', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', code: 'KeyK', text: 'K' }] },
   { id: 'move.boardMenu', label: 'Board menu', section: 'move', scope: 'board', status: 'today', keys: [{ mod: 'command', key: '\\' }] },
+  { id: 'move.allBoards', label: 'All boards', section: 'move', scope: 'board', status: 'new', keys: [{ mod: 'command', shift: true, key: 'b', text: 'B' }] },
+  // The board's own ⌘1–9: in a session window, a pop-up or an expanded tile the focus is in, they pick its tabs first.
+  { id: 'move.board', label: 'Board 1–9, in your order', section: 'move', scope: 'board', status: 'new', keys: [{ mod: 'command', text: '1–9' }] },
   { id: 'move.select', label: 'Select and move', section: 'move', scope: 'board', status: 'today', keys: [bare('v')] },
   { id: 'move.box', label: 'Box select', section: 'move', scope: 'board', status: 'today', keys: [bare('b')] },
   { id: 'move.hand', label: 'Pan the board', section: 'move', scope: 'board', status: 'today', keys: [bare('h')] },
@@ -294,7 +297,7 @@ export function keyText(id: KeyId, isMac = mac): string {
 }
 
 /** A key press: its `key` where a chord goes by what it types, its `code` where it goes by the key's place. */
-type KeyPress = Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'> & { key?: string; code?: string };
+export type KeyPress = Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'> & { key?: string; code?: string };
 
 /** Whether `event` is `chord`. A chord written only (a range, a held key) is never pressed. */
 export function chordPressed(chord: Chord, event: KeyPress, isMac = mac): boolean {
@@ -318,7 +321,7 @@ export function chordPressed(chord: Chord, event: KeyPress, isMac = mac): boolea
   }
 }
 
-interface PressOptions {
+export interface PressOptions {
   isMac?: boolean;
   /** The "Extended keyboard shortcuts" setting, read from its store unless given. */
   extended?: boolean;

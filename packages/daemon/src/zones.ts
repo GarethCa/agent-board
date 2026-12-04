@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { gateCommandArgv } from './gate-rules.ts';
 import { runGit } from './git.ts';
 import { keyedQueue } from './keyed-queue.ts';
+import { clusterPlacesFrom, clusterPlacesParam } from './cluster-places.ts';
 import { freeTile, lanesInside } from './shelf-layout.ts';
 import { folderPath } from './repo-zone.ts';
 import { boardPlacer } from './boards.ts';
@@ -14,6 +15,8 @@ import {
   ARRANGE_SPACINGS,
   placementsFrom,
   ZONE_LAYOUT_MODES,
+  CLUSTER_STYLES,
+  NO_CLUSTER_PLACES,
   ZONE_LAYOUT_RULES,
   DEFAULT_ARRANGE_SPACING,
   DEFAULT_ZONE_SIZE,
@@ -45,6 +48,7 @@ type ZoneMethods = Pick<
   | 'zone.initRepo'
   | 'zone.setDefaultRepo'
   | 'zone.update'
+  | 'zone.placeClusters'
   | 'zone.configure'
   | 'zone.setLook'
   | 'zone.setTracker'
@@ -71,6 +75,8 @@ interface ZoneRow {
   spacing: ArrangeSpacing;
   /** `Zone.placements`, as JSON. */
   placements: string;
+  /** `Zone.clusterPlaces`, as JSON. */
+  cluster_places: string;
   layout_mode: ZoneLayoutMode;
   layout_rule: ZoneLayoutRule;
   /** Its lanes area (`Zone.lanes`): all four set, or all NULL for lanes that fill it. */
@@ -282,6 +288,7 @@ export function createZoneTable(
     lanes: rowLanes(row),
     handPlaced: row.layout_rule === 'off' ? [] : (selectHandPlaced.all(row.id) as { tile_key: string }[]).map((mark) => mark.tile_key),
     free: row.lanes_x === null ? [] : (selectFree.all(row.id) as { tile_key: string }[]).map((mark) => mark.tile_key),
+    clusterPlaces: clusterPlacesFrom(row.cluster_places),
     folded: row.folded === 1,
     tracker:
       row.tracker_provider === null || row.tracker_scope === null
@@ -423,6 +430,7 @@ export function zoneHandlers<Context>(
   const updateLayout = db.prepare('UPDATE zones SET x = ?, y = ?, width = ?, height = ? WHERE id = ?');
   const boardThere = db.prepare('SELECT 1 FROM boards WHERE id = ?');
   const updateLanes = db.prepare('UPDATE zones SET lanes_x = ?, lanes_y = ?, lanes_width = ?, lanes_height = ? WHERE id = ?');
+  const updateClusterPlaces = db.prepare('UPDATE zones SET cluster_places = ? WHERE id = ?');
   const updateName = db.prepare('UPDATE zones SET name = ? WHERE id = ?');
   const updateColor = db.prepare('UPDATE zones SET color = ? WHERE id = ?');
   const updateFillOpacity = db.prepare('UPDATE zones SET fill_opacity = ? WHERE id = ?');
@@ -564,6 +572,15 @@ export function zoneHandlers<Context>(
       }
       // Lanes that fill the zone leave it no free area: its tiles are all laid out again, from wherever they are.
       if (kept === null) zones.dropFree(id);
+      return changed(id);
+    },
+    'zone.placeClusters': (params) => {
+      const fields = paramsObject(params);
+      const id = stringParam(fields, 'id');
+      const style = oneOf(fields, 'style', CLUSTER_STYLES);
+      const places = clusterPlacesParam(fields, 'places');
+      const kept = zones.get(id).clusterPlaces;
+      updateClusterPlaces.run(JSON.stringify({ ...kept, [style]: places ?? NO_CLUSTER_PLACES }), id);
       return changed(id);
     },
     'zone.configure': (params) => {

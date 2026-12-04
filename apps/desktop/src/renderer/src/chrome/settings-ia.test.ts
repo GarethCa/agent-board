@@ -38,6 +38,8 @@ describe('the Settings window’s groups', () => {
       'clickOpens',
       'connections',
       'arrangeSpacing',
+      // Added since: how zones in clusters draw them.
+      'clusterLayout',
       'dock',
       'agentNoteLook',
       // Added since: whether docs agents show are put on the board.

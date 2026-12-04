@@ -26,6 +26,19 @@ const NONE_PUT: ReadonlySet<string> = new Set();
 const NO_SIZES: TileSizes = {};
 
 /**
+ * `shown` with each of `ids` marked to ease to where it is drawn: never one being resized, whose edge stays under the
+ * pointer.
+ */
+export function withEasing(shown: BoardNode[], ids: ReadonlySet<string>): BoardNode[] {
+  if (ids.size === 0) return shown;
+  return shown.map((node) =>
+    ids.has(node.id) && node.resizing !== true
+      ? { ...node, className: node.className === undefined ? DISPLACED_CLASS : `${node.className} ${DISPLACED_CLASS}` }
+      : node,
+  );
+}
+
+/**
  * `nodes` as the board draws them with `expanded` open, each pair in `overlapsAllowed` free to overlap and each of
  * `crews` moved as one, each of `pinned` kept where it is (`displaced`), the ones moved, and for a moment the ones going back, marked to ease there. While a drag or resize
  * is under way, everything starts from where it was drawn as it began (`held`), so starting one moves nothing. The
@@ -83,12 +96,5 @@ export function useDisplaced(
     return () => clearTimeout(timer);
   }, [returning]);
 
-  return useMemo(() => {
-    if (moved.size === 0 && returning.size === 0) return shown;
-    return shown.map((node) =>
-      moved.has(node.id) || returning.has(node.id)
-        ? { ...node, className: node.className === undefined ? DISPLACED_CLASS : `${node.className} ${DISPLACED_CLASS}` }
-        : node,
-    );
-  }, [shown, moved, returning]);
+  return useMemo(() => withEasing(shown, new Set([...moved, ...returning])), [shown, moved, returning]);
 }

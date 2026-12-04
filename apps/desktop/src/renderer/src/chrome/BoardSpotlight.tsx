@@ -1,15 +1,25 @@
-import type { Ref } from 'react';
-import type { Agent, Shell, Zone } from '@agent-board/daemon/protocol';
+import { useEffect, useRef, useState, type Ref } from 'react';
+import type { Agent, Board, Shell, Zone } from '@agent-board/daemon/protocol';
 import { useBoardCommands, type TileRef } from '../board/commands';
 import { useViewSettings } from '../board/view-settings';
 import { shownWindow } from '../windows/session-windows';
 import { useSessionWindows } from '../windows/SessionWindows';
 import { requestTab } from '../session/tab-request';
 import { rowKeyOf, Spotlight, surfaceOfSubject, windowTargetOf, type SpotlightHandle, type SpotlightPlace } from './Spotlight';
-import type { BoardSubject } from './spotlight-results';
+import { boardOfSubject, type BoardSubject } from './spotlight-results';
 import { useHuddleItems } from './huddle-items';
 
-import { boardPlace, expandedPlace, pickLanding, popUpPick, popUpPlace, tabHostOf, type BoardContext } from './board-spotlight';
+import { useToast } from '../ui';
+import { boardPlace, boardToPickOn, expandedPlace, pendingPickStep, pickLanding, popUpPick, popUpPlace, SWITCH_WAIT_MS, tabHostOf, type BoardContext, type PendingPick } from './board-spotlight';
+
+/** A pick on another board, done as picked once that board is shown. */
+interface Pending extends PendingPick {
+  boardName: string;
+  subject: BoardSubject;
+  open: boolean;
+  windowedRow: boolean;
+  beside: boolean;
+}
 
 /** The tile a session row is about, or undefined for a zone. */
 const tileOf = (subject: BoardSubject): TileRef | undefined =>
@@ -24,10 +34,35 @@ const tileOf = (subject: BoardSubject): TileRef | undefined =>
  * from the board in its agent's window, else a window of its own; ⇧↵ opens a session, pull request or page beside the
  * session in view, in a pane of its own. Under the pop-up setting (the default) a Windows group row of an agent is its
  * own row, so a pick off a session window never opens the agent's window; in a session window, a pick switches it.
+ *
+ * It finds every board's sessions, zones and items (`zones` is every board's), and the boards. A row of another board
+ * switches to that board, and once it is shown, does there what ↵ does on the board: the view flies to the tile, zone
+ * or item (⌘↵ opens the tile), whatever view ⌘K was pressed in. A Windows group row of another board's session
+ * switches nothing: its window comes back over the board shown, or forward in its OS window.
  */
-export function BoardSpotlight({ ref, agents, shells, zones }: { ref?: Ref<SpotlightHandle>; agents: readonly Agent[]; shells: readonly Shell[] | undefined; zones: readonly Zone[] }) {
+export function BoardSpotlight({
+  ref,
+  agents,
+  shells,
+  zones,
+  board: shownBoard,
+  boards,
+  onOpenBoard,
+  onNewBoard,
+}: {
+  ref?: Ref<SpotlightHandle>;
+  agents: readonly Agent[];
+  shells: readonly Shell[] | undefined;
+  zones: readonly Zone[];
+  board?: Board;
+  boards: readonly Board[];
+  onOpenBoard(board: Board): void;
+  onNewBoard(): void;
+}) {
   const sessionWindows = useSessionWindows();
   const board = useBoardCommands();
+  const [pending, setPending] = useState<Pending>();
+  const toasts = useToast();
   const { clickOpens } = useViewSettings();
   const huddleItems = useHuddleItems(agents);
 
@@ -44,8 +79,22 @@ export function BoardSpotlight({ ref, agents, shells, zones }: { ref?: Ref<Spotl
     return expandedPlace(nodeId, id);
   };
 
+  /** Whether the session a row is about is out in an OS window of its own. */
+  const popped = (subject: BoardSubject): boolean => {
+    const target = windowTargetOf(subject);
+    return target !== undefined && sessionWindows.windows.some((entry) => entry.id === target.id && entry.placement === 'popped');
+  };
+
   const onPick = (context: BoardContext, subject: BoardSubject, open: boolean, windowedRow: boolean, beside: boolean): boolean => {
     const { windowed } = pickLanding(clickOpens, context.kind, { agent: subject.kind === 'agent', windowedRow });
+    const home = boardOfSubject(subject, { zones, board: shownBoard?.id, agents });
+    const other = boards.find((each) => each.id === boardToPickOn(home, shownBoard?.id, boards, windowed));
+    if (other !== undefined) {
+      if (context.kind === 'popup') board.closePopUp();
+      setPending({ boardId: other.id, boardName: other.name, from: shownBoard?.id, until: Date.now() + SWITCH_WAIT_MS, subject, open, windowedRow, beside });
+      onOpenBoard(other);
+      return true;
+    }
     if (context.kind === 'popup') {
       const agent = popUpPick(subject, windowed);
       if (agent !== undefined && board.popUpIn({ kind: 'agent', id: agent })) return true;
@@ -87,13 +136,46 @@ export function BoardSpotlight({ ref, agents, shells, zones }: { ref?: Ref<Spotl
     if (context.kind !== 'window') return open ? board.openTile(tile) : board.showTile(tile, { focus: true });
     // Out in an OS window of its own, it comes forward there, and the view here stays as it was: it can't show it.
     const target = windowTargetOf(subject)!;
-    if (sessionWindows.windows.some((entry) => entry.id === target.id && entry.placement === 'popped')) {
+    if (popped(subject)) {
       sessionWindows.show(target);
       return true;
     }
     sessionWindows.switchTo(context.id, target);
     return true;
   };
+
+  // Once the board picked on is shown, and a frame after the switch has moved its view, the pick is done there as
+  // picked, tried again each frame while its tiles load. It is dropped if another board is shown first, and given up,
+  // with a toast, once its time runs out (the switch failed, or the tile never drew).
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
+  const toastsRef = useRef(toasts);
+  toastsRef.current = toasts;
+  useEffect(() => {
+    if (pending === undefined) return;
+    const giveUp = () => {
+      setPending(undefined);
+      toastsRef.current.show({ id: 'spotlight pick on another board', tone: 'error', message: `Could not show that on ${pending.boardName}` });
+    };
+    const step = pendingPickStep(pending, shownBoard?.id, Date.now());
+    if (step === 'drop') {
+      if (Date.now() >= pending.until) giveUp();
+      else setPending(undefined);
+      return;
+    }
+    if (step === 'wait') {
+      const timer = setTimeout(giveUp, pending.until - Date.now());
+      return () => clearTimeout(timer);
+    }
+    let frame = 0;
+    const attempt = () => {
+      if (pickRef.current({ kind: 'board' }, pending.subject, pending.open, pending.windowedRow, pending.beside)) setPending(undefined);
+      else if (Date.now() >= pending.until) giveUp();
+      else frame = requestAnimationFrame(attempt);
+    };
+    frame = requestAnimationFrame(() => (frame = requestAnimationFrame(attempt)));
+    return () => cancelAnimationFrame(frame);
+  }, [pending, shownBoard?.id]);
 
   /** The zone of the session the view in focus shows, for a new agent named from there. */
   const zoneOf = (context: BoardContext): string | null => {
@@ -115,6 +197,10 @@ export function BoardSpotlight({ ref, agents, shells, zones }: { ref?: Ref<Spotl
       canStartAgent={board.canStartAgent()}
       onNewAgent={(context, name) => board.newAgentNamed(name, zoneOf(context))}
       onCrew={(context, prefab, describe) => board.startCrew(prefab, zoneOf(context), describe)}
+      boards={boards}
+      board={shownBoard}
+      onBoard={onOpenBoard}
+      onNewBoard={onNewBoard}
     />
   );
 }

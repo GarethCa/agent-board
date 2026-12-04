@@ -13,7 +13,9 @@ import { useNeedsYouShows } from '../needs-you-setting';
 import { agentMenuEntries } from './agent-menu';
 import type { AgentTileMenuInput, ModelEntry, RelatedTile } from './menu-model';
 import type { TileData } from './tile';
+import { agentMoveRequest } from './move-to-board';
 import { useAgentMenuContext } from './use-agent-menu';
+import { MoveToBoardContext } from './use-move-to-board';
 
 /** What the board does to a tile, by its node id, for the tile's menu. */
 export interface TileMenuBoard {
@@ -83,6 +85,8 @@ export function useAgentTileMenu(nodeId: string, agent: Agent, links: TileLinks,
   const [, reread] = useReducer((reads: number) => reads + 1, 0);
   const context = useAgentMenuContext(agent, nodeId, rename);
   const board = useContext(TileMenuBoardContext);
+  const toBoard = useContext(MoveToBoardContext);
+  const moving = toBoard === undefined ? undefined : agentMoveRequest(agent);
   const commands = useBoardCommands();
   const reviews = useReviews();
   const review = agent.reviewOf === null ? undefined : roundsOf(reviews, agent.reviewOf).find((each) => each.reviewer === agent.sessionId);
@@ -102,6 +106,7 @@ export function useAgentTileMenu(nodeId: string, agent: Agent, links: TileLinks,
       ...(pinned === undefined ? {} : { leadPin: { pinned, toggle: () => board.setLeadPinned(nodeId, !pinned) } }),
       ...(board.handPlaced(nodeId) ? { backUnderRule: () => board.followRule(nodeId) } : {}),
       ...(board.movableToDone(nodeId) ? { moveToDone: () => board.moveToDone(nodeId) } : {}),
+      ...(toBoard === undefined || moving === undefined ? {} : { moveToBoard: toBoard.row(moving) }),
       copy: board.copy,
       show: (sessionId) => void commands.showTile({ kind: 'agent', id: sessionId }),
     },

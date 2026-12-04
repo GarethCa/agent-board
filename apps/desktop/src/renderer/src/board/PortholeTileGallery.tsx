@@ -29,20 +29,35 @@ export const PORTHOLE_TILES: Record<GlanceState, { agent: Agent; implementer?: T
   paused: { agent: { ...galleryAgent('hibernated'), name: 'Mutation rate sweep', status: null, hibernated: { at: AT, by: null, byId: null } } },
   limit: { agent: { ...galleryAgent('rate-limited'), name: 'Refactor the parser', status: line('Halfway through the tokenizer') } },
   review: {
-    agent: { ...galleryAgent('idle'), name: 'Review login redirect', reviewOf: 'gallery-running', issue: ISSUE, pullRequests: [] },
+    agent: { ...galleryAgent('idle'), name: 'Fix login redirect · review r2', reviewOf: 'gallery-running', issue: ISSUE, pullRequests: [] },
     implementer: { ...galleryAgent('running'), name: 'Fix login redirect' },
   },
   scheduled: { agent: { ...galleryAgent('scheduled'), name: 'Nightly fitness report' } },
 };
 
-/** A reviewer at work: the state word says Working, so its mark beside its name is what says it reviews. */
+/**
+ * A reviewer at work, named as the board names it, its builder's name and its round: its word says Working and its name
+ * reads as its builder's, so the mark after its name is what says it reviews.
+ */
 export const WORKING_REVIEWER: { agent: Agent; implementer: Agent } = {
-  agent: { ...galleryAgent('running'), sessionId: 'porthole-reviewer-working', name: 'Review login redirect', reviewOf: 'gallery-running', issue: ISSUE, pullRequests: [PR('open', 'pending')], status: line('Reading the redirect handler and its tests') },
+  agent: { ...galleryAgent('running'), sessionId: 'porthole-reviewer-working', name: 'Fix login redirect · review r2', reviewOf: 'gallery-running', issue: ISSUE, pullRequests: [PR('open', 'pending')], status: line('Reading the redirect handler and its tests') },
   implementer: PORTHOLE_TILES.review.implementer!,
 };
 
-/** A reviewer at work whose name is cut short: its eye still follows its word, clear of the corner its buttons take. */
-export const REVIEWER_LONG: Agent = { ...WORKING_REVIEWER.agent, sessionId: 'porthole-reviewer-long', name: 'Review the dev server restart under launchd' };
+/** A reviewer at work whose name is cut short: its eye still follows the name, before the name's ellipsis gives out. */
+export const REVIEWER_LONG: Agent = { ...WORKING_REVIEWER.agent, sessionId: 'porthole-reviewer-long', name: 'Restart the dev server under launchd once its config moves · review r2' };
+
+/** A builder and its reviewer side by side, as they sit in their huddle: the same name, told apart by the reviewer's mark. */
+export const REVIEWER_PAIR: { builder: Agent; reviewer: Agent } = {
+  builder: { ...galleryAgent('running'), sessionId: 'gallery-running', name: 'Fix login redirect', issue: ISSUE, pullRequests: [PR('open', 'pending')], status: line('Fixing the redirect after sign-in') },
+  reviewer: WORKING_REVIEWER.agent,
+};
+
+/** The pair's cell spans two of the gallery's columns, its two tiles a column's gap apart. */
+export const PAIR_CELL = { gridColumn: 'span 2', display: 'flex', gap: 'var(--space-6)' };
+
+/** The Captain, muted, with two subagents at work: its badge on the top edge's left end, its subagents perched after it, and its bell beside its name. */
+export const CAPTAIN: Agent = { ...galleryAgent('running'), sessionId: 'porthole-captain', name: 'Captain', master: true, muted: true, pullRequests: [], status: line('Reading the board for the first digest') };
 
 // Each shot takes in the subagents perched on the tile's top edge.
 const PERCH_ROOM = { paddingTop: 'var(--space-4-5)' };
@@ -61,7 +76,7 @@ const LONG: Agent = {
 };
 const LONG_REPO = 'desktop-companion-workbench';
 
-/** An agent's tile in the Porthole design in each glance state, then two reviewers at work (one with a long name) and one with the most to fit: the gallery shows them, at rest and on hover. */
+/** An agent's tile in the Porthole design in each glance state, then two reviewers at work (one with a long name), a builder beside its reviewer, the Captain, and one with the most to fit: the gallery shows them, at rest and on hover. */
 export function PortholeTileGallery() {
   return (
     <div className="tile-gallery" data-testid="porthole-tile-gallery">
@@ -83,6 +98,18 @@ export function PortholeTileGallery() {
       <div style={PERCH_ROOM} data-testid="porthole-tile-reviewer-long">
         <div style={AGENT_TILE_SIZE}>
           <PortholeTile id="porthole-reviewer-long" selected={false} agent={REVIEWER_LONG} implementer={WORKING_REVIEWER.implementer} />
+        </div>
+      </div>
+      <div style={{ ...PERCH_ROOM, ...PAIR_CELL }} data-testid="porthole-tile-reviewer-pair">
+        {[REVIEWER_PAIR.builder, REVIEWER_PAIR.reviewer].map((agent) => (
+          <div key={agent.sessionId} style={AGENT_TILE_SIZE}>
+            <PortholeTile id={`porthole-pair-${agent.sessionId}`} selected={false} agent={{ ...agent, sessionId: `porthole-pair-${agent.sessionId}` }} implementer={agent.reviewOf === null ? undefined : REVIEWER_PAIR.builder} />
+          </div>
+        ))}
+      </div>
+      <div style={PERCH_ROOM} data-testid="porthole-tile-captain">
+        <div style={AGENT_TILE_SIZE}>
+          <PortholeTile id="porthole-captain" selected={false} agent={CAPTAIN} />
         </div>
       </div>
       <div style={PERCH_ROOM} data-testid="porthole-tile-long">

@@ -1,5 +1,15 @@
 import type {
   HuddleWatchChange,
+  Board,
+  BoardsChangedEvent,
+  BoardPausePreview,
+  CreateBoardParams,
+  MoveToBoardParams,
+  DeleteBoardParams,
+  DeleteBoardResult,
+  MoveToBoardResult,
+  UndoMoveResult,
+  UpdateBoardParams,
   Agent,
   LaunchSettings,
   Crew,
@@ -113,6 +123,8 @@ import type {
   Zone,
   ZoneBinding,
   ZoneLayout,
+  ClusterPlaces,
+  ClusterStyle,
   ZoneRemovedEvent,
   ZoneUpdatedEvent,
   ZoneFoldResult,
@@ -264,6 +276,7 @@ export const ZONE_IPC = {
   checkoutState: 'zone:checkoutState',
   bind: 'zone:bind',
   update: 'zone:update',
+  placeClusters: 'zone:placeClusters',
   configure: 'zone:configure',
   followRule: 'zone:followRule',
   cleanUp: 'zone:cleanUp',
@@ -322,6 +335,8 @@ export interface ZonesApi {
   bind(id: string, as: ZoneBinding): Promise<BindZoneResult>;
   /** Moves and resizes a zone; with `lanes`, sets its lanes area too (null for lanes that fill it). */
   update(id: string, layout: ZoneLayout & { lanes?: ZoneLayout | null }): Promise<Zone>;
+  /** Sets what the user placed in a zone's clusters in one cluster style, or clears it with null (Tidy, Re-sort). */
+  placeClusters(id: string, style: ClusterStyle, places: ClusterPlaces | null): Promise<Zone>;
   /** Changes a zone's settings. */
   configure(id: string, settings: Partial<ZoneSettings>): Promise<Zone>;
   /**
@@ -373,6 +388,62 @@ export interface ZonesApi {
 
 /** A board item changed or was deleted. */
 export type ItemChange = ItemUpdatedEvent | ItemRemovedEvent;
+
+/** The board IPC channels between the preload and main (ADR 0030). */
+export const BOARD_IPC = {
+  list: 'board:list',
+  open: 'board:open',
+  create: 'board:create',
+  update: 'board:update',
+  reorder: 'board:reorder',
+  setMuted: 'board:setMuted',
+  setPaused: 'board:setPaused',
+  pausePreview: 'board:pausePreview',
+  moveItems: 'board:moveItems',
+  undoMove: 'board:undoMove',
+  delete: 'board:delete',
+  undoDelete: 'board:undoDelete',
+  /** main → renderer: `(BoardsChangedEvent)`, the whole list, after any board changes or is opened. */
+  changed: 'board:changed',
+} as const;
+
+export interface BoardsApi {
+  /** Every board, in the user's order. */
+  list(): Promise<Board[]>;
+  /** Makes `id` the board the app shows, and opens on next time (`lastBoard`). Every window hears it. */
+  open(id: string): Promise<Board>;
+  /** Makes a board, last in the user's order; it is not opened. */
+  create(params: CreateBoardParams): Promise<Board>;
+  /** Changes what `params` gives of a board (renaming is `{ id, name }`); null clears its default repo or folder. */
+  update(params: UpdateBoardParams): Promise<Board>;
+  /** Puts the boards in the order of `ids`, which names every board once. */
+  reorder(ids: string[]): Promise<Board[]>;
+  /** Mutes or unmutes a board for this viewer: its agents' alerts are not raised. */
+  setMuted(id: string, muted: boolean): Promise<Board>;
+  /**
+   * Pauses a board, or resumes it: its agents pause as their turns end (one waiting on you once answered), and its
+   * clocks skip; a resume wakes the agents the pause paused, and its clocks fire again from their next fire time.
+   */
+  setPaused(id: string, paused: boolean): Promise<Board>;
+  /** What pausing a board would do now, for its confirm. */
+  pausePreview(id: string): Promise<BoardPausePreview>;
+  /**
+   * Moves zones (with what is in them), tiles and items to another board, running agents still running. With
+   * `dryRun` it moves nothing and says what would move and which lines would be removed.
+   */
+  moveItems(params: MoveToBoardParams): Promise<MoveToBoardResult>;
+  /** Puts back a move by the `undo` it returned. */
+  undoMove(undo: string): Promise<UndoMoveResult>;
+  /**
+   * Deletes a board with its zones and items. With agents or shells on it, `move` or `close` says what becomes of them
+   * first; with none, `undoable` hides it and removes it once its Undo has run out.
+   */
+  delete(params: DeleteBoardParams): Promise<DeleteBoardResult>;
+  /** Puts back a board an undoable delete hid, by the `undo` it returned. */
+  undoDelete(undo: string): Promise<Board>;
+  /** Calls `listener` with the whole list after any board changes or is opened. Returns the unsubscribe function. */
+  onChanged(listener: (change: BoardsChangedEvent) => void): () => void;
+}
 
 /** A change to a connector, as the daemon announces it. */
 export type ConnectorChange = ConnectorUpdatedEvent | ConnectorRemovedEvent;
@@ -1796,6 +1867,7 @@ export interface AgentBoardApi {
   restartDaemon(force: boolean): Promise<RestartDaemonResult>;
   sessions: SessionsApi;
   zones: ZonesApi;
+  boards: BoardsApi;
   overview: OverviewApi;
   items: ItemsApi;
   connectors: ConnectorsApi;
@@ -1884,6 +1956,7 @@ export const CAPTURE_READS: ReadonlySet<string> = new Set([
   DAEMON_IPC.build,
   SESSION_IPC.list,
   ZONE_IPC.list,
+  BOARD_IPC.list,
   ITEM_IPC.list,
   ITEM_IPC.clocks,
   ITEM_IPC.readQueue,

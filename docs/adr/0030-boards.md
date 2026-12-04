@@ -32,9 +32,34 @@ machine.
   it before writing anything, as it does any newer schema.
 - **Connectors and flow edges carry no board.** Each joins two ends that are already on a board, so a board of its own
   could only repeat theirs or disagree with them. What a board shows of them is the ones whose ends are both on it.
-  `boards.moveItems` refuses, and moves nothing, a move that would leave a connector or flow edge with its ends on
-  two boards: the user moves both ends together, or deletes the line first. It looks only at the lines with an end in
-  what it moves, so a line already spanning two boards elsewhere doesn't stop it.
+  `boards.moveItems` never leaves a connector or flow edge with its ends on two boards. By default it refuses such a
+  move, and moves nothing. With `prune` it removes those lines in the same step, and `dryRun` says first which ones a
+  move would remove, so the app can ask before it does. It looks only at the lines with an end in what it moves, so a
+  line already spanning two boards elsewhere doesn't stop it. A move given `expect`, the crew and lines its dry run
+  named, is refused (`changed`) if that is no longer so: the user agreed to what they were told, not to what was
+  drawn or started since. A move to the board a row is on already is refused.
+- **A new board is made by the move.** `newBoard`, a name in place of `to`, makes the board in the move's own step, so
+  a dry run, a refusal or a cancelled confirmation leaves no empty board behind. The result names the board moved to.
+- **A move can be put back.** `boards.moveItems` keeps, in the daemon's memory, each moved row's board, zone and
+  place, and the rows of the lines it removed (a flow edge's history too), under an undo token it returns.
+  `boards.undoMove` puts them back once: a row deleted since is skipped, a tile whose zone has gone goes loose, and a
+  line whose end has gone, or that would join two boards again, stays removed. An undo never removes a line drawn since
+  the move: while one would be left joining two boards, it is refused (`crossesBoards`), naming the line, changes
+  nothing and stays good, so the user can remove the line and undo again. A removed line that would join two boards
+  is never put back at all. Only the
+  last 20 moves are kept, and none across a daemon restart: an undo is for the moment after a move, not a history.
+  The CLI's and MCP's `move` print the undo, and take it back to put the move back.
+- **What goes with a moved agent.** Its tabs, and its huddle's helpers, always: they live in it. With `crew`, its
+  reviewers and the agents it started, and theirs, as far as that reaches, of those on a board the move leaves and not
+  finished: running, paused, or stopped by a restart until resumed, as a resting reviewer is still its lead's; never the agent that started it, so a worker moved away leaves its edge to its orchestrator behind. A helper
+  asked for without its huddle chat is refused, as a tab is, and one in a zone that moves without its chat stays with
+  the chat. The count a move and its undo give is of what has a place of its own on the board: not tabs or helpers.
+- **Where moved things land.** On the target board, never on top of what is there. A loose tile goes into the board's
+  zone for its repo (the deepest folder zone holding where it works, else the repo's first zone), at its first free
+  slot, if the zone has room; a full zone isn't grown over what is round it. Where an agent works is its worktree when
+  that is in its repo (a folder of it), else the repo, as a worktree of its own is a copy of all of it; a shell works
+  in its folder. The moved zones and the rest go together, keeping their places to each other, to the first free spot
+  from where they were, clear of every zone and tile.
 - **A session started outside the app is on no board of its own.** It has a place, and maybe a zone, but no
   `board_id`: its zone's board shows it, and a loose one shows on whichever board is open. A line to one never
   crosses boards, so it never stops a move.
@@ -47,11 +72,35 @@ machine.
 - **Mute is per viewer** (`board_prefs(board_id, viewer, muted)`). Muting is about whose attention a board gets, not
   about the board, so two people sharing one board each mute it or not. No row is the default: unmuted. Pause is the
   board's own (`paused_at`), as it is about the work on it.
-- **`boards.delete` refuses the only board, and a board with any agent or shell on it**, running or not, so no
-  worktree or session is lost with it: the user moves or deletes them first. It removes the board's zones and items
-  as their own removals do, its prefs and its camera, and opens the first board next if it was the one last opened.
+- **A board's pause marks each agent it reaches** (`agents.board_pause`: `pending` until it may be paused, at once
+  between turns, or as a turn of its ends or is cut short, or its needs-you flag clears; then `rested`). Resume wakes
+  only the `rested` ones, so an agent paused or resting before, or woken since (a wake clears its mark), is left as it
+  is. One still stopping as Resume lands is woken once it has stopped, unless the board was paused again by then. The
+  marks are the board's own: an agent moved to another board leaves its mark behind and stays as it is, neither woken
+  by the move nor by either board's Resume. Its clocks skip each run that comes due as `board paused` and fire again
+  from their next time once it resumes, with no catch-up; Run now still fires.
+- **`boards.delete` refuses the only board, and a board with any agent or shell on it unless the call says what
+  becomes of them**, running or not, so no worktree or session is lost by accident. `move: <board>` moves everything
+  on it there (zones, loose tiles and items) with `boards.moveItems`, keeping no undo for the move and removing the
+  connectors and edges from it to a third board, whose end would otherwise be left on a board that is gone. A helper
+  on it whose huddle is on another board can't move without its huddle, so a move with one is refused, naming it,
+  before anything moves. `close: true`
+  closes its agents and shell tiles as a close does, keeping their worktrees, a huddle's lead before its helpers and a
+  tile before its tabs. The app asks which every time a board has agents or shells, never "don't ask again". It then
+  removes the board's zones and items as their own removals do, its prefs and its camera. If it was the board shown,
+  it shows the board everything moved to, after a move, and otherwise the board used last (latest `lastOpenedAt`).
+  A paused board's pause goes with it: closed agents take their marks with them, and moved ones leave theirs behind and
+  stay as they are, as any move from it does.
   Something can land on the board while its zones and items are being removed, so it checks again, for anything at
   all, in the same transaction that deletes the board, and keeps the board if anything is there.
+- **A plain delete can be put back.** With `undoable: true` (never with move or close, which change other rows) the
+  board is hidden from `boards.list` for ten seconds (`BOARD_DELETE_UNDO_MS`) and removed when the time is up, or as
+  the daemon stops. `boards.undoDelete` with its token shows it again, and the board it was shown on if it was. If
+  an agent, a shell, a zone or an item lands on it meanwhile (a schedule or `new --zone` can still place one there),
+  the removal checks before it removes anything, keeps the board whole and shows it again; the board shown stays as
+  it is. The hidden boards are held only in the daemon's memory, so a daemon that crashes in those ten seconds, rather
+  than stopping, comes back with the board still there: nothing is lost, and the user deletes it again. Hiding leaves
+  the board's row as it is, so a paused board put back is still paused.
 - **Every zone, agent, shell and item event says its board** (`boardId`), removals included, so a client can keep only
   the board it shows without asking which board a row was on.
 - **A new agent with no zone and no repo named starts in its board's default repo** (and folder), when the board has
@@ -72,8 +121,9 @@ machine.
 ## Consequences
 
 - Methods `boards.list`, `create`, `update` (renaming is `{ id, name }`), `reorder`, `setMuted`, `setPaused`, `open`,
-  `delete` and `moveItems`; event `boards.changed`, with the whole list. Errors: the only board (`lastBoard`), a board
-  still holding agents or shells (`notEmpty`), a move across boards (`crossesBoards`).
+  `delete`, `undoDelete`, `moveItems` and `undoMove`; event `boards.changed`, with the whole list. Errors: the only
+  board (`lastBoard`), a board still holding agents or shells (`notEmpty`), a move across boards without `prune`
+  (`crossesBoards`), a move that would take or remove other than its `expect` (`changed`).
 - Every insert into zones, agents, shells and board items names a board; a test's raw insert does too.
 - Rolling back to an older build after 0113 means restoring the backup taken before it.
 - A later migration that rebuilds zones, agents, shells or board_items must make the board triggers again, as a

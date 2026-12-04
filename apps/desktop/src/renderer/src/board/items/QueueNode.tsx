@@ -110,9 +110,9 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
     onAdd: add,
     onEdit: (job, line) => void change({ action: 'edit', job: job.id, ...line }),
     onMove: (job, before) => change({ action: 'move', job: job.id, before: before?.id ?? null }),
-    onDone: (job) => void change({ action: 'done', job: job.id }),
-    onDrop: (job) => void change({ action: 'drop', job: job.id }),
-    onLater: (job, later) => void change({ action: 'later', job: job.id, ...(later ? {} : { until: null }) }),
+    onDone: (job) => change({ action: 'done', job: job.id }),
+    onDrop: (job) => change({ action: 'drop', job: job.id }),
+    onLater: (job, later) => change({ action: 'later', job: job.id, ...(later ? {} : { until: null }) }),
     onRemove: removeJob,
     onGone: (job, draft) =>
       toast.show({

@@ -73,10 +73,10 @@ for (const { theme, suffix } of THEMES) {
   }
 }
 
-// Every look of a to-do list: lines left, a line under the pointer, stepped in, editing, adding, all done, empty, the clipboard look, and folded; then its peek and its full screen.
+// Every look of a to-do list: lines left, a line under the pointer, stepped in, editing, adding, all done, empty, the clipboard look, and folded; then its peek, its full screen, and its full screen's board.
 for (const { theme, suffix } of THEMES) {
   const shot = `todo-gallery${suffix}`;
-  const more = ['peek', 'full'].map((name) => ({ name, shot: `todo-${name}${suffix}` }));
+  const more = ['peek', 'full', 'board'].map((name) => ({ name, shot: `todo-${name}${suffix}` }));
   test(`every look of a to-do list: the to-do gallery, ${theme}`, async () => {
     needsBaselines(shot, ...more.map((each) => each.shot));
     const dataDir = tempDataDir();
@@ -96,9 +96,9 @@ for (const { theme, suffix } of THEMES) {
   });
 }
 
-// A long document read: wide with its rail at the top and scrolled to its findings, and narrow with the rail hidden.
+// A long document read: wide with its rail at the top and scrolled to its findings, narrow with the rail hidden, and at full width.
 for (const { theme, suffix } of THEMES) {
-  const shots = ['wide-top', 'wide-findings', 'narrow'].map((name) => ({ name, shot: `reading-${name}${suffix}` }));
+  const shots = ['wide-top', 'wide-findings', 'narrow', 'full'].map((name) => ({ name, shot: `reading-${name}${suffix}` }));
   test(`a long document read with its contents rail, decision card and folded findings: the reading gallery, ${theme}`, async () => {
     needsBaselines(...shots.map(({ shot }) => shot));
     const dataDir = tempDataDir();

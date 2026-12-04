@@ -1,5 +1,6 @@
-import { needsYouKind, permissionPrompt, planPending, questionPrompt, REQUEST_WORDS, NOTIFICATION_DEFAULTS, type Agent, type NeedsYouKind, type NotificationSettings } from '@agent-board/daemon/protocol';
+import { needsYouKind, permissionPrompt, planPending, questionPrompt, REQUEST_WORDS, NOTIFICATION_DEFAULTS, type Agent, type Board, type NeedsYouKind, type NotificationSettings } from '@agent-board/daemon/protocol';
 import { askAnsweredElsewhere, stepsLeftWords, stepsWaitKey, toolSummary } from '../shared/needs-you';
+import { boardAlerts, notificationBoardName } from '../shared/needs-you-boards';
 import { appStateOf, type AppStatus } from './app-state';
 
 /** An OS notification about one agent. Clicking it opens that agent. */
@@ -9,6 +10,8 @@ export interface AgentNotification {
   kind: NeedsYouKind | 'done';
   /** The agent's name. */
   name: string;
+  /** Its board's name, when the user has several and it isn't the one they last opened: the title leads with it. */
+  board?: string;
   title: string;
   body: string;
   /** For a question, which it is and the answers it offers, so a banner can list them. */
@@ -40,13 +43,23 @@ export interface AgentAlerts {
    * Takes a full listing of the agents, and the settings as they are. Agents heard of before are compared with what
    * they were, as for `updated`; agents new to it are taken as they are, without a notification.
    */
-  reset(agents: readonly Agent[], settings?: NotificationSettings): void;
+  reset(agents: readonly Agent[], settings?: NotificationSettings, boards?: readonly Board[], boardShown?: string): void;
   /** Notifies if the agent has just made a new request, unless it is muted. Agents new to it never notify. */
   updated(agent: Agent): void;
   /** Forgets a deleted agent. */
   removed(sessionId: string): void;
   /** Takes the settings as they are now. */
   settingsChanged(settings: NotificationSettings): void;
+  /** Takes every board as it is now: a muted or paused one notifies nothing and leaves the badge. */
+  boardsChanged(boards: readonly Board[]): void;
+  /** Takes the board the app shows now (`boards.summary`'s `open`): a notification from another leads with its name. */
+  boardShownChanged(boardId: string): void;
+}
+
+/** The notification led by the agent's board's name, when it isn't the board shown. */
+function onBoard(notification: AgentNotification, boards: readonly Board[], boardShown: string | undefined, boardId: string | null): AgentNotification {
+  const board = notificationBoardName(boards, boardId, boardShown);
+  return board === undefined ? notification : { ...notification, board, title: `${board} · ${notification.title}` };
 }
 
 /**
@@ -141,28 +154,36 @@ export function createAgentAlerts(options: AgentAlertsOptions): AgentAlerts {
   const alerted = new Map<string, number | undefined>();
   // Until the daemon's are read: its defaults.
   let settings: NotificationSettings = NOTIFICATION_DEFAULTS;
+  // Until the daemon's are read: none, so nothing is muted.
+  let boards: readonly Board[] = [];
+  // The board the app shows, as the daemon says (`boards.summary`): until it is read, the first.
+  let boardShown: string | undefined;
   let shown: AppStatus | undefined;
 
   const showState = () => {
-    const next = appStateOf([...agents.values()], settings.needsYouShows);
+    const next = appStateOf([...agents.values()], settings.needsYouShows, boards);
     if (next.state !== shown?.state || next.waiting !== shown.waiting) options.showState(next);
     shown = next;
   };
+
+  /** Whether the agent may notify: neither it nor its board is muted, and its board isn't paused. */
+  const alerting = (agent: Agent) => !agent.muted && boardAlerts(boards, agent.boardId);
 
   /** Whether a notification may be raised now: the switch on (Simplified has none), and the app not in front unless asked. */
   const mayNotify = () => (settings.notifications || options.simplified?.() === true) && (settings.notifyInFront || options.inFront?.() !== true);
 
   /**
    * Notifies of the agent's alert if it is new and the daemon gave it a banner (one per agent every few minutes; the
-   * rest only change its Done row), unless the agent is muted or alert banners are off. It never counts in the badge.
+   * rest only change its Done row), unless the agent or its board is muted or alert banners are off. It never counts in
+   * the badge.
    */
   const trackAlert = (agent: Agent, heard: boolean) => {
     const alert = agent.alert;
     const last = alerted.get(agent.sessionId);
     alerted.set(agent.sessionId, alert?.id);
-    if (!heard || alert === undefined || alert.id === last || !alert.banner || agent.muted || !settings.alertBanners || !mayNotify()) return;
+    if (!heard || alert === undefined || alert.id === last || !alert.banner || !alerting(agent) || !settings.alertBanners || !mayNotify()) return;
     const { sessionId, name } = agent;
-    options.notify({ sessionId, kind: 'done', name, title: `${name} is done`, body: alert.line });
+    options.notify(onBoard({ sessionId, kind: 'done', name, title: `${name} is done`, body: alert.line }, boards, boardShown, agent.boardId));
   };
 
   /** Records the agent, notifying if it made a new request the user is told about. */
@@ -174,11 +195,11 @@ export function createAgentAlerts(options: AgentAlertsOptions): AgentAlerts {
     const requests = requestsOf(agent, settings).map((request) => (request.kind === 'plan' && edited !== undefined ? { ...request, key: edited } : request));
     // Each request is told of once while it stands, muted or not; one that goes is forgotten, so its return is news.
     notified.set(agent.sessionId, new Set(requests.map((request) => request.key)));
-    if (before === undefined || told === undefined || agent.muted) return;
+    if (before === undefined || told === undefined || !alerting(agent)) return;
     const fresh = requests.find((request) => !told.has(request.key));
     if (fresh === undefined) return;
     if (!mayNotify()) return;
-    options.notify(notificationFor(agent, fresh));
+    options.notify(onBoard(notificationFor(agent, fresh), boards, boardShown, agent.boardId));
   };
 
   /** Records the agent, notifying if it made a new request the user is told about, or alerted them. */
@@ -189,8 +210,10 @@ export function createAgentAlerts(options: AgentAlertsOptions): AgentAlerts {
   };
 
   return {
-    reset(listed, next) {
+    reset(listed, next, listedBoards, listedShown) {
       if (next !== undefined) settings = next;
+      if (listedBoards !== undefined) boards = listedBoards;
+      if (listedShown !== undefined) boardShown = listedShown;
       const known = new Map(agents);
       agents.clear();
       for (const agent of listed) {
@@ -216,6 +239,13 @@ export function createAgentAlerts(options: AgentAlertsOptions): AgentAlerts {
       settings = next;
       // What the change lists now was there before it: no news.
       for (const agent of agents.values()) notified.set(agent.sessionId, new Set(requestsOf(agent, settings).map((request) => request.key)));
+      showState();
+    },
+    boardShownChanged(boardId) {
+      boardShown = boardId;
+    },
+    boardsChanged(next) {
+      boards = next;
       showState();
     },
   };

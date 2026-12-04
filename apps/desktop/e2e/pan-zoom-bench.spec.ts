@@ -5,7 +5,8 @@ import type { Agent, Zone } from '@agent-board/daemon/protocol';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import type { CDPSession } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -26,23 +27,28 @@ import { test, BACKGROUND_ENV, connectedDaemonPid, launchApp, tempDataDir, track
  *
  * From the environment: `BENCH_EXECUTABLE`, an installed app's executable to profile in place of this checkout's
  * build (`~/Applications/agent-board.app/Contents/MacOS/agent-board`); `BENCH_AGENTS` (72), `BENCH_PAUSED` of them
- * (48), `BENCH_BUSY` (8), `BENCH_EXPANDED` (8), `BENCH_NOTES` a zone (14); `BENCH_VARIANTS`, a comma list of
+ * (48), `BENCH_BUSY` (8), `BENCH_EXPANDED` (8; a comma list profiles each count in turn, `1,8`), `BENCH_NOTES` a zone (14); `BENCH_VARIANTS`, a comma list of
  * `baseline`, `moving-layer`, `no-shadows`, `no-minimap` (all four); `BENCH_KEEP_TERMINALS=1` turns on the setting that keeps an
  * expanded tile's terminal alive off screen, and its chat view too; `BENCH_CHAT=1` opens the expanded tiles on their chat
- * view in place of their terminal; `BENCH_TRACE=0` records no traces.
+ * view in place of their terminal; `BENCH_TURNS` gives each expanded agent's transcript that many earlier turns (0), so its
+ * chat view is a long one; `BENCH_PHASES`, a comma list of gesture names, runs only those; `BENCH_TRACE=0` records no traces.
  */
 const SIZE = {
   agents: Number(process.env.BENCH_AGENTS ?? 72),
   paused: Number(process.env.BENCH_PAUSED ?? 48),
   busy: Number(process.env.BENCH_BUSY ?? 8),
-  expanded: Number(process.env.BENCH_EXPANDED ?? 8),
   notes: Number(process.env.BENCH_NOTES ?? 14),
 };
+const EXPANDED_COUNTS = (process.env.BENCH_EXPANDED ?? '8').split(',').map(Number);
 const EXECUTABLE = process.env.BENCH_EXECUTABLE;
 const TRACE = process.env.BENCH_TRACE !== '0';
 const KEEP_TERMINALS = process.env.BENCH_KEEP_TERMINALS === '1';
 const CHAT = process.env.BENCH_CHAT === '1';
 const VARIANTS = (process.env.BENCH_VARIANTS ?? 'baseline,moving-layer,no-shadows,no-minimap').split(',') as Variant[];
+/** How many earlier turns each expanded agent's transcript gets before the board opens, so its chat view is a long one. */
+const TURNS = Number(process.env.BENCH_TURNS ?? 0);
+/** The gestures to run, by name; all of them when unset. */
+const PHASES = process.env.BENCH_PHASES?.split(',');
 /** About a 16-inch laptop's board window. */
 const WINDOW = { width: 1600, height: 1000 };
 const ZONE_SHARES = [36, 24, 12];
@@ -106,9 +112,10 @@ async function untilAgents(client: DaemonClient, done: (agents: Agent[]) => bool
 /**
  * Fills the board: three zones side by side, their agents (paused, at their prompt and busy, each zone with each kind
  * in its share), and sticky notes in a grid to the right of each zone. Returns the zones as they ended up, the agents
- * to expand (busy first, all in the biggest zone while it has enough), and how many objects the board holds.
+ * to expand (`expanded` of them, busy first, all in the biggest zone while it has enough), and how many objects the
+ * board holds.
  */
-async function seed(client: DaemonClient, dir: string): Promise<{ zones: Zone[]; expand: Agent[]; objects: number }> {
+async function seed(client: DaemonClient, dir: string, expanded: number): Promise<{ zones: Zone[]; expand: Agent[]; objects: number }> {
   const sum = ZONE_SHARES.reduce((a, b) => a + b, 0);
   const counts = ZONE_SHARES.map((share) => Math.floor((share / sum) * SIZE.agents));
   counts[0]! += SIZE.agents - counts.reduce((a, b) => a + b, 0);
@@ -159,8 +166,36 @@ async function seed(client: DaemonClient, dir: string): Promise<{ zones: Zone[];
   const live = all.filter((agent) => agent.state !== 'hibernated');
   const inBig = (agent: Agent) => agent.zoneId === zones[0]!.id;
   const byBusyFirst = (a: Agent, b: Agent) => Number(busyIds.has(b.sessionId)) - Number(busyIds.has(a.sessionId));
-  const expand = [...live.filter(inBig).sort(byBusyFirst), ...live.filter((agent) => !inBig(agent)).sort(byBusyFirst)].slice(0, SIZE.expanded);
+  const expand = [...live.filter(inBig).sort(byBusyFirst), ...live.filter((agent) => !inBig(agent)).sort(byBusyFirst)].slice(0, expanded);
   return { zones, expand, objects: all.length + zones.length + zones.length * SIZE.notes };
+}
+
+/**
+ * Gives a session's transcript `turns` earlier turns at its start, each a prompt, a read and the answer, in the fake
+ * Claude's format: what a long session's chat view shows.
+ */
+function lengthen(path: string, sessionId: string, turns: number): void {
+  const entry = (each: Record<string, unknown>) => JSON.stringify({ isSidechain: false, userType: 'external', sessionId, uuid: randomUUID(), timestamp: new Date().toISOString(), ...each });
+  const assistant = (content: unknown[]) => ({ type: 'assistant', message: { id: randomUUID(), type: 'message', role: 'assistant', model: 'claude-fake', content, stop_reason: 'end_turn' } });
+  const lines: string[] = [];
+  for (let turn = 1; turn <= turns; turn++) {
+    const id = `toolu_${turn}`;
+    lines.push(
+      entry({ type: 'user', message: { role: 'user', content: `Turn ${turn}: look at the store and tell me what changed since the last build` } }),
+      entry(assistant([{ type: 'tool_use', id, name: 'Read', input: { file_path: `src/store-${turn}.ts` } }])),
+      entry({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'export const store = new Map();\n'.repeat(12) }] } }),
+      entry(
+        assistant([
+          {
+            type: 'text',
+            text: `## Turn ${turn}\n\nThe store **keeps** its entries in a \`Map\`, and the build reads them once.\n\n- It reads the file\n- It checks the keys\n- It writes the result\n\nNothing else changed since the last build, so the tests still hold.`,
+          },
+        ]),
+      ),
+    );
+  }
+  const before = readFileSync(path, 'utf8');
+  writeFileSync(path, `${lines.join('\n')}\n${before}`);
 }
 
 /** The installed app at `EXECUTABLE`, on the profile's data dir, its window hidden like the e2e specs' apps and closed by the fixture. */
@@ -279,7 +314,12 @@ function deepTracer(session: CDPSession, breakdowns: Record<string, unknown>): T
       await session.send('Tracing.end');
       await done;
       const file = name.replaceAll(/\W+/g, '-');
-      writeFileSync(test.info().outputPath(`trace-${file}.json`), JSON.stringify({ traceEvents: events }));
+      // A held-up page can trace past the longest string there is: its breakdown still counts.
+      try {
+        writeFileSync(test.info().outputPath(`trace-${file}.json`), JSON.stringify({ traceEvents: events }));
+      } catch (error) {
+        console.log(JSON.stringify({ traceNotSaved: name, events: events.length, error: String(error) }));
+      }
       breakdowns[name] = breakdown(events);
       console.log(JSON.stringify({ breakdown: name, ...breakdowns[name] as object }));
     },
@@ -291,21 +331,46 @@ function deepTracer(session: CDPSession, breakdowns: Record<string, unknown>): T
  * (`dx`, `dy`) screen px, or with `pinch` zooming about `at` by `dy` (negative zooms in). It runs in the page, so no
  * round trip to the test sits between two events.
  */
-async function gesture(window: Page, { frames, dx = 0, dy = 0, pinch = false, at = { x: 0, y: 0 } }: { frames: number; dx?: number; dy?: number; pinch?: boolean; at?: { x: number; y: number } }): Promise<void> {
+async function gesture(
+  window: Page,
+  { frames, dx = 0, dy = 0, pinch = false, at = { x: 0, y: 0 }, pan }: { frames: number; dx?: number; dy?: number; pinch?: boolean; at?: { x: number; y: number }; pan?: { dx: number; dy: number } },
+): Promise<void> {
   await window.evaluate(
-    ({ frames, dx, dy, pinch, at }) =>
+    ({ frames, dx, dy, pinch, at, pan }) =>
       new Promise<void>((resolve) => {
         const pane = document.querySelector('.react-flow__pane')!;
         let left = frames;
         const step = () => {
           pane.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: dx, deltaY: dy, ctrlKey: pinch, clientX: at.x, clientY: at.y }));
+          // A pinch that moves as it goes: the trackpad's scroll between its zoom steps.
+          if (pan) pane.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: pan.dx, deltaY: pan.dy, clientX: at.x, clientY: at.y }));
           if (--left > 0) requestAnimationFrame(step);
           else requestAnimationFrame(() => resolve());
         };
         requestAnimationFrame(step);
       }),
-    { frames, dx, dy, pinch, at },
+    { frames, dx, dy, pinch, at, pan },
   );
+}
+
+/**
+ * What `ask` returns in the page, waiting up to `ms` for it. A page that doesn't answer is held up on its main thread: the debugger stops it three
+ * times, a second apart, and the stacks it was in are logged before the profile fails.
+ */
+async function answering<T>(window: Page, cdp: CDPSession, ask: () => T, ms = 20_000): Promise<T> {
+  const answer = await Promise.race([window.evaluate(ask).then((value) => ({ value })), sleep(ms).then(() => undefined)]);
+  if (answer !== undefined) return answer.value as T;
+  // Only now: a debugger left on would profile a page unlike the shipped one.
+  await cdp.send('Debugger.enable');
+  for (let index = 0; index < 3; index++) {
+    const paused = new Promise<{ callFrames: { functionName: string; url: string; location: { lineNumber: number } }[] }>((resolve) => cdp.once('Debugger.paused', resolve));
+    await cdp.send('Debugger.pause');
+    const { callFrames } = await paused;
+    console.log(JSON.stringify({ stuck: index, stack: callFrames.slice(0, 40).map((frame) => `${frame.functionName || '(anonymous)'} ${frame.url.split('/').at(-1)}:${frame.location.lineNumber + 1}`) }));
+    await cdp.send('Debugger.resume');
+    await sleep(1000);
+  }
+  throw new Error(`the page did not answer within ${ms} ms`);
 }
 
 async function zoomOf(window: Page): Promise<number> {
@@ -315,7 +380,7 @@ async function zoomOf(window: Page): Promise<number> {
 
 test.describe.configure({ timeout: 2_400_000 });
 
-test('pan and zoom profile: a 100+ object board, panned and zoomed as a trackpad does, per variant', async () => {
+for (const expanded of EXPANDED_COUNTS) test(`pan and zoom profile: a 100+ object board, ${expanded} expanded, panned and zoomed as a trackpad does, per variant`, async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ab-bench-pan-zoom-')));
   const home = join(dir, 'home');
   mkdirSync(home);
@@ -343,12 +408,22 @@ test('pan and zoom profile: a 100+ object board, panned and zoomed as a trackpad
     // The board is filled under a first app, and the expanded tiles saved once it has closed, so the second opens on them.
     first = await launch(dataDir);
     await connectedDaemonPid(await first.firstWindow());
-    const { zones, expand, objects } = await withDaemon(dataDir, (client) => seed(client, dir));
+    const { zones, expand, objects } = await withDaemon(dataDir, (client) => seed(client, dir, expanded));
     await first.close();
     first = undefined;
     await withDaemon(dataDir, async (client) => {
       await client.call('view.set', { key: EXPANDED_VIEW_KEY, value: expand.map((agent) => ({ id: tileSizeKey('agent', agent.sessionId), ...EXPANDED })) });
       if (KEEP_TERMINALS) await client.call('view.set', { key: 'keepTerminals', value: true });
+      if (TURNS > 0) {
+        const expandedIds = new Set(expand.map((agent) => agent.sessionId));
+        for (const agent of await client.call('agent.list')) {
+          if (!expandedIds.has(agent.sessionId)) continue;
+          // The fake Claude's transcript: `~/.claude/projects/<its folder, dashed>/<session id>.jsonl`, in the profile's home.
+          const path = join(home, '.claude', 'projects', agent.cwd.replaceAll(/[^a-zA-Z0-9]/g, '-'), `${agent.sessionId}.jsonl`);
+          if (existsSync(path)) lengthen(path, agent.sessionId, TURNS);
+          else console.log(JSON.stringify({ noTranscript: agent.name, path }));
+        }
+      }
     });
 
     const board = (app = await launch(dataDir));
@@ -361,16 +436,21 @@ test('pan and zoom profile: a 100+ object board, panned and zoomed as a trackpad
       const picks = JSON.stringify(Object.fromEntries(expand.map((agent) => [agent.sessionId, 'chat'])));
       await board.context().addInitScript((stored) => localStorage.setItem('agent-board.session-views', stored), picks);
     }
+    const cdp = await board.context().newCDPSession(window);
     await window.reload();
     const daemonPid = await connectedDaemonPid(window);
     await expect(window.getByTestId('agent-tile').first()).toBeVisible();
-    const cdp = await board.context().newCDPSession(window);
+
     const breakdowns: Record<string, unknown> = {};
     const trace = TRACE ? deepTracer(cdp, breakdowns) : undefined;
-    const pane = (await window.locator('.react-flow__pane').boundingBox())!;
+    const pane = await answering(window, cdp, () => {
+      const { x, y, width, height } = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
+      return { x, y, width, height };
+    });
     const centre = { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
     const goTo = async (zone: Zone) => {
-      await window.getByRole('button', { name: zone.name, exact: true }).click();
+      // Clicked in the page: the protocol's DOM calls a locator's click makes can be held up on this board.
+      await window.evaluate((name) => document.querySelector<HTMLButtonElement>(`button.zone-jump-zone[aria-label="${CSS.escape(name)}"]`)!.click(), zone.name);
       await sleep(1500);
     };
     /** Pinches about the centre until the board's zoom is within 5% of `target`, ten frames a go. */
@@ -384,7 +464,7 @@ test('pan and zoom profile: a 100+ object board, panned and zoomed as a trackpad
     const gpu = await board.evaluate(({ app }) => app.getGPUFeatureStatus());
     console.log(JSON.stringify({ objects, zones: zones.map((zone) => [zone.name, zone.width, zone.height]), expanded: expand.length, executable: EXECUTABLE ?? 'dev build', gpu }));
 
-    const phases: (Phase & { variant: Variant })[] = [];
+    const phases: (Phase & { variant: Variant; expanded: number })[] = [];
     for (const variant of VARIANTS) {
       await window.reload();
       await connectedDaemonPid(window);
@@ -396,8 +476,9 @@ test('pan and zoom profile: a 100+ object board, panned and zoomed as a trackpad
       const minimap = window.getByRole('button', { name: 'Minimap', exact: true });
       if (variant === 'no-minimap' && (await minimap.getAttribute('aria-pressed')) === 'true') await minimap.click();
       const run = async (name: string, input: () => Promise<void>) => {
+        if (PHASES !== undefined && !PHASES.includes(name)) return;
         const result = await phase(board, window, cdp, `${variant}: ${name}`, input, { trace, daemonPid });
-        phases.push({ ...result, variant });
+        phases.push({ ...result, variant, expanded });
         console.log(JSON.stringify(phases.at(-1)));
       };
       const [big, second] = zones;
@@ -422,13 +503,19 @@ test('pan and zoom profile: a 100+ object board, panned and zoomed as a trackpad
       // Back out to the overview.
       await run('zoom out to the overview', () => gesture(window, { frames: 90, dy: PINCH_STEP, pinch: true, at: centre }));
       await sleep(2000);
+      // Out from a working zoom while moving across the zone, as a pinch on a trackpad moves as it goes.
+      await goTo(big!);
+      await pinchTo(0.6);
+      await sleep(3000);
+      await run('zoom out while panning', () => gesture(window, { frames: 90, dy: PINCH_STEP, pinch: true, at: centre, pan: { dx: 24, dy: 6 } }));
+      await sleep(2000);
       // From zone to zone at a middle zoom.
       await goTo(second!);
       await pinchTo(0.3);
       await sleep(2000);
       await run('pan between zones', () => gesture(window, { frames: 150, dx: -32 }));
       // Written after each variant, so a run that fails part way keeps what it measured.
-      const result = { size: SIZE, objects, keepTerminals: KEEP_TERMINALS, chat: CHAT, executable: EXECUTABLE ?? 'dev build', window: WINDOW, gpu, phases, breakdowns };
+      const result = { size: { ...SIZE, expanded }, objects, keepTerminals: KEEP_TERMINALS, chat: CHAT, turns: TURNS, executable: EXECUTABLE ?? 'dev build', window: WINDOW, gpu, phases, breakdowns };
       writeFileSync(test.info().outputPath('pan-zoom-bench.json'), `${JSON.stringify(result, null, 2)}\n`);
     }
   } finally {

@@ -1,7 +1,7 @@
-import type { Agent, NeedsYouShows } from '@agent-board/daemon/protocol';
+import type { Agent, Board, NeedsYouShows } from '@agent-board/daemon/protocol';
 import { CARRYING_ON_STATES } from '@agent-board/daemon/human-status';
 import { APP_NAME } from '../shared/brand';
-import { unseenCount } from '../shared/needs-you';
+import { alertingCount } from '../shared/needs-you-boards';
 
 /**
  * The whole app's state, which the mark shows (brand/BRAND.md, "States"): `needs` while an agent waits for input or
@@ -15,15 +15,18 @@ export type Colourway = 'blue' | 'dark';
 /** A dock icon in brand/png/dock-states/, without its `-1024.png`. */
 export type DockIcon = `dock-${Colourway}-${AppState}`;
 
-/** The app's state, and how many agents wait for the user (the needs-you inbox's unseen asks). */
+/** The app's state, and how many agents wait for the user (the needs-you inbox's unseen asks, on the boards that alert). */
 export interface AppStatus {
   state: AppState;
   waiting: number;
 }
 
-/** The app's status over `agents`, the needs-you inbox listing what `shows` says. */
-export function appStateOf(agents: readonly Agent[], shows: NeedsYouShows): AppStatus {
-  const waiting = unseenCount(agents, shows);
+/**
+ * The app's status over `agents`, the needs-you inbox listing what `shows` says. Only the `boards` that are neither muted
+ * nor paused count towards needs and the badge (`alertingCount`); an agent on a board not listed counts.
+ */
+export function appStateOf(agents: readonly Agent[], shows: NeedsYouShows, boards: readonly Board[] = []): AppStatus {
+  const waiting = alertingCount(boards, agents, shows);
   if (waiting > 0) return { state: 'needs', waiting };
   // A rate-limited one counts, as it carries on by itself; an idle or scheduled one sits at its prompt and is quiet.
   const working = agents.some((agent) => agent.endedAt === null && CARRYING_ON_STATES.has(agent.state));

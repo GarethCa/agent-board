@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentStart, ExternalSession, Shell, TilePosition, Zone } from '@agent-board/daemon/protocol';
 import { AGENT_TILE_SIZE, CHIP_SIZE, freeTileSlot, PERCH_ROOM, SPACING_GAPS, tileSlot, ZONE_PADDING, zoneGrid } from '@agent-board/daemon/board-layout';
-import { boardToArrange, drawnIn, DRAGGED_TILE_Z_INDEX, holdsHelpers, EXPANDED_DRAG_HANDLE, holdsTiles, resizesFrom, savedMove, savedPlace, shellWithPane, tileNodeId, tileSubject, withTiles, type BoardNode } from './tiles';
+import { boardToArrange, drawnIn, DRAGGED_TILE_Z_INDEX, edgeHeld, holdsHelpers, EXPANDED_DRAG_HANDLE, holdsTiles, resizesFrom, savedMove, savedPlace, shellWithPane, tileNodeId, tileSubject, withTiles, type BoardNode } from './tiles';
 import { EXPANDED_SIZE, expandTile } from './expanded';
 import type { TileNodeType } from './tile';
 import { itemNode } from './items/items';
@@ -566,5 +566,27 @@ describe('boardToArrange', () => {
     expect(arranged.zones.has('p')).toBe(false);
     expect(arranged.tiles.has('agent:loose')).toBe(false);
     expect(arranged.tiles.has('external:e')).toBe(false);
+  });
+});
+
+describe('edgeHeld', () => {
+  const last = { x: 100, y: 50, width: 800, height: 600 };
+  const reach = { left: 180, top: 120 };
+
+  it('holds nothing while the left and top edges stay short of where its expanded tiles start', () => {
+    expect(edgeHeld(reach, last, { x: 180, y: 120, width: 720, height: 530 })).toBeUndefined();
+    expect(edgeHeld(reach, last, { ...last, width: 300, height: 200 })).toBeUndefined();
+    expect(edgeHeld(undefined, last, { x: 500, y: 400, width: 400, height: 250 })).toBeUndefined();
+  });
+
+  it('stops a left or top edge carried past them at the width or height that puts it there', () => {
+    expect(edgeHeld(reach, last, { x: 260, y: 50, width: 640, height: 600 })).toEqual({ width: 720 });
+    expect(edgeHeld(reach, last, { x: 100, y: 200, width: 800, height: 450 })).toEqual({ height: 530 });
+    // A top-left corner past only its left stops only that side.
+    expect(edgeHeld(reach, last, { x: 200.5, y: 90, width: 699.5, height: 560 })).toEqual({ width: 720 });
+  });
+
+  it('lets no edge in over a tile that already hangs over it', () => {
+    expect(edgeHeld({ left: 60, top: 20 }, last, { x: 110, y: 60, width: 790, height: 590 })).toEqual({ width: 800, height: 600 });
   });
 });

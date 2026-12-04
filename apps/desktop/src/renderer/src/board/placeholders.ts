@@ -1,4 +1,4 @@
-import { itemNode, type ItemNodeType } from './items/items';
+import { itemNode, UNSAVED_BOARD, type ItemNodeType } from './items/items';
 import { STICKY_COLORS, STICKY_SIZE } from '@agent-board/daemon/protocol';
 import type { TileNodeType } from './tile';
 
@@ -22,7 +22,10 @@ export function placeholderTiles(count: number): TileNodeType[] {
   }));
 }
 
-/** `count` placeholder sticky notes in a grid below the placeholder tiles' first rows (benchmarks only). */
+/**
+ * `count` placeholder sticky notes in a grid below the placeholder tiles' first rows (benchmarks only). The daemon never
+ * saves them, so they are on no board and show on whichever board is open, as the placeholder tiles do.
+ */
 export function placeholderStickies(count: number): ItemNodeType[] {
   return Array.from({ length: count }, (_, index) =>
     itemNode({
@@ -30,7 +33,7 @@ export function placeholderStickies(count: number): ItemNodeType[] {
       kind: 'sticky',
       zoneId: null,
       huddle: null,
-      boardId: 'brd_placeholder',
+      boardId: UNSAVED_BOARD,
       x: (index % COLUMNS) * (STICKY_SIZE.width + GAP),
       y: 4 * (TILE.height + GAP) + Math.floor(index / COLUMNS) * (STICKY_SIZE.height + GAP),
       ...STICKY_SIZE,

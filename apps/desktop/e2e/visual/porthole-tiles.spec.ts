@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { GLANCE_STATES } from '../../src/renderer/src/board/glance-tile.ts';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
+import { SHOT, expectCaptainClear, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -22,6 +22,14 @@ function inside(foot: Element): boolean {
   return [...foot.children].filter((each) => getComputedStyle(each).display !== 'none').every((each) => each.getBoundingClientRect().right <= end);
 }
 
+// Whether a reviewer's mark sits on its name's row, after the name, and ends inside the tile.
+function markAfterName(tile: Element): boolean {
+  const mark = tile.querySelector('[data-testid="tile-reviewer-mark"]')!.getBoundingClientRect();
+  const name = tile.querySelector('.glance-tile-name')!.getBoundingClientRect();
+  const middle = (box: DOMRect) => box.top + box.height / 2;
+  return Math.abs(middle(mark) - middle(name)) <= 2 && mark.left >= name.right - 0.5 && mark.right <= tile.getBoundingClientRect().right;
+}
+
 // The tiles hovered: one that wants the user (its action in its age's place), one at work, and one done.
 const HOVERED = ['permission', 'working', 'done'] as const;
 // The tiles shot again with characters off: their status glyph in the porthole.
@@ -34,6 +42,8 @@ for (const { theme, suffix } of THEMES) {
       ...GLANCE_STATES.map((state) => `porthole-tile-${state}${suffix}`),
       `porthole-tile-reviewer-working${suffix}`,
       `porthole-tile-reviewer-long${suffix}`,
+      `porthole-tile-reviewer-pair${suffix}`,
+      `porthole-tile-captain${suffix}`,
       `porthole-tile-long${suffix}`,
       ...HOVERED.map((state) => `porthole-tile-${state}-hover${suffix}`),
       ...ICONS.map((state) => `porthole-tile-${state}-icons${suffix}`),
@@ -42,7 +52,7 @@ for (const { theme, suffix } of THEMES) {
     const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('porthole-tile-gallery'));
     try {
       const gallery = window.getByTestId('porthole-tile-gallery');
-      await expect(gallery.getByTestId('agent-tile')).toHaveCount(GLANCE_STATES.length + 3);
+      await expect(gallery.getByTestId('agent-tile')).toHaveCount(GLANCE_STATES.length + 6);
       await pinFonts(window);
       const letPointer = await ignorePointer(window);
       await settle(window);
@@ -55,23 +65,28 @@ for (const { theme, suffix } of THEMES) {
       const reviewer = window.getByTestId('porthole-tile-review').getByTestId('agent-tile');
       await expect(reviewer).toHaveAttribute('data-reviewer', 'true');
       await expect(reviewer).not.toHaveCSS('outline-style', 'dashed');
-      // A reviewer's mark, after its state word, says it reviews in every state, at work too, where its word says Working; no other agent has one.
+      // A reviewer's mark, after its name, says it reviews in every state, at work too, where its word says Working; no other agent has one.
       await expect(reviewer.getByRole('img', { name: 'Reviewer' })).toBeVisible();
       const working = window.getByTestId('porthole-tile-reviewer-working');
       await expect(working.getByTestId('agent-tile')).toHaveAttribute('data-glance', 'working');
       await expect(working.getByRole('img', { name: 'Reviewer' })).toBeVisible();
-      // It follows the state word on its row, however the name wraps, clear of the corner its buttons take on hover.
+      // It follows the name on the name's row, a long name cut short before it, and stays inside the tile.
       const reviewerLong = window.getByTestId('porthole-tile-reviewer-long');
       for (const tile of [working, reviewerLong]) {
-        const [mark, word, tray] = await Promise.all([tile.getByTestId('tile-reviewer-mark'), tile.getByTestId('tile-state'), tile.getByTestId('tile-controls')].map((each) => each.boundingBox()));
-        expect(Math.abs(mark!.y + mark!.height / 2 - (word!.y + word!.height / 2))).toBeLessThanOrEqual(2);
-        expect(mark!.x).toBeGreaterThan(word!.x + word!.width);
-        // Clear of the tray means the two boxes don't meet: wholly left of it, or wholly below it.
-        expect(mark!.x + mark!.width <= tray!.x || mark!.y >= tray!.y + tray!.height).toBe(true);
+        expect(await tile.getByTestId('agent-tile').evaluate(markAfterName)).toBe(true);
       }
       await expect(window.getByTestId('porthole-tile-working').getByTestId('tile-reviewer-mark')).toHaveCount(0);
       await expect.soft(working).toHaveScreenshot(`porthole-tile-reviewer-working${suffix}.png`, SHOT);
       await expect.soft(reviewerLong).toHaveScreenshot(`porthole-tile-reviewer-long${suffix}.png`, SHOT);
+      // A builder and its reviewer side by side show the same name: only the reviewer has the mark after it.
+      const pair = window.getByTestId('porthole-tile-reviewer-pair');
+      await expect(pair.locator('.glance-tile-name')).toHaveText(['Fix login redirect', 'Fix login redirect']);
+      await expect(pair.getByTestId('agent-tile').first().getByTestId('tile-reviewer-mark')).toHaveCount(0);
+      await expect(pair.getByTestId('agent-tile').last().getByTestId('tile-reviewer-mark')).toBeVisible();
+      await expect.soft(pair).toHaveScreenshot(`porthole-tile-reviewer-pair${suffix}.png`, SHOT);
+      const captain = window.getByTestId('porthole-tile-captain');
+      await expectCaptainClear(captain);
+      await expect.soft(captain).toHaveScreenshot(`porthole-tile-captain${suffix}.png`, SHOT);
       // A long name, a line at the cap, ticket, PR and repo: the whole line shows in its box, a size smaller, and the foot stays inside the tile's padding.
       const long = window.getByTestId('porthole-tile-long');
       const fit = await long.getByTestId('agent-tile').evaluate((tile) => {
@@ -124,7 +139,7 @@ for (const { theme, suffix } of THEMES) {
     try {
       await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
       const gallery = window.getByTestId('porthole-tile-gallery');
-      await expect(gallery.getByTestId('agent-tile')).toHaveCount(GLANCE_STATES.length + 3);
+      await expect(gallery.getByTestId('agent-tile')).toHaveCount(GLANCE_STATES.length + 6);
       await pinFonts(window);
       await ignorePointer(window);
       await settle(window);

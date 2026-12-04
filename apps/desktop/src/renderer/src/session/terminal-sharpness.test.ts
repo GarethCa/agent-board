@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import type { Terminal } from '@xterm/xterm';
-import { boardMoving, boardSettled, onBoardSettled, raster, screenZoom, sharpen, snapOffset, type RasterInput } from './terminal-sharpness';
+import { boardMoving, boardSettled, onBoardSettled, onResolutionChange, raster, screenZoom, sharpen, snapOffset, type RasterInput } from './terminal-sharpness';
 
 // The mono's measure at 13 px, as Chromium gives it.
 const INPUT: RasterInput = { charWidth: 7.8, charHeight: 15, lineHeight: 1, letterSpacing: 0, dpr: 2, zoom: 1, cols: 115, rows: 32 };
@@ -240,6 +240,23 @@ describe('sharpen', () => {
     expect(render.handleResize).toHaveBeenCalledTimes(1);
   });
 
+  it('draws again at the new pixel ratio when its window moves between a Retina and a 1× screen, and back', () => {
+    const { terminal, webgl, render, browser } = fake({ scale: 1, left: 96, top: 250 });
+    const sharp = sharpen(terminal);
+    sharp.setRenderer('webgl');
+    expect(webgl.dimensions.device.cell).toEqual({ width: 15, height: 30 });
+
+    browser.window.devicePixelRatio = 1;
+    expect(sharp.settle()).toBe(true);
+    expect(webgl.dimensions.device.cell).toEqual({ width: 7, height: 15 });
+    expect(webgl._devicePixelRatio).toBe(1);
+    expect(render.handleResize).toHaveBeenCalledTimes(2);
+
+    browser.window.devicePixelRatio = 2;
+    expect(sharp.settle()).toBe(true);
+    expect(webgl.dimensions.device.cell).toEqual({ width: 15, height: 30 });
+  });
+
   it('turns off the canvas observer that would undo it', () => {
     const { terminal, webgl, canvasWrites } = fake();
     sharpen(terminal).setRenderer('webgl');
@@ -429,5 +446,53 @@ describe('board settling', () => {
     expect(a).toHaveBeenCalledTimes(1);
     expect(b).not.toHaveBeenCalled();
     stopA();
+  });
+});
+
+describe('a move to a screen of another pixel ratio', () => {
+  /** A window whose media queries for its resolution change when the test moves it. */
+  function screens(dpr: number) {
+    const queries: { media: string; listeners: Set<() => void> }[] = [];
+    const win = {
+      devicePixelRatio: dpr,
+      matchMedia(media: string) {
+        const query = { media, listeners: new Set<() => void>() };
+        queries.push(query);
+        return {
+          media,
+          addEventListener: (_: string, listener: () => void) => query.listeners.add(listener),
+          removeEventListener: (_: string, listener: () => void) => query.listeners.delete(listener),
+        } as unknown as MediaQueryList;
+      },
+    };
+    const moveTo = (next: number) => {
+      const matching = queries.filter((query) => query.media === `(resolution: ${win.devicePixelRatio}dppx)`);
+      win.devicePixelRatio = next;
+      for (const query of matching) for (const listener of [...query.listeners]) listener();
+    };
+    const listening = () => queries.filter((query) => query.listeners.size > 0).map((query) => query.media);
+    return { win, moveTo, listening };
+  }
+
+  it('is heard with the new ratio, to a 1× screen and back again', () => {
+    const { win, moveTo, listening } = screens(2);
+    const heard = vi.fn();
+    onResolutionChange(win, heard);
+    expect(listening()).toEqual(['(resolution: 2dppx)']);
+    moveTo(1);
+    expect(heard).toHaveBeenLastCalledWith(1);
+    expect(listening()).toEqual(['(resolution: 1dppx)']);
+    moveTo(2);
+    expect(heard).toHaveBeenLastCalledWith(2);
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  it('is not heard once stopped', () => {
+    const { win, moveTo, listening } = screens(2);
+    const heard = vi.fn();
+    onResolutionChange(win, heard)();
+    moveTo(1);
+    expect(heard).not.toHaveBeenCalled();
+    expect(listening()).toEqual([]);
   });
 });

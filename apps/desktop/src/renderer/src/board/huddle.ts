@@ -4,7 +4,8 @@
 // rules are unit-tested.
 import { chatBuilds } from '@agent-board/daemon/huddles';
 import type { HumanStatus } from '@agent-board/daemon/human-status';
-import { needsYouKind, needsYouNow, shortIssueId, statusLine, type Agent, type NeedsYouShows, type PullRequest } from '@agent-board/daemon/protocol';
+import type { AgentProp, CharacterPose } from '@agent-board/daemon/character';
+import { needsYouKind, needsYouNow, shortIssueId, statusLine, type Agent, type Harness, type NeedsYouShows, type PullRequest } from '@agent-board/daemon/protocol';
 import { agentPill, TILE_STATE_LABELS } from '../states';
 import { FLAT_STATES, tileAbout, tileButton, tileNow, tileState, tileWord, type TileButton, type TileState } from './tile-headline';
 import { watchIcons, watchLine, type WatchIcon } from './huddle-watch-view';
@@ -40,6 +41,8 @@ export type HelperState = 'you' | 'working' | 'done' | 'failed' | 'sleep';
 
 export interface HelperIcon {
   sessionId: string;
+  /** Its harness, for its robot's body on the crew row. */
+  harness: Harness;
   kind: HelperKind;
   state: HelperState;
   /** Its name and its state in words, for its tooltip and its label. */
@@ -77,6 +80,7 @@ export function helperIcon(agent: Agent, shows: NeedsYouShows): HelperIcon {
   const word = frozen === 'exited' || frozen === 'scheduled' ? tileWord(agent, tile) : capitalised(HELPER_WORDS[state]);
   return {
     sessionId: agent.sessionId,
+    harness: agent.harness,
     kind: helperKind(agent),
     state,
     title: `${agent.name}: ${HELPER_WORDS[state]}`,
@@ -85,6 +89,60 @@ export function helperIcon(agent: Agent, shows: NeedsYouShows): HelperIcon {
     line: agent.status === null ? word : statusLine(agent.status),
     ...(frozen === undefined ? {} : { frozen }),
   };
+}
+
+/** A resting huddle's crew row: the robots it draws, the helpers its "+N" holds, and what a screen reader hears. */
+export interface CrewRow {
+  shown: HelperIcon[];
+  folded: HelperIcon[];
+  /** A helper the "+N" holds needs the user: the "+N" turns orange. */
+  foldedAsks: boolean;
+  /** Every helper and its state, in the order the row draws them: "2 helpers: Builder needs you, Reviewer working". */
+  label: string;
+}
+
+/** The order the crew row draws its helpers in: who needs the user first, the finished last. */
+const CREW_ORDER: readonly HelperState[] = ['you', 'failed', 'working', 'sleep', 'done'];
+
+/** A helper's state in a lower-case word, as its robot's tooltip and the row's label say it: "needs you", "exited". */
+const crewWord = (icon: HelperIcon) => icon.word.toLowerCase();
+
+/**
+ * Its helpers as a huddle's footer draws them at rest: sorted by state (each state in the helpers' own order), up to
+ * three robots, or two beside the footer's button; past that, one fewer and a "+N" holding the rest. `tight`, when even
+ * that leaves the footer's line too long, draws one robot and a "+N".
+ */
+export function crewRow(icons: readonly HelperIcon[], { button, tight = false }: { button: boolean; tight?: boolean }): CrewRow {
+  const sorted = [...icons].sort((a, b) => CREW_ORDER.indexOf(a.state) - CREW_ORDER.indexOf(b.state));
+  const cap = tight ? 1 : button ? 2 : 3;
+  const shown = sorted.length <= cap ? sorted : sorted.slice(0, tight ? 1 : cap - 1);
+  const folded = sorted.slice(shown.length);
+  const count = `${sorted.length} helper${sorted.length === 1 ? '' : 's'}`;
+  return {
+    shown,
+    folded,
+    foldedAsks: folded.some((each) => each.state === 'you'),
+    label: `${count}: ${sorted.map((each) => `${each.name} ${crewWord(each)}`).join(', ')}`,
+  };
+}
+
+/** A robot's tooltip on the crew row: "Builder · working · Adding the watch settings", the line only when it says more. */
+export function crewTip(icon: HelperIcon): string {
+  return [icon.name, crewWord(icon), ...(icon.line === icon.word ? [] : [icon.line])].join(' · ');
+}
+
+/** What a working helper's robot does, by its kind: a designer writes, a builder works with a wrench, a reviewer reads. */
+const WORKING_LOOKS: Record<HelperKind, { pose: CharacterPose; prop: AgentProp }> = {
+  design: { pose: 'writing', prop: 'pencil' },
+  build: { pose: 'running', prop: 'wrench' },
+  review: { pose: 'reading', prop: 'magnifier' },
+};
+
+const RESTING_POSES: Record<Exclude<HelperState, 'working'>, CharacterPose> = { you: 'waiting', failed: 'failed', sleep: 'hibernated', done: 'done' };
+
+/** A helper's robot on the crew row: its pose, and a prop while it works. */
+export function crewLook(icon: HelperIcon): { pose: CharacterPose; prop?: AgentProp } {
+  return icon.state === 'working' ? WORKING_LOOKS[icon.kind] : { pose: RESTING_POSES[icon.state] };
 }
 
 /**

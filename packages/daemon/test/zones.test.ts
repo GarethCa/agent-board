@@ -112,6 +112,28 @@ describe('zones over the socket', () => {
     expect(await client.call('zone.list')).toEqual([moved]);
   });
 
+  it("keeps what the user placed in its clusters for each cluster style on its own, through a restart, until it is cleared", async () => {
+    const dataDir = tempDataDir();
+    const first = await startTestDaemon({ dataDir });
+    const client = await connectTestClient(first);
+    const zone = await client.call('zone.add', { path: tempRepo(), ...at });
+    expect(zone.clusterPlaces).toEqual({ islands: { at: {}, slots: {}, order: {} }, grid: { at: {}, slots: {}, order: {} } });
+    const islands = { at: { 'issue:ACME-1': { x: 300, y: 0, byHand: true }, 'agent:solo': { x: 0, y: 0 } }, slots: { 'issue:ACME-1': { impl: { u: 0, v: 0 }, rev: { u: 0.5, v: 1 } } }, order: {} };
+    expect((await client.call('zone.placeClusters', { id: zone.id, style: 'islands', places: islands })).clusterPlaces.islands).toEqual(islands);
+    const grid = { at: { 'issue:ACME-1': { x: 280, y: 0, byHand: true } }, slots: {}, order: { 'issue:ACME-1': ['rev', 'impl'] } };
+    await client.call('zone.placeClusters', { id: zone.id, style: 'grid', places: grid });
+    await first.stop();
+
+    const after = await connectTestClient(await startTestDaemon({ dataDir }));
+    expect((await after.call('zone.list'))[0]!.clusterPlaces).toEqual({ islands, grid });
+    // Tidy clears one style's, and leaves the other's.
+    expect((await after.call('zone.placeClusters', { id: zone.id, style: 'islands', places: null })).clusterPlaces).toEqual({ islands: { at: {}, slots: {}, order: {} }, grid });
+    for (const places of ['all', { at: { a: { x: 'left', y: 0 } } }, { slots: { a: { t: { u: 0.25, v: 0 } } } }, { order: { a: [1] } }]) {
+      await expect(after.call('zone.placeClusters', { id: zone.id, style: 'grid', places: places as never })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
+    }
+    await expect(after.call('zone.placeClusters', { id: zone.id, style: 'stacks' as never, places: null })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
+  });
+
   it('sets a zone\'s lanes area, keeps it inside the zone as it is resized, and clears it back to lanes that fill the zone', async () => {
     const client = await connectTestClient(await startTestDaemon());
     const zone = await client.call('zone.add', { path: tempRepo(), ...at });

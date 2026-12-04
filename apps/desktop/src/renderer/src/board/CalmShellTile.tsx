@@ -13,6 +13,7 @@ import { WakeButton } from './WakeButton';
 import { ClickOpensContext, TileActionsContext } from './tile';
 import { nameClass, TileButton, TileHead, TileMenu } from './tile-parts';
 import { useTileRename } from './use-tile-rename';
+import { MoveToBoardContext } from './use-move-to-board';
 
 /**
  * A shell's tile under the Simplified design, the calm tile's shape (docs/adr/0022-simplified-design.md): its name and, on hover,
@@ -24,6 +25,7 @@ export function CalmShellTile({ id, shell, selected }: { id: string; shell: Shel
   const tileActions = useContext(TileActionsContext);
   const { expand, openShell, resumeShell, rename } = tileActions;
   const clickOpens = useContext(ClickOpensContext);
+  const toBoard = useContext(MoveToBoardContext);
   const { renaming, clicks } = useTileRename(id, shell.name, (name) => rename({ kind: 'shell', shellId: shell.id }, name), selected);
   const dropOver = dropOverValue.use();
   const face = calmShellFace(shell);
@@ -51,7 +53,7 @@ export function CalmShellTile({ id, shell, selected }: { id: string; shell: Shel
         controls={
           <>
             <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its panes" onClick={() => expand(id)} />
-            <TileMenu entries={shellMenu({ nodeId: id, shell, clickOpens, rename: renaming.startSoon, actions: tileActions })} />
+            <TileMenu entries={shellMenu({ nodeId: id, shell, clickOpens, rename: renaming.startSoon, actions: tileActions, ...(toBoard === undefined ? {} : { moveToBoard: toBoard.row({ shells: [shell.id], name: shell.name }) }) })} />
           </>
         }
       />

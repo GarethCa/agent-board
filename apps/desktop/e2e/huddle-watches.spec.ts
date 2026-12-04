@@ -22,10 +22,10 @@ const pullRequest = (branch: string, reviews: FakeGitHubPullRequest['reviews'] =
   reviews,
 });
 
-// Its card opened in place, and its terminal: the header's pull request, watches and Watches menu are the same in each.
+// Expanded in place, and resting open in its terminal: the header's pull request, watches and Watches menu are the same in each.
 // At rest a huddle is an ordinary agent tile, with no watches on its face: they show once it is opened.
-for (const view of ['opened card', 'terminal'] as const) {
-  test(`a huddle's watches, from its ${view}: off until turned on in its Watches menu, a new review news in it with Read, and Read clears it`, async () => {
+for (const view of ['expanded', 'terminal'] as const) {
+  test(`a huddle's watches, from its ${view} view: off until turned on in its Watches menu, a new review news in it with Read, and Read clears it`, async () => {
     const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [] });
     const { dir, repo, env } = scratch('waiting');
     // gh names acme/app from origin.
@@ -49,14 +49,14 @@ for (const view of ['opened card', 'terminal'] as const) {
       const chat = await daemon.call('agent.spawn', { zoneId: zone!.id, name: 'chat', huddleChat: true, cols: 120, rows: 40 });
       const card = window.locator('[data-huddle]');
       const huddle = window.locator(`[data-testid="expanded-tile"][data-session-id="${chat.sessionId}"]`);
-      if (view === 'opened card') {
+      if (view === 'expanded') {
         await expect(card).toHaveAttribute('data-session-id', chat.sessionId, { timeout: TURN_MS });
         await card.hover();
         await card.getByRole('button', { name: 'Expand' }).click();
       }
       await expect(huddle).toHaveAttribute('data-session-id', chat.sessionId, { timeout: TURN_MS });
-      await expect(huddle).toHaveAttribute('data-huddle-open', view === 'terminal' ? 'terminal' : 'card', { timeout: TURN_MS });
-      if (view === 'opened card') {
+      await expect(huddle).toHaveAttribute('data-huddle-open', view, { timeout: TURN_MS });
+      if (view === 'expanded') {
         // Opened in place, the view follows it clear of the minimap: its footer, where the one ask goes, shows.
         const minimap = (await window.locator('.board-minimap').boundingBox())!;
         await expect

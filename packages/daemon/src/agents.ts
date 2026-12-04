@@ -885,6 +885,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     finished(sessionId) {
       options.onHandoff(sessionId);
       restAfterTurn(sessionId);
+      options.onTurnEnded?.(sessionId);
     },
   });
   const backgroundCommands = createBackgroundCommands({
@@ -1853,6 +1854,10 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
 
     restedWith: (sessionId) => restedWith.get(sessionId),
 
+    restRefusal: (sessionId) => restRefusal(requireAgent(sessionId)),
+
+    pausing: (sessionId) => lifecycle.pausing(sessionId),
+
     async resume(sessionId, why, force, fresh, quiet) {
       const woken = await lifecycle.resume(sessionId, why, force, fresh, quiet);
       // Woken, it rests no more; a resume refused leaves it resting.
@@ -2084,7 +2089,9 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
         unfold(sessionId, own.id, undefined);
       } else flags.delete(sessionId);
       resurface(sessionId);
-      return announced(sessionId);
+      const cleared = announced(sessionId);
+      options.onFlagCleared?.(sessionId);
+      return cleared;
     },
 
     async setEffort(sessionId, effort) {

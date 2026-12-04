@@ -25,6 +25,8 @@ const OPEN: TodoData = {
 };
 const DONE: TodoData = { owner: FIXER, lines: OPEN.lines.map((each) => ({ ...each, done: { by: USER, at: AT } })) };
 const EMPTY: TodoData = { owner: USER, lines: [] };
+// The board: a line in progress, one ticked, the rest to do.
+const LANES: TodoData = { ...OPEN, fullView: 'board', lines: OPEN.lines.map((each, at) => (at === 1 ? { ...each, lane: 'doing' } : each)) };
 const [FIRST, SECOND] = OPEN.lines as [TodoLine, TodoLine];
 
 const LOOKUP: TodoLookup = { name: (sessionId) => sessionId.replace(/^gallery-/, ''), harness: (sessionId) => (sessionId === 'gallery-planner' ? 'codex' : 'claude') };
@@ -35,6 +37,7 @@ const ACTIONS: TodoCardActions = {
   remove: () => {},
   clear: () => {},
   move: () => {},
+  place: () => {},
   showAgent: () => {},
   copy: () => {},
   fold: () => {},
@@ -94,7 +97,10 @@ export function TodoGallery() {
           </PopoverPreview>
         </div>
         <div className="listcard-gallery-full" data-testid="todo-gallery-full">
-          <TodoFull data={OPEN} lookup={LOOKUP} zoneName="agent-board" now={new Date(AT)} actions={{ ...ACTIONS, openInWindow: () => {} }} onClose={() => {}} inline initial={{ picked: FIRST.id }} />
+          <TodoFull data={{ ...LANES, fullView: 'list' }} lookup={LOOKUP} zoneName="agent-board" now={new Date(AT)} actions={{ ...ACTIONS, openInWindow: () => {} }} onClose={() => {}} inline initial={{ picked: FIRST.id }} />
+        </div>
+        <div className="listcard-gallery-full" data-testid="todo-gallery-board">
+          <TodoFull data={LANES} lookup={LOOKUP} zoneName="agent-board" now={new Date(AT)} actions={{ ...ACTIONS, openInWindow: () => {} }} onClose={() => {}} inline initial={{ picked: FIRST.id }} />
         </div>
       </section>
     </>

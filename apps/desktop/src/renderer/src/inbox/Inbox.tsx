@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { planPending, type Agent, type AgentAsk, type AgentFlag, type NeedsYouKind, type PlanSummary, type Zone } from '@agent-board/daemon/protocol';
+import { planPending, type Agent, type AgentAsk, type AgentFlag, type Board, type NeedsYouKind, type PlanSummary, type Zone } from '@agent-board/daemon/protocol';
 import { InboxQuickAsk } from './InboxQuickAsk';
 import { StepsWaitBody } from './StepsWaitBody';
 import { CheckCheck, ClipboardList, FolderCheck, SendHorizontal, SquareArrowOutUpRight, Timer } from 'lucide-react';
@@ -21,6 +21,8 @@ import { useSimplified } from '../design';
 import { GroupedInbox } from './GroupedInbox';
 import { AlertLine, OpenAlertLink, openAlerted } from './alert-parts';
 import { DraftsList, useDraftsToReview } from './DraftsList';
+import { inboxTitle, OtherBoardsGroup } from './OtherBoards';
+import type { BoardNeeds } from '../../../shared/needs-you-boards';
 
 interface InboxProps {
   agents: readonly Agent[];
@@ -34,6 +36,14 @@ interface InboxProps {
   heading?: boolean;
   /** A row opened something in another place (a draft on its board), for a popover to close. */
   onLeave?(): void;
+  /** The board shown's name, which the heading carries when there are other boards. */
+  boardName?: string;
+  /** The other boards anyone waits on, for the folded Other boards group last (`OtherBoardsGroup`). */
+  elsewhere?: readonly BoardNeeds[];
+  /** How many wait on the other boards that aren't muted (`elsewhereCount`): Other boards' count. */
+  elsewhereCount?: number;
+  /** Shows another board, from its line in Other boards. */
+  onOpenBoard?(board: Board): void;
 }
 
 /**
@@ -43,14 +53,15 @@ interface InboxProps {
  * however it was answered. An item whose session was opened since it began asking is read: it stays while the agent
  * waits, but no longer counts. A flag goes once its session is opened. Below it, apart, a Done list holds what agents
  * alerted the user is done: no request, so it counts toward no badge, and it goes once the agent's session is opened.
- * Below that, the crews agents drafted for the user, each opened on its board.
+ * Below that, the crews agents drafted for the user, each opened on its board. It lists the board shown's agents: given
+ * the other boards anyone waits on, a folded Other boards group comes last, a line for each.
  * The Simplified design groups it by zone instead (`GroupedInbox`), with the same items.
  */
 export function Inbox({ zones = [], ...props }: InboxProps) {
   return useSimplified() ? <GroupedInbox zones={zones} {...props} /> : <ClassicInbox {...props} />;
 }
 
-function ClassicInbox({ agents, onOpen, onSettings, onLeave, heading = true }: Omit<InboxProps, 'zones'>) {
+function ClassicInbox({ agents, onOpen, onSettings, onLeave, heading = true, boardName, elsewhere = [], elsewhereCount = 0, onOpenBoard }: Omit<InboxProps, 'zones'>) {
   const shows = useNeedsYouShows();
   const drafts = useDraftsToReview();
   const entries = needsYouEntries(agents, shows);
@@ -60,14 +71,14 @@ function ClassicInbox({ agents, onOpen, onSettings, onLeave, heading = true }: O
     <section className="inbox" data-testid="needs-you-inbox" aria-label="Needs you">
       {(heading || items.length > 1) && (
         <header className="inbox-head">
-          {heading && <h2>Needs you</h2>}
+          {heading && <h2>{inboxTitle(boardName)}</h2>}
           {items.length > 1 && <span className="inbox-order">oldest first</span>}
         </header>
       )}
       {items.length === 0 ? (
         // Drafts waiting are something to look at, so it never says nothing is.
         drafts.length === 0 && (
-          <EmptyState framed={false} title="Nothing needs you.">
+          <EmptyState framed={false} title={elsewhere.length > 0 ? 'Nothing needs you on this board.' : 'Nothing needs you.'}>
             {shows === 'explicit'
               ? 'Questions, permission prompts and agents that flag you show here.'
               : 'Agents waiting for an answer or a permission show here.'}
@@ -82,6 +93,7 @@ function ClassicInbox({ agents, onOpen, onSettings, onLeave, heading = true }: O
       )}
       <DoneList agents={agents} onOpen={onOpen} />
       <DraftsList drafts={drafts} {...(onLeave === undefined ? {} : { onOpened: onLeave })} />
+      {onOpenBoard && <OtherBoardsGroup elsewhere={elsewhere} count={elsewhereCount} onOpenBoard={onOpenBoard} />}
       <footer className="inbox-foot" data-testid="inbox-foot">
         <span>{shows === 'explicit' ? 'Explicit requests only' : 'Explicit requests and finished turns'}</span>
         {onSettings && (

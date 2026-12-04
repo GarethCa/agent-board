@@ -19,12 +19,17 @@ import {
   type Spy,
 } from './reading';
 import type { Outline } from './remark-findings';
+import { useReadingWidth } from '../board/view-settings';
+import { columnFills, type ReadingWidth } from './reading-width';
+import { watchRoom } from './watch-room';
 import './reading.css';
 
 /** What the tab's head shows of the reader's progress: the time left, and Back to the top once scrolled. */
 export interface ReadingStatus {
   label: string;
   scrolled: boolean;
+  /** The column already fills the pane, so the width control has nothing to change. */
+  fits: boolean;
   toTop(): void;
 }
 
@@ -41,6 +46,8 @@ interface ReadingViewProps {
   /** On the scrolled part, for find and tests. */
   testId?: string;
   current?: boolean;
+  /** How wide its text reads, in place of the setting: for a gallery's frame. */
+  width?: ReadingWidth;
 }
 
 const NO_SPY: Spy = { current: DECISION_ID, section: DECISION_ID, passed: new Set() };
@@ -60,22 +67,26 @@ function sectionsOf(outline: Outline): Map<string, string> {
 }
 
 /**
- * A long Markdown document to read: one 68-character column with the decision lifted to its top, findings folded to
+ * A long Markdown document to read: one column about 84 characters wide with the decision lifted to its top, findings folded to
  * their headlines, and at the left a rail of its sections and findings that marks where the reader is. The rail hides
  * in a narrow pane; ⌘\ shows or hides it. The reader's place (how far down, which findings are open) is kept by path.
  */
-export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, current }: ReadingViewProps) {
+export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, current, width: shownWidth }: ReadingViewProps) {
   const reading = useMemo(() => readingOf(text, title), [text, title]);
   const findings = useMemo(() => findingsOf(reading.outline), [reading]);
   const sections = useMemo(() => sectionsOf(reading.outline), [reading]);
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Number.POSITIVE_INFINITY);
+  const setWidthTo = useReadingWidth();
+  const column = shownWidth ?? setWidthTo;
   const [override, setOverride] = useState<boolean>();
   const [at, setAt] = useState<Spy>(NO_SPY);
   const [percent, setPercent] = useState(0);
   const [label, setLabel] = useState(() => timeLeft(reading.words, 0));
   const [scrolled, setScrolled] = useState(false);
+  const [fits, setFits] = useState(true);
+  const probe = useRef<HTMLDivElement>(null);
   const shown = railShown(width, override);
 
   const toTop = useCallback(() => scroller.current?.scrollTo({ top: 0, behavior: 'smooth' }), []);
@@ -119,6 +130,7 @@ export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, c
     setPercent(Math.round(fraction * 100));
     setLabel(timeLeft(reading.words, fraction));
     setScrolled(box.scrollTop > 0);
+    if (probe.current) setFits(columnFills(probe.current.offsetWidth, box.clientWidth));
     const marks: Mark[] = [{ id: DECISION_ID, section: DECISION_ID, top: 0 }];
     for (const element of box.querySelectorAll('.doc-read > :is(h1, h2)[id], details.finding[id]')) {
       const section = sections.get(element.id);
@@ -165,12 +177,9 @@ export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, c
   useEffect(() => {
     const element = root.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(entry.contentRect.width);
-      resized.current();
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
+    // The scroller and the column's measure too: the rail showing or hiding (by width or ⌘\) changes the column's room,
+    // and the reading font loading changes how wide 84 characters are, neither of which resizes the view.
+    return watchRoom({ view: element, scroller: scroller.current, column: probe.current }, setWidth, () => resized.current());
   }, []);
 
   useEffect(() => {
@@ -211,13 +220,13 @@ export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, c
   }, [path, measure]);
 
   useEffect(() => {
-    onStatus?.({ label, scrolled, toTop });
-  }, [label, scrolled, toTop, onStatus]);
+    onStatus?.({ label, scrolled, fits, toTop });
+  }, [label, scrolled, fits, toTop, onStatus]);
 
   const railText = useMemo(() => severityLine(findings), [findings]);
   const railKey = isActive(binding('window.readingRail'));
   return (
-    <div className="read-view" ref={root} data-rail={shown || undefined} style={{ '--read-fraction': 0 } as CSSProperties}>
+    <div className="read-view" ref={root} data-rail={shown || undefined} data-width={column} style={{ '--read-fraction': 0 } as CSSProperties}>
       <div className="read-progress" aria-hidden>
         <i />
       </div>
@@ -256,6 +265,7 @@ export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, c
           </nav>
         )}
         <div className="read-scroll" ref={scroller} tabIndex={0} data-testid={testId} data-current={current || undefined}>
+          <div className="read-col read-measure" ref={probe} aria-hidden />
           <article className="read-col">
             {reading.decision && <DecisionCard decision={reading.decision} line={findingsLine(findings)} words={reading.words} onJump={jump} onOpenLink={onOpenLink} />}
             <Markdown text={reading.body} onOpenLink={onOpenLink} variant="read" />
