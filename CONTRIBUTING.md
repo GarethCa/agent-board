@@ -109,7 +109,7 @@ The gate is the `pnpm check:pr` table on the PR, run on the PR's head commit, an
 
 ## Licence
 
-agent-board is under the [Functional Source License 1.1, Apache 2.0 future licence](LICENSE) (FSL-1.1-ALv2).
+agent-board is under the [MIT Licence](LICENSE).
 
 Before a contribution can be merged, you need to agree to the [Contributor Licence Agreement](CLA.md). You keep the
 copyright in your work; the agreement lets the project use it and offer it under any licence, including a commercial
