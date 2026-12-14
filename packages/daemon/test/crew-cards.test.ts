@@ -116,6 +116,49 @@ describe('a crew’s card', () => {
     expect(itemLine(refs, cards[0]!)).toBe(`${refs.of('item', made.id)}  crew  "Add a footer"`);
   });
 
+  // As the app saves a prefab it was handed: its graph's inputs and lines, and no loop gates at all.
+  it.each([
+    ['one member', [{ id: 'impl', role: 'implementer', starts: 'prompt' }], [{ from: 'impl', to: 'ok' }]],
+    [
+      'two members',
+      [
+        { id: 'impl', role: 'implementer', starts: 'prompt' },
+        { id: 'review', role: 'reviewer', starts: 'handoff' },
+      ],
+      [
+        { from: 'impl', to: 'review', carries: 'handoff' },
+        { from: 'review', to: 'ok' },
+      ],
+    ],
+  ] as const)('is made for a crew of %s that ends at Your OK, its prefab saved with no loop gates', async (_, members, lines) => {
+    const setup = await crewDaemon();
+    const name = `Your OK, ${members.length}`;
+    const prefab: CrewPrefab = {
+      name,
+      icon: 'crew',
+      purpose: 'Builds, then waits for your OK',
+      roundLimit: 1,
+      onBoard: 'card',
+      members: members.map((member) => ({ ...member, name: null, harness: 'claude', model: null, effort: null, template: null, subagents: [] })),
+      inputs: [
+        { id: 'prompt', kind: 'prompt' },
+        { id: 'ok', kind: 'user' },
+        { id: 'end', kind: 'end', as: 'ready' },
+      ],
+      lines: [{ from: 'prompt', to: 'impl' }, ...lines, { from: 'ok', to: 'end' }],
+    };
+    await setup.client.call('orchestrator.savePrefab', { text: prefabFile(prefab) });
+    const started = await setup.client.call('orchestrator.startPrefab', { name, prompt: 'Add CSV exports', zoneId: setup.zone.id });
+    expect(started.crew).not.toBeNull();
+    const made = await cardOf(setup, started.crew);
+    expect(made).toMatchObject({ kind: 'crew', zoneId: setup.zone.id, ...crewCardSize(members.length) });
+    expect(dataOf(made)).toMatchObject({ members: members.map(({ id, starts }) => ({ id, starts })), crew: { id: started.crew, builder: started.started[0]!.sessionId } });
+    expect(await crewCards(setup.client)).toHaveLength(1);
+    // Its graph is the one it was saved with: Your OK, and no loop gate made up from when its members start.
+    const [saved] = (await setup.client.call('orchestrator.prefabs', {})).prefabs.filter((each) => each.name === name);
+    expect(saved).toMatchObject({ inputs: prefab.inputs, gates: [], lines: prefab.lines });
+  });
+
   it('lands whole inside a narrow zone that has a column free beside where its builder goes', async () => {
     // Two columns of tiles, the zone's agents side by side across its top: the builder takes the left column's next
     // row, and its card the column to its right.

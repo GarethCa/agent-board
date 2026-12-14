@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { invalidParams, optionalBooleanParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
-import { BOARD_DELETE_UNDO_MS, BOARDS_ERROR, lastUsedBoard, MAX_BOARD_ICON, MAX_BOARD_NAME, ZONE_COLORS, type Board, type BoardSummary, type DaemonEvent, type DeleteBoardResult, type DaemonMethods, type MoveToBoardResult, type ArrangeSpacing, type BoardPausePreview } from './protocol.ts';
+import { BOARD_DELETE_UNDO_MS, BOARD_KINDS, BOARDS_ERROR, lastUsedBoard, MAX_BOARD_ICON, MAX_BOARD_NAME, ZONE_COLORS, type Board, type BoardKind, type BoardSummary, type DaemonEvent, type DeleteBoardResult, type DaemonMethods, type MoveToBoardResult, type ArrangeSpacing, type BoardPausePreview } from './protocol.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import { AGENT_TILE_SIZE, tileSlot, zoneGrid } from './board-layout.ts';
 import { placeMoved, type TargetZone } from './board-move-placement.ts';
@@ -33,6 +33,8 @@ export interface BoardEffects {
   closeShell(id: string): unknown;
   /** Sends each moved row's update. */
   announce(moved: MovedRows): void;
+  /** Deletes a flow board's intake flows as `intake.delete` does, each stopping its runs. */
+  removeFlows(boardId: string): unknown;
   /** Removes a flow edge as `flowEdge.remove` does, once the move is kept. */
   removeFlowEdge(id: string): unknown;
   /** Writes a line to the daemon's log: a clean-up after a kept move that failed. */
@@ -116,6 +118,7 @@ export interface Boards {
 interface BoardRow {
   id: string;
   name: string;
+  kind: BoardKind;
   icon: string | null;
   color: string;
   default_repo: string | null;
@@ -136,20 +139,30 @@ function newBoardId(now = Date.now()): string {
   return `brd_${time}${random}`;
 }
 
+/** Refuses a flow board where a zone, agent, shell or item would go: it holds only intake flows. */
+function notFlowBoard(board: { name: string; kind: string }): void {
+  if (board.kind === 'flow') throw invalidParams(`${board.name} is a flow board: it holds intake flows, not zones, agents, shells or items`);
+}
+
 /**
  * The board a new zone, agent, shell or item goes on: the one given, else its zone's, else its agent's, else the board
- * last opened, else the first. A board given that isn't there, or isn't its zone's, is refused.
+ * last opened, else the first, never a flow board. A board given that isn't there, isn't its zone's, or is a flow board
+ * is refused.
  */
 export function boardPlacer(db: DatabaseSync): (place: NewRowPlace) => string {
-  const board = db.prepare('SELECT id FROM boards WHERE id = ?');
-  const first = db.prepare('SELECT id FROM boards ORDER BY position, rowid LIMIT 1');
-  const lastOpened = db.prepare("SELECT b.id FROM view_state v JOIN boards b ON b.id = v.value ->> '$' WHERE v.key = 'lastBoard'");
+  const board = db.prepare('SELECT id, name, kind FROM boards WHERE id = ?');
+  const first = db.prepare("SELECT id FROM boards WHERE kind = 'board' ORDER BY position, rowid LIMIT 1");
+  const lastOpened = db.prepare(
+    "SELECT b.id FROM view_state v JOIN boards b ON b.id = v.value ->> '$' WHERE v.key = 'lastBoard' AND b.kind = 'board'",
+  );
   const zoneBoard = db.prepare('SELECT board_id FROM zones WHERE id = ?');
   const agentBoard = db.prepare('SELECT board_id FROM agents WHERE session_id = ?');
   return ({ boardId, zoneId, agentId }) => {
     const ofZone = zoneId == null ? undefined : (zoneBoard.get(zoneId) as { board_id: string } | undefined)?.board_id;
     if (boardId != null) {
-      if (board.get(boardId) === undefined) throwNoBoard(boardId);
+      const given = board.get(boardId) as { name: string; kind: string } | undefined;
+      if (given === undefined) throwNoBoard(boardId);
+      notFlowBoard(given);
       if (ofZone !== undefined && ofZone !== boardId) throw invalidParams(`zone ${zoneId} is on another board than ${boardId}`);
       return boardId;
     }
@@ -190,8 +203,8 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
   const selectAll = db.prepare(`SELECT ${columns} FROM boards b ${joinPrefs} ORDER BY b.position, b.rowid`);
   const selectOne = db.prepare(`SELECT ${columns} FROM boards b ${joinPrefs} WHERE b.id = ?`);
   const insert = db.prepare(
-    `INSERT INTO boards (id, name, icon, color, default_repo, default_folder, position, created_at, owner)
-     VALUES (?, ?, ?, ?, ?, ?, (SELECT coalesce(max(position) + 1, 0) FROM boards), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?)`,
+    `INSERT INTO boards (id, name, icon, color, default_repo, default_folder, position, created_at, owner, kind)
+     VALUES (?, ?, ?, ?, ?, ?, (SELECT coalesce(max(position) + 1, 0) FROM boards), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?)`,
   );
   const update = db.prepare('UPDATE boards SET name = ?, icon = ?, color = ?, default_repo = ?, default_folder = ? WHERE id = ?');
   const setPosition = db.prepare('UPDATE boards SET position = ? WHERE id = ?');
@@ -210,6 +223,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
   );
   const zonesOn = db.prepare('SELECT id FROM zones WHERE board_id = ? ORDER BY rowid');
   const itemsOn = db.prepare('SELECT id FROM board_items WHERE board_id = ? ORDER BY rowid');
+  const flowsOn = db.prepare('SELECT id FROM intake_flows WHERE board_id = ? ORDER BY rowid');
   // A huddle's chat before its helpers, and a shell tile before its tabs: each takes the others with it.
   const agentsOn = db.prepare('SELECT session_id AS id FROM agents WHERE board_id = ? ORDER BY (huddle IS NOT NULL AND huddle <> session_id), rowid');
   const shellsOn = db.prepare('SELECT id FROM shells WHERE board_id = ? ORDER BY owner_id IS NOT NULL, rowid');
@@ -232,6 +246,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
   const toBoard = (row: BoardRow): Board => ({
     id: row.id,
     name: row.name,
+    kind: row.kind,
     icon: row.icon,
     color: row.color,
     defaultRepo: row.default_repo,
@@ -578,6 +593,11 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     upsertView.run(LAST_BOARD, JSON.stringify(next));
     return next;
   };
+  /** `board`, if it holds zones, agents, shells and items; a flow board holds only flows. */
+  const boardOfZones = (board: Board): Board => {
+    notFlowBoard(board);
+    return board;
+  };
   /** Refuses while agents or shells are on the board, and (`all`) zones or items, which should have gone by then. */
   const checkEmpty = (board: Board, all: boolean) => {
     const on = tiles.get(board.id) as { agents: number; shells: number; zones: number; items: number };
@@ -585,20 +605,25 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     const named = left.filter((each) => each !== null);
     if (named.length > 0) throw new RpcMethodError(BOARDS_ERROR.notEmpty, `${board.name} still has ${named.join(', ')}: move them or close them first`);
   };
-  /** Its zones and items, as `zone:<id>` and `item:<id>`: what an undoable delete will remove, as it was when hidden. */
-  const zonesAndItems = (id: string) =>
-    new Set([...(zonesOn.all(id) as { id: string }[]).map((row) => `zone:${row.id}`), ...(itemsOn.all(id) as { id: string }[]).map((row) => `item:${row.id}`)]);
+  /** Its zones, items and flows, as `zone:<id>`, `item:<id>` and `flow:<id>`: what an undoable delete will remove, as it was when hidden. */
+  const whatIsOn = (id: string) =>
+    new Set([
+      ...(zonesOn.all(id) as { id: string }[]).map((row) => `zone:${row.id}`),
+      ...(itemsOn.all(id) as { id: string }[]).map((row) => `item:${row.id}`),
+      ...(flowsOn.all(id) as { id: string }[]).map((row) => `flow:${row.id}`),
+    ]);
   /**
-   * Removes the board with its zones and items, as their own removals do: the board shown next (`next`, else the one used
-   * last) if it was shown, else null. Nothing is removed while an agent or shell is on it, or (with `had`) a zone or item
-   * not in `had`, which landed on it since.
+   * Removes the board with its zones, items and flows, as their own removals do: the board shown next (`next`, else the
+   * one used last) if it was shown, else null. Nothing is removed while an agent or shell is on it, or (with `had`) a
+   * zone, item or flow not in `had`, which landed on it since.
    */
   const removeBoard = async (board: Board, { had, next }: { had?: Set<string>; next?: string } = {}): Promise<string | null> => {
     checkEmpty(board, false);
-    const landed = had === undefined ? [] : [...zonesAndItems(board.id)].filter((each) => !had.has(each));
+    const landed = had === undefined ? [] : [...whatIsOn(board.id)].filter((each) => !had.has(each));
     if (landed.length > 0) throw new RpcMethodError(BOARDS_ERROR.notEmpty, `${landed.join(', ')} landed on ${board.name} since it was deleted`);
     for (const { id } of zonesOn.all(board.id) as { id: string }[]) await effects.removeZone(id);
     for (const { id } of itemsOn.all(board.id) as { id: string }[]) await effects.removeItem(id);
+    if (board.kind === 'flow') await effects.removeFlows(board.id);
     // Checked again with the delete in one step: something may have landed on the board while its zones went.
     return transaction(() => {
       checkEmpty(board, true);
@@ -635,7 +660,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     const undo = `del_${randomBytes(9).toString('base64url')}`;
     const timer = setTimeout(() => void finishDelete(undo), BOARD_DELETE_UNDO_MS);
     timer.unref();
-    deleting.set(undo, { id: board.id, timer, wasShown: shownBoard() === board.id, removing: false, had: zonesAndItems(board.id) });
+    deleting.set(undo, { id: board.id, timer, wasShown: shownBoard() === board.id, removing: false, had: whatIsOn(board.id) });
     const opened = showNextIfShown(board.id);
     changed();
     return { undo, opened };
@@ -667,9 +692,9 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     const newName = fields.newBoard === undefined ? undefined : nameParam({ name: fields.newBoard });
     if ((newName === undefined) === (fields.to === undefined)) throw invalidParams('give the board to move to, to or newBoard, one of them');
     const target = () => {
-      if (newName === undefined) return get(stringParam(fields, 'to')).id;
+      if (newName === undefined) return boardOfZones(get(stringParam(fields, 'to'))).id;
       const id = newBoardId();
-      insert.run(id, newName, null, leastUsedColor(), null, null, installId);
+      insert.run(id, newName, null, leastUsedColor(), null, null, installId, 'board');
       return id;
     };
     const asked: MovedRows = { zones: idsParam(fields, 'zones'), agents: idsParam(fields, 'agents'), shells: idsParam(fields, 'shells'), items: idsParam(fields, 'items') };
@@ -731,14 +756,16 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
         const last = selectView.get(LAST_BOARD) as { value: string } | undefined;
         const lastId = last === undefined ? undefined : (JSON.parse(last.value) as unknown);
         const open = boards.find((board) => board.id === lastId) ?? boards[0];
-        return boards.map((board) => ({ id: board.id, name: board.name, muted: board.muted, paused: board.pausedAt !== null, open: board === open }));
+        return boards.map((board) => ({ id: board.id, name: board.name, kind: board.kind, muted: board.muted, paused: board.pausedAt !== null, open: board === open }));
       },
       'boards.create': (params) => {
         const fields = paramsObject(params);
         const look = boardLook(fields, { color: leastUsedColor(), icon: null });
         const where = defaultPlace(fields, { repo: null, folder: null });
+        const kind = fields.kind === undefined ? 'board' : fields.kind;
+        if (!BOARD_KINDS.includes(kind as BoardKind)) throw invalidParams(`kind must be one of ${BOARD_KINDS.join(', ')}`);
         const id = newBoardId();
-        insert.run(id, nameParam(fields), look.icon, look.color, where.repo, where.folder, installId);
+        insert.run(id, nameParam(fields), look.icon, look.color, where.repo, where.folder, installId, kind as BoardKind);
         return changed(id)!;
       },
       'boards.update': (params) => {
@@ -770,6 +797,8 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
         const fields = paramsObject(params);
         const board = get(stringParam(fields, 'id'));
         const paused = requiredBoolean(fields, 'paused');
+        // A board's pause is its agents', and a flow board has none: its flows keep taking items whatever it shows.
+        if (board.kind === 'flow') throw invalidParams(`${board.name} is a flow board, which has no pause: pause its flows one by one`);
         setPaused.run(paused ? 1 : 0, board.id);
         // Pausing a paused board, or resuming a running one, asks nothing more of its agents.
         if (paused !== (board.pausedAt !== null)) effects.pauseChanged(board.id, paused);
@@ -790,9 +819,13 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
         const undoable = optionalBooleanParam(fields, 'undoable') === true;
         if (moveTo !== undefined && closing) throw invalidParams('give move or close, not both');
         if (undoable && (moveTo !== undefined || closing)) throw invalidParams('only a delete that moves and closes nothing can be undone');
-        if (list().length === 1) throw new RpcMethodError(BOARDS_ERROR.lastBoard, `${board.name} is the only board: there is always one to be on`);
+        if (board.kind === 'flow' && (moveTo !== undefined || closing)) throw invalidParams(`${board.name} is a flow board: its flows can't move, and it has nothing to close; delete it to delete them`);
+        // A flow board is no board to be on: one board of zones always stays.
+        if (board.kind === 'board' && !list().some((each) => each.kind === 'board' && each.id !== board.id)) {
+          throw new RpcMethodError(BOARDS_ERROR.lastBoard, `${board.name} is the only board: there is always one to be on`);
+        }
         if (moveTo === board.id) throw invalidParams(`what is on ${board.name} can't move to ${board.name}`);
-        const target = moveTo === undefined ? undefined : get(moveTo).id;
+        const target = moveTo === undefined ? undefined : boardOfZones(get(moveTo)).id;
         if (target !== undefined) moveEverything(board, target);
         else if (closing) await closeEverything(board.id);
         else checkEmpty(board, false);
@@ -815,7 +848,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
       'boards.undoMove': (params) => {
         const token = stringParam(paramsObject(params), 'undo');
         const record = undos.get(token);
-        if (record === undefined) throw invalidParams('that move is too old to put back, or already was');
+        if (record === undefined) throw new RpcMethodError(BOARDS_ERROR.undoGone, 'that move is too old to put back, or already was');
         const restored = transaction(() => undoMove(record));
         undos.delete(token);
         effects.announce(restored);

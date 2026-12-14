@@ -148,10 +148,12 @@ export function shellPanesLine(shell: Pick<Shell, 'layout' | 'endedPanes'>): str
  * read as done in Classic's word, with no button of the chat's; otherwise the chat keeps its own button, and its word only
  * while the huddle's status is the chat's own. The huddle's line, when it has one, takes the chat's.
  */
-export function huddleCalmFace(face: CalmFace, own: Pick<HuddleAsk, 'wordKind' | 'merged' | 'word' | 'line'>): CalmFace {
+export function huddleCalmFace(face: CalmFace, own: Pick<HuddleAsk, 'wordKind' | 'merged' | 'word' | 'line'> & Partial<Pick<HuddleAsk, 'crew' | 'status'>>): CalmFace {
   const status = huddleStatus(own, face.status);
   const line = own.line ?? face.line;
   if (huddleSaysDone(own)) return { status, word: own.word, line, action: null };
+  // Its crew says who: "Reviewer working", "2 working", "Reviewer idle".
+  if (own.wordKind === 'run' || own.crew === true) return { status, word: own.word, line, action: face.action };
   if (status === face.status) return { ...face, line };
   return { status, line, action: face.action };
 }

@@ -1,0 +1,78 @@
+import { Expand } from 'lucide-react';
+import { SIMULATOR_PILL_SIZE, SIMULATOR_TILE_SIZE, type SimulatorDevice, type SimulatorsState } from '@agent-board/daemon/protocol';
+import { TileButton, TileMenu } from '../tile-parts';
+import { SimulatorCardView, SimulatorPillView, type SimulatorCardActions } from './SimulatorCard';
+import { simulatorTile } from './simulator-tile';
+import still from './simulator-still.svg?no-inline';
+
+const device = (udid: string, name: string, more: Partial<SimulatorDevice> = {}): SimulatorDevice => ({
+  udid,
+  name,
+  runtime: 'iOS 26.1',
+  state: 'shutdown',
+  stream: 'off',
+  streamUrl: null,
+  deviceHub: null,
+  bootedHere: false,
+  ...more,
+});
+
+const PRO = device('pro', 'iPhone 17 Pro');
+const SHELF = [PRO, device('air', 'iPad Air'), device('plain', 'iPhone 17'), device('se', 'iPhone SE')];
+const installed = (devices: SimulatorDevice[]): SimulatorsState => ({ xcode: 'installed', devices });
+const withPro = (more: Partial<SimulatorDevice>) => installed([{ ...PRO, ...more }, ...SHELF.slice(1)]);
+
+const ACTIONS: SimulatorCardActions = { pick: () => {}, boot: () => {}, retry: () => {} };
+
+/** Each state of a simulator tile, by the name its screenshot gives it, from the simulators as the daemon would list them. */
+const CARDS: { name: string; simulators: SimulatorsState | null; udid: string; corner?: boolean }[] = [
+  { name: 'Booting', simulators: withPro({ state: 'booting' }), udid: 'pro' },
+  { name: 'Connecting to its screen', simulators: withPro({ state: 'booted', stream: 'starting' }), udid: 'pro' },
+  { name: 'Live', simulators: withPro({ state: 'booted', stream: 'live', streamUrl: still }), udid: 'pro' },
+  { name: 'Live, its corner shown', simulators: withPro({ state: 'booted', stream: 'live', streamUrl: still }), udid: 'pro', corner: true },
+  { name: 'Its screen did not start', simulators: withPro({ state: 'booted', stream: 'broken' }), udid: 'pro' },
+  { name: 'No simulator booted', simulators: installed(SHELF), udid: '' },
+  { name: 'Its device shut down, another booted', simulators: installed([PRO, { ...SHELF[1]!, state: 'booted' }]), udid: 'pro' },
+  { name: 'Xcode has no devices', simulators: installed([]), udid: '' },
+  { name: 'Xcode not installed', simulators: { xcode: 'missing', devices: [] }, udid: '' },
+];
+
+const PILLS: { name: string; simulators: SimulatorsState; udid: string }[] = [
+  { name: 'Folded', simulators: withPro({ state: 'booted', stream: 'live', streamUrl: still }), udid: 'pro' },
+  { name: 'Folded, nothing booted', simulators: installed(SHELF), udid: '' },
+];
+
+const corner = (
+  <span className="simulator-corner nodrag" data-shown>
+    <TileButton className="simulator-expand" icon={<Expand />} aria-label="Expand" title="Open it full screen" onClick={() => {}} />
+    <TileMenu entries={[{ label: 'Remove', onSelect: () => {} }]} />
+  </span>
+);
+
+/** Every state of a simulator tile, from a fake list of devices and a still of a screen: for the visual shots. */
+export function SimulatorGallery() {
+  return (
+    <section className="gallery-simulator" data-testid="simulator-gallery">
+      {CARDS.map(({ name, simulators, udid, corner: shown = false }) => {
+        const state = simulatorTile({ simulators, udid });
+        const deviceName = udid === '' ? '' : PRO.name;
+        return (
+          <figure key={name} className="gallery-simulator-cell">
+            <div style={{ width: SIMULATOR_TILE_SIZE.width, height: SIMULATOR_TILE_SIZE.height }}>
+              <SimulatorCardView state={state} deviceName={deviceName} actions={ACTIONS} corner={shown ? corner : undefined} screen />
+            </div>
+            <figcaption>{name}</figcaption>
+          </figure>
+        );
+      })}
+      {PILLS.map(({ name, simulators, udid }) => (
+        <figure key={name} className="gallery-simulator-cell">
+          <div style={{ width: SIMULATOR_PILL_SIZE.width, height: SIMULATOR_PILL_SIZE.height }}>
+            <SimulatorPillView state={simulatorTile({ simulators, udid })} deviceName={udid === '' ? '' : PRO.name} onFull={() => {}} onUnfold={() => {}} />
+          </div>
+          <figcaption>{name}</figcaption>
+        </figure>
+      ))}
+    </section>
+  );
+}

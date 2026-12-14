@@ -267,23 +267,24 @@ describe('withShelves in clusters', () => {
     const viewOf = (nodes: readonly BoardNode[]) => (byId(nodes, 'z') as ZoneNodeType).data.clusters!;
     const unitOf = (nodes: readonly BoardNode[]) => viewOf(nodes).clusters.find((cluster) => cluster.members.includes('chat'))!;
 
-    it('frames its card alone, one slot round the one tile drawn, never the slots of the helpers it holds', () => {
+    it('draws as one tile, with no outline or label, never the slots of the helpers it holds', () => {
       const drawn = draw(board());
       const unit = unitOf(drawn);
       expect([...unit.members].sort()).toEqual(['chat', 'design', 'rev']);
       expect(unit.slots).toEqual([{ u: 0, v: 0 }]);
       expect(unit.tiles.map((each) => each.key)).toEqual(['agent:chat']);
-      // Still a unit of work of its own: outlined and labelled.
-      expect(unit.solo).toBe(false);
+      // Its helpers show on its card: it is drawn as any lone tile is.
+      expect(unit.solo).toBe(true);
       expect(byId(drawn, 'agent:chat')).toMatchObject({ position: { x: unit.tiles[0]!.x, y: unit.tiles[0]!.y } });
-      // A held helper's note is folded into the huddle's label.
+      // A held helper's note is folded into its unit, as a lone tile's is.
       expect(unit.notes).toBe(1);
       expect(byId(drawn, 'item:n1').hidden).toBe(true);
     });
 
     it('takes its stage and needs-you from the helpers it holds too: a helper asking, or running after its chat ended', () => {
       const asking = unitOf(draw(board(), [{ ...chat, state: 'waiting' } as Agent, helper('rev', { ask: { question: 'Redis?' } as Agent['ask'] }), helper('design')]));
-      expect(asking.needsYou).toBe(true);
+      // Still drawn as one tile: its card shows the ask in orange itself.
+      expect(asking).toMatchObject({ needsYou: true, solo: true });
       const ended = unitOf(draw(board(), [{ ...chat, endedAt: T0, exitCode: 0, state: 'done' } as Agent, helper('rev'), helper('design')]));
       expect(ended.stage).not.toBe('done');
       expect(ended.placed).toBe(true);
@@ -311,6 +312,17 @@ describe('withShelves in clusters', () => {
       const unit = unitOf(draw(nodes, waiting));
       expect([...unit.members].sort()).toEqual(['chat', 'design', 'rev']);
       expect(unit.tiles).toHaveLength(3);
+      expect(unit.solo).toBe(false);
+    });
+
+    it('lines its card up with the lone tiles beside it, at one pitch with no frame room', () => {
+      const crew = [...huddle, agent('lone-a', { createdAt: T0 }), agent('lone-b', { createdAt: T0 })];
+      const drawn = draw([...board(), tile('agent:lone-a', 300, 40), tile('agent:lone-b', 600, 40)], crew);
+      const cards = viewOf(drawn).clusters.map((cluster) => cluster.tiles[0]!);
+      expect(cards).toHaveLength(3);
+      expect(new Set(cards.map((card) => card.y)).size).toBe(1);
+      const xs = cards.map((card) => card.x).sort((a, b) => a - b);
+      expect(xs[1]! - xs[0]!).toBe(xs[2]! - xs[1]!);
     });
   });
 
@@ -587,6 +599,42 @@ describe("withShelves and the zone's top row", () => {
     expect(byId(drawn, 'agent:lead').position).toEqual({ x: 20, y: 20 + 244 + 40 });
     // No saved place moves.
     expect(nodes.find((node) => node.id === 'item:c1')!.position).toEqual({ x: 500, y: 400 });
+  });
+
+  it.each(['shelves', 'clusters'] as const)("steps a %s zone's row past a sticky the user put along the top", (mode) => {
+    const nodes: BoardNode[] = [
+      zoneNode(zone('z', mode)),
+      tile('agent:lead', 600, 300),
+      rowItem('c1', 'clock', 500, 400),
+      rowItem('q1', 'queue', 30, 30, { width: 340, height: 244, createdAt: '2026-01-05T09:01:00.000Z' }),
+      rowItem('sticky', 'sticky', 310, 10, { width: 200, height: 200 }),
+    ];
+    const drawn = withShelves(nodes, { agents, links: [], shows: 'explicit', choice: none });
+    expect(byId(drawn, 'item:c1').position).toEqual({ x: 20, y: 20 });
+    // The queue would go at 292, on the sticky. Past it the line has no room, nor has the next beside it: it goes
+    // under the sticky, a gap clear.
+    expect(byId(drawn, 'item:q1').position).toEqual({ x: 20, y: 10 + 200 + 16 });
+    expect(byId(drawn, 'item:sticky').position).toEqual({ x: 310, y: 10 });
+  });
+
+  /** An agent note of `owner`'s along the zone's top-left, where its row's first item goes. */
+  const ownNote = (owner: string): BoardNode =>
+    itemNode({ id: 'n1', kind: 'agent-note', zoneId: 'z', x: 20, y: 20, width: 240, height: 96, rotation: 0, z: null, data: { text: 'hi', agent: { sessionId: owner, name: owner } }, createdAt: T0 } as unknown as BoardItem) as BoardNode;
+
+  it.each(['shelves', 'clusters'] as const)("lays a %s zone's row over a note folded into its stack, which isn't drawn", (mode) => {
+    // The worker's note: folded into the stack or cluster it is in.
+    const nodes: BoardNode[] = [zoneNode(zone('z', mode)), tile('agent:lead', 600, 300), tile('agent:worker', 40, 300), rowItem('c1', 'clock', 500, 400), ownNote('worker')];
+    const drawn = withShelves(nodes, { agents, links: [], shows: 'explicit', choice: none });
+    expect(byId(drawn, 'item:n1').hidden).toBe(true);
+    expect(byId(drawn, 'item:c1').position).toEqual({ x: 20, y: 20 });
+  });
+
+  it.each(['shelves', 'clusters'] as const)("steps a %s zone's row past a pinned lead's note, which is drawn", (mode) => {
+    // The lead, pinned in the head row with its crew under it, has no stack to fold its note into.
+    const nodes: BoardNode[] = [zoneNode(zone('z', mode)), tile('agent:lead', 600, 300), tile('agent:worker', 40, 300), rowItem('c1', 'clock', 500, 400), ownNote('lead')];
+    const drawn = withShelves(nodes, { agents, links: [], shows: 'explicit', choice: none });
+    expect(byId(drawn, 'item:n1').hidden).not.toBe(true);
+    expect(byId(drawn, 'item:c1').position).toEqual({ x: 20 + 240 + 16, y: 20 });
   });
 
   it('leaves a free zone\'s clocks where they were saved', () => {

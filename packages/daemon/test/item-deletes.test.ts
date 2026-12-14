@@ -56,6 +56,17 @@ const onBoard = async (setup: Setup, id: string) => (await setup.client.call('it
 const userSticky = (setup: Setup, text = 'mine') =>
   setup.client.call('item.create', { kind: 'sticky', zoneId: setup.zone.id, x: 40, y: 40, ...STICKY_SIZE, data: { text, color: '#fff3a3' } });
 
+const userQueue = (setup: Setup, title = 'mine') =>
+  setup.client.call('item.create', {
+    kind: 'queue',
+    zoneId: setup.zone.id,
+    x: 40,
+    y: 400,
+    width: 340,
+    height: 244,
+    data: { title, madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 },
+  });
+
 describe('an agent deleting a board item', () => {
   it('deletes an empty queue it made at once, and the board hears what an undo puts back, its connectors too', async () => {
     const setup = await setUp();
@@ -98,10 +109,21 @@ describe('an agent deleting a board item', () => {
     expect((await connection.call('orchestrator.deleteItem', { token, id: item.id, force: true })).outcome).toBe('deleted');
   });
 
-  it("refuses the user's item without --ask, and with it deletes it only once the user allows", async () => {
+  it("deletes the user's note, link card or shape at once, as it edits and removes them", async () => {
+    const setup = await setUp();
+    const { token, connection } = await agentIn(setup);
+    const note = await userSticky(setup);
+    const shape = await setup.client.call('orchestrator.addShape', { shape: 'rectangle', text: 'Theirs', zoneId: setup.zone.id });
+    for (const item of [note, shape]) {
+      expect((await connection.call('orchestrator.deleteItem', { token, id: item.id })).outcome).toBe('deleted');
+      expect(await onBoard(setup, item.id)).toBe(false);
+    }
+  });
+
+  it("refuses the user's queue without --ask, and with it deletes it only once the user allows", async () => {
     const setup = await setUp();
     const { agent, token, connection } = await agentIn(setup);
-    const note = await userSticky(setup, 'keep me?');
+    const note = await userQueue(setup, 'keep me?');
 
     const refused = connection.call('orchestrator.deleteItem', { token, id: note.id });
     await expect(refused).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
@@ -109,7 +131,7 @@ describe('an agent deleting a board item', () => {
 
     const denied = connection.call('orchestrator.deleteItem', { token, id: note.id, ask: true });
     const first = await askOf(setup, agent.sessionId);
-    expect(first).toMatchObject({ items: true, tiles: [{ sessionId: note.id, name: 'sticky “keep me?”', held: null }] });
+    expect(first).toMatchObject({ items: true, tiles: [{ sessionId: note.id, name: 'queue “keep me?”', held: null }] });
     await setup.client.call('removeAsk.decide', { sessionId: agent.sessionId, askId: first.id, allow: false });
     expect(await denied).toMatchObject({ outcome: 'denied', why: 'the user said no' });
     expect(await onBoard(setup, note.id)).toBe(true);
@@ -118,7 +140,7 @@ describe('an agent deleting a board item', () => {
     const second = await askOf(setup, agent.sessionId);
     // As the inbox row sends it: an item is never held back, so nothing is ticked.
     await setup.client.call('removeAsk.decide', { sessionId: agent.sessionId, askId: second.id, allow: true, include: [] });
-    expect(await allowed).toEqual({ outcome: 'deleted', id: note.id, name: 'sticky “keep me?”', why: null });
+    expect(await allowed).toEqual({ outcome: 'deleted', id: note.id, name: 'queue “keep me?”', why: null });
     expect(await onBoard(setup, note.id)).toBe(false);
   });
 
@@ -155,7 +177,7 @@ describe('an agent deleting a board item', () => {
   it('keeps the item when the user does not answer in time', async () => {
     const setup = await setUp();
     const { agent, token, connection } = await agentIn(setup);
-    const note = await userSticky(setup);
+    const note = await userQueue(setup);
     const waiting = connection.call('orchestrator.deleteItem', { token, id: note.id, ask: true, timeoutMs: 300 });
     await askOf(setup, agent.sessionId);
     expect(await waiting).toMatchObject({ outcome: 'timed-out' });

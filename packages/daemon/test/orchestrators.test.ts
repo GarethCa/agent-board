@@ -18,7 +18,7 @@ import { runBoardCommand } from '../src/board-cli.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import { refOf } from '../src/crew-flags.ts';
 import { markSender } from '../src/sender-marker.ts';
-import { connectTestClient, git, recordEvents, sendLogLines, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, git, recordEvents, sendLogLines, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo, unkeyed } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -83,6 +83,8 @@ async function untilAgent(recorder: Setup['recorder'], sessionId: string, match:
 
 /** `text` as a regular expression matching it literally. */
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** A pattern for the marked text `marked`, its mark with or without a delivery key. */
+const keyedMark = (marked: string) => escaped(marked).replace('⟩', '(?: · #[A-Za-z0-9_-]+)?⟩');
 
 /** `text` as an agent sent it by `send`: headed with its sender mark. */
 const sentBy = (from: Pick<Agent, 'sessionId' | 'name'>, text: string) => markSender('send', from.name, refOf(from), text);
@@ -622,7 +624,7 @@ describe('the orchestrator loop', () => {
 
     await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test' });
     expect(await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] })).toMatchObject({ timedOut: false });
-    expect((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text).toBe(`Done: ${sentBy(me, 'Also add a test')}.`);
+    expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text)).toBe(`Done: ${sentBy(me, 'Also add a test')}.`);
     // Its chat shows the message as from its orchestrator, not the user.
     const prompts = (await setup.client.call('agent.transcript', { sessionId: worker.sessionId })).entries.filter((entry) => entry.kind === 'user');
     expect(prompts.at(-1)).toMatchObject({ text: 'Also add a test', from: { ref: refOf(me), name: me.name, kind: 'send' } });
@@ -888,7 +890,7 @@ describe('steering a turn', () => {
     expect(await connection.call('orchestrator.interrupt', { token, sessionId: worker.sessionId })).toMatchObject({ state: 'idle' });
     await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Do it faster' });
     expect(await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] })).toMatchObject({ timedOut: false });
-    expect((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text).toBe(`Done: ${sentBy(me, 'Do it faster')}.`);
+    expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text)).toBe(`Done: ${sentBy(me, 'Do it faster')}.`);
   });
 
   it('changes an agent’s reasoning effort between turns, the user’s own too, and refuses itself', async () => {
@@ -996,7 +998,7 @@ describe('steering a turn', () => {
     await settled();
     const [heading] = sentBy(lead.agent, '|').split('|');
     expect(await lastAnswer()).toMatch(/^Done: /);
-    expect(await lastAnswer()).toContain(`${heading}Orchestrate this zone's open issues`);
+    expect(unkeyed(await lastAnswer())).toContain(`${heading}Orchestrate this zone's open issues`);
     // Never to itself: refused before the role changes.
     await expect(connection.call('orchestrator.giveRole', { token, sessionId: lead.agent.sessionId, role: 'reviewer', sendTemplate: true })).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
@@ -1083,22 +1085,27 @@ describe('steering a turn', () => {
     await setup.client.call('agent.answer', { sessionId: worker.sessionId, text: 'Ask in words: What should the banner say?' });
     await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.ask !== null);
 
-    await expect(connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Free shipping' })).rejects.toMatchObject({
-      code: RPC_ERROR.invalidParams,
-      message: expect.stringMatching(/waiting on the user's answer to its question or plan/),
+    // Kept for after the user answers: never typed into the question, nor refused for it.
+    expect(await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Free shipping' })).toMatchObject({
+      delivery: 'queued-after-turn',
+      messagesWaiting: 1,
     });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(setup.recorder.screenText(worker.sessionId)).not.toMatch(/Free shipping/);
   });
 
-  it('never types to an agent that needs the user’s permission', async () => {
+  it('never types to an agent that needs the user’s permission: the message waits behind the prompt', async () => {
     const setup = await orchestrateDaemon();
     const { token, connection } = await agentSide(setup, setup.zone.id);
     const worker = await connection.call('orchestrator.spawn', { token, name: 'asker', prompt: 'Ask permission' });
     await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.permissions.length > 0);
 
-    await expect(connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'yes' })).rejects.toMatchObject({
-      code: RPC_ERROR.invalidParams,
-      message: expect.stringMatching(/needs the user's permission first/),
+    expect(await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Carry on with the banner' })).toMatchObject({
+      delivery: 'queued-after-turn',
+      messagesWaiting: 1,
     });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(setup.recorder.screenText(worker.sessionId)).not.toMatch(/Carry on with the banner/);
     // The wait says so: needing the user is a settled state.
     expect(await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] })).toMatchObject({
       timedOut: false,
@@ -1263,7 +1270,7 @@ describe('a send to an agent mid-turn', () => {
       timedOut: false,
       agents: [{ state: expect.stringMatching(/idle|waiting/), messagesWaiting: 0 }],
     });
-    expect((await connection.call('orchestrator.read', { token, sessionId: busy.sessionId })).text).toBe(`Done: ${sentBy(me, 'Second report')}.`);
+    expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: busy.sessionId })).text)).toBe(`Done: ${sentBy(me, 'Second report')}.`);
     const screen = setup.recorder.screenText(busy.sessionId);
     expect(screen.indexOf('Slow work done.')).toBeLessThan(screen.indexOf(`Done: ${sentBy(me, 'First report')}.`));
     expect(screen.indexOf(`Done: ${sentBy(me, 'First report')}.`)).toBeLessThan(screen.indexOf(`Done: ${sentBy(me, 'Second report')}.`));
@@ -1298,7 +1305,7 @@ describe('a send to an agent mid-turn', () => {
       ['18: queued until its turn ends (1 waiting)', '18: typing at its prompt, its turn ended', '18: turn started on it'],
       ['21: queued until its turn ends (2 waiting)', '21: typing at its prompt, its turn ended', '21: turn started on it'],
     ]);
-    expect(prompts()).toEqual(['Work slowly', sentBy(me, 'Wind down at 08:15'), sentBy(me, 'Stop starting workers')]);
+    expect(prompts().map((prompt) => unkeyed(String(prompt)))).toEqual(['Work slowly', sentBy(me, 'Wind down at 08:15'), sentBy(me, 'Stop starting workers')]);
     // What a message says may be secret: the log keeps only its length.
     expect(logs.filter((message) => message.includes('Wind down') || message.includes('starting workers'))).toEqual([]);
   }, 60_000);
@@ -1322,7 +1329,7 @@ describe('a send to an agent mid-turn', () => {
     const prompts = setup.recorder.events.flatMap((event) =>
       event.type === 'hook' && event.sessionId === busy.sessionId && event.event === 'UserPromptSubmit' ? [event.payload.prompt] : [],
     );
-    expect(prompts).toEqual(['Work slowly', sentBy(one.agent, 'First report'), sentBy(one.agent, 'Second report'), sentBy(two.agent, 'Third report')]);
+    expect(prompts.map((prompt) => unkeyed(String(prompt)))).toEqual(['Work slowly', sentBy(one.agent, 'First report'), sentBy(one.agent, 'Second report'), sentBy(two.agent, 'Third report')]);
   }, 60_000);
 
   it('is queued as a reply too, to an agent the user started by hand that messaged it', async () => {
@@ -1345,15 +1352,17 @@ describe('a send to an agent mid-turn', () => {
     );
   }, 60_000);
 
-  it('still refuses one that needs the user’s permission', async () => {
+  it('keeps one for an agent that needs the user’s permission until it is given, and never answers the prompt', async () => {
     const setup = await orchestrateDaemon();
     const { token, connection } = await agentSide(setup, setup.zone.id);
     const asking = await crewAgent(setup, { zoneId: setup.zone.id, name: 'asking lead', prompt: 'Ask permission' });
     await untilAgent(setup.recorder, asking.sessionId, (seen) => seen.permissions.length > 0);
-    await expect(connection.call('orchestrator.send', { token, sessionId: asking.sessionId, text: 'yes' })).rejects.toMatchObject({
-      code: RPC_ERROR.invalidParams,
-      message: expect.stringMatching(/needs the user's permission first/),
+    expect(await connection.call('orchestrator.send', { token, sessionId: asking.sessionId, text: 'Nightly report' })).toMatchObject({
+      delivery: 'queued-after-turn',
     });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(setup.recorder.screenText(asking.sessionId)).not.toMatch(/Nightly report/);
+    expect((await setup.client.call('agent.list')).find((one) => one.sessionId === asking.sessionId)).toMatchObject({ state: 'needs-permission' });
   });
 
   it('is kept over a daemon restart, flags nobody, and is typed once after the agent is resumed', async () => {
@@ -1370,8 +1379,8 @@ describe('a send to an agent mid-turn', () => {
     const client = await connectTestClient(again);
     const after = recordEvents(client);
     const listed = async () => (await client.call('agent.list')).find((agent) => agent.sessionId === busy.sessionId);
-    // Nothing for the user to resend, and nothing waits while it is down.
-    expect(await listed()).toMatchObject({ messagesWaiting: 0, undelivered: [], flag: null });
+    // Nothing for the user to resend; its tile shows the message kept for it while it is down.
+    expect(await listed()).toMatchObject({ messagesWaiting: 1, undelivered: [], flag: null });
 
     await client.call('agent.resume', { sessionId: busy.sessionId });
     await client.call('session.attach', { sessionId: busy.sessionId });
@@ -1381,81 +1390,34 @@ describe('a send to an agent mid-turn', () => {
       );
     // Resumed, it carries on its turn first: the message is typed once that turn ends, and only once.
     const expected = [expect.stringMatching(/^The app restarted/), expect.stringContaining(sentBy(me, 'Morning report'))];
-    await vi.waitFor(() => expect(prompts()).toEqual(expected), { timeout: 30_000 });
+    await vi.waitFor(() => expect(prompts().map((prompt) => unkeyed(String(prompt)))).toEqual(expected), { timeout: 30_000 });
     await vi.waitFor(async () => expect(await listed()).toMatchObject({ messagesWaiting: 0, undelivered: [], flag: null }));
-    expect(prompts()).toEqual(expected);
+    expect(prompts().map((prompt) => unkeyed(String(prompt)))).toEqual(expected);
   }, 60_000);
 
-  it('that never arrives goes back to the agent that sent it, typed at its prompt, and its receiver shows nothing', async () => {
+  it('is kept when its session ends first, tells its sender nothing, and is typed once, after the agent is resumed', async () => {
     const setup = await orchestrateDaemon();
     const { agent: me, token, connection } = await agentSide(setup, setup.zone.id);
-    const busy = await crewAgent(setup, { zoneId: setup.zone.id, name: 'busy lead', prompt: 'Work slowly' });
-    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.state === 'running');
+    const busy = await crewAgent(setup, { zoneId: setup.zone.id, name: 'busy lead', prompt: 'Work until interrupted' });
+    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.state === 'thinking');
     await connection.call('orchestrator.send', { token, sessionId: busy.sessionId, text: 'Morning report' });
 
     await setup.client.call('agent.stop', { sessionId: busy.sessionId });
-
-    const told = (prompt: string) =>
-      prompt.startsWith(`[agent-board] Your message to busy lead (${refOf(busy)}) was not delivered: its session ended before its turn did.`) &&
-      prompt.includes('"Morning report"');
-    await vi.waitFor(
-      () =>
-        expect(
-          setup.recorder.events.some(
-            (event) => event.type === 'hook' && event.sessionId === me.sessionId && event.event === 'UserPromptSubmit' && told(String(event.payload.prompt)),
-          ),
-        ).toBe(true),
-      { timeout: 30_000 },
-    );
-    expect((await setup.client.call('agent.list')).find((agent) => agent.sessionId === busy.sessionId)).toMatchObject({ undelivered: [], flag: null });
-  }, 60_000);
-
-  /**
-   * An orchestrator at work, with `count` of its messages waiting for a busy lead whose session then ends: each goes
-   * back to it, folded into one notice waiting for its own turn to end.
-   */
-  async function lostWhileBusy(count: number) {
-    // Each later message plays the scenario too, so the sender can be set to work slowly after it has sent.
-    const setup = await orchestrateDaemon({ repeat: true });
-    const sender = await agentSide(setup, setup.zone.id);
-    // Its turn holds until its session ends: nothing waiting for it is typed meanwhile.
-    const busy = await crewAgent(setup, { zoneId: setup.zone.id, name: 'busy lead', prompt: 'Work until interrupted' });
-    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.state === 'thinking');
-    for (const text of ['Morning report', 'Noon report', 'Night report'].slice(0, count)) {
-      await sender.connection.call('orchestrator.send', { token: sender.token, sessionId: busy.sessionId, text });
-    }
-    const listed = async (sessionId: string) => (await setup.client.call('agent.list')).find((agent) => agent.sessionId === sessionId);
-    expect(await listed(busy.sessionId)).toMatchObject({ messagesWaiting: count });
-    await setup.client.call('agent.answer', { sessionId: sender.agent.sessionId, text: 'Work slowly' });
-    await untilAgent(setup.recorder, sender.agent.sessionId, (seen) => seen.state === 'running');
-    await setup.client.call('agent.stop', { sessionId: busy.sessionId });
-    await vi.waitFor(async () => expect(await listed(sender.agent.sessionId)).toMatchObject({ messagesWaiting: 1 }), { timeout: 10_000 });
-    const prompts = () =>
+    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.endedAt !== null);
+    const submitted = (sessionId: string) =>
       setup.recorder.events.flatMap((event) =>
-        event.type === 'hook' && event.sessionId === sender.agent.sessionId && event.event === 'UserPromptSubmit' ? [String(event.payload.prompt)] : [],
+        event.type === 'hook' && event.sessionId === sessionId && event.event === 'UserPromptSubmit' ? [unkeyed(String(event.payload.prompt))] : [],
       );
-    return { setup, sender, busy, listed, prompts };
-  }
+    await new Promise((done) => setTimeout(done, 500));
+    expect(submitted(me.sessionId).filter((prompt) => prompt.startsWith('[agent-board]'))).toEqual([]);
+    expect((await setup.client.call('agent.list')).find((agent) => agent.sessionId === busy.sessionId)).toMatchObject({ undelivered: [], flag: null });
 
-  it('that never arrive go back as one notice that counts them, saying to restart the agent first', async () => {
-    const { busy, prompts } = await lostWhileBusy(3);
-    const notices = () => prompts().filter((prompt) => prompt.startsWith('[agent-board]'));
-    await vi.waitFor(() => expect(notices()).toHaveLength(1), { timeout: 30_000 });
-    expect(notices()[0]).toMatch(
-      new RegExp(`^\\[agent-board\\] Your 3 messages to busy lead \\(${refOf(busy)}\\) were not delivered: .*"Night report"\\nRestart it with \`agent-board restart ${refOf(busy)}\``),
-    );
-  }, 60_000);
-
-  it('that never arrives is not told of once its sender sends that agent another', async () => {
-    const { setup, sender, busy, listed, prompts } = await lostWhileBusy(1);
     await setup.client.call('agent.resume', { sessionId: busy.sessionId });
-    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.endedAt === null);
-    await sender.connection.call('orchestrator.send', { token: sender.token, sessionId: busy.sessionId, text: 'Evening report' });
-    expect(await listed(sender.agent.sessionId)).toMatchObject({ messagesWaiting: 0 });
-    // Its turn ends with nothing typed after it.
-    await vi.waitFor(() => expect(setup.recorder.screenText(sender.agent.sessionId)).toContain('Slow work done.'), { timeout: 30_000 });
-    await untilAgent(setup.recorder, sender.agent.sessionId, (seen) => seen.state !== 'running');
-    expect(prompts().filter((prompt) => prompt.startsWith('[agent-board]'))).toEqual([]);
+    await vi.waitFor(() => expect(submitted(busy.sessionId).filter((prompt) => prompt.includes('Morning report'))).toEqual([sentBy(me, 'Morning report')]), {
+      timeout: 30_000,
+    });
+    await new Promise((done) => setTimeout(done, 500));
+    expect(submitted(busy.sessionId).filter((prompt) => prompt.includes('Morning report'))).toHaveLength(1);
   }, 60_000);
 });
 
@@ -1726,7 +1688,7 @@ describe('an orchestrator agent, over the board MCP and CLI', () => {
 describe('agent-board mcp for an orchestrator', () => {
   /** What the board MCP offers an agent's live session: every tool, the control tools among them. */
   const ALL_TOOLS = [
-    'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template', 'new_agent', 'send', 'wait', 'read', 'interrupt', 'set_effort', 'rename', 'pin_expanded', 'huddle_watches', 'new_agents_on', 'give_role', 'continue_on_credits', 'restart', 'pause', 'wake', 'add_edge', 'list_edges', 'remove_edge', 'move', 'arrange', 'zone_layout', 'map', 'zone_screenshot', 'add_note',
+    'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'set_review', 'review_reply', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template', 'new_agent', 'send', 'wait', 'read', 'interrupt', 'set_effort', 'rename', 'pin_expanded', 'huddle_watches', 'new_agents_on', 'give_role', 'continue_on_credits', 'restart', 'pause', 'wake', 'add_edge', 'list_edges', 'remove_edge', 'move', 'arrange', 'zone_layout', 'map', 'zone_screenshot', 'add_note',
     'edit_note', 'remove_note', 'delete_item', 'pass_note', 'add_shape', 'add_diagram', 'export_diagram', 'edit_shape', 'remove_shape', 'connect', 'edit_connector', 'remove_connector', 'add_schedule', 'list_schedules', 'remove_schedule', 'prefabs', 'prefab_draft', 'intake_read', 'intake_draft', 'intake_set', 'intake_test_fire', 'roles', 'set_role', 'remove_role', 'close', 'ask_to_remove', 'handover',
   ];
 
@@ -1984,6 +1946,78 @@ describe('restarting an ended agent', () => {
     ]);
   }, 30_000);
 
+  it('wakes an ended agent fresh from the app: a new conversation on its task, the old one kept, and refuses a running one', async () => {
+    const setup = await orchestrateDaemon();
+    const { agent } = await crewSide(setup, setup.zone.id);
+    await expect(setup.client.call('agent.resume', { sessionId: agent.sessionId, fresh: true })).rejects.toThrow(/still running/);
+
+    await end(setup, agent.sessionId);
+    const before = setup.recorder.events.length;
+    const woken = await setup.client.call('agent.resume', { sessionId: agent.sessionId, fresh: true });
+    expect(woken.endedAt).toBeNull();
+    const started = (await sessionStartAfter(setup, before, agent.sessionId)).payload;
+    expect(started).toMatchObject({ source: 'startup' });
+    expect(started.session_id).not.toBe(agent.sessionId);
+    const listed = (await setup.client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!;
+    expect(listed.earlierConversations.map((each) => each.conversationId)).toEqual([agent.sessionId]);
+    const { zoneId, position, worktree, branch } = agent;
+    expect(listed).toMatchObject({ zoneId, position, worktree, branch });
+    await expect(setup.client.call('agent.resume', { sessionId: agent.sessionId, fresh: 'yes' as unknown as boolean })).rejects.toThrow(/fresh must be a boolean/);
+  }, 30_000);
+
+  it('wakes a lead fresh with its crew kept, pointed at its handover file', async () => {
+    const setup = await orchestrateDaemon();
+    const lead = await agentSide(setup, setup.zone.id);
+    const { agent: worker } = await crewSide(setup, setup.zone.id, { by: lead });
+    mkdirSync(join(lead.agent.worktree, '.agent-board'), { recursive: true });
+    writeFileSync(join(lead.agent.worktree, '.agent-board', 'handover.md'), '# Where I got to\n');
+
+    await end(setup, lead.agent.sessionId);
+    const before = setup.recorder.events.length;
+    await setup.client.call('agent.resume', { sessionId: lead.agent.sessionId, fresh: true });
+    await sessionStartAfter(setup, before, lead.agent.sessionId);
+    await setup.client.call('session.attach', { sessionId: lead.agent.sessionId });
+    const prompt = await setup.recorder.waitForMatch(lead.agent.sessionId, /Your handover from your last conversation: (\S*handover\.md)/);
+    expect(prompt[1]).toMatch(/\.agent-board\/handover\.md$/);
+    const agents = await setup.client.call('agent.list');
+    expect(agents.find((each) => each.sessionId === worker.sessionId)).toMatchObject({ spawnedBy: lead.agent.sessionId, endedAt: null });
+  }, 30_000);
+
+  it("starts a live lead fresh from its clock with its crew and edge kept, its first message the run's and its handover", async () => {
+    const setup = await orchestrateDaemon();
+    const lead = await agentSide(setup, setup.zone.id);
+    const { agent: worker } = await crewSide(setup, setup.zone.id, { by: lead });
+    const edge = await setup.client.call('flowEdge.create', { from: lead.agent.sessionId, to: worker.sessionId });
+    mkdirSync(join(lead.agent.worktree, '.agent-board'), { recursive: true });
+    writeFileSync(join(lead.agent.worktree, '.agent-board', 'handover.md'), '# Where I got to\n');
+    await untilAgent(setup.recorder, lead.agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+    const made = await setup.client.call('clock.add', { place: { beside: lead.agent.sessionId }, data: { cron: '0 8 * * *', prompt: 'Sweep the board', startsFresh: true } });
+
+    const before = setup.recorder.events.length;
+    await setup.client.call('clock.runNow', { id: made.id });
+    expect((await sessionStartAfter(setup, before, lead.agent.sessionId)).payload).toMatchObject({ source: 'startup' });
+    await setup.client.call('session.attach', { sessionId: lead.agent.sessionId });
+    await setup.recorder.waitForMatch(lead.agent.sessionId, /Sweep the board/);
+    await setup.recorder.waitForMatch(lead.agent.sessionId, /Your handover from your last conversation: \S*\.agent-board\/handover\.md/);
+    const agents = await setup.client.call('agent.list');
+    expect(agents.find((each) => each.sessionId === worker.sessionId)).toMatchObject({ spawnedBy: lead.agent.sessionId, endedAt: null });
+    expect(agents.find((each) => each.sessionId === lead.agent.sessionId)!.earlierConversations.map((each) => each.conversationId)).toEqual([lead.agent.sessionId]);
+    expect((await setup.client.call('flowEdge.list')).map(({ id }) => id)).toContain(edge.id);
+  }, 30_000);
+
+  it('refuses to start a reviewer in its round fresh, which would end its round, and leaves it running', async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const child = await connection.call('orchestrator.spawn', { token, name: 'child' });
+    git(child.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '--allow-empty', '-q', '-m', 'the work');
+    const round = await setup.client.call('review.start', { sessionId: child.sessionId });
+    await setup.client.call('clock.add', { place: { beside: round.reviewer! }, data: { cron: '0 8 * * *', prompt: 'Check the PR' } });
+    await untilAgent(setup.recorder, round.reviewer!, (seen) => seen.state === 'scheduled');
+    await expect(setup.client.call('agent.resume', { sessionId: round.reviewer!, fresh: true })).rejects.toThrow(/reviewer in its round/);
+    const reviewer = (await setup.client.call('agent.list')).find((each) => each.sessionId === round.reviewer)!;
+    expect(reviewer).toMatchObject({ endedAt: null, earlierConversations: [] });
+  }, 30_000);
+
   it('restarts an ended agent fresh over the CLI and the MCP: a new conversation in the same tile, worktree and branch, the old one kept', async () => {
     const setup = await orchestrateDaemon();
     const lead = await agentSide(setup, setup.zone.id);
@@ -2216,9 +2250,9 @@ describe('pausing and waking an agent', () => {
     expect(await mcp.callTool('pause', { agent: ref })).toMatchObject({ isError: false, text: expect.stringMatching(/^Paused agent:\S+ .*: hibernated\. `wake`, a message or a hand-off wakes it\.$/) });
     before = setup.recorder.events.length;
     expect(await mcp.callTool('send', { agent: ref, text: 'Also add a test' })).toMatchObject({ isError: false });
-    expect((await hookAfter(setup, before, worker.sessionId, 'UserPromptSubmit')).payload).toMatchObject({
-      prompt: markSender('send', lead.agent.name, refOf(lead.agent), 'Also add a test'),
-    });
+    expect(unkeyed(String((await hookAfter(setup, before, worker.sessionId, 'UserPromptSubmit')).payload.prompt))).toBe(
+      markSender('send', lead.agent.name, refOf(lead.agent), 'Also add a test'),
+    );
 
     const log = await setup.client.call('orchestrator.activity', { orchestratorId: lead.agent.sessionId });
     expect(log.map(({ action, outcome, targetId }) => `${action} ${outcome} ${targetId}`).reverse()).toEqual([
@@ -2266,6 +2300,32 @@ describe('pausing and waking an agent', () => {
       `${closed.name} ended: closed`,
       `${removed.name} ended: removed`,
     ]);
+  }, 30_000);
+
+  it('wakes an agent once for a wake tried again under its key, answering the second with the first, and refuses the key for another agent', async () => {
+    const setup = await orchestrateDaemon();
+    const lead = await agentSide(setup, setup.zone.id);
+    const { agent: worker } = await crewSide(setup, setup.zone.id, { by: lead });
+    const other = await crewAgent(setup, { zoneId: setup.zone.id, name: 'other' });
+    await untilAgentAfter(setup, 0, worker.sessionId, (agent) => agent.state === 'idle' || agent.state === 'waiting');
+    await lead.connection.call('orchestrator.pause', { token: lead.token, sessionId: worker.sessionId });
+    const before = setup.recorder.events.length;
+    const wake = (sessionId: string) => lead.connection.call('orchestrator.wake', { token: lead.token, sessionId, key: 'wake-1' });
+
+    const [first, again] = await Promise.all([wake(worker.sessionId), wake(worker.sessionId)]);
+    expect(first.sessionId).toBe(worker.sessionId);
+    expect(again.sessionId).toBe(worker.sessionId);
+    await hookAfter(setup, before, worker.sessionId, 'SessionStart');
+    await untilAgentAfter(setup, before, worker.sessionId, (agent) => agent.endedAt === null && agent.hibernated === null);
+    // Tried again once it is awake: answered with the first, not refused as not paused.
+    expect((await wake(worker.sessionId)).sessionId).toBe(worker.sessionId);
+    await expect(wake(other.sessionId)).rejects.toMatchObject({ code: RPC_ERROR.invalidParams, message: 'key wake-1 was already used for another agent' });
+    await expect(lead.connection.call('orchestrator.wake', { token: lead.token, sessionId: worker.sessionId, key: 'not a key' })).rejects.toMatchObject({
+      code: RPC_ERROR.invalidParams,
+    });
+
+    const resumes = setup.recorder.events.slice(before).filter((e) => e.type === 'hook' && e.sessionId === worker.sessionId && e.event === 'SessionStart');
+    expect(resumes).toHaveLength(1);
   }, 30_000);
 
   it('refuses to wake an agent that is neither paused nor stopped by a restart, and pauses one the user started by hand', async () => {
@@ -4047,8 +4107,8 @@ describe('agents recording their own sidebar', () => {
 describe('replying to an agent that messaged it', () => {
   /** Waits, as the user, until each agent's turn has ended: a message is sent only between turns. */
   const settled = (setup: Setup, ...sessionIds: string[]) => setup.client.call('orchestrator.wait', { sessionIds });
-  const replied = (from: Agent, text: string) => expect.stringMatching(new RegExp(`^${escaped(markSender('reply', from.name, refOf(from), text))}`));
-  const sent = (from: Agent, text: string) => expect.stringMatching(new RegExp(`^${escaped(markSender('send', from.name, refOf(from), text))}`));
+  const replied = (from: Agent, text: string) => expect.stringMatching(new RegExp(`^${keyedMark(markSender('reply', from.name, refOf(from), text))}`));
+  const sent = (from: Agent, text: string) => expect.stringMatching(new RegExp(`^${keyedMark(markSender('send', from.name, refOf(from), text))}`));
 
   it('marks an answer to one the user started by hand as a reply, though it may message it unasked too', async () => {
     const setup = await orchestrateDaemon();
@@ -4063,7 +4123,7 @@ describe('replying to an agent that messaged it', () => {
 
     const asked = await captain.connection.call('orchestrator.send', { token: captain.token, sessionId: lead.agent.sessionId, text: 'How is the zone?' });
     // It answers the lead's message, so it is a reply too.
-    expect(asked.typed).toMatch(new RegExp(`^${escaped(markSender('reply', captain.agent.name, refOf(captain.agent), 'How is the zone?'))}`));
+    expect(asked.typed).toMatch(new RegExp(`^${keyedMark(markSender('reply', captain.agent.name, refOf(captain.agent), 'How is the zone?'))}`));
     await settled(setup, lead.agent.sessionId);
 
     // Its answer is marked as a reply.

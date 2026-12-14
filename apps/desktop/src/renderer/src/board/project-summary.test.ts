@@ -20,3 +20,30 @@ describe("a project's summary", () => {
     expect(summaries.size).toBe(0);
   });
 });
+
+describe("a project's summary with huddles", () => {
+  const chat = (state: Agent['state'], zoneId = 'z1') => agent('chat', state, zoneId, { huddleChat: true });
+  const helper = (id: string, state: Agent['state'], zoneId = 'z1') => agent(id, state, zoneId, { huddle: 'chat' });
+
+  it('counts a huddle once, working while any of its crew works, though its chat is paused', () => {
+    const summaries = projectSummaries([chat('hibernated'), helper('r', 'running'), helper('d', 'done')], 'explicit');
+    expect(summaries.get('z1')).toEqual({ needsYou: 0, line: '1 working' });
+  });
+
+  it('counts a huddle as needing you when a helper asks, and as paused only when its chat is', () => {
+    expect(projectSummaries([chat('running'), helper('r', 'needs-permission')], 'explicit').get('z1')).toEqual({ needsYou: 1, line: '' });
+    expect(projectSummaries([chat('hibernated'), helper('r', 'hibernated')], 'explicit').get('z1')).toEqual({ needsYou: 0, line: '1 paused' });
+  });
+
+  it('counts a paused chat with a live helper at its prompt by that helper, but paused for a reviewer waiting on it', () => {
+    expect(projectSummaries([chat('hibernated'), helper('d', 'idle')], 'explicit').get('z1')).toEqual({ needsYou: 0, line: '1 done' });
+    const reviewer = agent('r', 'idle', 'z1', { huddle: 'chat', reviewOf: 'chat', lastMessage: null, pullRequests: [] });
+    expect(projectSummaries([chat('hibernated'), reviewer], 'explicit').get('z1')).toEqual({ needsYou: 0, line: '1 paused' });
+  });
+
+  it('counts a helper away from its chat as any agent, in its own zone', () => {
+    const summaries = projectSummaries([chat('hibernated'), helper('r', 'running', 'z2')], 'explicit');
+    expect(summaries.get('z1')).toEqual({ needsYou: 0, line: '1 paused' });
+    expect(summaries.get('z2')).toEqual({ needsYou: 0, line: '1 working' });
+  });
+});

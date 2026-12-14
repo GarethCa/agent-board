@@ -16,6 +16,7 @@ export const ITEM_KIND_LABELS: Record<BoardItemKind, string> = {
   steps: 'steps card',
   queue: 'queue',
   todo: 'to-do list',
+  simulator: 'simulator',
   crew: 'crew card',
   stages: 'stage board',
   'done-line': 'Done line',

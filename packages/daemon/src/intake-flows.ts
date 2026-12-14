@@ -1,6 +1,6 @@
-// Intake flows (ADR-0029), backed by the `intake_*` tables: a zone's flows, each a graph of sources, deciders and
-// outcomes saved as a new version at every change; the items that came in, each with the trail of its steps; and the
-// flow's log. This module checks graphs, keeps the store and serves the `intake.*` methods; the engine
+// Intake flows (ADR-0029, ADR 0033), backed by the `intake_*` tables: a flow board's flows, each a graph of sources,
+// deciders and outcomes saved as a new version at every change, with its colour and its nodes' places kept beside the
+// versions; the items that came in, each with the trail of its steps; and the flow's log. This module checks graphs, keeps the store and serves the `intake.*` methods; the engine
 // (`intake-engine.ts`) runs the items.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -15,8 +15,8 @@ import {
   INTAKE_LOG_KEEP_MS,
   INTAKE_OUTCOME_KINDS,
   INTAKE_SOURCE_KINDS,
-  MAX_INTAKE_DRAFTS_PER_ZONE,
-  MAX_INTAKE_FLOWS_PER_ZONE,
+  MAX_INTAKE_DRAFTS_PER_BOARD,
+  MAX_INTAKE_FLOWS_PER_BOARD,
   MAX_INTAKE_NODES,
   MAX_INTAKE_SOURCES,
   type DaemonEvent,
@@ -35,6 +35,7 @@ import {
   type IntakeLogLine,
   type IntakeNode,
   type IntakeOutcomeKind,
+  type IntakePlace,
   type IntakeSource,
   type IntakeTrailStep,
   type IntakeWho,
@@ -43,7 +44,16 @@ import type { RpcHandlers } from './rpc.ts';
 
 type IntakeMethods = Pick<
   DaemonMethods,
-  'intake.list' | 'intake.get' | 'intake.save' | 'intake.delete' | 'intake.pause' | 'intake.items' | 'intake.trail' | 'intake.counts' | 'intake.log'
+  | 'intake.list'
+  | 'intake.get'
+  | 'intake.save'
+  | 'intake.arrange'
+  | 'intake.delete'
+  | 'intake.pause'
+  | 'intake.items'
+  | 'intake.trail'
+  | 'intake.counts'
+  | 'intake.log'
 >;
 
 /** A graph id: a source's or a node's, unique in its flow. */
@@ -182,10 +192,12 @@ export const trailReason = (reason: string) => plainLine(reason).slice(0, MAX_RE
 
 interface FlowRow {
   id: string;
-  zone_id: string;
+  board_id: string;
   name: string;
   version: number;
   paused: number;
+  color: string | null;
+  places: string;
   created_at: number;
   updated_at: number;
   graph: string;
@@ -268,10 +280,12 @@ export interface IntakeDraftInput {
 
 const flowOf = (row: FlowRow): IntakeFlow => ({
   id: row.id,
-  zoneId: row.zone_id,
+  boardId: row.board_id,
   name: row.name,
   version: row.version,
   paused: row.paused === 1,
+  color: row.color,
+  places: JSON.parse(row.places) as Record<string, IntakePlace>,
   graph: JSON.parse(row.graph) as IntakeGraph,
   createdAt: iso(row.created_at),
   updatedAt: iso(row.updated_at),
@@ -320,16 +334,26 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
   const flowJoin = `FROM intake_flows f JOIN intake_flow_versions v ON v.flow_id = f.id AND v.version = f.version LEFT JOIN intake_drafts d ON d.flow_id = f.id`;
   const selectFlow = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} WHERE f.id = ?`);
   const selectFlows = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} ORDER BY f.created_at, f.id`);
-  const selectZoneFlows = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} WHERE f.zone_id = ? ORDER BY f.created_at, f.id`);
+  const selectBoardFlows = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} WHERE f.board_id = ? ORDER BY f.created_at, f.id`);
   const selectVersion = db.prepare(
     `SELECT ${FLOW_COLUMNS} FROM intake_flows f JOIN intake_flow_versions v ON v.flow_id = f.id LEFT JOIN intake_drafts d ON d.flow_id = f.id WHERE f.id = ? AND v.version = ?`,
   );
   const selectGraph = db.prepare('SELECT graph FROM intake_flow_versions WHERE flow_id = ? AND version = ?');
-  // A zone's live flows and its drafts, each to its own cap: an agent's drafts never take the user's room.
-  const zoneFlowCount = db.prepare('SELECT COUNT(*) AS n FROM intake_flows f WHERE zone_id = ? AND NOT EXISTS (SELECT 1 FROM intake_drafts d WHERE d.flow_id = f.id)');
-  const zoneDraftCount = db.prepare('SELECT COUNT(*) AS n FROM intake_drafts d JOIN intake_flows f ON f.id = d.flow_id WHERE f.zone_id = ?');
+  // A flow board's live flows and its drafts, each to its own cap: an agent's drafts never take the user's room.
+  const boardFlowCount = db.prepare('SELECT COUNT(*) AS n FROM intake_flows f WHERE board_id = ? AND NOT EXISTS (SELECT 1 FROM intake_drafts d WHERE d.flow_id = f.id)');
+  const boardDraftCount = db.prepare('SELECT COUNT(*) AS n FROM intake_drafts d JOIN intake_flows f ON f.id = d.flow_id WHERE f.board_id = ?');
+  const selectBoard = db.prepare('SELECT id, name, kind FROM boards WHERE id = ?');
+  const selectFlowBoards = db.prepare("SELECT id, name FROM boards WHERE kind = 'flow' ORDER BY position, id");
   const zoneExists = db.prepare('SELECT 1 FROM zones WHERE id = ?');
-  const insertFlow = db.prepare('INSERT INTO intake_flows (id, zone_id, name, version, paused, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)');
+  // The flow board of the oldest flow with a step that lands in a zone, at the flow's latest version.
+  const boardLandingIn = db.prepare(
+    `SELECT b.id, b.name FROM intake_flows f JOIN boards b ON b.id = f.board_id
+       JOIN intake_flow_versions v ON v.flow_id = f.id AND v.version = f.version
+     WHERE EXISTS (SELECT 1 FROM json_each(v.graph, '$.nodes') n WHERE n.value ->> '$.config.zoneId' = ?)
+     ORDER BY f.created_at, f.id LIMIT 1`,
+  );
+  const insertFlow = db.prepare('INSERT INTO intake_flows (id, board_id, name, version, paused, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)');
+  const setLook = db.prepare('UPDATE intake_flows SET color = ?, places = ? WHERE id = ?');
   const insertVersion = db.prepare('INSERT INTO intake_flow_versions (flow_id, version, graph, saved_at, saved_by) VALUES (?, ?, ?, ?, ?)');
   const bumpFlow = db.prepare('UPDATE intake_flows SET name = ?, version = ?, updated_at = ? WHERE id = ? AND version = ?');
   const pruneVersions = db.prepare(
@@ -407,10 +431,17 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
   };
   const addStep = (itemId: string, step: IntakeStepInput) =>
     void insertStep.run(itemId, itemId, step.nodeId, step.name, step.kind, step.answer, step.reason, step.at, step.ms, step.cost);
-  const roomForOneMore = (zoneId: string) => {
-    if ((zoneFlowCount.get(zoneId) as { n: number }).n >= MAX_INTAKE_FLOWS_PER_ZONE) {
-      throw invalidParams(`a zone holds at most ${MAX_INTAKE_FLOWS_PER_ZONE} intake flows: delete one first`);
+  const roomForOneMore = (boardId: string) => {
+    if ((boardFlowCount.get(boardId) as { n: number }).n >= MAX_INTAKE_FLOWS_PER_BOARD) {
+      throw invalidParams(`a flow board holds at most ${MAX_INTAKE_FLOWS_PER_BOARD} intake flows: delete one first, or make another flow board`);
     }
+  };
+  /** `boardId` if it is a flow board; else why not. */
+  const mustFlowBoard = (boardId: string) => {
+    const board = selectBoard.get(boardId) as { id: string; name: string; kind: string } | undefined;
+    if (board === undefined) throw invalidParams(`there is no board ${boardId}`);
+    if (board.kind !== 'flow') throw invalidParams(`${board.name} is a board of zones, which holds no flows: name a flow board`);
+    return { id: board.id, name: board.name };
   };
   const whoName = (who: IntakeWho) => (who.kind === 'user' ? 'you' : who.name);
 
@@ -420,6 +451,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
       return row === undefined ? undefined : flowOf(row);
     },
     mustFlow: (id: string): IntakeFlow => flowOf(mustFlow(id)),
+    mustFlowBoard,
     flowAt(id: string, version: number): IntakeFlow {
       const row = selectVersion.get(id, version) as FlowRow | undefined;
       if (row === undefined) throw invalidParams(`intake flow ${id} has no version ${version} kept`);
@@ -430,19 +462,25 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
       const row = selectGraph.get(flowId, version) as { graph: string } | undefined;
       return row === undefined ? undefined : (JSON.parse(row.graph) as IntakeGraph);
     },
-    list: (zoneId?: string): IntakeFlow[] => ((zoneId === undefined ? selectFlows.all() : selectZoneFlows.all(zoneId)) as unknown as FlowRow[]).map(flowOf),
+    list: (boardId?: string): IntakeFlow[] => ((boardId === undefined ? selectFlows.all() : selectBoardFlows.all(boardId)) as unknown as FlowRow[]).map(flowOf),
+    /** The flow boards, in the boards' order. */
+    flowBoards: (): { id: string; name: string }[] => selectFlowBoards.all() as { id: string; name: string }[],
+    /** Whether zone `zoneId` is still there, for an outcome that lands in it. */
+    zoneExists: (zoneId: string): boolean => zoneExists.get(zoneId) !== undefined,
+    /** Where zone `zoneId`'s flows went: the flow board of the oldest flow with a step that lands in it; undefined for none. */
+    movedTo: (zoneId: string): { id: string; name: string } | undefined => boardLandingIn.get(zoneId) as { id: string; name: string } | undefined,
 
-    /** Makes a flow in `zoneId`: live, or a draft that runs nothing until it is kept (`draft`). */
-    create(zoneId: string, name: string, graph: IntakeGraph, by: IntakeWho, draft?: IntakeDraftInput): IntakeFlow {
-      if (zoneExists.get(zoneId) === undefined) throw invalidParams(`there is no zone ${zoneId}`);
-      if (draft !== undefined && (zoneDraftCount.get(zoneId) as { n: number }).n >= MAX_INTAKE_DRAFTS_PER_ZONE) {
-        throw invalidParams(`the zone has ${MAX_INTAKE_DRAFTS_PER_ZONE} drafts waiting already: change one of them, or ask the user to keep or discard some`);
+    /** Makes a flow on flow board `boardId`: live, or a draft that runs nothing until it is kept (`draft`). */
+    create(boardId: string, name: string, graph: IntakeGraph, by: IntakeWho, draft?: IntakeDraftInput): IntakeFlow {
+      mustFlowBoard(boardId);
+      if (draft !== undefined && (boardDraftCount.get(boardId) as { n: number }).n >= MAX_INTAKE_DRAFTS_PER_BOARD) {
+        throw invalidParams(`the flow board has ${MAX_INTAKE_DRAFTS_PER_BOARD} drafts waiting already: change one of them, or ask the user to keep or discard some`);
       }
-      if (draft === undefined) roomForOneMore(zoneId);
+      if (draft === undefined) roomForOneMore(boardId);
       const id = `intake:${randomUUID()}`;
       const now = clock.now();
       transaction(() => {
-        insertFlow.run(id, zoneId, name, now, now);
+        insertFlow.run(id, boardId, name, now, now);
         insertVersion.run(id, 1, JSON.stringify(graph), now, JSON.stringify(by));
         if (draft === undefined) {
           log(id, 'created', by, `${whoName(by)} made the flow ${name}`);
@@ -458,7 +496,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
     keep(id: string, by: IntakeWho): IntakeFlow {
       const current = mustFlow(id);
       if (current.draft_created_at === null) throw invalidParams(`intake flow ${id} is live already: it is no draft`);
-      roomForOneMore(current.zone_id);
+      roomForOneMore(current.board_id);
       transaction(() => {
         deleteDraft.run(id);
         log(id, 'kept', by, `${whoName(by)} kept the draft: it is live`);
@@ -480,6 +518,8 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
       transaction(() => {
         insertVersion.run(id, version, JSON.stringify(graph), now, JSON.stringify(by));
         bumpFlow.run(name, version, now, id, baseVersion);
+        // A step the save takes out keeps no place: the app would echo it back with the next move.
+        setLook.run(current.color, JSON.stringify(placesIn(JSON.parse(current.places) as Record<string, IntakePlace>, graph)), id);
         pruneVersions.run(id, version - MAX_VERSIONS, id);
         if (assumptions !== undefined) setAssumptions.run(JSON.stringify(assumptions), id);
         log(id, 'saved', by, `${whoName(by)} saved version ${version}`);
@@ -494,6 +534,13 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
         setPaused.run(paused ? 1 : 0, clock.now(), id);
         log(id, paused ? 'paused' : 'resumed', by, `${whoName(by)} ${paused ? 'paused' : 'resumed'} the flow`);
       });
+      return flowOf(mustFlow(id));
+    },
+
+    /** Sets the flow's colour and its nodes' places, as given; neither is a version, so nothing is logged. */
+    arrange(id: string, look: { color?: string | null; places?: Record<string, IntakePlace> }): IntakeFlow {
+      const current = mustFlow(id);
+      setLook.run(look.color === undefined ? current.color : look.color, look.places === undefined ? current.places : JSON.stringify(look.places), id);
       return flowOf(mustFlow(id));
     },
 
@@ -614,6 +661,53 @@ export interface IntakeHandlerOptions {
   broadcast(event: DaemonEvent): void;
 }
 
+const COLOR = /^#[0-9a-fA-F]{6}$/;
+
+/** The places of `places` that are of a source or step `graph` still has. */
+function placesIn<Place>(places: Record<string, Place>, graph: IntakeGraph): Record<string, Place> {
+  const ids = new Set([...graph.sources.map((source) => source.id), ...graph.nodes.map((node) => node.id)]);
+  return Object.fromEntries(Object.entries(places).filter(([id]) => ids.has(id)));
+}
+
+/**
+ * A flow's places, checked: each at a finite x and y. One for a source or step `graph` doesn't have is dropped: the app
+ * may still hold it from before a save took that step out.
+ */
+function placesParam(value: unknown, graph: IntakeGraph): Record<string, IntakePlace> {
+  if (!isObject(value)) throw invalidParams('places must be an object of ids, each with its x and y');
+  const places: Record<string, IntakePlace> = {};
+  for (const [id, place] of Object.entries(placesIn(value, graph))) {
+    if (!isObject(place) || !Number.isFinite(place.x) || !Number.isFinite(place.y)) throw invalidParams(`places: ${id}'s place needs a number x and y`);
+    places[id] = { x: place.x as number, y: place.y as number };
+  }
+  return places;
+}
+
+/**
+ * Refuses `zoneId` where a call names a zone for its flows: they are on flow boards now. The error names the flow
+ * board the zone's flows moved to, else the flow boards there are, so the caller can name one next time.
+ */
+export function refuseZone(store: Pick<IntakeStore, 'movedTo' | 'flowBoards'>, fields: Record<string, unknown>): void {
+  const zoneId = optionalStringParam(fields, 'zoneId');
+  if (zoneId === undefined) return;
+  const board = store.movedTo(zoneId);
+  if (board !== undefined) throw invalidParams(`intake flows are on flow boards now, not zones: name the board (boardId), as zone ${zoneId}'s are on ${board.name} (${board.id})`);
+  const boards = store.flowBoards();
+  if (boards.length === 0) throw invalidParams('intake flows are on flow boards now, not zones, and there is no flow board yet: make one');
+  throw invalidParams(`intake flows are on flow boards now, not zones: name the board (boardId), one of ${boards.map((each) => `${each.name} (${each.id})`).join(', ')}`);
+}
+
+/** The flow board `boardId` names, else the only one: refused for a zone, and when there are none or several to pick from. */
+export function flowBoardParam(store: Pick<IntakeStore, 'movedTo' | 'flowBoards'>, fields: Record<string, unknown>): string {
+  refuseZone(store, fields);
+  const boardId = optionalStringParam(fields, 'boardId');
+  if (boardId !== undefined) return boardId;
+  const boards = store.flowBoards();
+  if (boards.length === 1) return boards[0]!.id;
+  if (boards.length === 0) throw invalidParams('there is no flow board to put the flow on: the user makes one in the app');
+  throw invalidParams(`name the flow board (boardId): there are ${boards.length}, ${boards.map((board) => `${board.name} (${board.id})`).join(', ')}`);
+}
+
 const limitParam = (fields: Record<string, unknown>) => Math.min(optionalCountParam(fields, 'limit') ?? LIST_LIMIT, MAX_LIST_LIMIT) || LIST_LIMIT;
 
 /** The `intake.*` methods. Every change is the user's, who calls them from the app. */
@@ -624,7 +718,12 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
     return flow;
   };
   return {
-    'intake.list': (params) => ({ flows: store.list(optionalStringParam(paramsObject(params ?? {}), 'zoneId')) }),
+    'intake.list': (params) => {
+      const fields = paramsObject(params ?? {});
+      refuseZone(store, fields);
+      const boardId = optionalStringParam(fields, 'boardId');
+      return { flows: store.list(boardId === undefined ? undefined : store.mustFlowBoard(boardId).id) };
+    },
     'intake.get': (params) => {
       const fields = paramsObject(params);
       const id = stringParam(fields, 'id');
@@ -633,15 +732,24 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
     },
     'intake.save': (params) => {
       const fields = paramsObject(params);
+      refuseZone(store, fields);
       const name = graphName(fields.name, 'the flow');
       const graph = parseIntakeGraph(fields.graph);
       const id = optionalStringParam(fields, 'id');
       // A new flow checks every item for instruction-like text first; the user may take the check out after.
-      if (id === undefined) return updated(store.create(stringParam(fields, 'zoneId'), name, stampScripts(parseIntakeGraph(withInstructionCheck(graph)), null, USER, true), USER));
+      if (id === undefined) return updated(store.create(stringParam(fields, 'boardId'), name, stampScripts(parseIntakeGraph(withInstructionCheck(graph)), null, USER, true), USER));
       const baseVersion = optionalCountParam(fields, 'baseVersion');
       if (baseVersion === undefined) throw invalidParams('baseVersion must be the version the change was made to');
       // A script the user changes is theirs, and kept as they saved it.
       return updated(store.save(id, baseVersion, name, stampScripts(graph, store.mustFlow(id).graph, USER, true), USER));
+    },
+    'intake.arrange': (params) => {
+      const fields = paramsObject(params);
+      const flow = store.mustFlow(stringParam(fields, 'id'));
+      const color = fields.color;
+      if (color !== undefined && color !== null && (typeof color !== 'string' || !COLOR.test(color))) throw invalidParams('color must be #rrggbb, or null');
+      const places = fields.places === undefined ? undefined : placesParam(fields.places, flow.graph);
+      return updated(store.arrange(flow.id, { color: color as string | null | undefined, places }));
     },
     'intake.delete': (params) => {
       const id = stringParam(paramsObject(params), 'id');

@@ -6,8 +6,13 @@ directories:
 files:
   - out/**
   - package.json
-# Unpacked, so the daemon and Codex's hook forwarder (this executable run as Node) and node-pty's spawn-helper run
-# from plain files.
+# serve-sim's npm package carries no licence file: its Apache-2.0 licence, from its repository, goes in the app's
+# Resources (THIRD_PARTY.md).
+extraResources:
+  - from: ../../licenses/serve-sim/LICENSE
+    to: licenses/serve-sim/LICENSE
+# Unpacked, so the daemon and Codex's hook forwarder (this executable run as Node), node-pty's spawn-helper, and
+# serve-sim's native addon and helper binaries (the simulator stream host) run from plain files.
 asar: false
 # node-pty ships N-API prebuilds, which load in Electron as they are: nothing to rebuild.
 npmRebuild: false

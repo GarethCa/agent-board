@@ -23,6 +23,8 @@ export function clockData(data: Record<string, unknown>): ClockData {
     enabled: data.enabled !== false,
     does: CLOCK_ACTIONS.find((action) => action === data.does) ?? 'message',
     hibernate: data.hibernate === true,
+    // A clock made before it said carries on.
+    startsFresh: data.startsFresh === true,
     agent: text(data.agent),
     prompt: typeof data.prompt === 'string' ? data.prompt : '',
     fresh: {
@@ -48,6 +50,10 @@ export interface ClockCard {
   words: string;
   /** What it does and when: `→ Nightly deps check · next 09:00`, `✦ fresh implementer · running`. */
   detail: string;
+  /** Who it acts on, the start of `detail` (`→ Nightly deps check`), or `''` when the detail names no one: the part a narrow card shortens, so when it runs stays whole. */
+  who: string;
+  /** The rest of `detail`, after `who`: ` · next 09:00`, ` · skipped ×3 since 07:00 (still working)`. */
+  when: string;
   /** The pill's short line: `in 2h 40m`, `running`, `off`, `not set`. */
   soon: string;
   /** Its last runs, oldest first. */
@@ -80,17 +86,19 @@ export function clockCard(data: ClockData, status: ClockStatus | undefined, agen
   const doer = data.does === 'message' ? `→ ${data.agent === null ? '' : (agentName(data.agent) ?? 'an agent no longer here')}` : `✦ fresh ${data.fresh.role ?? 'agent'}`;
   const words = cronWords(data.cron);
   const lacking = data.prompt.trim() === '' ? 'nothing to send' : data.does === 'message' && data.agent === null ? 'join it to an agent' : undefined;
-  if (running) return { words, detail: `${doer} · running`, soon: 'running', runs, running, stuck: false };
-  if (!data.enabled) return { words, detail: `${doer} · off`, soon: 'off', runs, running, stuck: false };
-  if (lacking !== undefined) return { words, detail: `not set: ${lacking}`, soon: 'not set', runs, running, stuck: false };
+  // Who it acts on, then the rest: the detail is always the two together.
+  const told = (who: string, when: string) => ({ detail: `${who}${when}`, who, when });
+  if (running) return { words, ...told(doer, ' · running'), soon: 'running', runs, running, stuck: false };
+  if (!data.enabled) return { words, ...told(doer, ' · off'), soon: 'off', runs, running, stuck: false };
+  if (lacking !== undefined) return { words, ...told('', `not set: ${lacking}`), soon: 'not set', runs, running, stuck: false };
   const next = status?.nextRunAt == null ? undefined : new Date(status.nextRunAt);
   // In a zone, for a fresh agent: the scheduler plans none in no zone.
-  if (next === undefined) return { words, detail: `${doer} · not set: put it in a zone`, soon: 'not set', runs, running, stuck: false };
+  if (next === undefined) return { words, ...told(doer, ' · not set: put it in a zone'), soon: 'not set', runs, running, stuck: false };
   const skips = status?.skips;
   if (skips != null && looksStuck(skips)) {
-    return { words, detail: `${doer} · ${skipsWords(skips, now)}`, soon: until(next, now), runs, running, stuck: true };
+    return { words, ...told(doer, ` · ${skipsWords(skips, now)}`), soon: until(next, now), runs, running, stuck: true };
   }
-  return { words, detail: `${doer} · next ${whenLabel(next, now)}`, soon: until(next, now), runs, running, stuck: false };
+  return { words, ...told(doer, ` · next ${whenLabel(next, now)}`), soon: until(next, now), runs, running, stuck: false };
 }
 
 /** The editor's quick choices of when a clock fires. */

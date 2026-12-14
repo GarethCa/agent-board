@@ -1,4 +1,5 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
+import type { Board, Zone } from '@agent-board/daemon/protocol';
 import { fakeBinDir } from '@agent-board/fake-harness';
 import { createFakeGitHub, createTempKeychain, FAKE_GITHUB_STATE, type FakeGitHubPullRequest } from '@agent-board/tracker/testing';
 import { execFileSync } from 'node:child_process';
@@ -8,9 +9,9 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { agents, launch, listFinishedTurns, screen, sessionWindow, setClickOpens, tile, tileAction } from './agent-helpers.ts';
-import { showTethers, untilStill, viewSettled, viewTransform } from './board-helpers.ts';
+import { showTethers, untilStill, viewSettled, viewTransform, withDaemon } from './board-helpers.ts';
 import { demoReady, makeRepo, pinLines, pinPaths, pinRandomLooks, scenarioPicker, seedBoard, stillBoard } from './demo-board.ts';
-import { openAddZone, removeDataDir, tempDataDir, test, tabText } from './launch.ts';
+import { openAddZone, OWN_TAB, removeDataDir, tempDataDir, test } from './launch.ts';
 import { ignorePointer, RENDER_ARGS, RENDER_ENV, settle, VIEWPORT } from './render.ts';
 import { scratch } from './scratch.ts';
 import { putDocsOnBoard, showTileParts } from './settings-helpers.ts';
@@ -30,7 +31,11 @@ async function write(name: string, png: Buffer): Promise<void> {
 }
 
 
-/** Shoots the whole window once the page is still. Taken through the DevTools protocol, scaled to two device pixels per CSS pixel for retina screens: Playwright's own screenshot of an Electron window is at one. */
+/**
+ * Shoots the whole window once the page is still. Taken through the DevTools protocol at two device pixels per CSS pixel
+ * for retina screens: Playwright's own screenshot of an Electron window is at one. A window that already paints at two
+ * (demo mode's) comes out at four, and is scaled down to two.
+ */
 async function shoot(page: Page, name: string, size: { width: number; height: number } = VIEWPORT): Promise<void> {
   const restorePointer = await ignorePointer(page);
   await settle(page);
@@ -38,7 +43,10 @@ async function shoot(page: Page, name: string, size: { width: number; height: nu
   const session = await page.context().newCDPSession(page);
   const { data } = await session.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, clip: { x: 0, y: 0, ...size, scale: 2 } });
   await session.detach();
-  await write(name, Buffer.from(data, 'base64'));
+  const width = size.width * 2;
+  const shot = Buffer.from(data, 'base64');
+  // Demo mode's offscreen window paints at two device pixels already (reporting one), so its capture comes out at four.
+  await write(name, (await sharp(shot).metadata()).width === width ? shot : await sharp(shot).resize(width, size.height * 2, { kernel: 'lanczos3' }).png().toBuffer());
   await restorePointer();
 }
 
@@ -119,6 +127,14 @@ test('the README screenshots: the board, an expanded tile, the session window, t
     await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
 
     await setClickOpens(window, 'Expand in place');
+    // The tile expanded in place pushes the api-service zone up above it, and that zone's sticky would land under the
+    // floating toolbar: the board's other shots have shown it, so this one takes it off.
+    await window.evaluate(async () => {
+      const sticky = (await globalThis.window.agentBoard.items.list()).find((item) => item.kind === 'sticky' && String((item.data as { text?: unknown }).text).startsWith('**Ship Friday**'));
+      if (sticky === undefined) throw new Error('no Ship Friday sticky on the board');
+      await globalThis.window.agentBoard.items.delete(sticky.id);
+    });
+    await expect(window.getByText('cache decision')).toHaveCount(0);
     await waiting.dblclick();
     await expect(window.getByTestId('expanded-tile')).toBeVisible();
     await expect(screen(window)).toContainText('Which database should I use');
@@ -141,6 +157,55 @@ test('the README screenshots: the board, an expanded tile, the session window, t
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** Lets go of what is selected, by a click on the bare board at its left edge, halfway down, and checks it took. */
+async function deselectAll(page: Page): Promise<void> {
+  const pane = (await page.locator('.board .react-flow__pane').first().boundingBox())!;
+  await page.mouse.click(pane.x + 16, pane.y + pane.height / 2);
+  await expect(page.getByRole('button', { name: /Ask Claude…/ })).toHaveCount(0);
+}
+
+/** Draws every time of day in `locator`'s text as the demo's morning, in place of the clock's at the run. */
+async function pinTimes(locator: Locator): Promise<void> {
+  await locator.evaluate((root) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      node.data = node.data.replace(/\b\d{2}:\d{2}\b/g, '09:14');
+    }
+  });
+}
+
+/**
+ * Puts `sessionId` on a daily clock whose card sits at `at` in zone `zoneId`. A new clock heads its zone's top row,
+ * moving the rest of the zone down and its edge with them: they are put back as they were.
+ */
+async function scheduleInPlace(page: Page, zoneId: string, sessionId: string, at: { x: number; y: number }): Promise<void> {
+  const before = await page.evaluate(async (id) => {
+    const board = window.agentBoard;
+    return {
+      zone: (await board.zones.list()).find((each) => each.id === id)!,
+      agents: (await board.agents.list()).filter((each) => each.zoneId === id),
+      items: (await board.items.list()).filter((each) => each.zoneId === id),
+    };
+  }, zoneId);
+  const clocks = page.getByTestId('clock');
+  const count = await clocks.count();
+  await page.evaluate((id) => window.agentBoard.agents.setSchedule(id, { cron: '30 6 * * *', prompt: 'Check last night’s build' }), sessionId);
+  await expect(clocks).toHaveCount(count + 1);
+  await page.evaluate(
+    async ({ zone, agents, items, at }) => {
+      const board = window.agentBoard;
+      await board.zones.update(zone.id, { x: zone.x, y: zone.y, width: zone.width, height: zone.height });
+      for (const agent of agents) if (agent.position) await board.agents.move(agent.sessionId, { zoneId: zone.id, x: agent.position.x, y: agent.position.y });
+      for (const item of items) await board.items.update({ id: item.id, x: item.x, y: item.y });
+      const known = new Set(items.map((item) => item.id));
+      const clock = (await board.items.list()).find((item) => item.kind === 'clock' && item.zoneId === zone.id && !known.has(item.id))!;
+      await board.items.update({ id: clock.id, ...at });
+    },
+    { ...before, at },
+  );
+}
 
 /**
  * The README's wide hero: one zone at work, framed close enough that its tiles read at the README's width (960 px):
@@ -184,8 +249,7 @@ test('the README screenshots: the wide hero, one zone at work', async () => {
     await expect(named('Build the search index').getByTestId('character')).toHaveCount(3, { timeout: 60_000 });
     await expect(named('Clear the old build')).toHaveAttribute('data-needs-you', 'true', { timeout: 60_000 });
     await expect(named('Check the build')).toHaveAttribute('data-state', 'idle', { timeout: 60_000 });
-    await page.evaluate((id) => window.agentBoard.agents.setSchedule(id, { cron: '30 6 * * *', prompt: 'Check last night’s build' }), scheduled.sessionId);
-    await expect(page.getByTestId('clock')).toHaveCount(1);
+    await scheduleInPlace(page, zone.id, scheduled.sessionId, { x: 340, y: 300 });
     // Framed this close, the minimap would sit over the bottom-right tile: hidden with its own button, as a user would.
     await page.getByRole('button', { name: 'Minimap', exact: true }).click();
     await expect(page.locator('.board-minimap')).toHaveCount(0);
@@ -457,14 +521,14 @@ test('the README screenshots: a board in use, with a question, a document, a clo
     for (const name of ['Check the build', 'Tidy the changelog']) {
       await expect(tile(page).filter({ hasText: name })).toHaveAttribute('data-state', 'idle', { timeout: 60_000 });
     }
+    await scheduleInPlace(page, zone.id, scheduled.sessionId, { x: 450, y: 330 });
     await page.evaluate(
-      async ({ scheduledId, restingId, limitedId, askingId }) => {
+      async ({ restingId, limitedId, askingId }) => {
         const board = window.agentBoard;
-        await board.agents.setSchedule(scheduledId, { cron: '30 6 * * *', prompt: 'Check last night’s build' });
         await board.agents.pause(restingId);
         await board.connectors.create({ from: { type: 'agent', id: limitedId, side: 'top' }, to: { type: 'agent', id: askingId, side: 'left' }, style: 'elbow' });
       },
-      { scheduledId: scheduled.sessionId, restingId: resting.sessionId, limitedId: limited.sessionId, askingId: asking.sessionId },
+      { restingId: resting.sessionId, limitedId: limited.sessionId, askingId: asking.sessionId },
     );
     await page.evaluate(
       async ({ zoneId, sessionId, name }) => {
@@ -549,6 +613,11 @@ const DEV_PAGE = `<!doctype html><meta charset="utf-8"><title>Storefront</title>
 <div class="grid"><div class="card"><i style="background:#d0ebff"></i><b>Canvas tote</b><span>$24</span></div><div class="card"><i style="background:#ffd8a8"></i><b>Enamel mug</b><span>$14</span></div><div class="card"><i style="background:#c3fae8"></i><b>Sticker pack</b><span>$6</span></div></div>
 <button>Go to checkout</button></main>`;
 
+/** A shorter window, for what a full one would leave mostly empty: a huddle's board, the Boards home. */
+const SHORT_VIEWPORT = { width: 1280, height: 640 };
+/** The PR tab's window: taller than the rest, to show the whole pull request down to its reviews and comments. */
+const PR_VIEWPORT = { width: 1280, height: 1000 };
+
 test('the README screenshots: a session window with two panes, a PR tab and a web tab', async () => {
   const dev = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html' });
@@ -613,7 +682,8 @@ test('the README screenshots: a session window with two panes, a PR tab and a we
     github.setState({ ...FAKE_GITHUB_STATE, repos: [{ nameWithOwner: 'acme/storefront', description: 'The web storefront', squashMergeAllowed: true }], pullRequests: [pullRequest] });
     await expect(tile(page).getByTestId('tile-pr')).toHaveText('#41');
 
-    // The agent's chip opens its window on a PR tab.
+    // The agent's chip opens its window on a PR tab, in a taller window so the PR's reviews and comments show below its diff.
+    await page.setViewportSize(PR_VIEWPORT);
     await tile(page).getByTestId('tile-pr').click();
     const win = sessionWindow(page);
     const prView = win.getByTestId('pr-view');
@@ -624,10 +694,12 @@ test('the README screenshots: a session window with two panes, a PR tab and a we
     await pinRandomLooks(page);
     await pinPaths(page);
     await pinPullRequestLooks(page, agent.branch);
-    await shoot(page, 'pr-tab');
+    await expect(prView.getByText('Nice, this was biting us in the demo.')).toBeInViewport();
+    await shoot(page, 'pr-tab', PR_VIEWPORT);
+    await page.setViewportSize(VIEWPORT);
 
     // Two panes, each with its own strip: the agent beside a shell, the PR tab and a second shell.
-    await win.getByRole('tab', { name: tabText('claude'), exact: true }).click();
+    await win.getByRole('tab', { name: OWN_TAB }).click();
     await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control+Shift'}+d`);
     const panes = win.getByTestId('window-pane');
     await expect(panes).toHaveCount(2);
@@ -636,14 +708,18 @@ test('the README screenshots: a session window with two panes, a PR tab and a we
     await page.keyboard.type('ls');
     await page.keyboard.press('Enter');
     await expect(shell).toContainText('README.md');
-    await panes.nth(0).getByRole('tab', { name: tabText('claude'), exact: true }).click();
+    // The agent's own tab, found by the panel it shows: split into panes, it is named for the agent's command.
+    const ownTabButton = '[role="tab"][aria-controls$="-tab-own"]';
+    const ownTab = win.locator(ownTabButton);
+    const agentPane = panes.filter({ has: page.locator(ownTabButton) });
+    await ownTab.click();
     await pinRandomLooks(page);
     await pinPaths(page);
     await pinPullRequestLooks(page, agent.branch);
     await shoot(page, 'session-panes');
 
     // A web tab from + › Web…, showing the agent's dev server.
-    await panes.nth(0).getByRole('button', { name: 'New tab' }).click();
+    await agentPane.getByRole('button', { name: 'New tab' }).click();
     await page.getByRole('menuitem', { name: /^Web…/ }).click();
     const address = page.getByTestId('web-address');
     await expect(address).toBeFocused();
@@ -653,6 +729,8 @@ test('the README screenshots: a session window with two panes, a PR tab and a we
     await expect(webPage.locator('h1')).toHaveText('Checkout, fixed.');
     await webPage.evaluate(() => document.fonts.ready);
     await expect(win.getByTestId('web-view')).toHaveAttribute('aria-busy', 'false');
+    // The tab is named for its page's host once the page has stayed there a moment; until then it reads New tab.
+    await expect(agentPane.getByRole('tab', { name: new URL(devUrl).host })).toBeVisible();
     // Nothing hovered or focused: the New tab button gets focus back from the dialog, and its tooltip shows for it.
     await page.mouse.move(640, 790);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -761,6 +839,295 @@ test('the README screenshots: Add zone from a Linear team', async () => {
     await removeDataDir(dataDir);
     keychain.remove();
     linear.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Adds `path` as a zone at the board's origin, `width` × `height`, on the board shown. */
+const addZone = (page: Page, path: string, size: { width: number; height: number }, color = '#4c6ef5') =>
+  page.evaluate(
+    async ({ path, params }) => {
+      const result = await window.agentBoard.zones.addFolder(path, params);
+      if (result.status !== 'added') throw new Error(result.message);
+      return result.zone;
+    },
+    { path, params: { x: 0, y: 0, ...size, color } },
+  );
+
+/** Starts an agent through the daemon: in a zone, as a huddle's chat or one of its helpers. */
+const startAgent = (page: Page, params: { zoneId: string; prompt: string; name?: string; position?: { x: number; y: number }; huddleChat?: boolean; huddle?: string; role?: string }) =>
+  page.evaluate(async (asked) => {
+    const result = await window.agentBoard.agents.spawn({ ...asked, cols: 100, rows: 30 });
+    if (result.status !== 'started') throw new Error(result.message);
+    return result.agent;
+  }, params);
+
+/** Launches the app on the fake claude steered by each agent's name (`scenarioPicker`), drawn for the README. */
+async function launchForShots(): Promise<{ dir: string; dataDir: string; app: Awaited<ReturnType<typeof launch>>['app']; page: Page }> {
+  const { dir, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, PATH: `${scenarioPicker(dir)}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
+  await listFinishedTurns(page);
+  await page.setViewportSize(VIEWPORT);
+  return { dir, dataDir, app, page };
+}
+
+test('the README screenshots: a huddle open with its helpers, and its own board', async () => {
+  const { dir, dataDir, app, page } = await launchForShots();
+  try {
+    const zone = await addZone(page, makeRepo(dir, 'storefront'), { width: 1180, height: 640 });
+    const chat = await startAgent(page, { zoneId: zone.id, name: 'Discount codes', prompt: 'Add discount codes at checkout', huddleChat: true, position: { x: 40, y: 60 } });
+    await startAgent(page, { zoneId: zone.id, name: 'Apply the codes', prompt: 'Apply discount codes to the cart total', huddle: chat.sessionId, role: 'implementer' });
+    await startAgent(page, { zoneId: zone.id, name: 'Review the codes', prompt: 'Review the discount codes change', huddle: chat.sessionId, role: 'reviewer' });
+    // A second huddle, at rest as its card.
+    await startAgent(page, { zoneId: zone.id, name: 'Gift cards', prompt: 'Plan gift cards', huddleChat: true, position: { x: 860, y: 60 } });
+    await page.evaluate(
+      (huddle) =>
+        window.agentBoard.items.create({ kind: 'sticky', huddle, zoneId: null, x: 620, y: 40, width: 230, height: 150, rotation: 0, data: { text: '**Codes**\n\n- one per order\n- expire at midnight', color: '#fff3a3' } }),
+      chat.sessionId,
+    );
+    await expect.poll(() => page.evaluate(async (id) => (await window.agentBoard.agents.list()).filter((agent) => agent.huddle === id).length, chat.sessionId), { timeout: 30_000 }).toBe(2);
+    const card = page.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
+    await expect(card).toBeVisible({ timeout: 30_000 });
+
+    // Opened in place as its terminal: its chat, and a tab for each helper.
+    await card.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Show as a terminal' }).click();
+    const opened = page.locator(`[data-testid="expanded-tile"][data-session-id="${chat.sessionId}"]`);
+    await expect(opened).toHaveAttribute('data-huddle-open', 'terminal', { timeout: 30_000 });
+    await expect(opened.getByTestId('agent-popup-tabs').getByRole('tab')).toHaveCount(3);
+    await stillBoard(page);
+    await page.getByRole('button', { name: 'Fit View' }).click();
+    // Clicked clear of the zone, below it, so the open tile shows without its resize handles.
+    await page.mouse.click(610, 750);
+    await pinRandomLooks(page);
+    await pinPaths(page);
+    await shoot(page, 'huddle');
+
+    // Its own board: the chat, its helpers and its note, arranged. A shorter window, as the board fits them at full size.
+    await page.setViewportSize(SHORT_VIEWPORT);
+    await opened.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: "Open the huddle's board" }).click();
+    const board = page.getByTestId('huddle-board');
+    await expect(board.getByTestId('huddle-board-helper')).toHaveCount(2);
+    const pane = (await board.locator('.react-flow__pane').boundingBox())!;
+    await page.mouse.click(pane.x + pane.width - 40, pane.y + pane.height - 40, { button: 'right' });
+    await page.getByRole('menuitem', { name: /^Arrange/ }).click();
+    await expect.poll(async () => (await agents(page)).filter((agent) => agent.huddlePlace !== undefined).length).toBe(3);
+    await stillBoard(page);
+    await pinRandomLooks(page);
+    await pinPaths(page);
+    await shoot(page, 'huddle-board', SHORT_VIEWPORT);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the README screenshots: Ask Claude about a diagram, its answer and a suggested edit', async () => {
+  const { dir, env } = scratch('ask-selection');
+  const dataDir = tempDataDir();
+  const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, SHELL: '/bin/sh' }, RENDER_ARGS);
+  try {
+    await page.setViewportSize(VIEWPORT);
+    const zone = await addZone(page, makeRepo(dir, 'storefront'), { width: 1100, height: 600 });
+    await page.evaluate(async (zoneId) => {
+      const shapes = [
+        { shape: 'rounded', text: 'API gateway', x: 60, y: 120 },
+        { shape: 'service', text: 'Orders service', x: 300, y: 120 },
+        { shape: 'database', text: 'Postgres', x: 540, y: 110 },
+      ];
+      const made = [];
+      for (const { shape, text, x, y } of shapes) {
+        const data = { shape, fill: '#d0ebff', stroke: '#3b5bdb', strokeWidth: 2, dashed: false, text, textSize: 'body', bold: false, textColor: '#2b2a27' };
+        made.push(await window.agentBoard.items.create({ kind: 'shape', zoneId, x, y, width: 150, height: 80, data }));
+      }
+      for (const [from, to] of [
+        [made[0]!, made[1]!],
+        [made[1]!, made[2]!],
+      ] as const) {
+        await window.agentBoard.connectors.create({ from: { type: 'item', id: from.id, side: 'right' }, to: { type: 'item', id: to.id, side: 'left' } });
+      }
+    }, zone.id);
+    const shapes = page.getByTestId('shape');
+    await expect(shapes).toHaveCount(3);
+    // Framed with room above the zone, so its tab clears the toolbar.
+    await page.getByRole('button', { name: 'Fit View' }).click();
+    await page.getByRole('button', { name: 'Zoom out' }).click();
+    await stillBoard(page);
+    await shapes.nth(0).click();
+    await shapes.nth(1).click({ modifiers: ['Shift'] });
+    await shapes.nth(2).click({ modifiers: ['Shift'] });
+    await page.getByRole('button', { name: /Ask Claude…/ }).click();
+    const popover = page.getByRole('dialog', { name: 'Ask Claude' });
+    await popover.getByRole('textbox', { name: 'What to ask' }).fill("What's risky in this design?");
+    await stillBoard(page);
+    await shoot(page, 'ask-claude');
+
+    await popover.getByRole('button', { name: /^Ask/ }).click();
+    await expect(popover).toBeHidden();
+    const note = page.getByTestId('agent-note');
+    await expect(note).toContainText('Saw 3 shapes', { timeout: 60_000 });
+    await expect(page.getByTestId('suggestion-ghost')).toHaveCount(1);
+    // The fake's answer says what it was sent, for the tests: written as an architect's answer for the shot.
+    await page.evaluate(async () => {
+      const item = (await window.agentBoard.items.list()).find((each) => each.kind === 'agent-note')!;
+      const text = [
+        '**One risk: orders can be lost**',
+        '',
+        '1. Orders writes to Postgres, then to the queue: either can fail alone.',
+        '2. Write both in one transaction with an *outbox* table.',
+        '3. A relay reads the outbox and publishes each event once.',
+      ].join('\n');
+      await window.agentBoard.items.update({ id: item.id, data: { ...(item.data as object), text } });
+    });
+    await expect(note).toContainText('One risk: orders can be lost');
+    await page.getByRole('button', { name: 'Fit View' }).click();
+    // A step out, so the zone's tab clears the toolbar.
+    await page.getByRole('button', { name: 'Zoom out' }).click();
+    await stillBoard(page);
+    // The shapes let go, by a click on the bare board left of the zone: the shot shows the answer, not the question bar.
+    await deselectAll(page);
+    await pinPaths(page);
+    // The note's head reads the time it was written: drawn as the demo's morning.
+    await pinTimes(note);
+    await shoot(page, 'ask-claude-answer');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the README screenshots: a work queue and a to-do list', async () => {
+  const { dir, dataDir, app, page } = await launchForShots();
+  try {
+    const zone = await addZone(page, makeRepo(dir, 'billing-api'), { width: 1180, height: 560 }, '#12b886');
+    await startAgent(page, { zoneId: zone.id, name: 'Invoice fixes', prompt: 'Look over the invoice code', position: { x: 40, y: 60 } });
+    await startAgent(page, { zoneId: zone.id, name: 'Payout retries', prompt: 'Retry failed payouts', position: { x: 40, y: 300 } });
+    await page.evaluate(async (zoneId) => {
+      const queue = await window.agentBoard.items.create({
+        kind: 'queue',
+        zoneId,
+        x: 420,
+        y: 60,
+        width: 360,
+        height: 280,
+        data: { title: 'Billing backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 },
+      });
+      for (const text of ['Fix the invoice rounding', 'Add CSV exports', 'Email receipts in the customer’s language', 'Drop the old tax table']) {
+        await window.agentBoard.items.changeQueue(queue.id, { action: 'add', text });
+      }
+      const at = new Date().toISOString();
+      const lines = ['Approve the refund plan', 'Restart the app', 'Merge the webhooks fix', 'Reply on the pricing thread'];
+      await window.agentBoard.items.create({
+        kind: 'todo',
+        zoneId,
+        x: 820,
+        y: 60,
+        width: 320,
+        height: 260,
+        data: { owner: { kind: 'user' }, lines: lines.map((text, n) => ({ id: `line-${n}`, text, by: { kind: 'user' }, at, done: n < 2 ? { by: { kind: 'user' }, at } : null })) },
+      });
+    }, zone.id);
+    await expect(page.getByTestId('queue-card').locator('.listcard-row')).toHaveCount(4);
+    await expect(page.getByTestId('todo-card').getByTestId('todo-line')).toHaveCount(4);
+    for (const name of ['Invoice fixes', 'Payout retries']) {
+      await expect(tile(page).filter({ has: page.getByText(name, { exact: true }) })).toHaveAttribute('data-state', /idle|waiting/, { timeout: 60_000 });
+    }
+    await stillBoard(page);
+    await page.getByRole('button', { name: 'Fit View' }).click();
+    await pinRandomLooks(page);
+    await pinPaths(page);
+    await shoot(page, 'queues-todos');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the README screenshots: a crew started from a prefab, the crew library and a prefab on its own board', async () => {
+  const { dir, dataDir, app, page } = await launchForShots();
+  try {
+    await addZone(page, makeRepo(dir, 'billing-api'), { width: 760, height: 300 }, '#12b886');
+    // Framed clear of the window's top, where its drag strip would take the zone tab's clicks.
+    await stillBoard(page);
+    await page.getByRole('button', { name: 'Fit View' }).click();
+    await stillBoard(page);
+    // The zone's plus: a prefab picked, its task typed, the crew started.
+    await page.getByRole('button', { name: 'Blank huddle or prefab' }).click();
+    await page.getByRole('menuitem', { name: /^Implementer \+ reviewer/ }).click();
+    const box = page.getByRole('dialog', { name: 'Start a crew', exact: true });
+    await box.getByRole('textbox', { name: 'Prompt' }).fill('Add CSV exports');
+    await box.getByRole('button', { name: /Start crew/ }).click();
+    const crew = page.getByTestId('crew-card').filter({ hasText: 'Add CSV exports' });
+    await expect(crew.getByTestId('crew-card-row')).toHaveCount(2, { timeout: 60_000 });
+    // Shot once its agents are at work, not starting.
+    await expect(crew).not.toContainText('starting', { timeout: 60_000 });
+    await expect(page.locator('.react-flow__node').filter({ hasText: /starting Claude|Thinking/ })).toHaveCount(0, { timeout: 60_000 });
+    await stillBoard(page);
+    await page.getByRole('button', { name: 'Fit View' }).click();
+    // Clicked clear of the zone, below it, so no tile shows its handles.
+    await page.mouse.click(640, 770);
+    await pinRandomLooks(page);
+    await pinPaths(page);
+    // The card's log reads the time the crew started: drawn as the demo's morning.
+    await pinTimes(crew);
+    await shoot(page, 'crew-card');
+
+    // The library, from the board's menu: the built-ins and their shapes.
+    await page.getByTestId('board-menu').getByRole('button').first().click();
+    await page.getByRole('button', { name: 'Crew library' }).click();
+    const library = page.getByRole('dialog', { name: 'Crew library', exact: true });
+    await expect(library.getByTestId('prefab-card').first()).toBeVisible();
+    await shoot(page, 'crew-library');
+
+    // A prefab on its own board: its agents and the lines between them.
+    await library.getByTestId('prefab-card').filter({ hasText: 'Implementer + reviewer' }).getByRole('button', { name: 'Copy' }).click();
+    const prefab = page.getByTestId('prefab-board');
+    await prefab.getByRole('textbox', { name: 'Prefab name' }).fill('Build and review');
+    await expect(prefab.getByTestId('prefab-prompt')).toBeVisible();
+    await page.locator('body').click({ position: { x: 640, y: 780 } });
+    await shoot(page, 'prefab-graph');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the README screenshots: several boards in the Boards home', async () => {
+  const { dir, dataDir, app, page } = await launchForShots();
+  try {
+    await seedBoard(page, dir);
+    const [main] = await page.evaluate(() => window.agentBoard.boards.list());
+    await page.evaluate((id) => window.agentBoard.boards.update({ id, name: 'Launch week' }), main!.id);
+    for (const [name, repo, color] of [
+      ['Payments', 'payments', '#f76707'],
+      ['Docs site', 'docs-site', '#7048e8'],
+      ['Mobile app', 'mobile-app', '#e64980'],
+    ] as const) {
+      // The window's own zone call adds to the board shown: these go through the daemon, onto their boards.
+      const zone = await withDaemon(dataDir, async (client) => {
+        const board = (await client.call('boards.create', { name })) as Board;
+        return (await client.call('zone.add', { path: makeRepo(dir, repo), x: 0, y: 0, width: 700, height: 360, color, trustsFolder: true, boardId: board.id })) as Zone;
+      });
+      await startAgent(page, { zoneId: zone.id, name: `Tidy ${repo}`, prompt: `Tidy the ${repo} readme`, position: { x: 40, y: 60 } });
+    }
+    // A shorter window: four boards fill one row.
+    await page.setViewportSize(SHORT_VIEWPORT);
+    await page.keyboard.press('ControlOrMeta+Shift+B');
+    const home = page.getByTestId('boards-home');
+    await expect(home.getByTestId('boards-home-card')).toHaveCount(4);
+    await expect(home.getByTestId('boards-home-card').filter({ hasText: 'Mobile app' }).locator('.boards-home-tally')).toHaveText(/1 zone · 1 running/, { timeout: 60_000 });
+    await home.getByRole('searchbox', { name: 'Find a board' }).blur();
+    await pinRandomLooks(page);
+    await shoot(page, 'boards-home', SHORT_VIEWPORT);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
     rmSync(dir, { recursive: true, force: true });
   }
 });

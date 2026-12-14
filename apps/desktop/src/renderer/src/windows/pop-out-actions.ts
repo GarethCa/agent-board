@@ -82,6 +82,8 @@ export function popOutActions(base: TileActions, { api, sessionId: own, requestT
     restartAgent: (sessionId) => board(sessionId, 'restart'),
     restartWith: (agent) => board(agent.sessionId, 'restart-with'),
     wakeAgent: async (agent) => board(agent.sessionId, 'wake'),
+    // On the board, as Wake is: its tile's guard keeps a second click from starting a second fresh start.
+    wakeFresh: async (agent) => board(agent.sessionId, 'wake-fresh'),
     scheduleAgent: (agent) => board(agent.sessionId, 'schedule'),
     linkIssue: (agent) => board(agent.sessionId, 'link-issue'),
     saveAsPrefab: (agent) => board(agent.sessionId, 'save-prefab'),
@@ -95,6 +97,7 @@ export function doBoardAgentAction(actions: TileActions, agent: Agent, action: B
   else if (action === 'restart') actions.restartAgent(agent.sessionId);
   else if (action === 'restart-with') actions.restartWith(agent);
   else if (action === 'wake') void actions.wakeAgent(agent);
+  else if (action === 'wake-fresh') void actions.wakeFresh(agent);
   else if (action === 'schedule') actions.scheduleAgent(agent);
   else if (action === 'link-issue') actions.linkIssue(agent);
   else if (action === 'open-review') actions.openReview(agent.sessionId);

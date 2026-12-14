@@ -3,6 +3,7 @@ import type { Agent, PermissionDecision, PermissionPrompt } from '@agent-board/d
 import { Button } from '../ui';
 import { useAction } from '../use-action';
 import { permissionSentence, type PermissionSentence } from '../../../shared/permission-sentence';
+import { AnswerKey } from './answer-key';
 
 /** How long a prompt that has just shown ignores clicks, so a second click meant for the last one can't answer it unread. */
 const ARM_AFTER_MS = 400;
@@ -61,20 +62,23 @@ export function PermissionButtons({ agent, prompt, state, onReview, compact = fa
   );
   return (
     <>
-      <Button size="sm" variant="danger" disabled={off} aria-label={`Deny ${prompt.toolName} for ${agent.name}`} onClick={() => decide({ behavior: 'deny' })}>
+      <Button size="sm" variant="danger" disabled={off} aria-label={`Deny ${prompt.toolName} for ${agent.name}`} data-answer="2" onClick={() => decide({ behavior: 'deny' })}>
         Deny
+        <AnswerKey n={2} />
       </Button>
       {call.destructive ? (
         onReview && (
-          <Button size="sm" variant="primary" disabled={off} onClick={() => review(onReview)}>
+          <Button size="sm" variant="primary" disabled={off} data-answer="1" onClick={() => review(onReview)}>
             Review…
+            <AnswerKey n={1} />
           </Button>
         )
       ) : (
         <>
           {!compact && grant}
-          <Button size="sm" variant="primary" disabled={off} onClick={() => decide({ behavior: 'allow' })}>
+          <Button size="sm" variant="primary" disabled={off} data-answer="1" onClick={() => decide({ behavior: 'allow' })}>
             Allow once
+            <AnswerKey n={1} />
           </Button>
           {compact && grant}
         </>

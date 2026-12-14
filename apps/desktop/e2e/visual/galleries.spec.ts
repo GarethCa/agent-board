@@ -96,6 +96,30 @@ for (const { theme, suffix } of THEMES) {
   });
 }
 
+// Every state of a simulator tile, from a fake device and a still of its screen: booting, connecting, live (and its
+// corner shown), a screen that didn't start, nothing booted, its device shut down, no devices, no Xcode, and folded.
+for (const { theme, suffix } of THEMES) {
+  const shot = `simulator-gallery${suffix}`;
+  test(`every state of a simulator tile: the simulator gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, '#gallery-simulator');
+    try {
+      const gallery = window.getByTestId('simulator-gallery');
+      await expect(gallery).toBeVisible();
+      // Every live tile's still has loaded, so none is caught blank.
+      await expect.poll(() => gallery.locator('img').evaluateAll((images) => images.every((image) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
 // A long document read: wide with its rail at the top and scrolled to its findings, narrow with the rail hidden, and at full width.
 for (const { theme, suffix } of THEMES) {
   const shots = ['wide-top', 'wide-findings', 'narrow', 'full'].map((name) => ({ name, shot: `reading-${name}${suffix}` }));
@@ -195,6 +219,52 @@ for (const { theme, suffix } of THEMES) {
       }
     });
   }
+}
+
+// The Needs-you list in its three sections (one click, read then decide, outside the app), a row in focus with its
+// Dismiss, and the list once that row is dismissed, with the toast.
+for (const { theme, suffix } of THEMES) {
+  const shot = `needs-you-sections-gallery${suffix}`;
+  test(`Needs you in its three sections, with the dismiss toast: the Needs-you sections gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, '#gallery-needs-you-sections');
+    try {
+      const gallery = window.getByTestId('needs-you-sections-gallery');
+      await expect(gallery).toBeVisible();
+      // The first list's first row in focus, so its Dismiss shows as it does on hover.
+      await window.getByTestId('needs-you-sections-focused').getByTestId('inbox-item').first().focus();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
+// A triage run's states: a card, a card dismissed with its toast, the carry line between sections, an outside card,
+// the list's Resume line once left, and All clear.
+for (const { theme, suffix } of THEMES) {
+  const shot = `triage-gallery${suffix}`;
+  test(`A triage run, card by card, to All clear: the triage gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, '#gallery-triage');
+    try {
+      const gallery = window.getByTestId('triage-gallery');
+      await expect(gallery).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 // A crew prefab's flow editor, in both designs: a builder and two reviewers with the loop back, and a lead's crew.

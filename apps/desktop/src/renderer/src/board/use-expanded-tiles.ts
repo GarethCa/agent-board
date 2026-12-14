@@ -272,6 +272,12 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
     // Opened as `expand` opens a tile: it makes room for itself again.
     setOverlapsAllowed((current) => withoutOverlaps(current, opening));
   }, [loaded, settingsLoaded, windowsRestored, huddles, over, huddleViews, openAs, windows, hidden]);
+  // Whether the tiles pinned expanded and the huddles in the terminal view are open again: set after the effects above
+  // open them, so it turns true in the same render as they do.
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    if (loaded && settingsLoaded && windowsRestored && shells !== undefined) setRestored(true);
+  }, [loaded, settingsLoaded, windowsRestored, shells]);
   // The default turned from Terminal to Card or Board: the huddles not switched by hand go back to their card.
   // Not the saved setting being read, which is no change.
   const openAsBefore = useRef<typeof openAs | undefined>(undefined);
@@ -354,7 +360,7 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
     }
   }, [loaded, windowsRestored, windowed, pinned, expanded, hidden, agents, shells, externals]);
 
-  return { shown, shownRef, expandedRef, roomRef, tileSizesRef, unfoldedRef, pinnedRef, restoreExpanded, huddleViewsShown, ...actions };
+  return { shown, shownRef, expandedRef, roomRef, tileSizesRef, unfoldedRef, pinnedRef, restoreExpanded, huddleViewsShown, restored, ...actions };
 }
 
 /** The node ids of the session tiles on the board. */

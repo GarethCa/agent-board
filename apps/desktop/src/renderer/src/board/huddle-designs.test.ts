@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { CalmTile } from './CalmTile';
 import { PortholeTile } from './PortholeTile';
 import { ShelfTile } from './ShelfTile';
-import { HUDDLES, WATCHED } from './HuddleGallery';
+import { CREW_STATES, HUDDLES, WATCHED } from './HuddleGallery';
 import type { Agent } from '@agent-board/daemon/protocol';
 
 type TileProps = { id: string; agent: Agent; helpers: Agent[] };
@@ -44,7 +44,7 @@ describe.each(DESIGNS)('a huddle’s tile in %s', (_, Tile, wordClass) => {
   });
 
   it('still speaks for a helper that asks', () => {
-    expect(draw(Tile, HUDDLES['needs-you']!)).toContain('Its builder asks: ');
+    expect(draw(Tile, HUDDLES['needs-you']!)).toContain('Builder needs you');
   });
 });
 
@@ -74,5 +74,47 @@ describe.each(DESIGNS.slice(1))('a huddle’s band in %s', (_, Tile) => {
     const html = renderToStaticMarkup(createElement(Tile as FunctionComponent<Omit<TileProps, 'helpers'>>, { id: `agent:${chat.sessionId}`, agent: chat }));
     expect(html).toContain('data-testid="tile-pr"');
     expect(html).not.toContain('data-folded-chip');
+  });
+});
+
+describe.each(DESIGNS)('a huddle’s card by its crew in %s', (_, Tile) => {
+  const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+
+  it('works while its reviewer does, its chat paused, with the reviewer’s line, unfrosted', () => {
+    const html = draw(Tile, CREW_STATES['builder-rests']!);
+    expect(text(html)).toContain('Reviewer working');
+    expect(text(html)).toContain('Reading the diff: 4 of 9 files');
+    expect(html).not.toContain('tile-frosted');
+  });
+
+  it('counts both at work, with the line of the one that started last', () => {
+    const html = text(draw(Tile, CREW_STATES['both-work']!));
+    expect(html).toContain('2 working');
+    expect(html).toContain('Reviewer: Re-checking the retry logic');
+  });
+
+  it('is Paused, and frosted, only with its whole crew paused', () => {
+    const html = draw(Tile, CREW_STATES['all-paused']!);
+    expect(text(html)).toContain('Paused');
+    expect(html).toContain('tile-frosted');
+  });
+
+  it('keeps its paused chat’s Wake while its reviewer works', () => {
+    const html = draw(Tile, CREW_STATES['builder-rests']!);
+    expect(/data-testid="tile-action"[^>]*>(?:<[^>]+>)*([^<]+)/.exec(html)?.[1]).toBe('Wake');
+  });
+
+  it('never shows its paused chat’s line under a reviewer that has said nothing yet', () => {
+    const { chat, helpers } = CREW_STATES['builder-rests']!;
+    const html = text(draw(Tile, { chat, helpers: helpers.map((helper) => ({ ...helper, status: null })) }));
+    expect(html).toContain('Reviewer working');
+    expect(html).toContain('Just started.');
+    expect(html).not.toContain('Wake starts it where it left off.');
+  });
+
+  it('says its reviewer needs you, and what it asks', () => {
+    const html = text(draw(Tile, CREW_STATES['reviewer-asks']!));
+    expect(html).toContain('Reviewer needs you');
+    expect(html).toContain('Retry the flaky check for two minutes or five?');
   });
 });

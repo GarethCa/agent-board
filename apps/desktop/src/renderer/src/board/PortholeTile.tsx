@@ -27,7 +27,7 @@ export function PortholeTile(props: SimpleTileProps) {
   );
 }
 
-function PortholeFace({ face, status, ask, look, head, menu, expand, prompt, action, times, repo, tags, extras, crew, band, ageFolds }: SimpleTileParts<GlanceFace>) {
+function PortholeFace({ face, status, ask, look, head, menu, expand, prompt, action, times, repo, tags, extras, band, ageFolds }: SimpleTileParts<GlanceFace>) {
   const style = useCharacterStyle();
   const tone = portholeWordTone(face);
   const line = glanceLine(face.line, face.state);
@@ -60,7 +60,6 @@ function PortholeFace({ face, status, ask, look, head, menu, expand, prompt, act
         {tags}
         {extras}
         {repo}
-        {crew}
         {/* Its age, and its one action in the age's place: shown, the action takes the cell's room, so the chips give way
             before they reach it. On a huddle's band, the age folds after the issue, and leaves the action its cell
             (`ageFolds`). */}

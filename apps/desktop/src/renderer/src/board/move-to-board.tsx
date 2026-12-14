@@ -2,7 +2,9 @@
 // takes more than was picked or leaves lines behind, and what its toast says.
 import type { Agent, Board, MoveToBoardResult } from '@agent-board/daemon/protocol';
 import { Plus, SquareArrowRight } from 'lucide-react';
+import type { UndoMoveOutcome } from '../../../preload/api';
 import { BoardDot } from '../chrome/BoardDot';
+import type { ToastOptions } from '../ui';
 import { ITEM_KIND_LABELS } from './items/kind-labels';
 import { isItemNode } from './items/items';
 import type { ModelEntry } from './menu-model';
@@ -124,4 +126,17 @@ export function moveConfirmation({
 /** The toast after a move. */
 export function movedMessage(moved: number, to: string): string {
   return `Moved ${moved} to ${to}`;
+}
+
+/** What an Undo of a move came to: the daemon's answer, or the message of a refusal a later try may get past. */
+export type UndoOutcome = UndoMoveOutcome | { status: 'failed'; message: string };
+
+/**
+ * The toast an Undo of a move leaves: put back, or why not. `retry` (Undo again) stays on a failure a later try may get
+ * past, as a line drawn since, and goes once the undo is too old or was already used, as another try fails the same way.
+ */
+export function undoToast(outcome: UndoOutcome, retry: NonNullable<ToastOptions['action']>): ToastOptions {
+  if (outcome.status === 'restored') return { tone: 'success', message: 'Put back' };
+  const failed: ToastOptions = { tone: 'error', message: `Could not put it back: ${outcome.message}` };
+  return outcome.status === 'gone' ? failed : { ...failed, action: retry };
 }

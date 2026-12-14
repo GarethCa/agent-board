@@ -19,8 +19,8 @@ const MAX_RECORDED = 20;
 /** The shells harnesses run commands in. */
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh']);
 
-/** The hooks of a turn under way or ending. */
-const TURN_HOOKS = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PreCompact', 'PostCompact', 'Stop', 'StopFailure', 'Interrupt']);
+/** The hooks of a turn under way or ending: not a notification, which Claude also sends at its prompt between turns. */
+export const TURN_HOOKS = new Set(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PreCompact', 'PostCompact', 'Stop', 'StopFailure', 'Interrupt']);
 
 /** The tools that stop a background command, and the fields of their input naming it. */
 const STOP_TOOLS = new Set(['KillShell', 'KillBash', 'TaskStop']);
@@ -186,6 +186,11 @@ export interface BackgroundCommandsOptions {
   pidOf(sessionId: string): number | undefined;
   /** What the agent shows changed: its commands. */
   changed(sessionId: string): void;
+  /**
+   * A command its hooks named, seen running at its prompt, was found ended at its prompt with no turn of its own in
+   * between: the agent is yet to take up how it ended.
+   */
+  ended?(sessionId: string, run: { command: string; startedAt: number }): void;
   /** The process table; `ps` by default. */
   list?: () => Promise<ProcessEntry[]>;
   now?: () => number;
@@ -216,6 +221,8 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
   const unread = new Map<string, BackgroundCommand[]>();
   /** The commands each agent's hooks named since its turn last ended. */
   const thisTurn = new Map<string, RecordedCommand[]>();
+  /** The recorded commands a read saw running at the agent's prompt since its last turn hook. */
+  const seenLive = new Set<RecordedCommand>();
   let reading: Promise<void> | undefined;
   let again = false;
 
@@ -251,6 +258,11 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
       const live = pid === undefined ? [] : liveCommands(children, pid, mine, at, skip);
       // A command its hooks named that no process runs any more has finished, once it has had time to start.
       const kept = mine.filter((each) => at - each.startedAt < UNSEEN_GRACE_MS || live.some((one) => one.command === each.command));
+      for (const each of mine) {
+        if (kept.includes(each)) {
+          if (live.some((one) => one.command === each.command)) seenLive.add(each);
+        } else if (seenLive.delete(each)) options.ended?.(sessionId, { command: each.command, startedAt: each.startedAt });
+      }
       if (kept.length === 0) recorded.delete(sessionId);
       else recorded.set(sessionId, kept);
       setFound(sessionId, live, true);
@@ -297,8 +309,12 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
       const started = backgroundStart(payload);
       // It is working, or ended a turn: what was found running at its prompt may have ended since, so is read again.
       // Not on a notification: its idle prompt changes nothing it runs.
-      if (payload.agent_id === undefined && TURN_HOOKS.has(payload.hook_event_name as string)) found.delete(sessionId);
       const mine = recorded.get(sessionId) ?? [];
+      if (payload.agent_id === undefined && TURN_HOOKS.has(payload.hook_event_name as string)) {
+        found.delete(sessionId);
+        // A turn may take up how a command ended: only one seen running again after it is told of.
+        for (const each of mine) seenLive.delete(each);
+      }
       if (started !== undefined) {
         const command = { ...started, taskId: null, startedAt: now() };
         recorded.set(sessionId, [...mine, command].slice(-MAX_RECORDED));
@@ -331,13 +347,20 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
       }
     },
 
+    /** Whether the agent's hooks named a command it left in the background that may still run: not yet seen to end. */
+    hasRecorded: (sessionId: string): boolean => recorded.has(sessionId),
+
     /** Reads the process table now, and tells of each agent whose commands changed. */
     refresh,
+
+    /** The read of the process table under way, as the end of every turn starts one: undefined when none is. */
+    underWay: (): Promise<void> | undefined => reading,
 
     /** The agent's process ended, or the agent was deleted: none of its commands are told of again. */
     forget(sessionId: string) {
       unread.delete(sessionId);
       thisTurn.delete(sessionId);
+      for (const each of recorded.get(sessionId) ?? []) seenLive.delete(each);
       recorded.delete(sessionId);
       found.delete(sessionId);
     },

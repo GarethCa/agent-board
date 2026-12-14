@@ -33,12 +33,12 @@ describe('activityText', () => {
     expect(activityText(line({ action: 'handoff' }))).toBe('handed off to web impl');
   });
 
-  it('says what it laid out: the tile it moved, the zone it arranged, the group or note it made, changed or removed', () => {
+  it('says what it laid out: the tile it moved, the zone it arranged, the group it made, the zone or note it changed or removed', () => {
     expect(activityText(line({ action: 'move' }))).toBe('moved web impl');
     expect(activityText(line({ action: 'arrange', targetName: 'web' }))).toBe('arranged web');
     expect(activityText(line({ action: 'add-zone', targetName: 'Review' }))).toBe('made the group Review');
-    expect(activityText(line({ action: 'change-zone', targetName: 'Review' }))).toBe('changed the group Review');
-    expect(activityText(line({ action: 'remove-zone', targetName: 'Review' }))).toBe('removed the group Review');
+    expect(activityText(line({ action: 'change-zone', targetName: 'Review' }))).toBe('changed the zone Review');
+    expect(activityText(line({ action: 'remove-zone', targetName: 'Review' }))).toBe('removed the zone Review');
     expect(activityText(line({ action: 'add-note', targetName: 'note “Ship it”' }))).toBe('added note “Ship it”');
     expect(activityText(line({ action: 'edit-note', targetName: 'note “Ship it”' }))).toBe('edited note “Ship it”');
     expect(activityText(line({ action: 'remove-note', targetName: 'note “Ship it”' }))).toBe('removed note “Ship it”');

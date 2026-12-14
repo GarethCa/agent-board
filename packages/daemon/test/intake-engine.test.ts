@@ -5,6 +5,7 @@ import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
 import { migrate } from '../src/migrate.ts';
 import type { DaemonEvent, IntakeFlow, IntakeGraph } from '../src/protocol.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
+import { insertFlowBoard } from './helpers.ts';
 
 /** Sorts an item by its kind, then asks whether it is urgent: urgent bugs start huddles, the rest wait, junk drops. */
 const GRAPH: IntakeGraph = {
@@ -34,7 +35,7 @@ function deferred<T>() {
 describe('walkIntake', () => {
   it('walks the deciders to an outcome node without running it or touching the store, as a dry run would', async () => {
     const clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
-    const flow = { id: 'intake:dry', zoneId: 'z', name: 'Inbox', version: 1, paused: false, graph: GRAPH, createdAt: '', updatedAt: '', savedBy: { kind: 'user' as const }, savedAt: '', draft: null };
+    const flow = { id: 'intake:dry', boardId: 'fb', name: 'Inbox', version: 1, paused: false, color: null, places: {}, graph: GRAPH, createdAt: '', updatedAt: '', savedBy: { kind: 'user' as const }, savedAt: '', draft: null };
     const steps: [string, string | null, string | null][] = [];
     const end = await walkIntake({
       flow,
@@ -72,11 +73,11 @@ describe('the intake engine', () => {
     db = new DatabaseSync(':memory:');
     db.exec('PRAGMA foreign_keys = ON');
     migrate(db);
-    db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))");
+    insertFlowBoard(db);
     clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
     store = createIntakeStore(db, clock);
     events = [];
-    flow = store.create('z', 'Inbox', GRAPH, { kind: 'user' });
+    flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
   });
 
   afterEach(async () => {
@@ -122,7 +123,7 @@ describe('the intake engine', () => {
       },
     };
     start({ deciders: { rule: gated, function: answering } });
-    const other = store.create('z', 'Other', GRAPH, { kind: 'user' });
+    const other = store.create('fb', 'Other', GRAPH, { kind: 'user' });
     engine.put(flow.id, 'hook', item({}, 'first'));
     engine.put(flow.id, 'hook', item({}, 'second'));
     engine.put(other.id, 'hook', item({}, 'elsewhere'));
@@ -264,28 +265,15 @@ describe('the intake engine', () => {
     expect(logged).toEqual([]);
   });
 
-  it('says nothing when a flow goes with its zone in the middle of a step', async () => {
+  it('says nothing when a flow goes with its flow board in the middle of a step', async () => {
     const gate = deferred<{ answer: string; reason: string }>();
     const logged: string[] = [];
     start({ deciders: { rule: { decide: () => gate.promise } }, log: (line) => logged.push(line) });
     engine.put(flow.id, 'hook', item({}));
     await flush();
-    db.exec("DELETE FROM zones WHERE id = 'z'");
+    db.exec("DELETE FROM boards WHERE id = 'fb'");
     gate.resolve({ answer: 'junk', reason: 'junk' });
     await engine.idle();
-    expect(logged).toEqual([]);
-  });
-
-  it('lets go of a step when its flow goes with its zone', async () => {
-    let signal: AbortSignal | undefined;
-    const logged: string[] = [];
-    start({ deciders: { rule: { decide: (_, __, context) => ((signal = context.signal), new Promise(() => {})) } }, log: (line) => logged.push(line) });
-    engine.put(flow.id, 'hook', item({}));
-    await flush();
-    db.exec("DELETE FROM zones WHERE id = 'z'");
-    engine.onEvent({ type: 'zone.removed', id: 'z', boardId: 'brd_test' });
-    await engine.idle();
-    expect(signal!.aborted).toBe(true);
     expect(logged).toEqual([]);
   });
 

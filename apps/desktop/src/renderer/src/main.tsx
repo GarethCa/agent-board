@@ -24,7 +24,10 @@ import { Gallery } from './Gallery';
 import { CharacterChangeDemo, CharacterLooksGallery, CharacterStylesGallery } from './board/CharacterGallery';
 import { CharactersSetting } from './chrome/CharactersSetting';
 import { NeedsYouStepsGallery } from './inbox/NeedsYouStepsGallery';
+import { NeedsYouSectionsGallery } from './inbox/NeedsYouSectionsGallery';
+import { TriageGallery } from './inbox/TriageGallery';
 import { TodoGallery } from './board/items/TodoGallery';
+import { SimulatorGallery } from './board/items/SimulatorGallery';
 import { LongTextGallery } from './board/LongTextGallery';
 import { LongTextPanelsGallery } from './board/LongTextPanelsGallery';
 import { LongTextMenusGallery } from './board/LongTextMenusGallery';
@@ -32,6 +35,7 @@ import { ReadingGallery } from './doc/ReadingGallery';
 import { CrewCardGallery } from './board/items/CrewCardGallery';
 import { QueueHandOnGallery } from './board/items/QueueGallery';
 import { ShelvesGallery } from './session/ShelvesGallery';
+import { ReviewBlocksGallery } from './review/blocks/ReviewBlocksGallery';
 import { WINDOW_QUERY, windowTargetFrom } from '../../preload/api';
 import { PopOutWindow } from './windows/PopOutWindow';
 import { SettingsWindow } from './chrome/SettingsWindow';
@@ -152,10 +156,25 @@ createRoot(root).render(
           <div className="gallery">
             <NeedsYouStepsGallery />
           </div>
+        ) : location.hash === '#gallery-needs-you-sections' ? (
+          // A page of its own: the inbox in its three sections, and a dismissal's toast with Undo.
+          <div className="gallery">
+            <NeedsYouSectionsGallery />
+          </div>
+        ) : location.hash === '#gallery-triage' ? (
+          // A page of its own: a triage run's card, dismiss toast, carry line, outside card, Resume and All clear.
+          <div className="gallery">
+            <TriageGallery />
+          </div>
         ) : location.hash === '#gallery-todo' ? (
           // A page of its own too: a to-do list in each of its looks, open and folded.
           <div className="gallery">
             <TodoGallery />
+          </div>
+        ) : location.hash === '#gallery-simulator' ? (
+          // A page of its own: a simulator tile in each of its states, from a fake device and a still of its screen.
+          <div className="gallery">
+            <SimulatorGallery />
           </div>
         ) : location.hash === '#gallery-long-text' ? (
           // A page of its own: every board item with long text in every field, to check that none runs past its box.
@@ -198,6 +217,11 @@ createRoot(root).render(
             <CharactersSetting />
             <CharacterChangeDemo />
             <CharacterLooksGallery />
+          </div>
+        ) : location.hash === '#gallery-review-blocks' ? (
+          // A review page's blocks and its buttons' states, on a page of their own.
+          <div className="gallery">
+            <ReviewBlocksGallery />
           </div>
         ) : location.hash === '#gallery-agent-sidebar' ? (
           // A page of its own too, as its frames are many and tall.

@@ -587,9 +587,9 @@ export function createIntakeWebhooks(options: IntakeWebhooksOptions) {
     handlers,
     /** Lets go of the sources of every flow that is gone, as the daemon starts. */
     prune,
-    /** Lets go of a deleted flow's sources, or those of a removed zone's flows. */
+    /** Lets go of a deleted flow's sources. */
     onEvent(event: DaemonEvent) {
-      if ((event.type === 'intake.updated' && event.flow === null) || event.type === 'zone.removed') void prune();
+      if (event.type === 'intake.updated' && event.flow === null) void prune();
     },
   };
 }

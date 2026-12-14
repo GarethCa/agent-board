@@ -23,6 +23,18 @@ function rows(entries: readonly ModelEntry[], indent = ''): string[] {
 }
 
 // What each place's ⋯ has today: a change to a place's rows or their order shows here first.
+describe("a member's ⋯ on its huddle's board", () => {
+  it('opens with Open in its window, then Pop out, as Expand is the button beside it; no Rename or Fold, which are the main board\'s', () => {
+    const shown = agentMenuEntries({ place: 'huddle-board', input });
+    expect(rows(shown).slice(0, 2)).toEqual(['open-window', 'pop-out']);
+    expect(shown[0]).toMatchObject({ label: 'Open in its window' });
+    expect(rows(shown)).not.toContain('expand');
+    expect(rows(shown)).not.toContain('rename');
+    expect(rows(shown)).not.toContain('fold');
+    expect(rows(shown).at(-1)).toBe('delete');
+  });
+});
+
 describe("an agent's ⋯ menu, by place", () => {
   it("in its pop-up tab's ⋯: its name, its run, its session, the rest, and Delete last", () => {
     expect(rows(agentMenuEntries({ place: 'pop-up-tab', input }))).toMatchInlineSnapshot(`

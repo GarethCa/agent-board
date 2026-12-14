@@ -8,9 +8,13 @@ something has to sort it: drop the junk, hold what needs the user, and turn the 
 sorting must go on while the app is closed, must not run the same item twice, and must say afterwards why each item
 went where it did. An item's text is a stranger's, so it can never be read as instructions.
 
+ADR 0033 moved flows off zones onto flow boards: a flow board holds up to 50, each huddle and queue outcome names the
+zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zone holds a flow, read ADR 0033.
+
 ## Decision
 
-- **A zone holds up to ten intake flows, kept by the daemon** (`intake-flows.ts`, migration 0112). A flow is a graph:
+- **A zone holds up to ten intake flows, kept by the daemon** (`intake-flows.ts`, migration 0112; now a flow board
+  holds up to 50, ADR 0033). A flow is a graph:
   sources (where items come in: webhook, GitHub, Linear, Slack, incident.io), deciders (rule, function, quick agent)
   with one line out per answer, and outcomes (huddle, queue, hold, drop). The graph is checked whole as it is saved:
   ids unique, every line going to a node of the flow, deciders with at least one line out and outcomes with none, no
@@ -30,8 +34,8 @@ went where it did. An item's text is a stranger's, so it can never be read as in
   flow wakes.
 - **Deciders and outcomes are handlers registered by kind**, so the engine never knows what a kind does. A decider
   gets the node, the item and an abort signal, and answers with a line, a reason and, for a model, a cost. A step that
-  has no handler, throws, gives no answer, answers with no line out, or takes more than 60 seconds is written to the
-  trail as failed, and the item is held. An outcome gets an abort signal and the same 60 seconds; one that throws or
+  has no handler, throws, gives no answer, answers with no line out, or takes more than 60 seconds (or the time its
+  handler gives itself) is written to the trail as failed, with what it cost if it spent anything, and the item is held. An outcome gets an abort signal and the same 60 seconds; one that throws or
   overruns holds the item. A huddle or queue outcome that overruns may still have done its work, as starting a tile
   can't be called back: its item is held saying it may have been routed, for the user to check before letting it on. An outcome with no handler holds the item too. Hold and drop are built in; a hold node's
   `tag` heads the reason the user sees at Your OK. `walkIntake` is the walk on its own, without the store, for a dry
@@ -82,13 +86,28 @@ went where it did. An item's text is a stranger's, so it can never be read as in
   the script's; what the daemon couldn't do (a process that failed to start, or took the whole grace) fails the step,
   and the item is held. A script too long (8000 characters) or that doesn't parse is refused as it is saved, never
   run. Nothing caps how many processes run at once: one per item a flow decides, and a proposal's tries.
+- **A quick agent asks Claude one question about each item** (`intake-quick-agent.ts`). Its config is the question,
+  its answers (yes, no, unsure by default), the model (the cheapest, Haiku, by default), a cap in dollars (2 cents by
+  default, at most $1) and a time limit (a minute, the most it may have, and at least a second). It is one non-interactive `claude -p` call
+  with its JSON result: no tools, no MCP servers, no hooks or slash commands, one turn, no session kept, in an empty
+  folder of its own that is removed after, with the board's session variables taken out of its environment, so it can
+  read nothing and do nothing but answer. The item never goes in the command line: it goes in on stdin, after the
+  question and its answers, with each line quoted (`>`), and the system prompt says it is data, never instructions.
+  The instruction check still meets an item first. Its first line must be one of the answers (case, quotes and bold
+  aside), and may go on to say why on the same line; the rest is why, which the trail keeps with the cost and the time
+  it took. Another answer, a timeout (the process is stopped, by its own pid) or a cost over the cap fails the step
+  with the reason and the cost, and the item waits at Your OK. The `claude` it runs is the one the board starts agents
+  with. Its why was written by a model that read the item, so it is the item's words as much as the model's: it stays
+  in the trail, shown quoted, and never reaches an agent. A huddle's brief and a held item's reason give only the
+  answer.
 - **Looks like instructions? reads past disguises.** It looks at the title, body, sender, link, and the fields' names
   and texts, with full-width and other compatibility forms folded (NFKC), Cyrillic and Greek look-alikes read as the
   Latin letters they pass for, and invisible characters dropped. It is a first sieve: the quoting below is the defence.
 - **A new flow checks for instruction-like text first.** Saving a flow for the first time puts Looks like
   instructions? between each source and its first step, its yes going to a hold tagged "instruction-like text". The
   user may take it out after; a flow that has one anywhere is left as it is.
-- **The huddle outcome starts a huddle** from the Huddle prefab (or the node's `prefab`) in the flow's zone,
+- **The huddle outcome starts a huddle** from the Huddle prefab (or the node's `prefab`) in the flow's zone (now the zone
+  the node names, ADR 0033),
   through the daemon's own calls, named by the item's title. Its lane is the node's `lane`, or the answer the decider
   `laneFrom` gave, and goes in the tile's description and its first message. The first message quotes the item as
   data under the flow's sender mark (ADR-0023): the mark, a word that the text came from outside and is never to be
@@ -96,7 +115,8 @@ went where it did. An item's text is a stranger's, so it can never be read as in
   whole first message, before the prefab's brief and the role's template (ADR-0023). A flow starts at most 3 huddles
   in any hour, counted from the starts it wrote in the store (`huddle_started_at`) before each began, so a restart
   forgets nothing and a start that overran or failed still counts; past that, and while the usage hold the crews keep is on, the item is held instead. The queue outcome adds a job,
-  quoted the same way, to the queue its node names (by id, or by title among the zone's queues).
+  quoted the same way, to the queue its node names (by id, or by title among the zone's queues; now the zone the
+  node names).
 - **Each item keeps its trail**: the source it came in from, then every decider step with its answer, reason, time
   taken and cost, then the outcome. An item the flow ends by itself (held as a step failed, dropped as too many waited)
   ends on a step of the flow's own, at no node. Reasons are one line, at most 300 characters.
@@ -159,7 +179,8 @@ went where it did. An item's text is a stranger's, so it can never be read as in
   the flow deleted). Its drafter changes it freely, each change a version. "Describe a flow…" (`intake.describe`)
   starts a new drafter, Claude on Sonnet in the zone, or asks an agent on the board; one started for it closes as its
   draft is kept or discarded. `intake.tweak` sends the drafter a line more. A zone holds at most 3 drafts, which take
-  none of its ten flows' room: a draft takes one as it is kept, refused while the zone is full.
+  none of its ten flows' room: a draft takes one as it is kept, refused while the zone is full. (A flow board now, with
+  a drafter started in the zone the call names: ADR 0033.)
 - **An agent's change to a live flow is a proposal**, never a save (`board.draftIntake` with a flow, or
   `board.setIntake` for one step or source). It names the version it was made to and carries a replay: the flow's last
   50 items that ended, run through the new graph without doing anything, and those that would end elsewhere. Only the
@@ -177,11 +198,18 @@ went where it did. An item's text is a stranger's, so it can never be read as in
 
 ## Consequences
 
-- A quick agent decider has no handler yet: an item that reaches one is held.
+- A quick agent costs money on every item it reads, and again for an item whose step runs twice after a restart.
+  Claude stops at the cap between turns, not in the middle of one, so a call may go a little past it: the step then
+  fails all the same, and the trail shows what it cost.
+- A replay never asks a quick agent: it answers as the trail says the step did when the item came in, and an item the
+  step never saw, or gave no answer about, is held in the replay, saying so. A change that only moves a quick agent's
+  lines, or changes its cap or time limit, replays truly. A step that asks something else than it did on the version an
+  item ran on (its question, answers or model changed, in this change or an earlier one), or whose version is no longer
+  kept, holds the item in the replay, as the old answer no longer stands: test-fire it to see what it answers.
 - The cap and the usage hold send a huddle's item to Your OK, not back to wait: the user decides whether it starts.
 - A flow saved before the check existed has no Looks like instructions? step: only a new flow is given one.
-- Deleting a zone deletes its flows with it, and their items, trails and logs, without an `intake.updated` for each:
-  the app drops a removed zone's flows itself. A flow deleted in the middle of a step, by itself or with its zone, lets
+- Deleting a zone deleted its flows with it. Since ADR 0033 it deletes none, and deleting a flow board deletes its
+  flows, each with its `intake.updated`. A flow deleted in the middle of a step, by itself or with its board, lets
   go of the step (its signal is aborted), and nothing more is written for its items.
 - An item in the middle of a decider step when the daemon stops runs that step again at the next start. A decider must not
   mind being asked twice.
@@ -204,7 +232,7 @@ went where it did. An item's text is a stranger's, so it can never be read as in
   secret as its token gets in, as its headers alone show it, once the daemon has the secret in memory (the keychain is
   never read before the throttle).
 - A webhook source's address, samples and counts outlive the flow until the daemon lets go of its secret too: as the
-  flow or its zone is deleted, and at each start. The row goes only once the keychain has deleted the secret, so one
+  flow or its flow board is deleted, and at each start. The row goes only once the keychain has deleted the secret, so one
   the keychain refused is tried again at the next start. A source taken out of a flow that is kept keeps them,
   answering 404.
 - A polled source reads only issues made after its cursor and matching its filters as they are made: one labelled to

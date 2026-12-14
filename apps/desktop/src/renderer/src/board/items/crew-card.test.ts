@@ -225,6 +225,18 @@ describe('a crew card', () => {
     expect(model.rounds).toEqual([]);
     expect(model.roundText).toBe('round 4 of 8');
   });
+
+  it('counts no rounds for a graph with no loop, whatever its state', () => {
+    const noLoop = (crew: Partial<Crew> = {}, fields: Partial<CrewCardData> = {}) => card({ roundLimit: 0, ...crew }, fields);
+    expect(crewCardModel(noLoop(), [agent('b1')], 'explicit')).toMatchObject({ tone: 'running', rounds: [], roundText: '' });
+    const ask = { id: 1, question: 'Which format?', options: [], freeText: true } as unknown as Agent['ask'];
+    expect(crewCardModel(noLoop(), [agent('b1', { state: 'waiting', ask })], 'explicit')).toMatchObject({ tone: 'needs', roundText: '' });
+    expect(crewCardModel(noLoop({}, { startFailed: true }), [agent('b1')], 'explicit').roundText).toBe('');
+    for (const stopped of ['merged', 'stopped', 'builder-gone'] as const) expect(crewCardModel(noLoop({ stopped }), [agent('b1')], 'explicit').roundText).toBe('');
+    // A crew that runs again still counts its runs.
+    const fed = crewCardModel(noLoop({ feeds: { runs: 2, doneAt: null, nextRun: null, heldAt: null, queue: null } }), [agent('b1')], 'explicit');
+    expect(fed.roundText).toBe('run 3');
+  });
 });
 
 describe('a crew that runs again', () => {

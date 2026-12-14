@@ -77,13 +77,13 @@ export function graphFromStarts(prefab: Pick<CrewPrefab, 'members' | 'roundLimit
 }
 
 /**
- * `prefab`'s graph, as its file holds it. A prefab whose members' `starts` no longer match its lines (one built or
- * changed by when its members start, or with a member no line reaches) gets the graph those make; one whose round
- * limit alone changed gets it as its first loop gate's limit.
+ * `prefab`'s graph, as its file holds it. A prefab with inputs and lines but no `gates` has no loop gate. A prefab whose
+ * members' `starts` no longer match its lines (one built or changed by when its members start, or with a member no line
+ * reaches) gets the graph those make; one whose round limit alone changed gets it as its first loop gate's limit.
  */
 export function graphOf(prefab: CrewPrefab): PrefabGraph {
-  const { inputs, gates, lines } = prefab;
-  if (inputs === undefined || gates === undefined || lines === undefined) return graphFromStarts(prefab);
+  const { inputs, gates = [], lines } = prefab;
+  if (inputs === undefined || lines === undefined) return graphFromStarts(prefab);
   const graph = { inputs, gates, lines };
   const ids = new Set([...prefab.members.map((member) => member.id), ...inputs.map((input) => input.id), ...gates.map((gate) => gate.id)]);
   const stale =

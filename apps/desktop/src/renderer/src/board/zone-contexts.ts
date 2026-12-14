@@ -89,5 +89,6 @@ export const ZoneBindingContext = createContext<ZoneBindingActions>({
   editPrefab: () => {},
   describeCrew: () => {},
   newHuddle: () => {},
+  newSimulator: () => {},
   addStageBoard: () => {},
 });

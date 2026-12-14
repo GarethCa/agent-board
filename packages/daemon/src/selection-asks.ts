@@ -359,8 +359,10 @@ export function createSelectionAsks(options: SelectionAskOptions): SelectionAsks
     if (agent === undefined) return;
     const { text, suggestions } = parseAnswer(finalMessage, record);
     const body = cutText(text === '' ? '(No answer.)' : text, MAX_STICKY_TEXT);
-    const size = agentNoteSize(body);
-    const data = agentNoteData({ ...agentNoteAuthor(agent), role: roleLabel(agent) }, body, { asked: cutText(record.question, MAX_QUESTION), ...(suggestions.length > 0 ? { suggestions } : {}) });
+    const asked = cutText(record.question, MAX_QUESTION);
+    // As tall as the board draws it, its "You asked" line and edits bar too, so the tile put under it is clear of it.
+    const size = agentNoteSize(body, undefined, undefined, undefined, { asked, edits: suggestions.length });
+    const data = agentNoteData({ ...agentNoteAuthor(agent), role: roleLabel(agent) }, body, { asked, ...(suggestions.length > 0 ? { suggestions } : {}) });
     const note = await options.call('item.create', { kind: 'agent-note', zoneId: record.note.zoneId, x: record.note.x, y: record.note.y, ...(record.note.zoneId === null ? { boardId: agent.boardId } : {}), ...size, data: { ...data } });
     setNote.run(note.id, sessionId);
     const anchor = record.objects[record.anchor];

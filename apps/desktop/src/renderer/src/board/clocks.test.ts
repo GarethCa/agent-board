@@ -49,7 +49,13 @@ describe('clockData', () => {
       result: 'history',
       handoffTo: null,
       folded: false,
+      startsFresh: false,
     });
+  });
+
+  it('carries on a conversation unless the clock says to start fresh', () => {
+    expect(clockData({ cron: '@hourly', agent: 'a' }).startsFresh).toBe(false);
+    expect(clockData({ cron: '@hourly', agent: 'a', startsFresh: true }).startsFresh).toBe(true);
   });
 });
 
@@ -72,11 +78,41 @@ describe('clockCard', () => {
     expect(clockCard(data({ cron: '0 9 * * 1-5' }), status(), nameOf, NOW)).toEqual({
       words: 'Weekdays 09:00',
       detail: '→ Nightly deps check · next 09:00',
+      who: '→ Nightly deps check',
+      when: ' · next 09:00',
       soon: 'in 1h 30m',
       runs: [],
       running: false,
       stuck: false,
     });
+  });
+
+  it("names who it acts on as the start of its detail, the part a narrow card shortens; a clock that can't fire names no one", () => {
+    expect(clockCard(data({ agent: 'gone' }), status(), nameOf, NOW)).toMatchObject({ who: '→ an agent no longer here', detail: '→ an agent no longer here · next 09:00' });
+    expect(clockCard(data({ enabled: false }), status({ nextRunAt: null }), nameOf, NOW)).toMatchObject({ who: '→ Nightly deps check' });
+    expect(clockCard(data({ agent: null }), status({ nextRunAt: null }), nameOf, NOW)).toMatchObject({ who: '', detail: 'not set: join it to an agent' });
+  });
+
+  it('splits every detail into who it acts on and the rest, whichever way the clock stands', () => {
+    const fresh = { does: 'fresh' as const, agent: null, fresh: { harness: 'claude' as const, model: null, role: 'implementer', closeWhenDone: true } };
+    const skips = { count: 4, since: new Date(NOW.getTime() - 3_600_000).toISOString(), reasons: ['it was still working'] };
+    const cards = [
+      clockCard(data(fresh), status({ runs: [run('running')] }), nameOf, NOW),
+      clockCard(data({ enabled: false }), status({ nextRunAt: null }), nameOf, NOW),
+      clockCard(data({ prompt: '' }), status({ nextRunAt: null }), nameOf, NOW),
+      clockCard(data(fresh), status({ nextRunAt: null }), nameOf, NOW),
+      clockCard(data({ cron: '*/10 * * * *' }), status({ skips }), nameOf, NOW),
+      clockCard(data(), status(), nameOf, NOW),
+    ];
+    expect(cards.map((card) => [card.who, card.when])).toEqual([
+      ['✦ fresh implementer', ' · running'],
+      ['→ Nightly deps check', ' · off'],
+      ['', 'not set: nothing to send'],
+      ['✦ fresh implementer', ' · not set: put it in a zone'],
+      ['→ Nightly deps check', expect.stringMatching(/^ · skipped ×4 since /)],
+      ['→ Nightly deps check', ' · next 09:00'],
+    ]);
+    for (const card of cards) expect(card.detail).toBe(card.who + card.when);
   });
 
   it('says a fresh agent is running, and marks its last ten runs oldest first', () => {

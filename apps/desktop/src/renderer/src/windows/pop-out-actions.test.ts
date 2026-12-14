@@ -37,6 +37,12 @@ describe('popOutActions', () => {
     expect(api.windows.requestBoard).not.toHaveBeenCalled();
   });
 
+  it('wakes its agent fresh on the board, whose tile keeps a second click from starting it twice', async () => {
+    const { api, actions } = parts();
+    await actions.wakeFresh(agent);
+    expect(api.windows.requestBoard).toHaveBeenCalledWith({ kind: 'agent', sessionId: 'coder', action: 'wake-fresh' });
+  });
+
   it("brings another agent's window forward, or pops it out", () => {
     const { api, actions } = parts();
     actions.openAgent({ sessionId: 'builder', name: 'Builder' } as Agent);
@@ -97,13 +103,15 @@ describe('popOutActions', () => {
 
 describe('doBoardAgentAction', () => {
   it("does each request with the board's own action", () => {
-    const actions = { ...NO_TILE_ACTIONS, deleteAgent: vi.fn(), wakeAgent: vi.fn(async () => {}), saveAsPrefab: vi.fn(), openReview: vi.fn() };
+    const actions = { ...NO_TILE_ACTIONS, deleteAgent: vi.fn(), wakeAgent: vi.fn(async () => {}), wakeFresh: vi.fn(async () => {}), saveAsPrefab: vi.fn(), openReview: vi.fn() };
     doBoardAgentAction(actions, agent, 'delete');
     doBoardAgentAction(actions, agent, 'wake');
+    doBoardAgentAction(actions, agent, 'wake-fresh');
     doBoardAgentAction(actions, agent, 'save-prefab');
     doBoardAgentAction(actions, agent, 'open-review');
     expect(actions.deleteAgent).toHaveBeenCalledWith('coder');
     expect(actions.wakeAgent).toHaveBeenCalledWith(agent);
+    expect(actions.wakeFresh).toHaveBeenCalledWith(agent);
     expect(actions.saveAsPrefab).toHaveBeenCalledWith(agent);
     expect(actions.openReview).toHaveBeenCalledWith('coder');
   });

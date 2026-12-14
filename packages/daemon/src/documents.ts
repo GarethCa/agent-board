@@ -14,7 +14,6 @@ import {
   MAX_PLAN_TITLE_LENGTH,
   MAX_REPLY_LENGTH,
   type Agent,
-  type AgentState,
   type DaemonMethods,
   type DocumentContent,
   type DocumentSummary,
@@ -33,8 +32,6 @@ type DocumentMethods = Pick<DaemonMethods, 'board.showDoc' | 'doc.read' | 'doc.s
 /** How often the files of live agents' documents are looked at for a rewrite. */
 const DOCUMENT_POLL_MS = 1_500;
 
-/** States of a live agent at its prompt: only these are worth trying to tell. */
-const AT_PROMPT: ReadonlySet<AgentState> = new Set<AgentState>(['idle', 'waiting']);
 
 export interface DocumentHostOptions {
   db: DatabaseSync;
@@ -42,7 +39,10 @@ export interface DocumentHostOptions {
   changed(sessionId: string): void;
   /** The agent as it is now, if it is. */
   agent(sessionId: string): Agent | undefined;
-  /** Types `text` at the agent's prompt if it is ready for its next message (`AgentHost.tell`); else not started, busy. */
+  /**
+   * Keeps `text` in the agent's outbox, typed at its prompt once it is ready for its next message (`AgentHost.tell`
+   * with `keep`); not started if it can't be kept (the agent is deleted, its outbox full).
+   */
   tell(sessionId: string, text: string): Promise<RunStart>;
   /** Puts a card for the document beside its agent's tile on the board. */
   addCard(document: DocumentSummary): Promise<void>;
@@ -79,16 +79,15 @@ export interface DocumentHost {
    */
   userWrote(sessionId: string, path: string): void;
   /**
-   * Types `text` at the agent's prompt once it is ready for its next message, with what else waits for it (a plan's
-   * decision), then calls `typed`. Held in memory only: a caller that must outlive a restart keeps it until `typed`.
+   * Types `text` at the agent's prompt once it is ready for its next message, after what else waits for it, kept in
+   * its outbox meanwhile (after a restart too), then calls `typed` once it is kept. A caller keeps it until `typed`:
+   * one that can't be kept (its agent deleted, its outbox full) never calls it.
    */
   tell(sessionId: string, text: string, typed?: () => void): void;
   /** The user's comments on the document, for its agent. */
   comment(documentId: string, text: string): void;
   /** Looks at every live agent's documents' files for a rewrite. */
   poll(): void;
-  /** Hears an agent changed: back at its prompt, it is told what is waiting for it. */
-  observe(agent: Agent): void;
   /**
    * Gives the document to the agent `to`, which holds it from now on: it goes with `to`, not its old holder. It is still
    * the same file (`keepFilesIn` copies it once that file's worktree goes). Throws `invalidParams` if `to` shows that
@@ -185,10 +184,6 @@ export function createDocumentHost(options: DocumentHostOptions): DocumentHost {
   const deleteOf = db.prepare('DELETE FROM documents WHERE session_id = ?');
   const give = db.prepare('UPDATE documents SET session_id = ?, path = ? WHERE id = ?');
 
-  /** Per agent, the messages still to type at its prompt, oldest first, each with who hears it was typed. */
-  const pending = new Map<string, { text: string; typed?: () => void }[]>();
-  /** The agents being typed to now. */
-  const typing = new Set<string>();
   /** Each document's file's stat (modified time and size), as last looked at: the poll reads only a file that changed. */
   const seenStat = new Map<string, string>();
   let stopPolling: (() => void) | undefined;
@@ -207,37 +202,17 @@ export function createDocumentHost(options: DocumentHostOptions): DocumentHost {
     rewrite.run(now(), by, hashOf(text), title, document.id);
   };
 
-  /** Types what waits for the agent, if it is at its prompt; what isn't taken in stays for the next time. */
-  const tellWaiting = (sessionId: string) => {
-    const messages = pending.get(sessionId);
-    if (messages === undefined || typing.has(sessionId)) return;
-    const agent = options.agent(sessionId);
-    if (agent === undefined || agent.endedAt !== null) {
-      // An agent that ended reads nothing typed at its prompt: it would be told once resumed, but its own file says it.
-      if (agent === undefined) pending.delete(sessionId);
-      return;
-    }
-    if (!AT_PROMPT.has(agent.state)) return;
-    const told = [...messages];
-    typing.add(sessionId);
+  /** Keeps `text` in the agent's outbox, typed at its prompt once it is ready for it: `typed` hears once it is kept. */
+  const queue = (sessionId: string, text: string, typed?: () => void) => {
     options
-      .tell(sessionId, told.map((message) => message.text).join('\n\n'))
+      .tell(sessionId, text)
       .then(
         (start) => {
-          if (!start.started) return;
-          const left = (pending.get(sessionId) ?? []).slice(told.length);
-          if (left.length === 0) pending.delete(sessionId);
-          else pending.set(sessionId, left);
-          for (const message of told) message.typed?.();
+          if (start.started) typed?.();
+          else options.log(`could not keep a message for ${sessionId}: ${start.reason}`);
         },
-        (error: unknown) => options.log(`could not tell ${agent.name} what waits for it at its prompt: ${(error as Error).message}`),
-      )
-      .finally(() => typing.delete(sessionId));
-  };
-
-  const queue = (sessionId: string, text: string, typed?: () => void) => {
-    pending.set(sessionId, [...(pending.get(sessionId) ?? []), { text, ...(typed === undefined ? {} : { typed }) }]);
-    tellWaiting(sessionId);
+        (error: unknown) => options.log(`could not keep a message for ${sessionId}: ${(error as Error).message}`),
+      );
   };
 
   /**
@@ -384,10 +359,6 @@ export function createDocumentHost(options: DocumentHostOptions): DocumentHost {
       for (const sessionId of touched) changed(sessionId);
     },
 
-    observe(agent) {
-      if (pending.has(agent.sessionId)) tellWaiting(agent.sessionId);
-    },
-
     pass(documentId, to) {
       const document = row(documentId);
       if (selectByPath.get(to, document.path) !== undefined) throw invalidParams(`${options.agent(to)?.name ?? to} shows ${basename(document.path)} already`);
@@ -423,7 +394,6 @@ export function createDocumentHost(options: DocumentHostOptions): DocumentHost {
       }
       deleteOf.run(sessionId);
       listed.delete(sessionId);
-      pending.delete(sessionId);
     },
 
     handlers<Context extends BoardConnection>(sources: BoardCallerSources & { agents: Pick<AgentHost, 'get'> }): RpcHandlers<DocumentMethods, Context> {

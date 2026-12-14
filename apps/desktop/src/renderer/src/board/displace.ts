@@ -193,6 +193,14 @@ export function apart(
 }
 
 /**
+ * Where `movables` go to make room for one tile (`id`) grown in place, on a board with no zones or crews (a huddle's own
+ * board): pushed aside as rows and columns, then whatever is still in its way moved clear, as the main board does.
+ */
+export function roomFor(id: string, grown: Grown, movables: readonly Movable[]): Map<string, { x: number; y: number }> {
+  return clearOfFixed([{ id, rect: grown.open }], movables, undefined, noPartner, (each) => (each === id ? grown.compact : undefined));
+}
+
+/**
  * `clearOfExpanded`, but each movable whose `partner` is one of the `fixed` rects (it was dropped onto that one, or
  * that one onto it) is left free to overlap that one only: moved, after the others, clear of everything else. Where
  * `compactOf` says what a fixed rect grew from, its neighbours are first pushed aside as blocks (`pushedAside`), and

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agentOpenRoute, answerHuddle, clickOpensFrom, defaultClickOpens, doubleClickAgentTile, OPEN_TILE_WINDOW_PATH, openAgentTile, tileOpenAction } from './click-opens';
+import { agentOpenRoute, answerHuddle, memberDoubleClick, memberTileTip, clickOpensFrom, defaultClickOpens, doubleClickAgentTile, OPEN_TILE_WINDOW_PATH, openAgentTile, tileOpenAction } from './click-opens';
 import { expandTile, keptOnBoard } from './expanded';
 
 describe('the click setting', () => {
@@ -105,6 +105,21 @@ describe("a double-click on an agent's tile", () => {
   });
 });
 
+describe("a double-click on a member of a huddle's board", () => {
+  it('expands it where it stands when the setting says expand', () => {
+    expect(memberDoubleClick('expand')).toBe('expand');
+  });
+
+  it('opens its session window under every other setting, as before', () => {
+    for (const setting of ['popup', 'window', 'maximised'] as const) expect(memberDoubleClick(setting)).toBe('window');
+  });
+
+  it('says so in the tile\'s tooltip', () => {
+    expect(memberTileTip('expand')).toBe('Double-click to expand it here');
+    expect(memberTileTip('popup')).toBe('Double-click to open its session window');
+  });
+});
+
 describe("a huddle's Answer", () => {
   const calls: string[] = [];
   const actions = {
@@ -160,6 +175,9 @@ describe('opening an agent from outside its tile', () => {
       'board/agent-view/AgentView.tsx': 2,
       // ⋯'s Open window, under the expand setting.
       'board/menu-model.tsx': 1,
+      // Open in its window, in the ⋯ of a member of a huddle's board, and of that member expanded there.
+      'board/agent-menu.tsx': 1,
+      'board/ExpandedTile.tsx': 1,
       // The board's own, which opens as set.
       'board/items/QueueGoThrough.tsx': 1,
       'board/items/QueueNode.tsx': 1,

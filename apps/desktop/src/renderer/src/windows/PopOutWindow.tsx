@@ -5,6 +5,7 @@ import { errorMessage } from '../../../shared/errors';
 import { HeldPromptsNotice } from '../inbox/Inbox';
 import { SquareArrowDownLeft, X } from 'lucide-react';
 import { AgentView, type AgentViewFrame } from '../board/agent-view/AgentView';
+import { ExpandedMember } from '../board/ExpandedTile';
 import type { PopUpSplitting } from '../board/agent-view/use-agent-view-row';
 import type { PopupSplit } from '../board/popup-split';
 import { popUpHelpers } from '../board/agent-popup';
@@ -150,7 +151,7 @@ function PoppedAgent({ agent, agents, target, notice }: PoppedProps & { agent: A
   const helpers = popUpHelpers(agent, agents);
   const others = usePoppedOut().filter((id) => id !== agent.sessionId);
   const splitting: PopUpSplitting = { split, onSplit: setSplit, agents, popped: others };
-  const board = useMemo(() => ({ agents, desk: { gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }, onError: report }), [agents, report]);
+  const board = useMemo(() => ({ agents, desk: { gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }, onError: report, expandedMember: ExpandedMember }), [agents, report]);
   const own: AgentViewFrame = {
     buttons: (
       <Button size="sm" icon={<SquareArrowDownLeft />} onClick={popIn(target)}>

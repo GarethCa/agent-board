@@ -112,7 +112,7 @@ test('a start with a long name that goes from starting to failed keeps its error
 interface StartingTile {
   id: string;
   name: string;
-  /** What of its visible descendants lies outside its box, as lines. An orchestrator's crew count sits on its corner by design. */
+  /** What of its visible descendants lies outside its box, as lines. By design, an orchestrator's crew count sits on its corner and the perch (its helpers' and subagents' characters) on its top edge. */
   outside: string[];
   /** Which of the rows and badges that can't apply yet are drawn. */
   shown: string[];
@@ -136,11 +136,12 @@ function startingTiles(window: Page, selector = STARTING): Promise<StartingTile[
     return tiles.map((root) => {
       const box = root.getBoundingClientRect();
       const outside = [...root.querySelectorAll<HTMLElement>('*')]
-        .filter((each) => each.offsetParent !== null && !each.matches('.hybrid-tile-crew-count') && each.getBoundingClientRect().width > 0)
+        // The perch stands on the tile's top edge on purpose, so it and everything in it is left out; the rest must fit.
+        .filter((each) => each.offsetParent !== null && !each.matches('.hybrid-tile-crew-count') && !each.closest('[data-testid="subagent-perch"]') && each.getBoundingClientRect().width > 0)
         .flatMap((each) => {
           const at = each.getBoundingClientRect();
           const over = Math.max(box.left - at.left, at.right - box.right, box.top - at.top, at.bottom - box.bottom);
-          return over > 0.5 ? [`${each.className || each.tagName} runs out by ${over.toFixed(1)}px`] : [];
+          return over > 0.5 ? [`${each.getAttribute('class') || each.tagName} runs out by ${over.toFixed(1)}px`] : [];
         });
       const drawn = (selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].some((each) => each.offsetParent !== null);
       return {

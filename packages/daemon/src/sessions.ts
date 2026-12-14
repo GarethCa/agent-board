@@ -223,7 +223,9 @@ export interface SessionHost {
   kill(sessionId: string, why: string): Promise<SessionInfo>;
   /**
    * Ends every session. `stoppedByRestart` when the daemon is going away (shutting down, perhaps for a reboot), not
-   * the user: the sessions are marked stopped by restart, so the app offers to resume them.
+   * the user: the sessions are marked stopped by restart, so the app offers to resume them. From then on the host
+   * starts nothing (an ended agent's fallback shell, a pane resumed late: each throws), and it resolves once every
+   * session, those already exiting too, has finished: no terminal the host started outlives it.
    */
   killAll(options: { stoppedByRestart: boolean }): Promise<void>;
   /** Deletes the session's saved screen, once nothing will show it again. */
@@ -317,6 +319,8 @@ export function createSessionHost(options: SessionHostOptions): SessionHost {
    * what had the daemon end each one.
    */
   const killing = new Map<string, string>();
+  /** Set once `killAll` is called: the host starts no more sessions. */
+  let closing = false;
   /** Live sessions by the SHA-256 of their board token. Only in memory: a session can't outlive the daemon. */
   const boardTokens = new Map<string, string>();
   /** Sessions the daemon is ending because it is going away: they are stopped by restart. */
@@ -509,6 +513,7 @@ export function createSessionHost(options: SessionHostOptions): SessionHost {
 
   function start(spec: SessionSpec): SessionInfo {
     const { id, harness, cwd, cols, rows } = spec;
+    if (closing) throw new Error(`session ${id} not started: the daemon is shutting down`);
     if (!isAbsolute(cwd)) throw new Error(`the working directory must be an absolute path: ${cwd}`);
     if (!isDirectory(cwd)) throw new Error(`not a directory: ${cwd}`);
     if (sessions.has(id) || exiting.has(id)) throw new Error(`session ${id} is still live`);
@@ -568,6 +573,8 @@ export function createSessionHost(options: SessionHostOptions): SessionHost {
     let paused = false;
     backend.attach(id, {
       onData(data) {
+        // Output a terminal sends after it exited (its model is gone, and the database may be too) goes nowhere.
+        if (sessions.get(id) !== session) return;
         options.onOutput?.(id);
         unparsed += data.length;
         model.write(data, () => {
@@ -704,6 +711,7 @@ export function createSessionHost(options: SessionHostOptions): SessionHost {
     },
 
     async killAll({ stoppedByRestart }) {
+      closing = true;
       // A session the user is already stopping ends by their hand, not the shutdown's.
       for (const id of sessions.keys()) {
         if (killing.has(id)) continue;
@@ -711,6 +719,8 @@ export function createSessionHost(options: SessionHostOptions): SessionHost {
         else killing.set(id, 'its stop');
       }
       await Promise.all([...sessions.keys()].map(kill));
+      // Those that ended on their own just before still save their screen and say so first.
+      await Promise.all([...exiting.values()].map((session) => session.exited));
     },
 
     savedScreen: readScreen,

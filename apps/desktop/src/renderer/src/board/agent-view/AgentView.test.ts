@@ -8,7 +8,7 @@ import { AgentView, framePlace, type AgentViewFrame, type PopUpBoard } from './A
 import { AgentViewHeader, switchViews } from './AgentViewHeader';
 import { NowAction } from './NowAction';
 
-const board: PopUpBoard = { agents: [], desk: { gap: 16, size: 1 }, onError: () => () => {} };
+const board: PopUpBoard = { agents: [], desk: { gap: 16, size: 1 }, onError: () => () => {}, expandedMember: () => null };
 
 // Drawn in a tile whose body stands in, as a capture window's does: the header and the row are what is checked here.
 const draw = (helpers: readonly ReturnType<typeof galleryAgent>[] | undefined, given: { board?: PopUpBoard; popped?: readonly string[]; on?: string; everyHelper?: boolean; agent?: Partial<Agent> } = {}, more: Partial<AgentViewFrame> = {}) =>
@@ -75,7 +75,7 @@ describe("an open agent's view", () => {
     expect(onChat).not.toContain('agent-view-in-huddle');
   });
 
-  it("puts a huddle's pull request and the watches it has on after its name, and none of them on one agent alone", () => {
+  it("puts the watches a huddle has on after its name, its pull request and Watches… in ⋯ only, and no watches on one agent alone", () => {
     const off = { tile: false, chat: false };
     const watch: HuddleWatch = {
       settings: { reviews: { tile: true, chat: false }, approvals: off, merge: off, checks: off, everyMinutes: 5 },
@@ -88,8 +88,10 @@ describe("an open agent's view", () => {
     };
     const agent = { pullRequests: [{ number: 214, title: 'Lock out', url: '', state: 'open', checks: 'pending' }], watch } satisfies Partial<Agent>;
     const huddle = draw([], { board, agent });
-    expect(huddle).toMatch(/data-testid="huddle-pr"[^>]*>.*#214</s);
     expect(huddle).toMatch(/data-testid="huddle-watch-icon" data-kind="reviews"/);
+    // Its header has no chip for its pull request and no eye for its Watches: both are rows of its ⋯, as one agent alone's are.
+    expect(huddle).not.toContain('data-testid="huddle-pr"');
+    expect(huddle).not.toContain('aria-label="Watches"');
     const alone = draw(undefined, { agent });
     expect(alone).not.toContain('data-testid="huddle-pr"');
     expect(alone).not.toContain('data-testid="huddle-watch-icon"');

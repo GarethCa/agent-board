@@ -60,6 +60,22 @@ Universal Design guide (<https://jfly.uni-koeln.de/color/>), popularised by Bang
 blindness", *Nature Methods* 8, 441 (2011). No licence is stated for its eight colours; agent-board credits the
 authors as the guide asks. Its neutrals and terminal colours are agent-board's own.
 
+## Lighthouse: Paul Tol's vibrant scheme
+
+The Lighthouse theme pack's hues are Paul Tol's colour-blind-safe "vibrant" qualitative scheme
+(<https://personal.sron.nl/~pault/>), each moved in lightness so it reads on Lighthouse's tiles and keeps its states
+apart. No licence is stated for the scheme; agent-board credits its author. The pack's neutrals, state colours and
+terminal colours are agent-board's own, as are the other packs in the same release (Reef, Sage, Dusk, Fog, Beacon, Zine,
+Blueprint, Night Shift and Kiln).
+
+## serve-sim, which streams the simulators
+
+Simulator tiles stream and drive Xcode's simulators with [serve-sim](https://github.com/EvanBacon/serve-sim)'s
+middleware and native addon (npm `serve-sim`, version 0.1.49), Copyright 2026 Evan Bacon, licensed under the Apache
+License, Version 2.0. The app ships it unchanged. Its npm package has no licence file, so the licence from its repository
+is in [`licenses/serve-sim/LICENSE`](licenses/serve-sim/LICENSE), and the built app carries it in
+`Resources/licenses/serve-sim/LICENSE`. The project has no NOTICE file.
+
 ## Fonts
 
 The app bundles four typefaces through [Fontsource](https://fontsource.org) packages, all under the SIL Open Font

@@ -26,7 +26,7 @@ export function ShelfTile(props: SimpleTileProps) {
   );
 }
 
-function ShelfFace({ face, ask, look, head, menu, expand, prompt, action, times, tags, repo, extras, crew, band, ageFolds }: SimpleTileParts<GlanceFace>) {
+function ShelfFace({ face, ask, look, head, menu, expand, prompt, action, times, tags, repo, extras, band, ageFolds }: SimpleTileParts<GlanceFace>) {
   const style = useCharacterStyle();
   // A command it asks to run is shown as the command, the same way under either glance design.
   const line = glanceLine(face.line, face.state);
@@ -55,7 +55,6 @@ function ShelfFace({ face, ask, look, head, menu, expand, prompt, action, times,
         {tags}
         {extras}
         {repo}
-        {crew}
         {/* Its age, and its one action in the age's place: shown, the action takes the cell's room, so the chips give way
             before they reach it. On a huddle's band, the age folds after the issue, and leaves the action its cell
             (`ageFolds`). */}

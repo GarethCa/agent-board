@@ -180,6 +180,11 @@ export interface TileActions {
    * exited, or runs it now if it waits for its clock, whose next time stays as it was. Settles once sent (or said why).
    */
   wakeAgent(agent: Agent): Promise<void>;
+  /**
+   * Wake fresh: wakes the frozen agent in a new conversation in the same tile, worktree and branch, once; its clock's
+   * setting stays as it was. Settles once it has (or failing that, said why).
+   */
+  wakeFresh(agent: Agent): Promise<void>;
   /** Turns the agent's clock off: it keeps the clock, which runs it no more until it is turned on again. */
   turnClockOff(agent: Agent): void;
   /** Starts a shell tile's panes stopped by a restart again; settles once it has (or failing that, said why). */
@@ -274,6 +279,7 @@ export const NO_TILE_ACTIONS: TileActions = {
   restartAgent: () => {},
   restartWith: () => {},
   wakeAgent: async () => {},
+  wakeFresh: async () => {},
   turnClockOff: () => {},
   resumeShell: async () => {},
   startReview: () => {},

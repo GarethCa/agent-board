@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { SessionWindows } from '../../windows/session-windows';
-import { Expand, GitMerge, GitPullRequest, Hammer } from 'lucide-react';
+import { Expand, Hammer } from 'lucide-react';
 import { chatBuilds } from '@agent-board/daemon/huddles';
 import { useReviewTabAsked, useReviewTabRequests } from '../../review/review-tab';
 import { gated } from '../../gate/gate-view';
@@ -19,10 +19,10 @@ import { useNeedsYouShows } from '../../needs-you-setting';
 import { Chip, IconButton, PopOutButton, useToast, type MenuEntry } from '../../ui';
 import { REVIEW_TAB, viewsOpenAtFirst } from '../agent-popup';
 import { rowBesideShelves, soloRow } from '../popup-tab-row';
-import { HuddleBoard } from '../HuddleBoard';
+import { HuddleBoard, type ExpandedMember } from '../HuddleBoard';
 import { BackToTileButton } from '../BackToTile';
 import { huddleFace } from '../huddle';
-import { HuddleWatchesMenu, WatchIcons } from '../HuddleWatches';
+import { WatchIcons } from '../HuddleWatches';
 import { ClickOpensContext, TileActionsContext } from '../tile';
 import { openAgentTile } from '../click-opens';
 import { drawnIn, tileNodeId } from '../tiles';
@@ -149,7 +149,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
     // One agent alone has no Board, though its window is given the board as a huddle's is; an expanded tile is given none.
     isHuddle && board !== undefined
       ? (onOpenAgent) => (
-          <HuddleBoard chatId={own.sessionId} agents={board.agents} desk={board.desk} onError={board.onError} onLeave={() => row.back()} onOpenAgent={onOpenAgent} inPopUp />
+          <HuddleBoard chatId={own.sessionId} agents={board.agents} desk={board.desk} onError={board.onError} onLeave={() => row.back()} onOpenAgent={onOpenAgent} inPopUp expandedMember={board.expandedMember} />
         )
       : undefined,
   );
@@ -231,7 +231,8 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
   const prOwner = pr === undefined ? undefined : [own, ...team].find((agent) => agent.pullRequests.includes(pr));
   const openPr = pr !== undefined && prOwner !== undefined ? () => openPullRequest(prOwner, pr) : undefined;
   const merge = huddle?.button?.kind === 'merge' ? openPr : undefined;
-  // After its issue: who builds the huddle (on the chat's own tab), its pull request, the watches it has on and its eye for its Watches.
+  // After its issue: who builds the huddle (on the chat's own tab) and the watches it has on, the one
+  // place they show. Its pull request and its Watches… are in ⋯, as one agent alone's pull requests are.
   const huddleFacts = huddle !== undefined && (
     <>
       {!inHuddle && chatBuilds(own) && (
@@ -246,13 +247,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
           in {own.name}
         </Chip>
       )}
-      {pr !== undefined && (
-        <Chip className="hybrid-tile-pr huddle-watch nodrag" data-testid="huddle-pr" data-state={pr.state} title={`#${pr.number} ${pr.title}: open it`} onClick={openPr}>
-          {huddle.merged ? <GitMerge aria-hidden /> : <GitPullRequest aria-hidden />}#{pr.number}
-        </Chip>
-      )}
       <WatchIcons icons={huddle.watches} />
-      <HuddleWatchesMenu chat={own} name={huddle.ticketId ?? huddle.title} />
     </>
   );
   const place = framePlace(frame);
@@ -371,6 +366,8 @@ export interface PopUpBoard {
   /** The board's dots, as the main board draws them. */
   desk: { gap: number; size: number };
   onError(action: string): (error: unknown) => void;
+  /** How a member expanded in place on the Board tab is drawn: the board's own expanded tile. */
+  expandedMember: ExpandedMember;
 }
 
 /** The board's session windows, for a huddle expanded in place to find its helpers popped out; none outside the board. */

@@ -168,9 +168,9 @@ export const THEMES = [
   { theme: 'dark', suffix: '-dark' },
 ] as const;
 
-/** Launches on the gallery (`#gallery`, or the page `hash`) in `theme`, a theme of `scheme`'s mode, and in `options`' design. */
-export async function launchGallery(dataDir: string, theme: string, scheme: 'light' | 'dark' = theme === 'dark' ? 'dark' : 'light', options: LaunchOptions = {}, hash = '#gallery') {
-  const launched = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme }, RENDER_ARGS, options);
+/** Launches on the gallery (`#gallery`, or the page `hash`) in `theme`, a theme of `scheme`'s mode, and in `options`' design, with `env` on top. */
+export async function launchGallery(dataDir: string, theme: string, scheme: 'light' | 'dark' = theme === 'dark' ? 'dark' : 'light', options: LaunchOptions = {}, hash = '#gallery', env: Record<string, string> = {}) {
+  const launched = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, ...env }, RENDER_ARGS, options);
   await listFinishedTurns(launched.window);
   const { window } = launched;
   await window.setViewportSize(VIEWPORT);

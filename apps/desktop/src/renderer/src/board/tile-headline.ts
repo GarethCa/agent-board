@@ -5,7 +5,7 @@ import { needsYouKind, needsYouReading, planPending, statusLine, type Agent, typ
 import { WORKING_STATES } from '@agent-board/daemon/human-status';
 import { agentPill, TILE_STATE_LABELS } from '../states';
 import { sinceText } from '../../../shared/needs-you';
-import { clockWakes, endedAs, exitedLine, wakeAct } from './paused';
+import { clockWakes, clockWakesHow, endedAs, exitedLine, wakeAct } from './paused';
 import { clockTime } from './items/agent-note';
 import { whenLabel } from './schedule';
 
@@ -118,8 +118,8 @@ export function tileNow(agent: Agent, state: TileState, now: number = Date.now()
 /** What a waiting agent waits on, in words: "Waits on its review · PR #46". */
 function waitsLine(agent: Agent, now: number): string {
   if (agent.state === 'rate-limited') return 'Waits on its usage limit';
-  // Its clock wakes it: when, "Wakes 22:30".
-  if (clockWakes(agent) && agent.schedule?.nextRunAt != null) return `Wakes ${whenLabel(new Date(agent.schedule.nextRunAt), new Date(now))}`;
+  // Its clock wakes it: when, and how, "Wakes 22:30 · carries on".
+  if (clockWakes(agent) && agent.schedule?.nextRunAt != null) return `Wakes ${whenLabel(new Date(agent.schedule.nextRunAt), new Date(now))} · ${clockWakesHow(agent.schedule)}`;
   if (agent.state === 'scheduled' || clockWakes(agent)) return 'Waits on its next run';
   const own = agent.workCategory;
   const open = agent.pullRequests.find((pr) => pr.state === 'open');

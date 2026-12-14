@@ -96,7 +96,9 @@ test('the wheel pans the board in any direction, a pinch or the command key with
     await window.keyboard.up(key);
     await expect.poll(async () => (await view(window)).zoom).toBeLessThan(before.zoom);
 
-    // Over a terminal the wheel is the terminal's: the board stays put.
+    // Over a terminal the wheel is the terminal's: the board stays put. The pans above took the tile up and left,
+    // under the board menu's island, so fit the view to bring its ⋯ back in reach.
+    await fitView(window);
     await tileAction(tile(window), 'Expand in place');
     const terminal = window.getByTestId('expanded-tile').getByTestId('session-terminal');
     await expect(terminal).toBeVisible();

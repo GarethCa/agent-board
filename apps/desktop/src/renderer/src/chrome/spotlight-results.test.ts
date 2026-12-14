@@ -799,6 +799,35 @@ describe('spotlightGroups across boards', () => {
     expect(actions({ boards: [] })).toEqual([]);
   });
 
+  it('offers Pause board… for the board shown while it runs, and Resume board once it is paused, under either design', () => {
+    const actions = (query: string, more = {}) => spotlightGroups(query, { ...sources, agents: [], ...more }).find((group) => group.label === 'Actions')?.rows ?? [];
+    for (const simplified of [true, false]) {
+      expect(names(actions('pause', { simplified }))).toEqual(['Pause board…']);
+      expect(names(actions('resume', { simplified }))).toEqual([]);
+      const paused = { boards: [{ ...shown, pausedAt: '2026-12-01T10:00:00Z' }, website, quiet], simplified };
+      expect(names(actions('resume', paused))).toEqual(['Resume board']);
+      // Never both: on a paused board, "pause" finds Resume board (by "unpause").
+      expect(names(actions('pause', paused))).toEqual(['Resume board']);
+    }
+    expect(actions('pause')[0]).toMatchObject({ key: 'action:pauseBoard', subject: { kind: 'action', action: 'pauseBoard' }, sub: 'Main: its agents rest, its clocks hold' });
+    expect(actions('resume', { boards: [{ ...shown, pausedAt: '2026-12-01T10:00:00Z' }] })[0]).toMatchObject({ key: 'action:resumeBoard', sub: 'Main: wake the agents its pause rested' });
+    // Found by other words too.
+    expect(names(actions('hold'))).toEqual(['Pause board…']);
+    expect(names(actions('wake', { boards: [{ ...shown, pausedAt: '2026-12-01T10:00:00Z' }] }))).toEqual(['Resume board']);
+  });
+
+  it('offers neither with no board shown, as in a pop-out window', () => {
+    const actions = (query: string, more = {}) => names(spotlightGroups(query, { ...sources, agents: [], ...more }).find((group) => group.label === 'Actions')?.rows ?? []);
+    expect(actions('pause', { board: undefined })).toEqual([]);
+    expect(actions('pause', { boards: undefined })).toEqual([]);
+  });
+
+  it('offers neither on a flow board, which has no agents to pause', () => {
+    const actions = (query: string, more = {}) => names(spotlightGroups(query, { ...sources, agents: [], ...more }).find((group) => group.label === 'Actions')?.rows ?? []);
+    expect(actions('pause', { boards: [{ ...shown, kind: 'flow' }, website, quiet] })).toEqual([]);
+    expect(actions('resume', { boards: [{ ...shown, kind: 'flow', pausedAt: '2026-12-01T10:00:00Z' }, website, quiet] })).toEqual([]);
+  });
+
   it('takes every row as the board shown\'s with no board given', () => {
     const rows = spotlightGroups('site', { agents: [agent('Site fix', { zoneId: 'z2' })], shells: [], zones, shows: 'turns', boards: [shown, website] }).flatMap((group) => group.rows);
     expect(rows.every((row) => row.board === undefined)).toBe(true);

@@ -26,7 +26,7 @@ const STOPS: TourStop[] = [
     title: 'Your zones, agents and settings',
     body: (
       <>
-        The board you're on: its zones, sessions and settings. Press <b>{keyText('move.spotlight')}</b> anywhere to jump to one by name.
+        The board you're on: its zones, sessions and settings, and your other boards; the app's mark shows them all. A board's <b>⋯</b> mutes or pauses it, and a zone's or tile's menu has Move to board. Press <b>{keyText('move.spotlight')}</b> anywhere to jump to one by name.
       </>
     ),
   },
@@ -42,7 +42,7 @@ const STOPS: TourStop[] = [
     icon: <Bell />,
     eyebrow: 'Needs you',
     title: 'Agents waiting on you collect here',
-    body: 'Questions and permission prompts from every agent land in this inbox. Answer them without opening the agent.',
+    body: 'Questions and permission prompts from the agents on this board land in this inbox, with a count for your other boards. Answer them without opening the agent.',
   },
   {
     target: '[data-testid="agent-tile"], .hybrid-tile',

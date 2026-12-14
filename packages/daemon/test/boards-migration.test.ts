@@ -101,6 +101,7 @@ describe('the boards migration', () => {
     migrate(db);
     const board = myBoard(db);
     expect(one(db, `SELECT value FROM view_state WHERE key = 'camera:${board}'`)).toEqual({ value: VIEWPORT });
+    // Kept on purpose: the app tells an install that had a board before there were several by this key (the boards hint).
     expect(one(db, "SELECT value FROM view_state WHERE key = 'viewport'")).toEqual({ value: VIEWPORT });
     expect(one(db, "SELECT value FROM view_state WHERE key = 'lastBoard'")).toEqual({ value: JSON.stringify(board) });
   });

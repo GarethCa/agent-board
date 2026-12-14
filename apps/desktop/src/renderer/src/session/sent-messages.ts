@@ -49,14 +49,15 @@ export interface Confirmed {
 /**
  * Which messages the transcript doesn't show yet, and which it does. A copy is a message of the user's (never one
  * another agent sent, which says who from) written after the message was sent whose words are the message's: spacing,
- * a paste's wrapper and an image (its path as sent, how the harness writes it in the copy) don't count. Two or more sent one after another may come as one copy, as two
- * sent in one turn can reach the agent as one message. Each copy confirms only the messages it is made of; the store
- * then places the messages still waiting after it (`confirm`), so it never confirms another. A message not placed in
- * the transcript's generation, and a command, wait.
+ * a paste's wrapper and its images don't count (each one's path, as pasted or unescaped, on either side, and the
+ * placeholder a harness writes in the copy for an image it took). Two or more sent one after another may come as one
+ * copy, as two sent in one turn can reach the agent as one message. Each copy confirms only the messages it is made
+ * of; the store then places the messages still waiting after it (`confirm`), so it never confirms another. A message
+ * not placed in the transcript's generation, and a command, wait.
  */
 export function settle(messages: readonly SentMessage[], transcript: Transcript | undefined): { waiting: SentMessage[]; confirmed: Confirmed[] } {
   if (transcript?.status !== 'ok') return { waiting: [...messages], confirmed: [] };
-  const copies = transcript.entries.map((entry) => (entry.kind === 'user' && entry.from === undefined ? copyWords(entry.text) : undefined));
+  const copies = transcript.entries.map((entry) => (entry.kind === 'user' && entry.from === undefined ? entry.text : undefined));
   const matchable = messages.filter((message) => !message.command && message.after?.generation === transcript.generation);
   const confirmed: Confirmed[] = [];
   const done = new Set<string>();
@@ -67,10 +68,13 @@ export function settle(messages: readonly SentMessage[], transcript: Transcript 
       if (copy === undefined) continue;
       // This message alone, or with those sent after it, in order, if they could have been in it too.
       const parts: string[] = [];
+      const images: string[] = [];
       for (let to = from; to < matchable.length && matchable[to]!.after!.end - transcript.first <= index; to += 1) {
         parts.push(messageWords(matchable[to]!));
+        images.push(...matchable[to]!.images);
         const joined = parts.filter(Boolean).join(' ');
-        if (joined === copy) {
+        const copied = copyWords(copy, images);
+        if (joined === copied) {
           const at = { generation: transcript.generation, end: transcript.first + index + 1 };
           for (const each of matchable.slice(from, to + 1)) {
             done.add(each.id);
@@ -79,7 +83,7 @@ export function settle(messages: readonly SentMessage[], transcript: Transcript 
           copies[index] = undefined;
           return;
         }
-        if (!copy.startsWith(joined)) break;
+        if (!copied.startsWith(joined)) break;
       }
     }
   });
@@ -88,13 +92,33 @@ export function settle(messages: readonly SentMessage[], transcript: Transcript 
 
 /** A message's words as sent, its images' paths left out. */
 function messageWords(message: SentMessage): string {
-  return words(message.images.reduce((text, image) => text.split(image).join(' '), message.text));
+  return words(withoutImages(message.text, message.images));
 }
 
-/** A copy's words, its images (`[Image #1]`) left out. */
-function copyWords(text: string): string {
-  return words(text.replace(/\[Image #\d+\]/g, ' '));
+/**
+ * A copy's words, the images of the messages it may be made of left out: each one's path, and the placeholders a
+ * harness writes for an image it took (Claude's and Codex's `[Image #1]`, and the tags Codex wraps one in). Messages
+ * with no images keep every word, so one that names `<image>` or `[Image #1]` still matches its copy.
+ */
+function copyWords(text: string, images: readonly string[]): string {
+  if (images.length === 0) return words(text);
+  return words(withoutImages(text, images.flatMap(pathForms)).replace(IMAGE_PLACEHOLDER, ' '));
 }
+
+/** `text` with every one of `images` taken out. */
+function withoutImages(text: string, images: readonly string[]): string {
+  return images.reduce((rest, image) => rest.split(image).join(' '), text);
+}
+
+/** The ways a harness may write a path pasted as `image`: as pasted, unescaped, and unquoted. */
+function pathForms(image: string): string[] {
+  const unquoted = /^(['"])(.*)\1$/s.exec(image)?.[2];
+  const unescaped = image.replace(/\\(.)/gs, '$1');
+  return [...new Set([image, unescaped, ...(unquoted === undefined ? [] : [unquoted])])];
+}
+
+/** What a harness writes in a copy for an image it took: `[Image #1]`, and Codex's tags around one. */
+const IMAGE_PLACEHOLDER = /\[Image #\d+\]|<image(?: name=\[Image #\d+\])?>|<\/image>/g;
 
 /** A message's words, one space between each: what was pasted in it unwrapped. */
 function words(text: string): string {

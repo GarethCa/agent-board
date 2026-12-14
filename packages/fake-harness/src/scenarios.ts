@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { demoScripts } from './demo-scenarios.ts';
+import { selectionOf } from './selection.ts';
 import { PLAN_TOOL, type FakeSession } from './session.ts';
 
 /** The scripted runs every fake harness can replay. Pick one with FAKE_HARNESS_SCENARIO. */
-export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'background', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex', 'demo-migration'] as const;
+export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'background', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex', 'demo-migration', 'demo-ask'] as const;
 export type FakeScenario = (typeof SCENARIOS)[number];
 
 export function isScenario(name: string): name is FakeScenario {
@@ -214,7 +215,8 @@ const scripts: Record<FakeScenario, Script> = {
    */
   async background(session, prompt) {
     await session.submit(prompt);
-    const { ended } = await session.runInBackground(prompt);
+    // A clock's or another agent's message runs as the command it carries, without the mark that heads it.
+    const { ended } = await session.runInBackground(prompt.replace(SENDER_MARK, ''));
     await session.say('The command is running in the background.');
     await session.stop();
     await new Promise((resolve) => setTimeout(resolve, session.idleNotifyMs));
@@ -682,6 +684,13 @@ const scripts: Record<FakeScenario, Script> = {
       await session.runShell('echo "identity:$AGENT_BOARD_IDENTITY:end"');
       return session.stop();
     }
+    // Leaves a command running in the background and ends its turn at once, taking up nothing when it ends.
+    const background = /^Background: (.*)/.exec(prompt)?.[1];
+    if (background !== undefined) {
+      await session.runInBackground(background);
+      await session.say('The command is running in the background.');
+      return session.stop();
+    }
     if (prompt === 'Gate in the background') {
       // Ends two turns while its gate runs, each followed by its idle prompt, then hands off: finished once.
       await session.say('The gate is running in the background.');
@@ -828,13 +837,11 @@ const scripts: Record<FakeScenario, Script> = {
 
 /** What the `ask-selection` scenario says of the picture and the diagram its prompt names. */
 function selectionAnswer(prompt: string, mode: string): string {
-  const picture = /The picture: `([^`]+\.png)`/.exec(prompt)?.[1];
+  const { picture, diagram } = selectionOf(prompt);
   const bytes = picture === undefined ? undefined : readFileSync(picture);
   // A PNG's width and height are the first two numbers of its IHDR chunk, after its 8-byte signature.
   const png = bytes !== undefined && bytes.subarray(1, 4).toString('latin1') === 'PNG';
   const size = png ? `${bytes!.readUInt32BE(16)}×${bytes!.readUInt32BE(20)}` : 'unreadable';
-  const json = /```json\n([\s\S]*?)\n```/.exec(prompt)?.[1];
-  const diagram = JSON.parse(json ?? '{"nodes":[],"edges":[]}') as { nodes: { id: string; kind: string; text?: string; x: number; y: number; width: number; height: number }[]; edges: { from: string; to: string }[] };
   const shapes = diagram.nodes.filter((node) => node.kind === 'shape');
   const lines = [
     `**Saw ${shapes.length} shapes and ${diagram.edges.length} arrows**`,

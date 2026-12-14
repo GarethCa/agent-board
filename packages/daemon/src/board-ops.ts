@@ -1,6 +1,7 @@
 // The board as the agent-facing CLI and MCP see it (ADR-0010): one module both call, over the daemon methods the app
 // uses (plus `board.identify` and `board.setStatus`). Refs, resolving them, and each view as text and as JSON.
 import { cronWords } from './cron.ts';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
@@ -8,7 +9,7 @@ import { BOARD_DATA_DIR_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from './board-e
 import type { AskSpec, PlanSpec } from './asks.ts';
 import { oneLine } from './terminal-input.ts';
 import { helpersOf } from './huddles.ts';
-import { connectDaemon, DaemonRpcError, type DaemonClient } from './client.ts';
+import { connectResilient, DAEMON_RETRY, DaemonClosedError, DaemonRpcError, DaemonUnreachableError, type DaemonClient, type DaemonRetry } from './client.ts';
 import { shortCommit } from './gate-rules.ts';
 import { daemonPaths, defaultDataDir } from './paths.ts';
 import {
@@ -28,12 +29,15 @@ import {
   type SentToOrchestrator,
   type PlanFormat,
   type PageParams,
+  type ReviewParams,
+  type ReviewReplyParams,
   type PinRef,
   type RecordParams,
   type SendDelivery,
   type GivenRole,
   roleLabel,
   type BoardCaller,
+  type DaemonMethod,
   type CrewEvent,
   type CrewEventKind,
   type Effort,
@@ -154,17 +158,76 @@ export function refuseLiveDaemon(
 }
 
 /**
- * Connects to the daemon of the session's env (`AGENT_BOARD_SOCKET`), else of `$AGENT_BOARD_DATA_DIR`, else of the
- * app's own data dir, and finds out who holds the env's board token. Never starts a daemon. Throws `BoardError` when
- * none answers, or the token is one no live session holds.
+ * The methods a call may be made again after its connection dropped unanswered: they read, and change nothing a
+ * second try would change twice. `orchestrator.send` and `orchestrator.wake` are safe too with a `key`, by which the
+ * daemon knows a call it has had already (`safeToRepeat`).
  */
-export async function openBoardSession(env: NodeJS.ProcessEnv = process.env): Promise<BoardSession> {
+const REPEATABLE_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMethod>([
+  'agent.list',
+  'agent.refreshBranches',
+  'board.identify',
+  'board.listQueues',
+  'board.queueHistory',
+  'board.readQueue',
+  'board.readSteps',
+  'board.readTodos',
+  'boards.summary',
+  'clock.list',
+  'clockTemplate.list',
+  'connector.list',
+  'flowEdge.list',
+  'intake.get',
+  'intake.items',
+  'intake.list',
+  'intake.log',
+  'intake.proposals',
+  'intake.trail',
+  'item.list',
+  'orchestrator.activity',
+  'orchestrator.crews',
+  'orchestrator.map',
+  'orchestrator.prefabs',
+  'orchestrator.read',
+  'orchestrator.roles',
+  'orchestrator.screenshot',
+  'orchestrator.wait',
+  'shell.list',
+  'usage.get',
+  'zone.list',
+]);
+
+/** Whether a call dropped unanswered may be made again: a read, or a send or wake that carries its key. */
+export function safeToRepeat(method: DaemonMethod, params: unknown): boolean {
+  if (method === 'orchestrator.send' || method === 'orchestrator.wake') return typeof (params as { key?: unknown } | undefined)?.key === 'string';
+  return REPEATABLE_METHODS.has(method);
+}
+
+/** What the CLI or a tool says when no daemon answered for the whole retry budget. */
+function unreachable(env: NodeJS.ProcessEnv, error: DaemonUnreachableError): BoardError {
+  const waited = `for ${Math.round(error.budgetMs / 1000)} s (${error.reason})`;
+  // In a session the daemon ran when it started: it is likely restarting, or was quit.
+  return new BoardError(
+    env[BOARD_SOCKET_ENV]
+      ? `the agent-board daemon did not answer at ${error.socketPath} ${waited}: is the app running? If your shell is sandboxed, use the agent-board MCP tools instead.`
+      : `agent-board isn't running: no daemon answered at ${error.socketPath} ${waited}. Open the app first.`,
+  );
+}
+
+/**
+ * Connects to the daemon of the session's env (`AGENT_BOARD_SOCKET`), else of `$AGENT_BOARD_DATA_DIR`, else of the
+ * app's own data dir, and finds out who holds the env's board token. Never starts a daemon, but waits out one that is
+ * restarting (`retry`): the connection is tried again while its socket is missing or refused, and a read, or a keyed
+ * send, whose connection drops is made again over a fresh one. Throws `BoardError` when none answers in that time, or
+ * the token is one no live session holds.
+ */
+export async function openBoardSession(env: NodeJS.ProcessEnv = process.env, retry: DaemonRetry = DAEMON_RETRY): Promise<BoardSession> {
   const socketPath = env[BOARD_SOCKET_ENV] || daemonPaths(env[BOARD_DATA_DIR_ENV] || defaultDataDir(env)).socket;
   refuseLiveDaemon(socketPath);
-  let client: DaemonClient;
+  let resilient: DaemonClient;
   try {
-    client = await connectDaemon(socketPath);
-  } catch {
+    resilient = await connectResilient(socketPath, { retry, safeToRepeat });
+  } catch (error) {
+    if (error instanceof DaemonUnreachableError) throw unreachable(env, error);
     // In a session the daemon certainly runs: what stops the connection is likely the shell's sandbox (Codex's).
     throw new BoardError(
       env[BOARD_SOCKET_ENV]
@@ -172,6 +235,28 @@ export async function openBoardSession(env: NodeJS.ProcessEnv = process.env): Pr
         : `agent-board isn't running: no daemon answers at ${socketPath}. Open the app first.`,
     );
   }
+  let closing = false;
+  const client: DaemonClient = {
+    ...resilient,
+    close: () => {
+      closing = true;
+      resilient.close();
+    },
+    call: (async (method: DaemonMethod, ...params: unknown[]) => {
+      try {
+        return await (resilient.call as (method: DaemonMethod, params?: unknown) => Promise<unknown>)(method, params[0]);
+      } catch (error) {
+        if (error instanceof DaemonUnreachableError) throw unreachable(env, error);
+        // A change dropped unanswered is never made again, as a second try could make it twice: said plainly.
+        if (error instanceof DaemonClosedError && !closing) {
+          throw new BoardError(
+            `the agent-board daemon closed the connection before it answered ${method}: it may or may not have been done. Check with \`agent-board list\` before trying again.`,
+          );
+        }
+        throw error;
+      }
+    }) as DaemonClient['call'],
+  };
   const token = env[BOARD_TOKEN_ENV] || undefined;
   let caller: BoardCaller | null = null;
   if (token !== undefined) {
@@ -1346,16 +1431,16 @@ function characterAnswer(agent: Agent, face: ReadFace): string {
 
 /**
  * Flags the caller for a look (`board.needsYou`): the user, or its orchestrator if one started it. `via`, a ref, names
- * the crew member whose flag an orchestrator passes on. With `reason` undefined, clears its flag instead. Throws
- * `BoardError` outside an agent-board session.
+ * the crew member whose flag an orchestrator passes on; `run`, a shell line the user must run outside the app. With
+ * `reason` undefined, clears its flag instead. Throws `BoardError` outside an agent-board session.
  */
-export async function flagOwn(session: BoardSession, reason: string | undefined, via?: string): Promise<Agent> {
+export async function flagOwn(session: BoardSession, reason: string | undefined, via?: string, run?: string): Promise<Agent> {
   if (session.token === undefined || session.caller === null) {
     throw new BoardError(`Only an agent in an agent-board session can ask for a look: there is no ${BOARD_TOKEN_ENV} here.`);
   }
   if (reason === undefined) return session.client.call('board.needsYou', { token: session.token, clear: true });
   const crew = via === undefined ? undefined : resolveAgent(new BoardRefs(await readBoard(session.client)), via, session.caller);
-  return session.client.call('board.needsYou', { token: session.token, reason, ...(crew === undefined ? {} : { via: crew.sessionId }) });
+  return session.client.call('board.needsYou', { token: session.token, reason, ...(crew === undefined ? {} : { via: crew.sessionId }), ...(run === undefined ? {} : { run }) });
 }
 
 /**
@@ -1387,7 +1472,8 @@ export function flagLine(agent: Agent, cleared = false, face: ReadFace = 'cli'):
   if (cleared) return `Nothing of yours is flagged now. Still in Needs you, for the user to see to: "${flag.reason}".`;
   if (flag.to === 'orchestrator') return `Flagged for the agent that started you: "${flag.reason}". It hears it at its prompt, and its reply clears it.`;
   const via = flag.via === null ? '' : ` (passing on ${flag.via})`;
-  return `Flagged for the user in Needs you${via}: "${flag.reason}". Opening your session, or ${HINTS.clearFlag[face]}, clears it.`;
+  const run = flag.run === undefined ? '' : `, asking them to run \`${flag.run}\``;
+  return `Flagged for the user in Needs you${via}: "${flag.reason}"${run}. Opening your session, or ${HINTS.clearFlag[face]}, clears it.`;
 }
 
 /**
@@ -2055,7 +2141,10 @@ export async function sendToAgent(
   what: { text: string } | { submit: true } | { clear: true },
 ): Promise<BoardView> {
   const { token, agent } = await orchestratorTarget(session, ref);
-  const { delivery, typed } = await session.client.call('orchestrator.send', { token, sessionId: agent.sessionId, ...what });
+  // One key for a message, whatever tries it takes: a try again after a dropped connection is known by it, and the
+  // message is delivered once. A submit or clear carries none, so it is never made twice.
+  const key = 'text' in what ? { key: randomBytes(8).toString('hex') } : {};
+  const { delivery, typed } = await session.client.call('orchestrator.send', { token, sessionId: agent.sessionId, ...what, ...key });
   const fresh = await freshAgentLine(session, agent.sessionId);
   const first = 'submit' in what && delivery === 'started' ? 'Sent what was typed at its prompt:' : SENT_LINES[delivery];
   // How the message it reads starts: with the sender mark, when an agent sent it.
@@ -2323,7 +2412,8 @@ export async function pauseAgent(session: BoardSession, ref: string): Promise<Bo
 /** `wake`: starts a paused agent, or one a restart stopped, again, carrying on its conversation. */
 export async function wakeAgent(session: BoardSession, ref: string): Promise<BoardView> {
   const { token, agent } = await orchestratorTarget(session, ref);
-  await session.client.call('orchestrator.wake', { token, sessionId: agent.sessionId });
+  // One key for this wake, whatever tries it takes: a try again after a dropped connection never wakes it twice.
+  await session.client.call('orchestrator.wake', { token, sessionId: agent.sessionId, key: randomBytes(8).toString('hex') });
   const fresh = await freshAgentLine(session, agent.sessionId);
   return { text: `Woke ${fresh.line}`, json: agentJson(fresh.refs, fresh.agent, session.caller) };
 }
@@ -2567,23 +2657,48 @@ export async function unpinEntry(session: BoardSession, ref: PinRef, cwd: string
  */
 export async function setOwnPage(session: BoardSession, page: PageParams | null, cwd: string): Promise<BoardView> {
   const token = agentToken(session, 'write its page');
-  const written = await session.client.call('board.setPage', { token, page: page === null ? null : withLinkPaths(page, cwd) });
+  const written = await session.client.call('board.setPage', { token, page: page === null || !Array.isArray(page.blocks) ? page : { ...page, blocks: withLinkPaths(page.blocks, cwd) } });
   if (written === null) return { text: 'Cleared your page: your sidebar shows the board\'s Now until you write one.', json: null };
   const blocks = written.blocks.length === 1 ? '1 block' : `${written.blocks.length} blocks`;
   return { text: `Wrote your page, ${written.name} (${written.icon}), with ${blocks}.`, json: written };
 }
 
-/** `page` with each links block's relative paths made absolute from `cwd`, the rest left for the daemon to check. */
-function withLinkPaths(page: PageParams, cwd: string): PageParams {
-  if (!Array.isArray(page.blocks)) return page;
-  const blocks = page.blocks.map((block) => {
+/**
+ * Writes the caller's review page of a pull request (`review`'s `pr`, or the one it has), replacing the one it had
+ * there; with `clear`, drops it. Relative paths of its links blocks are made absolute from `cwd`.
+ */
+export async function setOwnReview(session: BoardSession, review: ReviewParams, cwd: string): Promise<BoardView> {
+  const token = agentToken(session, 'write its review page');
+  const tabs = Array.isArray(review.tabs)
+    ? review.tabs.map((tab) => (typeof tab === 'object' && tab !== null && 'blocks' in tab && Array.isArray(tab.blocks) ? { ...tab, blocks: withLinkPaths(tab.blocks, cwd) } : tab))
+    : review.tabs;
+  const written = await session.client.call('board.setReview', { ...review, ...(tabs === undefined ? {} : { tabs }), token });
+  if (written === null) return { text: `Cleared your review page${review.pr === undefined ? '' : ` of ${review.pr}`}.`, json: null };
+  const tabCount = written.tabs.length === 1 ? '1 tab' : `${written.tabs.length} tabs`;
+  const round = written.round === null ? '' : `, round ${written.round}`;
+  return { text: `Wrote your review page of ${written.pr} (${written.verdict}${round}), with ${tabCount}.`, json: written };
+}
+
+/**
+ * Answers the user's press of a button on the caller's review page (`press:<id>`, as the press's message gave it): what
+ * it did, in a line, a link to it on GitHub, and whether it was done (`ok`). The user sees it on the page, by the button.
+ */
+export async function replyToPress(session: BoardSession, reply: ReviewReplyParams): Promise<BoardView> {
+  const token = agentToken(session, 'answer a press');
+  const press = await session.client.call('board.reviewReply', { ...reply, token });
+  const how = press.reply?.ok === false ? ', as not done' : '';
+  return { text: `Answered press:${press.id} (${JSON.stringify(press.label)})${how}: the user sees it on your review page.`, json: press };
+}
+
+/** `blocks` with each links block's relative paths made absolute from `cwd`, the rest left for the daemon to check. */
+function withLinkPaths(blocks: unknown[], cwd: string): unknown[] {
+  return blocks.map((block) => {
     if (typeof block !== 'object' || block === null || !('links' in block) || !Array.isArray(block.links)) return block;
     const links = block.links.map((link: unknown) =>
       typeof link === 'object' && link !== null && 'path' in link && typeof link.path === 'string' && link.path.trim() !== '' ? { ...link, path: resolvePath(cwd, link.path.trim()) } : link,
     );
     return { ...block, links };
   });
-  return { ...page, blocks };
 }
 
 /** A pin as a reply names it: a note by its label, a file or link by its label and itself, or itself. */

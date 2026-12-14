@@ -1,5 +1,5 @@
 // An agent deletes a board item (`orchestrator.deleteItem`): any kind but a running crew's card, one it or its crew
-// made by itself, one made by anyone else only as the user allows in a remove ask. The item goes as the user's own
+// made, or any note, link card or shape, by itself, any other made by anyone else only as the user allows in a remove ask. The item goes as the user's own
 // Delete takes it, as one step the board's undo puts back, and work still open on it is kept unless the agent forces it.
 import type { DatabaseSync } from 'node:sqlite';
 import type { BoardConnection } from './board.ts';
@@ -11,6 +11,7 @@ import {
   BOARD_ERROR,
   DEFAULT_ASK_WAIT_MS,
   MAX_ASK_WAIT_MS,
+  NOTE_KINDS,
   type BoardItem,
   type DaemonCall,
   type DaemonMethods,
@@ -36,6 +37,9 @@ export interface ItemDeletesOptions {
 
 const outOfScope = (message: string) => new RpcMethodError(BOARD_ERROR.outOfScope, message);
 
+/** The kinds any agent deletes at once, whoever made them, as it edits and removes them: notes, link cards and shapes. */
+const ANYONES_KINDS: ReadonlySet<BoardItem['kind']> = new Set([...NOTE_KINDS, 'agent-note', 'link', 'shape']);
+
 /** What each kind is called in a reply, where its plain kind reads badly. */
 const KIND_NAMES: Partial<Record<BoardItem['kind'], string>> = {
   'agent-note': 'agent note',
@@ -44,6 +48,7 @@ const KIND_NAMES: Partial<Record<BoardItem['kind'], string>> = {
   todo: 'to-do list',
   'done-line': 'done line',
   stages: 'stage board',
+  simulator: 'simulator tile',
 };
 
 /** What the board calls `item` in a reply or a remove ask: its kind, and its title or text when it has one. */
@@ -132,7 +137,7 @@ export function itemDeleteHandlers<Context extends BoardConnection>(options: Ite
         if (open !== null) entry.detail = `forced, with ${plural(open.count, open.what)}`;
 
         const maker = itemMaker(item, (madeByOf.get(item.id) as { made_by: string | null } | undefined)?.made_by ?? null);
-        if (access.madeByCrew(me, maker)) {
+        if (ANYONES_KINDS.has(item.kind) || access.madeByCrew(me, maker)) {
           await take(item);
           return { outcome: 'deleted', id: item.id, name, why: null };
         }

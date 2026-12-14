@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Agent, Board } from '@agent-board/daemon/protocol';
 import type { MenuAction } from '../ui';
 import { boardEntries } from './board-entries';
-import { pauseAgentSentences, pauseClockSentence, pausedBarText, restingOn } from './board-pause';
+import { pauseAgentSentences, pauseClockSentence, pausedAgo, pausedBarText, pausedPill, restingOn } from './board-pause';
 import { PauseBoardDialog } from './PauseBoardDialog';
 import { PausedBar } from './PausedBar';
 
@@ -13,6 +13,7 @@ vi.stubGlobal('document', { activeElement: null });
 vi.stubGlobal('HTMLElement', class {});
 
 const board = (extra: Partial<Board> = {}): Board => ({
+  kind: 'board',
   id: 'triage',
   name: 'Linear triage',
   icon: null,
@@ -81,6 +82,10 @@ describe("a board's ⋯ menu", () => {
     }
     expect(labels(board()).some((entry) => entry.label === 'Resume board')).toBe(false);
   });
+
+  it('offers no pause on a flow board, which has no agents to pause', () => {
+    expect(labels(board({ kind: 'flow' })).map((entry) => entry.label)).toEqual(['Rename', 'Mute', 'Board settings…', 'Delete…']);
+  });
 });
 
 describe("a paused board's bar", () => {
@@ -101,5 +106,38 @@ describe("a paused board's bar", () => {
     );
     expect(html).toContain('Board paused · 1 resting · 2 clocks held');
     expect(html).toContain('Resume');
+  });
+});
+
+describe("the top bar's Paused pill", () => {
+  const now = Date.parse('2026-12-05T19:00:00.000Z');
+
+  it('shows only while the board shown is paused', () => {
+    expect(pausedPill(undefined, now)).toBeUndefined();
+    expect(pausedPill(board(), now)).toBeUndefined();
+    expect(pausedPill(board({ pausedAt: '2026-12-03T19:00:00.000Z' }), now)?.label).toBe('Paused');
+  });
+
+  it('says in its tooltip how long ago, and what a pause does', () => {
+    expect(pausedPill(board({ pausedAt: '2026-12-03T19:00:00.000Z' }), now)?.tooltip).toBe('Paused 2 days ago: its agents rest, its clocks hold');
+    expect(pausedPill(board({ pausedAt: '2026-12-05T18:59:40.000Z' }), now)?.tooltip).toBe('Paused just now: its agents rest, its clocks hold');
+  });
+});
+
+describe('how long ago a board was paused', () => {
+  const now = Date.parse('2026-12-05T19:00:00.000Z');
+  const ago = (ms: number) => pausedAgo(new Date(now - ms).toISOString(), now);
+
+  it('says minutes, hours, then days, one of each in the singular', () => {
+    expect(ago(20_000)).toBe('Paused just now');
+    expect(ago(60_000)).toBe('Paused 1 min ago');
+    expect(ago(12 * 60_000)).toBe('Paused 12 min ago');
+    expect(ago(3 * 3_600_000)).toBe('Paused 3 h ago');
+    expect(ago(24 * 3_600_000)).toBe('Paused 1 day ago');
+    expect(ago(50 * 3_600_000)).toBe('Paused 2 days ago');
+  });
+
+  it('says only Paused for a time that does not parse', () => {
+    expect(pausedAgo('soon', now)).toBe('Paused');
   });
 });

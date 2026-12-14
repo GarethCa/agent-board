@@ -35,7 +35,7 @@ describe('pausedLine', () => {
 
 describe('the frost', () => {
   const ENDED = '2026-10-23T08:00:00Z';
-  const clock = { clockId: 'c', cron: '30 22 * * *', prompt: 'Sweep', enabled: true, nextRunAt: '2026-10-23T22:30:00Z', lastRun: null, hibernates: false };
+  const clock = { clockId: 'c', cron: '30 22 * * *', prompt: 'Sweep', enabled: true, nextRunAt: '2026-10-23T22:30:00Z', lastRun: null, hibernates: false, startsFresh: false };
   const agent = (fields: Partial<Agent>): Agent => ({ ...galleryAgent('idle'), pullRequests: [], ...fields });
   const cases: [string, Agent, ReturnType<typeof frozenKind>][] = [
     ['paused', agent({ state: 'hibernated', endedAt: ENDED }), 'paused'],
@@ -84,12 +84,12 @@ describe('the frost', () => {
 describe('the frozen chip', () => {
   const ENDED = '2026-10-23T18:02:00';
   const NOW = Date.parse('2026-10-23T19:00:00');
-  const clock = { clockId: 'c', cron: '30 22 * * *', prompt: 'Sweep', enabled: true, nextRunAt: '2026-10-23T22:30:00', lastRun: null, hibernates: false };
+  const clock = { clockId: 'c', cron: '30 22 * * *', prompt: 'Sweep', enabled: true, nextRunAt: '2026-10-23T22:30:00', lastRun: null, hibernates: false, startsFresh: false };
   const agent = (fields: Partial<Agent>): Agent => ({ ...galleryAgent('idle'), pullRequests: [], ...fields });
 
   it('says when a scheduled agent wakes', () => {
-    expect(frozenChip(agent({ state: 'scheduled', schedule: clock }), 'explicit', NOW)).toBe('Scheduled · wakes 22:30');
-    expect(frozenChip(agent({ state: 'failed', endedAt: ENDED, exitCode: 1, schedule: { ...clock, nextRunAt: '2026-10-24T09:00:00' } }), 'explicit', NOW)).toBe('Scheduled · wakes tomorrow 09:00');
+    expect(frozenChip(agent({ state: 'scheduled', schedule: clock }), 'explicit', NOW)).toBe('Scheduled · wakes 22:30 · carries on');
+    expect(frozenChip(agent({ state: 'failed', endedAt: ENDED, exitCode: 1, schedule: { ...clock, nextRunAt: '2026-10-24T09:00:00', startsFresh: true } }), 'explicit', NOW)).toBe('Scheduled · wakes tomorrow 09:00 · fresh start');
   });
 
   it('says when a done agent finished, and when an exited one hit its error', () => {
@@ -107,7 +107,7 @@ describe('the frozen chip', () => {
 
 describe('what Wake does', () => {
   const ENDED = '2026-10-23T08:00:00Z';
-  const clock = { clockId: 'c', cron: '30 22 * * *', prompt: 'Sweep', enabled: true, nextRunAt: '2026-10-23T22:30:00Z', lastRun: null, hibernates: false };
+  const clock = { clockId: 'c', cron: '30 22 * * *', prompt: 'Sweep', enabled: true, nextRunAt: '2026-10-23T22:30:00Z', lastRun: null, hibernates: false, startsFresh: false };
   type WakeFields = Parameters<typeof wakeAct>[0];
   const agent = (fields: Partial<WakeFields>): WakeFields => ({ endedAt: null, state: 'idle', reviewOf: null, shellHarness: null, schedule: null, ...fields });
   const cases: [string, WakeFields, ReturnType<typeof wakeAct>, ReturnType<typeof endedAs>][] = [

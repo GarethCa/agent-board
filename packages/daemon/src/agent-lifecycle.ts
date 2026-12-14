@@ -75,6 +75,12 @@ interface WakeRefusal {
   askUser?: true;
 }
 
+/** Errors `resume` threw for a refusal only the user can clear (`WakeRefusal.askUser`). */
+const userClears = new WeakSet<Error>();
+
+/** Whether `error`, thrown by a resume, refuses it for something only the user can clear: a busy shell, a harness in it. */
+export const onlyUserClears = (error: unknown): boolean => error instanceof Error && userClears.has(error);
+
 /** The terminal a relaunched agent starts in, until a client attaches and sizes it. */
 const RELAUNCH_SIZE: TerminalSize = { cols: 120, rows: 40 };
 
@@ -154,6 +160,8 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   wake(row: AgentRow, prompt: string | undefined, why: string, codexSessionId?: string | null, retry?: boolean): RunStart | Promise<RunStart>;
   /** Whether a wake is looking at the agent's shell before it starts it again: it shows ended until it has. */
   isWaking(sessionId: string): boolean;
+  /** Why the agent's harness can't be launched in its worktree now (it is gone, or its harness isn't found), if so. */
+  launchRefusal(sessionId: string): string | undefined;
   /**
    * After a launch: watches a bypassed Codex agent's worktree for project config, and starts a Codex agent afresh if
    * `codex resume` can't carry on `codexSessionId`.
@@ -520,6 +528,10 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
     wake,
 
     isWaking: (sessionId) => waking.has(sessionId),
+    launchRefusal(sessionId) {
+      const row = getRow(sessionId);
+      return row === undefined ? 'the agent has been deleted' : launchRefusal(row);
+    },
 
     watchLaunched,
 
@@ -657,10 +669,16 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
       await sessions.kill(sessionId, `its restart for ${asked}`).catch(() => {});
       const refusal = await wakeRefusal(agent, force);
       if (refusal !== undefined) {
-        throw refusal.code === undefined ? invalidParams(refusal.message, refusal.reason) : new RpcMethodError(refusal.code, refusal.message, refusal.reason);
+        const error = refusal.code === undefined ? invalidParams(refusal.message, refusal.reason) : new RpcMethodError(refusal.code, refusal.message, refusal.reason);
+        if (refusal.askUser === true) userClears.add(error);
+        throw error;
       }
       await endFallbackShell(sessionId, `restart for ${asked}`);
       let row = getRow(sessionId);
+      // Started meanwhile by another wake: a fresh start asked for is refused, never passed off as one in its old conversation.
+      if (row !== undefined && row.ended_at === null && fresh !== undefined) {
+        throw invalidParams(`${agent.name} can't be started fresh: it was started meanwhile`, 'it was started meanwhile');
+      }
       if (row === undefined || row.ended_at === null) return requireAgent(sessionId);
       const previous = { conversation: row.harness_session_id, transcript: row.transcript_path, hadTurn: row.had_turn };
       if (fresh !== undefined) {

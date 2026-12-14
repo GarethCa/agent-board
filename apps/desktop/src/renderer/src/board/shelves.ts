@@ -4,16 +4,16 @@
 // clusters: the same head row, then each unit of work's tiles drawn together, Done's folded behind one line. Only the
 // nodes as drawn change: no tile's or item's saved place is touched, so a zone set back to free shows as it was.
 // Pure, so it is unit-tested.
-import { layoutShelves, tileStep, type ShelfLayout, type ShelfStack } from '@agent-board/daemon/shelf-layout';
+import { layoutShelves, stacksOf, tileStep, type ShelfLayout, type ShelfStack } from '@agent-board/daemon/shelf-layout';
 import { droppedCluster, droppedTile, layoutClusters, type ClusterLayout, type ShelfCluster } from '@agent-board/daemon/cluster-layout';
-import { NO_CLUSTER_PLACES, type Agent, type ClusterPlaces, type ClusterSlot, type ClusterStyle, type NeedsYouShows, type Zone, type ZoneLayout } from '@agent-board/daemon/protocol';
+import { DEFAULT_ZONE_SIZE, MIN_ZONE_SIZE, NO_CLUSTER_PLACES, type Agent, type BoardItem, type ClusterPlaces, type ClusterSlot, type ClusterStyle, type NeedsYouShows, type Zone, type ZoneLayout } from '@agent-board/daemon/protocol';
 import { isLead } from '@agent-board/daemon/work-units';
-import { rowItemsOf, topRow } from '@agent-board/daemon/zone-top-row';
+import { rowItemsOf, zoneTopRow, type TopRow } from '@agent-board/daemon/zone-top-row';
 import { agentNoteData } from './items/agent-note';
 import { isItemNode } from './items/items';
 import { stagedTile } from './stage-boards';
 import type { TileNodeType } from './tile';
-import { AGENT_TILE_SIZE, CHIP_SIZE, inFreeArea } from '@agent-board/daemon/board-layout';
+import { AGENT_TILE_SIZE, CHIP_SIZE, inFreeArea, rotatedBounds, zoneGrid } from '@agent-board/daemon/board-layout';
 import type { Rect } from '../geometry';
 import { heldInCard, isSessionTile, isZone, sizeOfNode, tileNodeId, tileSubject, type BoardNode } from './tiles';
 import type { ZoneNodeType } from './ZoneNode';
@@ -145,8 +145,20 @@ export function withShelves(
     // Its clocks, queues and to-do lists in a row along the top of what it lays out, everything else under it; one the
     // user dragged out of the row stays where it was put.
     const itemNodes = new Map(nodes.filter(isItemNode).filter((node) => node.parentId === zone.id).map((node) => [node.data.item.id, node]));
-    const rowItems = rowItemsOf(zone.data.zone, [...itemNodes.values()].map((node) => node.data.item));
-    const row = topRow(rowItems, width, zone.data.zone.spacing);
+    const pinned = new Set(agents.filter((agent) => agent.zoneId === zone.id && pinnedLead(agent, agents, choice.freed)).map((agent) => agent.sessionId));
+    // The notes its stacks or clusters stand for, folded into them and not drawn: every member's, but a pinned lead's,
+    // which has no stack, and in clusters those of a unit whose every member is held in a card, which draws none here.
+    const clustered = zone.data.zone.layoutMode === 'clusters';
+    const folded = new Set(
+      stacksOf({ agents, zoneId: zone.id, pinned, links, shows })
+        .filter((stack) => !clustered || stack.members.some((id) => !held.has(id)))
+        .flatMap((stack) => stack.members.flatMap((id) => notes.get(id) ?? [])),
+    );
+    // It steps past what stays where it is, a sticky the user put along the top, as an arrange lays it out: never a
+    // folded note, which isn't drawn.
+    const zoneItems = [...itemNodes.values()].map((node) => node.data.item);
+    const rowItems = rowItemsOf(zone.data.zone, zoneItems);
+    const row = zoneTopRow(zone.data.zone, zoneItems, { width, origin, stays: (item) => !folded.has(itemNodes.get(item.id)!.id) });
     for (const item of rowItems) {
       const at = row.positions.get(item.id)!;
       drawn.set(itemNodes.get(item.id)!.id, { position: { x: origin.x + at.x, y: origin.y + at.y } });
@@ -157,7 +169,7 @@ export function withShelves(
       spacing: zone.data.zone.spacing,
       width,
       rowBottom: row.bottom,
-      pinned: new Set(agents.filter((agent) => agent.zoneId === zone.id && pinnedLead(agent, agents, choice.freed)).map((agent) => agent.sessionId)),
+      pinned,
       // Its shells, external sessions and agents being started: by id, so the row is the same however they are listed.
       heads: tiles.filter((node) => tileSubject(node.id)?.kind !== 'agent').map((node) => node.id).sort(),
       links,
@@ -168,15 +180,14 @@ export function withShelves(
     const places = new Map<string, { x: number; y: number; z?: number }>();
     // A cluster's tiles may be dragged, to lay it out by hand or move it; the head row's and a stack's may not.
     const draggable = new Set<string>();
-    let members: readonly (readonly string[])[];
     let data: Partial<ZoneNodeType['data']>;
     let size: { width: number; height: number };
     // How narrow what it holds can be laid out, for its resizer: worked out only while it shows, as a second layout.
     const sizing = zone.selected === true || zone.resizing === true || lanesDraft?.zoneId === zone.id;
     let leastWidth = 0;
     if (zone.data.zone.layoutMode === 'clusters') {
-      // The helpers a huddle holds in its card have no tiles: they count toward its unit, but its outline frames only
-      // the tiles drawn, never slots for them. Held as the board's tiles have it, from every agent.
+      // The helpers a huddle holds in its card have no tiles: they count toward its unit's stage and needs-you, but take
+      // no slot, and a unit that draws one tile has no outline or label. Held as the board's tiles have it, from every agent.
       const styled = { ...common, held, style: clusterStyle, places: clusterPlacesOf(zone.data.zone, clusterStyle) };
       const layout = layoutClusters(styled);
       if (sizing) leastWidth = layoutClusters({ ...styled, width: 0 }).size.width;
@@ -189,7 +200,6 @@ export function withShelves(
         }
       }
       const clusters = layout.clusters.map((cluster): DrawnCluster => ({ ...cluster, notes: noteCount(cluster.members) }));
-      members = clusters.map((cluster) => cluster.members);
       data = { clusters: { ...layout, clusters, origin, draft: null, relaid: (kept: ClusterPlaces) => layoutClusters({ ...styled, places: kept }) } };
       size = layout.size;
     } else {
@@ -200,7 +210,6 @@ export function withShelves(
       for (const place of layout.head) places.set(place.key, place);
       for (const place of layout.fan) places.set(place.key, { ...place, z: FAN_Z_INDEX });
       const stacks = layout.stacks.map((stack): DrawnStack => ({ ...stack, agents: stack.members.map((id) => byId.get(id)!), notes: noteCount(stack.members) }));
-      members = stacks.map((stack) => stack.members);
       data = { shelves: { ...layout, stacks, open, origin } };
       size = layout.size;
     }
@@ -212,7 +221,7 @@ export function withShelves(
       else drawn.set(node.id, { position: { x: origin.x + at.x, y: origin.y + at.y }, draggable: draggable.has(node.id), ...(at.z === undefined ? {} : { zIndex: at.z }) });
     }
     // The notes its stacks stand for are counted where they are drawn, and stay folded.
-    for (const ids of members) for (const id of ids) for (const note of notes.get(id) ?? []) drawn.set(note, { hidden: true });
+    for (const note of folded) drawn.set(note, { hidden: true });
     // Let go, from its saved size, and measured at what it is drawn at: React Flow resizes from the measured size it is
     // handed, and a resize's changes can leave a size on the node after the one it saved, which a drag of one edge would
     // keep for the other side.
@@ -233,16 +242,54 @@ export function withShelves(
             height: Math.max(lanes.y + lanes.height, free.size > 0 && covers !== undefined ? covers.bottom - zone.position.y : 0),
           };
     const lanesArea = { area: lanes ?? { x: 0, y: 0, ...shown }, fits: { width: leastWidth, height: size.height } };
+    // Shelves span the width they are laid out at: only clusters are fitted narrower.
+    const fit = laidOutFit({ kept: zone.resizing === true || area !== null, tiles: tiles.length, size: clustered ? size : { width: Math.max(size.width, width), height: size.height }, origin, padding: zoneGrid(zone.data.zone.spacing).gaps.padding, row, rowItems, still: [...itemNodes.values()].filter((node) => !folded.has(node.id) && !row.positions.has(node.data.item.id)).map((node) => rotatedBounds(node.data.item, node.data.item.rotation)) });
     drawn.set(zone.id, {
       ...shown,
       measured: shown,
-      data: { ...zone.data, ...data, ...(sizing ? { fits, lanesArea } : {}) },
+      data: { ...zone.data, ...data, ...(sizing ? { fits, lanesArea } : {}), ...(fit === undefined ? {} : { fit }) },
     } as Partial<ZoneNodeType>);
   }
   return nodes.map((node) => {
     const change = drawn.get(node.id);
     return change === undefined ? node : ({ ...node, ...change } as BoardNode);
   });
+}
+
+/**
+ * The size a zone on shelves or in clusters is fitted to (`ZoneNodeType` `fit`): what its layout draws and its top row,
+ * and the stickies that stay where they were put, with its padding. Never narrower than a new zone (`DEFAULT_ZONE_SIZE`):
+ * its clusters wrap at its width, so a zone fitted round one cluster would stack each new one under it. Undefined while
+ * it is resized, and while it lays out no tile, so an empty zone keeps the room it was given to start agents in; and for
+ * a zone with a lanes area of its own, sized by its corners, whose free area outside it is the user's.
+ */
+function laidOutFit({
+  kept,
+  tiles,
+  size,
+  origin,
+  padding,
+  row,
+  rowItems,
+  still,
+}: {
+  /** Being resized, or with a lanes area of its own: kept at its size. */
+  kept: boolean;
+  tiles: number;
+  size: { width: number; height: number };
+  origin: { x: number; y: number };
+  padding: number;
+  row: TopRow;
+  rowItems: readonly BoardItem[];
+  still: readonly Rect[];
+}): { width: number; height: number } | undefined {
+  if (kept || tiles === 0) return undefined;
+  const rowRects = rowItems.map((item) => ({ ...item, x: origin.x + row.positions.get(item.id)!.x, y: origin.y + row.positions.get(item.id)!.y }));
+  const rects = [...rowRects, ...still];
+  return {
+    width: Math.max(DEFAULT_ZONE_SIZE.width, size.width, ...rects.map((rect) => rect.x + rect.width + padding)),
+    height: Math.max(MIN_ZONE_SIZE.height, size.height, ...rects.map((rect) => rect.y + rect.height + padding)),
+  };
 }
 
 /**
@@ -320,7 +367,7 @@ export function clusterTileMoved(zone: ZoneNodeType, tileId: string, to: { x: nu
   if (centre.x < area.x || centre.y < area.y || centre.x > area.x + Math.max(area.width, view.size.width) || centre.y > area.y + Math.max(area.height, view.size.height)) return 'outside';
   const at = { x: to.x - view.origin.x, y: to.y - view.origin.y };
   // A lone tile is its cluster, a huddle holding its helpers too: dragging it moves the cluster.
-  if (cluster.tiles.length === 1) {
+  if (cluster.solo) {
     const tile = cluster.tiles[0]!;
     if (Math.round(at.x) === tile.x && Math.round(at.y) === tile.y) return null;
     return droppedCluster(view, places, cluster.key, { x: cluster.x + at.x - tile.x, y: cluster.y + at.y - tile.y });

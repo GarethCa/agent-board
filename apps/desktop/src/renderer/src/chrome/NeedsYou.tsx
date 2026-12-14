@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Agent, Board } from '@agent-board/daemon/protocol';
+import { toastPresses } from './toast-press';
 import { ChevronDown, ChevronUp, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react';
 import { StatusGlyph } from '../board/StatusMark';
 import { useSimplified } from '../design';
@@ -13,6 +14,7 @@ import { useMenuBarAction } from '../keys/menu-bar-bridge';
 import type { PaneSide } from '../master/use-master-panel';
 import { ElsewhereButton } from '../inbox/OtherBoards';
 import type { NeedsYouHere } from '../inbox/needs-you-here';
+import { triageActive } from '../inbox/triage';
 
 export interface NeedsYouProps {
   agents: readonly Agent[];
@@ -57,6 +59,13 @@ const pillWords = (count: number): string => (count === 0 ? 'Nothing needs you' 
  */
 export function NeedsYou({ agents, needs, onOpen, onOpenBoard, onSettings, onMaster, onNeedsYou, pane }: NeedsYouProps) {
   const [open, setOpen] = useState(false);
+  // A press on a toast (an Undo) is noted as it starts, so the popover stays open for it.
+  const [presses] = useState(toastPresses);
+  useEffect(() => {
+    const note = (event: PointerEvent) => presses.note(event.target);
+    document.addEventListener('pointerdown', note, true);
+    return () => document.removeEventListener('pointerdown', note, true);
+  }, [presses]);
   const count = needs.here;
   const simplified = useSimplified();
   const [usageOnBoard] = useUsageOnBoard();
@@ -87,6 +96,14 @@ export function NeedsYou({ agents, needs, onOpen, onOpenBoard, onSettings, onMas
           aria-label="Needs you"
           align="end"
           className="needs-you-popover"
+          // Inside a triage run, Esc leaves the run (its own key), and only the next one closes the popover.
+          onEscapeKeyDown={(event) => {
+            if (triageActive()) event.preventDefault();
+          }}
+          // A dismissal's or an accept's Undo is on a toast, outside the popover: pressing it keeps the list open.
+          onInteractOutside={(event) => {
+            if (presses.keepsOpen(event.target)) event.preventDefault();
+          }}
           content={
             <Inbox
               agents={needs.agents}

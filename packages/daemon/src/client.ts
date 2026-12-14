@@ -13,6 +13,20 @@ export class DaemonRpcError extends Error {
   }
 }
 
+/**
+ * The connection ended, from either side, before the call was answered. Unless `unsent`, the daemon may or may not have
+ * done the call: only one that is safe to repeat may be made again.
+ */
+export class DaemonClosedError extends Error {
+  /** The connection had ended before the call was written, so the daemon never saw it. */
+  readonly unsent: boolean;
+
+  constructor(unsent = false) {
+    super('daemon connection closed');
+    this.unsent = unsent;
+  }
+}
+
 export interface DaemonClient {
   call<M extends DaemonMethod>(
     method: M,
@@ -66,7 +80,7 @@ export async function connectDaemon(socketPath: string): Promise<DaemonClient> {
   let failure: Error | undefined;
   const closed = new Promise<void>((resolve) => {
     socket.on('close', () => {
-      for (const call of pending.values()) call.reject(failure ?? new Error('daemon connection closed'));
+      for (const call of pending.values()) call.reject(failure ?? new DaemonClosedError());
       pending.clear();
       resolve();
     });
@@ -80,7 +94,7 @@ export async function connectDaemon(socketPath: string): Promise<DaemonClient> {
 
   return {
     call(method, ...params) {
-      if (socket.destroyed) return Promise.reject(failure ?? new Error('daemon connection closed'));
+      if (socket.destroyed) return Promise.reject(failure ?? new DaemonClosedError(true));
       const id = nextId++;
       return new Promise((resolve, reject) => {
         pending.set(id, { resolve: resolve as (result: unknown) => void, reject });
@@ -216,5 +230,155 @@ export function createDaemonLink(options: EnsureDaemonOptions): DaemonLink {
         () => {},
       );
     },
+  };
+}
+
+/** How a client rides out a daemon that is restarting, or whose socket is briefly gone. */
+export interface DaemonRetry {
+  /** How long it keeps trying, from the first failure, before it gives up. */
+  budgetMs: number;
+  /** The first wait between tries, doubled after each one up to `maxDelayMs`. */
+  firstDelayMs: number;
+  maxDelayMs: number;
+}
+
+/** What the agent-board CLI and MCP server retry by. A test shortens it, so that giving up takes no 30 seconds. */
+export const DAEMON_RETRY: DaemonRetry = { budgetMs: 30_000, firstDelayMs: 250, maxDelayMs: 2_000 };
+
+/**
+ * The socket errors of a daemon that is restarting: its socket file not there yet (`ENOENT`), nothing listening on it
+ * (`ECONNREFUSED`), or the connection cut under a write (`ECONNRESET`, `EPIPE`). Any other error (a sandbox's `EPERM`,
+ * say) won't go away by waiting.
+ */
+const DROPPED_CODES = new Set(['ENOENT', 'ECONNREFUSED', 'ECONNRESET', 'EPIPE']);
+
+/** Whether `error` says the daemon is away for now: its socket missing or refused, or the connection dropped. */
+export function isDaemonDropped(error: unknown): boolean {
+  if (error instanceof DaemonClosedError) return true;
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && DROPPED_CODES.has(code);
+}
+
+/** No daemon answered on the socket for the whole of a retry budget. `cause` is the last failure. */
+export class DaemonUnreachableError extends Error {
+  readonly socketPath: string;
+  readonly budgetMs: number;
+  /** The last failure's error code (`ENOENT`, `ECONNREFUSED`, …), or `closed` for a connection that dropped. */
+  readonly reason: string;
+
+  constructor(socketPath: string, budgetMs: number, cause: unknown) {
+    const code = (cause as { code?: unknown } | null)?.code;
+    const reason = typeof code === 'string' ? code : 'closed';
+    super(`no agent-board daemon answered at ${socketPath} for ${Math.round(budgetMs / 1000)} s (${reason})`, { cause });
+    this.socketPath = socketPath;
+    this.budgetMs = budgetMs;
+    this.reason = reason;
+  }
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Connects to a daemon's socket, trying again while it is missing or refuses (a restarting daemon removes it, then
+ * listens again) until `deadline`. Throws `DaemonUnreachableError` then, and any other failure at once.
+ */
+export async function connectDaemonRetrying(
+  socketPath: string,
+  retry: DaemonRetry = DAEMON_RETRY,
+  deadline: number = Date.now() + retry.budgetMs,
+): Promise<DaemonClient> {
+  for (let delay = retry.firstDelayMs; ; delay = Math.min(delay * 2, retry.maxDelayMs)) {
+    try {
+      return await connectDaemon(socketPath);
+    } catch (error) {
+      if (!isDaemonDropped(error)) throw error;
+      const left = deadline - Date.now();
+      if (left <= 0) throw new DaemonUnreachableError(socketPath, retry.budgetMs, error);
+      await sleep(Math.min(delay, left));
+    }
+  }
+}
+
+export interface ResilientClientOptions {
+  retry?: DaemonRetry;
+  /**
+   * Whether a call may be made again after its connection dropped before it was answered: the daemon may have done it
+   * already, so only a read, or a change the daemon knows by a key it was given, may.
+   */
+  safeToRepeat(method: DaemonMethod, params: unknown): boolean;
+}
+
+/**
+ * A client that rides out a restarting daemon: it connects as `connectDaemonRetrying` does, and a call whose connection
+ * drops reconnects and, if it is safe to repeat, is made again, for at most the retry budget from the drop. A call that
+ * isn't safe to repeat fails with the drop's `DaemonClosedError`, unless it was never sent, and the next call
+ * reconnects. Events reach `onEvent`
+ * listeners from whichever connection is current; those pushed while it reconnects are missed. `closed` resolves once
+ * `close` is called, after which nothing reconnects.
+ */
+export async function connectResilient(socketPath: string, options: ResilientClientOptions): Promise<DaemonClient> {
+  const retry = options.retry ?? DAEMON_RETRY;
+  const listeners = new Set<(event: DaemonEvent) => void>();
+  const attach = (client: DaemonClient): DaemonClient => {
+    client.onEvent((event) => {
+      for (const listener of listeners) listener(event);
+    });
+    return client;
+  };
+  let current = attach(await connectDaemonRetrying(socketPath, retry));
+  let reconnecting: Promise<DaemonClient> | undefined;
+  let closing = false;
+  let markClosed = () => {};
+  const closed = new Promise<void>((resolve) => (markClosed = resolve));
+
+  /** A live connection in place of `dropped`: one made already if another call got there first. */
+  const reconnect = (dropped: DaemonClient, deadline: number): Promise<DaemonClient> => {
+    if (current !== dropped) return Promise.resolve(current);
+    reconnecting ??= connectDaemonRetrying(socketPath, retry, deadline).then(
+      (client) => {
+        reconnecting = undefined;
+        if (closing) {
+          client.close();
+          throw new DaemonClosedError();
+        }
+        current = attach(client);
+        return client;
+      },
+      (error: unknown) => {
+        reconnecting = undefined;
+        throw error;
+      },
+    );
+    return reconnecting;
+  };
+
+  const call = async (method: DaemonMethod, params: unknown): Promise<unknown> => {
+    let deadline: number | undefined;
+    for (;;) {
+      const client = current;
+      try {
+        return await (client.call as (method: DaemonMethod, params?: unknown) => Promise<unknown>)(method, params);
+      } catch (error) {
+        if (closing || !(error instanceof DaemonClosedError)) throw error;
+        // Dropped once sent, a call the daemon may have done already fails, saying so; the next call reconnects.
+        if (!error.unsent && !options.safeToRepeat(method, params)) throw error;
+        deadline ??= Date.now() + retry.budgetMs;
+        await reconnect(client, deadline);
+      }
+    }
+  };
+
+  return {
+    call: ((method: DaemonMethod, ...params: unknown[]) => call(method, params[0])) as DaemonClient['call'],
+    onEvent(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    close() {
+      closing = true;
+      current.close();
+      markClosed();
+    },
+    closed,
   };
 }

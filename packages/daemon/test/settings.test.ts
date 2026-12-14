@@ -108,6 +108,46 @@ describe('the weekly usage a crew holds at', () => {
   });
 });
 
+describe('the stuck watch', () => {
+  it('watches every kind of stall until it is changed: not moving 20 minutes, a prompt 15, a run ended 5', () => {
+    expect(setup().settings.get().stuckWatch).toEqual({
+      notMoving: { on: true, minutes: 20 },
+      promptWaiting: { on: true, minutes: 15 },
+      runEnded: { on: true, minutes: 5 },
+    });
+  });
+
+  it('changes only the kinds and fields given, and keeps them past a restart', () => {
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    onTestFinished(() => db.close());
+    const settings = createSettings(db, () => {}, {});
+    const set = (params: object) => (settings.handlers<null>()['settings.set'] as (params: object, context: null) => unknown)(params, null);
+    set({ stuckWatch: { notMoving: { minutes: 45 }, promptWaiting: { on: false } } });
+    set({ stuckWatch: { runEnded: { on: false } } });
+    expect(createSettings(db, () => {}, {}).get().stuckWatch).toEqual({
+      notMoving: { on: true, minutes: 45 },
+      promptWaiting: { on: false, minutes: 15 },
+      runEnded: { on: false, minutes: 5 },
+    });
+  });
+
+  it.each([
+    [{ notMoving: { minutes: 0 } }, /stuckWatch.notMoving.minutes must be a whole number of minutes from 1 to 240/],
+    [{ promptWaiting: { minutes: 241 } }, /stuckWatch.promptWaiting.minutes must be/],
+    [{ runEnded: { minutes: 2.5 } }, /stuckWatch.runEnded.minutes must be/],
+    [{ notMoving: { on: 'yes' } }, /stuckWatch.notMoving.on must be true or false/],
+    [{ runEnded: { after: 5 } }, /stuckWatch.runEnded takes only on and minutes/],
+    [{ lost: { on: true } }, /stuckWatch has no kind lost/],
+    ['on', /stuckWatch must be an object/],
+  ])('refuses %j and keeps what it was', (value, refusal) => {
+    const { settings, set } = setup();
+    set({ stuckWatch: { notMoving: { minutes: 30 } } });
+    expect(() => set({ stuckWatch: value })).toThrow(refusal);
+    expect(settings.get().stuckWatch.notMoving).toEqual({ on: true, minutes: 30 });
+  });
+});
+
 describe('the clickable links setting', () => {
   it('is on until it is turned off, and stays as it was set', () => {
     const { settings, set } = setup();

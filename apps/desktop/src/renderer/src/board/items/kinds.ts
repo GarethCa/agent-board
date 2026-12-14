@@ -10,6 +10,7 @@ import {
   STEPS_CARD_SIZE,
   QUEUE_CARD_SIZE,
   TODO_CARD_SIZE,
+  SIMULATOR_TILE_SIZE,
   STICKY_COLORS,
   STICKY_SIZE,
   type BoardItemKind,
@@ -41,6 +42,8 @@ import { filledIn, inSlot, newShapeData, newTextData, shapeData, textData } from
 import { TextNode } from './TextNode';
 import { newTodoData } from './todo-view';
 import { TodoNode } from './TodoNode';
+import { SimulatorNode } from './SimulatorNode';
+import { simulatorData } from './simulator-tile';
 import { StagesNode } from './StagesNode';
 import { UnknownItemNode } from './UnknownItemNode';
 
@@ -205,6 +208,15 @@ export const ITEM_KINDS: Record<BoardItemKind, ItemKind> = {
     newData: () => ({ ...newTodoData() }),
     editOnCreate: true,
     minimapColor: () => 'var(--todo)',
+  },
+  // Made from the toolbar's More to add and a zone's New simulator, each with its device: see `simulatorData`.
+  simulator: {
+    label: ITEM_KIND_LABELS.simulator,
+    node: SimulatorNode,
+    size: SIMULATOR_TILE_SIZE,
+    newData: () => ({ ...simulatorData(undefined) }),
+    editOnCreate: false,
+    minimapColor: () => 'var(--accent)',
   },
   // The daemon's, made as a crew starts: none is made from the board's menus.
   crew: {

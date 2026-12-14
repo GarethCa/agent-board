@@ -53,8 +53,8 @@ describe('the one thing a huddle asks for', () => {
 
 describe('the huddle’s face', () => {
   it('heads with its issue and the issue’s title, and says what its chat is working to', () => {
-    const face = huddleFace(chat('running', { status: status('Builder is adding the watch settings') }), [helper('builder', 'running', { role: 'implementer' })], SHOWS);
-    expect(face).toMatchObject({ ticketId: 'ACME-726', title: 'Huddles', ask: 'working', word: 'Working', flat: false, line: 'Builder is adding the watch settings', button: undefined });
+    const face = huddleFace(chat('running', { status: status('Builder is adding the watch settings') }), [helper('builder', 'idle', { role: 'implementer' })], SHOWS);
+    expect(face).toMatchObject({ ticketId: 'ACME-726', title: 'Huddles', ask: 'working', word: 'Builder working', flat: false, line: 'Builder is adding the watch settings', button: undefined });
   });
 
   it('falls back to the chat’s name with no issue, which a rename then changes', () => {
@@ -67,13 +67,14 @@ describe('the huddle’s face', () => {
 
   it('works while a helper does, though its chat sits idle', () => {
     const face = huddleFace(chat('idle', { status: null, lastMessage: null }), [helper('builder', 'running', { status: status('Writing the tests') })], SHOWS);
-    expect(face).toMatchObject({ ask: 'working', word: 'Working', flat: false, line: 'builder: Writing the tests' });
+    expect(face).toMatchObject({ ask: 'working', word: 'Builder working', flat: false, line: 'Writing the tests' });
+    expect(face.speaker.sessionId).toBe('builder');
   });
 
   it('rolls a helper’s question up into the huddle, and opens that helper', () => {
     const builder = helper('builder', 'waiting', { ask, lastMessage: 'Retry for two minutes or five?' });
     const face = huddleFace(chat('running'), [builder], SHOWS);
-    expect(face).toMatchObject({ ask: 'needs-you', word: 'Needs you', flat: false, line: 'Its builder asks: Retry for two minutes or five?', needsYouNow: true });
+    expect(face).toMatchObject({ ask: 'needs-you', word: 'Builder needs you', flat: false, line: 'Retry for two minutes or five?', needsYouNow: true });
     expect(face.button).toEqual({ kind: 'open', label: 'Answer', prominent: true });
     expect(face.asker.sessionId).toBe('builder');
   });
@@ -146,7 +147,7 @@ describe('the huddle’s face', () => {
   });
 
   it('reads a chat a restart stopped as asleep, as a paused one: Stopped, with a plain Wake, asking nothing', () => {
-    const face = huddleFace(chat('stopped-by-restart'), [helper('builder', 'idle')], SHOWS);
+    const face = huddleFace(chat('stopped-by-restart'), [helper('builder', 'hibernated')], SHOWS);
     expect(face).toMatchObject({ ask: 'working', word: 'Stopped', wordKind: 'rest', line: expect.stringMatching(/^Stopped by a restart · (just now|\d+ (min|h|d) ago)$/), button: { kind: 'wake', label: 'Wake', prominent: false } });
   });
 
@@ -266,18 +267,19 @@ describe('a helper’s ask on its huddle’s tile', () => {
   it('names the helper who asks by its role, with what it asks, and Answer opens that helper', () => {
     const reviewer = helper('lens', 'waiting', { role: 'reviewer', ask, lastMessage: 'Keep the old order after a reload?' });
     const rolled = huddleAsk(chat('running'), [helper('builder', 'running'), reviewer], SHOWS);
-    expect(rolled).toMatchObject({ word: 'Needs you', dot: true, line: 'Its reviewer asks: Keep the old order after a reload?', button: { kind: 'open', label: 'Answer', prominent: true }, needsYouNow: true });
+    expect(rolled).toMatchObject({ word: 'Reviewer needs you', dot: true, line: 'Keep the old order after a reload?', button: { kind: 'open', label: 'Answer', prominent: true }, needsYouNow: true });
     expect(rolled?.asker.sessionId).toBe('lens');
   });
 
   it('calls a design helper its designer, and any other its builder', () => {
     const designer = helper('pen', 'waiting', { roleName: 'Designer', ask, lastMessage: 'Which mock?' });
-    expect(huddleAsk(chat('running'), [designer], SHOWS)?.line).toBe('Its designer asks: Which mock?');
-    expect(huddleAsk(chat('running'), [helper('b', 'waiting', { ask, lastMessage: 'Which file?' })], SHOWS)?.line).toBe('Its builder asks: Which file?');
+    expect(huddleAsk(chat('running'), [designer], SHOWS)).toMatchObject({ word: 'Designer needs you', line: 'Which mock?' });
+    expect(huddleAsk(chat('running'), [helper('b', 'waiting', { ask, lastMessage: 'Which file?' })], SHOWS)).toMatchObject({ word: 'Builder needs you', line: 'Which file?' });
   });
 
-  it('is none while no helper needs the user, or while the chat itself does, whose own ask its tile shows', () => {
-    expect(huddleAsk(chat('running'), [helper('builder', 'running')], SHOWS)).toBeUndefined();
+  it('is none for a chat with no helpers, a crew where no one works, or while the chat itself asks, whose own ask its tile shows', () => {
+    expect(huddleAsk(chat('running'), [], SHOWS)).toBeUndefined();
+    expect(huddleAsk(chat('hibernated'), [helper('builder', 'hibernated')], SHOWS)).toBeUndefined();
     expect(huddleAsk(chat('waiting', { ask }), [helper('builder', 'waiting', { ask })], SHOWS)).toBeUndefined();
   });
 
@@ -296,6 +298,80 @@ describe('a helper’s ask on its huddle’s tile', () => {
 
   it('keeps its needs-you look off once the helper was seen', () => {
     expect(huddleAsk(chat('running'), [helper('builder', 'waiting', { ask, seen: true })], SHOWS)?.needsYouNow).toBe(false);
+  });
+});
+
+describe('a crew’s state on its huddle’s tile', () => {
+  const EARLIER = '2026-11-14T08:50:00.000Z';
+  const LATER = '2026-11-14T08:59:00.000Z';
+  const reviewer = (state: AgentState, fields: Partial<Agent> = {}) => helper('lens', state, { role: 'reviewer', reviewOf: 'chat', stateSince: LATER, ...fields });
+
+  it('works while its reviewer does, though its chat is paused, saying who, and speaks for the reviewer', () => {
+    const rolled = huddleAsk(chat('hibernated', { status: status('Opened #648.') }), [reviewer('running', { status: status('Reading the diff: 4 of 9 files') })], SHOWS);
+    expect(rolled).toMatchObject({ word: 'Reviewer working', wordKind: 'run', dot: false, line: 'Reading the diff: 4 of 9 files', awake: true });
+    expect(rolled?.speaker.sessionId).toBe('lens');
+  });
+
+  it('counts its workers when more than one works, with the line of the one that started last, by its role', () => {
+    const team = [reviewer('running', { status: status('Re-checking the retry logic') })];
+    const rolled = huddleAsk(chat('running', { stateSince: EARLIER, status: status('Fixing the two findings') }), team, SHOWS);
+    expect(rolled).toMatchObject({ word: '2 working', wordKind: 'run', line: 'Reviewer: Re-checking the retry logic' });
+    const builderLast = huddleAsk(chat('running', { stateSince: '2026-11-14T09:00:00.000Z', status: status('Fixing the two findings') }), team, SHOWS);
+    expect(builderLast).toMatchObject({ word: '2 working', line: 'Builder: Fixing the two findings' });
+    expect(builderLast?.speaker.sessionId).toBe('chat');
+  });
+
+  it('names a lead chat that works its lead', () => {
+    expect(huddleAsk(chat('running', { chatKind: 'lead' }), [helper('builder', 'idle')], SHOWS)?.word).toBe('Lead working');
+  });
+
+  it('is paused only when its whole crew is: the chat’s own word, line and frost', () => {
+    expect(huddleAsk(chat('hibernated'), [reviewer('hibernated')], SHOWS)).toBeUndefined();
+    expect(huddleFace(chat('hibernated', { status: status('Opened #648.') }), [reviewer('hibernated')], SHOWS)).toMatchObject({ word: 'Paused', line: 'Wake starts it where it left off.', helperAwake: false });
+  });
+
+  it('never lends a helper with nothing to say yet its paused chat’s line', () => {
+    const fresh = reviewer('running', { status: null });
+    const rolled = huddleAsk(chat('hibernated', { status: status('Waiting for review') }), [fresh], SHOWS);
+    expect(rolled).toMatchObject({ word: 'Reviewer working', line: 'Just started.' });
+    expect(rolled?.speaker.sessionId).toBe('lens');
+  });
+
+  it('with two at work, speaks for the last to start that has a line, never crediting the paused chat', () => {
+    const said = helper('builder', 'running', { role: 'implementer', stateSince: EARLIER, status: status('A line') });
+    const rolled = huddleAsk(chat('hibernated'), [said, reviewer('running', { status: null })], SHOWS);
+    expect(rolled).toMatchObject({ word: '2 working', line: 'Builder: A line' });
+    expect(rolled?.speaker.sessionId).toBe('builder');
+    const neither = huddleAsk(chat('hibernated'), [{ ...said, status: null }, reviewer('running', { status: null })], SHOWS);
+    expect(neither).toMatchObject({ word: '2 working', line: 'Reviewer: Just started.' });    const named = huddleAsk(chat('hibernated'), [{ ...said, status: status('Builder is adding the settings') }, reviewer('running', { status: null })], SHOWS);
+    expect(named).toMatchObject({ word: '2 working', line: 'Builder is adding the settings' });
+  });
+
+  it('is not paused while a helper is live at its prompt: that helper speaks, unfrosted, with its status', () => {
+    const designer = helper('designer', 'idle', { roleName: 'designer', ledBy: null, stateSince: LATER, status: status('Three options drawn') });
+    const rolled = huddleAsk(chat('hibernated'), [designer], SHOWS);
+    expect(rolled).toMatchObject({ word: 'Designer idle', wordKind: 'rest', crew: true, line: 'Three options drawn', awake: true, status: 'done' });
+    expect(rolled?.speaker.sessionId).toBe('designer');
+    expect(huddleStatus(rolled!, 'paused')).toBe('done');
+  });
+
+  it('is paused when its only live helper is a reviewer waiting on the paused chat, as that reviewer’s own status says', () => {
+    expect(huddleAsk(chat('hibernated'), [reviewer('idle')], SHOWS)).toBeUndefined();
+    expect(huddleFace(chat('hibernated'), [reviewer('idle')], SHOWS)).toMatchObject({ word: 'Paused', helperAwake: false });
+  });
+
+  it('keeps its paused chat’s Wake while its crew works', () => {
+    expect(huddleAsk(chat('hibernated'), [reviewer('running')], SHOWS)?.button).toMatchObject({ kind: 'wake', label: 'Wake' });
+  });
+
+  it('says which helper needs you, with what it asks, and stays awake for it', () => {
+    const rolled = huddleAsk(chat('running'), [reviewer('waiting', { ask, lastMessage: 'Two minutes or five?' })], SHOWS);
+    expect(rolled).toMatchObject({ word: 'Reviewer needs you', dot: true, line: 'Two minutes or five?', awake: true });
+    expect(rolled?.speaker.sessionId).toBe('lens');
+  });
+
+  it('keeps a chat alone in its own words', () => {
+    expect(huddleFace(chat('running'), [], SHOWS).word).toBe('Working');
   });
 });
 
@@ -408,7 +484,7 @@ describe('a helper’s icon', () => {
   });
 });
 
-describe('a huddle’s crew row', () => {
+describe('a huddle’s crew on its card’s top edge', () => {
   const icon = (name: string, state: HelperIcon['state'], fields: Partial<HelperIcon> = {}): HelperIcon => {
     const word = { you: 'Needs you', working: 'Working', done: 'Done', failed: 'Failed', sleep: 'Idle' }[state];
     return { sessionId: name, harness: 'claude', kind: 'build', state, title: '', name, word, line: word, ...fields };
@@ -416,43 +492,30 @@ describe('a huddle’s crew row', () => {
   const names = (icons: readonly HelperIcon[]) => icons.map((each) => each.name);
 
   it('puts who needs you first, then failed, working, idle and done, each state in the helpers’ own order', () => {
-    const row = crewRow([icon('a', 'done'), icon('b', 'working'), icon('c', 'sleep'), icon('d', 'you'), icon('e', 'failed'), icon('f', 'working')], { button: false });
+    const row = crewRow([icon('a', 'done'), icon('b', 'working'), icon('c', 'sleep'), icon('d', 'you'), icon('e', 'failed'), icon('f', 'working')], 10);
     expect(names([...row.shown, ...row.folded])).toEqual(['d', 'e', 'b', 'f', 'c', 'a']);
   });
 
-  it('draws up to three robots, and past that two and a "+N" for the rest', () => {
-    expect(crewRow([icon('a', 'working'), icon('b', 'working'), icon('c', 'working')], { button: false })).toMatchObject({ folded: [] });
-    expect(names(crewRow([icon('a', 'working'), icon('b', 'working'), icon('c', 'working')], { button: false }).shown)).toEqual(['a', 'b', 'c']);
-    const four = crewRow([icon('a', 'working'), icon('b', 'working'), icon('c', 'working'), icon('d', 'done')], { button: false });
+  it('draws every robot while they fit its room, and past that one fewer than the room and a "+N" for the rest', () => {
+    const three = [icon('a', 'working'), icon('b', 'working'), icon('c', 'working')];
+    expect(crewRow(three, 3)).toMatchObject({ folded: [] });
+    expect(names(crewRow(three, 3).shown)).toEqual(['a', 'b', 'c']);
+    const four = crewRow([...three, icon('d', 'done')], 3);
     expect(names(four.shown)).toEqual(['a', 'b']);
     expect(names(four.folded)).toEqual(['c', 'd']);
   });
 
-  it('draws up to two beside a button, and past that one and a "+N"', () => {
-    expect(names(crewRow([icon('a', 'working'), icon('b', 'working')], { button: true }).shown)).toEqual(['a', 'b']);
-    const three = crewRow([icon('a', 'working'), icon('b', 'working'), icon('c', 'working')], { button: true });
-    expect(names(three.shown)).toEqual(['a']);
-    expect(three.folded).toHaveLength(2);
-  });
-
-  it('drops to one robot and a "+N" when even that does not fit its line', () => {
-    const tight = crewRow([icon('a', 'working'), icon('b', 'done')], { button: false, tight: true });
-    expect(names(tight.shown)).toEqual(['a']);
-    expect(names(tight.folded)).toEqual(['b']);
-    expect(crewRow([icon('a', 'working')], { button: true, tight: true }).folded).toEqual([]);
-  });
-
   it('turns its "+N" orange only when a helper it holds needs you', () => {
     const helpers = [icon('a', 'working'), icon('b', 'working'), icon('c', 'working'), icon('d', 'done')];
-    expect(crewRow(helpers, { button: false }).foldedAsks).toBe(false);
-    expect(crewRow([icon('x', 'you'), ...helpers], { button: false }).foldedAsks).toBe(false);
-    expect(crewRow([icon('x', 'you'), icon('y', 'you'), icon('z', 'you'), icon('w', 'you')], { button: false }).foldedAsks).toBe(true);
+    expect(crewRow(helpers, 3).foldedAsks).toBe(false);
+    expect(crewRow([icon('x', 'you'), ...helpers], 3).foldedAsks).toBe(false);
+    expect(crewRow([icon('x', 'you'), icon('y', 'you'), icon('z', 'you'), icon('w', 'you')], 3).foldedAsks).toBe(true);
   });
 
   it('names every helper and its state for a screen reader, in the order it draws them', () => {
-    const row = crewRow([icon('Designer', 'done'), icon('Reviewer', 'working'), icon('Builder', 'you'), icon('Docs writer', 'sleep')], { button: false });
+    const row = crewRow([icon('Designer', 'done'), icon('Reviewer', 'working'), icon('Builder', 'you'), icon('Docs writer', 'sleep')], 10);
     expect(row.label).toBe('4 helpers: Builder needs you, Reviewer working, Docs writer idle, Designer done');
-    expect(crewRow([icon('Builder', 'working')], { button: false }).label).toBe('1 helper: Builder working');
+    expect(crewRow([icon('Builder', 'working')], 10).label).toBe('1 helper: Builder working');
   });
 
   it('says on hover a helper’s name, state and line, the line only when it says more', () => {

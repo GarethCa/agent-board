@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HuddleWatch, HuddleWatchNews } from '@agent-board/daemon/protocol';
-import { untoldNews, watchIcons, watchLine, watchesOn } from './huddle-watch-view';
+import { focusBackOnClose, untoldNews, watchIcons, watchLine, watchesOn } from './huddle-watch-view';
 
 const AT = '2026-11-14T09:00:00.000Z';
 const off = { tile: false, chat: false };
@@ -135,5 +135,30 @@ describe("the card's line from its watches", () => {
 
   it('lists the watches that are on in their order', () => {
     expect(watchesOn(watchOf({ settings: settings({ checks: both, reviews: { tile: false, chat: true } }) }))).toEqual(['reviews', 'checks']);
+  });
+});
+
+describe('the Watches sheet under ⋯, as it closes', () => {
+  const body = { tag: 'body' };
+  const terminal = { tag: 'textarea' };
+  const composer = { tag: 'textarea' };
+
+  it('gives the focus back to ⋯ when Esc closed it, the focus gone from the sheet with it', () => {
+    expect(focusBackOnClose({ pressedOutside: false, active: body, body })).toBe(true);
+    expect(focusBackOnClose({ pressedOutside: false, active: null, body })).toBe(true);
+  });
+
+  it('leaves the focus in the terminal or composer a click outside put it in', () => {
+    expect(focusBackOnClose({ pressedOutside: true, active: terminal, body })).toBe(false);
+    expect(focusBackOnClose({ pressedOutside: true, active: composer, body })).toBe(false);
+  });
+
+  it("doesn't take the focus to ⋯ after a click on the board or anything else that takes none, as a menu's own button wouldn't", () => {
+    expect(focusBackOnClose({ pressedOutside: true, active: body, body })).toBe(false);
+    expect(focusBackOnClose({ pressedOutside: true, active: null, body })).toBe(false);
+  });
+
+  it('leaves the focus where it already went when Esc closed it from outside the sheet', () => {
+    expect(focusBackOnClose({ pressedOutside: false, active: composer, body })).toBe(false);
   });
 });

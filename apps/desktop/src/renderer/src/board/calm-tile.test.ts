@@ -235,7 +235,11 @@ describe('huddleCalmFace', () => {
     expect(huddleCalmFace(face, own({}))).toEqual(face);
   });
 
+  it("takes its crew's word, never dropping its button, while its crew works", () => {
+    expect(huddleCalmFace(face, own({ wordKind: 'run', word: 'Reviewer working' }))).toEqual({ status: 'working', word: 'Reviewer working', line: 'Its own line', action: face.action });
+  });
+
   it("drops the chat's word, never its button, when the huddle's status differs from the chat's", () => {
-    expect(huddleCalmFace(face, own({ wordKind: 'run', word: 'Working' }))).toEqual({ status: 'working', line: 'Its own line', action: face.action });
+    expect(huddleCalmFace(face, own({ wordKind: 'failed', word: 'Failed' }))).toEqual({ status: 'problem', line: 'Its own line', action: face.action });
   });
 });

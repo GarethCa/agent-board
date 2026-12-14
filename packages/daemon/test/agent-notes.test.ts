@@ -11,6 +11,18 @@ describe('agentNoteSize', () => {
     expect(height).toBeLessThanOrEqual(220);
   });
 
+  it('makes room for an answer’s "You asked" line and edits bar: the board drew this one 299 px tall', () => {
+    const text =
+      '**3 fixes, and a cleaner layout**\n\n1. **Agents report to the daemon**, not the app.\n2. Nothing saves the board: **add a store**.\n3. Codex floats free: **the daemon runs it**.\n4. A **cleaner layout**, drawn on the right.';
+    const answer = (asked: string, edits = 0) => agentNoteSize(text, undefined, undefined, undefined, { asked, edits }).height;
+    expect(answer('Review this architecture: risks, gaps, alternatives.', 4)).toBeGreaterThanOrEqual(299);
+    expect(answer('Review this architecture: risks, gaps, alternatives.', 4)).toBeLessThanOrEqual(299 + 20);
+    // Each takes room of its own: a longer question a line more, edits a bar.
+    expect(answer('Why?')).toBeGreaterThan(agentNoteSize(text).height);
+    expect(answer('Review this architecture: risks, gaps, alternatives.')).toBeGreaterThan(answer('Why?'));
+    expect(answer('Why?', 1)).toBeGreaterThan(answer('Why?'));
+  });
+
   it('gives each of ten short lines a line of its own, with the tab and footer besides', () => {
     const text = Array.from({ length: 10 }, (_, index) => `Step ${index + 1} is done`).join('\n');
     expect(agentNoteSize(text).height).toBeGreaterThanOrEqual(70 + 10 * 17);

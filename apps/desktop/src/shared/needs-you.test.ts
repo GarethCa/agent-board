@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Agent, AgentAsk, AgentFlag, AgentState, PermissionPrompt, PlanSummary } from '@agent-board/daemon/protocol';
-import { heldPrompts, isProblem, rowTicks, stepsLeftWords, stepsWaitKey, stepsWaitLine, needsYou, needsYouEntries, needsYouSections, permissionWaitLine, problemKey, readyToAccept, stillReadyToAccept, secondsLeft, sinceText, sinceTextChangesIn, startSinceClock, toolSummary, unseenCount, waitLeft } from './needs-you';
+import { dismissal, heldPrompts, isProblem, needsYouEffort, type NeedsYouRowKind, rowTicks, stepsLeftWords, stepsWaitKey, stepsWaitLine, needsYou, needsYouEntries, needsYouEffortSections, needsYouSections, permissionWaitLine, problemKey, readyToAccept, stillReadyToAccept, secondsLeft, sinceText, sinceTextChangesIn, startSinceClock, toolSummary, unseenCount, waitLeft } from './needs-you';
 
 const agent = (sessionId: string, state: AgentState, fields: Partial<Agent> = {}): Agent => ({
   sessionId,
@@ -185,7 +185,7 @@ describe('the needs-you inbox', () => {
   });
 
   it('lists a scheduled run that needs you, but not a scheduled agent waiting for its next run', () => {
-    const schedule = { clockId: 'clock-1', cron: '@daily', prompt: 'Sweep', enabled: true, nextRunAt: '2026-10-10T00:00:00.000Z', lastRun: null, hibernates: false };
+    const schedule = { clockId: 'clock-1', cron: '@daily', prompt: 'Sweep', enabled: true, nextRunAt: '2026-10-10T00:00:00.000Z', lastRun: null, hibernates: false, startsFresh: false };
     const agents = [
       agent('between-runs', 'scheduled', { schedule }),
       agent('asking', 'needs-permission', { schedule, permissions: [prompt] }),
@@ -195,7 +195,7 @@ describe('the needs-you inbox', () => {
   });
 
   it("leaves out a clock's quiet runs, its agent hibernated or idle between them, and lists one its run flagged you from", () => {
-    const schedule = { clockId: 'clock-1', cron: '@hourly', prompt: 'Check Slack', enabled: true, nextRunAt: '2026-10-10T00:00:00.000Z', lastRun: null, hibernates: true };
+    const schedule = { clockId: 'clock-1', cron: '@hourly', prompt: 'Check Slack', enabled: true, nextRunAt: '2026-10-10T00:00:00.000Z', lastRun: null, hibernates: true, startsFresh: false };
     const agents = [
       agent('quiet', 'hibernated', { schedule, endedAt: '2026-10-09T10:01:00.000Z' }),
       agent('idle', 'scheduled', { schedule: { ...schedule, hibernates: false } }),
@@ -496,5 +496,92 @@ describe('a steps wait in words', () => {
     expect(stepsWaitKey(wait('steps', 2, 's1'))).toBe(stepsWaitKey(wait('steps', 1, 's2')));
     expect(stepsWaitKey(wait('todo', 0, 's1'))).not.toBe(stepsWaitKey(wait('todo', 0, 's2')));
     expect(stepsWaitKey(wait('steps', 2))).not.toBe(stepsWaitKey(wait('todo', 0)));
+  });
+});
+
+describe('what a request takes', () => {
+  const row = (kind: NeedsYouRowKind, fields: Partial<Agent> = {}) => ({ agent: agent('a', 'idle', fields), kind, since: '2026-10-09T10:00:00.000Z' });
+  const withRun: AgentFlag = { ...flag('user'), reason: 'gh auth expired', run: 'gh auth login' };
+
+  it.each<[NeedsYouRowKind, 'one' | 'read']>([
+    ['permission', 'one'],
+    ['asks', 'one'],
+    ['flagged', 'one'],
+    ['turn', 'one'],
+    ['todo', 'one'],
+    ['problem', 'one'],
+    ['done', 'one'],
+    ['plan', 'read'],
+    ['steps', 'read'],
+    ['accept', 'read'],
+  ])('takes a %s row as %s', (kind, effort) => {
+    expect(needsYouEffort(row(kind))).toBe(effort);
+  });
+
+  it('takes a flag or a problem that carries a command as a step outside the app', () => {
+    expect(needsYouEffort(row('flagged', { flag: withRun }))).toBe('out');
+    expect(needsYouEffort(row('problem', { state: 'failed', endedAt: '2026-10-09T10:01:00.000Z', flag: withRun }))).toBe('out');
+  });
+
+  it('goes by its kind when its command is on a request of another kind', () => {
+    expect(needsYouEffort(row('permission', { flag: withRun }))).toBe('one');
+    expect(needsYouEffort(row('plan', { flag: withRun }))).toBe('read');
+  });
+});
+
+describe('the needs-you list by what each request takes', () => {
+  const at = (minute: number) => `2026-10-09T10:${String(minute).padStart(2, '0')}:00.000Z`;
+  const pr = { number: 35, title: 'Tidy the docs', url: 'https://github.com/acme/app/pull/35', state: 'open', checks: 'passing' } as const;
+  const asking = (sessionId: string, minute: number) => agent(sessionId, 'waiting', { ask: { ...ask, id: sessionId, askedAt: at(minute) } });
+  const plan: PlanSummary = { id: 'p', version: 1, title: 'Split the cart', format: 'markdown', presentedAt: at(0), expiresAt: null, left: true, decision: null, author: 'agent', path: null };
+  const ids = (agents: Agent[], shows: 'explicit' | 'turns' = 'explicit', dismissed?: ReadonlySet<string>) =>
+    needsYouEffortSections(agents, shows, dismissed).map((section) => [section.id, section.title, section.rows.map((row) => `${row.agent.sessionId}:${row.kind}`)]);
+
+  it('puts one click first, then read then decide, then outside the app, each oldest first, with no empty section', () => {
+    expect(
+      ids([
+        asking('db', 9),
+        agent('docs', 'idle', { pullRequests: [{ ...pr }], finishedAt: at(2), workFinishedAt: at(2) }),
+        agent('crashed', 'failed', { endedAt: at(4), exitCode: 1 }),
+        agent('tests', 'needs-permission', { permissions: [{ ...prompt, requestedAt: at(7) }] }),
+        agent('gh', 'running', { flag: { ...flag('user', at(6)), run: 'gh auth login' } }),
+        agent('stuck', 'running', { flag: flag('user', at(3)) }),
+        agent('planner', 'waiting', { plan: { ...plan, presentedAt: at(5) } }),
+      ]),
+    ).toEqual([
+      ['one', 'One click', ['stuck:flagged', 'crashed:problem', 'tests:permission', 'db:asks']],
+      ['read', 'Read, then decide', ['docs:accept', 'planner:plan']],
+      ['out', 'Outside the app', ['gh:flagged']],
+    ]);
+    expect(ids([asking('db', 1)])).toEqual([['one', 'One click', ['db:asks']]]);
+  });
+
+  it('leaves out a dismissed failure and the done list, which is shown apart', () => {
+    const failed = agent('a', 'failed', { endedAt: at(1) });
+    expect(ids([failed], 'explicit', new Set([problemKey(failed)!]))).toEqual([]);
+    expect(ids([agent('shipped', 'idle', { alert: { id: 1, line: 'Merged.', link: null, at: at(1), banner: true, folded: 0 } })])).toEqual([]);
+  });
+
+  it('lists a finished turn as one click only when the setting says so', () => {
+    const turn = agent('t', 'waiting', { finishedAt: at(1) });
+    expect(ids([turn], 'turns')).toEqual([['one', 'One click', ['t:turn']]]);
+    expect(ids([turn])).toEqual([]);
+  });
+});
+
+describe('what Dismiss clears', () => {
+  const row = (kind: NeedsYouRowKind, fields: Partial<Agent> = {}, state: AgentState = 'running') => ({ agent: agent('a', state, fields), kind });
+
+  it("clears a flag to the user, and a failed agent's problem", () => {
+    expect(dismissal(row('flagged', { flag: flag('user') }))).toBe('flag');
+    expect(dismissal(row('problem', { endedAt: '2026-10-09T10:01:00.000Z' }, 'failed'))).toBe('problem');
+  });
+
+  it('offers none for a flag that goes only once answered, a stopped or stuck problem, or any other row', () => {
+    expect(dismissal(row('flagged', { flag: flag('user'), trustFolder: '/repo' }))).toBeUndefined();
+    expect(dismissal(row('flagged', { flag: flag('user'), undelivered: [{ what: 'A message', text: 'hi', reason: 'its prompt was busy' }] }))).toBeUndefined();
+    expect(dismissal(row('flagged', { flag: flag('orchestrator') }))).toBeUndefined();
+    expect(dismissal(row('problem', { endedAt: '2026-10-09T10:01:00.000Z' }, 'stopped-by-restart'))).toBeUndefined();
+    for (const kind of ['asks', 'permission', 'plan', 'accept', 'turn'] as const) expect(dismissal(row(kind, { flag: flag('user') }))).toBeUndefined();
   });
 });

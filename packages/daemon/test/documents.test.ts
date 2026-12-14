@@ -123,52 +123,28 @@ describe('documents an agent shows the user', () => {
     ]);
   });
 
-  it('keeps what the user changed until the agent is back at its prompt, then tells it all at once', async () => {
-    const busy = { started: false, reason: 'it is working', busy: true } as const;
-    let ready = false;
-    const { host, file, told, agent } = documents({ state: 'running', tell: () => (ready ? { started: true } : busy) });
+  it("keeps what the user changed in the agent's outbox at once, busy or not, a message each", async () => {
+    const { host, file, told } = documents({ state: 'running', tell: () => ({ started: true, queued: true }) });
     const { id } = host.show('s1', { path: file('plan.md', 'one\n') });
 
     host.save(id, 'two\n', 1);
     host.comment(id, 'Is two right?');
     await settle();
-    expect(told).toEqual([]);
-
-    Object.assign(agent, { state: 'idle' });
-    ready = true;
-    host.observe(agent);
-    await settle();
     expect(told).toEqual([
-      "[agent-board] The user edited plan.md (v2). The file is already changed; you don't need to apply this:\n- one\n+ two\n\n[agent-board] The user commented on plan.md (v2):\nIs two right?",
+      "[agent-board] The user edited plan.md (v2). The file is already changed; you don't need to apply this:\n- one\n+ two",
+      '[agent-board] The user commented on plan.md (v2):\nIs two right?',
     ]);
-
-    host.observe(agent);
-    await settle();
-    expect(told).toHaveLength(1);
   });
 
-  it('says a message it tells is typed only once the agent took it, not while it is busy', async () => {
-    let ready = false;
-    const { host, told, agent } = documents({ state: 'running', tell: () => (ready ? { started: true } : { started: false, reason: 'it is working', busy: true }) });
+  it('says a message it tells is kept once its outbox has it, and never when it could not be kept', async () => {
+    let keeps = true;
+    const { host } = documents({ state: 'running', tell: () => (keeps ? { started: true, queued: true } : { started: false, reason: 'the agent has been deleted' }) });
     let typed = 0;
-
     host.tell('s1', 'The user approved your plan.', () => typed++);
     await settle();
-    expect(typed).toBe(0);
-
-    // At its prompt, but the harness doesn't take it yet.
-    Object.assign(agent, { state: 'idle' });
-    host.observe(agent);
-    await settle();
-    expect(told).toEqual(['The user approved your plan.']);
-    expect(typed).toBe(0);
-
-    ready = true;
-    host.observe(agent);
-    await settle();
     expect(typed).toBe(1);
-
-    host.observe(agent);
+    keeps = false;
+    host.tell('s1', 'The user approved your plan.', () => typed++);
     await settle();
     expect(typed).toBe(1);
   });

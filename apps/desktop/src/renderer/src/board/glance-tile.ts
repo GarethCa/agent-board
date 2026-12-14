@@ -123,11 +123,12 @@ const HUDDLE_GLANCE: Partial<Record<HumanStatus, GlanceState>> = { working: 'wor
 export function huddleGlanceFace(face: GlanceFace, own: HuddleAsk): GlanceFace {
   const status = huddleStatus(own, face.status);
   // Ready to merge, New review and a merged Done read as done in Classic's word, whatever the chat does; news keeps the
-  // chat's own state, word and button, save that a working or failed chat reads so.
+  // chat's own state, word and button, save that a working or failed huddle reads so.
   if (huddleSaysDone(own)) return { status, state: 'done', level: GLANCE_LEVELS.done, word: own.word, line: own.line ?? face.line, action: null };
-  if (status === face.status) return { ...face, line: own.line ?? face.line };
+  // Its crew says who: "Reviewer working", "2 working", "Reviewer idle". The chat's own button stays (Wake, while it sleeps).
+  if (status === face.status && own.crew !== true) return { ...face, line: own.line ?? face.line };
   const state = HUDDLE_GLANCE[status] ?? face.state;
-  return { status, state, level: GLANCE_LEVELS[state], word: own.word, line: own.line ?? face.line, action: null };
+  return { status, state, level: GLANCE_LEVELS[state], word: own.word, line: own.line ?? face.line, action: face.action };
 }
 
 /** The first line of its last message with words in it, or null. */

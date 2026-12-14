@@ -122,7 +122,7 @@ describe('a message sent to an agent', () => {
     expect(setup.recorder.screenText(agent.sessionId)).toContain('my own dra');
   });
 
-  it('queued when the daemon stops, is kept for the user to send again after it starts, not lost', async () => {
+  it('queued when the daemon stops, is kept and typed once when its agent is back, not lost', async () => {
     const dataDir = tempDataDir();
     const home = tempDataDir();
     const first = await sendingDaemon({ dataDir, home, noSessionStart: true });
@@ -131,12 +131,14 @@ describe('a message sent to an agent', () => {
     expect(await first.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
     await first.daemon.stop();
 
+    // Kept in its outbox, nothing for the user to send again: typed once its agent is back.
     const second = await sendingDaemon({ dataDir, home });
-    expect((await second.client.call('agent.list'))[0]).toMatchObject({ undelivered: [{ what: 'A message', text: 'Also lint' }] });
+    expect((await second.client.call('agent.list'))[0]).toMatchObject({ messagesWaiting: 1, undelivered: [], flag: null });
     await second.client.call('session.attach', { sessionId: agent.sessionId });
-    await second.client.call('agent.resendUndelivered', { sessionId: agent.sessionId });
+    await second.client.call('agent.resume', { sessionId: agent.sessionId });
     await untilPrompt(second.recorder, agent.sessionId, 'Also lint');
-    await vi.waitFor(async () => expect((await second.client.call('agent.list'))[0]).toMatchObject({ undelivered: [] }));
+    await vi.waitFor(async () => expect((await second.client.call('agent.list'))[0]).toMatchObject({ messagesWaiting: 0, undelivered: [] }));
+    expect(prompts(second.recorder, agent.sessionId).filter((prompt) => prompt === 'Also lint')).toHaveLength(1);
   });
 
   it('from another agent mid-turn, waits in the database across a daemon restart, not lost', async () => {
@@ -173,14 +175,12 @@ describe('a message sent to an agent', () => {
     expect(await first.client.call('agent.answer', { sessionId: busy.sessionId, text: 'Then add a test' })).toMatchObject({ queued: false });
     await first.daemon.stop();
 
-    // Its harness held it in its own queue, which went with it: handed back, for the user to send again.
+    // Its harness held it in its own queue, which went with it: kept again in its outbox, typed once its session is back.
     const second = await sendingDaemon({ dataDir, home });
     const after = (await second.client.call('agent.list')).find((one) => one.sessionId === busy.sessionId);
-    expect(after).toMatchObject({ state: 'stopped-by-restart', undelivered: [{ what: 'A message', text: 'Then add a test' }] });
+    expect(after).toMatchObject({ state: 'stopped-by-restart', messagesWaiting: 1, undelivered: [] });
     await second.client.call('session.attach', { sessionId: busy.sessionId });
     await second.client.call('agent.resume', { sessionId: busy.sessionId });
-    await untilAgent(second.recorder, busy.sessionId, idle);
-    await second.client.call('agent.resendUndelivered', { sessionId: busy.sessionId });
     await untilPrompt(second.recorder, busy.sessionId, 'Then add a test');
     expect(prompts(second.recorder, busy.sessionId).filter((prompt) => prompt === 'Then add a test')).toHaveLength(1);
   }, 30_000);

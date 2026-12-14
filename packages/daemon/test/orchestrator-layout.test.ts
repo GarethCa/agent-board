@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { existsSync } from 'node:fs';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testing';
@@ -14,7 +15,7 @@ import { daemonPaths } from '../src/paths.ts';
 import { RULE_SETTLE_MS } from '../src/zone-rules.ts';
 import { lintLine, spareSlots } from '../src/zone-map.ts';
 import { tilesTop, TOP_ROW_MOST_WIDTH, topRow, topRowGap } from '../src/zone-top-row.ts';
-import { AGENT_NOTE_SIZE, BOARD_ERROR, CREW_CARD_SIZE, FOLDED_ZONE_SIZE, measuredText, RPC_ERROR, STICKY_SIZE, type Agent, type AgentUpdatedEvent, type ArrangeLayout, type BoardItem, type DaemonEvent, type DaemonMethod, type ExpandedBox, type MeasuredBox, type OverlapsFreedEvent, type Zone } from '../src/protocol.ts';
+import { AGENT_NOTE_SIZE, BOARD_ERROR, CREW_CARD_SIZE, FOLDED_ZONE_SIZE, measuredText, RPC_ERROR, STICKY_SIZE, type Agent, type AgentUpdatedEvent, type ArrangeLayout, type BoardItem, type DaemonEvent, type DaemonMethod, type ExpandedBox, type MeasuredBox, type OverlapsFreedEvent, type RemoveAsk, type Zone } from '../src/protocol.ts';
 import { connectTestClient, git, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 
 /** The gap between a Normal zone's top-row items. */
@@ -49,6 +50,17 @@ async function layoutDaemon({ gh }: { gh?: string } = {}) {
 /** `items` in the order a zone's top row puts them: made first, then by id (two made in the same millisecond). */
 const rowOrdered = <A extends Pick<BoardItem, 'createdAt' | 'id'>[]>(items: [...A]): A =>
   [...items].sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1)) as A;
+
+/** The remove ask the agent `sessionId` puts up next. */
+const seenAsks = new Set<string>();
+async function removeAskOf(setup: Setup, sessionId: string): Promise<RemoveAsk> {
+  const event = await setup.recorder.waitFor(
+    (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && e.agent.removeAsk != null && !seenAsks.has(e.agent.removeAsk.id),
+  );
+  const ask = event.agent.removeAsk!;
+  seenAsks.add(ask.id);
+  return ask;
+}
 
 /** Marks item `id` as made by the agent `sessionId`, as the daemon marks what an orchestrator makes. */
 function markMadeBy(setup: Setup, id: string, sessionId: string) {
@@ -199,6 +211,33 @@ describe('orchestrator.move', () => {
     expect(zone.height).toBeGreaterThanOrEqual(moved.y + STICKY_SIZE.height);
   });
 
+  it('never grows a zone in clusters or on shelves round where it moves a tile, which its layout draws elsewhere; a note still grows it', async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    const worker = await me.connection.call('orchestrator.spawn', { token: me.token, name: 'worker' });
+    const sizeOf = async () => {
+      const zone = (await setup.client.call('zone.list')).find((each) => each.id === setup.zone.id)!;
+      return { width: zone.width, height: zone.height };
+    };
+    for (const layoutMode of ['clusters', 'shelves'] as const) {
+      await setup.client.call('zone.configure', { id: setup.zone.id, layoutMode });
+      await me.connection.call('orchestrator.move', { token: me.token, target: { kind: 'agent', id: worker.sessionId }, at: { x: 3000, y: 1400 } });
+      expect(await sizeOf()).toEqual({ width: 1200, height: 600 });
+    }
+    // A note is drawn where it is put, on shelves as anywhere.
+    const note = await setup.client.call('item.create', { kind: 'sticky', zoneId: setup.zone.id, x: 40, y: 40, ...STICKY_SIZE, data: { text: 'mine', color: '#fff3a3' } });
+    const moved = await me.connection.call('orchestrator.move', { token: me.token, target: { kind: 'item', id: note.id }, at: { x: 1300, y: 700 } });
+    expect((await sizeOf()).width).toBeGreaterThanOrEqual(moved.x + STICKY_SIZE.width);
+    // A tile in the free area beside a lanes area of the zone's own is drawn where it is, so it grows the zone too.
+    await setup.client.call('zone.update', { id: setup.zone.id, x: setup.zone.x, y: setup.zone.y, ...(await sizeOf()), lanes: { x: 0, y: 0, width: 600, height: 600 } });
+    await setup.client.call('agent.move', { sessionId: worker.sessionId, zoneId: setup.zone.id, x: 800, y: 40, free: true });
+    const before = await sizeOf();
+    const free = await me.connection.call('orchestrator.move', { token: me.token, target: { kind: 'agent', id: worker.sessionId }, at: { x: before.width + 300, y: before.height + 300 } });
+    const after = await sizeOf();
+    expect(after.width).toBeGreaterThanOrEqual(free.x + AGENT_TILE_SIZE.width);
+    expect(after.height).toBeGreaterThanOrEqual(free.y + AGENT_TILE_SIZE.height);
+  });
+
   it('lands exactly on the grid cell nearest the wish, moving what is there aside, never itself', async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
@@ -241,7 +280,7 @@ describe('orchestrator.move', () => {
     const users = await setup.client.call('item.create', { kind: 'sticky', zoneId: setup.zone.id, ...gridPoint(2, 1), ...STICKY_SIZE, data: { text: 'mine', color: '#fff3a3' } });
     await expect(me.connection.call('orchestrator.move', { token: me.token, target: { kind: 'agent', id: worker.sessionId }, at: gridPoint(2, 1) })).rejects.toMatchObject({
       code: BOARD_ERROR.outOfScope,
-      message: expect.stringMatching(/you didn't make it/),
+      message: expect.stringMatching(/isn't your crew's/),
     });
     expect((await setup.client.call('item.list')).find((item) => item.id === users.id)).toMatchObject(gridPoint(2, 1));
   });
@@ -282,24 +321,16 @@ describe('orchestrator.move', () => {
     expect((await setup.client.call('agent.list')).map((agent) => agent.position)).toEqual(before);
   });
 
-  it('turns a rule on only where it would move no tile the user started by hand, its own aside', async () => {
+  it('turns a rule on in any zone, one holding a tile the user started by hand too', async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
     await me.connection.call('orchestrator.spawn', { token: me.token, name: 'worker' });
     // Its own zone holds itself and its crew: lanes may move them.
     expect(await me.connection.call('orchestrator.zoneLayout', { token: me.token, mode: 'lanes' })).toMatchObject({ id: setup.zone.id, layoutRule: 'lanes' });
 
-    const mine = await userAgent(setup.client, setup.other.id, 'mine');
-    const before = (await setup.client.call('agent.list')).find((agent) => agent.sessionId === mine.sessionId)!.position;
-    await expect(me.connection.call('orchestrator.zoneLayout', { token: me.token, zoneId: setup.other.id, mode: 'lanes' })).rejects.toMatchObject({
-      code: BOARD_ERROR.outOfScope,
-      message: expect.stringContaining('mine is one the user started by hand'),
-    });
-    expect(await lastLine(setup.client)).toMatchObject({ action: 'zone-layout', outcome: 'refused' });
-    const other = (await setup.client.call('zone.list')).find((zone) => zone.id === setup.other.id)!;
-    expect(other.layoutRule).toBe('off');
-    expect((await setup.client.call('agent.list')).find((agent) => agent.sessionId === mine.sessionId)!.position).toEqual(before);
-    // A view moves nothing, so it may.
+    await userAgent(setup.client, setup.other.id, 'mine');
+    expect(await me.connection.call('orchestrator.zoneLayout', { token: me.token, zoneId: setup.other.id, mode: 'lanes' })).toMatchObject({ id: setup.other.id, layoutRule: 'lanes' });
+    expect(await lastLine(setup.client)).toMatchObject({ action: 'zone-layout', outcome: 'done' });
     expect(await me.connection.call('orchestrator.zoneLayout', { token: me.token, zoneId: setup.other.id, mode: 'shelves' })).toMatchObject({ layoutMode: 'shelves' });
   });
 
@@ -553,7 +584,9 @@ describe('orchestrator.arrange', () => {
     expect(again).toHaveLength(4);
     expect(again.find((item) => item.id === note.id)?.data.text).toBe('waiting on the design call');
     const card = await setup.client.call('item.create', { kind: 'link', zoneId: setup.zone.id, x: 900, y: 500, width: 240, height: 96, data: { url: 'https://github.com/o/r/pull/9' } });
-    await expect(me.connection.call('orchestrator.removeNote', { token: me.token, id: card.id })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
+    // The user's link card goes too: any agent removes any note or card.
+    await me.connection.call('orchestrator.removeNote', { token: me.token, id: card.id });
+    expect((await setup.client.call('item.list')).some((item) => item.id === card.id)).toBe(false);
   });
 
   it('arranges a zone once at a time, so two at once make one label and sticky a unit; and clears stacked ones', async () => {
@@ -1756,7 +1789,7 @@ describe('the zone map and arranging by itself', () => {
 });
 
 describe('groups an orchestrator makes', () => {
-  it('makes one beside its zone, never on another, marked as its own: it renames, resizes and removes only its own', async () => {
+  it('makes one beside its zone, never on another, marked as its own, and changes the user’s and a repo’s zone as its own', async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
     const group = await me.connection.call('orchestrator.addZone', { token: me.token, name: 'review', x: 100, y: 100 });
@@ -1769,20 +1802,79 @@ describe('groups an orchestrator makes', () => {
     expect(renamed).toMatchObject({ name: 'reviews', width: 800, height: 400 });
     expect(await lastLine(setup.client)).toMatchObject({ action: 'change-zone', outcome: 'done' });
 
+    // The user's group, and a zone bound to a repo, change as its own do.
     const users = await setup.client.call('zone.addUnbound', { name: 'the user’s', x: 0, y: 3000 });
-    for (const refused of [
-      me.connection.call('orchestrator.changeZone', { token: me.token, id: users.id, name: 'mine now' }),
-      me.connection.call('orchestrator.removeZone', { token: me.token, id: users.id }),
-    ]) {
-      await expect(refused).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
-    }
-    await expect(me.connection.call('orchestrator.changeZone', { token: me.token, id: setup.zone.id, name: 'x' })).rejects.toMatchObject({
-      message: expect.stringMatching(/only groups/),
-    });
+    expect(await me.connection.call('orchestrator.changeZone', { token: me.token, id: users.id, name: 'mine now' })).toMatchObject({ name: 'mine now' });
+    await me.connection.call('orchestrator.removeZone', { token: me.token, id: users.id });
+    expect((await setup.client.call('zone.list')).some((zone) => zone.id === users.id)).toBe(false);
+    const bound = setup.zone;
+    expect(bound.kind).not.toBe('unbound');
+    const resized = await me.connection.call('orchestrator.changeZone', { token: me.token, id: bound.id, name: 'repo', width: bound.width + 40, height: bound.height + 40 });
+    expect(resized).toMatchObject({ id: bound.id, name: 'repo', width: bound.width + 40, height: bound.height + 40, kind: bound.kind, repoRoot: bound.repoRoot });
 
     await me.connection.call('orchestrator.removeZone', { token: me.token, id: group.id });
     expect((await setup.client.call('zone.list')).some((zone) => zone.id === group.id)).toBe(false);
     expect(await lastLine(setup.client)).toMatchObject({ action: 'remove-zone', targetName: 'reviews', outcome: 'done' });
+  });
+
+  it('removes a zone bound to a repo only as the user allows, its gate kept till then, its agents, worktrees, branches and folder left', async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.other.id);
+    const theirs = await userAgent(setup.client, setup.zone.id, 'theirs');
+    await setup.client.call('zone.configure', { id: setup.zone.id, gateCommand: 'pnpm check:local' });
+    const gated = { command: 'pnpm check:local' };
+    expect(await setup.client.call('gate.status', { sessionId: theirs.sessionId })).toMatchObject(gated);
+
+    const refused = me.connection.call('orchestrator.removeZone', { token: me.token, id: setup.zone.id });
+    await expect(refused).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
+    await expect(refused).rejects.toThrow(/zone “web” holds its repo, the merge gate its pull requests wait on, which go with it for good: add --ask/);
+    expect(await lastLine(setup.client)).toMatchObject({ action: 'remove-zone', outcome: 'refused' });
+
+    const denied = me.connection.call('orchestrator.removeZone', { token: me.token, id: setup.zone.id, ask: true });
+    const first = await removeAskOf(setup, me.agent.sessionId);
+    expect(first).toMatchObject({ items: true, tiles: [{ sessionId: setup.zone.id, name: 'zone “web”, with its repo, the merge gate its pull requests wait on', held: null }] });
+    await setup.client.call('removeAsk.decide', { sessionId: me.agent.sessionId, askId: first.id, allow: false });
+    expect(await denied).toEqual({ outcome: 'denied', id: setup.zone.id, name: 'zone “web”', why: 'the user said no' });
+    expect((await setup.client.call('zone.list')).some((zone) => zone.id === setup.zone.id)).toBe(true);
+    expect(await setup.client.call('gate.status', { sessionId: theirs.sessionId })).toMatchObject(gated);
+
+    const allowed = me.connection.call('orchestrator.removeZone', { token: me.token, id: setup.zone.id, ask: true });
+    const second = await removeAskOf(setup, me.agent.sessionId);
+    await setup.client.call('removeAsk.decide', { sessionId: me.agent.sessionId, askId: second.id, allow: true, include: [] });
+    expect(await allowed).toEqual({ outcome: 'deleted', id: setup.zone.id, name: 'zone “web”', why: null });
+    expect((await setup.client.call('zone.list')).some((zone) => zone.id === setup.zone.id)).toBe(false);
+    expect(await lastLine(setup.client)).toMatchObject({ action: 'remove-zone', targetName: 'web', outcome: 'done' });
+    const after = (await setup.client.call('agent.list')).find((agent) => agent.sessionId === theirs.sessionId);
+    expect(after).toMatchObject({ zoneId: null, worktree: theirs.worktree, branch: theirs.branch });
+    expect(existsSync(theirs.worktree)).toBe(true);
+    expect(existsSync(setup.repo)).toBe(true);
+    expect(git(setup.repo, 'branch', '--list', theirs.branch)).not.toBe('');
+  });
+
+  it('removes a group holding no setting of the user’s at once, and asks for one with a merge gate or its board tools off', async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    for (const setting of [{ gateCommand: 'pnpm test' }, { boardMcp: false }]) {
+      const group = await setup.client.call('zone.addUnbound', { name: 'set up', x: 0, y: 3000 });
+      await setup.client.call('zone.configure', { id: group.id, ...setting });
+      await expect(me.connection.call('orchestrator.removeZone', { token: me.token, id: group.id })).rejects.toThrow(/add --ask/);
+      await setup.client.call('zone.dissolve', { id: group.id });
+    }
+    const plain = await setup.client.call('zone.addUnbound', { name: 'plain', x: 0, y: 3000 });
+    expect(await me.connection.call('orchestrator.removeZone', { token: me.token, id: plain.id })).toMatchObject({ outcome: 'deleted' });
+  });
+
+  it('keeps a zone the user allowed removing when it took on a setting while the ask waited', async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    const group = await setup.client.call('zone.addUnbound', { name: 'set up', x: 0, y: 3000 });
+    await setup.client.call('zone.configure', { id: group.id, boardMcp: false });
+    const asked = me.connection.call('orchestrator.removeZone', { token: me.token, id: group.id, ask: true });
+    const ask = await removeAskOf(setup, me.agent.sessionId);
+    await setup.client.call('zone.configure', { id: group.id, gateCommand: 'pnpm test' });
+    await setup.client.call('removeAsk.decide', { sessionId: me.agent.sessionId, askId: ask.id, allow: true, include: [] });
+    expect(await asked).toMatchObject({ outcome: 'kept', why: "it holds the merge gate its pull requests wait on now, which the user wasn't asked about" });
+    expect((await setup.client.call('zone.list')).some((zone) => zone.id === group.id)).toBe(true);
   });
 
   it('makes one where it is asked beside a folded zone, clear of its chip though inside the room it opens to', async () => {
@@ -1905,14 +1997,11 @@ describe('notes an orchestrator makes', () => {
     expect(grown.height).toBeGreaterThan(note.height);
     expect((await me.connection.call('orchestrator.editNote', { token: me.token, id: note.id, text: 'Reviewed' })).height).toBe(grown.height);
     const users: BoardItem = await setup.client.call('item.create', { kind: 'sticky', zoneId: setup.zone.id, x: 600, y: 400, ...STICKY_SIZE, data: { text: 'mine', color: '#fff3a3' } });
-    for (const refused of [
-      me.connection.call('orchestrator.editNote', { token: me.token, id: users.id, text: 'gone' }),
-      me.connection.call('orchestrator.removeNote', { token: me.token, id: users.id }),
-    ]) {
-      await expect(refused).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
-    }
+    // The user's sticky changes and goes as its own notes do.
+    expect((await me.connection.call('orchestrator.editNote', { token: me.token, id: users.id, text: 'theirs, edited' })).data).toMatchObject({ text: expect.stringMatching(/^theirs, edited/) });
+    await me.connection.call('orchestrator.removeNote', { token: me.token, id: users.id });
     await me.connection.call('orchestrator.removeNote', { token: me.token, id: note.id });
-    expect((await setup.client.call('item.list')).map((item) => item.id)).toEqual([users.id]);
+    expect(await setup.client.call('item.list')).toEqual([]);
     expect(await lastLine(setup.client)).toMatchObject({ action: 'remove-note', outcome: 'done' });
   });
 
@@ -2392,7 +2481,7 @@ describe('orchestrator.addClock and removeClock', () => {
 });
 
 describe('orchestrators drawing a diagram', () => {
-  it('draws a class sized for its sections, marked as its own, and changes only the shapes its crew drew', async () => {
+  it('draws a class sized for its sections, marked as its own, and changes any shape, whoever drew it', async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
     const order = await me.connection.call('orchestrator.addShape', {
@@ -2411,10 +2500,7 @@ describe('orchestrators drawing a diagram', () => {
     const edited = await me.connection.call('orchestrator.editShape', { token: me.token, id: order.id, methods: '+ total(): Money\n+ cancel(): void' });
     expect(edited.data).toMatchObject({ text: 'Order', methods: '+ total(): Money\n+ cancel(): void' });
     const users = await setup.client.call('orchestrator.addShape', { shape: 'rectangle', text: 'Theirs', zoneId: setup.zone.id });
-    await expect(me.connection.call('orchestrator.editShape', { token: me.token, id: users.id, text: 'Mine' })).rejects.toMatchObject({
-      code: BOARD_ERROR.outOfScope,
-      message: expect.stringMatching(/that shape was not made by you/),
-    });
+    expect((await me.connection.call('orchestrator.editShape', { token: me.token, id: users.id, text: 'Mine' })).data).toMatchObject({ text: 'Mine' });
     await expect(me.connection.call('orchestrator.editShape', { token: me.token, id: order.id, shape: 'blob' as never })).rejects.toMatchObject({ message: expect.stringMatching(/shape must be one of/) });
     await expect(me.connection.call('orchestrator.addShape', { token: me.token, shape: 'rectangle', text: 'Cart', methods: 'x' })).rejects.toMatchObject({
       message: expect.stringMatching(/a rectangle has no methods/),
@@ -2429,8 +2515,8 @@ describe('orchestrators drawing a diagram', () => {
     expect((await me.connection.call('orchestrator.editShape', { token: me.token, id: plain.id, fill: '#d0ebff' })).data).toMatchObject({ fill: '#d0ebff', fillSlot: null });
     expect((await me.connection.call('orchestrator.editShape', { token: me.token, id: plain.id, fill: 'none' })).data).toMatchObject({ fill: null, fillSlot: null });
     expect((await me.connection.call('orchestrator.editShape', { token: me.token, id: plain.id, shape: 'class', attributes: 'items: Item[]' })).data).toMatchObject({ shape: 'class', mono: true });
-    // Removed only its own, as shapes, never by the note commands.
-    await expect(me.connection.call('orchestrator.removeShape', { token: me.token, id: users.id })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
+    // Removed as shapes, the user's too, never by the note commands.
+    await me.connection.call('orchestrator.removeShape', { token: me.token, id: users.id });
     await expect(me.connection.call('orchestrator.removeNote', { token: me.token, id: order.id })).rejects.toMatchObject({ message: expect.stringMatching(/the note commands change only notes/) });
     await me.connection.call('orchestrator.removeShape', { token: me.token, id: order.id });
     expect(await lastLine(setup.client)).toMatchObject({ action: 'remove-shape', targetName: 'shape “Order”', outcome: 'done' });
@@ -2498,9 +2584,8 @@ describe('orchestrators drawing a diagram', () => {
 
     expect((await me.connection.call('orchestrator.editShape', { token: me.token, id: crews.id, text: 'Crew2' })).data.text).toBe('Crew2');
     expect(await me.connection.call('orchestrator.editConnector', { token: me.token, id: line.id, label: 'uses' })).toMatchObject({ label: 'uses' });
-    // A connector the user drew onto the crew's shape: the agent can't remove it, but it goes with the shape, as with a note.
-    const theirs = await setup.client.call('connector.create', { from: { type: 'item', id: users.id, side: 'top' }, to: { type: 'item', id: crews.id, side: 'top' } });
-    await expect(me.connection.call('orchestrator.removeConnector', { token: me.token, id: theirs.id })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
+    // A connector the user drew onto the crew's shape goes with the shape, as with a note.
+    await setup.client.call('connector.create', { from: { type: 'item', id: users.id, side: 'top' }, to: { type: 'item', id: crews.id, side: 'top' } });
     await me.connection.call('orchestrator.removeShape', { token: me.token, id: crews.id });
     expect(await setup.client.call('connector.list')).toEqual([]);
   });
@@ -2513,7 +2598,7 @@ describe('orchestrators drawing a diagram', () => {
     expect(await zoned.connection.call('orchestrator.connect', { token: zoned.token, from: a.id, to: b.id })).toMatchObject({ from: { side: 'right' }, to: { side: 'left' } });
   });
 
-  it('connects two items anywhere as a relation reads, sides facing, and changes only the connectors its crew made', async () => {
+  it('connects two items anywhere as a relation reads, sides facing, and changes any connector, whoever made it', async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
     const parent = await me.connection.call('orchestrator.addShape', { token: me.token, shape: 'class', text: 'Shape', at: { x: 400, y: 40 } });
@@ -2541,8 +2626,8 @@ describe('orchestrators drawing a diagram', () => {
     expect(edited).toMatchObject({ endEnd: 'triangle', dashed: true, label: 'implements', startLabel: 'child' });
     await expect(me.connection.call('orchestrator.editConnector', { token: me.token, id: inherits.id })).rejects.toMatchObject({ message: expect.stringMatching(/give the relation/) });
     const theirs = await setup.client.call('connector.create', { from: { type: 'item', id: users.id, side: 'right' }, to: { type: 'item', id: parent.id, side: 'right' } });
-    await expect(me.connection.call('orchestrator.editConnector', { token: me.token, id: theirs.id, label: 'x' })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
-    await expect(me.connection.call('orchestrator.removeConnector', { token: me.token, id: theirs.id })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
+    expect(await me.connection.call('orchestrator.editConnector', { token: me.token, id: theirs.id, label: 'x' })).toMatchObject({ label: 'x' });
+    await me.connection.call('orchestrator.removeConnector', { token: me.token, id: theirs.id });
     await me.connection.call('orchestrator.removeConnector', { token: me.token, id: inherits.id });
     expect((await setup.client.call('connector.list')).map((each) => each.id)).not.toContain(inherits.id);
     expect(await lastLine(setup.client)).toMatchObject({ action: 'remove-connector', targetName: 'connector “implements”', outcome: 'done' });
@@ -3206,7 +3291,6 @@ describe('a second orchestrator in a zone the first one arranged', () => {
     const note = before.find((item) => item.kind === 'agent-note')!;
     // Its own, untouched: neither moved into the second's lane nor rewritten.
     expect(now.find((item) => item.id === note.id)?.data.text).toBe(note.data.text);
-    await expect(second.connection.call('orchestrator.removeNote', { token: second.token, id: note.id })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
     await first.connection.call('orchestrator.editNote', { token: first.token, id: note.id, text: 'Still mine' });
     // The first one's next arrange still finds its own parts there.
     await first.connection.call('orchestrator.arrange', { token: first.token });
@@ -3217,8 +3301,6 @@ describe('a second orchestrator in a zone the first one arranged', () => {
   it("takes over the first one's crew and notes once it has ended, then arranges, edits and removes them", async () => {
     const { setup, first, second, impl, parts, before } = await takenOver();
     const note = before.find((item) => item.kind === 'agent-note')!;
-    // Before: not its crew, not its note.
-    await expect(second.connection.call('orchestrator.removeNote', { token: second.token, id: note.id })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
     // Not while the first one runs: it hands its crew over itself, or the user does.
     await expect(second.connection.call('orchestrator.handover', { token: second.token, from: first.agent.sessionId, to: second.agent.sessionId })).rejects.toMatchObject({
       code: BOARD_ERROR.outOfScope,

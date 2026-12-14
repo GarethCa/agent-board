@@ -49,6 +49,7 @@ export function BoardSpotlight({
   boards,
   onOpenBoard,
   onNewBoard,
+  onPauseBoard,
 }: {
   ref?: Ref<SpotlightHandle>;
   agents: readonly Agent[];
@@ -58,6 +59,8 @@ export function BoardSpotlight({
   boards: readonly Board[];
   onOpenBoard(board: Board): void;
   onNewBoard(): void;
+  /** Asks to pause the board shown, or resumes it, as the row picked says. */
+  onPauseBoard(board: Board, wanted: 'pause' | 'resume'): void;
 }) {
   const sessionWindows = useSessionWindows();
   const board = useBoardCommands();
@@ -201,6 +204,7 @@ export function BoardSpotlight({
       board={shownBoard}
       onBoard={onOpenBoard}
       onNewBoard={onNewBoard}
+      onPauseBoard={onPauseBoard}
     />
   );
 }

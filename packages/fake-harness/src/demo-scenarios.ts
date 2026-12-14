@@ -1,4 +1,5 @@
 import type { PatchHunk } from './demo.ts';
+import { selectionOf } from './selection.ts';
 import type { FakeSession } from './session.ts';
 
 /**
@@ -130,7 +131,7 @@ async function everyTurn(session: FakeSession, prompt: string, turn: (prompt: st
   }
 }
 
-export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' | 'demo-codex' | 'demo-migration', DemoScript> = {
+export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' | 'demo-codex' | 'demo-migration' | 'demo-ask', DemoScript> = {
   /** A planner: reads the cart code, lists its steps and writes them to `plan.md` for real. */
   async 'demo-plan'(session, prompt) {
     await session.submit(prompt);
@@ -269,4 +270,102 @@ export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' 
     await session.say(shown?.text ?? 'The plan is in docs/migration.md.');
     await session.stop();
   },
+
+  'demo-ask': demoAsk,
 };
+
+/** A suggested shape, as an Ask Claude answer's `agent-board-suggestions` block gives one. */
+const suggested = (id: string, shape: string, text: string, x: number, y: number, width: number, height: number) => ({ id, shape, text, x, y, width, height });
+
+/**
+ * The answer to an Ask Claude about agent-board's own architecture, sketched badly: three fixes pinned to the sketch
+ * (an arrow turned round, a store, an arrow to Codex) and a cleaner layout of the whole drawn beside it, past where its
+ * note and tile go. Each sketch box is found by its text: "agents", "daemon", "board", "codex".
+ */
+function architectureAnswer(prompt: string): string {
+  const { nodes } = selectionOf(prompt).diagram;
+  const named = (word: string) => nodes.find((node) => (node.text ?? '').toLowerCase().includes(word));
+  const [agents, daemon, board, codex] = [named('agents'), named('daemon'), named('board'), named('codex')];
+  const right = Math.max(0, ...nodes.map((node) => node.x + node.width));
+  const top = Math.min(...nodes.map((node) => node.y), 0);
+  // The note (272 wide) lands 48 right of the selection, its agent's tile (320) under it: the cleaner layout goes past both.
+  const x = right + 440;
+  const suggestions = [
+    agents && daemon && { title: 'Agents report to the daemon', shapes: [], arrows: [{ from: agents.id, to: daemon.id, label: 'hooks' }] },
+    board && { title: 'Add a store', shapes: [suggested('store', 'database', 'store', board.x + board.width + 60, board.y - 10, 110, 90)], arrows: [{ from: board.id, to: 'store', label: 'saves' }] },
+    daemon && codex && { title: 'The daemon runs Codex', shapes: [], arrows: [{ from: daemon.id, to: codex.id, label: 'runs' }] },
+    {
+      title: 'Cleaner layout',
+      shapes: [
+        suggested('app', 'browser', 'Desktop app', x + 190, top, 200, 84),
+        suggested('daemon', 'server', 'Daemon', x + 190, top + 170, 200, 84),
+        suggested('store', 'database', 'Board store', x + 470, top + 166, 160, 92),
+        suggested('claude', 'service', 'Claude Code', x + 20, top + 350, 190, 80),
+        suggested('codex', 'service', 'Codex', x + 370, top + 350, 190, 80),
+      ],
+      arrows: [
+        { from: 'app', to: 'daemon', label: 'JSON-RPC' },
+        { from: 'daemon', to: 'store', label: 'saves' },
+        { from: 'daemon', to: 'claude', label: 'runs' },
+        { from: 'daemon', to: 'codex', label: 'runs' },
+      ],
+    },
+  ].filter(Boolean);
+  return [
+    '**3 fixes, and a cleaner layout**',
+    '',
+    '1. **Agents report to the daemon**, not the app.',
+    '2. Nothing saves the board: **add a store**.',
+    '3. Codex floats free: **the daemon runs it**.',
+    '4. A **cleaner layout**, drawn on the right.',
+    '',
+    '```agent-board-suggestions',
+    JSON.stringify(suggestions),
+    '```',
+  ].join('\n');
+}
+
+/** Each shape's ref on the board, by its text, as the board tool lists them (`item:31f0  shape server  "Daemon"`). */
+function shapeRefs(listing: string): Map<string, string> {
+  const refs = new Map<string, string>();
+  for (const [, ref, text] of listing.matchAll(/(item:[0-9a-z]+)\s+shape [\w-]+\s+"([^"]*)"/g)) refs.set(text!, ref!);
+  return refs;
+}
+
+/**
+ * The follow-up to `architectureAnswer`, typed at the agent: it adds the MCP server and the git worktrees to the
+ * cleaner layout, once accepted, through the board's own tools, and says what it added.
+ */
+async function addToArchitecture(session: FakeSession): Promise<string> {
+  const board = await session.callMcpTool('agent-board', 'board', { zone: 'all' });
+  if (board === undefined) return "I can't reach the board to add to it.";
+  const refs = shapeRefs(board.text);
+  const [daemon, claude, codex] = [refs.get('Daemon'), refs.get('Claude Code'), refs.get('Codex')];
+  if (daemon === undefined || claude === undefined || codex === undefined) return 'Accept the cleaner layout first, then I can add to it.';
+  const added = async (args: Record<string, unknown>) => /item:[0-9a-z]+/.exec((await session.callMcpTool('agent-board', 'add_shape', args))?.text ?? '')?.[0];
+  const mcp = await added({ shape: 'component', text: 'MCP server', near: daemon, side: 'left' });
+  const trees = await added({ shape: 'multi-document', text: 'Git worktrees', near: claude, side: 'below' });
+  if (mcp === undefined || trees === undefined) return 'The board would not take the new shapes.';
+  for (const [from, to, label] of [[claude, mcp, 'board tools'], [mcp, daemon, ''], [claude, trees, 'works in'], [codex, trees, 'works in']] as const) {
+    await session.callMcpTool('agent-board', 'connect', label === '' ? { from, to } : { from, to, label });
+  }
+  return 'Added both: the **MCP server** agents work the board through, and the **git worktrees** each one works in.';
+}
+
+/**
+ * An Ask Claude about agent-board's own architecture: its answer pins three fixes to the sketch and
+ * suggests a cleaner layout beside it. The first follow-up adds the MCP server and git worktrees to that layout with
+ * the board's tools; later ones get a plain answer.
+ */
+async function demoAsk(session: FakeSession, prompt: string): Promise<void> {
+  await everyTurn(session, prompt, async (text, count) => {
+    await session.submit(text);
+    await session.think();
+    if (count === 1) {
+      const { picture } = selectionOf(text);
+      if (picture !== undefined) await session.runTool('Read', { file_path: picture }, 'Read image');
+      await session.say(architectureAnswer(text));
+    } else await session.say(count === 2 ? await addToArchitecture(session) : `Done: ${text.trim()}.`);
+    await session.stop();
+  });
+}

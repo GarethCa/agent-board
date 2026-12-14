@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { pullRequestOfUrl, type Agent, type Board, type BoardItem, type OpenPullRequest, type Shell, type Zone } from '@agent-board/daemon/protocol';
-import { BookOpen, CircleDot, FileText, GitPullRequest, Globe, Link, MessageCircleDashed, MessageSquareText, Plus, Search, Settings, LibraryBig, ListFilter, Shapes, StickyNote, type LucideIcon } from 'lucide-react';
+import { BookOpen, CircleDot, FileText, GitPullRequest, Globe, Link, MessageCircleDashed, MessageSquareText, Pause, Play, Plus, Search, Settings, LibraryBig, ListFilter, Shapes, StickyNote, type LucideIcon } from 'lucide-react';
 import { CrewFaces } from '../crews/icons';
 import { BoardDot } from './BoardDot';
 import { usePrefabs } from '../crews/prefab-store';
@@ -35,6 +35,7 @@ import {
   spotlightGroups,
   spotlightStep,
   type BoardSubject,
+  type SpotlightAction,
   type SpotlightGroup,
   type SpotlightRow,
   type SpotlightStep,
@@ -108,6 +109,8 @@ export interface SpotlightProps<C> {
   onBoard?(board: Board): void;
   /** Makes a new board, as the board menu's New board does. */
   onNewBoard?(): void;
+  /** Asks to pause the board shown, or resumes it, as its ⋯ menu's Pause board… or Resume board does: the row picked says which. */
+  onPauseBoard?(board: Board, wanted: 'pause' | 'resume'): void;
 }
 
 interface Opened<C> {
@@ -180,6 +183,9 @@ export function focusKeeper(at: Element | null): () => void {
   };
 }
 
+/** Each action row's icon. */
+const ACTION_ICONS: Record<SpotlightAction, LucideIcon> = { newAgent: Plus, newBoard: Plus, parkThought: MessageCircleDashed, openSettings: Settings, pauseBoard: Pause, resumeBoard: Play };
+
 /**
  * ⌘K, a Spotlight-style switcher over any window of the app: a search field over the sessions and
  * zones, grouped before anything is typed and ranked once something is, live as they change, with the settings that
@@ -188,7 +194,7 @@ export function focusKeeper(at: Element | null): () => void {
  * window's: the board's shows the tile or switches the view in focus (`BoardSpotlight`), a popped-out window switches
  * its session (`PopOutSpotlight`).
  */
-export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems, placeOf, onPick, canStartAgent, onNewAgent, onCrew, boards, board, onBoard, onNewBoard }: SpotlightProps<C>) {
+export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems, placeOf, onPick, canStartAgent, onNewAgent, onCrew, boards, board, onBoard, onNewBoard, onPauseBoard }: SpotlightProps<C>) {
   const prefabs = usePrefabs();
   const waiting = usePrefabDrafts().drafts;
   const drafts = useMemo(() => waiting.map((draft) => ({ id: draft.id, name: draft.prefab.name, drafter: draft.drafter.name })), [waiting]);
@@ -291,6 +297,7 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
     // The board shown is left as it is.
     if (subject.kind === 'board') return subject.board.id === board?.id ? dismiss(opened) : onBoard?.(subject.board);
     if (subject.kind === 'action' && subject.action === 'newBoard') return onNewBoard?.();
+    if (subject.kind === 'action' && (subject.action === 'pauseBoard' || subject.action === 'resumeBoard')) return board !== undefined ? onPauseBoard?.(board, subject.action === 'pauseBoard' ? 'pause' : 'resume') : undefined;
     // A draft opens on its board, in the board's window, wherever ⌘K was pressed.
     if (subject.kind === 'crew' && subject.draft !== undefined) return void window.agentBoard.windows.requestBoard({ kind: 'prefabDraft', id: subject.draft });
     if (subject.kind === 'crew') return onCrew(opened.place.context, subject.prefab, subject.describe === true);
@@ -594,7 +601,10 @@ export function SpotlightResult({ id, row, active, compact = false, onHover, onP
             <CrewFaces members={crewMembers} most={3} />
           )
         ) : subject.kind === 'setting' || subject.kind === 'action' ? (
-          subject.kind === 'action' && (subject.action === 'newAgent' || subject.action === 'newBoard') ? <Plus /> : subject.kind === 'action' && subject.action === 'parkThought' ? <MessageCircleDashed /> : <Settings />
+          (() => {
+            const Icon = subject.kind === 'action' ? ACTION_ICONS[subject.action] : Settings;
+            return <Icon />;
+          })()
         ) : subject.kind === 'board' ? (
           <BoardDot board={subject.board} />
         ) : subject.kind === 'item' ? (

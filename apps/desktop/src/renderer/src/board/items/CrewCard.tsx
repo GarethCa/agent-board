@@ -76,19 +76,21 @@ export function CrewCardView({ title, icon, model, busy, error, onAction, onOpen
           {title}
         </b>
       </div>
-      <div className="crew-card-loop">
-        <Repeat aria-hidden />
-        {model.rounds.length > 0 && (
-          <span className="crew-card-rounds" aria-hidden>
-            {model.rounds.map((chip) => (
-              <i key={chip.round} data-state={chip.state}>
-                R{chip.round}
-              </i>
-            ))}
-          </span>
-        )}
-        <span data-testid="crew-card-round">{model.roundText}</span>
-      </div>
+      {model.roundText !== '' && (
+        <div className="crew-card-loop">
+          <Repeat aria-hidden />
+          {model.rounds.length > 0 && (
+            <span className="crew-card-rounds" aria-hidden>
+              {model.rounds.map((chip) => (
+                <i key={chip.round} data-state={chip.state}>
+                  R{chip.round}
+                </i>
+              ))}
+            </span>
+          )}
+          <span data-testid="crew-card-round">{model.roundText}</span>
+        </div>
+      )}
       <ul className="crew-card-rows nowheel">
         {model.rows.map((row) => (
           <Row key={row.member.id} row={row} onOpen={onOpenAgent} />

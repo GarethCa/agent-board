@@ -1,5 +1,8 @@
 import type {
   HuddleWatchChange,
+  SimulatorsState,
+  SimulatorStream,
+  SimulatorsUpdatedEvent,
   Board,
   BoardsChangedEvent,
   BoardPausePreview,
@@ -67,6 +70,10 @@ import type {
   OpenPullRequest,
   PullRequestRef,
   ReviewRound,
+  ReviewPage,
+  ReviewPageUpdatedEvent,
+  ReviewPress,
+  ReviewPressParams,
   ReviewUpdatedEvent,
   CreateItemParams,
   ImageRef,
@@ -333,8 +340,11 @@ export interface ZonesApi {
   checkoutState(path: string): Promise<CheckoutState>;
   /** Shows a folder picker and binds the unbound zone to the picked folder, as a repo or as a new project. */
   bind(id: string, as: ZoneBinding): Promise<BindZoneResult>;
-  /** Moves and resizes a zone; with `lanes`, sets its lanes area too (null for lanes that fill it). */
-  update(id: string, layout: ZoneLayout & { lanes?: ZoneLayout | null }): Promise<Zone>;
+  /**
+   * Moves and resizes a zone; with `lanes`, sets its lanes area too (null for lanes that fill it); with `byHand`, says
+   * whether the user gave it this size.
+   */
+  update(id: string, layout: ZoneLayout & { lanes?: ZoneLayout | null; byHand?: boolean }): Promise<Zone>;
   /** Sets what the user placed in a zone's clusters in one cluster style, or clears it with null (Tidy, Re-sort). */
   placeClusters(id: string, style: ClusterStyle, places: ClusterPlaces | null): Promise<Zone>;
   /** Changes a zone's settings. */
@@ -407,6 +417,9 @@ export const BOARD_IPC = {
   changed: 'board:changed',
 } as const;
 
+/** What `boards.undoMove` came to: how many went back, or the daemon's word that the undo is gone. */
+export type UndoMoveOutcome = ({ status: 'restored' } & UndoMoveResult) | { status: 'gone'; message: string };
+
 export interface BoardsApi {
   /** Every board, in the user's order. */
   list(): Promise<Board[]>;
@@ -432,8 +445,11 @@ export interface BoardsApi {
    * `dryRun` it moves nothing and says what would move and which lines would be removed.
    */
   moveItems(params: MoveToBoardParams): Promise<MoveToBoardResult>;
-  /** Puts back a move by the `undo` it returned. */
-  undoMove(undo: string): Promise<UndoMoveResult>;
+  /**
+   * Puts back a move by the `undo` it returned. Says it is `gone` when the undo is too old or was already used, so no
+   * one offers it again; fails for a refusal a later try may get past.
+   */
+  undoMove(undo: string): Promise<UndoMoveOutcome>;
   /**
    * Deletes a board with its zones and items. With agents or shells on it, `move` or `close` says what becomes of them
    * first; with none, `undoable` hides it and removes it once its Undo has run out.
@@ -473,6 +489,34 @@ export interface ConnectorsApi {
 
 /** A change to a flow edge, a delivery along it included, as the daemon announces it. */
 export type FlowEdgeChange = FlowEdgeUpdatedEvent | FlowEdgeRemovedEvent;
+
+/** The simulators IPC channels between the preload and main. */
+export const SIMULATOR_IPC = {
+  list: 'simulators:list',
+  boot: 'simulators:boot',
+  shutdown: 'simulators:shutdown',
+  stream: 'simulators:stream',
+  release: 'simulators:release',
+  changed: 'simulators:changed',
+} as const;
+
+/**
+ * Xcode's simulators, for the board's simulator tiles: listing, booting and shutting them down, and wanting a booted
+ * one's screen while a tile shows it.
+ */
+export interface SimulatorsApi {
+  list(): Promise<SimulatorsState>;
+  boot(udid: string): Promise<SimulatorsState>;
+  shutdown(udid: string): Promise<SimulatorsState>;
+  /**
+   * `holder` (a tile's id) in this window wants the booted simulator's screen, until it lets go with `release` or the
+   * window closes. Fails for a device that isn't booted.
+   */
+  stream(udid: string, holder: string): Promise<SimulatorStream>;
+  release(udid: string, holder: string): Promise<void>;
+  /** Calls `listener` with the simulators each time a device or its stream changes. Returns the unsubscribe function. */
+  onChanged(listener: (change: SimulatorsUpdatedEvent) => void): () => void;
+}
 
 /** The flow edge IPC channels between the preload and main. */
 export const FLOW_EDGE_IPC = {
@@ -537,6 +581,10 @@ export const REVIEW_IPC = {
   setCap: 'review:set-cap',
   /** main → renderer: `(ReviewUpdatedEvent)` for every review round change. */
   changed: 'review:changed',
+  pages: 'review:pages',
+  press: 'review:press',
+  /** main → renderer: `(ReviewPageUpdatedEvent)` for every review page written, pressed, answered or dropped. */
+  pagesChanged: 'review:pages-changed',
 } as const;
 
 /** Review rounds: an implementer's reviews by ephemeral reviewer agents, and what to do with their docs. */
@@ -556,6 +604,15 @@ export interface ReviewsApi {
    * announced: drop them when it goes. Returns the unsubscribe function.
    */
   onChanged(listener: (change: ReviewUpdatedEvent) => void): () => void;
+  /** The review pages agents wrote of pull requests: one agent's, or every agent's. */
+  pages(sessionId?: string): Promise<ReviewPage[]>;
+  /**
+   * Presses a button of an agent's review page: the agent hears it as the user's message. Rejects, saying why, when the
+   * agent can't take it (ended, or waiting on the user) or the button is still waiting on its answer.
+   */
+  press(params: ReviewPressParams): Promise<ReviewPress>;
+  /** Calls `listener` whenever a review page is written, pressed, answered or dropped. Returns the unsubscribe function. */
+  onPagesChanged(listener: (change: ReviewPageUpdatedEvent) => void): () => void;
 }
 
 /** The PR tab's IPC channels between the preload and main. */
@@ -1045,6 +1102,7 @@ export const AGENT_IPC = {
   stop: 'agent:stop',
   pause: 'agent:pause',
   resume: 'agent:resume',
+  wakeFresh: 'agent:wakeFresh',
   restart: 'agent:restart',
   restartWith: 'agent:restartWith',
   decidePermission: 'agent:decidePermission',
@@ -1055,6 +1113,7 @@ export const AGENT_IPC = {
   link: 'agent:link',
   setSchedule: 'agent:setSchedule',
   markSeen: 'agent:markSeen',
+  dismissFlag: 'agent:dismissFlag',
   setMuted: 'agent:setMuted',
   setPinnedExpanded: 'agent:setPinnedExpanded',
   setEffort: 'agent:setEffort',
@@ -1154,6 +1213,11 @@ export interface AgentsApi {
    */
   resume(sessionId: string): Promise<Agent>;
   /**
+   * Wakes the agent in a new conversation in the same tile, worktree and branch, its old one kept in its earlier
+   * conversations; stops it first if its clock has it waiting at its prompt. Its clock's setting stays as it was.
+   */
+  wakeFresh(sessionId: string): Promise<Agent>;
+  /**
    * Wakes the agent, whatever stopped it, carrying on its conversation and ending the shell its pane dropped into;
    * without `force`, stops short of ending that shell while it runs something (`busy`). Main runs one wake (this or
    * `resume`) per agent at a time: one asked for while another is going, from any window, gets that one's answer.
@@ -1188,6 +1252,11 @@ export interface AgentsApi {
    * asks again. `opened`: the user opened it (not a touch or a focus of it shown already), which reads its alert too.
    */
   markSeen(sessionId: string, opened?: boolean): Promise<Agent>;
+  /**
+   * Dismisses the agent's flag `flagId`, a request that isn't real: it leaves Needs you until the agent flags again,
+   * and the agent is told nothing. A flag raised since (another id) stays.
+   */
+  dismissFlag(sessionId: string, flagId: number): Promise<Agent>;
   /** Mutes the agent's OS notifications, or unmutes them. */
   setMuted(sessionId: string, muted: boolean): Promise<Agent>;
   /** Pins the agent's tile expanded, or unpins it: pinned, it stays open where it is, at its size, until unpinned. */
@@ -1537,7 +1606,7 @@ export type BoardRequest =
   | { kind: 'agent'; sessionId: string; action: BoardAgentAction };
 
 /** What a popped-out agent's menu asks the board to do for it, as its tile's menu would there. */
-export type BoardAgentAction = 'delete' | 'stop' | 'restart' | 'restart-with' | 'wake' | 'schedule' | 'link-issue' | 'save-prefab' | 'open-review' | 'huddle-board' | 'close-huddle';
+export type BoardAgentAction = 'delete' | 'stop' | 'restart' | 'restart-with' | 'wake' | 'wake-fresh' | 'schedule' | 'link-issue' | 'save-prefab' | 'open-review' | 'huddle-board' | 'close-huddle';
 
 /**
  * What switching a popped-out window did: it shows the session now, the session was out in another OS window already
@@ -1872,6 +1941,7 @@ export interface AgentBoardApi {
   items: ItemsApi;
   connectors: ConnectorsApi;
   flowEdges: FlowEdgesApi;
+  simulators: SimulatorsApi;
   reviews: ReviewsApi;
   pullRequests: PullRequestsApi;
   gates: GatesApi;

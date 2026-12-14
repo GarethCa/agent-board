@@ -298,3 +298,139 @@ test('a zone of about 30 agents on status shelves (at a glance, a stack fanned o
     await removeDataDir(dataDir);
   }
 });
+
+// A zone in clusters with a huddle whose helper is inside its card, beside two lone tiles: the huddle draws as one tile,
+// with no outline or label, on the same grid as the tiles beside it. In Classic and the Simplified design, light and dark.
+test('a huddle holding its helper in its card draws as one tile in clusters, lined up with the lone tiles beside it, in both designs, light and dark', async () => {
+  test.setTimeout(3 * 60_000);
+  const combos = (['classic', 'simplified'] as const).flatMap((design) => THEMES.map(({ theme, suffix }) => ({ design, theme, name: `${design === 'simplified' ? 'simplified-' : ''}clusters-huddle${suffix}` })));
+  needsBaselines(...combos.map(({ name }) => name));
+  const { dir, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, SHELL: '/bin/sh' }, RENDER_ARGS);
+  try {
+    await page.setViewportSize(VIEWPORT);
+    const seededAt = new Date();
+    const repo = makeRepo(dir, 'web-app');
+    const zone = await page.evaluate(async (path) => {
+      const result = await window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1300, height: 500, color: '#4c6ef5' });
+      if (result.status !== 'added') throw new Error(result.message);
+      return result.zone;
+    }, repo);
+    const spawn = (params: { name: string; huddleChat?: boolean; huddle?: string; role?: string }) =>
+      page.evaluate(
+        async (asked) => {
+          const result = await window.agentBoard.agents.spawn(asked);
+          if (result.status !== 'started') throw new Error(result.message);
+          return result.agent;
+        },
+        { zoneId: zone.id, prompt: params.name, cols: 100, rows: 30, ...params },
+      );
+    const chat = await spawn({ name: 'Watch settings for a zone', huddleChat: true });
+    await spawn({ name: 'Review the watch settings', huddle: chat.sessionId, role: 'reviewer' });
+    await spawn({ name: 'Trim the bundle' });
+    await spawn({ name: 'Retry failed webhooks' });
+    await expect
+      .poll(async () => {
+        const all = await page.evaluate(() => window.agentBoard.agents.list());
+        return all.length === 4 && all.every((agent) => agent.finishedAt !== null && (agent.state === 'idle' || agent.state === 'waiting'));
+      }, { timeout: 60_000 })
+      .toBe(true);
+    await pinNow(page, seededAt);
+    await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'clusters' }), zone.id);
+    await expect(page.getByTestId('clusters')).toHaveCount(1);
+    // The helper is held in its huddle's card: three tiles, each its own group, with no outline or label.
+    await expect(page.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('zone-cluster')).toHaveCount(3);
+    await expect(page.locator('[data-testid="zone-cluster"][data-solo]')).toHaveCount(3);
+    await expect(page.getByTestId('zone-cluster-label')).toHaveCount(0);
+    for (const { design, theme, name } of combos) {
+      await page.evaluate(
+        async ({ design, mode }) => {
+          await window.agentBoard.design.set(design);
+          await window.agentBoard.appearance.set({ mode, theme: 'agent-board' });
+        },
+        { design, mode: theme },
+      );
+      if (design === 'simplified') await expect(page.locator('html')).toHaveAttribute('data-design', 'simplified');
+      else await expect(page.locator('html')).not.toHaveAttribute('data-design', 'simplified');
+      await framed(page);
+      // Every card's top on one line.
+      const tops = await page.locator('.react-flow__node[data-id^="agent:"]').evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
+      expect(new Set(tops).size, 'cards on one line').toBe(1);
+      await unselected(page);
+      await expect.soft(page.locator('.board')).toHaveScreenshot(`${name}.png`, SHOT);
+    }
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+// A zone in clusters saved far bigger than it draws, with its tiles' saved places far right (as one grown round them was):
+// it fits its clusters, with no empty strip beside them, and keeps that size. Light and dark.
+test('a zone in clusters saved far bigger than its clusters, its tiles saved far right, fits its clusters, light and dark', async () => {
+  test.setTimeout(3 * 60_000);
+  const combos = THEMES.map(({ theme, suffix }) => ({ theme, name: `clusters-fitted${suffix}` }));
+  needsBaselines(...combos.map(({ name }) => name));
+  const { dir, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, SHELL: '/bin/sh' }, RENDER_ARGS);
+  try {
+    await page.setViewportSize(VIEWPORT);
+    const seededAt = new Date();
+    const repo = makeRepo(dir, 'web-app');
+    const zone = await page.evaluate(async (path) => {
+      const result = await window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1300, height: 500, color: '#4c6ef5' });
+      if (result.status !== 'added') throw new Error(result.message);
+      return result.zone;
+    }, repo);
+    const names = ['Trim the bundle', 'Retry failed webhooks', 'Paginate the orders list'];
+    const agents: Agent[] = [];
+    for (const name of names) {
+      agents.push(
+        await page.evaluate(
+          async (asked) => {
+            const result = await window.agentBoard.agents.spawn(asked);
+            if (result.status !== 'started') throw new Error(result.message);
+            return result.agent;
+          },
+          { zoneId: zone.id, prompt: name, name, cols: 100, rows: 30 },
+        ),
+      );
+    }
+    await expect
+      .poll(async () => {
+        const all = await page.evaluate(() => window.agentBoard.agents.list());
+        return all.length === names.length && all.every((agent) => agent.finishedAt !== null && (agent.state === 'idle' || agent.state === 'waiting'));
+      }, { timeout: 60_000 })
+      .toBe(true);
+    await pinNow(page, seededAt);
+    // Saved far right in a zone far wider than they need, then laid out in clusters.
+    await page.evaluate(
+      async ({ zoneId, ids }) => {
+        await window.agentBoard.zones.update(zoneId, { x: 0, y: 0, width: 7228, height: 1624 });
+        for (const [index, id] of ids.entries()) await window.agentBoard.agents.move(id, { zoneId, x: 5000 + index * 700, y: 200 + index * 400 });
+        await window.agentBoard.zones.configure(zoneId, { layoutMode: 'clusters' });
+      },
+      { zoneId: zone.id, ids: agents.map((agent) => agent.sessionId) },
+    );
+    await expect(page.getByTestId('clusters')).toHaveCount(1);
+    const saved = () => page.evaluate(async (id) => (await window.agentBoard.zones.list()).find((each) => each.id === id)!, zone.id);
+    await expect.poll(async () => (await saved()).width, { timeout: 10_000 }).toBeLessThan(1300);
+    const fitted = await saved();
+    expect(fitted.height).toBeLessThan(600);
+    for (const { theme, name } of combos) {
+      await page.evaluate(async (mode) => window.agentBoard.appearance.set({ mode, theme: 'agent-board' }), theme);
+      await expect(page.locator('html')).toHaveAttribute('data-scheme', theme);
+      await framed(page);
+      await unselected(page);
+      await expect.soft(page.locator('.board')).toHaveScreenshot(`${name}.png`, SHOT);
+    }
+    // Fitted once: it stays that size.
+    expect(await saved()).toMatchObject({ width: fitted.width, height: fitted.height });
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});

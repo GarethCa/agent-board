@@ -135,8 +135,10 @@ describe('createBackgroundCommands', () => {
     let now = T0;
     let reads = 0;
     const changes: string[] = [];
+    const ended: { sessionId: string; command: string; startedAt: number }[] = [];
     const commands = createBackgroundCommands({
       atPrompt,
+      ended: (sessionId, run) => ended.push({ sessionId, ...run }),
       pidOf: (sessionId) => (sessionId === 'claude-agent' ? 100 : sessionId === 'codex-agent' ? 300 : undefined),
       changed: (sessionId) => changes.push(sessionId),
       list: async () => {
@@ -149,6 +151,7 @@ describe('createBackgroundCommands', () => {
     return {
       commands,
       changes,
+      ended,
       reads: () => reads,
       setTable: (next: ProcessEntry[]) => (table = next),
       advance: (ms: number) => (now += ms),
@@ -243,6 +246,82 @@ describe('createBackgroundCommands', () => {
     at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'KillShell', tool_input: { shell_id: 'b9' }, tool_response: {} });
     await at.commands.refresh();
     expect(at.reads()).toBe(0);
+  });
+
+  it('holds a record of a command its hooks named, even long after its turn, until a read finds it ended or the agent stops it', async () => {
+    const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
+    expect(at.commands.hasRecorded('claude-agent')).toBe(false);
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    at.setTable([{ pid: 150, ppid: 100, elapsedMs: 0, args: CLAUDE_WRAPPER('sleep 600') }]);
+    at.advance(30_000);
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    // Shown nothing until the next read, but its record says a read is owed.
+    expect(at.commands.of('claude-agent')).toEqual([]);
+    expect(at.commands.hasRecorded('claude-agent')).toBe(true);
+    await at.commands.refresh();
+    expect(at.commands.of('claude-agent')).toHaveLength(1);
+
+    at.setTable([]);
+    await at.commands.refresh();
+    expect(at.commands.hasRecorded('claude-agent')).toBe(false);
+
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1', tool_response: { backgroundTaskId: 'b9' } });
+    at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'KillShell', tool_input: { shell_id: 'b9' }, tool_response: {} });
+    expect(at.commands.hasRecorded('claude-agent')).toBe(false);
+  });
+
+  it('tells of a command it saw running at the prompt once a later read finds it ended, and of none it never saw or that ended in a turn', async () => {
+    let atPrompt = true;
+    const at = setup(() => (atPrompt ? [{ sessionId: 'claude-agent', harness: 'claude' }] : []));
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    at.setTable([{ pid: 150, ppid: 100, elapsedMs: 0, args: CLAUDE_WRAPPER('sleep 600') }]);
+    at.advance(30_000);
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    await at.commands.refresh();
+    expect(at.ended).toEqual([]);
+    at.advance(60_000);
+    at.setTable([]);
+    await at.commands.refresh();
+    expect(at.ended).toEqual([{ sessionId: 'claude-agent', command: 'sleep 600', startedAt: T0 }]);
+    await at.commands.refresh();
+    expect(at.ended).toHaveLength(1);
+
+    // One that ended before any read saw it run: its end was the turn's own business.
+    at.commands.onHook('claude-agent', backgroundBash('sleep 1'));
+    at.advance(30_000);
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    await at.commands.refresh();
+    expect(at.ended).toHaveLength(1);
+    expect(at.commands.hasRecorded('claude-agent')).toBe(false);
+
+    // One seen running, that ends while the agent works on another turn: that turn may have taken it up.
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    at.setTable([{ pid: 150, ppid: 100, elapsedMs: 0, args: CLAUDE_WRAPPER('sleep 600') }]);
+    at.advance(30_000);
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    await at.commands.refresh();
+    at.commands.onHook('claude-agent', { hook_event_name: 'UserPromptSubmit' });
+    atPrompt = false;
+    at.setTable([]);
+    await at.commands.refresh();
+    atPrompt = true;
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    await at.commands.refresh();
+    expect(at.ended).toHaveLength(1);
+  });
+
+  it('gives the read under way, as the end of a turn starts one, so a pause can wait for it', async () => {
+    const at = setup(() => [{ sessionId: 'codex-agent', harness: 'codex' }]);
+    expect(at.commands.underWay()).toBeUndefined();
+    at.setTable([{ pid: 310, ppid: 300, elapsedMs: 1_000, args: '/bin/zsh -lc pnpm build' }]);
+    at.commands.onHook('codex-agent', { hook_event_name: 'Stop' });
+    await Promise.resolve();
+    const read = at.commands.underWay();
+    expect(read).toBeDefined();
+    await read;
+    expect(at.commands.of('codex-agent')).toEqual([expect.objectContaining({ command: 'pnpm build' })]);
+    expect(at.commands.underWay()).toBeUndefined();
   });
 
   it('reads once more when asked while a read is under way', async () => {

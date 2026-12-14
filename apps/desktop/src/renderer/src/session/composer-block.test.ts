@@ -45,7 +45,7 @@ describe('composerBlock', () => {
 });
 
 describe('wakesAtText', () => {
-  const clock = { clockId: 'c', cron: '30 22 * * *', prompt: 'Sweep', enabled: true, nextRunAt: '2026-10-11T22:30:00', lastRun: null, hibernates: false };
+  const clock = { clockId: 'c', cron: '30 22 * * *', prompt: 'Sweep', enabled: true, nextRunAt: '2026-10-11T22:30:00', lastRun: null, hibernates: false, startsFresh: false };
 
   it('says when its clock wakes it, and that a message wakes it now', () => {
     expect(wakesAtText({ state: 'scheduled', endedAt: null, schedule: clock })).toBe('Wakes at 22:30. A message wakes it now.');

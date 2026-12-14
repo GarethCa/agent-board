@@ -113,8 +113,10 @@ export const ClockNode = memo(function ClockNode({ data, selected: picked, dragg
           <b className="clock-words" title={card.words}>
             {card.words}
           </b>
-          <small className="clock-detail" data-testid="clock-detail">
-            {card.detail}
+          {/* Who it acts on gives way, so when it runs stays whole; a long tail shortens only past three quarters of the line. */}
+          <small className="clock-detail" data-testid="clock-detail" title={card.detail}>
+            <span className="clock-who">{card.who}</span>
+            <span className="clock-when">{card.when}</span>
           </small>
           {card.runs.length > 0 && (
             <span className="clock-runs" data-testid="clock-runs" aria-label={`Last ${card.runs.length} runs`}>

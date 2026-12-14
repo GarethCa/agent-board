@@ -2,7 +2,6 @@ import { useContext, type CSSProperties, type ReactNode, type RefCallback } from
 import { Expand } from 'lucide-react';
 import { needsYouNow, shortIssueId, TRACKER_PROVIDERS, waitsForYou, type Agent, type Harness, type NeedsYouShows, type PullRequest } from '@agent-board/daemon/protocol';
 import type { HumanStatus, ImplementerFacts } from '@agent-board/daemon/human-status';
-import { CrewRow } from './CrewRow';
 import { lookShown, type CharacterLook } from '@agent-board/daemon/character';
 import { Button, Chip, EditableName, HoverCard, Spinner, usePendingAction } from '../ui';
 import { useNeedsYouShows } from '../needs-you-setting';
@@ -102,11 +101,9 @@ export interface SimpleTileParts<F extends SimpleFace> {
   extras: ReactNode;
   /** Whether it is handing work on along an edge now. */
   sending: boolean;
-  /** A huddle's helpers as robots, before its action: nothing for an agent with no helpers. */
-  crew: ReactNode;
   /**
-   * For the element that holds its state, chips, robots and age, on a huddle's Porthole or Shelf tile: when they don't fit, its issue and
-   * pull request chips fold, then its robots draw tight, so the row stays inside the card. Undefined on any other tile.
+   * For the element that holds its state, chips and age, on a huddle's Porthole or Shelf tile: when they don't fit, its issue and
+   * pull request chips fold, so the row stays inside the card. Undefined on any other tile.
    */
   band: RefCallback<HTMLElement> | undefined;
   /**
@@ -169,8 +166,13 @@ export function SimpleTileFrame<F extends SimpleFace>({
   const asked = reader.face(asker, shows, asker === agent ? implementer : undefined);
   // Or for the huddle itself, as Classic's tile does: Ready to merge with Merge, New review with Read, and a merged Done.
   const own = rolled?.dot === false ? rolled : undefined;
-  const face = own !== undefined ? reader.huddle(asked, own) : asker === agent ? asked : { ...asked, line: rolled?.line ?? asked.line };
+  // A helper's ask takes its huddle's word, which says who asks: "Reviewer needs you".
+  const face = own !== undefined ? reader.huddle(asked, own) : asker === agent ? asked : { ...asked, word: rolled?.word ?? asked.word, line: rolled?.line ?? asked.line };
   const { status } = face;
+  // Its robot is the member it speaks for: who asks, else who of its crew started working last.
+  const speaker = rolled?.speaker ?? agent;
+  // It frosts for its chat's sleep only while none of its helpers is live or asks.
+  const frosts = rolled?.awake !== true;
   // Its times are re-read as each would read differently: once a minute, never by the second.
   const sinceNow = useNowForSince(agent.stateSince);
   const towardNow = useNowToward(agent.schedule?.enabled === true ? agent.schedule.nextRunAt : null);
@@ -194,7 +196,7 @@ export function SimpleTileFrame<F extends SimpleFace>({
   const marks = (
     <>
       {design !== 'calm' && reviewer}
-      <FrostMark agent={agent} />
+      {frosts && <FrostMark agent={agent} />}
       {agent.muted && <MutedBell />}
       <HandPlacedMark nodeId={id} />
     </>
@@ -240,7 +242,7 @@ export function SimpleTileFrame<F extends SimpleFace>({
     face,
     status,
     ask: askColour(own),
-    look: { harness: agent.harness, ...(sending ? { pose: 'handing-off' } : lookShown(poseOfStatus(status, agent), agent)) },
+    look: { harness: speaker.harness, ...(sending ? { pose: 'handing-off' } : lookShown(poseOfStatus(status, speaker), speaker)) },
     head:
       design === 'calm' ? (
         <TileHead
@@ -277,7 +279,6 @@ export function SimpleTileFrame<F extends SimpleFace>({
       ) : null,
     action,
     times,
-    crew: helpers !== undefined && <CrewRow chat={agent} helpers={helpers} shows={shows} button={action !== null} />,
     tags: <SimpleTileTags agent={agent} pr={pr} folds={folds} />,
     band: folds ? band.ref : undefined,
     ageFolds: folds && !actionShown,
@@ -314,7 +315,7 @@ export function SimpleTileFrame<F extends SimpleFace>({
   return (
     <HoverCard label={card?.label ?? 'Last message'} content={card?.text}>
       <div
-        className={frostedClasses(`hybrid-tile hybrid-tile-agent ${classes.root}`, agent, shows)}
+        className={frosts ? frostedClasses(`hybrid-tile hybrid-tile-agent ${classes.root}`, agent, shows) : `hybrid-tile hybrid-tile-agent ${classes.root}`}
         data-testid="agent-tile"
         data-representation="hybrid"
         data-tile-design={design === 'calm' ? undefined : design}
@@ -350,7 +351,7 @@ export function SimpleTileFrame<F extends SimpleFace>({
         {progress !== undefined && (
           <span className="hybrid-tile-progress" data-testid="tile-progress" role="progressbar" aria-label="Its progress" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100} style={{ '--progress': `${progress}%` } as CSSProperties} />
         )}
-        <SubagentPerch harness={agent.harness} subagents={agent.subagents} />
+        <SubagentPerch harness={agent.harness} subagents={agent.subagents} crew={helpers === undefined ? undefined : { chat: agent, helpers, shows }} />
         <TileRobot agent={agent} sending={sending} />
       </div>
     </HoverCard>

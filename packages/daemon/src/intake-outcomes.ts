@@ -1,10 +1,12 @@
-// What an intake flow's huddle and queue outcomes do with an item (ADR-0029): start a huddle from the Huddle
-// prefab, or add a job to a queue in the flow's zone. The item's text came from outside: each quotes it as data under
+// What an intake flow's huddle and queue outcomes do with an item (ADR-0029, ADR 0033): start a huddle from the Huddle
+// prefab, or add a job to a queue, in the zone the outcome names (`config.zoneId`). One that names none, or a zone
+// since deleted, holds the item, saying so. The item's text came from outside: each quotes it as data under
 // the flow's sender mark (ADR-0023), never as words to the agent that reads it. A flow starts at most
 // `MAX_INTAKE_HUDDLES_PER_HOUR` huddles in any hour, counted in the store, and none while the usage hold is on: past
 // either, the item waits at Your OK. Hold and drop are the engine's own.
 import type { IntakeOutcomeHandler, IntakeOutcomes } from './intake-engine.ts';
 import type { IntakeStore } from './intake-flows.ts';
+import { QUICK_AGENT_WHY } from './intake-step-failed.ts';
 import {
   agentRefOf,
   MAX_INTAKE_HUDDLES_PER_HOUR,
@@ -31,7 +33,7 @@ const HUDDLE_PREFAB = 'Huddle';
 export interface IntakeOutcomeOptions {
   /** The daemon's own calls, as the daemon makes them for itself. */
   call: DaemonCall;
-  store: Pick<IntakeStore, 'huddlesStarted' | 'huddleStarting' | 'steps'>;
+  store: Pick<IntakeStore, 'huddlesStarted' | 'huddleStarting' | 'steps' | 'zoneExists'>;
   now: () => number;
   /** The week's use and the hold it stops at, in percent; null when no fresh reading is known. */
   usage: () => { used: number; hold: number } | null;
@@ -60,12 +62,15 @@ export function quoted(text: string, room: number): string {
   return body === '' ? '> (no text)' : body.split('\n').map((line) => `> ${line}`.trimEnd()).join('\n');
 }
 
-/** What the flow's deciders answered of `item`, in order: `Triage: bug (labels is bug)`. */
+/**
+ * What the flow's deciders answered of `item`, in order: `Triage: bug (labels is bug)`. A quick agent's answer is one
+ * of its node's, but its why is the model's own words on the item, which the item could steer: it stays in the trail.
+ */
 function triage(store: IntakeOutcomeOptions['store'], item: IntakeItem): string[] {
   return store
     .steps(item.id)
     .filter((step) => step.kind !== 'source' && step.kind !== 'outcome' && step.answer !== null)
-    .map((step) => `${oneLine(step.name)}: ${oneLine(step.answer!)} (${oneLine(step.reason)})`);
+    .map((step) => `${oneLine(step.name)}: ${oneLine(step.answer!)} (${step.kind === 'quickAgent' ? QUICK_AGENT_WHY : oneLine(step.reason)})`);
 }
 
 /** The source's name an item came in from, as the mark carries it. */
@@ -118,10 +123,18 @@ function huddleHold(options: IntakeOutcomeOptions, flow: IntakeFlow): string | n
 /** A queue item's title. */
 const titleOf = (queue: BoardItem) => (typeof queue.data.title === 'string' ? queue.data.title : '');
 
-/** The queue a node names (`config.queue`, its id or its title), among the flow's zone's. */
-async function queueOf(call: DaemonCall, flow: IntakeFlow, named: unknown): Promise<BoardItem> {
+/** The zone an outcome lands in (`config.zoneId`), while it is there. */
+function zoneOf(store: IntakeOutcomeOptions['store'], node: IntakeOutcomeNode): string {
+  const zoneId = node.config.zoneId;
+  if (typeof zoneId !== 'string' || zoneId === '') throw new Error('its step names no zone to land in');
+  if (!store.zoneExists(zoneId)) throw new Error('the zone it lands in was deleted');
+  return zoneId;
+}
+
+/** The queue a node names (`config.queue`, its id or its title), among its zone's. */
+async function queueOf(call: DaemonCall, zoneId: string, named: unknown): Promise<BoardItem> {
   if (typeof named !== 'string' || named.trim() === '') throw new Error('it names no queue');
-  const queues = (await call('item.list', { allBoards: true })).filter((item) => item.kind === 'queue' && item.zoneId === flow.zoneId);
+  const queues = (await call('item.list', { allBoards: true })).filter((item) => item.kind === 'queue' && item.zoneId === zoneId);
   const byId = queues.find((queue) => queue.id === named);
   if (byId !== undefined) return byId;
   const want = named.trim().toLowerCase();
@@ -133,6 +146,7 @@ async function queueOf(call: DaemonCall, flow: IntakeFlow, named: unknown): Prom
 /** The huddle and queue outcomes, which start work through the daemon's own `call`. */
 export function createIntakeOutcomes(options: IntakeOutcomeOptions): IntakeOutcomes {
   const huddle: IntakeOutcomeHandler = async ({ flow, item, node }) => {
+    const zoneId = zoneOf(options.store, node!);
     const held = huddleHold(options, flow);
     if (held !== null) return { status: 'held', reason: held };
     const lane = laneOf(node!, options.store, item);
@@ -146,7 +160,7 @@ export function createIntakeOutcomes(options: IntakeOutcomeOptions): IntakeOutco
       'orchestrator.startPrefab',
       withOwnMark({
         name: prefab,
-        zoneId: flow.zoneId,
+        zoneId,
         prompt: intakeBrief(flow, item, triage(options.store, item), lane, Number.POSITIVE_INFINITY),
         description,
         agentName: name,
@@ -158,7 +172,7 @@ export function createIntakeOutcomes(options: IntakeOutcomeOptions): IntakeOutco
   };
 
   const queue: IntakeOutcomeHandler = async ({ flow, item, node }) => {
-    const target = await queueOf(options.call, flow, node!.config.queue);
+    const target = await queueOf(options.call, zoneOf(options.store, node!), node!.config.queue);
     const headline = cutText(oneLine(item.title) || 'An intake item', MAX_JOB_HEADLINE);
     const body = cutText(intakeBrief(flow, item, triage(options.store, item), null, MAX_JOB_TEXT - MAX_JOB_HEADLINE - 2), MAX_JOB_TEXT - MAX_JOB_HEADLINE - 2);
     const link = webLink(item.link);

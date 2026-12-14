@@ -40,6 +40,32 @@ export interface NeedsYouRow {
   since: string;
 }
 
+/** What answering a row takes: one click, reading first, or a step outside the app (a command the user runs). */
+export type NeedsYouEffort = 'one' | 'read' | 'out';
+
+/** Each row kind's effort, before a command its agent carries (`AgentFlag.run`) moves a flag or a problem outside. */
+const EFFORTS: Record<NeedsYouRowKind, Exclude<NeedsYouEffort, 'out'>> = {
+  permission: 'one',
+  asks: 'one',
+  flagged: 'one',
+  turn: 'one',
+  todo: 'one',
+  problem: 'one',
+  done: 'one',
+  plan: 'read',
+  steps: 'read',
+  accept: 'read',
+};
+
+/**
+ * What answering `row` takes: `one` click (allow, pick an answer, open it), `read` first (a plan, a set of questions,
+ * changes to accept), or `out`, a step outside the app: a flag or a problem whose agent names a command to run.
+ */
+export function needsYouEffort(row: Pick<NeedsYouRow, 'agent' | 'kind'>): NeedsYouEffort {
+  const outside = (row.kind === 'flagged' || row.kind === 'problem') && row.agent.flag?.run !== undefined;
+  return outside ? 'out' : EFFORTS[row.kind];
+}
+
 /** One section of the Simplified design's list, with its rows oldest first. */
 export interface NeedsYouSection {
   id: 'continues' | 'reaching-out' | 'accept' | 'problems' | 'done';
@@ -71,6 +97,18 @@ export function problemKey(agent: Pick<Agent, 'sessionId' | 'state' | 'endedAt'>
 }
 
 /**
+ * What Dismiss on `row` clears, for a request that isn't real: its agent's flag to the user, or a failed agent's
+ * problem (`problemKey`). Undefined for any other row, a question's being its Skip, and for a flag that goes only once
+ * answered: Claude's trust screen, or a message not yet delivered, which the daemon refuses to dismiss.
+ */
+export function dismissal(row: Pick<NeedsYouRow, 'agent' | 'kind'>): 'flag' | 'problem' | undefined {
+  const { agent } = row;
+  if (row.kind === 'problem') return problemKey(agent) === undefined ? undefined : 'problem';
+  if (row.kind !== 'flagged' || agent.flag?.to !== 'user') return undefined;
+  return agent.trustFolder === null && agent.undelivered.length === 0 ? 'flag' : undefined;
+}
+
+/**
  * Whether an agent's changes wait for the user to accept: an open pull request of a branch it owns, while it sits at
  * its prompt or has ended, asking for nothing. A crew member's go to its orchestrator, which takes its changes.
  */
@@ -98,14 +136,43 @@ export function stillReadyToAccept(clicked: Pick<Agent, 'finishedAt'>, now: Agen
  * requests, so they count toward no badge, and only an alert raises a notification (its own, apart from Needs you).
  */
 export function needsYouSections(agents: readonly Agent[], shows: NeedsYouShows, dismissed: ReadonlySet<string> = new Set()): NeedsYouSection[] {
+  const rows = requestRows(agents, shows, dismissed);
+  for (const agent of agents) if (agent.alert !== undefined) rows.push({ agent, kind: 'done', since: agent.alert.at });
+  rows.sort((a, b) => a.since.localeCompare(b.since));
+  return SECTIONS.map(({ kinds, ...section }) => ({ ...section, rows: rows.filter((row) => kinds.includes(row.kind)) })).filter((section) => section.rows.length > 0);
+}
+
+/** The requests (`needsYouEntries`), then each agent's changes ready to accept or its problem not dismissed, unsorted. */
+function requestRows(agents: readonly Agent[], shows: NeedsYouShows, dismissed: ReadonlySet<string>): NeedsYouRow[] {
   const rows: NeedsYouRow[] = [...needsYouEntries(agents, shows)];
   for (const agent of agents) {
     if (readyToAccept(agent, shows)) rows.push({ agent, kind: 'accept', since: agent.workFinishedAt ?? agent.finishedAt ?? agent.createdAt });
     else if (needsYouKind(agent, shows) === null && isProblem(agent) && !dismissed.has(problemKey(agent) ?? '')) rows.push({ agent, kind: 'problem', since: agent.endedAt ?? agent.finishedAt ?? agent.createdAt });
   }
-  for (const agent of agents) if (agent.alert !== undefined) rows.push({ agent, kind: 'done', since: agent.alert.at });
-  rows.sort((a, b) => a.since.localeCompare(b.since));
-  return SECTIONS.map(({ kinds, ...section }) => ({ ...section, rows: rows.filter((row) => kinds.includes(row.kind)) })).filter((section) => section.rows.length > 0);
+  return rows;
+}
+
+/** One section of the Classic list, by what answering its rows takes (`needsYouEffort`), with its rows oldest first. */
+export interface NeedsYouEffortSection {
+  id: NeedsYouEffort;
+  title: string;
+  rows: NeedsYouRow[];
+}
+
+const EFFORT_SECTIONS: readonly Omit<NeedsYouEffortSection, 'rows'>[] = [
+  { id: 'one', title: 'One click' },
+  { id: 'read', title: 'Read, then decide' },
+  { id: 'out', title: 'Outside the app' },
+];
+
+/**
+ * The Classic list by what each request takes: One click, Read, then decide, and Outside the app, in that order, each
+ * oldest first, with no empty section. It holds the requests, changes ready to accept and problems (`needsYouSections`
+ * has the same rows, a failure in `dismissed` left out), but not what agents alerted is done, which is listed apart.
+ */
+export function needsYouEffortSections(agents: readonly Agent[], shows: NeedsYouShows, dismissed: ReadonlySet<string> = new Set()): NeedsYouEffortSection[] {
+  const rows = requestRows(agents, shows, dismissed).sort((a, b) => a.since.localeCompare(b.since));
+  return EFFORT_SECTIONS.map((section) => ({ ...section, rows: rows.filter((row) => needsYouEffort(row) === section.id) })).filter((section) => section.rows.length > 0);
 }
 
 /** The agents in the needs-you inbox, oldest first. */

@@ -170,7 +170,7 @@ export function AgentViewHeader({
   agent: Agent;
   /** A huddle's issue, as its tile's chip names it; none for a huddle with no issue, or one agent alone. */
   issue?: string | undefined;
-  /** A huddle's pull request and watches, after its issue. */
+  /** A huddle's other facts, after its issue: who builds it, the way back to its chat, its watches. */
   facts?: ReactNode;
   renameAsk: number;
   /**

@@ -125,6 +125,8 @@ export interface Board {
   /** `brd_` and a ULID: unique on every install, never `default` or a number. */
   id: string;
   name: string;
+  /** What it holds: zones, agents, shells and items (`board`), or intake flows (`flow`, ADR 0033). */
+  kind: BoardKind;
   /** What its badge shows: an emoji or a letter; null for the name's first letter. */
   icon: string | null;
   /** Its colour, as `#rrggbb`. */
@@ -149,10 +151,15 @@ export interface Board {
   muted: boolean;
 }
 
+/** A board's kind: a board of zones, agents, shells and items, or a flow board, which holds intake flows (ADR 0033). */
+export const BOARD_KINDS = ['board', 'flow'] as const;
+export type BoardKind = (typeof BOARD_KINDS)[number];
+
 /** A board as an agent reads it (`boards.summary`): enough to name it and to see where its lists stop. */
 export interface BoardSummary {
   id: string;
   name: string;
+  kind: BoardKind;
   /** Whether this viewer muted it. */
   muted: boolean;
   /** Whether it is paused. */
@@ -177,6 +184,8 @@ export interface BoardPausePreview {
 export interface CreateBoardParams {
   /** 1 to 80 characters. */
   name: string;
+  /** A board (the default) or a flow board; a board's kind never changes. */
+  kind?: BoardKind;
   icon?: string | null;
   /** `#rrggbb`; the least used of the zone colours if not given. */
   color?: string;
@@ -373,6 +382,12 @@ export interface Zone {
    * unfolding puts it back exactly; its agents were paused when it folded, and unfolding wakes none unless asked.
    */
   folded: boolean;
+  /**
+   * Whether the user gave it its size, dragging its edges (`zone.update` with `byHand`). On shelves or in clusters a zone
+   * not sized by hand is fitted to what its layout draws: one saved bigger than that shrinks to it. Cleared as its layout
+   * changes, or by `zone.update` with `byHand: false`.
+   */
+  sizedByHand: boolean;
   /** The clone it waits for, while the daemon clones its repo; null once it is bound, and for every other zone. */
   clone: ZoneClone | null;
   /**
@@ -404,12 +419,12 @@ export type ZoneSnapshot = Pick<
   Zone,
   'id' | 'name' | 'color' | 'fillOpacity' | 'x' | 'y' | 'width' | 'height' | 'codexBypassHookTrust' | 'boardMcp' | 'gateCommand' | 'tracker' | 'defaultRepo'
 > &
-  Partial<Pick<Zone, 'boardId' | 'repoRoot' | 'folder' | 'spacing' | 'groupFolder' | 'trustsFolder' | 'layoutMode' | 'layoutRule' | 'lanes'>>;
+  Partial<Pick<Zone, 'boardId' | 'repoRoot' | 'folder' | 'spacing' | 'groupFolder' | 'trustsFolder' | 'layoutMode' | 'layoutRule' | 'lanes' | 'sizedByHand'>>;
 
 /** What `zone.restore` needs to make `zone` again: the fields of a `ZoneSnapshot`, and no others. */
 export function zoneSnapshot(zone: ZoneSnapshot): ZoneSnapshot {
-  const { id, boardId, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes } = zone;
-  return { id, boardId, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes };
+  const { id, boardId, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes, sizedByHand } = zone;
+  return { id, boardId, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes, sizedByHand };
 }
 
 /**
@@ -787,9 +802,9 @@ export interface ZoneLayout {
 /**
  * The kinds of board item. Each is drawn by its own node type on the board. An `agent-note` is a note an agent wrote
  * never one of the user's stickies. A `clock` is a schedule (`ClockData`). A `crew` is a running crew's card (`CrewCardData`),
- * which the board keeps.
+ * which the board keeps. A `simulator` shows an Xcode simulator's live screen (`SimulatorItemData`).
  */
-export const BOARD_ITEM_KINDS = ['sticky', 'text', 'shape', 'image', 'link', 'issue', 'agent-note', 'clock', 'document', 'plan', 'steps', 'queue', 'crew', 'todo', 'stages', 'done-line'] as const;
+export const BOARD_ITEM_KINDS = ['sticky', 'text', 'shape', 'image', 'link', 'issue', 'agent-note', 'clock', 'document', 'plan', 'steps', 'queue', 'crew', 'todo', 'stages', 'done-line', 'simulator'] as const;
 export type BoardItemKind = (typeof BOARD_ITEM_KINDS)[number];
 
 /**
@@ -1815,7 +1830,43 @@ export interface DaemonSettings {
   flowDrafterModel: FlowDrafterModel;
   /** Where a new huddle puts the agents it starts (`Agent.newAgentsOn`), unless it is an orchestrator: inside it by default. */
   newAgentsOn: NewAgentsOn;
+  /**
+   * Which stalls the daemon flags, and after how long (`StuckWatchSettings`): each kind on by default. A flag goes to the
+   * agent's lead, as its own `needs_you` would, or to Needs you when it has none. The daemon never acts on the agent.
+   */
+  stuckWatch: StuckWatchSettings;
 }
+
+/** A stall the daemon watches for, after `minutes` of it, while `on`. */
+export interface TimedStuckWatch {
+  on: boolean;
+  minutes: number;
+}
+
+/**
+ * The stalls the daemon flags (`DaemonSettings.stuckWatch`): an agent working but not moving (no hook and nothing new in
+ * its chat), a permission prompt left waiting, a background run that ended with its agent not picking it up (Claude
+ * Code only: Codex never takes up a run's end by itself). None for an agent put to sleep mid-run: a pause it would cut a run
+ * short with is refused (`pauseRefusal`), after a read of the process table.
+ */
+export interface StuckWatchSettings {
+  notMoving: TimedStuckWatch;
+  promptWaiting: TimedStuckWatch;
+  runEnded: TimedStuckWatch;
+}
+
+/** Each kind of stall the daemon flags, as `StuckWatchSettings` names it. */
+export type StuckKind = keyof StuckWatchSettings;
+
+/** The stuck watch until it is changed: every kind on, after 20, 15 and 5 minutes. */
+export const DEFAULT_STUCK_WATCH: StuckWatchSettings = {
+  notMoving: { on: true, minutes: 20 },
+  promptWaiting: { on: true, minutes: 15 },
+  runEnded: { on: true, minutes: 5 },
+};
+
+/** The fewest and most minutes a timed stall may be set to. */
+export const STUCK_MINUTES_RANGE = { min: 1, max: 240 } as const;
 
 /** The models a new flow drafter may run on (Claude's aliases). */
 export const FLOW_DRAFTER_MODELS = ['sonnet', 'opus', 'haiku'] as const;
@@ -2685,6 +2736,12 @@ export interface Agent {
    */
   messagesWaiting: number;
   /**
+   * While a message kept for the agent waits (`messagesWaiting`), since when the oldest has, and why it was not typed
+   * when last tried (`it is paused`, `it needs permission first`), if it was: its tile says so once it has waited longer
+   * than expected (`MESSAGE_WAIT_SHOWN_MS`). Absent while none waits.
+   */
+  messageWait?: { since: string; why: string | null };
+  /**
    * What was sent to the agent before its session was up and never typed, oldest first: its session ended first, its
    * first prompt was left unsent, or a question or permission prompt was up when its turn came. Its sender heard it was
    * queued, so it is kept, and flagged to the user (a flag that outlives its session), until the user resends it
@@ -2779,6 +2836,11 @@ export interface AgentFlag {
   to: 'user' | 'orchestrator';
   /** For an orchestrator's flag, the crew member it passes on, by name; else null. */
   via: string | null;
+  /**
+   * A shell line the user must run outside the app before the agent can go on (`gh auth login`), at most
+   * `MAX_FLAG_LENGTH`; absent when the flag asks for no command.
+   */
+  run?: string;
 }
 
 /** Longest reason a flag takes. */
@@ -2809,6 +2871,15 @@ export const MAX_ALERT_LENGTH = 300;
 
 /** How long after an agent's alert raised a banner its next ones raise none, folding into its Done row instead. */
 export const ALERT_INTERVAL_MS = 5 * 60_000;
+
+/** How long a message kept for an agent waits before its tile says so, and why (`Agent.messageWait`). */
+export const MESSAGE_WAIT_SHOWN_MS = 2 * 60_000;
+
+/**
+ * Why what is kept for an agent whose session ended, not paused, is not typed (`Agent.messageWait`): it waits for the
+ * session the user starts next, as nothing starts the agent again for a message. Its tile says so at once.
+ */
+export const MESSAGE_WAIT_NEXT_SESSION = 'it waits for its next session';
 
 /**
  * What `board.ask` and `board.presentPlan` answer a crew member whose orchestrator is live: its question or plan went to
@@ -2851,6 +2922,8 @@ export interface AgentSchedule {
   lastRun: ScheduleRun | null;
   /** Whether the clock pauses the agent once each run's turn ends (`ClockData.hibernate`), until its next run wakes it. */
   hibernates: boolean;
+  /** Whether each run wakes the agent in a new conversation (`ClockData.startsFresh`), not carrying on its own. */
+  startsFresh: boolean;
 }
 
 /** A schedule as the user sets it. */
@@ -2947,6 +3020,12 @@ export interface ClockData {
    * clock made before it, which doesn't.
    */
   hibernate?: boolean;
+  /**
+   * Whether a `message` clock wakes its agent in a new conversation each run (Starts it fresh), in the same tile,
+   * worktree and branch, the old one kept in its earlier conversations; a live agent at its prompt is ended first.
+   * Missing on a clock made before it, which carries on its agent's conversation.
+   */
+  startsFresh?: boolean;
   /** What it sends the agent, or a fresh agent's task. */
   prompt: string;
   fresh: ClockFreshAgent;
@@ -3020,12 +3099,18 @@ export interface ClockChange {
   why: string;
 }
 
-/** What `clock.self` changes on the caller's own clock: its mode, or turns it off. */
+/** How a clock that messages its agent wakes it each run: carrying on its conversation, or in a new one (`ClockData.startsFresh`). */
+export const CLOCK_CONVERSATIONS = ['carry-on', 'fresh'] as const;
+export type ClockConversation = (typeof CLOCK_CONVERSATIONS)[number];
+
+/** What `clock.self` changes on the caller's own clock: its mode and how each run wakes it, or turns it off. */
 export interface ClockSelfParams {
   token?: string;
   /** The clock, for an agent with more than one. */
   clock?: string;
   after?: ClockMode;
+  /** How each run wakes it (`ClockData.startsFresh`): in the conversation it had, or a new one. */
+  conversation?: ClockConversation;
   stop?: boolean;
   why: string;
 }
@@ -3034,9 +3119,9 @@ export interface ClockSelfParams {
  * The part of a clock a saved template keeps, to start new clocks from: what it does and when, never which agent it
  * messages, where a hand-off goes, whether it is on, or how it is drawn.
  */
-export type ClockTemplateData = Pick<ClockData, 'cron' | 'prompt' | 'does' | 'fresh' | 'result'> & Pick<Partial<ClockData>, 'hibernate' | 'startsAgent'>;
+export type ClockTemplateData = Pick<ClockData, 'cron' | 'prompt' | 'does' | 'fresh' | 'result'> & Pick<Partial<ClockData>, 'hibernate' | 'startsAgent' | 'startsFresh'>;
 /** The data keys a template keeps. */
-export const CLOCK_TEMPLATE_KEYS = ['cron', 'prompt', 'does', 'hibernate', 'startsAgent', 'fresh', 'result'] as const satisfies readonly (keyof ClockTemplateData)[];
+export const CLOCK_TEMPLATE_KEYS = ['cron', 'prompt', 'does', 'hibernate', 'startsAgent', 'startsFresh', 'fresh', 'result'] as const satisfies readonly (keyof ClockTemplateData)[];
 /** The most characters of a template's name. */
 export const MAX_CLOCK_TEMPLATE_NAME = 60;
 /** The most templates one agent saves, and the most there are in all. */
@@ -3407,8 +3492,8 @@ export interface RemoveAskResult {
 export const MAX_REMOVE_ASK_TILES = 200;
 
 /**
- * What `orchestrator.deleteItem` tells the agent: the item deleted, or kept, and why (the user denied the ask, no
- * answer came, or it was gone already).
+ * What `orchestrator.deleteItem` (or `orchestrator.removeZone`, for a zone) tells the agent: the item deleted, or kept,
+ * and why (the user denied the ask, no answer came, or it was gone already).
  */
 export interface ItemDeleteResult {
   outcome: 'deleted' | 'denied' | 'timed-out' | 'kept';
@@ -3896,6 +3981,22 @@ export type QueueChange =
   | { action: 'later'; job: string; until?: string | null }
   | { action: 'skip'; job: string };
 
+/**
+ * A simulator tile's data: the device it shows, by its udid, and the name it had when it was put on the board. Both are
+ * empty on a tile with no device yet: one put down on a Mac without Xcode, or with none to pick.
+ */
+export interface SimulatorItemData {
+  udid: string;
+  deviceName: string;
+}
+
+/** A new simulator tile's size: its head, a phone's screen in its well, and its foot. */
+export const SIMULATOR_TILE_SIZE = { width: 260, height: 540 };
+/** The least a simulator tile is made by hand: its head, a small screen and its foot. */
+export const SIMULATOR_TILE_MIN_SIZE = { width: 180, height: 300 };
+/** A simulator tile folded to its pill: the phone, its name, and Live or Off. */
+export const SIMULATOR_PILL_SIZE = { width: 196, height: 36 };
+
 /** A new to-do list's size: its head, three lines and its foot. */
 export const TODO_CARD_SIZE = { width: 300, height: 196 };
 /** A to-do list folded to its pill: its tick and how many are left. */
@@ -4042,7 +4143,8 @@ export interface MessageSender {
  */
 export type ChatEntry = (
   /** `from` names who a message came from (an agent, a clock, the board), which the board typed; one without it is the user's. */
-  | { kind: 'user'; text: string; from?: MessageSender }
+  /** `press`, for a press of its review page's button, which the user made: drawn as theirs, never as a notice. */
+  | { kind: 'user'; text: string; from?: MessageSender; press?: PressMessage }
   | { kind: 'assistant'; text: string }
   /**
    * The model thinking before it answered or called a tool. Claude keeps the text of most of it to itself, so `text` is
@@ -4335,6 +4437,242 @@ export interface PageParams {
   name: string;
   icon: string;
   blocks: unknown[];
+}
+
+/**
+ * What a review page says of its pull request, set once at its top so every place that shows it agrees: approve it,
+ * ask for changes, only comment, or no verdict yet.
+ */
+export const REVIEW_VERDICTS = ['approve', 'changes', 'comment', 'none'] as const;
+export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
+
+/** How much a finding matters. The app picks each one's colour; the agent never does. */
+export const FINDING_SEVERITIES = ['blocker', 'major', 'minor'] as const;
+export type FindingSeverity = (typeof FINDING_SEVERITIES)[number];
+
+/** The kinds of block a review page has besides the page's own (`PAGE_BLOCK_KINDS`). */
+export const REVIEW_BLOCK_KINDS = ['markdown', 'findings', 'code', 'files', 'quote', 'draft', 'rounds'] as const;
+
+/** A code block's line: one the change adds, one it removes, or one around them that it leaves. */
+export const CODE_LINE_SIGNS = ['added', 'removed', 'context'] as const;
+export type CodeLineSign = (typeof CODE_LINE_SIGNS)[number];
+
+/** What a draft review would post as, in GitHub's words. */
+export const DRAFT_EVENTS = ['approve', 'request_changes', 'comment'] as const;
+export type DraftEvent = (typeof DRAFT_EVENTS)[number];
+
+/** The most tabs on a review page, the most characters of a tab's name, and the most blocks on a tab. */
+export const MAX_REVIEW_TABS = 6;
+export const MAX_REVIEW_TAB_NAME = 12;
+export const MAX_REVIEW_TAB_BLOCKS = 12;
+/** The highest round a review page may say it is. */
+export const MAX_REVIEW_ROUND = 99;
+/** The most buttons on a review page's tab foot, and on one finding. */
+export const MAX_REVIEW_BUTTONS = 4;
+export const MAX_FINDING_BUTTONS = 3;
+/** The most characters of a button's id and of its label. */
+export const MAX_BUTTON_ID = 40;
+export const MAX_BUTTON_LABEL = 40;
+/** The most characters of a markdown block's text, of a quote's text and of a draft's body. */
+export const MAX_REVIEW_MARKDOWN = 2000;
+/** The most findings in a findings block, and the most characters of a finding's id, title, why and code excerpt. */
+export const MAX_REVIEW_FINDINGS = 20;
+export const MAX_FINDING_ID = 40;
+export const MAX_FINDING_TITLE = 80;
+export const MAX_FINDING_WHY = 1000;
+export const MAX_FINDING_CODE = 2000;
+/** The most characters of a file's path anywhere on a review page. */
+export const MAX_REVIEW_PATH = 300;
+/** The most lines in a code block, and the most characters of one. */
+export const MAX_CODE_LINES = 40;
+export const MAX_CODE_LINE = 300;
+/** The most rows in a files block, and the most characters of a row's note. */
+export const MAX_FILE_ROWS = 30;
+export const MAX_FILE_NOTE = 200;
+/** The most characters of who a quote is from. */
+export const MAX_QUOTE_FROM = 80;
+/** The most inline comments in a draft, and the most characters of one. */
+export const MAX_DRAFT_COMMENTS = 20;
+export const MAX_DRAFT_COMMENT = 1000;
+/** The most earlier writes a review page remembers for its rounds block. */
+export const MAX_REVIEW_HISTORY = 20;
+
+/**
+ * A button on a review page: a label and an id, never a command. A press reaches the agent as a message naming the
+ * id; the agent decides what to do. `primary` draws it as the main one; `confirm` asks the user before it is sent.
+ */
+export interface ReviewButton {
+  id: string;
+  label: string;
+  primary: boolean;
+  confirm: boolean;
+}
+
+/** One thing a review found: how much it matters, where (a file and line), why, an excerpt, and its own buttons. */
+export interface Finding {
+  id: string;
+  severity: FindingSeverity;
+  title: string;
+  file: string;
+  line: number;
+  why: string;
+  code: string | null;
+  buttons: ReviewButton[];
+}
+
+/** A line of a code block, with its sign. */
+export interface CodeLine {
+  sign: CodeLineSign;
+  text: string;
+}
+
+/** A files block's row: a file's path, the lines it gains and loses, and a note on it. */
+export interface ReviewFileRow {
+  path: string;
+  added: number;
+  removed: number;
+  note: string | null;
+}
+
+/** An inline comment of a draft: a file, a line and what it says. */
+export interface DraftComment {
+  file: string;
+  line: number;
+  body: string;
+}
+
+/** An earlier write of a review page on the same pull request, as its rounds block shows it. */
+export interface PastReview {
+  verdict: ReviewVerdict;
+  round: number | null;
+  /** How many findings it had of each severity. */
+  findings: Record<FindingSeverity, number>;
+  writtenAt: string;
+}
+
+/**
+ * One block of a review page's tab: one of the page's own blocks, unchanged, or one of a review's. A review's block
+ * may have a title and an icon, but no tone: its colours are the app's, chosen from its words (a severity, a sign).
+ */
+export type ReviewBlock =
+  | PageBlock
+  | ({ title: string | null; icon: PageIcon | null } & (
+      /** An explainer: headings, lists, inline code. */
+      | { kind: 'markdown'; text: string }
+      | { kind: 'findings'; items: Finding[] }
+      /** An excerpt of the diff: a file, the lines it spans, and each line with its sign. */
+      | { kind: 'code'; file: string; start: number; end: number; lines: CodeLine[] }
+      | { kind: 'files'; rows: ReviewFileRow[] }
+      /** Someone else's words, always drawn as quoted. */
+      | { kind: 'quote'; from: string; text: string }
+      /** Exactly what would post: the event, its body, and its inline comments. The app never posts it. */
+      | { kind: 'draft'; event: DraftEvent; body: string | null; comments: DraftComment[] }
+      /** Written with no fields; the daemon fills `rounds` from the earlier writes on the same pull request, oldest first. */
+      | { kind: 'rounds'; rounds: PastReview[] }
+    ));
+
+/** A tab of a review page: its name, its icon and its blocks. */
+export interface ReviewTab {
+  name: string;
+  icon: PageIcon;
+  blocks: ReviewBlock[];
+}
+
+/**
+ * A review page: what an agent writes with `board.setReview` for one pull request, distinct from a review doc and a
+ * review round. Kept per agent and per pull request (`pr`, `owner/repo#n` in lower case), written whole: a new write
+ * replaces it. `writtenAt` is when it was.
+ */
+export interface ReviewPage {
+  sessionId: string;
+  pr: string;
+  verdict: ReviewVerdict;
+  round: number | null;
+  tabs: ReviewTab[];
+  buttons: ReviewButton[];
+  writtenAt: string;
+  /** The user's presses of its buttons, oldest first, kept across its writes. */
+  presses: ReviewPress[];
+}
+
+/** The longest note the user may add to a press. */
+export const MAX_PRESS_NOTE = 500;
+/** The longest answer an agent gives a press with `review_reply`. */
+export const MAX_PRESS_REPLY = 200;
+/** The most presses a review page keeps; the oldest go first. */
+export const MAX_REVIEW_PRESSES = 50;
+
+/**
+ * Where a press stands: `sent` (typed at the agent's prompt, or waking it with it), `queued` (kept until its turn
+ * ends), `answered` (it replied with `review_reply`), or `no-answer` (a turn on it ended with no reply, or it never
+ * reached the agent). Only one of a button's presses may be `sent` or `queued` at a time.
+ */
+export const PRESS_STATES = ['sent', 'queued', 'answered', 'no-answer'] as const;
+export type PressState = (typeof PRESS_STATES)[number];
+
+/** An agent's answer to a press: a line, a link to what it did, and whether it did what the button asked. */
+export interface PressReply {
+  text: string;
+  link: string | null;
+  ok: boolean;
+  at: string;
+}
+
+/**
+ * A press of a review page's button, as it was sent to the agent: the button's id and label, the finding it is on
+ * (null for the tab foot's), the user's note, where it stands, when it was pressed, and the agent's answer.
+ */
+export interface ReviewPress {
+  /** Eight hex digits, as the message names it: `press:<id>`. */
+  id: string;
+  buttonId: string;
+  findingId: string | null;
+  label: string;
+  note: string | null;
+  state: PressState;
+  at: string;
+  reply: PressReply | null;
+}
+
+/** A press as the agent's chat reads it back from the message that carried it: the user's own, drawn as a pill. */
+export interface PressMessage {
+  id: string;
+  pr: string;
+  buttonId: string;
+  findingId: string | null;
+  label: string;
+}
+
+/** What `reviewPage.press` takes: the agent's review page of `pr`, its button, the finding it is on, and a note. */
+export interface ReviewPressParams {
+  sessionId: string;
+  pr: string;
+  buttonId: string;
+  findingId?: string;
+  note?: string;
+}
+
+/** What `board.reviewReply` takes besides the token: the press (`press:<id>` or its id), a line, a link, and how it went. */
+export interface ReviewReplyParams {
+  press: string;
+  text: string;
+  link?: string;
+  ok: boolean;
+}
+
+/**
+ * What `board.setReview` takes besides the token, before it is checked. `pr` is `owner/repo#n`, a pull request URL,
+ * or `#n` of a pull request the agent has recorded; left out, the one it has. `agent`, if given, must be the caller:
+ * only an agent writes its own review page. With `clear`, the page is dropped and nothing else is given.
+ */
+export interface ReviewParams {
+  pr?: string;
+  agent?: string;
+  verdict?: string;
+  round?: number;
+  tabs?: unknown[];
+  buttons?: unknown[];
+  clear?: boolean;
 }
 
 /** The most a hand-off doc may hold for its tab to show it, in bytes. */
@@ -4658,9 +4996,10 @@ export type SendDelivery = 'started' | 'queued-until-up' | 'waking' | 'queued-in
 
 /**
  * What `orchestrator.send` answers: the agent, and how the send went. `typed` is the message as the receiver reads it,
- * headed with its sender mark when an agent sent it (ADR-0023); none for `submit` or `clear`.
+ * headed with its sender mark when an agent sent it (ADR-0023); none for `submit` or `clear`. `duplicate` if it was
+ * sent before under its key: that one stands, and nothing was typed again.
  */
-export type OrchestratorSent = Agent & { delivery: SendDelivery; typed?: string };
+export type OrchestratorSent = Agent & { delivery: SendDelivery; typed?: string; duplicate?: 'waiting' | 'delivered' };
 
 /**
  * What `orchestrator.giveRole` answers: the agent with its new role, and, only when its role's template was asked to be
@@ -4983,6 +5322,14 @@ export interface DiagramConnectorFields {
  */
 export const MAX_ORCHESTRATOR_WAIT_MS = 30 * 60_000;
 export const DEFAULT_ORCHESTRATOR_WAIT_MS = 50_000;
+
+/**
+ * How long the `wait` tool waits by default, in seconds: 20 minutes, so waiting on a long-running crew member is one
+ * model turn, not dozens. An MCP tool call may run that long (Codex's `tool_timeout_sec` is `BOARD_MCP_TOOL_TIMEOUT_SEC`,
+ * the longest ask wait plus a minute, and the HTTP transport sends a keep-alive every 15 s); the CLI keeps `DEFAULT_ORCHESTRATOR_WAIT_MS`, as Claude's Bash tool stops
+ * a command after 2 minutes.
+ */
+export const MCP_WAIT_SECONDS = 20 * 60;
 
 /**
  * The states `orchestrator.wait` waits for by default: any but working (or about to be: `starting`). A turn has ended (at its prompt, asking, or
@@ -5878,7 +6225,8 @@ export interface AfterRestart {
   notResumed: { name: string; message: string }[];
 }
 
-// Intake flows (ADR-0029): a zone's flows sort what comes in from outside, item by item, before any agent starts.
+// Intake flows (ADR-0029, ADR 0033): a flow board's flows sort what comes in from outside, item by item, before any agent
+// starts.
 
 /** Where an intake flow's items come from. Each kind turns what comes in into an item (`IntakeItemInput`). */
 export const INTAKE_SOURCE_KINDS = ['webhook', 'github', 'linear', 'slack', 'incidentio'] as const;
@@ -5887,6 +6235,18 @@ export type IntakeSourceKind = (typeof INTAKE_SOURCE_KINDS)[number];
 /** The kinds of decider: a rule on the item's fields, a function (code, no model) or a quick agent asked one question. */
 export const INTAKE_DECIDER_KINDS = ['rule', 'function', 'quickAgent'] as const;
 export type IntakeDeciderKind = (typeof INTAKE_DECIDER_KINDS)[number];
+
+/** The Claude models a quick agent step may ask: the same few a flow drafter runs on. */
+export const QUICK_AGENT_MODELS: readonly QuickAgentModel[] = [...FLOW_DRAFTER_MODELS];
+export type QuickAgentModel = FlowDrafterModel;
+
+/**
+ * What a quick agent step asks with when its config doesn't say: the cheapest Claude model, at most 2 cents and a
+ * minute an item, answering yes, no or unsure. Its config: `question` (needed), `answers`, `model` (one of
+ * `QUICK_AGENT_MODELS`), `maxCost` in dollars and `timeoutSeconds`, within these caps.
+ */
+export const QUICK_AGENT_DEFAULTS = { answers: ['yes', 'no', 'unsure'], model: 'haiku', maxCost: 0.02, timeoutSeconds: 60 } as const;
+export const QUICK_AGENT_CAPS = { maxCost: 1, minTimeoutSeconds: 1, timeoutSeconds: 60 } as const;
 
 /** How an item ends: a new huddle, a row on a queue, a hold for the user's OK, or a drop. */
 export const INTAKE_OUTCOME_KINDS = ['huddle', 'queue', 'hold', 'drop'] as const;
@@ -5919,7 +6279,7 @@ export interface IntakeOutcomeNode {
   kind: 'outcome';
   name: string;
   outcome: IntakeOutcomeKind;
-  /** What the outcome needs (the lane, the queue), as its kind reads it. */
+  /** What the outcome needs (the lane, the queue), as its kind reads it. A huddle or queue outcome's `zoneId` names the zone it lands in. */
   config: Record<string, unknown>;
 }
 
@@ -5934,11 +6294,22 @@ export interface IntakeGraph {
 /** Who changed a flow: the user, or an agent. */
 export type IntakeWho = { kind: 'user' } | { kind: 'agent'; sessionId: string; name: string };
 
-/** An intake flow: a zone's, at its latest version. */
+/** Where a node or source sits on its flow board, in board units. */
+export interface IntakePlace {
+  x: number;
+  y: number;
+}
+
+/** An intake flow: a flow board's, at its latest version. */
 export interface IntakeFlow {
   id: string;
-  zoneId: string;
+  /** The flow board it is on. */
+  boardId: string;
   name: string;
+  /** Its colour, as `#rrggbb`, or null for the board's own. Kept outside its versions, as `places` is. */
+  color: string | null;
+  /** Where each of its sources and nodes sits, by id; one without a place is laid out by the app. Changing it saves no version. */
+  places: Record<string, IntakePlace>;
   /** Counts up from 1 with each saved change; every version is kept (`intake.get` with `version`). */
   version: number;
   /** A paused flow keeps taking items in, up to `MAX_INTAKE_WAITING`, and moves none on. */
@@ -5978,6 +6349,8 @@ export interface IntakeDryStep {
   answer: string | null;
   reason: string;
   ms: number;
+  /** What it cost in dollars, for a step that called a model (a test-fire's quick agent step runs for real). */
+  cost: number | null;
 }
 
 /** Where a dry run ended: at an outcome step (not run), or held by the flow, saying why. */
@@ -6217,10 +6590,10 @@ export interface IntakeSample {
   payload: string;
 }
 
-/** The most flows one zone holds, its drafts not among them. */
-export const MAX_INTAKE_FLOWS_PER_ZONE = 10;
-/** The most drafts waiting in one zone for the user to keep or discard. */
-export const MAX_INTAKE_DRAFTS_PER_ZONE = 3;
+/** The most flows one flow board holds, its drafts not among them. */
+export const MAX_INTAKE_FLOWS_PER_BOARD = 50;
+/** The most drafts waiting on one flow board for the user to keep or discard. */
+export const MAX_INTAKE_DRAFTS_PER_BOARD = 3;
 /** The most sources, and nodes, one flow holds. */
 export const MAX_INTAKE_SOURCES = 20;
 export const MAX_INTAKE_NODES = 100;
@@ -6494,10 +6867,10 @@ export interface DaemonMethods {
   'zone.setDefaultRepo': { params: { id: string; path: string | null }; result: Zone };
   /**
    * Moves and resizes a zone, and with `lanes` sets its lanes area (`Zone.lanes`; null for lanes that fill it), which is
-   * kept inside it. Fails with `invalidParams` for an unknown id, a size under `MIN_ZONE_SIZE`, or a lanes area with no
-   * size.
+   * kept inside it. `byHand` says whether the user gave it this size (`Zone.sizedByHand`); without, that is kept. Fails
+   * with `invalidParams` for an unknown id, a size under `MIN_ZONE_SIZE`, or a lanes area with no size.
    */
-  'zone.update': { params: { id: string } & ZoneLayout & { lanes?: ZoneLayout | null }; result: Zone };
+  'zone.update': { params: { id: string } & ZoneLayout & { lanes?: ZoneLayout | null; byHand?: boolean }; result: Zone };
   /**
    * Sets what the user placed in a zone's clusters in one cluster style (`Zone.clusterPlaces`), or clears it with null:
    * Tidy, or Re-sort. Fails with `invalidParams` for an unknown id, or places that aren't places.
@@ -6709,8 +7082,11 @@ export interface DaemonMethods {
    * Ends the shell its pane dropped into first: while that shell runs something it fails with `shellBusy`, unless
    * `force`. Resolves with it live, `idle` until its SessionStart. Fails with `invalidParams` for a running or unknown
    * agent, or when its worktree is gone.
+   * With `fresh` (Wake fresh) it starts a new conversation instead, on its task, the old one kept in
+   * `Agent.earlierConversations`; a live agent waiting for its next scheduled run (`scheduled`) is ended first, and
+   * `force` is ignored. An agent leading a crew keeps it, and is pointed at its handover file if it has one.
    */
-  'agent.resume': { params: SessionRef & { force?: boolean }; result: Agent };
+  'agent.resume': { params: SessionRef & { force?: boolean; fresh?: boolean }; result: Agent };
   /**
    * Gives the agent its own launch settings and starts it again with them, carrying on its conversation (Claude
    * `--resume`, `codex resume`): stopped first if it is live, then started as `agent.resume` starts it. Each part given
@@ -6822,6 +7198,15 @@ export interface DaemonMethods {
    */
   'agent.markSeen': { params: SessionRef & { opened?: boolean }; result: Agent };
   /**
+   * The user dismisses the agent's flag `flagId` (`Agent.flag`), a request they find isn't real: it goes from Needs
+   * you, and the daemon log says it was dismissed, but the agent is sent nothing, so it isn't steered by a request it
+   * may still think stands (ADR-0016). A `flagId` no longer the one shown does nothing: a flag raised since stays.
+   * A flag that goes only once answered (Claude's trust screen, a message never delivered or left unsent: what
+   * `agent.markSeen` keeps) can't be dismissed. Answers the agent. Fails with `invalidParams` for an unknown agent and
+   * for a flag that goes only once answered, saying what it is.
+   */
+  'agent.dismissFlag': { params: SessionRef & { flagId: number }; result: Agent };
+  /**
    * Deletes one of the agent's records (`Agent.records`), or with `deleted` false brings it back. A deleted record also
    * hides what is guessed of the same entry, until the agent records it again. The user's alone. Fails with
    * `invalidParams` for an unknown agent or record.
@@ -6852,9 +7237,11 @@ export interface DaemonMethods {
    * started a turn, the message left typed at its prompt (`Agent.unsent`), saying so. Instead of `text`, `submit`
    * presses Enter on the agent's unsent message (`agent.sendUnsent`) and `clear` clears it (`agent.clearUnsent`), both
    * refused while the user is typing there, and never on a reply path: only an orchestrator that may steer the agent
-   * reaches its prompt so. Answers with how it went (`SendDelivery`).
+   * reaches its prompt so. Answers with how it went (`SendDelivery`). `key` names this one send: a caller that tries
+   * again with the same key, its connection dropped, is answered with how the first went, and the message is never
+   * delivered twice.
    */
-  'orchestrator.send': { params: { token?: string; sessionId: string; text?: string; submit?: boolean; clear?: boolean }; result: OrchestratorSent };
+  'orchestrator.send': { params: { token?: string; sessionId: string; text?: string; submit?: boolean; clear?: boolean; key?: string }; result: OrchestratorSent };
   /**
    * Sets the status line of an agent in the caller's crew (the agents it started, and theirs), as the agent's own
    * `board.setStatus` does, saying who set it. The latest of the two wins. An agent outside its crew, or the caller
@@ -6966,9 +7353,10 @@ export interface DaemonMethods {
   'orchestrator.pause': { params: { token?: string; sessionId: string }; result: Agent };
   /**
    * Wakes a paused agent, or one a restart stopped, carrying on its conversation (`agent.resume`). Fails with
-   * `invalidParams` for one that is neither.
+   * `invalidParams` for one that is neither. `key` names this one wake: a caller that tries again with the same key,
+   * its connection dropped, is answered with how the first went, and the agent is never woken twice.
    */
-  'orchestrator.wake': { params: { token?: string; sessionId: string }; result: Agent };
+  'orchestrator.wake': { params: { token?: string; sessionId: string; key?: string }; result: Agent };
   /**
    * Makes a flow edge between two agents it reaches, or itself, marked as made by it (`FlowEdge.madeBy`), as
    * `flowEdge.create` makes one. A gate or script condition runs nothing until the user approves it
@@ -7045,7 +7433,7 @@ export interface DaemonMethods {
     result: Zone;
   };
   /** Deletes a group it (or its crew) made, as the board's Delete does (`zone.dissolve`): its tiles and notes stay, loose. */
-  'orchestrator.removeZone': { params: { token?: string; id: string }; result: null };
+  'orchestrator.removeZone': { params: { token?: string; id: string; ask?: boolean; timeoutMs?: number }; result: ItemDeleteResult };
   /**
    * Sets how a zone (its own by default) lays out what it holds (`ZoneLayoutChoice`), as the zone's Layout
    * menu does: the agent's way to opt a zone into a rule (lanes), shelves or clusters, or back to free. Only a rule moves
@@ -7174,16 +7562,25 @@ export interface DaemonMethods {
    * draft is opened. The user's alone.
    */
   'prefabDraft.describe': { params: { description: string; drafter?: string; zoneId?: string }; result: { sessionId: string; name: string; started: boolean } };
-  /** The intake flows, oldest first: a zone's, or every zone's. The user's alone. */
-  'intake.list': { params: { zoneId?: string }; result: { flows: IntakeFlow[] } };
+  /**
+   * The intake flows, oldest first: a flow board's, or every flow board's. A `zoneId` is refused, with the flow board
+   * that zone's flows are on: flows are on flow boards, not zones.
+   */
+  'intake.list': { params: { boardId?: string; zoneId?: string }; result: { flows: IntakeFlow[] } };
   /** A flow at its latest version, or at `version`, one it was saved at. */
   'intake.get': { params: { id: string; version?: number }; result: IntakeFlow };
   /**
-   * Saves a flow: a new one in `zoneId` without `id`, or a new version of flow `id`, whose latest must be
+   * Saves a flow: a new one on flow board `boardId` without `id`, or a new version of flow `id`, whose latest must be
    * `baseVersion` (else a conflict: read it again). The graph is checked whole; an item already running carries on
-   * at the version it started on. `intake.updated` tells every client. The user's alone.
+   * at the version it started on. `intake.updated` tells every client. A `zoneId` is refused, as `intake.list` refuses
+   * it. The user's alone.
    */
-  'intake.save': { params: { id?: string; zoneId?: string; baseVersion?: number; name: string; graph: IntakeGraph }; result: IntakeFlow };
+  'intake.save': { params: { id?: string; boardId?: string; zoneId?: string; baseVersion?: number; name: string; graph: IntakeGraph }; result: IntakeFlow };
+  /**
+   * Sets a flow's colour (null for its board's) and its sources' and nodes' places, which replace its old ones whole.
+   * Neither saves a version. `intake.updated` tells every client. The user's alone.
+   */
+  'intake.arrange': { params: { id: string; color?: string | null; places?: Record<string, IntakePlace> }; result: IntakeFlow };
   /** Deletes a flow, with its versions, items, trails and log. The user's alone. */
   'intake.delete': { params: { id: string }; result: null };
   /** Pauses a flow (items wait, `MAX_INTAKE_WAITING` at most) or resumes it (they run, oldest first). The user's alone. */
@@ -7214,12 +7611,12 @@ export interface DaemonMethods {
   'intake.webhookTestFire': { params: { flowId: string; sourceId: string; sample?: number; payload?: string }; result: IntakeTestFire };
   /**
    * Drafts an intake flow for the user, from `graph` (checked whole, as `intake.save` checks one) with what the caller
-   * assumed (each a line, or a line and the id it is about): a new draft in `zoneId` (the caller's zone without), or,
-   * with `flowId`, a new version of that draft. Given a live flow's id, it proposes the change instead, replayed on the
+   * assumed (each a line, or a line and the id it is about): a new draft on flow board `boardId` (without, the only flow
+   * board; a `zoneId` is refused, as `intake.list` refuses it), or, with `flowId`, a new version of that draft. Given a live flow's id, it proposes the change instead, replayed on the
    * flow's last items, for the user to apply. Nothing live changes. Any agent may call it, for itself.
    */
   'board.draftIntake': {
-    params: { token: string; zoneId?: string; flowId?: string; name?: string; graph: unknown; assumptions?: unknown[]; why?: string };
+    params: { token: string; boardId?: string; zoneId?: string; flowId?: string; name?: string; graph: unknown; assumptions?: unknown[]; why?: string };
     result: { flow: IntakeFlow; proposal: IntakeProposal | null };
   };
   /**
@@ -7243,10 +7640,14 @@ export interface DaemonMethods {
   /** Asks a draft's drafter to change it, by a message saying what the user wants. The user's alone. */
   'intake.tweak': { params: { id: string; text: string }; result: { sessionId: string; name: string } };
   /**
-   * Asks an agent to draft a flow in `zoneId` from `description`: the agent `drafter` (a session id) by a message, or
-   * a new agent (Claude, Sonnet), which closes once its draft is kept or discarded. The user's alone.
+   * Asks an agent to draft a flow on flow board `boardId` from `description`: the agent `drafter` (a session id) by a
+   * message, or a new agent (Claude, Sonnet) in zone `drafterZoneId`, which closes once its draft is kept or discarded.
+   * A `zoneId` is refused, as `intake.list` refuses it. The user's alone.
    */
-  'intake.describe': { params: { description: string; zoneId: string; drafter?: string }; result: { sessionId: string; name: string; started: boolean } };
+  'intake.describe': {
+    params: { description: string; boardId: string; zoneId?: string; drafter?: string; drafterZoneId?: string };
+    result: { sessionId: string; name: string; started: boolean };
+  };
   /** The changes waiting on live flows, oldest first: one flow's, or every flow's. */
   'intake.proposals': { params: { flowId?: string }; result: { proposals: IntakeProposal[] } };
   /** Applies a proposed change as the flow's next version, if the flow is still at its base version (else a conflict). The user's alone. */
@@ -7362,14 +7763,23 @@ export interface DaemonMethods {
    * a shell's token, or a page past those, with a block of an unknown kind, or a link to no file or no web page.
    */
   'board.setPage': { params: { token: string; page: PageParams | null }; result: AgentPage | null };
+  /** Writes the caller's review page of a pull request, replacing the one it had there; with `clear`, drops it (null). */
+  'board.setReview': { params: { token: string } & ReviewParams; result: ReviewPage | null };
+  /**
+   * The caller answers the user's press of its review page's button: a line of at most `MAX_PRESS_REPLY` characters,
+   * a link to what it did (a page on `https://github.com/`, and nowhere else), and whether it did what was asked.
+   * Fails with `invalidParams` for a press it doesn't hold, or one already answered.
+   */
+  'board.reviewReply': { params: { token: string } & ReviewReplyParams; result: ReviewPress };
   /**
    * The agent holding `token` flags that it wants a look (`Agent.flag`): blocked, its work ready for review, or a
    * decision needed. `reason` is one line, at most `MAX_FLAG_LENGTH`; it replaces any flag it had. A crew member's flag
    * goes to its live orchestrator: typed at that one's prompt once it is there, and heard as a `flagged` crew event.
-   * `via` names, for an orchestrator's flag, the crew member it passes on. With `clear`, it drops its flag instead.
-   * Only a live agent, from its own session. Fails as `board.setStatus` does.
+   * `via` names, for an orchestrator's flag, the crew member it passes on. `run` is a shell line the user must run
+   * outside the app (`AgentFlag.run`): one line with no control characters, at most `MAX_FLAG_LENGTH`. With `clear`
+   * (and no `run`), it drops its flag instead. Only a live agent, from its own session. Fails as `board.setStatus` does.
    */
-  'board.needsYou': { params: { token: string; reason?: string; via?: string; clear?: boolean }; result: Agent };
+  'board.needsYou': { params: { token: string; reason?: string; via?: string; run?: string; clear?: boolean }; result: Agent };
   /** Tells the user something is done (`AgentAlert`): `line` trimmed to one line, `link` an https URL. */
   'board.alert': { params: { token: string; line: string; link?: string }; result: Agent };
   /**
@@ -7657,7 +8067,7 @@ export interface DaemonMethods {
   /**
    * Puts back a recent move by its `undo`: each row's board, zone and place, and the lines it removed. Fails with
    * `BOARDS_ERROR.crossesBoards`, changing nothing and keeping the undo, while a line drawn since would join two boards:
-   * it never removes one.
+   * it never removes one. Fails with `BOARDS_ERROR.undoGone` once the undo is too old to keep, or was already used.
    */
   'boards.undoMove': { params: { undo: string }; result: UndoMoveResult };
   /** The items on one board, lowest `z` first: the main board's unless `huddle` names a huddle chat's (`ListItemsParams`). */
@@ -7698,7 +8108,7 @@ export interface DaemonMethods {
    * The caller adds a clock of its own: one that messages it with `prompt` on `cron`, beside its tile, hibernating it
    * after each run or leaving it idle. Fails with `invalidParams` for a cron or prompt a clock can't have.
    */
-  'clock.addSelf': { params: { token?: string; cron?: string; prompt?: string; after?: 'hibernate' | 'idle'; template?: string }; result: BoardItem };
+  'clock.addSelf': { params: { token?: string; cron?: string; prompt?: string; after?: 'hibernate' | 'idle'; conversation?: ClockConversation; template?: string }; result: BoardItem };
   /** Every saved clock template, by name. */
   'clockTemplate.list': { params: { token?: string } | undefined; result: ClockTemplate[] };
   /**
@@ -7758,8 +8168,48 @@ export interface DaemonMethods {
   'settings.set': { params: Partial<DaemonSettings>; result: DaemonSettings };
   /** The newest plan usage reading. */
   'usage.get': { params: { token?: string } | undefined; result: UsageReading };
+  /**
+   * Xcode's simulators, from `simctl list`, booted ones first. On a Mac without Xcode (or not a Mac) `xcode` is
+   * `missing` and the list is empty: nothing fails.
+   */
+  'simulators.list': { params: undefined; result: SimulatorsState };
+  /**
+   * Boots a simulator with `simctl boot`. One already booted (or booting) is no error. A device's boots and shutdowns
+   * run one at a time, in the order asked: a boot asked while one is under way joins it. Fails with `SIMULATOR_ERROR`
+   * codes.
+   */
+  'simulators.boot': { params: { udid: string }; result: SimulatorsState };
+  /**
+   * Shuts a simulator down with `simctl shutdown`, then lets go of every want of its screen. One already shut down (or
+   * shutting down) is no error. Ordered with the device's boots, as `simulators.boot` says.
+   */
+  'simulators.shutdown': { params: { udid: string }; result: SimulatorsState };
+  /**
+   * `holder` (a tile, say) on this connection wants a booted simulator's screen: the stream host starts with the first
+   * such want and stops when the last is let go (`simulators.release`, a shutdown, or the connection closing). Wants
+   * are held by connection and holder, so two tiles on one connection are two wants; the same holder asking again is
+   * no second want. Refused (`notBooted`) for a device that isn't booted. `url` is its MJPEG stream while the host is
+   * up, null while it starts again or once it is `broken`.
+   */
+  'simulators.stream': { params: { udid: string; holder: string }; result: SimulatorStream };
+  /** `holder` on this connection no longer wants the simulator's screen. Letting go of one never asked for is no error. */
+  'simulators.release': { params: { udid: string; holder: string }; result: null };
+  /**
+   * Sends a touch, button, key, scroll or rotation to a streaming simulator. It waits, up to a limit, until the
+   * simulator's screen has a size: input sent before then is lost.
+   */
+  'simulators.input': { params: { udid: string; input: SimulatorInput }; result: null };
   /** Every implementer's review rounds, by implementer and round. */
   'review.list': { params: undefined; result: ReviewRound[] };
+  /** The review pages agents wrote (`board.setReview`), every agent's or one's, oldest first. */
+  'reviewPage.read': { params: { sessionId?: string } | undefined; result: ReviewPage[] };
+  /**
+   * The user presses a button of an agent's review page: the agent is sent a message naming the button, the finding
+   * and the note (never the page's text), as a `send` reaches it (kept until a busy agent's turn ends, waking a paused
+   * one), and the press is kept on the page. Fails with `invalidParams` for an ended agent, a button the page doesn't
+   * have, or a press of the same button still sent or queued. The app never posts to GitHub: the agent does what it asks.
+   */
+  'reviewPage.press': { params: ReviewPressParams; result: ReviewPress };
   /**
    * Starts the implementer's next review round: spawns a reviewer on a branch from its branch's tip, in its harness,
    * told to review its diff and reply with the review doc only. Fails with `invalidParams` for an unknown agent, a
@@ -7943,6 +8393,8 @@ export const BOARDS_ERROR = {
   crossesBoards: -32032,
   /** The move would take or remove other than its `expect` said: what is on the board changed since its dry run. */
   changed: -32033,
+  /** The move's undo is too old to keep, or was already used: trying it again fails the same way. */
+  undoGone: -32034,
 } as const;
 
 /** Errors of the `board.*` methods, which the agent-facing CLI and MCP call (ADR-0010). */
@@ -7989,6 +8441,8 @@ export const BOARD_CALLER_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'board.record',
   'board.unpin',
   'board.setPage',
+  'board.setReview',
+  'board.reviewReply',
   'board.needsYou',
   'board.alert',
   // Only its own pause, as its own turn ends: the pause path's guards hold.
@@ -8159,6 +8613,20 @@ export const TRACKER_ERROR = {
   unavailable: -32022,
 } as const;
 
+/** Error codes for simulator calls. A malformed udid or input is `invalidParams`. */
+export const SIMULATOR_ERROR = {
+  /** Xcode isn't installed, or this isn't a Mac: there are no simulators. */
+  noXcode: -32050,
+  /** No simulator has that udid. */
+  unknownDevice: -32051,
+  /** The simulator isn't booted, so it has no screen to stream or send input to. */
+  notBooted: -32052,
+  /** No one is streaming the simulator, or its stream host is broken, so input has nowhere to go. */
+  notStreaming: -32053,
+  /** `simctl`, or the stream host, failed or took too long. The message says which. */
+  failed: -32054,
+} as const;
+
 export type DaemonMethod = keyof DaemonMethods;
 
 /** Calls one of the daemon's own methods, as the app would. */
@@ -8237,6 +8705,72 @@ export interface SettingsUpdatedEvent {
 export interface UsageUpdatedEvent {
   type: 'usage.updated';
   usage: UsageReading;
+}
+
+/** A simulator's state, as `simctl list` reports it. */
+export type SimulatorDeviceState = 'booted' | 'booting' | 'shutting-down' | 'shutdown';
+
+/**
+ * Where a simulator's stream stands: `off` while no one wants it; `starting` while the stream host starts (or starts
+ * again after a crash); `live` once it serves the screen; `broken` once the host has crashed twice, until every
+ * connection lets go of it.
+ */
+export type SimulatorStreamState = 'off' | 'starting' | 'live' | 'broken';
+
+export const SIMULATOR_ORIENTATIONS = ['portrait', 'portrait_upside_down', 'landscape_left', 'landscape_right'] as const;
+export type SimulatorOrientation = (typeof SIMULATOR_ORIENTATIONS)[number];
+
+export const SIMULATOR_BUTTONS = ['home', 'swipe_home', 'lock', 'siri', 'side_button'] as const;
+export type SimulatorButton = (typeof SIMULATOR_BUTTONS)[number];
+
+/** One of Xcode's simulators. */
+export interface SimulatorDevice {
+  udid: string;
+  /** "iPhone 17 Pro". */
+  name: string;
+  /** "iOS 27.2". */
+  runtime: string;
+  state: SimulatorDeviceState;
+  stream: SimulatorStreamState;
+  /** Its MJPEG stream (on 127.0.0.1) while `stream` is `live`, else null. */
+  streamUrl: string | null;
+  /**
+   * Whether Xcode's Device Hub owns its input (`com.apple.coredevice.dtuhidd.active`), when typing and perhaps taps may
+   * not reach it. Read only, never repaired. Null when unknown: not booted, or a runtime that doesn't say.
+   */
+  deviceHub: boolean | null;
+  /**
+   * Whether this daemon booted it (and it hasn't been shut down since): false for one booted by Xcode, a script or
+   * another app, which a tile may want to leave running.
+   */
+  bootedHere: boolean;
+}
+
+/** Every simulator, or none and why. */
+export interface SimulatorsState {
+  /** `missing` on a Mac without Xcode (or with only its command line tools), and anywhere but a Mac. */
+  xcode: 'installed' | 'missing';
+  /** Booted first, then by name. */
+  devices: SimulatorDevice[];
+}
+
+export interface SimulatorStream {
+  stream: SimulatorStreamState;
+  url: string | null;
+}
+
+/** Input for a simulator's screen. `x` and `y` run from 0 to 1 across it; `usage` is a HID keyboard usage code. */
+export type SimulatorInput =
+  | { kind: 'touch'; phase: 'begin' | 'move' | 'end'; x: number; y: number }
+  | { kind: 'button'; button: SimulatorButton }
+  | { kind: 'key'; phase: 'down' | 'up'; usage: number }
+  | { kind: 'scroll'; dx: number; dy: number; x?: number; y?: number }
+  | { kind: 'rotate'; orientation: SimulatorOrientation };
+
+/** Sent to every client when a simulator's state, stream or Device Hub flag changes, with all of them as they are now. */
+export interface SimulatorsUpdatedEvent {
+  type: 'simulators.updated';
+  simulators: SimulatorsState;
 }
 
 /** Sent to every client when an agent is deleted. */
@@ -8380,6 +8914,17 @@ export interface ReviewUpdatedEvent {
   round: ReviewRound;
 }
 
+/**
+ * Sent to every client when an agent writes or drops its review page of a pull request (`board.setReview`): the page
+ * as stored, or null once it is dropped. Not `review.updated`, which is a review round's.
+ */
+export interface ReviewPageUpdatedEvent {
+  type: 'reviewPage.updated';
+  sessionId: string;
+  pr: string;
+  review: ReviewPage | null;
+}
+
 /** Sent to every client when a zone is added or changes, such as how far its clone is. */
 export interface ZoneUpdatedEvent {
   type: 'zone.updated';
@@ -8511,6 +9056,7 @@ export type DaemonEvent =
   | FlowEdgeUpdatedEvent
   | FlowEdgeRemovedEvent
   | ReviewUpdatedEvent
+  | ReviewPageUpdatedEvent
   | GateUpdatedEvent
   | ShellUpdatedEvent
   | ShellRemovedEvent
@@ -8528,6 +9074,7 @@ export type DaemonEvent =
   | AgentStartEndedEvent
   | SettingsUpdatedEvent
   | UsageUpdatedEvent
+  | SimulatorsUpdatedEvent
   | OrchestratorActivityEvent
   | PrefabDraftAddedEvent
   | PrefabDraftRemovedEvent

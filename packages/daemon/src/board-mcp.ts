@@ -62,6 +62,8 @@ import {
   recordEntry,
   pinEntry,
   setOwnPage,
+  setOwnReview,
+  replyToPress,
   unpinEntry,
   boardTreeView,
   boardsView,
@@ -116,6 +118,15 @@ import {
   PAGE_CHECK_STATES,
   PAGE_ICONS,
   PAGE_TONES,
+  DRAFT_EVENTS,
+  FINDING_SEVERITIES,
+  MAX_REVIEW_BUTTONS,
+  MAX_REVIEW_ROUND,
+  MAX_REVIEW_TAB_BLOCKS,
+  MAX_REVIEW_TAB_NAME,
+  MAX_REVIEW_TABS,
+  REVIEW_BLOCK_KINDS,
+  REVIEW_VERDICTS,
   AGENT_ROLES,
   ARRANGE_BYS,
   ARRANGE_ITEM_KINDS,
@@ -148,6 +159,7 @@ import {
   FLOW_CONDITION_KINDS,
   FLOW_EDGE_TRIGGERS,
   MAX_ORCHESTRATOR_WAIT_MS,
+  CLOCK_CONVERSATIONS,
   CLOCK_MODES,
   CLOCK_RESULTS,
   EFFORTS,
@@ -164,6 +176,7 @@ import {
   lineSplitter,
   MAX_FLAG_LENGTH,
   MAX_ALERT_LENGTH,
+  MAX_PRESS_REPLY,
   ALERT_INTERVAL_MS,
   MAX_REST_LENGTH,
   MAX_PURPOSE_LENGTH,
@@ -173,9 +186,11 @@ import {
   type CrewEventKind,
   type WaitState,
   type WorkCategoryParams,
+  type ReviewParams,
   WAIT_STATES,
   MAX_WAITING_ON_LENGTH,
   MAX_WORK_LABEL_LENGTH,
+  MCP_WAIT_SECONDS,
   WORK_CATEGORIES,
   type LaunchSettings,
 } from './protocol.ts';
@@ -204,7 +219,7 @@ export const BOARD_MCP_INSTRUCTIONS =
  */
 export const ORCHESTRATOR_INSTRUCTIONS =
   'You may start, message, watch and close other agents, join them with edges, and keep the board tidy (move tiles, ' +
-  'arrange a crew, notes), with the tools below or the same commands in `agent-board help orchestrate`. You reach ' +
+  'arrange a crew, change any zone, note or shape, whoever made it, a zone bound to a repo too), with the tools below or the same commands in `agent-board help orchestrate`. You reach ' +
   "every agent anywhere on the board, the ones the user started by hand too. You may remove one you didn't start once it is finished and holds nothing " +
   'unsaved (ended, or at its prompt with its turn over and asking the user nothing; no uncommitted files, no commits only it has); for any other, `ask_to_remove` it, and the user decides. ' +
   'Each agent you start is a huddle: inside your own huddle, as its helper, if you are in one that keeps its starts ' +
@@ -225,14 +240,6 @@ export const ORCHESTRATOR_INSTRUCTIONS =
 /** What the server adds instead for a caller that leads no crew: where to read how, should it start one. */
 export const CREW_HELP_INSTRUCTIONS = 'To start and run agents of your own, read `agent-board help orchestrate` first.';
 
-/**
- * How long the `wait` tool waits by default, in seconds: 20 minutes, so waiting on a long-running crew member is one
- * model turn, not dozens. An MCP tool call may run that long (Codex's `tool_timeout_sec` is `BOARD_MCP_TOOL_TIMEOUT_SEC`,
- * the longest ask wait plus a minute, and the HTTP transport sends a keep-alive every 15 s); the CLI keeps `DEFAULT_ORCHESTRATOR_WAIT_MS`, as Claude's Bash tool stops
- * a command after 2 minutes.
- */
-const MCP_WAIT_SECONDS = 20 * 60;
-
 export interface Tool {
   name: string;
   description: string;
@@ -240,6 +247,9 @@ export interface Tool {
 }
 
 const NO_INPUT = { type: 'object', properties: {}, additionalProperties: false };
+/** What a clock of your own's `conversation` says. */
+const CONVERSATION_SELF =
+  'How each run wakes you: carry-on (the default) in the conversation you had, so you remember the last run; fresh in a new conversation in the same tile, worktree and branch.';
 
 export const BOARD_MCP_TOOLS: Tool[] = [
   {
@@ -451,6 +461,11 @@ export const BOARD_MCP_TOOLS: Tool[] = [
       properties: {
         reason: { type: 'string', maxLength: MAX_FLAG_LENGTH, description: 'Why, in a line: "PR #12 is ready for review".' },
         via: { type: 'string', description: 'Orchestrators: the crew member whose flag you pass on to the user, by ref (agent:9c1e) or name.' },
+        run: {
+          type: 'string',
+          maxLength: MAX_FLAG_LENGTH,
+          description: 'A command the user must run outside the app before you can go on, as one shell line: "gh auth login". Their list offers to copy it.',
+        },
         clear: { type: 'boolean', description: 'Drop your flag instead: you no longer need a look.' },
       },
       additionalProperties: false,
@@ -797,6 +812,79 @@ export const BOARD_MCP_TOOLS: Tool[] = [
     },
   },
   {
+    name: 'set_review',
+    description:
+      'Write your review page of a pull request: what you found, in tabs the user reads in the app, and buttons the ' +
+      'user can press: a press comes to you as the user\'s message, and you answer it with review_reply. Set the verdict once; give each tab a name, an icon and ' +
+      "blocks: the page's blocks (heading, figures, checklist, callout, links, note) and a review's own: markdown " +
+      '(text), findings (items: id, severity, title, file, line, why, code, buttons), code (file, start and end: the lines ' +
+      'not removed, lines of sign and text), files (rows: path, added, removed, note), quote (from, text), draft (event, body, comments of ' +
+      "file, line and body: what you would post), rounds (no fields; filled with your earlier writes on this pull request). " +
+      "A review's blocks take no tone: the app colours them from their words. Writing again replaces the whole page. " +
+      'Nothing is posted to GitHub. With clear, the page is dropped. `agent-board help review` has the detail.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pr: { type: 'string', description: 'owner/repo#n, a pull request URL, or #n of one you recorded; left out, the one you have.' },
+        verdict: { type: 'string', enum: [...REVIEW_VERDICTS], description: 'approve, changes (request them), comment, or none yet.' },
+        round: { type: 'integer', minimum: 1, maximum: MAX_REVIEW_ROUND, description: 'Which round of review this is.' },
+        tabs: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_REVIEW_TABS,
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', maxLength: MAX_REVIEW_TAB_NAME, description: `The tab's name, at most ${MAX_REVIEW_TAB_NAME} characters: "Findings".` },
+              icon: { type: 'string', enum: [...PAGE_ICONS] },
+              blocks: {
+                type: 'array',
+                minItems: 1,
+                maxItems: MAX_REVIEW_TAB_BLOCKS,
+                items: {
+                  type: 'object',
+                  properties: {
+                    kind: { type: 'string', enum: [...PAGE_BLOCK_KINDS, ...REVIEW_BLOCK_KINDS] },
+                  },
+                  required: ['kind'],
+                  description: `A block, with its kind's fields. A finding's severity is one of ${FINDING_SEVERITIES.join(', ')}; a draft's event one of ${DRAFT_EVENTS.join(', ')}.`,
+                },
+              },
+            },
+            required: ['name', 'icon', 'blocks'],
+            additionalProperties: false,
+          },
+        },
+        buttons: {
+          type: 'array',
+          maxItems: MAX_REVIEW_BUTTONS,
+          description: 'On the tab foot. Each { id, label, primary?, confirm? }: no command. A press comes to you as the user\'s message.',
+          items: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' }, primary: { type: 'boolean' }, confirm: { type: 'boolean' } }, required: ['id', 'label'], additionalProperties: false },
+        },
+        clear: { type: 'boolean', description: 'Drop your review page of this pull request instead.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'review_reply',
+    description:
+      "Answer the user's press of a button on your review page, once you did what it asks (or could not): the press " +
+      'came as their message ending "answer with review_reply press:<id>". What you say shows by the button on the page, ' +
+      'with the link. Each press is answered once; one you never answer shows as no answer once your turn ends.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        press: { type: 'string', description: 'The press, as its message gave it: press:<id>.' },
+        text: { type: 'string', maxLength: MAX_PRESS_REPLY, description: `What you did, in a line of at most ${MAX_PRESS_REPLY} characters: "Asked Maya on the PR".` },
+        link: { type: 'string', description: 'Where it is on GitHub, an https://github.com/ page: the comment or review you posted.' },
+        ok: { type: 'boolean', description: 'true when you did what the button asks, false when you could not (say why in text).' },
+      },
+      required: ['press', 'text', 'ok'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'clock_add',
     description:
       "Add a clock of your own, in your zone's top row: at each fire time of cron (five fields, local time) it messages you with " +
@@ -809,6 +897,7 @@ export const BOARD_MCP_TOOLS: Tool[] = [
         cron: { type: 'string', description: 'Five fields (minute hour day month weekday) or @daily, @hourly…: 0 9 * * 1-5.' },
         prompt: { type: 'string', description: 'What it sends you at each run.' },
         after: { type: 'string', enum: ['hibernate', 'idle'], description: "What it does with you after each run: the template's, else idle." },
+        conversation: { type: 'string', enum: [...CLOCK_CONVERSATIONS], description: CONVERSATION_SELF },
         template: { type: 'string', description: 'A saved clock template to start from, by name.' },
       },
       required: [],
@@ -826,6 +915,7 @@ export const BOARD_MCP_TOOLS: Tool[] = [
       type: 'object',
       properties: {
         after: { type: 'string', enum: [...CLOCK_MODES], description: 'What it does with you after each run.' },
+        conversation: { type: 'string', enum: [...CLOCK_CONVERSATIONS], description: CONVERSATION_SELF },
         stop: { type: 'boolean', description: 'Turn it off instead.' },
         why: { type: 'string', description: 'Why, in a line: the user sees it on the clock.' },
         schedule: { type: 'string', description: 'The clock, by ref, if you have more than one.' },
@@ -1266,7 +1356,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
     name: 'move',
     description:
       'Move a tile (an agent, a shell, or you) or a note, as dragging it would: into a zone ' +
-      "or a group you made, exactly at a place (on the zone's grid) or beside another, what is in the way moving aside. " +
+      "or a group, exactly at a place (on the zone's grid) or beside another, what is in the way moving aside. " +
       "A note, shape or card also goes onto a huddle's own board (to its chat's ref, with at or near) and back off it (to a zone or board, with at or near). " +
       'With board, it (or a whole zone) goes to another board with its crew, clear of what is there, and the lines it would leave joining two boards are removed; ' +
       'undo, with the undo that move gave, puts it back.',
@@ -1389,7 +1479,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
   {
     name: 'edit_note',
     description:
-      'Change the text (or text item\'s colour, or an agent note\'s size or line budget) of a note you, or an agent you started, made.',
+      'Change the text (or text item\'s colour, or an agent note\'s size or line budget) of any note, whoever made it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1405,7 +1495,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
   },
   {
     name: 'remove_note',
-    description: 'Remove a note or link card you, or an agent you started, made.',
+    description: 'Remove any note or link card, whoever made it.',
     inputSchema: {
       type: 'object',
       properties: { note: { type: 'string', description: 'The note, by ref (item:31f0).' } },
@@ -1417,8 +1507,8 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
     name: 'delete_item',
     description:
       'Delete a board item of any kind (a queue, to-do list, steps card, note, shape…; not a running crew\'s card) as ' +
-      'one step an open board can undo (not on a huddle\'s board), its connectors with it. One you, or an agent you started, made goes at once; ' +
-      'one made by the user or another agent only with ask, which asks the user in an Allow/Deny prompt and waits for the answer ' +
+      'one step an open board can undo (not on a huddle\'s board), its connectors with it. A note, link card or shape, or one you, or an agent you started, made, goes at once; ' +
+      'any other made by the user or another agent only with ask, which asks the user in an Allow/Deny prompt and waits for the answer ' +
       `(${DEFAULT_ASK_WAIT_MS / 60_000} minutes by default). A queue with open jobs, a to-do list with open lines or a steps card ` +
       'with open steps stays, saying how many, unless force.',
     inputSchema: {
@@ -1487,7 +1577,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
   },
   {
     name: 'edit_shape',
-    description: "Change a shape's kind, text, sections or fill: one you, or an agent you started, drew. Only what is given changes.",
+    description: "Change any shape's kind, text, sections or fill, whoever drew it. Only what is given changes.",
     inputSchema: {
       type: 'object',
       properties: { item: { type: 'string', description: 'The shape, by ref (item:31f0).' }, ...SHAPE_PROPERTIES },
@@ -1497,7 +1587,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
   },
   {
     name: 'remove_shape',
-    description: 'Remove a shape you, or an agent you started, drew, and every connector joined to it.',
+    description: 'Remove any shape, whoever drew it, and every connector joined to it.',
     inputSchema: {
       type: 'object',
       properties: { item: { type: 'string', description: 'The shape, by ref (item:31f0).' } },
@@ -1525,7 +1615,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
   },
   {
     name: 'edit_connector',
-    description: "Change a connector's relation, style or labels: one you, or an agent you started, made. Only what is given changes.",
+    description: "Change any connector's relation, style or labels, whoever made it. Only what is given changes.",
     inputSchema: {
       type: 'object',
       properties: { connector: { type: 'string', description: 'The connector, by ref (connector:8a2c).' }, ...CONNECTOR_PROPERTIES },
@@ -1535,7 +1625,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
   },
   {
     name: 'remove_connector',
-    description: 'Remove a connector you, or an agent you started, made.',
+    description: 'Remove any connector, whoever made it.',
     inputSchema: {
       type: 'object',
       properties: { connector: { type: 'string', description: 'The connector, by ref (connector:8a2c).' } },
@@ -1556,6 +1646,11 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
         cron: { type: 'string', description: 'Five fields (minute hour day month weekday) or @daily, @hourly…: 0 9 * * 1-5.' },
         prompt: { type: 'string', description: 'What it sends the agent, or a fresh agent its task.' },
         to: { type: 'string', description: 'The agent it messages, by ref.' },
+        conversation: {
+          type: 'string',
+          enum: [...CLOCK_CONVERSATIONS],
+          description: 'How each run wakes the agent `to`: carry-on (the default) in the conversation it had; fresh in a new conversation in the same tile, worktree and branch.',
+        },
         fresh: { type: 'boolean', description: 'Start a fresh agent each run instead.' },
         zone: { type: 'string', description: "A fresh agent's zone, by ref: yours by default." },
         harness: { type: 'string', enum: [...HARNESSES] },
@@ -1632,7 +1727,8 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
         flow: { type: 'string', description: "A flow's id, the start of it, or its name." },
         read: { type: 'string', enum: ['flow', 'items', 'log'], description: 'With flow: the flow whole (the default), its items newest first, or its log.' },
         item: { type: 'string', description: 'An item to show whole, with its trail.' },
-        zone: { type: 'string', description: "With no flow, only this zone's flows." },
+        board: { type: 'string', description: "With no flow, only this flow board's flows, by its id or name." },
+        zone: { type: 'string', description: 'Refused: flows are on flow boards, and the error names the one.' },
       },
       additionalProperties: false,
     },
@@ -1641,7 +1737,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
     name: 'intake_draft',
     description:
       'Draft an intake flow for the user from a JSON file you wrote, { "name", "graph": { "sources", "nodes" } }, with ' +
-      "a line for each thing you assumed that they didn't say. New, it is a draft in your zone (or zone) that runs " +
+      "a line for each thing you assumed that they didn't say. New, it is a draft on the flow board (board) that runs " +
       'nothing until the user keeps it. With flow, a draft takes the file as its next version; a live flow only the ' +
       'user changes, so yours waits as a proposal, replayed on its last 50 items. `agent-board help intake` has the ' +
       'shape of a graph.',
@@ -1650,7 +1746,8 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
       properties: {
         file: { type: 'string', description: 'The absolute path of the JSON file.' },
         flow: { type: 'string', description: 'The flow it changes; a new draft without.' },
-        zone: { type: 'string', description: 'The zone a new draft goes in: yours without.' },
+        board: { type: 'string', description: 'The flow board a new draft goes on, by its id or name: the only one without.' },
+        zone: { type: 'string', description: 'Refused: flows are on flow boards, and the error names the one.' },
         assumed: {
           type: 'array',
           items: { type: 'string' },
@@ -2054,17 +2151,39 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     if (!Array.isArray(args.blocks)) throw new BoardError('give blocks, a list of at least one block, or clear');
     return (await setOwnPage(session, { name, icon, blocks: args.blocks }, cwd)).text;
   },
+  set_review: async (session, args, cwd) => {
+    const { pr, verdict, round, tabs, buttons, clear } = args;
+    if (pr !== undefined && typeof pr !== 'string') throw new BoardError('pr must be a string: owner/repo#n');
+    if (clear === true) {
+      if (verdict !== undefined || round !== undefined || tabs !== undefined || buttons !== undefined) throw new BoardError('clear takes only pr');
+      return (await setOwnReview(session, { ...(pr === undefined ? {} : { pr }), clear: true }, cwd)).text;
+    }
+    if (!Array.isArray(tabs)) throw new BoardError('give tabs, a list of at least one tab, or clear');
+    const review = { pr, verdict, round, tabs, buttons } as ReviewParams;
+    return (await setOwnReview(session, Object.fromEntries(Object.entries(review).filter(([, value]) => value !== undefined)), cwd)).text;
+  },
+  review_reply: async (session, args) => {
+    const press = stringArg(args, 'press');
+    const text = stringArg(args, 'text');
+    const link = stringArg(args, 'link', true);
+    if (typeof args.ok !== 'boolean') throw new BoardError('give ok: true when you did what the button asks, false when you could not');
+    return (await replyToPress(session, { press, text, ok: args.ok, ...(link === undefined ? {} : { link }) })).text;
+  },
   alert: async (session, { line, link }) => {
     if (typeof line !== 'string') throw new BoardError('give a line: what is done');
     if (link !== undefined && typeof link !== 'string') throw new BoardError('link must be a string');
     return alertLine(await alertUser(session, line, link));
   },
   rest: async (session, args) => (await restOwn(session, stringArg(args, 'line'))).text,
-  needs_you: async (session, { reason, via, clear }) => {
-    if (clear === true) return flagLine(await flagOwn(session, undefined), true, 'mcp');
+  needs_you: async (session, { reason, via, run, clear }) => {
+    if (clear === true) {
+      if (run !== undefined) throw new BoardError('clear takes no run');
+      return flagLine(await flagOwn(session, undefined), true, 'mcp');
+    }
     if (typeof reason !== 'string') throw new BoardError('give a reason, or clear');
     if (via !== undefined && typeof via !== 'string') throw new BoardError('via must be a string');
-    return flagLine(await flagOwn(session, reason, via), false, 'mcp');
+    if (run !== undefined && typeof run !== 'string') throw new BoardError('run must be a string: one shell line');
+    return flagLine(await flagOwn(session, reason, via, run), false, 'mcp');
   },
   set_status: async (session, { summary, progress, done, agent: crewMember, character: given, category: kind, label, waiting_on: waitingOn, description }) => {
     if (summary !== undefined && typeof summary !== 'string') throw new BoardError('summary must be a string');
@@ -2372,6 +2491,7 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
         prompt: stringArg(args, 'prompt', true) ?? '',
         template: stringArg(args, 'template', true),
         to: stringArg(args, 'to', true),
+        conversation: stringArg(args, 'conversation', true),
         fresh: args.fresh === true ? true : undefined,
         zone: stringArg(args, 'zone', true),
         harness: stringArg(args, 'harness', true),
@@ -2408,13 +2528,15 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
         template: stringArg(args, 'template', true),
         self: true,
         after: stringArg(args, 'after', true),
+        conversation: stringArg(args, 'conversation', true),
       })
     ).text,
   clock_set: async (session, args) => {
     if (args.stop !== undefined && typeof args.stop !== 'boolean') throw new BoardError('stop must be true or false');
     const after = stringArg(args, 'after', true);
-    if ((after === undefined) === (args.stop !== true)) throw new BoardError('give after, or stop: true');
-    return (await setOwnSchedule(session, { ref: stringArg(args, 'schedule', true), after, stop: args.stop === true ? true : undefined, why: stringArg(args, 'why') })).text;
+    const conversation = stringArg(args, 'conversation', true);
+    if ((after === undefined && conversation === undefined) === (args.stop !== true)) throw new BoardError('give after or conversation, or stop: true');
+    return (await setOwnSchedule(session, { ref: stringArg(args, 'schedule', true), after, conversation, stop: args.stop === true ? true : undefined, why: stringArg(args, 'why') })).text;
   },
   steps_new: async (session, args) => (await newSteps(session, { title: stringArg(args, 'title', true), text: stringArg(args, 'steps') })).text,
   steps_read: async (session, args) => {
@@ -2480,7 +2602,7 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     }
     if (flow === undefined) {
       if (read !== undefined) throw new BoardError('read goes with a flow');
-      return (await listFlows(session, stringArg(args, 'zone', true))).text;
+      return (await listFlows(session, { board: stringArg(args, 'board', true), zone: stringArg(args, 'zone', true) })).text;
     }
     if (read === 'items') return (await flowItems(session, flow)).text;
     if (read === 'log') return (await flowLog(session, flow)).text;
@@ -2490,7 +2612,7 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
   intake_draft: async (session, args) => {
     const file = stringArg(args, 'file');
     if (!isAbsolute(file)) throw new BoardError('file must be an absolute path');
-    const options = { flow: stringArg(args, 'flow', true), zone: stringArg(args, 'zone', true), assumed: linesArg(args, 'assumed') ?? [], why: stringArg(args, 'why', true) };
+    const options = { flow: stringArg(args, 'flow', true), board: stringArg(args, 'board', true), zone: stringArg(args, 'zone', true), assumed: linesArg(args, 'assumed') ?? [], why: stringArg(args, 'why', true) };
     return (await draftFlow(session, file, options)).text;
   },
   intake_set: async (session, args) => {

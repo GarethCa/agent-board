@@ -44,6 +44,7 @@ import { TileDesignSetting } from './TileDesignSetting';
 import { UsagePlanSetting } from './UsageSetting';
 import { WebTabsSetting } from './WebTabsSetting';
 import { AgentsRestSetting } from './AgentsRestSetting';
+import { StuckWatchSetting } from './StuckWatchSetting';
 
 type OnError = (action: string) => (error: unknown) => void;
 
@@ -175,6 +176,8 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
           <AgentsRestSetting onError={onError} />
         </>
       );
+    case 'agents.stuck':
+      return <StuckWatchSetting onError={onError} />;
     case 'agents.links':
       return <ClickableLinksSetting onError={onError} />;
     case 'prefabs.library':

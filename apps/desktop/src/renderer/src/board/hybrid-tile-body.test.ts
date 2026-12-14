@@ -7,6 +7,7 @@ import type { Agent, ExternalSession } from '@agent-board/daemon/protocol';
 import { CalmShellTile } from './CalmShellTile';
 import { CalmTile } from './CalmTile';
 import { clockHands, FrozenChip, FrozenOr } from './FrostMark';
+import { CREW_STATES } from './HuddleGallery';
 import { HybridTile } from './HybridTile';
 import { PortholeTile } from './PortholeTile';
 import { ShelfTile } from './ShelfTile';
@@ -74,6 +75,17 @@ describe("an agent tile's body", () => {
     expect(render({ ...idle, purpose: null })).toMatch(/data-testid="tile-about"[^>]*>Workbench light theme and brand assets</);
     expect(render({ ...idle, purpose: null, issue: null })).toMatch(/data-testid="tile-about"[^>]*>Fix the checkout flake</);
     expect(render({ ...idle, purpose: null, issue: null, description: '' })).toMatch(/data-testid="tile-about" data-empty="true"[^>]*>No task yet</);
+  });
+
+  it("lets a huddle's long crew word give way beside its button, its mark's hover saying it whole", () => {
+    const { chat, helpers } = CREW_STATES['reviewer-asks']!;
+    const html = renderToStaticMarkup(createElement(HybridTile, { id: 't1', tile: { label: chat.name, harness: chat.harness, agent: chat, helpers } } as never));
+    expect(html).toMatch(/data-testid="tile-mark"[^>]*title="Reviewer needs you/);
+    const asking = /\.hybrid-tile-agent\[data-huddle\]\[data-tile-state='needs-you'\] :is\(([^)]*)\) \{([^}]*)\}/.exec(css);
+    expect(asking?.[1]).toContain('.hybrid-tile-word');
+    expect(asking?.[2]).toContain('text-overflow: ellipsis');
+    // Its time gives way first, so the word keeps who asks.
+    expect(css).toMatch(/\.hybrid-tile-agent\[data-huddle\]\[data-tile-state='needs-you'\] \.hybrid-tile-when \{\s*flex-shrink: 1000;/);
   });
 
   it("leads a huddle's about line with its issue's id, its title the id's tooltip, as the issue's own chip had it", () => {

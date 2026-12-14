@@ -78,6 +78,20 @@ export function agentTileTip(setting: ClickOpens): string {
 }
 
 /**
+ * What a double-click on a member of a huddle's board does: expands it where it stands under the expand setting; under
+ * any other, opens its session window, as the board has no pop-up of its own for one member. Its Expand button and Enter
+ * expand it whatever the setting.
+ */
+export function memberDoubleClick(setting: ClickOpens): 'expand' | 'window' {
+  return setting === 'expand' ? 'expand' : 'window';
+}
+
+/** What a member tile's tooltip on a huddle's board says a double-click does, under the setting. */
+export function memberTileTip(setting: ClickOpens): string {
+  return agentTileTip(memberDoubleClick(setting));
+}
+
+/**
  * Where opening an agent from anywhere but its own tile goes: a notification, Needs you, the sessions list, ⌘K ⌘↵, a
  * card's or a tile's Open, a tab asked for. As a double-click on its tile goes, under the setting; but a helper shown on
  * its huddle's board has no tile on the main board to pop up or expand, and opens in its window there.

@@ -9,9 +9,9 @@ import { CrewGallery, PrefabGallery, NewHuddleGallery } from './crews/PrefabGall
 import { StatusMarkGallery } from './board/StatusMarkGallery';
 import { CrowdedOrchestratorGallery, TileGallery } from './board/TileGallery';
 import { StepsGallery } from './board/items/StepsGallery';
-import { HuddleBoardGallery, HuddlePopupRowGallery, HuddleGallery, HuddleWatchGallery } from './board/HuddleGallery';
+import { HuddleBoardExpandedGallery, HuddleBoardGallery, HuddleCrewGallery, HuddlePopupRowGallery, HuddleGallery, HuddleWatchGallery } from './board/HuddleGallery';
 import { QuickAskDialogGallery, QuickAskGallery } from './board/QuickAskGallery';
-import { BoardsGallery, BoardsHomeGallery, DeleteBoardGallery } from './chrome/BoardsGallery';
+import { BoardsGallery, BoardsHomeGallery, DeleteBoardGallery, NewBoardGallery, PauseBoardGallery } from './chrome/BoardsGallery';
 import { ElsewhereGallery } from './inbox/ElsewhereGallery';
 import { useSimplified } from './design';
 import { aloneRule, useGallerySection } from './gallery-section';
@@ -48,6 +48,7 @@ export function Gallery() {
       <ReadoutGallery />
       <QuickAskDialogGallery />
       <HuddleGallery />
+      <HuddleCrewGallery />
       <HuddleWatchGallery />
       <NewHuddleGallery />
       <HuddleBoardGallery />
@@ -57,9 +58,12 @@ export function Gallery() {
       <HuddlePopupRowGallery />
       <BoardsGallery />
       <DeleteBoardGallery />
+      <NewBoardGallery />
+      <PauseBoardGallery />
       <ElsewhereGallery />
       {simplified ? <CalmFlowTileGallery /> : <FlowTileGallery />}
       <BoardsHomeGallery />
+      <HuddleBoardExpandedGallery />
       <GalleryFoot />
     </div>
   );

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { MAX_BOARD_NAME, type Agent, type Board, type Shell, type Zone } from '@agent-board/daemon/protocol';
-import { ChevronDown, LayoutDashboard, LifeBuoy, Menu as MenuIcon, Plus, Search, Settings as SettingsIcon, LibraryBig } from 'lucide-react';
+import { ChevronDown, LayoutDashboard, LifeBuoy, Menu as MenuIcon, Pause, Plus, Search, Settings as SettingsIcon, LibraryBig } from 'lucide-react';
 import { DaemonStatus, type DaemonStatusValue } from '../DaemonStatus';
 import { useSimplified } from '../design';
 import { binding, chordText, isActive, keyText } from '../keys/registry';
 import { Sessions } from '../Sessions';
-import { Button, EditableName, EmptyState, Input, Island, IslandSeparator, Kbd, PanelRow, Popover, Section, ToolButton, Tooltip, useRenaming } from '../ui';
+import { Button, EditableName, EmptyState, Input, Island, IslandSeparator, Kbd, PanelRow, Popover, Section, Tag, ToolButton, Tooltip, useRenaming } from '../ui';
+import { useNowForSince } from '../inbox/use-now';
+import { pausedPill } from './board-pause';
 import { BrandMark } from './BrandMark';
 import { useMenuSectionOpen } from './board-menu-fold';
 import { QuickSettings } from './QuickSettings';
@@ -13,6 +15,9 @@ import { BoardDot } from './BoardDot';
 import { BoardsSection } from './BoardsSection';
 import { useBoardActions } from './board-entries';
 import { repoName } from './boards-menu';
+
+/** The board menu's search box: its label and placeholder, which the gallery draws too. */
+export const BOARD_MENU_SEARCH = 'Search boards, zones, agents';
 
 /** Whether the board menu is open, and whether it put the focus in its search field as it opened. */
 export type BoardMenuState = { open: false } | { open: true; at?: 'search'; asked?: number };
@@ -62,6 +67,10 @@ export interface BoardMenuProps {
   onNewBoard(): void;
   /** Opens the Boards home, with every board; the app's mark opens it too. */
   onBoardsHome(): void;
+  /** The board's name pulses softly, once: the one-time hint that there can be more than one board is up. */
+  pulse?: boolean;
+  /** Renames the board in the island each time it changes: the hint's Rename this one. */
+  renameAsked?: number;
 }
 
 /**
@@ -70,11 +79,16 @@ export interface BoardMenuProps {
  * panel with the zones, the agents and shells, and a Settings… row that opens the Settings window. Its search field
  * (⌘\ opens the menu on it) narrows the zones and agents by name; Find opens the ⌘K switcher.
  */
-export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpenBoard, zones, agents, shells, onJump, onAddZone, onArrangeBoard, onCrewLibrary, onOpenAgent, onOpenShell, onGettingStarted, onFind, onSettings, onBoardSettings, onPauseBoard, onDeleteBoard, onNewBoard, onBoardsHome }: BoardMenuProps) {
+export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpenBoard, zones, agents, shells, onJump, onAddZone, onArrangeBoard, onCrewLibrary, onOpenAgent, onOpenShell, onGettingStarted, onFind, onSettings, onBoardSettings, onPauseBoard, onDeleteBoard, onNewBoard, onBoardsHome, pulse = false, renameAsked = 0 }: BoardMenuProps) {
   const [filter, setFilter] = useState('');
   // A rename that fails says so in a toast, as mute and reorder do; the name's tooltip still has it too.
   const { rename, mute, reorder } = useBoardActions();
   const islandRenaming = useRenaming(board?.name ?? '', (name) => (board === undefined ? undefined : rename(board, name)));
+  const startRenaming = useRef(islandRenaming.start);
+  startRenaming.current = islandRenaming.start;
+  useEffect(() => {
+    if (renameAsked > 0) startRenaming.current();
+  }, [renameAsked]);
   const search = useRef<HTMLInputElement>(null);
   const simplified = useSimplified();
   const [zonesOpen, setZonesOpen] = useMenuSectionOpen('zones');
@@ -93,7 +107,7 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
 
   const close = () => onMenu({ open: false });
   /**
-   * Set as a row closes the menu to open something that takes the focus itself and is not modal, as Add zone does.
+   * Set as a row closes the menu to open something that takes the focus itself, as Add zone and New board do.
    * Closed, the menu gives the focus back to its button a task later; that would take it out of Add zone, and wake the
    * button's tooltip over Add zone, where it would take the first Escape.
    */
@@ -113,8 +127,8 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
           ref={search}
           size="sm"
           type="search"
-          aria-label="Find a zone or agent"
-          placeholder="Find a zone or agent…"
+          aria-label={BOARD_MENU_SEARCH}
+          placeholder={BOARD_MENU_SEARCH}
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
@@ -123,6 +137,7 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
         <BoardsSection
           boards={boards}
           current={board}
+          search={filter}
           counts={needsYou}
           onOpen={(picked) => {
             close();
@@ -144,7 +159,7 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
             onDeleteBoard(picked);
           }}
           onNew={() => {
-            close();
+            closeHandingOn();
             onNewBoard();
           }}
           onAllBoards={() => {
@@ -296,6 +311,7 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
           size="sm"
           variant="ghost"
           className="board-menu-board"
+          data-pulse={pulse || undefined}
           aria-label={`Board: ${board.name}`}
           aria-haspopup="dialog"
           aria-expanded={menu.open}
@@ -312,6 +328,7 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
           <span className="board-menu-title">{board.name}</span>
         </Button>
       )}
+      <PausedPill board={board} />
       {board?.defaultRepo != null && (
         <span className="board-menu-repo" title={board.defaultRepo}>
           {repoName(board.defaultRepo)}
@@ -332,5 +349,20 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
         {!simplified && <Kbd>{keyText('move.spotlight')}</Kbd>}
       </Button>
     </Island>
+  );
+}
+
+/** The top bar's Paused pill, after the board's name while the board is paused; its tooltip says since when. */
+export function PausedPill({ board }: { board: Board | undefined }) {
+  const now = useNowForSince(board?.pausedAt ?? '');
+  const pill = pausedPill(board, now);
+  if (pill === undefined) return null;
+  return (
+    <Tooltip content={pill.tooltip} side="bottom">
+      <Tag className="board-menu-paused-pill" data-testid="board-paused-pill">
+        <Pause aria-hidden />
+        {pill.label}
+      </Tag>
+    </Tooltip>
   );
 }

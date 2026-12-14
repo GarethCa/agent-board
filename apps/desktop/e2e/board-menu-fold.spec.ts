@@ -20,11 +20,15 @@ test('the board menu starts with Agents and shells closed, search opens it, and 
     await expect(menu.getByText('Nothing running')).toHaveCount(0);
 
     // Typing in the menu's search opens it to show what matches, without remembering that as the choice.
-    const search = menu.getByRole('searchbox', { name: 'Find a zone or agent' });
+    const search = menu.getByRole('searchbox', { name: 'Search boards, zones, agents' });
     await search.fill('zzz');
     await expect(fold).toHaveAttribute('aria-expanded', 'true');
     await expect(menu.getByText('Nothing matches').or(menu.getByText('Nothing running'))).toBeVisible();
+    // The search filters the boards too.
+    await expect(menu.getByTestId('board-row')).toHaveCount(0);
+    await expect(menu.getByText('No boards match')).toBeVisible();
     await search.fill('');
+    await expect(menu.getByTestId('board-row')).toHaveCount(1);
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
 
     // Opening it is remembered across the menu closing and opening.
@@ -72,7 +76,7 @@ test('a search opens a folded Zones only while a zone matches, and never changes
     await addEmptyZone(window, 'alpha');
     const menu = window.getByRole('dialog', { name: 'Board menu' });
     const zones = menu.getByRole('button', { name: /^Zones/ });
-    const search = menu.getByRole('searchbox', { name: 'Find a zone or agent' });
+    const search = menu.getByRole('searchbox', { name: 'Search boards, zones, agents' });
     const open = async () => {
       if (!(await menu.isVisible())) await window.getByRole('button', { name: 'Board menu' }).click();
       await expect(menu).toBeVisible();

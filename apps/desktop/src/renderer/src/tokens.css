@@ -292,7 +292,7 @@
    */
   --zone-fill-mix: 8%;
   --zone-edge-mix: 45%;
-  --crew-ask-ring-mix: 45%; /* the waiting orange in the ring round a helper's robot that needs you, on a huddle's crew row */
+  --crew-ask-ring-mix: 45%; /* the waiting orange in the ring round a helper's robot that needs you, perched on a huddle's top edge */
   /*
    * A zone with a fill opacity of its own (--zone-fill-pct, a bare percent) derives both from it: the edge starts at
    * --zone-edge-base with no fill and gains --zone-edge-slope per point of fill. At the default (8) this is 45%.
@@ -889,7 +889,7 @@
   --size-dot-md: 8px; /* the Needs-you pill's dot */
   --size-dot-lg: 10px; /* a zone's colour beside its name */
   --size-helper-ring: 1.5px; /* the ring round a huddle's helper while it works or asks */
-  --size-crew-icon: 16px; /* a helper's icon on a huddle's crew row, with characters off */
+  --size-crew-icon: 16px; /* a helper's icon perched on a huddle's top edge, with characters off */
   --size-swatch-sm: 9px; /* a zone's colour in a list */
   --size-overview-search: 230px; /* the Overview's search box */
   --size-overview-column: 210px; /* the narrowest a project's column in the Overview gets */
@@ -904,6 +904,7 @@
   --size-minimap-height: 118px;
   --size-board-card: 264px; /* a board's card on the Boards home */
   --size-board-map: 118px; /* the small map at its top */
+  --size-board-resume: 76px; /* a paused card's Resume, and the room its head keeps for it */
   --size-empty-board: 420px; /* the empty board's welcome */
   --size-empty-board-mark: 72px; /* the app's mark over it */
   --size-zone-tab: 28px; /* a zone's tab */
@@ -1041,6 +1042,7 @@
   --size-menu-detail: 180px; /* the widest a menu row's muted words grow, such as a path to copy, before they are cut */
   --size-popover-wide: 420px; /* the widest a list popover grows, long lines cut with an ellipsis */
   --size-empty-body: 200px; /* an empty state's text, widest */
+  --size-simulator-empty-icon: 34px; /* the phone over a simulator tile's words while nothing shows on it */
   --size-dialog: 440px; /* a dialog's width */
   --size-dialog-wide: 560px; /* a dialog whose footer holds three actions in a row */
   --size-view-popover: 260px; /* the zoom bar's View popover */
@@ -1259,11 +1261,13 @@
 }
 
 /*
- * The Captain's chat is part of the app's chrome, so it takes the app theme's roles (light in light mode) where a
- * session window's chat takes the window's own. The chat rules read the --window-* names, so they are pointed at the
- * roles here; the code colours borrow the state inks, which are held to the page's contrast in every theme.
+ * The Captain's chat is part of the app's chrome, and a review page's markdown block sits on the board, so both take
+ * the app theme's roles (light in light mode) where a session window's chat takes the window's own. The chat rules read
+ * the --window-* names, so they are pointed at the roles here; the code colours borrow the state inks, which are held
+ * to the page's contrast in every theme.
  */
 .master-panel-chat,
+.review-block-markdown,
 [data-chat-theme='match'] {
   --window-bg: var(--app-raised);
   --window-chrome: var(--app-raised);
@@ -1314,7 +1318,8 @@
 /* What the chat reads that :root worked out from the dark literals, worked out again from these. */
 [data-chat-theme='light'],
 [data-chat-theme='match'],
-.master-panel-chat {
+.master-panel-chat,
+.review-block-markdown {
   --window-divider-hover: color-mix(in srgb, var(--window-focus) 50%, transparent);
   --window-pressed: var(--window-edge);
   --window-think: var(--window-code-title);

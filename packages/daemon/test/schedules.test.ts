@@ -221,6 +221,7 @@ describe('schedules', () => {
       nextRunAt: at(2026, 10, 10, 8).toISOString(),
       lastRun: null,
       hibernates: false,
+      startsFresh: false,
     });
     clock.advanceTo(at(2026, 10, 10, 8));
     expect(schedules.forAgent('a')).toMatchObject({ clockId: 'later', nextRunAt: at(2026, 10, 10, 12).toISOString() });

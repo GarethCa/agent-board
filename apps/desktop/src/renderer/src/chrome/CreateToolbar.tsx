@@ -1,4 +1,4 @@
-import { ChevronDown, Hand, ListTodo, MousePointer2, PenLine, Plus, Shapes, SquareCheckBig, SquareDashed, SquareDashedMousePointer, SquareTerminal, StickyNote, Ticket, Type } from 'lucide-react';
+import { ChevronDown, Hand, ListTodo, Smartphone, MousePointer2, PenLine, Plus, Shapes, SquareCheckBig, SquareDashed, SquareDashedMousePointer, SquareTerminal, StickyNote, Ticket, Type } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { DRAW_FOLD } from './chrome-folds';
@@ -31,6 +31,8 @@ export interface CreateToolbarProps {
   onQueue(): void;
   /** Puts a new to-do list of the user's in the middle of the board, ready to type its first line into. */
   onTodo(): void;
+  /** Puts a simulator tile showing the booted device (or the first) in the middle of the board, or flies to the one already showing it. */
+  onSimulator(): void;
   /** Opens the New huddle sheet: one huddle, from a huddle prefab. */
   onHuddle?(): void;
   /** Opens the prompt box of a crew from the prefab named, or the crew library for null. */
@@ -75,7 +77,7 @@ function StartMenu({ tool, onTool, onHuddle, onCrew }: Pick<CreateToolbarProps, 
  * Under the Simplified design it holds fewer buttons: Select, Box select and Hand as in Classic, a Draw menu with the
  * drawing tools, and New agent, whose menu adds a crew from the library and the Shell tool as a new terminal. Every tool keeps its key.
  */
-export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, onQueue, onTodo, onHuddle, onCrew, ghostSize, onDropTool }: CreateToolbarProps) {
+export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, onQueue, onTodo, onSimulator, onHuddle, onCrew, ghostSize, onDropTool }: CreateToolbarProps) {
   const drag = useToolDrag(onDropTool);
   const simplified = useSimplified();
   // Where the top row is too narrow, Classic's drawing tools fold into the Draw menu (chrome-folds.ts, chrome.css).
@@ -114,7 +116,7 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
       <Island className="create-toolbar island-top-centre" role="toolbar" aria-label="Create">
         {pointerTools}
         <IslandSeparator />
-        <DrawMenu tool={tool} onTool={onTool} onSticky={onSticky} onSteps={onSteps} onQueue={onQueue} onTodo={onTodo} />
+        <DrawMenu tool={tool} onTool={onTool} onSticky={onSticky} onSteps={onSteps} onQueue={onQueue} onTodo={onTodo} onSimulator={onSimulator} />
         <IslandSeparator />
         <div className="create-toolbar-split">
           {newAgent}
@@ -134,13 +136,13 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
         <ShapeTool armed={tool === 'shape' && !folded} onTool={onTool} />
         <div className="create-toolbar-add">
           <ToolButton label="Zone" icon={<SquareDashedMousePointer />} shortcut={keyText('make.zone')} hint="Add a zone: drag out where it goes" pressed={tool === 'zone'} onClick={() => toggle('zone')} data-tour={folded ? undefined : 'add-zone'} />
-          <Menu entries={keepEntries({ onSteps, onQueue, onTodo })} align="end">
-            <ToolButton label="More to add" className="create-toolbar-add-more" icon={<ChevronDown />} hint="Add steps, a queue or a to-do list" />
+          <Menu entries={keepEntries({ onSteps, onQueue, onTodo, onSimulator })} align="end">
+            <ToolButton label="More to add" className="create-toolbar-add-more" icon={<ChevronDown />} hint="Add steps, a queue, a to-do list or a simulator" />
           </Menu>
         </div>
       </span>
       <span className="create-toolbar-drawing-folded">
-        <DrawMenu tool={tool} onTool={onTool} onSticky={onSticky} onSteps={onSteps} onQueue={onQueue} onTodo={onTodo} shown={folded} />
+        <DrawMenu tool={tool} onTool={onTool} onSticky={onSticky} onSteps={onSteps} onQueue={onQueue} onTodo={onTodo} onSimulator={onSimulator} shown={folded} />
       </span>
       <IslandSeparator />
       {newAgent}
@@ -159,12 +161,17 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
   );
 }
 
-/** The cards that keep things for people and agents: steps, a queue and a to-do list, each with its key if it has one. In Classic's "More to add" menu and the Simplified design's Draw menu. */
-function keepEntries({ onSteps, onQueue, onTodo }: Pick<CreateToolbarProps, 'onSteps' | 'onQueue' | 'onTodo'>): MenuEntry[] {
+/**
+ * The cards that keep things for people and agents (steps, a queue and a to-do list), then a simulator, each with its key
+ * if it has one. In Classic's "More to add" menu and the Simplified design's Draw menu.
+ */
+export function keepEntries({ onSteps, onQueue, onTodo, onSimulator }: Pick<CreateToolbarProps, 'onSteps' | 'onQueue' | 'onTodo' | 'onSimulator'>): MenuEntry[] {
   return [
     { label: 'Steps', icon: <ListTodo />, shortcut: keyText('make.steps'), hint: 'Questions and to-dos, in order', onSelect: onSteps },
     { label: 'Queue', icon: <Ticket />, shortcut: keyText('make.queue'), hint: 'Jobs in order, for agents to take one at a time', onSelect: onQueue },
     { label: 'To-do list', icon: <SquareCheckBig />, hint: 'Things for you to do; agents add them with remind', onSelect: onTodo },
+    'separator',
+    { label: 'Simulator', icon: <Smartphone />, shortcut: keyText('make.simulator'), hint: 'An iPhone or iPad, live on the board', onSelect: onSimulator },
   ];
 }
 
@@ -193,7 +200,7 @@ const DRAW_TOOLS: ReadonlySet<ArmedTool> = new Set(['text', 'shape', 'zone']);
  * already armed: a menu row is no toggle. Classic draws it hidden until its tools fold (`shown`); till then the picker
  * and the tour stay with the tools.
  */
-function DrawMenu({ tool, onTool, onSticky, onSteps, onQueue, onTodo, shown = true }: Pick<CreateToolbarProps, 'tool' | 'onTool' | 'onSticky' | 'onSteps' | 'onQueue' | 'onTodo'> & { shown?: boolean }) {
+function DrawMenu({ tool, onTool, onSticky, onSteps, onQueue, onTodo, onSimulator, shown = true }: Pick<CreateToolbarProps, 'tool' | 'onTool' | 'onSticky' | 'onSteps' | 'onQueue' | 'onTodo' | 'onSimulator'> & { shown?: boolean }) {
   const shapes = useShapePicker(tool === 'shape' && shown, onTool);
   const entries: MenuEntry[] = [
     { label: 'Sticky note', icon: <StickyNote />, shortcut: keyText('make.note'), onSelect: onSticky },
@@ -201,7 +208,7 @@ function DrawMenu({ tool, onTool, onSticky, onSteps, onQueue, onTodo, shown = tr
     { label: 'Shape', icon: <Shapes />, shortcut: keyText('make.shape'), onSelect: () => onTool('shape') },
     { label: 'Zone', icon: <SquareDashedMousePointer />, shortcut: keyText('make.zone'), onSelect: () => onTool('zone') },
     'separator',
-    ...keepEntries({ onSteps, onQueue, onTodo }),
+    ...keepEntries({ onSteps, onQueue, onTodo, onSimulator }),
   ];
   const pressed = tool !== undefined && DRAW_TOOLS.has(tool);
   return (

@@ -22,6 +22,7 @@ const FLAGS: FlagSpec = {
     '-p', '--print', '-c', '--continue', '--verbose', '-d', '--debug', '--dangerously-skip-permissions',
     '--allow-dangerously-skip-permissions', '--ide', '--strict-mcp-config', '--include-partial-messages',
     '--replay-user-messages', '--fork-session', '-v', '--version', '-h', '--help', '--json', '--text',
+    '--no-session-persistence', '--disable-slash-commands',
   ]),
 };
 
@@ -45,6 +46,20 @@ export function claudeInvocation(argv: string[], env: NodeJS.ProcessEnv, cwd: st
     ? {}
     : mergeHooks(readHooksFile(userSettings), settingsFlagHooks(stringFlag(args, '--settings')));
   validateMatchers(hooks, 'claude');
+
+  if (hasFlag(args, '-p', '--print') && stringFlag(args, '--output-format') === 'json') {
+    const budget = stringFlag(args, '--max-budget-usd');
+    return {
+      print: {
+        prompt: args.positionals.join(' ') || undefined,
+        args: argv,
+        model,
+        sessionId,
+        budget: budget === undefined ? undefined : Number(budget),
+        transcript: hasFlag(args, '--no-session-persistence') ? undefined : join(projectDir, `${sessionId}.jsonl`),
+      },
+    };
+  }
 
   return {
     prompt: args.positionals.join(' ') || undefined,

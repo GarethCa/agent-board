@@ -26,6 +26,7 @@ const zone = (id: string, overrides: Partial<Zone> = {}): Zone => ({
   lanes: null,
   handPlaced: [], free: [], placements: {}, clusterPlaces: { islands: { at: {}, slots: {}, order: {} }, grid: { at: {}, slots: {}, order: {} } },
   folded: false,
+  sizedByHand: false,
   tracker: null,
   clone: null,
   managedClone: false,

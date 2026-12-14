@@ -29,6 +29,7 @@
       ],
       "ignoreDependencies": [
         "node-pty",
+        "serve-sim",
         "@xterm/addon-serialize",
         "@xterm/headless!"
       ]
@@ -57,7 +58,8 @@
       "entry": [
         "scripts/*.ts",
         "src/cli-main.ts",
-        "src/hook-main.ts"
+        "src/hook-main.ts",
+        "test/fixtures/fake-*.ts"
       ],
       "project": [
         "src/**/*.ts!",

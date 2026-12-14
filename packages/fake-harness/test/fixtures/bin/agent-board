@@ -1,0 +1,4 @@
+#!/bin/sh
+# The `agent-board` the fakes' own tests find on PATH. With no daemon in these tests, the installed app's command line
+# waits for one to answer, far past a test's timeout; this answers at once, naming what it was asked.
+printf 'agent-board stub: %s\n' "$*"

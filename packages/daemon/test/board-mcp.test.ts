@@ -240,6 +240,15 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'unpin', command: 'unpin', positional: ['path', 'url'], renamed: { for_orchestrator: 'for' } },
     // The CLI reads the blocks from a file, as JSON.
     { tool: 'set_page', command: 'page', renamed: { blocks: 'file' } },
+    // The CLI reads the review, its verdict, round, tabs and buttons, from one file, as JSON.
+    {
+      tool: 'set_review',
+      command: 'review',
+      renamed: { verdict: 'file', round: 'file', tabs: 'file', buttons: 'file' },
+      options: ['clear', 'file', 'file', 'file', 'file', 'pr'],
+    },
+    // `review reply` takes the press and the text as words, and --failed for ok false.
+    { tool: 'review_reply', command: 'review', positional: ['press', 'text'], renamed: { ok: 'failed' }, options: ['failed', 'link'] },
     // The tool's caller is an agent, whose `new` is never a huddle of its own, so it has no --solo to ask for.
     { tool: 'new_agent', command: 'new', renamed: { prompt: 'file', template: 'no-template', on_board: 'on-board' } },
     { tool: 'send', command: 'send', positional: ['agent'], renamed: { text: 'file' } },
@@ -305,16 +314,16 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'connect', command: 'connect', positional: ['from', 'to'], renamed: { from_label: 'from-label', to_label: 'to-label' } },
     { tool: 'edit_connector', command: 'connector', positional: ['connector'], renamed: { from_label: 'from-label', to_label: 'to-label' } },
     { tool: 'remove_connector', command: 'connector', positional: ['connector'], options: [] },
-    { tool: 'add_schedule', command: 'schedule', positional: ['cron'], renamed: { prompt: 'file', handoff_to: 'handoff-to' }, options: ['file', 'fresh', 'handoff-to', 'harness', 'keep', 'model', 'result', 'role', 'template', 'to', 'zone'] },
+    { tool: 'add_schedule', command: 'schedule', positional: ['cron'], renamed: { prompt: 'file', handoff_to: 'handoff-to' }, options: ['conversation', 'file', 'fresh', 'handoff-to', 'harness', 'keep', 'model', 'result', 'role', 'template', 'to', 'zone'] },
     // `schedule add --self`: self is the tool, not an option.
-    { tool: 'clock_add', command: 'schedule', positional: ['cron'], renamed: { prompt: 'file' }, options: ['after', 'file', 'template'] },
+    { tool: 'clock_add', command: 'schedule', positional: ['cron'], renamed: { prompt: 'file' }, options: ['after', 'conversation', 'file', 'template'] },
     { tool: 'list_schedules', command: 'schedule', options: ['full'] },
     { tool: 'save_clock_template', command: 'schedule', positional: ['name', 'cron'], renamed: { prompt: 'file' }, options: ['after', 'file', 'from', 'harness', 'keep', 'model', 'result', 'role'] },
     { tool: 'list_clock_templates', command: 'schedule', options: [] },
     { tool: 'remove_clock_template', command: 'schedule', positional: ['template'], options: [] },
     { tool: 'remove_schedule', command: 'schedule', positional: ['schedule'], options: [] },
     // `schedule set` and `schedule stop`: stop is the subcommand, not an option.
-    { tool: 'clock_set', command: 'schedule', positional: ['schedule', 'stop'], options: ['after', 'why'] },
+    { tool: 'clock_set', command: 'schedule', positional: ['schedule', 'stop'], options: ['after', 'conversation', 'why'] },
     { tool: 'steps_new', command: 'steps', renamed: { steps: 'file' }, options: ['title', 'file'] },
     { tool: 'steps_read', command: 'steps', positional: ['card'], options: ['mine'] },
     { tool: 'steps_update', command: 'steps', positional: ['card', 'action', 'step', 'answer'], renamed: { steps: 'file' }, options: ['file', 'undo', 'send'] },
@@ -331,8 +340,8 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'prefabs', command: 'prefab', positional: ['name'], options: [] },
     { tool: 'prefab_draft', command: 'prefab', positional: ['file'], options: ['assumed'] },
     // read picks the CLI's subcommand: show, items or log; an item is `intake trail`.
-    { tool: 'intake_read', command: 'intake', positional: ['flow', 'read', 'item'], options: ['zone'] },
-    { tool: 'intake_draft', command: 'intake', positional: ['file'], options: ['flow', 'zone', 'assumed', 'why'] },
+    { tool: 'intake_read', command: 'intake', positional: ['flow', 'read', 'item'], options: ['board', 'zone'] },
+    { tool: 'intake_draft', command: 'intake', positional: ['file'], options: ['flow', 'board', 'zone', 'assumed', 'why'] },
     // remove is --remove-node; node is JSON, the CLI's --node.
     { tool: 'intake_set', command: 'intake', positional: ['flow'], renamed: { remove: 'remove-node' }, options: ['node', 'remove-node', 'why'] },
     // A sample is an object here, the CLI's --sample file.

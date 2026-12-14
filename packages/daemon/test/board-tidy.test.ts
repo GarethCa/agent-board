@@ -121,6 +121,24 @@ describe('tidyZone with a top row', () => {
     expect(narrow.positions.get('a')!.y).toBeGreaterThan(wide.positions.get('a')!.y);
   });
 
+  it('steps the row past a sticky the user put along the top, and its tiles stay clear of the sticky too', () => {
+    const sticky = { x: 300, y: 10, width: 200, height: 200 };
+    const tiles = [{ id: 'a', x: 40, y: 300 }];
+    const tidied = tidyZone({ width: 1200, height: 400 }, tiles, [sticky], 'normal', row);
+    expect(tidied.row).toEqual(topRow(row, 1200, 'normal', [sticky]).positions);
+    for (const each of row) expect(overlaps({ ...tidied.row.get(each.id)!, ...each }, sticky)).toBe(false);
+    // The clock still goes first; the queue goes on past the sticky.
+    expect(tidied.row.get('clock')).toEqual(topRow(row, 1200, 'normal').positions.get('clock'));
+    expect(tidied.row.get('queue')!.x).toBeGreaterThanOrEqual(sticky.x + sticky.width);
+    const at = tidied.positions.get('a')!;
+    expect(overlaps({ ...at, ...AGENT_TILE_SIZE }, sticky)).toBe(false);
+  });
+
+  it('lays the row out as before with nothing in its way', () => {
+    const below = { x: 40, y: 900, width: 200, height: 200 };
+    expect(tidyZone({ width: 1200, height: 400 }, [], [below], 'normal', row).row).toEqual(topRow(row, 1200, 'normal').positions);
+  });
+
   it('lays out the row of a zone with no tiles, fitting its height to it', () => {
     const tidied = tidyZone({ width: 1200, height: 100 }, [], [], 'normal', row);
     expect(tidied.row).toEqual(topRow(row, 1200, 'normal').positions);

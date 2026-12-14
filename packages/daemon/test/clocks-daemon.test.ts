@@ -587,6 +587,121 @@ describe('what a clock does with its agent after each run', () => {
     for (const from of runs) expect(from).toEqual({ kind: 'clock', name: 'Check Slack', ref: `item:${made.id}` });
   }, 20_000);
 
+  it('wakes an agent at its prompt in a new conversation each run when it starts it fresh, the old ones kept', async () => {
+    const setup = await watchDaemon();
+    const { agent, made } = await watched(setup, { hibernate: false, startsFresh: true });
+    expect((await listed(setup, agent.sessionId))!.schedule).toMatchObject({ clockId: made.id, startsFresh: true, hibernates: false });
+    let firing = setup.recorder.events.length;
+    setup.clock.advanceTo(EIGHT);
+    const first = await hookAfter(setup, agent.sessionId, 'SessionStart', firing);
+    expect(first.payload).toMatchObject({ source: 'startup' });
+    expect(first.payload.session_id).not.toBe(agent.sessionId);
+    const done = await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.outcome === 'done');
+    expect(done.runs[0]).toMatchObject({ result: 'All tests pass.', reason: null, sessionId: agent.sessionId });
+
+    firing = setup.recorder.events.length;
+    setup.clock.advanceTo(new Date(2026, 9, 10, 9, 0));
+    const second = await hookAfter(setup, agent.sessionId, 'SessionStart', firing);
+    expect(second.payload).toMatchObject({ source: 'startup' });
+    expect([agent.sessionId, first.payload.session_id]).not.toContain(second.payload.session_id);
+    await untilStatus(setup.recorder, made.id, (status) => status.runs.length === 2 && status.runs[0]!.outcome === 'done');
+    const after = (await listed(setup, agent.sessionId))!;
+    expect(after.earlierConversations.map((each) => each.conversationId)).toEqual([agent.sessionId, first.payload.session_id]);
+    const { zoneId, worktree, branch } = agent;
+    expect(after).toMatchObject({ endedAt: null, zoneId, worktree, branch });
+  }, 30_000);
+
+  it('wakes a hibernated agent fresh for its next run, then hibernates it again', async () => {
+    const setup = await watchDaemon();
+    const { agent, made } = await watched(setup, { hibernate: true, startsFresh: true });
+    const firing = setup.recorder.events.length;
+    setup.clock.advanceTo(EIGHT);
+    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'hibernated', firing);
+    await exited(setup, agent.sessionId, firing);
+
+    const waking = setup.recorder.events.length;
+    setup.clock.advanceTo(new Date(2026, 9, 10, 9, 0));
+    const started = await hookAfter(setup, agent.sessionId, 'SessionStart', waking);
+    expect(started.payload).toMatchObject({ source: 'startup' });
+    const second = await untilStatus(setup.recorder, made.id, (status) => status.runs.length === 2 && status.runs[0]!.outcome === 'done');
+    expect(second.runs[0]).toMatchObject({ result: 'All tests pass.', reason: null });
+    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'hibernated', waking);
+    expect((await listed(setup, agent.sessionId))!.earlierConversations).toHaveLength(2);
+    // The run that woke it fresh is the clock's in its chat, as the first was.
+    const { entries } = await setup.client.call('agent.transcript', { sessionId: agent.sessionId });
+    expect(entries.find((entry) => entry.kind === 'user' && entry.text === 'Check Slack')).toMatchObject({ from: { kind: 'clock', ref: `item:${made.id}` } });
+  }, 30_000);
+
+  it('carries on an agent whose clock was made before a clock could start it fresh', async () => {
+    const setup = await watchDaemon();
+    const { agent, made } = await watched(setup, { hibernate: false });
+    expect(made.data).not.toHaveProperty('startsFresh');
+    expect((await listed(setup, agent.sessionId))!.schedule).toMatchObject({ startsFresh: false });
+    const firing = setup.recorder.events.length;
+    setup.clock.advanceTo(EIGHT);
+    await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.outcome === 'done');
+    expect(setup.recorder.events.slice(firing).some((e) => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart')).toBe(false);
+    expect((await listed(setup, agent.sessionId))!.earlierConversations).toEqual([]);
+  });
+
+  it('wakes an agent waiting for its next run fresh from the app, its clock left as it is', async () => {
+    const setup = await watchDaemon();
+    const { agent, made } = await watched(setup, { hibernate: false });
+    const scheduled = await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'scheduled');
+    expect(scheduled.endedAt).toBeNull();
+    const waking = setup.recorder.events.length;
+    await setup.client.call('agent.resume', { sessionId: agent.sessionId, fresh: true });
+    const started = await hookAfter(setup, agent.sessionId, 'SessionStart', waking);
+    expect(started.payload).toMatchObject({ source: 'startup' });
+    expect((await listed(setup, agent.sessionId))!.earlierConversations.map((each) => each.conversationId)).toEqual([agent.sessionId]);
+    const clock = (await setup.client.call('item.list')).find((item) => item.id === made.id)!;
+    expect(clock.data).not.toHaveProperty('startsFresh');
+  }, 20_000);
+
+  it('never passes a wake its clock races off as a fresh start: Wake fresh is refused, or it is a new conversation', async () => {
+    for (const freshFirst of [true, false]) {
+      const setup = await watchDaemon();
+      const { agent, made } = await watched(setup, { hibernate: true });
+      const firing = setup.recorder.events.length;
+      setup.clock.advanceTo(EIGHT);
+      await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'hibernated', firing);
+      await exited(setup, agent.sessionId, firing);
+
+      const waking = setup.recorder.events.length;
+      const fresh = () => setup.client.call('agent.resume', { sessionId: agent.sessionId, fresh: true });
+      const run = () => setup.client.call('clock.runNow', { id: made.id });
+      const [woken] = freshFirst ? await Promise.allSettled([fresh(), run()]) : (await Promise.allSettled([run(), fresh()])).reverse();
+      const started = await hookAfter(setup, agent.sessionId, 'SessionStart', waking);
+      const conversations = (await listed(setup, agent.sessionId))!.earlierConversations;
+      if (woken!.status === 'fulfilled') {
+        expect(started.payload.source).toBe('startup');
+        expect(conversations).toHaveLength(1);
+      } else {
+        expect(String(woken!.reason)).toMatch(/started meanwhile|being started/);
+        expect(started.payload.source).toBe('resume');
+        expect(conversations).toEqual([]);
+      }
+    }
+  }, 30_000);
+
+  it('refuses a clock whose startsFresh is not a boolean', async () => {
+    const setup = await watchDaemon();
+    await expect(setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 40, y: 40 }, data: { cron: '0 * * * *', prompt: 'Check Slack', startsFresh: 'yes' as unknown as boolean } })).rejects.toThrow(/startsFresh/);
+  });
+
+  it('skips a fresh run of an agent that is working, as a run that carries on does', async () => {
+    // A `Keep busy` turn never ends on its own: the agent stays mid-turn until it is interrupted.
+    const setup = await clockDaemon('busy');
+    const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Keep busy with the tests', ...SIZE });
+    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'thinking' || seen.state === 'running');
+    const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 8 * * *', prompt: 'Check Slack', startsFresh: true } });
+    setup.clock.advanceTo(EIGHT);
+    const skipped = await untilStatus(setup.recorder, made.id, (status) => status.skips !== null);
+    expect(skipped.skips).toMatchObject({ count: 1, reasons: ['it was still working'] });
+    expect((await listed(setup, agent.sessionId))!.endedAt).toBeNull();
+    expect((await listed(setup, agent.sessionId))!.earlierConversations).toEqual([]);
+  });
+
   it('keeps a run whose agent flags you, and leaves that agent up for you, not hibernated', async () => {
     const setup = await watchDaemon();
     const { agent, made } = await watched(setup, { hibernate: true, prompt: 'Flag: Sam asked about the release in Slack' });
@@ -653,8 +768,9 @@ describe('what a clock does with its agent after each run', () => {
     const setup = await clockDaemon('background', tempDataDir(), true);
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'true', ...SIZE });
     await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.lastMessage === 'The command finished.' && (seen.state === 'idle' || seen.state === 'waiting'));
-    // A command it leaves running in the background, which a pause would end.
-    const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'sleep 20', hibernate: true } });
+    // A command it leaves running in the background, which a pause would end: two commands, so its shell stays to be
+    // seen in the process table, as a pause reads it first.
+    const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'sleep 20; true', hibernate: true } });
     setup.clock.advanceTo(EIGHT);
     const done = await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.reason?.startsWith('not paused') === true);
     expect(done.runs[0]).toMatchObject({ outcome: 'done', result: 'The command is running in the background.', reason: 'not paused: a command it left running still runs' });
@@ -787,7 +903,7 @@ describe('an agent changing its own clock', () => {
     expect((await listed(setup, agent.sessionId))!.schedule).toMatchObject({ clockId: mine.id, hibernates: true });
 
     await expect(agentClient.call('clock.self', { token, clock: theirs.id, stop: true, why: 'Mine now' })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams, message: 'that clock runs Watcher, not you' });
-    await expect(agentClient.call('clock.self', { token, after: 'idle', stop: true, why: 'Both' })).rejects.toMatchObject({ message: 'give one of after or stop' });
+    await expect(agentClient.call('clock.self', { token, after: 'idle', stop: true, why: 'Both' })).rejects.toMatchObject({ message: 'give stop alone, or after and conversation' });
     const set = await agentClient.call('clock.self', { token, after: 'close', why: 'A fresh look each morning' });
     expect(set.said).toMatch(/^Your clock now starts a fresh agent for each run, and closes it after\. \S+ 09:00 starts a fresh agent\.$/);
     // It stays named, though a fresh clock messages no one: setting the mode back joins it again.
@@ -873,6 +989,35 @@ describe('an agent changing its own clock', () => {
     const [clock] = (await setup.client.call('item.list')).filter((item) => item.kind === 'clock');
     expect(clock!.data).toMatchObject({ agent: agent.sessionId, hibernate: false, enabled: false, prompt: 'Check the PRs', stoppedBy: { why: 'Every PR is merged' } });
     expect((await setup.client.call('clock.list'))[0]!.changes.map((change) => [change.change, change.value])).toEqual([['stop', null], ['mode', 'idle']]);
+  }, 20_000);
+
+  it('chooses how each run wakes it from the command line: carrying on or in a new conversation', async () => {
+    const setup = await watchDaemon();
+    const { agent, token } = await agentAt(setup, clockSet({ stop: true, why: 'No reason' }));
+    const env = { AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
+    const schedule = async (...args: string[]) => {
+      let out = '';
+      let err = '';
+      const code = await runBoardCommand('schedule', args, { out: (text) => (out += text), err: (text) => (err += text), env });
+      return { code, out, err };
+    };
+    expect(await schedule('add', '0 9 * * 1-5', '--self', '--conversation', 'anew', '--', 'Check the PRs')).toMatchObject({ code: 2, err: expect.stringContaining('--conversation must be carry-on or fresh') });
+    const added = await schedule('add', '0 9 * * 1-5', '--self', '--conversation', 'fresh', '--', 'Check the PRs');
+    expect(added).toMatchObject({ code: 0, out: expect.stringMatching(/messages agent:\S+ .+ in a new conversation/) });
+    const [clock] = (await setup.client.call('item.list')).filter((item) => item.kind === 'clock');
+    expect(await dataOf(setup, clock!.id)).toMatchObject({ agent: agent.sessionId, startsFresh: true, hibernate: false });
+    expect((await listed(setup, agent.sessionId))!.schedule).toMatchObject({ startsFresh: true });
+
+    expect(await schedule('set', '--conversation', 'carry-on', '--why', 'It needs the last run')).toMatchObject({ code: 0, out: expect.stringContaining('Your clock now carries on your conversation each run.') });
+    expect(await dataOf(setup, clock!.id)).toMatchObject({ startsFresh: false, hibernate: false, modeSetBy: { why: 'It needs the last run' } });
+    expect(await schedule('set', '--after', 'hibernate', '--conversation', 'fresh', '--why', 'A clean start each morning')).toMatchObject({
+      code: 0,
+      out: expect.stringContaining('It wakes you in a new conversation.'),
+    });
+    expect(await dataOf(setup, clock!.id)).toMatchObject({ startsFresh: true, hibernate: true });
+    expect(await schedule('stop', '--conversation', 'fresh', '--why', 'Done')).toMatchObject({ code: 2 });
+    // How each run wakes it is not a mode: the history keeps the change of mode alone.
+    expect((await setup.client.call('clock.list'))[0]!.changes.map((change) => [change.change, change.value])).toEqual([['mode', 'hibernate']]);
   }, 20_000);
 
   it('stops its own clock as the fresh agent a run started, and is still closed as the run ends', async () => {

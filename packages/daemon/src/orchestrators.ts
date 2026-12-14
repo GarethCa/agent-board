@@ -5,8 +5,8 @@ import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentHost } from './agents.ts';
-import type { Answered } from './deliveries.ts';
-import { MESSAGE_RULES, planMessage, type MessagePlan } from './message-plan.ts';
+import { deliverSend } from './deliver-send.ts';
+import { MESSAGE_RULES, planMessage, sendTargetOf, type MessagePlan } from './message-plan.ts';
 import { agentTarget, boardCaller, sessionCaller, type ActivityLogger, type BoardCallerSources, type BoardConnection } from './board.ts';
 import type { FlowEdgeHost } from './flow-edges.ts';
 import { runGit } from './git.ts';
@@ -18,6 +18,7 @@ import { chainUp } from './crew-chain.ts';
 import { createCrewEventLog, type CrewNewsKind, type LoggedEvent } from './crew-events.ts';
 import { refOf } from './crew-flags.ts';
 import { hasOwnMark, markSender, sendTrailer, withOwnMark } from './sender-marker.ts';
+import { DELIVERY_KEY, newDeliveryKey } from './outbox.ts';
 import { sendTrail } from './send-log.ts';
 import { createReplyPaths } from './reply-paths.ts';
 import { REF_KINDS } from './board-ops.ts';
@@ -123,6 +124,9 @@ const MAX_WAIT_AGENTS = 50;
 /** How much of a message or prompt the activity log keeps. */
 const MAX_DETAIL_LENGTH = 500;
 
+/** How long a keyed send or wake is answered from how the first went (`byKey`): well past a client's 30 s of retries. */
+const KEYED_KEPT_MS = 5 * 60_000;
+
 /**
  * States only a turn under way shows: once an agent sent a message shows one (or has ended), that turn has begun.
  * Any other update (a rename, a status, the state it was sent in) is no sign of it.
@@ -214,18 +218,11 @@ const actedBy = (me: Orchestrator, how: string): string => {
   return me === THE_USER ? `the user's ${how}` : `the user's ${how} from ${me.name} (${me.sessionId})`;
 };
 
-/**
- * States an agent takes a message in: between turns, at its prompt (after a failed or rate-limited turn too, or with a
- * command still running), `starting` (a Codex agent's message queues behind its first prompt in the terminal; a Claude
- * agent's is refused, saying so, until its session is up and its first prompt typed), or `hibernated` (it wakes with it).
- */
-const SENDABLE_STATES: ReadonlySet<AgentState> = new Set<AgentState>(['starting', 'idle', 'waiting', 'scheduled', 'on-command', 'failed', 'rate-limited', 'hibernated']);
-
 export interface OrchestratorHostOptions extends BoardCallerSources {
   db: DatabaseSync;
   agents: Pick<
     AgentHost,
-    'get' | 'list' | 'announce' | 'handCrew' | 'removedOrchestrator' | 'fallbackOwner' | 'spawn' | 'answer' | 'interrupt' | 'setEffort' | 'setPinnedExpanded' | 'setRole' | 'roleTemplate' | 'continueOnCredits' | 'resume' | 'restartWith' | 'stop' | 'pause' | 'finalMessage' | 'waitsAtPrompt' | 'setStatus' | 'restedWith' | 'setName' | 'setPurpose' | 'clearFlag' | 'sendUnsent' | 'clearUnsent' | 'queueAfterTurn' | 'dropNotices' | 'deliverAfterTurn' | 'userTyping'
+    'get' | 'list' | 'announce' | 'handCrew' | 'removedOrchestrator' | 'fallbackOwner' | 'spawn' | 'answer' | 'interrupt' | 'setEffort' | 'setPinnedExpanded' | 'setRole' | 'roleTemplate' | 'continueOnCredits' | 'resume' | 'restartWith' | 'stop' | 'pause' | 'finalMessage' | 'waitsAtPrompt' | 'setStatus' | 'restedWith' | 'setName' | 'setPurpose' | 'clearFlag' | 'sendUnsent' | 'clearUnsent' | 'queueAfterTurn' | 'deliveryOf' | 'dropNotices' | 'deliverAfterTurn' | 'userTyping'
   >;
   zones: () => Zone[];
   flowEdges: Pick<FlowEdgeHost, 'create' | 'get' | 'link' | 'remove'>;
@@ -363,6 +360,32 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
    * doesn't take their state until it has.
    */
   const awaitingTurn = new Set<string>();
+  /**
+   * Keyed calls (`send`, `wake`) under way, or done in the last `KEYED_KEPT_MS`, by method and key, with the agent each
+   * was for and when it settled: a caller that tries one again, its connection dropped, is answered with how the first
+   * went, its answer or its refusal, once it has gone; never run a second time.
+   */
+  const keyedCalls = new Map<string, { sessionId: string; result: Promise<unknown>; settledAt?: number }>();
+  /**
+   * Runs `run` for the call `method` under `key`, or, the key known already, answers with what its first run came to
+   * (`again` of its answer). A key used for another agent is refused. Without a key it just runs.
+   */
+  const byKey = <T,>(method: string, key: string | undefined, sessionId: string, run: () => Promise<T>, again: (first: T) => T): Promise<T> => {
+    if (key === undefined) return run();
+    const now = Date.now();
+    for (const [known, call] of keyedCalls) if (call.settledAt !== undefined && now - call.settledAt >= KEYED_KEPT_MS) keyedCalls.delete(known);
+    const name = `${method} ${key}`;
+    const first = keyedCalls.get(name);
+    if (first !== undefined) {
+      if (first.sessionId !== sessionId) throw invalidParams(`key ${key} was already used for another agent`);
+      return (first.result as Promise<T>).then(again);
+    }
+    const call: { sessionId: string; result: Promise<unknown>; settledAt?: number } = { sessionId, result: run() };
+    const settle = () => void (call.settledAt = Date.now());
+    call.result.then(settle, settle);
+    keyedCalls.set(name, call);
+    return call.result as Promise<T>;
+  };
   /** What happened to each agent, once each: what a wait with `since` answers with. */
   const crewEvents = createCrewEventLog({
     seed: agents.list(),
@@ -816,21 +839,84 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
   };
 
   /**
+   * Sends `text` to `to` for `me` under `key` (`askedKey` if its sender chose it): kept for after its turn, or typed now,
+   * or woken with it. A key the outbox knows already (a daemon since restarted) answers how that one stands.
+   */
+  const sendNow = async (me: Orchestrator, to: Agent, text: string, key: string, askedKey: string | undefined): Promise<OrchestratorSent> => {
+    /** Sent before under its key, by a daemon since restarted: that one stands, and nothing is typed again. */
+    const standing = (duplicate: 'waiting' | 'delivered'): OrchestratorSent => ({
+      ...sentTo(to, me.agent, duplicate === 'delivered' ? 'started' : 'queued-after-turn'),
+      duplicate,
+    });
+    const before = askedKey === undefined ? undefined : agents.deliveryOf(askedKey, to.sessionId);
+    if (before === 'elsewhere') throw invalidParams(`key ${askedKey} was already used for a message to another agent`);
+    if (before !== undefined) return standing(before);
+    const plan = checkSendable(to, text);
+    // A message an agent sent lets the receiver answer it (an answer opens nothing back). Not its own crew, which
+    // answers in its turn's last message. The Captain hears from leads all over the board: it is told who each
+    // message is from, as it can answer any of them.
+    const sender = me.agent;
+    const opens = sender !== null && !inCrewOf(sender, to.spawnedBy);
+    const hint = sender !== null && opens && to.master ? sendTrailer(sender.name, refOf(sender), false) : '';
+    // Who sent it heads it (ADR-0023), as the receiver's transcript holds it as the user's: a reply when it answers
+    // a message from the receiver, or its crew member's flag or question.
+    const answers =
+      sender !== null && (repliesTo(sender.sessionId, to.sessionId) || (to.flag?.to === 'orchestrator' && flagLeadOf(to) === sender.sessionId));
+    const typed =
+      sender === null ? `${text}${hint}` : markSender(answers ? 'reply' : 'send', sender.name, refOf(sender), `${text}${hint}`, key);
+    // An agent is busy much of the time, and what it is sent is mostly news for it: kept until its turn ends,
+    // never typed into that turn, so its end is never taken for the reply's. Sent between turns while
+    // others still wait for it, it goes behind them.
+    // Each step of its delivery is logged with a time, by a short id and its length: never what it says, which
+    // may be secret.
+    const logSend = sendTrail(options.log, to.sessionId, text.length);
+    // One that never arrives goes back to the agent that sent it, never to the user, who didn't. Sending again
+    // says what a lost one said: a notice still waiting that one to the same agent was lost goes. It goes even if
+    // this send is then refused (the agent can't be woken, or no turn starts on it): the refusal tells the sender.
+    const fromAgent = sender?.sessionId;
+    if (fromAgent !== undefined) agents.dropNotices(fromAgent, to.sessionId);
+    // Kept until the agent's turn ends, or the user at its prompt has sent or cleared what they typed there and
+    // stopped typing: then typed as a message of its own, never run into theirs.
+    const sent = await deliverSend(
+      agents,
+      to,
+      plan.do === 'after-turn',
+      typed,
+      logSend,
+      {
+        ...(fromAgent === undefined ? {} : { from: fromAgent }),
+        typing: () => awaitingTurn.add(to.sessionId),
+        settled: (started) => {
+          if (!started) awaitingTurn.delete(to.sessionId);
+          else if (sender !== null && opens) replies.open(to.sessionId, sender.sessionId);
+        },
+        answering: () => awaitingTurn.add(to.sessionId),
+        unanswered: () => awaitingTurn.delete(to.sessionId),
+      },
+      key,
+    );
+    if ('duplicate' in sent) return standing(sent.duplicate);
+    if ('unsent' in sent) {
+      // Typed, but no turn started on it: never a success, and nothing to wait for.
+      const next =
+        me === undefined
+          ? 'The user is flagged to send or clear it'
+          : `Send it with \`send\` and \`submit: true\` (\`agent-board send ${refOf(to)} --submit\`), or clear it with \`clear: true\` (\`--clear\`)`;
+      throw invalidParams(`${to.name}: your message was typed at its prompt but not sent (${sent.unsent}). ${next}`);
+    }
+    const kept = sent.delivery === 'queued-after-turn' || sent.delivery === 'queued-while-typing';
+    if (!kept && sender !== null && opens) replies.open(to.sessionId, sender.sessionId);
+    return { ...sentTo(to, sender, sent.delivery), typed };
+  };
+
+  /**
    * The plan for a send of `text` to `to` (`planMessage`), refusing it unless a send could deliver it: its text, and an
-   * agent not ended or waiting on the user. A busy agent, mid-turn or with messages waiting for its turn to end, keeps
-   * it until then.
+   * agent not ended or waiting on the user (`sendTargetOf`). A busy agent, mid-turn or with messages waiting for its
+   * turn to end, keeps it until then.
    */
   const checkSendable = (to: Agent, text: string): MessagePlan => {
     checkText(text);
-    // Waiting on the user mid-turn: what was typed would be queued into that turn, not answer it.
-    const blocked =
-      to.permissions.length > 0 || to.state === 'needs-permission'
-        ? `${to.name} needs the user's permission first`
-        : waitsOnUser(to)
-          ? `${to.name} is waiting on the user's answer to its question or plan`
-          : undefined;
-    const busy = !SENDABLE_STATES.has(to.state) ? 'it is mid-turn' : to.messagesWaiting > 0 ? 'messages wait for its turn to end' : undefined;
-    const plan = planMessage({ name: to.name, ended: to.endedAt !== null, paused: to.state === 'hibernated', blocked, busy }, MESSAGE_RULES.send);
+    const plan = planMessage(sendTargetOf(to), MESSAGE_RULES.send);
     if (plan.do === 'refuse') throw invalidParams(plan.reason);
     return plan;
   };
@@ -1067,84 +1153,21 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             checkSteerable(me, to);
             if (clear) return { ...agents.clearUnsent(to.sessionId, false), delivery: 'cleared' };
             if (submit) return submitUnsent(me, to);
-            const plan = checkSendable(to, text);
-            // A message an agent sent lets the receiver answer it (an answer opens nothing back). Not its own crew, which
-            // answers in its turn's last message. The Captain hears from leads all over the board: it is told who each
-            // message is from, as it can answer any of them.
-            const sender = me.agent;
-            const opens = sender !== null && !inCrewOf(sender, to.spawnedBy);
-            const hint = sender !== null && opens && to.master ? sendTrailer(sender.name, refOf(sender), false) : '';
-            // Who sent it heads it (ADR-0023), as the receiver's transcript holds it as the user's: a reply when it answers
-            // a message from the receiver, or its crew member's flag or question.
-            const answers =
-              sender !== null && (repliesTo(sender.sessionId, to.sessionId) || (to.flag?.to === 'orchestrator' && flagLeadOf(to) === sender.sessionId));
-            const typed = sender === null ? `${text}${hint}` : markSender(answers ? 'reply' : 'send', sender.name, refOf(sender), `${text}${hint}`);
-            // An agent is busy much of the time, and what it is sent is mostly news for it: kept until its turn ends,
-            // never typed into that turn, so its end is never taken for the reply's. Sent between turns while
-            // others still wait for it, it goes behind them.
-            // Each step of its delivery is logged with a time, by a short id and its length: never what it says, which
-            // may be secret.
-            const logSend = sendTrail(options.log, to.sessionId, text.length);
-            // One that never arrives goes back to the agent that sent it, never to the user, who didn't. Sending again
-            // says what a lost one said: a notice still waiting that one to the same agent was lost goes. It goes even if
-            // this send is then refused (the agent can't be woken, or no turn starts on it): the refusal tells the sender.
-            const fromAgent = sender?.sessionId;
-            if (fromAgent !== undefined) agents.dropNotices(fromAgent, to.sessionId);
-            /**
-             * Keeps it until the agent's turn ends, or the user at its prompt has sent or cleared what they typed there
-             * and stopped typing: then typed as a message of its own, never run into theirs.
-             */
-            const keep = (delivery: 'queued-after-turn' | 'queued-while-typing'): OrchestratorSent => {
-              agents.queueAfterTurn(to.sessionId, {
-                text: typed,
-                ...(fromAgent === undefined ? {} : { from: fromAgent }),
-                typing: () => {
-                  logSend('typing at its prompt, its turn ended');
-                  awaitingTurn.add(to.sessionId);
-                },
-                settled: (started, why) => {
-                  logSend(started ? 'turn started on it' : (why ?? 'no turn started on it'));
-                  if (!started) awaitingTurn.delete(to.sessionId);
-                  else if (sender !== null && opens) replies.open(to.sessionId, sender.sessionId);
-                },
-              });
-              const until = delivery === 'queued-after-turn' ? 'its turn ends' : 'the user stops typing at its prompt';
-              logSend(`queued until ${until} (${to.messagesWaiting + 1} waiting)`);
-              return { ...sentTo(to, sender, delivery), typed };
-            };
-            if (plan.do === 'after-turn') return keep('queued-after-turn');
-            if (agents.userTyping(to.sessionId)) return keep('queued-while-typing');
-            awaitingTurn.add(to.sessionId);
-            let answered: Answered;
-            try {
-              answered = await agents.answer(to.sessionId, typed, false, logSend, fromAgent);
-            } catch (error) {
-              awaitingTurn.delete(to.sessionId);
-              throw error;
-            }
-            // The user started typing there as it waited its turn to be typed.
-            if ('userTyping' in answered) {
-              awaitingTurn.delete(to.sessionId);
-              return keep('queued-while-typing');
-            }
-            if (answered.unsent !== undefined) {
-              // Typed, but no turn started on it: never a success, and nothing to wait for.
-              awaitingTurn.delete(to.sessionId);
-              const next =
-                me === undefined
-                  ? 'The user is flagged to send or clear it'
-                  : `Send it with \`send\` and \`submit: true\` (\`agent-board send ${refOf(to)} --submit\`), or clear it with \`clear: true\` (\`--clear\`)`;
-              throw invalidParams(`${to.name}: your message was typed at its prompt but not sent (${answered.unsent}). ${next}`);
-            }
-            if (sender !== null && opens) replies.open(to.sessionId, sender.sessionId);
-            const delivery: SendDelivery = answered.queued
-              ? 'queued-until-up'
-              : answered.woken === true
-                ? 'waking'
-                : answered.inTurn === true
-                  ? 'queued-in-turn'
-                  : 'started';
-            return { ...sentTo(to, sender, delivery), typed };
+            // Its sender's own key, for a retry through a dropped connection, or one of its own: carried in the mark, so
+            // the next daemon reads whether a message typed as the last stopped was taken up before it types it again.
+            const askedKey = optionalStringParam(p, 'key');
+            if (askedKey !== undefined && !DELIVERY_KEY.test(askedKey)) throw invalidParams('key must be 1 to 64 letters, digits, - or _');
+            const key = askedKey ?? newDeliveryKey();
+            // Sent again under the same key while the first is under way, or soon after: answered with how it went, its
+            // refusal too, once it has gone, so a first left unsent, refused or dropped is never told "queued". One that
+            // went is answered as the outbox now has it, delivered since perhaps; one it has no row for (woken with it,
+            // or kept until the agent is up) as the first went.
+            return byKey('send', askedKey, to.sessionId, () => sendNow(me, to, text, key, askedKey), (first) => {
+              const now = agents.deliveryOf(key, to.sessionId);
+              const duplicate = now === 'waiting' || now === 'delivered' ? now : first.delivery === 'started' ? 'delivered' : 'waiting';
+              const delivery = now === 'delivered' ? 'started' : first.delivery;
+              return { ...sentTo(to, me.agent, delivery), ...(first.typed === undefined ? {} : { typed: first.typed }), duplicate };
+            });
           });
         },
 
@@ -1195,8 +1218,10 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
               return crew ? [...named, ...crewOf(me).filter((agent) => !ids.includes(agent.sessionId))] : named;
             };
             const there = (agent: Agent) => {
-              // Its turn on a message still waiting for it hasn't begun either.
-              if (awaitingTurn.has(agent.sessionId) || agent.messagesWaiting > 0) return false;
+              // Its turn on a message still waiting for it hasn't begun either; but one waiting on the user (a permission
+              // prompt, a question) is there, as what waits for it goes only once the user has answered.
+              const onUser = agent.permissions.length > 0 || agent.state === 'needs-permission' || waitsOnUser(agent);
+              if (!onUser && (awaitingTurn.has(agent.sessionId) || agent.messagesWaiting > 0)) return false;
               const wanted = states as WaitState[];
               return wanted.includes(crewEvents.waitState(agent)) || (wanted.includes('finished') && agent.workFinishedAt !== null);
             };
@@ -1486,11 +1511,22 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             const agent = agentNamed(stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             checkSteerable(me, agent);
-            if (agent.state !== 'hibernated' && agent.state !== 'stopped-by-restart') {
-              throw invalidParams(`${agent.name} is not paused or stopped by a restart`);
-            }
-            // Never forced: the pane of an agent paused, or stopped by a restart, drops into no shell.
-            return agents.resume(agent.sessionId, actedBy(me, 'wake'), false);
+            const key = optionalStringParam(p, 'key');
+            if (key !== undefined && !DELIVERY_KEY.test(key)) throw invalidParams('key must be 1 to 64 letters, digits, - or _');
+            // Tried again under its key, its connection dropped: answered with how the first went, never woken twice.
+            return byKey(
+              'wake',
+              key,
+              agent.sessionId,
+              async () => {
+                if (agent.state !== 'hibernated' && agent.state !== 'stopped-by-restart') {
+                  throw invalidParams(`${agent.name} is not paused or stopped by a restart`);
+                }
+                // Never forced: the pane of an agent paused, or stopped by a restart, drops into no shell.
+                return agents.resume(agent.sessionId, actedBy(me, 'wake'), false);
+              },
+              (first) => agents.get(first.sessionId) ?? first,
+            );
           });
         },
 

@@ -72,6 +72,9 @@ const IMAGE_ITEM_EXTENSIONS = IMAGE_EXTENSIONS.filter((ext) => ext !== 'ico');
 
 const isOneOf = (options: readonly unknown[], value: unknown) => options.includes(value);
 
+/** The longest udid or device name a simulator tile keeps. */
+const MAX_SIMULATOR_FIELD = 200;
+
 function checkText(owner: string, data: Record<string, unknown>, key: string): void {
   const text = data[key];
   if (typeof text !== 'string') throw invalidParams(`${owner}'s ${key} must be a string`);
@@ -161,6 +164,14 @@ const KIND_DATA: Record<BoardItemKind, (data: Record<string, unknown>) => void> 
   steps: (data) => checkStepsData(data),
   queue: (data) => checkQueueData(data),
   todo: (data) => checkTodoData(data),
+  simulator: (data) => {
+    for (const key of ['udid', 'deviceName']) {
+      const value = data[key];
+      if (typeof value !== 'string' || value.length > MAX_SIMULATOR_FIELD) {
+        throw invalidParams(`a simulator tile's ${key} must be a string of at most ${MAX_SIMULATOR_FIELD} characters`);
+      }
+    }
+  },
   stages: (data) => {
     const problem = stageBoardDataProblem(data);
     if (problem !== null) throw invalidParams(problem);
@@ -238,6 +249,7 @@ const KIND_DATA: Record<BoardItemKind, (data: Record<string, unknown>) => void> 
     // Missing on a clock made before it.
     if (data.hibernate !== undefined) checkBoolean(owner, data, 'hibernate');
     if (data.startsAgent !== undefined) checkBoolean(owner, data, 'startsAgent');
+    if (data.startsFresh !== undefined) checkBoolean(owner, data, 'startsFresh');
     if (data.tucked !== undefined) checkBoolean(owner, data, 'tucked');
     for (const key of ['modeSetBy', 'stoppedBy']) {
       if (data[key] != null && !isClockMark(data[key])) throw invalidParams(`a clock's ${key} must be { sessionId, name, why, at } or null`);

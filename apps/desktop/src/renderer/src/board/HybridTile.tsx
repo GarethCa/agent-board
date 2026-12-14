@@ -25,13 +25,13 @@ import { agentStartLines, StartFailedActions, StartOutput, StartSteps, StartTile
 import { useCheckoutWarning } from './checkout-warning';
 import { agentSetupLine, branchLine, EFFORT_LABELS, effortText, modelLabel, roleText } from './AgentSetup';
 import { useNow, useNowForSince } from '../inbox/use-now';
+import { messagesWaitingChip } from './message-wait';
 import { clockBadge } from './schedule';
 import { commandLine } from './command-row';
 import { Brain, Check, ClipboardList, Clock, Coins, Expand, FileCheck, FileText, Folder, GitBranch, Hammer, Network, Pause, PenLine, Play, RefreshCw, Search, ShieldCheck, Timer, TriangleAlert } from 'lucide-react';
 import { Button, Chip, EditableName, FlowPill, HoverCard, RenameButton, Spinner, StatusPill, Tag, usePendingAction } from '../ui';
 import { useCharacterStyle } from './characters';
 import { TileCharacter } from './TileCharacter';
-import { CrewRow } from './CrewRow';
 import { PortholeTile } from './PortholeTile';
 import { PullRequestChip } from './PullRequestChip';
 import { useTileDesign } from './tile-design';
@@ -68,7 +68,7 @@ import { useAgentTileMenu } from './agent-tile-menu';
 import { CalmShellTile } from './CalmShellTile';
 import { CalmTile } from './CalmTile';
 import { ShelfTile } from './ShelfTile';
-import { helperIcon, huddleHead, huddleAsk } from './huddle';
+import { huddleHead, huddleAsk } from './huddle';
 import { useHuddleTileMenu } from './use-huddle-chat-menu';
 import { OneButton as HuddleOneButton } from './huddle-parts';
 import { WakeButton } from './WakeButton';
@@ -186,17 +186,29 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   // it), else its merge, a new review or its watches' news.
   const rolled = helpers === undefined ? undefined : huddleAsk(agent, helpers, shows);
   const asker = rolled?.asker ?? agent;
-  const askerNow = useNowForSince(asker.stateSince);
-  // A helper's ask takes its pill too, with how long it has asked.
-  const pillFace = rolled?.dot === true ? tileMark(asker, shows, false, false).pill : mark.pill;
+  // Who it speaks for: who asks, else who of its crew started working last. A helper it speaks for lends the tile its
+  // pill, its robot and its time: how long it has asked, or worked.
+  const speaker = rolled?.speaker ?? agent;
+  const speaks = speaker !== agent;
+  const speakerNow = useNowForSince(speaker.stateSince);
+  const pillFace = speaks ? tileMark(speaker, shows, false, false).pill : mark.pill;
+  // It frosts for its chat's sleep only while none of its helpers is live or asks.
+  const frosts = rolled?.awake !== true;
   // How long it has been in its state, on its pill: re-read at each whole minute of it.
   const stateNow = useNowForSince(agent.stateSince);
-  const age = !look.stateTime || sending || !pillShowsAge(pillFace.state) ? undefined : rolled?.dot === true ? stateAge(asker.stateSince, askerNow) : stateAge(agent.stateSince, stateNow);
-  const tState = rolled?.dot === true ? 'needs-you' : mark.state;
+  const waitNow = useNowForSince(agent.messageWait?.since ?? agent.stateSince);
+  const age = !look.stateTime || sending || !pillShowsAge(pillFace.state) ? undefined : speaks ? stateAge(speaker.stateSince, speakerNow) : stateAge(agent.stateSince, stateNow);
+  const tState = rolled?.dot === true ? 'needs-you' : rolled?.crew === true ? rolled.speakerState : mark.state;
+  // Its pill's hover says the state and time of whoever it speaks for.
+  const pillLabel = STATE_LABELS[speaks ? speaker.state : state];
+  // Speaking for a helper, its mark's hover says the word that names it whole ("Reviewer needs you"), which a narrow tile
+  // may cut short.
+  const markLabel = speaks && rolled !== undefined ? rolled.word : pillLabel;
+  const pillSince = speaks ? sinceLabel(speaker.stateSince, speakerNow) : sinceLabel(agent.stateSince, stateNow);
   const about = head === undefined ? tileAbout(agent) : head.about;
   const ticketId = head?.id;
   const nowLine = rolled === undefined ? tileNow(agent, tState, stateNow) : rolled.line;
-  const stateTime = rolled?.dot === true ? tileTime(asker, 'needs-you', shows, askerNow) : tileTime(agent, tState, shows, stateNow);
+  const stateTime = speaks ? tileTime(speaker, tState, shows, speakerNow) : tileTime(agent, tState, shows, stateNow);
   const pickedStyle = useCharacterStyle();
   // A row with a button of its own needs the tile's width more than the tile needs its character: its pill still says.
   const rowWithButton = agent.undelivered.length > 0 || agent.trustFolder !== null || agent.untypedPrompt !== null || agent.unsent !== null || agent.hooksSilent;
@@ -210,7 +222,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       {...pillFace}
       {...(agent.shellHarness === null ? {} : { label: endedShellLabel(agent) })}
       time={age}
-      title={age === undefined ? STATE_LABELS[state] : `${STATE_LABELS[state]} ${sinceLabel(agent.stateSince, stateNow)}`}
+      title={age === undefined ? pillLabel : `${pillLabel} ${pillSince}`}
     />
   );
   // Badges that don't fit in its one line fold into the "+N", the lowest ranked first, and fold again whenever what the footer
@@ -289,26 +301,24 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       ),
     });
   }
-  if (agent.messagesWaiting > 0) {
-    const waiting = `${agent.messagesWaiting} message${agent.messagesWaiting === 1 ? '' : 's'} waiting`;
+  const waiting = messagesWaitingChip(agent, waitNow);
+  if (waiting !== undefined) {
     extras.push({
       key: 'messages',
       rank: EXTRA_FOLD_RANK.messages,
-      line: waiting,
+      line: waiting.label,
       chip: (
-        <Chip key="messages" className="hybrid-tile-queued" data-fold-rank={EXTRA_FOLD_RANK.messages} data-testid="tile-messages-waiting" title="Sent by other agents mid-turn: each is typed once its turn ends, as a turn of its own">
+        <Chip key="messages" className="hybrid-tile-queued" data-fold-rank={EXTRA_FOLD_RANK.messages} data-testid="tile-messages-waiting" title={waiting.title}>
           <Timer aria-hidden />
-          {waiting}
+          {waiting.label}
         </Chip>
       ),
     });
   }
   const continues = !sending && !receiving && continuesOnCredits(agent);
-  // The footer's one button, beside which a huddle's crew row draws a robot fewer.
-  const footerButton = continues || (rolled === undefined ? mark.button !== undefined : rolled.button !== undefined);
   const footer = useFooterFold({
     key: footerFoldKey(
-      [shown, shells.length, latestRound?.round, gate?.status, gate === undefined ? '' : gateBadge(gate), agent.state, receiving, sending, agent.shellSessionId, agent.endedAt, crewFlags, extras.map((each) => each.line), helpers?.map((each) => `${each.sessionId} ${helperIcon(each, shows).state}`)],
+      [shown, shells.length, latestRound?.round, gate?.status, gate === undefined ? '' : gateBadge(gate), agent.state, receiving, sending, agent.shellSessionId, agent.endedAt, crewFlags, extras.map((each) => each.line)],
       { mark, statePill: look.statePill, age, stateTime, character: markCharacter, onCredits: continuesOnCredits(agent) },
     ),
     badges: look.chips ? shown.length : 0,
@@ -359,7 +369,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   return (
     <HoverCard label={card?.label ?? 'Details'} content={hoverCard}>
     <div
-      className={frostedClasses('hybrid-tile hybrid-tile-agent', agent, shows)}
+      className={frosts ? frostedClasses('hybrid-tile hybrid-tile-agent', agent, shows) : 'hybrid-tile hybrid-tile-agent'}
       data-testid="agent-tile"
       data-representation="hybrid"
       data-harness={agent.harness}
@@ -403,7 +413,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
           </>
         }
       >
-        <FrostMark agent={agent} />
+        {frosts && <FrostMark agent={agent} />}
         {/* With the corner always shown, the pencil sits beside the name; on hover, Rename is in ⋯, so the name takes the whole head at rest. */}
         {look.cornerAlways && <RenameButton renaming={renaming} />}
         {!look.mutedInFooter && agent.muted && <MutedBell />}
@@ -471,7 +481,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
         </span>
       )}
       <div className="hybrid-tile-said" data-character={characterStyle === 'off' ? undefined : characterStyle}>
-        {characterStyle !== 'off' && <TileCharacter harness={agent.harness} {...lookShown(poseOfPill(pillFace.state), agent)} style={characterStyle} height={TILE_CHARACTER_HEIGHT} />}
+        {characterStyle !== 'off' && <TileCharacter harness={speaker.harness} {...lookShown(poseOfPill(pillFace.state), speaker)} style={characterStyle} height={TILE_CHARACTER_HEIGHT} />}
         <div className="hybrid-tile-said-text">
           {agent.undelivered.length > 0 ? (
             // Before all else: its sender heard it was queued, and nothing else says it never went.
@@ -683,9 +693,9 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
               data-tile-state={tState}
               data-ask={rolled?.dot === false ? rolled.wordKind : undefined}
               data-warn={pillFace.state === 'rate-limited' || undefined}
-              title={look.statePill || receiving ? undefined : stateTime === undefined ? STATE_LABELS[state] : `${STATE_LABELS[state]} ${sinceLabel(tileSince(agent, tState, shows), stateNow)}`}
+              title={look.statePill || receiving ? undefined : stateTime === undefined ? markLabel : `${markLabel} ${speaks ? sinceLabel(tileSince(speaker, tState, shows), speakerNow) : sinceLabel(tileSince(agent, tState, shows), stateNow)}`}
             >
-              {markCharacter !== 'off' && <TileCharacter harness={agent.harness} {...lookShown(poseOfPill(pillFace.state), agent)} style={markCharacter} height={MARK_CHARACTER_HEIGHT} />}
+              {markCharacter !== 'off' && <TileCharacter harness={speaker.harness} {...lookShown(poseOfPill(pillFace.state), speaker)} style={markCharacter} height={MARK_CHARACTER_HEIGHT} />}
               {look.statePill || receiving ? (
                 pill
               ) : (
@@ -696,7 +706,6 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
                 </>
               )}
             </span>
-            {helpers !== undefined && <CrewRow chat={agent} helpers={helpers} shows={shows} button={footerButton} />}
             {continues && <ContinueButton onContinue={() => continueOnCredits(agent.sessionId)} />}
             {rolled?.button !== undefined && (
               <HuddleOneButton
@@ -723,7 +732,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       {progress !== undefined && (
         <span className="hybrid-tile-progress" data-testid="tile-progress" role="progressbar" aria-label="Its progress" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100} style={{ '--progress': `${progress}%` } as CSSProperties} />
       )}
-      <SubagentPerch harness={agent.harness} subagents={agent.subagents} />
+      <SubagentPerch harness={agent.harness} subagents={agent.subagents} crew={helpers === undefined ? undefined : { chat: agent, helpers, shows }} />
       <TileRobot agent={agent} sending={sending} />
     </div>
     </HoverCard>

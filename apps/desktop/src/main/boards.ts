@@ -1,6 +1,7 @@
-import type { DaemonLink } from '@agent-board/daemon/client';
-import type { CreateBoardParams, DeleteBoardParams, MoveToBoardParams, UpdateBoardParams } from '@agent-board/daemon/protocol';
-import { BOARD_IPC } from '../preload/api';
+import { ipcMain } from 'electron';
+import { DaemonRpcError, type DaemonLink } from '@agent-board/daemon/client';
+import { BOARDS_ERROR, type CreateBoardParams, type DeleteBoardParams, type MoveToBoardParams, type UpdateBoardParams } from '@agent-board/daemon/protocol';
+import { BOARD_IPC, type UndoMoveOutcome } from '../preload/api';
 import { forwardEvents } from './broadcast';
 import { passthrough } from './passthrough';
 
@@ -16,7 +17,14 @@ export function registerBoardIpc(daemon: DaemonLink): void {
   passthrough(daemon, BOARD_IPC.setPaused, 'boards.setPaused', (id: string, paused: boolean) => ({ id, paused }));
   passthrough(daemon, BOARD_IPC.pausePreview, 'boards.pausePreview', (id: string) => ({ id }));
   passthrough(daemon, BOARD_IPC.moveItems, 'boards.moveItems', (params: MoveToBoardParams) => params);
-  passthrough(daemon, BOARD_IPC.undoMove, 'boards.undoMove', (undo: string) => ({ undo }));
+  ipcMain.handle(BOARD_IPC.undoMove, async (_event, undo: string): Promise<UndoMoveOutcome> => {
+    try {
+      return { status: 'restored', ...(await daemon.call('boards.undoMove', { undo })) };
+    } catch (error) {
+      if (error instanceof DaemonRpcError && error.code === BOARDS_ERROR.undoGone) return { status: 'gone', message: error.message };
+      throw error;
+    }
+  });
   passthrough(daemon, BOARD_IPC.delete, 'boards.delete', (params: DeleteBoardParams) => params);
   passthrough(daemon, BOARD_IPC.undoDelete, 'boards.undoDelete', (undo: string) => ({ undo }));
 }

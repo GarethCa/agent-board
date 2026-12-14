@@ -9,6 +9,7 @@ import {
   CREW_USAGE_HOLD_RANGE,
   DEFAULT_CREW_USAGE_HOLD,
   DEFAULT_ARRANGE_SPACING,
+  DEFAULT_STUCK_WATCH,
   EFFORTS,
   FLOW_DRAFTER_MODELS,
   HARNESS_EFFORTS,
@@ -17,10 +18,13 @@ import {
   NOTIFICATION_DEFAULTS,
   DEFAULT_NEW_AGENTS_ON,
   NEW_AGENTS_ON,
+  STUCK_MINUTES_RANGE,
   type DaemonMethods,
   type DaemonSettings,
   type Effort,
   type Harness,
+  type StuckKind,
+  type StuckWatchSettings,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
 
@@ -46,6 +50,7 @@ const DEFAULT_SETTINGS: DaemonSettings = {
   crewUsageHold: DEFAULT_CREW_USAGE_HOLD,
   flowDrafterModel: 'sonnet',
   newAgentsOn: DEFAULT_NEW_AGENTS_ON,
+  stuckWatch: DEFAULT_STUCK_WATCH,
 };
 
 /** The settings that are switches. */
@@ -81,6 +86,7 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
       if (key === 'defaultEffort' && EFFORTS.includes(JSON.parse(value))) settings.defaultEffort = JSON.parse(value);
       if (key === 'roleEfforts') settings.roleEfforts = savedRoleEfforts(JSON.parse(value));
       if (key === 'boardToolsOnly') settings.boardToolsOnly = savedRoles(JSON.parse(value));
+      if (key === 'stuckWatch') settings.stuckWatch = savedStuckWatch(JSON.parse(value));
     }
     return settings;
   };
@@ -108,6 +114,7 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
         if (fields.clusterLayout !== undefined) upsert.run('clusterLayout', JSON.stringify(oneOf(fields, 'clusterLayout', CLUSTER_STYLES)));
         if (fields.flowDrafterModel !== undefined) upsert.run('flowDrafterModel', JSON.stringify(oneOf(fields, 'flowDrafterModel', FLOW_DRAFTER_MODELS)));
         if (fields.newAgentsOn !== undefined) upsert.run('newAgentsOn', JSON.stringify(oneOf(fields, 'newAgentsOn', NEW_AGENTS_ON)));
+        if (fields.stuckWatch !== undefined) upsert.run('stuckWatch', JSON.stringify(stuckWatchParam(fields.stuckWatch, was.stuckWatch)));
         for (const name of SWITCHES) {
           const on = optionalBooleanParam(fields, name);
           if (on !== undefined) upsert.run(name, JSON.stringify(on));
@@ -224,4 +231,42 @@ function boardToolsOnlyParam(fields: Record<string, unknown>): string[] {
 function savedRoles(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return [...new Set(value.filter((role): role is string => typeof role === 'string' && role.trim() !== '').map(roleKey))];
+}
+
+const STUCK_KINDS = Object.keys(DEFAULT_STUCK_WATCH) as StuckKind[];
+
+const isStuckMinutes = (value: unknown): value is number =>
+  Number.isInteger(value) && (value as number) >= STUCK_MINUTES_RANGE.min && (value as number) <= STUCK_MINUTES_RANGE.max;
+
+/** The stuck watch from Settings: only the kinds given change, and of each only the fields given. */
+function stuckWatchParam(value: unknown, was: StuckWatchSettings): StuckWatchSettings {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalidParams('stuckWatch must be an object of kinds of stall');
+  const next = structuredClone(was);
+  for (const [kind, change] of Object.entries(value)) {
+    if (!STUCK_KINDS.includes(kind as StuckKind)) throw invalidParams(`stuckWatch has no kind ${kind}: it has ${STUCK_KINDS.join(', ')}`);
+    if (typeof change !== 'object' || change === null || Array.isArray(change)) throw invalidParams(`stuckWatch.${kind} must be an object`);
+    const { on, minutes, ...rest } = change as Record<string, unknown>;
+    if (Object.keys(rest).length > 0) throw invalidParams(`stuckWatch.${kind} takes only on and minutes`);
+    if (on !== undefined && typeof on !== 'boolean') throw invalidParams(`stuckWatch.${kind}.on must be true or false`);
+    if (minutes !== undefined && !isStuckMinutes(minutes)) {
+      throw invalidParams(`stuckWatch.${kind}.minutes must be a whole number of minutes from ${STUCK_MINUTES_RANGE.min} to ${STUCK_MINUTES_RANGE.max}`);
+    }
+    const kept = next[kind as StuckKind];
+    if (on !== undefined) kept.on = on;
+    if (minutes !== undefined) kept.minutes = minutes;
+  }
+  return next;
+}
+
+/** The stuck watch saved, each kind and field that is not right as it was by default. */
+function savedStuckWatch(value: unknown): StuckWatchSettings {
+  const watch = structuredClone(DEFAULT_STUCK_WATCH);
+  if (typeof value !== 'object' || value === null) return watch;
+  for (const kind of STUCK_KINDS) {
+    const saved = (value as Record<string, unknown>)[kind] as Record<string, unknown> | undefined;
+    const kept = watch[kind];
+    if (typeof saved?.on === 'boolean') kept.on = saved.on;
+    if (isStuckMinutes(saved?.minutes)) kept.minutes = saved.minutes;
+  }
+  return watch;
 }

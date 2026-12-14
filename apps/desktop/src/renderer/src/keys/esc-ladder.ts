@@ -1,13 +1,13 @@
 // The one Esc ladder: every Esc the board and its windows answer to, in the order it is undone. An input method's
 // composition, a field, a menu, popover or dialog take their own Esc first (they are the innermost things); then, one
-// step a press: a hand-off being dragged, Connect to…, the armed tool, the open shelves, the expanded tile or session
-// window with the focus (collapsed or minimised, the focus back on its tile), a huddle's own board (zoomed out of),
+// step a press: a hand-off being dragged, Connect to…, the armed tool, the open shelves, a member expanded on a
+// huddle's board (before the pop-up or window it is in), the expanded tile or session window with the focus (collapsed or minimised, the focus back on its tile), a huddle's own board (zoomed out of),
 // and last the expanded tile in front. Each handler adds its step here with `useEscStep`, rather than listening on its
 // own and holding its place by the phase it listens in.
 import { useEffect, useRef } from 'react';
 
 /** A step's place on the ladder. */
-export type EscRung = 'handOff' | 'connect' | 'tool' | 'shelves' | 'surface' | 'frontTile' | 'level';
+export type EscRung = 'handOff' | 'connect' | 'tool' | 'shelves' | 'member' | 'surface' | 'frontTile' | 'level';
 
 interface Rung {
   rung: EscRung;
@@ -27,6 +27,8 @@ export const ESC_LADDER: readonly Rung[] = [
   // As before the ladder, the armed tool goes down even with a menu or field taking the same press.
   { rung: 'tool', phase: 'bubble', yields: false },
   { rung: 'shelves', phase: 'bubble', yields: true },
+  // A member expanded on a huddle's board collapses before the pop-up it is drawn in closes, or the board is zoomed out of.
+  { rung: 'member', phase: 'bubble', yields: true },
   { rung: 'surface', phase: 'bubble', yields: true },
   // Zoomed into a huddle's board, Esc goes back out to the board it was opened from, whose tile in front is hidden.
   { rung: 'level', phase: 'bubble', yields: true },

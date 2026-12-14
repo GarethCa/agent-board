@@ -1,6 +1,6 @@
 import { useContext, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { NodeResizeControl, ResizeControlVariant, type ControlPosition } from '@xyflow/react';
-import type { ExternalSession, Shell } from '@agent-board/daemon/protocol';
+import type { Agent, ExternalSession, Shell } from '@agent-board/daemon/protocol';
 import { paneIds } from '@agent-board/daemon/pane-layout';
 import { Folder, GitBranch, Maximize2, Pin, Play, Trash2 } from 'lucide-react';
 import { useLeaveKeys } from '../keys/escape-hatch';
@@ -27,6 +27,7 @@ import { BackToTileButton } from './BackToTile';
 import { headButtons, headDoubleClick } from './expanded-head';
 import { CommandFigure } from './CommandFigure';
 import { SubagentPerch } from './SubagentPerch';
+import { openInItsWindow } from './agent-menu';
 import { ClickOpensContext, TileActionsContext, type TileProps } from './tile';
 import { dropKey } from '../session/shell-moves';
 import { CAPTURE_FRAME } from './capture-mode';
@@ -48,13 +49,22 @@ const EDGES: readonly ControlPosition[] = ['top', 'right', 'bottom', 'left'];
  * the header. A huddle's is the same view of its chat, with a tab for each of its helpers. A shell's is a one-line
  * header with its folder and panes, and Maximise, Pop out, Delete and Collapse, over its panes. An external session has no terminal here, only its details. Its corners and edges resize it, what it would cover moving as it goes.
  */
-export function ExpandedTile(props: TileProps & { parent: ExpandedParent }) {
+type ExpandedTileProps = TileProps & {
+  parent: ExpandedParent;
+  /**
+   * A member expanded on its huddle's own board, which keeps no size or pin for it: no Pin, ⤢, Pop out button or resize
+   * handles, a header double-click that does nothing, and Pop out and Open in its window in its ⋯.
+   */
+  onHuddleBoard?: boolean;
+};
+
+export function ExpandedTile(props: ExpandedTileProps) {
   // Not drawn before the saved settings are read: it would draw with the defaults first, then change.
   return useViewSettingsLoaded() ? <ExpandedTileShown {...props} /> : null;
 }
 
-function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedParent }) {
-  const { collapse, expand, resizeExpanded, maximise, popUp, popOutAgent, popOutShell, deleteShell, dismissExternal, setPinnedExpanded, setHuddleView } = useContext(TileActionsContext);
+function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: ExpandedTileProps) {
+  const { collapse, expand, resizeExpanded, maximise, popUp, openAgent, popOutAgent, popOutShell, deleteShell, dismissExternal, setPinnedExpanded, setHuddleView } = useContext(TileActionsContext);
   const shows = useNeedsYouShows();
   const simplified = useSimplified();
   const clickOpens = useContext(ClickOpensContext);
@@ -76,8 +86,10 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
   useLeaveKeys(root, () => leave('leaveKeys'));
   // A tile too narrow for the shelves beside a terminal opens them on the rail, for itself alone: the choice every window
   // and tile shares is not changed by it. Asked as its pop-up's body first lays out, before this tile's own ref is set,
-  // it measures its node, which is in the page by then.
+  // it measures its node, which is in the page by then. On a huddle's board it is always the one size, and another board
+  // of the same huddle (its pop-up's Board tab) can hold a node of the same id: nothing there is measured.
   const narrow = () => {
+    if (onHuddleBoard) return isNarrowTile(EXPANDED_SIZE.width);
     const node = root.current ?? document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
     return isNarrowTile(node?.offsetWidth ?? EXPANDED_SIZE.width);
   };
@@ -98,9 +110,11 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
   const name = agent?.name ?? shell?.name ?? external?.name ?? tile.label;
   // Pinned expanded, it stays open where it is, at its size: no drag or resize moves it, and Unpin stands where Collapse
   // was. Its window and pop-out still open, and it is back where it was, pinned, once they close.
-  const pinned = agent?.pinnedExpanded === true;
-  const { maximise: maximiseButton, popOut: popOutButton, closer } = headButtons(tile, clickOpens);
-  const headOpens = headDoubleClick(clickOpens, tile);
+  const pinned = !onHuddleBoard && agent?.pinnedExpanded === true;
+  const head = headButtons(tile, clickOpens);
+  const { maximise: maximiseButton, popOut: popOutButton } = onHuddleBoard ? {} : head;
+  const closer = onHuddleBoard ? 'collapse' : head.closer;
+  const headOpens = onHuddleBoard ? undefined : headDoubleClick(clickOpens, tile);
   // On the header's own ground, not its buttons, its name or its chips.
   const onHeadDoubleClick = (event: MouseEvent) => {
     if (headOpens === undefined || (event.target as Element).closest('button, input, a, [contenteditable="true"]')) return;
@@ -119,7 +133,7 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
   const windowButtons = (
     <>
       {/* Shown on the header's hover or focus, in the fill's room, so the buttons after it never move. */}
-      {agent && !pinned && (
+      {agent && !pinned && !onHuddleBoard && (
         <IconButton
           icon={<Pin />}
           size="sm"
@@ -153,6 +167,7 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
       className={agent ? frostedClasses('expanded-tile', agent, shows) : 'expanded-tile'}
       data-testid="expanded-tile"
       data-pinned={pinned || undefined}
+      data-on-huddle-board={onHuddleBoard || undefined}
       data-harness={harness}
       data-session-id={agent?.sessionId}
       // A huddle's: resting open in its terminal view, or expanded by hand.
@@ -182,9 +197,18 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
           splitting={NO_SPLIT}
           frame={{
             buttons: closing,
-            menuEnd: [],
-            // Pop out is a button in its header already.
-            drops: ['pop-out'],
+            // On a huddle's board, its window is a row of its ⋯, as on its tile there.
+            menuEnd: onHuddleBoard
+              ? [
+                  'separator',
+                  openInItsWindow(() => {
+                    leave('button');
+                    openAgent(agent);
+                  }),
+                ]
+              : [],
+            // Pop out is a button in its header already, but on a huddle's board.
+            drops: onHuddleBoard ? [] : ['pop-out'],
             notice: undefined,
             onAttachState: ignore,
             headTabIndex: extended ? -1 : undefined,
@@ -245,8 +269,8 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
       )}
       {agent && <CommandFigure agent={agent} />}
       {(agent ?? external) && <SubagentPerch harness={(agent ?? external)!.harness} subagents={(agent ?? external)!.subagents} />}
-      {/* Pinned, it keeps its size. */}
-      {!pinned && [...EDGES, ...CORNERS].map((position) => {
+      {/* Pinned, it keeps its size; on a huddle's board, it is always the one size. */}
+      {!pinned && !onHuddleBoard && [...EDGES, ...CORNERS].map((position) => {
         const corner = CORNERS.includes(position);
         return (
           <NodeResizeControl
@@ -269,6 +293,11 @@ function ExpandedTileShown({ id, tile, parent }: TileProps & { parent: ExpandedP
       })}
     </section>
   );
+}
+
+/** A huddle's member expanded in place on the huddle's own board: the same expanded tile, at its own size there. */
+export function ExpandedMember({ id, agent }: { id: string; agent: Agent }) {
+  return <ExpandedTile id={id} tile={{ label: agent.name, harness: agent.harness, agent }} parent="board" onHuddleBoard />;
 }
 
 /** An expanded tile's pop-up has no split: ⤢ opens the pop-up, which has. */

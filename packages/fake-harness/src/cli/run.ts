@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigError } from '../hooks.ts';
 import type { HarnessName } from '../paths.ts';
+import { runPrint } from '../print.ts';
 import { isScenario, play, SCENARIOS } from '../scenarios.ts';
 import { FakeSession, type Invocation } from '../session.ts';
 
@@ -24,6 +25,10 @@ export async function runFakeCli(harness: HarnessName, invoke: () => Invocation)
   if ('reply' in invocation) {
     process[invocation.stream ?? 'stdout'].write(`${invocation.reply}\n`);
     process.exitCode = invocation.exitCode ?? 0;
+    return;
+  }
+  if ('print' in invocation) {
+    await runPrint(invocation.print, process.env);
     return;
   }
   for (const warning of invocation.warnings ?? []) process.stderr.write(`${harness}: ${warning}\n`);

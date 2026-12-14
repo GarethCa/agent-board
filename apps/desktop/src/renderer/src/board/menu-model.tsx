@@ -67,6 +67,7 @@ import {
   UnfoldVertical,
   Unlink,
   X,
+  Smartphone,
   Ticket,
   Users,
   Zap,
@@ -102,6 +103,8 @@ import {
   type LibraryPrefab,
   type ReviewRound,
   type Shell,
+  type SimulatorDevice,
+  type SimulatorsState,
   type Zone,
   type ZoneBinding,
   type NeedsYouShows,
@@ -123,6 +126,7 @@ import { asleep, pauseControl, restartsInPlace, wakeAct, wakeLabel } from './pau
 import type { Reorder } from './editing/arrange';
 import { sessionControls, type ControlId } from '../session/controls';
 import type { TileActions } from './tile';
+import { bootedFirst } from './items/simulator-tile';
 
 /** A row of a model menu, with the id the menu bar and tests know it by. Headings and separators carry none. */
 export type ModelEntry =
@@ -165,6 +169,7 @@ type AgentMenuActions = Pick<
   | 'popOutAgent'
   | 'setFolded'
   | 'wakeAgent'
+  | 'wakeFresh'
   | 'turnClockOff'
   | 'resumeAgent'
   | 'continueOnCredits'
@@ -218,11 +223,22 @@ function reviewEntries({ agent, rounds, actions }: AgentMenuInput): ModelEntry[]
  * Wake for the agent, by what it does (`wakeAct`): Wake for one asleep, done or exited, Wake now for one its clock wakes;
  * none for one at work, or a reviewer whose round ended. Wake fresh, when there is one, goes under it.
  */
-function wakeEntries(agent: Agent, actions: Pick<AgentMenuActions, 'wakeAgent'>): ModelEntry[] {
+function wakeEntries(agent: Agent, actions: Pick<AgentMenuActions, 'wakeAgent' | 'wakeFresh'>): ModelEntry[] {
   const act = wakeAct(agent);
   if (act === undefined) return [];
   const { label, hint } = wakeLabel(act);
-  return [{ id: act === 'run-now' ? 'wake-now' : 'wake', label, icon: <Play />, hint, onSelect: () => void actions.wakeAgent(agent) }];
+  return [{ id: act === 'run-now' ? 'wake-now' : 'wake', label, icon: <Play />, hint, onSelect: () => void actions.wakeAgent(agent) }, ...wakeFreshEntries(agent, actions)];
+}
+
+/**
+ * Wake fresh, under Wake or Wake now on every frozen agent (paused, stopped by a restart, scheduled, done or exited):
+ * once, a new conversation in the same tile, worktree and branch, its clock's setting left as it is. In menus only,
+ * never on a tile's face; none for a reviewer whose round ended, which gets no Wake either, nor for one in its round on
+ * a clock, which a fresh start would end.
+ */
+function wakeFreshEntries(agent: Agent, actions: Pick<AgentMenuActions, 'wakeFresh'>): ModelEntry[] {
+  if (wakeAct(agent) === undefined || (agent.reviewOf !== null && agent.endedAt === null)) return [];
+  return [{ id: 'wake-fresh', label: 'Wake fresh', icon: <Play />, hint: 'new conversation', onSelect: () => void actions.wakeFresh(agent) }];
 }
 
 /** Its clock's rows: Schedule… while it has none, else Edit its clock… and, while the clock is on, Turn its clock off. */
@@ -251,6 +267,8 @@ export function agentMenu(input: AgentMenuInput): ModelEntry[] {
             ? { id: 'wake', label: 'Wake', icon: <Play />, hint: pause.hint, onSelect: () => void actions.resumeAgent(agent.sessionId) }
             : { id: 'pause', label: 'Pause', icon: <Pause />, disabled: !pause.enabled, hint: pause.hint, onSelect: () => void actions.pauseAgent(agent.sessionId) },
         ]),
+    // Under that Wake: one its clock wakes has Wake fresh under Wake now, below.
+    ...(pause?.action === 'wake' && wakeAct(agent) === 'resume' ? wakeFreshEntries(agent, actions) : []),
     'separator',
     { id: 'rename', label: 'Rename', icon: <Pencil />, shortcut: keyText('tile.rename'), onSelect: rename },
     ...(wakeAct(agent) === 'run-now' ? wakeEntries(agent, actions) : []),
@@ -311,8 +329,11 @@ export function popUpAgentMenu(input: PopUpAgentMenuInput): ModelEntry[] {
   const controls = sessionControls({ agent, live: true });
   const interrupt = controls.find((each) => each.id === 'interrupt');
   const stop = controls.find((each) => each.id === 'stop');
+  // Wake fresh goes under Wake; under Wake now, one its clock wakes keeps it in the rest, as its menu has it.
+  const freshUnderWake = byId('wake').length > 0;
   const run: ModelEntry[] = [
     ...byId('wake'),
+    ...(freshUnderWake ? byId('wake-fresh') : []),
     ...byId('pause'),
     ...byId('continue-on-credits'),
     ...byId('run-gate'),
@@ -338,7 +359,7 @@ export function popUpAgentMenu(input: PopUpAgentMenuInput): ModelEntry[] {
     ...byId('restart-with'),
     ...(stop?.enabled === true ? [{ id: 'stop', label: 'Stop session', icon: <OctagonX />, hint: stop.hint, onSelect: () => actions.stopAgent(agent.sessionId) }] : []),
   ];
-  const placed = new Set([...POP_UP_RUN, 'open', 'open-window', 'expand', 'rename', 'restart-with', 'delete']);
+  const placed = new Set([...POP_UP_RUN, ...(freshUnderWake ? ['wake-fresh'] : []), 'open', 'open-window', 'expand', 'rename', 'restart-with', 'delete']);
   const rest = rows.filter((entry) => !placed.has(entry.id));
   return [{ heading: agent.name }, ...run, 'separator', ...session, ...(rest.length > 0 ? ['separator' as const, ...rest] : []), 'separator', ...byId('delete')];
 }
@@ -563,15 +584,20 @@ function savePrefabEntry({ agent, actions }: AgentTileMenuInput): ModelEntry {
 
 /**
  * An agent tile's menu, from its ⋯ and a right-click alike: its next step first when it has one, how to open it, then
- * its rows in groups (Run, Settings, Review & gate, Arrange), Ask Claude, Copy and Delete. Ten rows at most, so it fits
+ * its rows in groups (Run, with Wake fresh first for a frozen agent; Settings, Review & gate, Arrange), Ask Claude, Copy
+ * and Delete. Ten rows at most, so it fits
  * beside a tile. No row answers, approves or nudges the agent: each does only what is pressed.
  */
 export function agentTileMenu(input: AgentTileMenuInput): ModelEntry[] {
   const { agent, rename, actions, board } = input;
-  const run = runEntries(agent, actions);
+  // Wake fresh heads Run ▸ here, not the top block under Wake, so the menu keeps to ten rows.
+  const step = nextStep(input);
+  const fresh = rowsWithId(step, 'wake-fresh');
+  const own = runEntries(agent, actions);
+  const run = [...fresh, ...(fresh.length > 0 && own.length > 0 ? ['separator' as const] : []), ...own];
   const review = reviewGateEntries(input);
   return [
-    ...nextStep(input),
+    ...withoutRows(step, ['wake-fresh']),
     agentOpen(input),
     { id: 'pop-out', label: 'Pop out', icon: <SquareArrowOutUpRight />, onSelect: () => actions.popOutAgent(agent) },
     'separator',
@@ -932,6 +958,8 @@ export interface ZoneBindingActions {
   describeCrew(zone: Zone): void;
   /** Opens the New huddle sheet: one huddle, from a huddle prefab, starting in the zone. */
   newHuddle(zone: Zone): void;
+  /** Adds a simulator tile showing `device` in the zone, booting it if it is shut down; or flies to the one showing it. */
+  newSimulator(device: SimulatorDevice, zone: Zone): void;
   /** Adds the zone's stage board, which holds the work its agents started (one to a zone). */
   addStageBoard(zone: Zone): void;
 }
@@ -1208,6 +1236,8 @@ export interface ZoneMenuInput {
   stageBoard?: boolean;
   /** Move to board ▸, everything in it going too. */
   moveToBoard?: ModelEntry;
+  /** Xcode's simulators as last listed, for New simulator ▸: null till the first list comes. */
+  simulators?: SimulatorsState | null;
   actions: ZoneMenuActions;
 }
 
@@ -1215,7 +1245,7 @@ export interface ZoneMenuInput {
  * A zone's ⋯ menu: its folded chips, then Tidy, spacing, rename, colour, fill, its binding, its agents' settings, and
  * Delete. While it clones, it holds only what folded.
  */
-export function zoneMenu({ zone, folded, themeFill, rename, stageBoard = false, moveToBoard, actions }: ZoneMenuInput): ModelEntry[] {
+export function zoneMenu({ zone, folded, themeFill, rename, stageBoard = false, moveToBoard, simulators = null, actions }: ZoneMenuInput): ModelEntry[] {
   if (zone.clone !== null) return [...folded];
   const unbound = zone.repoRoot === null;
   // A crew is one more way to start something: under what starts an agent or a shell, where those folded onto this menu.
@@ -1226,6 +1256,7 @@ export function zoneMenu({ zone, folded, themeFill, rename, stageBoard = false, 
     'separator',
     ...folded.slice(0, afterStarts),
     crewRow(zone, actions, 'New crew'),
+    simulatorRow(zone, simulators, actions),
     ...folded.slice(afterStarts),
     'separator',
     // One row for both, so ⋯ grows no taller for the layout.
@@ -1340,6 +1371,8 @@ export interface ProjectMenuInput {
   rename(): void;
   /** Whether it has its stage board already. */
   stageBoard?: boolean;
+  /** Xcode's simulators as last listed, for New simulator ▸: null till the first list comes. */
+  simulators?: SimulatorsState | null;
   actions: ProjectMenuActions;
 }
 
@@ -1462,6 +1495,32 @@ export function newAgentMenu(
   ];
 }
 
+/** The word after a device's runtime in New simulator ▸, while it is booted or booting. */
+const SIMULATOR_STATE_WORD: Partial<Record<SimulatorDevice['state'], string>> = { booted: 'Booted', booting: 'Booting' };
+
+/**
+ * New simulator ▸'s rows: Xcode's devices, the booted ones first, each named with its runtime; or one row, greyed, saying
+ * why there is none to pick (no list yet, no Xcode, or no devices in it).
+ */
+export function simulatorEntries(simulators: SimulatorsState | null, pick: (device: SimulatorDevice) => void): ModelEntry[] {
+  const none = (id: string, label: string): ModelEntry[] => [{ id, label, disabled: true, onSelect: () => {} }];
+  if (simulators === null) return none('simulators-loading', 'Looking for Xcode…');
+  if (simulators.xcode === 'missing') return none('no-xcode', 'Xcode isn’t installed');
+  if (simulators.devices.length === 0) return none('no-devices', 'No devices in Xcode');
+  return bootedFirst(simulators.devices).map((device) => {
+    const word = SIMULATOR_STATE_WORD[device.state];
+    return { id: `simulator-${device.udid}`, label: device.name, icon: <Smartphone />, detail: word === undefined ? device.runtime : `${device.runtime} · ${word}`, onSelect: () => pick(device) };
+  });
+}
+
+/** New simulator ▸: a device's live screen as a tile in the zone (`simulatorEntries`). */
+const simulatorRow = (zone: Zone, simulators: SimulatorsState | null, actions: Pick<ZoneMenuActions, 'newSimulator'>): ModelEntry => ({
+  id: 'simulator',
+  label: 'New simulator',
+  icon: <Smartphone />,
+  entries: simulatorEntries(simulators, (device) => actions.newSimulator(device, zone)),
+});
+
 const newShellRow = ({ zone, actions }: ProjectMenuInput, label: string): ModelEntry => ({
   id: 'new-shell',
   label,
@@ -1568,6 +1627,7 @@ export function projectMenu(input: ProjectMenuInput): ModelEntry[] {
     newAgentRow(input, 'New agent'),
     crewRow(zone, input.actions, 'New crew', input.noAgents),
     newShellRow(input, 'New terminal'),
+    simulatorRow(zone, input.simulators ?? null, actions),
     'separator',
     { id: 'rename', label: 'Rename', icon: <Pencil />, onSelect: rename },
     colourRow(input),
@@ -1623,6 +1683,7 @@ export function projectContextMenu(input: ProjectContextMenuInput): ModelEntry[]
     newAgentRow(input, 'New agent here'),
     crewRow(zone, input.actions, 'New crew here', input.noAgents),
     newShellRow(input, 'New terminal here'),
+    simulatorRow(zone, input.simulators ?? null, input.actions),
     note,
     ...(zone.tracker === null ? [] : [addIssueRow(input)]),
     'separator',

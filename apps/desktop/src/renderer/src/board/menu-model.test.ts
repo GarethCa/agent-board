@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Check } from 'lucide-react';
-import { ZONE_COLORS, type Agent, type ExternalSession, type GateRun, type LibraryPrefab, type ReviewRound, type Shell, type Zone } from '@agent-board/daemon/protocol';
+import { ZONE_COLORS, type Agent, type ExternalSession, type GateRun, type LibraryPrefab, type ReviewRound, type Shell, type SimulatorDevice, type SimulatorsState, type Zone } from '@agent-board/daemon/protocol';
 import { keyText } from '../keys/registry';
 import { runGateShortcut } from '../session/window-keys';
-import { agentMenu, agentTileMenu, popUpAgentMenu, type PopUpAgentMenuInput, menuBarAgentEntries, stateTileMenu, bindEntries, chipMenu, externalMenu, menuIds, newAgentMenu, projectContextMenu, projectMenu, pullRequestEntries, shellMenu, tidyMenu, zoneMenu, zoneTabEntries, type ZoneBindingActions, type AgentMenuInput, type AgentTileMenuInput, type ModelEntry, type ProjectContextMenuInput, type ZoneMenuInput, type ShellMenuInput, type TileBoardActions } from './menu-model';
+import { agentMenu, agentTileMenu, popUpAgentMenu, type PopUpAgentMenuInput, menuBarAgentEntries, stateTileMenu, bindEntries, chipMenu, externalMenu, menuIds, newAgentMenu, projectContextMenu, projectMenu, pullRequestEntries, shellMenu, simulatorEntries, tidyMenu, zoneMenu, zoneTabEntries, type ZoneBindingActions, type AgentMenuInput, type AgentTileMenuInput, type ModelEntry, type ProjectContextMenuInput, type ZoneMenuInput, type ShellMenuInput, type TileBoardActions } from './menu-model';
 import { galleryAgent } from './TileGallery';
 import type { MenuBarRow } from '../../../shared/menu-bar';
 import { menuBarRows, runRow } from '../keys/menu-bar';
@@ -260,6 +260,10 @@ describe("an agent's menu in its pop-up: its tab's ⋯, and a lone agent's heade
     expect(rows).not.toContain('interrupt');
     expect(rows).not.toContain('stop');
     expect(rows.indexOf('wake')).toBeLessThan(rows.indexOf('pop-out'));
+    // Wake fresh right under Wake, and once.
+    expect(rows.indexOf('wake-fresh')).toBe(rows.indexOf('wake') + 1);
+    expect(rows.filter((id) => id === 'wake-fresh')).toHaveLength(1);
+    expect(menuIds(popUpAgentMenu(popUpInput(running)))).not.toContain('wake-fresh');
     expect(rows).toContain('fold');
     expect(rows.indexOf('fold')).toBeGreaterThan(rows.indexOf('pop-out'));
     expect(rows.at(-1)).toBe('delete');
@@ -381,16 +385,28 @@ describe("an agent tile's menu, grouped", () => {
   });
 
   it('stops a paused agent as it is, and carries an ended one on, with nothing to interrupt or stop', () => {
-    expect(sub(agentTileMenu(tileInput(paused)), 'run')).toMatchObject([{ id: 'stop', hint: 'Close it as it is, no longer paused: its worktree and branch stay' }]);
-    // An ended agent's Wake leads the menu, as a paused one's does: Run has nothing left for either.
+    expect(sub(agentTileMenu(tileInput(paused)), 'run')).toMatchObject([{ id: 'wake-fresh' }, 'separator', { id: 'stop', hint: 'Close it as it is, no longer paused: its worktree and branch stay' }]);
+    // An ended agent's Wake leads the menu, as a paused one's does: Run has only Wake fresh left for either.
     expect(topIds(agentTileMenu(tileInput(ended)))[0]).toBe('wake');
-    expect(topIds(agentTileMenu(tileInput(ended)))).not.toContain('run');
-    expect(topIds(agentTileMenu(tileInput({ ...galleryAgent('stopped-by-restart'), endedAt: AT })))).not.toContain('run');
+    expect(topIds(agentTileMenu(tileInput(ended)))).not.toContain('wake-fresh');
+    expect(menuIds(sub(agentTileMenu(tileInput(ended)), 'run'))).toEqual(['wake-fresh']);
+    expect(menuIds(sub(agentTileMenu(tileInput({ ...galleryAgent('stopped-by-restart'), endedAt: AT })), 'run'))).toEqual(['wake-fresh']);
     expect(menuIds(sub(agentTileMenu(tileInput({ ...galleryAgent('rate-limited'), harness: 'claude' })), 'run'))).toContain('continue-on-credits');
   });
 
-  it("has no Run for an ended reviewer, whose round ended with it", () => {
-    expect(topIds(agentTileMenu(tileInput({ ...ended, reviewOf: 'impl' })))).not.toContain('run');
+  it("has no Run for an ended reviewer, whose round ended with it, so no Wake fresh either", () => {
+    const reviewer = { ...ended, reviewOf: 'impl' };
+    expect(topIds(agentTileMenu(tileInput(reviewer)))).not.toContain('run');
+    expect(menuIds(stateTileMenu(tileInput(reviewer)))).not.toContain('wake-fresh');
+    expect(menuIds(agentMenu(agentInput(reviewer)))).not.toContain('wake-fresh');
+    expect(menuIds(agentMenu(agentInput(reviewer)))).not.toContain('wake');
+  });
+
+  it('has no Wake fresh for a reviewer in its round on a clock, which a fresh start would end', () => {
+    const reviewer = { ...galleryAgent('scheduled'), reviewOf: 'impl', endedAt: null };
+    expect(menuIds(agentMenu(agentInput(reviewer)))).toContain('wake-now');
+    expect(menuIds(agentMenu(agentInput(reviewer)))).not.toContain('wake-fresh');
+    expect(menuIds(stateTileMenu(tileInput(reviewer)))).not.toContain('wake-fresh');
   });
 
   it('opens its own pull request, never one its work only went into', () => {
@@ -518,6 +534,7 @@ const repoZone: Zone = {
   lanes: null,
   handPlaced: [], free: [], placements: {}, clusterPlaces: { islands: { at: {}, slots: {}, order: {} }, grid: { at: {}, slots: {}, order: {} } },
   folded: false,
+  sizedByHand: false,
   clone: null,
   managedClone: false,
   defaultRepo: null,
@@ -543,6 +560,8 @@ describe("a zone's ⋯ menu", () => {
       'crew',
       'crew/new-huddle',
       'crew/crew-library',
+      'simulator',
+      'simulator/simulators-loading',
       'spacing',
       'spacing/layout-free',
       'spacing/layout-spine',
@@ -584,9 +603,9 @@ describe("a zone's ⋯ menu", () => {
   it('leads with Clean up, then the chips folded off its tab', () => {
     const folded: ModelEntry[] = [{ id: 'tab-new-agent', label: 'New agent', onSelect: () => {} }];
     const entries = zoneMenu(zoneInput(repoZone, { folded }));
-    expect(menuIds(entries).slice(0, 5)).toEqual(['tidy', 'tab-new-agent', 'crew', 'crew/new-huddle', 'crew/crew-library']);
+    expect(menuIds(entries).slice(0, 7)).toEqual(['tidy', 'tab-new-agent', 'crew', 'crew/new-huddle', 'crew/crew-library', 'simulator', 'simulator/simulators-loading']);
     expect(entries[1]).toBe('separator');
-    expect(entries[4]).toBe('separator');
+    expect(entries[5]).toBe('separator');
   });
 
   it('offers to undo a Clean up while it is the step an undo would take back', () => {
@@ -1148,6 +1167,11 @@ describe("every row's fields", () => {
           "id": "wake",
           "label": "Wake",
         },
+        {
+          "hint": "new conversation",
+          "id": "wake-fresh",
+          "label": "Wake fresh",
+        },
         "separator",
         {
           "id": "rename",
@@ -1298,6 +1322,11 @@ describe("every row's fields", () => {
           "hint": "Start it again, carrying on its conversation",
           "id": "wake",
           "label": "Wake",
+        },
+        {
+          "hint": "new conversation",
+          "id": "wake-fresh",
+          "label": "Wake fresh",
         },
         "separator",
         {
@@ -1513,6 +1542,17 @@ describe("every row's fields", () => {
           "label": "New crew",
         },
         {
+          "entries": [
+            {
+              "disabled": true,
+              "id": "simulators-loading",
+              "label": "Looking for Xcode…",
+            },
+          ],
+          "id": "simulator",
+          "label": "New simulator",
+        },
+        {
           "id": "tab-tracker",
           "label": "Issues from acme/web…",
         },
@@ -1725,6 +1765,17 @@ describe("every row's fields", () => {
           ],
           "id": "crew",
           "label": "New crew",
+        },
+        {
+          "entries": [
+            {
+              "disabled": true,
+              "id": "simulators-loading",
+              "label": "Looking for Xcode…",
+            },
+          ],
+          "id": "simulator",
+          "label": "New simulator",
         },
         {
           "hint": "The default repo: new agents here start in it",
@@ -2148,6 +2199,7 @@ describe("every row's handler", () => {
         "pop-out → popOutAgent(#a2)",
         "fold → setFolded("n1", true)",
         "wake → wakeAgent(#a2)",
+        "wake-fresh → wakeFresh(#a2)",
         "rename → rename()",
         "schedule → scheduleAgent(#a2)",
         "link-issue → linkIssue(#a2)",
@@ -2174,6 +2226,7 @@ describe("every row's handler", () => {
         "expand → expand("n1")",
         "pop-out → popOutAgent(#a3)",
         "wake → resumeAgent("a3")",
+        "wake-fresh → wakeFresh(#a3)",
         "rename → rename()",
         "schedule → scheduleAgent(#a3)",
         "link-issue → linkIssue(#a3)",
@@ -2199,6 +2252,7 @@ describe("every row's handler", () => {
         "expand → expand("n1")",
         "pop-out → popOutAgent(#a4)",
         "wake → resumeAgent("a4")",
+        "wake-fresh → wakeFresh(#a4)",
         "rename → rename()",
         "schedule → scheduleAgent(#a4)",
         "link-issue → linkIssue(#a4)",
@@ -2310,6 +2364,7 @@ describe("every row's handler", () => {
         "copy/save-prefab → saveAsPrefab(#a1)",
         "delete → deleteAgent("a1")",
         "wake → wakeAgent(#a2)",
+        "run/wake-fresh → wakeFresh(#a2)",
         "run/stop → stopAgent("a2")",
         "open-review → openReview("a1")",
         "arrange/fold → setFolded("n1", true)",
@@ -2356,6 +2411,7 @@ describe("every row's handler", () => {
         "tidy → tidy(#z1)",
         "crew/new-huddle → newHuddle(#z1)",
         "crew/crew-library → crewLibrary(#z1)",
+        "simulator/simulators-loading → nothing",
         "spacing/layout-free → setLayoutMode(#z1, "free")",
         "spacing/layout-spine → setLayoutMode(#z1, "spine")",
         "spacing/layout-lanes → setLayoutMode(#z1, "lanes")",
@@ -2382,6 +2438,7 @@ describe("every row's handler", () => {
         "tidy → tidy(#g1)",
         "crew/new-huddle → newHuddle(#g1)",
         "crew/crew-library → crewLibrary(#g1)",
+        "simulator/simulators-loading → nothing",
         "spacing/layout-free → setLayoutMode(#g1, "free")",
         "spacing/layout-spine → setLayoutMode(#g1, "spine")",
         "spacing/layout-lanes → setLayoutMode(#g1, "lanes")",
@@ -2565,6 +2622,7 @@ describe("a project's menus, under the Simplified design", () => {
         "crew/new-huddle → newHuddle(#z1)",
         "crew/crew-library → crewLibrary(#z1)",
         "new-shell → newShell(#z1)",
+        "simulator/simulators-loading → nothing",
         "new-note → newNote()",
         "add-issue → addIssue(#z1)",
         "rename → rename()",
@@ -2574,6 +2632,7 @@ describe("a project's menus, under the Simplified design", () => {
         "options/crew/new-huddle → newHuddle(#z1)",
         "options/crew/crew-library → crewLibrary(#z1)",
         "options/new-shell → newShell(#z1)",
+        "options/simulator/simulators-loading → nothing",
         "options/rename → rename()",
         "options/colour → recolor(#z1, "picked")",
         "options/fill-opacity → setFill(#z1, 12)",
@@ -2607,6 +2666,7 @@ describe("a project's menus, under the Simplified design", () => {
         "crew/new-huddle → newHuddle(#z1)",
         "crew/crew-library → crewLibrary(#z1)",
         "new-shell → newShell(#z1)",
+        "simulator/simulators-loading → nothing",
         "new-note → newNote()",
         "rename → rename()",
         "tidy → tidy(#z1)",
@@ -2615,6 +2675,7 @@ describe("a project's menus, under the Simplified design", () => {
         "options/crew/new-huddle → newHuddle(#z1)",
         "options/crew/crew-library → crewLibrary(#z1)",
         "options/new-shell → newShell(#z1)",
+        "options/simulator/simulators-loading → nothing",
         "options/rename → rename()",
         "options/colour → recolor(#z1, "picked")",
         "options/fill-opacity → setFill(#z1, 12)",
@@ -2664,6 +2725,8 @@ describe("a project's menus, under the Simplified design", () => {
       'crew/new-huddle',
       'crew/crew-library',
       'new-shell',
+      'simulator',
+      'simulator/simulators-loading',
       'rename',
       'colour',
       'fill-opacity',
@@ -2704,7 +2767,7 @@ describe("a project's menus, under the Simplified design", () => {
 
   it('lists the right-click menu: making things first, then the everyday actions, then ⋯ as Project options', () => {
     const ids = menuIds(projectContextMenu(projectInput(projects[0]![1]))).filter((id) => !id.startsWith('options/'));
-    expect(ids).toEqual(['new-agent', 'crew', 'crew/new-huddle', 'crew/crew-library', 'new-shell', 'new-note', 'add-issue', 'rename', 'tidy', 'colour-menu', 'colour-menu/colour', 'options', 'delete']);
+    expect(ids).toEqual(['new-agent', 'crew', 'crew/new-huddle', 'crew/crew-library', 'new-shell', 'simulator', 'simulator/simulators-loading', 'new-note', 'add-issue', 'rename', 'tidy', 'colour-menu', 'colour-menu/colour', 'options', 'delete']);
   });
 
   it('marks its agent settings on or off, and flips them', () => {
@@ -2842,7 +2905,7 @@ describe("an agent tile's menu under Classic (M3): its first rows shaped by its 
   it("leads a scheduled agent with Wake now and its clock's rows, which then aren't repeated in Agent", () => {
     const actions = spies<AgentTileMenuInput['actions']>();
     const entries = stateTileMenu(tileInput(galleryAgent('scheduled'), { actions }));
-    expect(top(entries)).toEqual(['wake-now', 'schedule', 'clock-off']);
+    expect(top(entries)).toEqual(['wake-now', 'wake-fresh', 'schedule', 'clock-off']);
     expect(row(entries, 'wake-now')).toMatchObject({ label: 'Wake now', hint: 'Run it now: its clock keeps its next time' });
     expect(row(entries, 'schedule')).toMatchObject({ label: 'Edit its clock…' });
     expect(row(entries, 'clock-off')).toMatchObject({ label: 'Turn its clock off' });
@@ -2857,7 +2920,7 @@ describe("an agent tile's menu under Classic (M3): its first rows shaped by its 
   it("leads one its clock pauses between runs with Wake now and its clock's rows too", () => {
     const scheduled = galleryAgent('scheduled');
     const between = { ...scheduled, state: 'hibernated' as const, endedAt: scheduled.stateSince, schedule: { ...scheduled.schedule!, hibernates: true } };
-    expect(top(stateTileMenu(tileInput(between)))).toEqual(['wake-now', 'schedule', 'clock-off']);
+    expect(top(stateTileMenu(tileInput(between)))).toEqual(['wake-now', 'wake-fresh', 'schedule', 'clock-off']);
   });
 
   it("puts Wake now and its clock's rows first in Simplified's menu too", () => {
@@ -2882,22 +2945,22 @@ describe("an agent tile's menu under Classic (M3): its first rows shaped by its 
   it('leads a finished agent with its pull request and its review, and drops them from Agent', () => {
     const entries = stateTileMenu(tileInput({ ...ended, pullRequests: [pr] }, { rounds: [round('ready')] }));
     // Wake first: it starts the agent again here, before what it left.
-    expect(top(entries)).toEqual(['wake', 'open-pr', 'open-review']);
+    expect(top(entries)).toEqual(['wake', 'wake-fresh', 'open-pr', 'open-review']);
     expect(row(entries, 'open-pr').label).toBe('Open pull request #44');
     expect(menuIds(sub(entries, 'agent'))).not.toContain('open-pr');
     expect(menuIds(sub(entries, 'agent'))).not.toContain('open-review');
     expect(top(stateTileMenu(tileInput({ ...idle, workFinishedAt: AT, pullRequests: [pr] })))).toEqual(['open-pr']);
     // Finished with neither, it leads with Open.
-    expect(top(stateTileMenu(tileInput({ ...ended, pullRequests: [] })))).toEqual(['wake', 'open']);
+    expect(top(stateTileMenu(tileInput({ ...ended, pullRequests: [] })))).toEqual(['wake', 'wake-fresh', 'open']);
   });
 
   it('leads a paused agent with Wake, an exited one with Wake and Open, and one a restart stopped with Wake', () => {
-    expect(top(stateTileMenu(tileInput(paused)))).toEqual(['wake']);
-    expect(top(stateTileMenu(tileInput({ ...galleryAgent('failed'), endedAt: AT })))).toEqual(['wake', 'open']);
+    expect(top(stateTileMenu(tileInput(paused)))).toEqual(['wake', 'wake-fresh']);
+    expect(top(stateTileMenu(tileInput({ ...galleryAgent('failed'), endedAt: AT })))).toEqual(['wake', 'wake-fresh', 'open']);
     // A live failure (its startup) has nothing to wake.
     expect(top(stateTileMenu(tileInput({ ...galleryAgent('failed'), endedAt: null })))).toEqual(['open']);
     const stopped = stateTileMenu(tileInput({ ...galleryAgent('stopped-by-restart'), endedAt: AT }));
-    expect(top(stopped)).toEqual(['wake']);
+    expect(top(stopped)).toEqual(['wake', 'wake-fresh']);
     expect(topIds(stopped)).not.toContain('run');
   });
 
@@ -2969,5 +3032,57 @@ describe('pullRequestEntries', () => {
     (rows[1] as { onSelect(): void }).onSelect();
     expect(openPullRequest).toHaveBeenCalledWith(agent, pushed);
     expect(pullRequestEntries({ ...agent, pullRequests: [], pushedPullRequests: [] }, { openPullRequest })).toEqual([]);
+  });
+});
+
+describe('New simulator ▸', () => {
+  const device = (udid: string, name: string, state: SimulatorDevice['state']): SimulatorDevice => ({
+    udid,
+    name,
+    runtime: 'iOS 26.1',
+    state,
+    stream: 'off',
+    streamUrl: null,
+    deviceHub: null,
+    bootedHere: false,
+  });
+  const simulators: SimulatorsState = {
+    xcode: 'installed',
+    devices: [device('a', 'iPhone 17', 'shutdown'), device('b', 'iPad Air', 'booting'), device('c', 'iPhone 17 Pro', 'booted'), device('d', 'iPhone SE', 'shutdown')],
+  };
+  const rows = (entries: readonly ModelEntry[]) =>
+    entries.map((entry) => (entry === 'separator' ? '—' : 'heading' in entry ? `# ${entry.heading}` : `${entry.label}${'detail' in entry && entry.detail !== undefined ? ` (${entry.detail})` : ''}${'disabled' in entry && entry.disabled === true ? ' [off]' : ''}`));
+
+  it("lists Xcode's devices, the booted ones first, each with its runtime", () => {
+    const picked: string[] = [];
+    const entries = simulatorEntries(simulators, (each) => picked.push(each.udid));
+    expect(rows(entries)).toEqual(['iPhone 17 Pro (iOS 26.1 · Booted)', 'iPad Air (iOS 26.1 · Booting)', 'iPhone 17 (iOS 26.1)', 'iPhone SE (iOS 26.1)']);
+    for (const entry of entries) if (typeof entry === 'object' && 'onSelect' in entry) entry.onSelect();
+    expect(picked).toEqual(['c', 'b', 'a', 'd']);
+  });
+
+  it('says why there is nothing to pick: no list yet, no Xcode, or no devices in it', () => {
+    expect(rows(simulatorEntries(null, () => {}))).toEqual(['Looking for Xcode… [off]']);
+    expect(rows(simulatorEntries({ xcode: 'missing', devices: [] }, () => {}))).toEqual(['Xcode isn’t installed [off]']);
+    expect(rows(simulatorEntries({ xcode: 'installed', devices: [] }, () => {}))).toEqual(['No devices in Xcode [off]']);
+  });
+
+  it("follows New crew in a zone's ⋯, a pick adding the device's tile in the zone", () => {
+    const actions = spies<ZoneMenuInput['actions']>();
+    const entries = zoneMenu(zoneInput(repoZone, { simulators, actions }));
+    const ids = menuIds(entries);
+    expect(ids.slice(ids.indexOf('crew/crew-library'), ids.indexOf('crew/crew-library') + 3)).toEqual(['crew/crew-library', 'simulator', 'simulator/simulator-c']);
+    const row = entries.find((entry) => entry !== 'separator' && 'id' in entry && entry.id === 'simulator');
+    expect(row).toMatchObject({ label: 'New simulator' });
+    const first = row !== undefined && row !== 'separator' && 'entries' in row ? row.entries[0] : undefined;
+    if (typeof first === 'object' && 'onSelect' in first) first.onSelect();
+    expect(actions.calls).toEqual([['newSimulator', [simulators.devices[2], repoZone]]]);
+  });
+
+  it("follows New terminal in a project's ⋯ and its right-click menu", () => {
+    const zone = projects[0]![1];
+    for (const ids of [menuIds(projectMenu(projectInput(zone, { simulators }))), menuIds(projectContextMenu(projectInput(zone, { simulators })))]) {
+      expect(ids[ids.findIndex((id) => id === 'new-shell') + 1]).toBe('simulator');
+    }
   });
 });

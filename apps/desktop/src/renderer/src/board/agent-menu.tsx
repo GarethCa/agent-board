@@ -2,6 +2,7 @@
 // `menu-model` and `huddle-chat-menu`, so a row added to an agent's menu reaches every place that shows it.
 import { agentMenu, agentTileMenu, popUpAgentMenu, pullRequestEntries, stateTileMenu, type AgentMenuInput, type AgentTileMenuInput, type ModelEntry, type PopUpAgentMenuInput } from './menu-model';
 import { tileMenuEntries, type HuddleChatMenuInput } from './huddle-chat-menu';
+import { AppWindow } from 'lucide-react';
 import type { TileActions } from './tile';
 
 /**
@@ -9,6 +10,17 @@ import type { TileActions } from './tile';
  * header, and its name renames on a double-click or its pencil.
  */
 const POP_UP_OWN = new Set(['open', 'expand', 'pop-out', 'rename']);
+
+/**
+ * The rows of an agent's menu a member's tile on its huddle's board leaves out: Open and Expand are its own (Open in its
+ * window, its corner's Expand), and Rename and Fold to a chip are the main board's tile's.
+ */
+const HUDDLE_BOARD_OWN = new Set(['open', 'open-window', 'expand', 'rename', 'fold']);
+
+/** The row that opens a member of a huddle's board in its session window, as the board's ⋯ and its expanded tile's have it. */
+export function openInItsWindow(open: () => void): ModelEntry {
+  return { id: 'open-window', label: 'Open in its window', icon: <AppWindow />, onSelect: open };
+}
 
 /** Where an agent's ⋯ menu is drawn, with what that place's menu is drawn from. */
 export type AgentMenuPlace =
@@ -24,7 +36,9 @@ export type AgentMenuPlace =
    * A huddle's chat ⋯: the huddle's rows around the chat's own (`own`), which this place doesn't build: they come from
    * the `tile` place on a tile, or `huddle-pop-up` in a pop-up. A plain agent (`helpers` undefined) has `own` alone.
    */
-  | { place: 'huddle'; input: HuddleChatMenuInput };
+  | { place: 'huddle'; input: HuddleChatMenuInput }
+  /** A member's tile on its huddle's board, the ⋯ beside its Expand: Open in its window, then the agent's menu less its own rows. */
+  | { place: 'huddle-board'; input: AgentMenuInput };
 
 /** The rows of an agent's ⋯ menu in a place. */
 export function agentMenuEntries(at: AgentMenuPlace): ModelEntry[] {
@@ -41,5 +55,9 @@ export function agentMenuEntries(at: AgentMenuPlace): ModelEntry[] {
       return (at.simplified ? agentTileMenu : stateTileMenu)(at.input);
     case 'huddle':
       return tileMenuEntries(at.input);
+    case 'huddle-board': {
+      const { agent, actions } = at.input;
+      return [openInItsWindow(() => actions.openAgent(agent)), ...agentMenu(at.input).filter((entry) => entry === 'separator' || !('id' in entry) || !HUDDLE_BOARD_OWN.has(entry.id))];
+    }
   }
 }

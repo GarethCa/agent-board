@@ -243,12 +243,18 @@ describe('the Captain', () => {
     const planning = await until(client, planner.agent.sessionId, (agent) => agent.plan !== null);
     expect(planning.flag).toBeNull();
 
-    // The master can't settle either: not by a message, nor by the user's own answer and decision.
-    for (const lead of [asking, planning]) {
-      await expect(connection.call('orchestrator.send', { token, sessionId: lead.sessionId, text: 'Go ahead' })).rejects.toMatchObject({
-        message: expect.stringContaining('waiting on the user'),
-      });
-    }
+    // The master can't settle either: a message is kept for after the user answers, never typed into the question or
+    // plan, and the user's own answer and decision are refused it.
+    expect(await connection.call('orchestrator.send', { token, sessionId: asking.sessionId, text: 'Go ahead' })).toMatchObject({
+      delivery: 'queued-after-turn',
+      messagesWaiting: 1,
+      ask: { id: asking.ask!.id },
+    });
+    expect(await connection.call('orchestrator.send', { token, sessionId: planning.sessionId, text: 'Go ahead' })).toMatchObject({
+      delivery: 'queued-after-turn',
+      messagesWaiting: 1,
+      plan: { id: planning.plan!.id },
+    });
     await expect(connection.call('ask.answer', { sessionId: asking.sessionId, askId: asking.ask!.id, answer: { option: 0 } })).rejects.toMatchObject({
       code: BOARD_ERROR.notAllowed,
     });
