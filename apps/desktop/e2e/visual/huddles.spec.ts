@@ -20,11 +20,11 @@ const TILE_SHOTS = [
   { design: 'classic', prefix: 'shelf-huddles', tileDesign: 'shelf' },
 ] as const;
 
-const crewOf = (window: Page, name: string) => window.getByTestId(`huddle-${name}`).getByTestId('huddle-crew');
+const crewOf = (window: Page, name: string) => window.getByTestId(`huddle-${name}`).getByTestId('subagent-perch').getByTestId('huddle-crew');
 
 for (const { design, prefix, tileDesign } of TILE_SHOTS) {
   for (const { theme, suffix } of THEMES) {
-    test(`a huddle's tile: its chat's agent tile with its issue in its about line and one ask, at rest, needing you, ready to merge and merged, and its crew row of none, three and six helpers, ${tileDesign ?? design}, ${theme}`, async () => {
+    test(`a huddle's tile: its chat's agent tile with its issue in its about line and one ask, at rest, needing you, ready to merge and merged, and its helpers perched on its top edge: none, one, two, three, six, and two beside subagents, ${tileDesign ?? design}, ${theme}`, async () => {
       needsBaselines(`${prefix}${suffix}`);
       const dataDir = tempDataDir();
       const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('huddle-gallery'));
@@ -39,14 +39,22 @@ for (const { design, prefix, tileDesign } of TILE_SHOTS) {
         const gallery = window.getByTestId('huddle-gallery');
         // Each design draws a huddle as its chat's agent tile, a helper's ask rolled up on it: who asks and what, in a line
         // that keeps its room, and a button that answers that helper.
-        await expect(gallery.locator('[data-huddle]')).toHaveCount(6);
-        // Its helpers as robots before its button: needing you, the one that asks and a "+2" beside Answer; none with no
-        // helpers; six, two robots and a "+4".
-        await expect(crewOf(window, 'needs-you').getByTestId('huddle-crew-robot')).toHaveCount(1);
-        await expect(crewOf(window, 'needs-you').getByTestId('huddle-crew-robot')).toHaveAttribute('data-state', 'you');
+        await expect(gallery.locator('[data-huddle]')).toHaveCount(9);
+        // Its helpers as robots perched on its top edge, the one that asks first; none with no helpers; six, four robots
+        // and a "+2"; two helpers, then three subagents and a "+1" for the fourth.
+        await expect(crewOf(window, 'needs-you').getByTestId('huddle-crew-robot')).toHaveCount(3);
+        await expect(crewOf(window, 'needs-you').getByTestId('huddle-crew-robot').first()).toHaveAttribute('data-state', 'you');
         await expect(window.getByTestId('huddle-no-helpers').getByTestId('huddle-crew')).toHaveCount(0);
-        await expect(crewOf(window, 'six-helpers').getByTestId('huddle-crew-robot')).toHaveCount(2);
-        await expect(crewOf(window, 'six-helpers').locator('[data-crew-more="full"]')).toHaveText('+4');
+        await expect(crewOf(window, 'one-helper').getByTestId('huddle-crew-robot')).toHaveCount(1);
+        await expect(crewOf(window, 'two-helpers').getByTestId('huddle-crew-robot')).toHaveCount(2);
+        await expect(crewOf(window, 'six-helpers').getByTestId('huddle-crew-robot')).toHaveCount(4);
+        await expect(crewOf(window, 'six-helpers').getByTestId('huddle-crew-more')).toHaveText('+2');
+        const subagents = window.getByTestId('huddle-helpers-and-subagents').getByTestId('subagent-perch');
+        await expect(subagents.getByTestId('huddle-crew-robot')).toHaveCount(2);
+        await expect(subagents.locator(':scope > .subagent')).toHaveCount(3);
+        await expect(subagents.getByTestId('subagent-overflow')).toHaveText('+1');
+        // The footer draws no robots now: they are all on the top edge.
+        await expect(gallery.locator('[data-huddle] .huddle-crew:not([data-testid="subagent-perch"] *)')).toHaveCount(0);
         const needsYou = window.getByTestId('huddle-needs-you');
         // Classic's own tile, not a glance design drawn over it.
         const classic = design === 'classic' && tileDesign === undefined;
@@ -74,8 +82,10 @@ for (const { design, prefix, tileDesign } of TILE_SHOTS) {
         await pinFonts(window);
         await ignorePointer(window);
         await settle(window);
-        // As shot: the line naming who asks shows whole above its footer, which keeps its button on the state's row.
-        const asks = needsYou.getByText(/Its builder asks: /);
+        // As shot: its word names who asks, and the line of what it asks shows whole above its footer, which keeps its
+        // button on the state's row.
+        await expect(needsYou).toContainText('Builder needs you');
+        const asks = needsYou.getByText(/Retry the flaky check for two minutes or five\?/);
         await expect(asks).toBeVisible();
         if (classic) {
           const line = (await asks.boundingBox())!;
@@ -83,12 +93,6 @@ for (const { design, prefix, tileDesign } of TILE_SHOTS) {
           const act = (await needsYou.getByTestId('tile-act').boundingBox())!;
           expect(line.y + line.height).toBeLessThanOrEqual(mark.y);
           expect(Math.abs(act.y + act.height / 2 - (mark.y + mark.height / 2))).toBeLessThan(mark.height / 2);
-          // Squeezed, its time gives way before its state word: the word is cut only once its time has gone.
-          const squeeze = await needsYou.getByTestId('tile-mark').evaluate((mark) => {
-            const word = mark.querySelector('.hybrid-tile-word')!;
-            return { word: word.clientWidth, wordText: word.scrollWidth, when: mark.querySelector('.hybrid-tile-when')?.clientWidth ?? 0 };
-          });
-          expect.soft(squeeze.wordText <= squeeze.word || squeeze.when === 0, JSON.stringify(squeeze)).toBe(true);
         }
         await expect.soft(gallery).toHaveScreenshot(`${prefix}${suffix}.png`, SHOT);
       } finally {
@@ -130,6 +134,51 @@ for (const { design, zoomed } of DESIGNS) {
 }
 
 for (const { theme, suffix } of THEMES) {
+  test(`a huddle's own board with its Builder expanded in place: the agent's expanded tile, grown where it stood, its chat, the other helpers and the note pushed aside, ${theme}`, async () => {
+    needsBaselines(`huddle-board-expanded${suffix}`);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('huddle-board-expanded-gallery'));
+    try {
+      const gallery = window.getByTestId('huddle-board-expanded-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      const expanded = gallery.getByTestId('expanded-tile');
+      await expect(expanded).toBeVisible();
+      await expect(expanded).toHaveAttribute('data-on-huddle-board', 'true');
+      await expect(expanded.getByRole('button', { name: 'Collapse', exact: true })).toBeVisible();
+      // No Pin, Maximise or Pop out button, nor resize handles: on a huddle's board it is always the one size.
+      await expect(expanded.getByRole('button', { name: /^(Pin|Maximise|Open the pop-up|Pop out)/ })).toHaveCount(0);
+      await expect(gallery.locator('.react-flow__resize-control')).toHaveCount(0);
+      await expect(gallery.getByTestId('huddle-board-chat')).toBeVisible();
+      await expect(gallery.getByTestId('huddle-board-helper')).toHaveCount(2);
+      await expect(gallery.getByText('sam: make the dot 8 px on dark.')).toBeVisible();
+      await pinFonts(window);
+      const restorePointer = await ignorePointer(window);
+      await settle(window);
+      // Its terminal, and the status line above it, have no session behind them here: what is round it is the point.
+      const live = [expanded.getByTestId('session-terminal'), expanded.getByTestId('session-window-status')];
+      await expect.soft(gallery).toHaveScreenshot(`huddle-board-expanded${suffix}.png`, { ...SHOT, mask: live });
+      await restorePointer();
+      // Esc collapses it, the keys left on its tile; Enter there expands it again. Each tile's corner has Expand and ⋯ alone.
+      const builder = gallery.locator('.react-flow__node[data-id="member:huddle-board-build"]');
+      await builder.focus();
+      await window.keyboard.press('Escape');
+      await expect(expanded).toHaveCount(0);
+      await expect(gallery.getByTestId('huddle-board-helper')).toHaveCount(3);
+      await expect(builder).toBeFocused();
+      const corners = gallery.getByTestId('huddle-board-tile-corner');
+      await expect(corners).toHaveCount(4);
+      await expect(corners.first().getByRole('button')).toHaveCount(2);
+      await expect(corners.first().getByRole('button', { name: 'Expand' })).toHaveCount(1);
+      await window.keyboard.press('Enter');
+      await expect(expanded).toBeVisible();
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
+for (const { theme, suffix } of THEMES) {
   test(`a huddle pop-up's one row of tabs: its Board, its chat underlined as the tab it came from, a tab for each helper with the ended one last, the one that asks amber, the reviewer on with its ⋯ and no ×; and the row folded into "+n", ${theme}`, async () => {
     needsBaselines(`huddle-popup-row${suffix}`);
     const dataDir = tempDataDir();
@@ -163,4 +212,51 @@ for (const { theme, suffix } of THEMES) {
       await removeDataDir(dataDir);
     }
   });
+}
+
+// A huddle's card by what its whole crew does, in Classic, Simplified and Porthole: the word says who, the line is the
+// member it speaks for, and it frosts only when its whole crew is paused.
+const CREW_SHOTS = [
+  { design: 'classic', prefix: 'huddle-crew-states', tileDesign: undefined },
+  { design: 'simplified', prefix: 'simplified-huddle-crew-states', tileDesign: undefined },
+  { design: 'classic', prefix: 'porthole-huddle-crew-states', tileDesign: 'porthole' },
+] as const;
+
+for (const { design, prefix, tileDesign } of CREW_SHOTS) {
+  for (const { theme, suffix } of THEMES) {
+    test(`a huddle's card by its crew: its reviewer working while its chat rests, both working, all paused and its reviewer asking, ${tileDesign ?? design}, ${theme}`, async () => {
+      needsBaselines(`${prefix}${suffix}`);
+      const dataDir = tempDataDir();
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('huddle-crew-gallery'));
+      try {
+        if (tileDesign !== undefined) {
+          await window.evaluate((picked) => {
+            localStorage.setItem('agent-board.tile-design', picked);
+            location.reload();
+          }, tileDesign);
+          await expect(window.getByTestId('crew-all-paused').locator(`[data-tile-design="${tileDesign}"]`).first()).toBeVisible();
+        }
+        const gallery = window.getByTestId('huddle-crew-gallery');
+        const card = (name: string) => window.getByTestId(`crew-${name}`).getByTestId('agent-tile');
+        // Its chat paused while its reviewer works: it says so, with the reviewer's line, and doesn't frost.
+        await expect(card('builder-rests')).toContainText('Reviewer working');
+        await expect(card('builder-rests')).toContainText('Reading the diff: 4 of 9 files');
+        await expect(card('builder-rests')).not.toHaveClass(/tile-frosted/);
+        await expect(card('both-work')).toContainText('2 working');
+        await expect(card('both-work')).toContainText('Reviewer: Re-checking the retry logic');
+        // Paused, and frosted, only with its whole crew paused.
+        await expect(card('all-paused')).toContainText('Paused');
+        await expect(card('all-paused')).toHaveClass(/tile-frosted/);
+        await expect(card('reviewer-asks')).toContainText('Reviewer needs you');
+        await expect(card('reviewer-asks')).toContainText('Retry the flaky check for two minutes or five?');
+        await pinFonts(window);
+        await ignorePointer(window);
+        await settle(window);
+        await expect.soft(gallery).toHaveScreenshot(`${prefix}${suffix}.png`, SHOT);
+      } finally {
+        await app.close();
+        await removeDataDir(dataDir);
+      }
+    });
+  }
 }

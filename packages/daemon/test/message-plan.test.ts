@@ -24,9 +24,12 @@ describe('the plan for a message', () => {
     for (const way of ways) expect(planMessage(live, MESSAGE_RULES[way]), way).toEqual({ do: 'now' });
   });
 
-  it('refuses it while only the user can clear what is in its way, before anything else', () => {
+  it('refuses it while only the user can clear what is in its way, before anything else, but a send waits it out', () => {
     const asking = { ...live, blocked: 'impl needs permission first', notUp: 'its session is not up', busy: 'it is working' };
-    for (const way of ways) expect(planMessage(asking, MESSAGE_RULES[way]), way).toEqual({ do: 'refuse', reason: 'impl needs permission first', busy: true });
+    for (const way of ways.filter((each) => each !== 'send')) {
+      expect(planMessage(asking, MESSAGE_RULES[way]), way).toEqual({ do: 'refuse', reason: 'impl needs permission first', busy: true });
+    }
+    expect(planMessage(asking, MESSAGE_RULES.send)).toEqual({ do: 'after-turn' });
   });
 
   it('keeps it until a session not up yet is, or refuses it as busy for a hand-off or a notice', () => {

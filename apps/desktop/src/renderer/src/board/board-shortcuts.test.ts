@@ -18,6 +18,11 @@ describe("the board's single-key shortcuts", () => {
     expect(boardShortcut(press('N', { shiftKey: true }))).toEqual({ kind: 'note' });
   });
 
+  it('add a simulator with I, either case', () => {
+    expect(boardShortcut(press('i'))).toEqual({ kind: 'simulator' });
+    expect(boardShortcut(press('I', { shiftKey: true }))).toEqual({ kind: 'simulator' });
+  });
+
   it('arm the text, shape, zone, agent and shell tools with T, S, Z, A and `', () => {
     expect(boardShortcut(press('t'))).toEqual({ kind: 'tool', tool: 'text' });
     expect(boardShortcut(press('S', { shiftKey: true }))).toEqual({ kind: 'tool', tool: 'shape' });

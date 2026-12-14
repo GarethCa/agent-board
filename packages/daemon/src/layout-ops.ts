@@ -473,14 +473,14 @@ function groupFields(options: GroupOptions) {
   };
 }
 
-/** `zone add --group`: a group marked as made by the caller, beside its zone unless placed. */
+/** `zone add`: a group marked as made by the caller, beside its zone unless placed. */
 export async function addGroup(session: BoardSession, options: GroupOptions & { name: string }): Promise<BoardView> {
   const zone = await session.client.call('orchestrator.addZone', { token: session.token, ...groupFields(options), name: options.name });
   const refs = new BoardRefs(await readEveryBoard(session.client));
   return { text: `Made ${zoneLine(refs, zone)} ${where(zone.x, zone.y)}, ${zone.width}×${zone.height}.`, json: zone };
 }
 
-/** `zone rename|resize`: changes a group the caller (or its crew) made. */
+/** `zone rename|resize`: changes any zone, whoever made it, one bound to a repo too. */
 export async function changeGroup(session: BoardSession, ref: string, options: GroupOptions): Promise<BoardView> {
   const refs = new BoardRefs(await readEveryBoard(session.client));
   const zone = await session.client.call('orchestrator.changeZone', { token: session.token, id: zoneId(refs, ref, session.caller), ...groupFields(options) });
@@ -510,12 +510,27 @@ export async function setZoneLayout(session: BoardSession, mode: string, zone: s
   return { text: `${refs.of('zone', changed.id)} ${changed.name} is laid out as ${choice}: ${LAYOUT_WORDS[choice]}. ${moved}`, json: changed };
 }
 
-/** `zone remove`: deletes a group the caller (or its crew) made, leaving its tiles and notes loose. */
-export async function removeGroup(session: BoardSession, ref: string): Promise<BoardView> {
+/**
+ * `zone remove`: deletes any zone, whoever made it, leaving its tiles and notes loose. One that holds what is the user's
+ * (its repo or folder, merge gate, settings, saved roles) only with `ask`, as the user allows.
+ */
+export async function removeGroup(session: BoardSession, ref: string, options: { ask?: boolean; timeoutMs?: number } = {}): Promise<BoardView> {
   const refs = new BoardRefs(await readEveryBoard(session.client));
   const id = zoneId(refs, ref, session.caller);
-  await session.client.call('orchestrator.removeZone', { token: session.token, id });
-  return { text: `Removed ${refs.of('zone', id)}: its tiles and notes stay where they were, loose on the board.`, json: null };
+  const result = await session.client.call('orchestrator.removeZone', {
+    token: session.token,
+    id,
+    ...(options.ask === true ? { ask: true } : {}),
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+  });
+  const named = `${refs.of('zone', id)} ${result.name}`;
+  return {
+    text:
+      result.outcome === 'deleted'
+        ? `Removed ${named}: its tiles and notes stay where they were, loose on the board; no folder, worktree or branch went with it.`
+        : `Kept ${named}: ${result.why ?? 'it was not removed'}.`,
+    json: result,
+  };
 }
 
 /** What `note add` takes, as typed. */
@@ -571,7 +586,7 @@ function noteId(refs: BoardRefs, text: string, caller: BoardCaller | null): stri
   return object.item.id;
 }
 
-/** `note edit`: the text, colour, size (`<w>x<h>`) or line budget (`0` for none) of a note the caller (or its crew) made; size and lines are an agent note's. */
+/** `note edit`: the text, colour, size (`<w>x<h>`) or line budget (`0` for none) of any note; size and lines are an agent note's. */
 export async function editNote(session: BoardSession, ref: string, options: { text?: string; color?: string; size?: string; lines?: string | number }): Promise<BoardView> {
   const { size, lines, ...fields } = options;
   if (size !== undefined && lines !== undefined) throw BoardError.flagged('give --size or --lines, not both');
@@ -587,7 +602,7 @@ export async function editNote(session: BoardSession, ref: string, options: { te
   return { text: `Changed ${itemLine(refs, item)}.${colourIgnored(item, options.color)}${budgetIgnored(item, budget)}`, json: item };
 }
 
-/** `note remove`: deletes a note the caller (or its crew) made. */
+/** `note remove`: deletes any note or link card. */
 export async function removeNote(session: BoardSession, ref: string): Promise<BoardView> {
   const refs = new BoardRefs(await readEveryBoard(session.client));
   const id = noteId(refs, ref, session.caller);
@@ -724,7 +739,7 @@ function shapeId(refs: BoardRefs, text: string, caller: BoardCaller | null): str
   return object.item.id;
 }
 
-/** `shape edit`: the kind, text, sections or fill of a shape the caller (or its crew) made. */
+/** `shape edit`: the kind, text, sections or fill of any shape. */
 export async function editShape(session: BoardSession, ref: string, options: ShapeOptions): Promise<BoardView> {
   const fields = shapeFields(options);
   if (Object.keys(fields).length === 0) throw new BoardError('give the shape, text, attributes, methods or fill to change');
@@ -796,7 +811,7 @@ function connectorId(refs: BoardRefs, text: string, caller: BoardCaller | null):
   return object.connector.id;
 }
 
-/** `connector edit`: the relation, style or labels of a connector the caller (or its crew) made. */
+/** `connector edit`: the relation, style or labels of any connector. */
 export async function editConnector(session: BoardSession, ref: string, options: ConnectorOptions): Promise<BoardView> {
   const fields = connectorFields(options);
   if (Object.keys(fields).length === 0) throw new BoardError('give the relation, style or a label to change');
@@ -805,7 +820,7 @@ export async function editConnector(session: BoardSession, ref: string, options:
   return { text: `Changed ${connectorLine(new BoardRefs(await readEveryBoard(session.client)), connector)}.`, json: connector };
 }
 
-/** `connector remove`: deletes a connector the caller (or its crew) made. */
+/** `connector remove`: deletes any connector. */
 export async function removeConnector(session: BoardSession, ref: string): Promise<BoardView> {
   const refs = new BoardRefs(await readEveryBoard(session.client));
   const id = connectorId(refs, ref, session.caller);

@@ -12,6 +12,7 @@ import { checkWebhookAuth, createIntakeWebhooks, fillTemplate, signWebhook, webh
 import { migrate } from '../src/migrate.ts';
 import type { IntakeFlow, IntakeGraph } from '../src/protocol.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
+import { insertFlowBoard } from './helpers.ts';
 
 /** Sorts what comes in by its kind: bugs start huddles, junk drops, and the rest waits. */
 const GRAPH: IntakeGraph = {
@@ -120,10 +121,10 @@ describe('a webhook source on the hook listener', () => {
     db = new DatabaseSync(':memory:');
     db.exec('PRAGMA foreign_keys = ON');
     migrate(db);
-    db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))");
+    insertFlowBoard(db);
     clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
     store = createIntakeStore(db, clock);
-    flow = store.create('z', 'Inbox', GRAPH, { kind: 'user' });
+    flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
     credentials = createMemoryCredentialStore();
     // Not started: what comes in waits in the flow, for the test to read.
     const deciders = { rule: answering };

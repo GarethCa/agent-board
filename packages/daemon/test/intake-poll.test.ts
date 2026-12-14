@@ -7,6 +7,7 @@ import { createIntakePolls, watchOf } from '../src/intake-poll.ts';
 import { migrate } from '../src/migrate.ts';
 import type { IntakeGraph, IntakeItemInput, IntakeSource } from '../src/protocol.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
+import { insertFlowBoard } from './helpers.ts';
 
 const linearFixtures = JSON.parse(readFileSync(RECORDED_LINEAR_NEW_ISSUES, 'utf8')) as { interactions: HttpInteraction[] };
 
@@ -25,7 +26,7 @@ beforeEach(() => {
   db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
   migrate(db);
-  db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))");
+  insertFlowBoard(db);
   clock = createFakeClock(new Date('2026-12-02T09:00:00Z'));
   store = createIntakeStore(db, clock);
 });
@@ -62,7 +63,7 @@ const minutes = (n: number) => clock.advance(n * 60_000);
 
 describe('a GitHub source', () => {
   it("starts at the repo's newest number, then brings in each new issue once, oldest first, by its field map", async () => {
-    const flow = store.create('z', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
     const { polls, put } = await poller();
     await polls.tick();
     expect(put).toEqual([]);
@@ -88,7 +89,7 @@ describe('a GitHub source', () => {
   });
 
   it('waits a minute between polls', async () => {
-    store.create('z', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
+    store.create('fb', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
     const { polls, gh } = await poller();
     await polls.tick();
     clock.advance(30_000);
@@ -100,7 +101,7 @@ describe('a GitHub source', () => {
   });
 
   it('brings in pull requests only when asked', async () => {
-    store.create('z', 'Inbox', graphOf(github({ repos: ['acme/app'], pulls: true })), { kind: 'user' });
+    store.create('fb', 'Inbox', graphOf(github({ repos: ['acme/app'], pulls: true })), { kind: 'user' });
     const { polls, put } = await poller();
     await polls.tick();
     minutes(1);
@@ -111,7 +112,7 @@ describe('a GitHub source', () => {
   });
 
   it('brings in only the issues with any of its labels, and moves its cursor past the rest', async () => {
-    const flow = store.create('z', 'Inbox', graphOf(github({ repos: ['acme/app'], labels: ['bug', 'nothing'] })), { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', graphOf(github({ repos: ['acme/app'], labels: ['bug', 'nothing'] })), { kind: 'user' });
     const { polls, put } = await poller();
     await polls.tick();
     minutes(1);
@@ -121,7 +122,7 @@ describe('a GitHub source', () => {
   });
 
   it('reads nothing twice after a restart: its cursor is in the database', async () => {
-    store.create('z', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
+    store.create('fb', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
     const first = await poller();
     await first.polls.tick();
     minutes(1);
@@ -139,7 +140,7 @@ describe('a GitHub source', () => {
   });
 
   it('puts nothing more once stopped, and stop waits for the poll under way', async () => {
-    store.create('z', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
+    store.create('fb', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
     const recorded = replayGhApi(RECORDED_GH_NEW_ISSUES);
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -161,7 +162,7 @@ describe('a GitHub source', () => {
   });
 
   it("uses the source's own field map over the built-in one", async () => {
-    store.create('z', 'Inbox', graphOf(github({ repos: ['acme/app'], fields: { title: '[$.repo#$.number] $.title' } })), { kind: 'user' });
+    store.create('fb', 'Inbox', graphOf(github({ repos: ['acme/app'], fields: { title: '[$.repo#$.number] $.title' } })), { kind: 'user' });
     const { polls, put } = await poller();
     await polls.tick();
     minutes(1);
@@ -174,7 +175,7 @@ describe('a GitHub source', () => {
     const recorded = JSON.parse(readFileSync(RECORDED_GH_NEW_ISSUES, 'utf8')) as Record<string, unknown>;
     const refuse: Record<string, string> = { [path]: 'gh: API rate limit exceeded for user ID 1. (HTTP 403)' };
     const gh = replayGhApi(recorded, refuse);
-    const flow = store.create('z', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
     const { polls, put } = await poller({ gh });
     await polls.tick();
     minutes(1);
@@ -197,7 +198,7 @@ describe('a GitHub source', () => {
   });
 
   it('says why a source it cannot read is wrong, without asking GitHub, and reads it as soon as it is put right', async () => {
-    const flow = store.create('z', 'Inbox', graphOf(github({ repos: ['not a repo'] })), { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', graphOf(github({ repos: ['not a repo'] })), { kind: 'user' });
     const { polls, gh } = await poller();
     await polls.tick();
     expect(gh.calls).toEqual([]);
@@ -230,7 +231,7 @@ describe('a Linear source', () => {
     polls.handlers['intake.poll']({ flowId, sourceId: 'lin' }, undefined) as { rateLimitedUntil: string | null; error: string | null; nextAt: string };
 
   it("starts from the team's newest issue, then brings in each new one once across pages, with the key from the keychain", async () => {
-    const flow = store.create('z', 'Inbox', graphOf(linear({ teams: ['ENG'] })), { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', graphOf(linear({ teams: ['ENG'] })), { kind: 'user' });
     const { polls, put } = await poller();
     await polls.tick();
     expect(put).toEqual([]);
@@ -254,7 +255,7 @@ describe('a Linear source', () => {
   });
 
   it('brings in an issue made in the same millisecond as the last one read, and neither again', async () => {
-    store.create('z', 'Inbox', graphOf(linear({ teams: ['ENG'] })), { kind: 'user' });
+    store.create('fb', 'Inbox', graphOf(linear({ teams: ['ENG'] })), { kind: 'user' });
     const { polls, put } = await poller();
     await polls.tick();
     minutes(1);
@@ -268,7 +269,7 @@ describe('a Linear source', () => {
   });
 
   it('reads nothing twice after a restart', async () => {
-    store.create('z', 'Inbox', graphOf(linear({ teams: ['ENG'] })), { kind: 'user' });
+    store.create('fb', 'Inbox', graphOf(linear({ teams: ['ENG'] })), { kind: 'user' });
     const first = await poller();
     await first.polls.tick();
     minutes(1);
@@ -281,7 +282,7 @@ describe('a Linear source', () => {
   });
 
   it('asks for only the labels and states it watches', async () => {
-    store.create('z', 'Inbox', graphOf(linear({ teams: ['ENG'], labels: ['Bug'], states: ['Triage'] })), { kind: 'user' });
+    store.create('fb', 'Inbox', graphOf(linear({ teams: ['ENG'], labels: ['Bug'], states: ['Triage'] })), { kind: 'user' });
     const { polls, put } = await poller();
     await polls.tick();
     minutes(1);
@@ -290,7 +291,7 @@ describe('a Linear source', () => {
   });
 
   it('backs off on a rate limit, doubling while it lasts', async () => {
-    const flow = store.create('z', 'Inbox', graphOf(linear({ teams: ['BUSY'] })), { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', graphOf(linear({ teams: ['BUSY'] })), { kind: 'user' });
     const { polls, linearCalls } = await poller({ linear: [askedFrom('BUSY', '2026-12-02T08:52:00.000Z')] });
     await polls.tick();
     expect(pollOf(polls, flow.id).rateLimitedUntil).toBe('2026-12-02T09:02:00.000Z');
@@ -301,7 +302,7 @@ describe('a Linear source', () => {
   });
 
   it('waits as long as Linear says, up to half an hour', async () => {
-    const flow = store.create('z', 'Inbox', graphOf(linear({ teams: ['SLOW'] }), linear({ teams: ['STUCK'] })), { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', graphOf(linear({ teams: ['SLOW'] }), linear({ teams: ['STUCK'] })), { kind: 'user' });
     const { polls } = await poller({ linear: [limitedFor('SLOW', 5 * 60_000), limitedFor('STUCK', 2 * 60 * 60_000)] });
     const second = { ...linear({ teams: ['STUCK'] }), id: 'lin2' };
     store.save(flow.id, flow.version, flow.name, graphOf(linear({ teams: ['SLOW'] }), second), { kind: 'user' });
@@ -313,7 +314,7 @@ describe('a Linear source', () => {
   });
 
   it('says so when the keychain has no Linear key, and reads within a minute of one being added', async () => {
-    const flow = store.create('z', 'Inbox', graphOf(linear({ teams: ['ENG'] })), { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', graphOf(linear({ teams: ['ENG'] })), { kind: 'user' });
     const { polls, linearCalls, credentials } = await poller({ linearKey: null, linear: [askedFrom('ENG', '2026-12-02T08:52:00.000Z')] });
     await polls.tick();
     expect(linearCalls()).toBe(0);
@@ -332,9 +333,9 @@ describe('a Linear source', () => {
 
 describe('which sources are polled', () => {
   it('polls a paused flow, which keeps collecting, but never a draft', async () => {
-    const paused = store.create('z', 'Paused', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
+    const paused = store.create('fb', 'Paused', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
     store.setPaused(paused.id, true, { kind: 'user' });
-    store.create('z', 'Draft', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' }, { assumptions: [], drafter: { tileId: 't', name: 'Drafter' }, closesDrafter: false });
+    store.create('fb', 'Draft', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' }, { assumptions: [], drafter: { tileId: 't', name: 'Drafter' }, closesDrafter: false });
     const { polls, put } = await poller();
     await polls.tick();
     minutes(1);
@@ -343,7 +344,7 @@ describe('which sources are polled', () => {
   });
 
   it("forgets a source's cursor once its flow no longer has it", async () => {
-    const flow = store.create('z', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
     const { polls } = await poller();
     await polls.tick();
     store.save(flow.id, flow.version, flow.name, graphOf(), { kind: 'user' });

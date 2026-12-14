@@ -1,7 +1,8 @@
 /*
- * Theme packs: other projects' palettes, each a named family of light and dark themes. A pack is data and nothing else:
- * its palette below is turned into a full set of theme tokens (theme-pack-tokens.ts), written to the renderer's
- * theme-packs.css, and its themes join the registry (themes.ts), so they become choices in Settings › Appearance.
+ * Theme packs: other projects' palettes and agent-board's own, each a named family of light and dark themes. A pack is
+ * data and nothing else: its palette below is turned into a full set of theme tokens (theme-pack-tokens.ts), written to
+ * the renderer's theme-packs.css, and its themes join the registry (themes.ts), so they become choices in Settings ›
+ * Appearance.
  *
  * Every pack credits its source, in the picker and in THIRD_PARTY.md. Values are the design mock's mapping of each
  * project's published hexes; a step a palette doesn't have (a second background, a terminal well) is derived by mixing
@@ -50,6 +51,14 @@ export interface PackPalette {
   /** A state's text and its pill's fill, where the palette has its own steps for them. */
   inks?: Partial<Record<'running' | 'waiting' | 'failed', string>>;
   softs?: Partial<Record<'running' | 'waiting' | 'failed', string>>;
+  /** Rate limited (the hourglass), paused and done, where the palette has its own: else its amber, its blue greyed, and running. */
+  limited?: string;
+  paused?: string;
+  done?: string;
+  /** The focus ring, where the palette has its own: else the accent. */
+  focus?: string;
+  /** Sticky-note papers, where the palette has its own: else each from its nearest hue. */
+  stickies?: Partial<Record<'yellow' | 'pink' | 'blue' | 'green', string>>;
   hues: PackHues;
   term: PackTerminal;
 }
@@ -96,6 +105,17 @@ const KANAGAWA = { well: '#16161d', ink: '#dcd7ba', ansi: ['#2a2a37', '#c34043',
 const CLEAR_SIGHT = { well: '#111111', ink: '#e8e8e8', ansi: ['#2a2a2a', '#d55e00', '#009e73', '#f0e442', '#56b4e9', '#cc79a7', '#7fd0e8', '#d0d0d0', '#6e6e6e', '#ef8a3c', '#3fc79a', '#f6ee8a', '#8fcdf2', '#e3a6c8', '#b0e2f2', '#ffffff'] };
 const RADIX = { well: '#111110', ink: '#eeeeec', ansi: ['#3b3a37', '#ff9592', '#71d083', '#ffca16', '#70b8ff', '#e796f3', '#4ccce6', '#b5b3ad', '#62605b', '#ffd1d9', '#c2f0c2', '#ffe7b3', '#c2e6ff', '#f4d4f4', '#b6ecf7', '#eeeeec'] };
 const STEEL = { well: '#0b0b0b', ink: '#f4f4f4', ansi: ['#393939', '#fa4d56', '#42be65', '#f1c21b', '#78a9ff', '#ff7eb6', '#33b1ff', '#c6c6c6', '#6f6f6f', '#ff8389', '#6fdc8c', '#fddc69', '#a6c8ff', '#ffafd2', '#82cfff', '#f4f4f4'] };
+// agent-board's own palettes: their terminals are their own too.
+const LIGHTHOUSE_TERM = { well: '#0b1119', ink: '#e3eaf2', ansi: ['#253041', '#f08a3c', '#4fb0ea', '#ecd36a', '#93a6ff', '#e785c6', '#5fd6c8', '#c3ccd8', '#56657a', '#ffa865', '#86cdf5', '#f6e494', '#b7c4ff', '#f3a9d9', '#94e6dc', '#f2f5f9'] };
+const REEF_TERM = { well: '#0f1213', ink: '#e6eceb', ansi: ['#273032', '#ff6b5a', '#3cc6ba', '#ffb3a1', '#62c6dc', '#f08cb2', '#9ae6df', '#c9d2d1', '#5b6769', '#ff9686', '#7fdcd3', '#ffd2c6', '#9fdcea', '#f7b6cf', '#c4f2ee', '#f4f7f7'] };
+const SAGE_TERM = { well: '#171b18', ink: '#d9e0d5', ansi: ['#2c332e', '#d98c84', '#93c19f', '#d9c48a', '#8fb0c4', '#c3a2c0', '#8fc4bc', '#c5ccc1', '#5a645c', '#e6a59e', '#acd3b6', '#e6d6a6', '#aac5d6', '#d4bad2', '#aad6cf', '#eef1eb'] };
+const DUSK_TERM = { well: '#15161f', ink: '#d8dbe8', ansi: ['#2a2c3b', '#e08d9f', '#93c4ae', '#d4bf86', '#9aa6e0', '#c6a4d8', '#87b6cc', '#c3c6d6', '#575b72', '#eba7b6', '#acd4c2', '#e2d2a3', '#b4bdea', '#d6bce3', '#a5c9da', '#eef0f7'] };
+const FOG_TERM = { well: '#26272a', ink: '#b9babe', ansi: ['#36383c', '#c99a9a', '#9cb7a6', '#c4b48c', '#9caac4', '#b8a4bf', '#98b8b8', '#aeb0b4', '#4c4f55', '#d6adad', '#b0c7b9', '#d1c4a2', '#b2bdd2', '#c8b8ce', '#afc9c9', '#cfd0d3'] };
+const BEACON_TERM = { well: '#000000', ink: '#ffffff', ansi: ['#3a3a3a', '#ff7070', '#4ee08a', '#ffe14d', '#78b4ff', '#ff8ce0', '#5ce6ff', '#e6e6e6', '#8a8a8a', '#ff9e9e', '#8af0b2', '#fff08a', '#a8ceff', '#ffb3ec', '#9af0ff', '#ffffff'] };
+const ZINE_TERM = { well: '#121016', ink: '#f2ecdf', ansi: ['#2c2833', '#ff4d5e', '#2fd07d', '#ffc233', '#3fa9f5', '#ff5cb8', '#5ee0e0', '#d6cfc2', '#5e5868', '#ff7a86', '#6ee6a4', '#ffd466', '#79c3f8', '#ff8ccd', '#93eded', '#fbf8f0'] };
+const BLUEPRINT_TERM = { well: '#081d36', ink: '#e4efff', ansi: ['#173a63', '#ff8a8a', '#6ee0b0', '#ffe17a', '#7fb8ff', '#d9a3ff', '#7fd6ff', '#c7d8ee', '#4a6d96', '#ffadad', '#9aebc9', '#ffeba8', '#a8d0ff', '#e6c2ff', '#aee6ff', '#ffffff'] };
+const NIGHT_SHIFT_TERM = { well: '#120e0b', ink: '#f0dcc0', ansi: ['#2e2620', '#e8695a', '#b5c46a', '#f0b84b', '#d69a6a', '#e08a9a', '#c9c08a', '#d9c6aa', '#5e5044', '#f28c7f', '#cbd68e', '#f6cd7a', '#e3b38c', '#eba8b5', '#dcd5a8', '#f8ead6'] };
+const KILN_TERM = { well: '#1a1310', ink: '#efe2d5', ansi: ['#33271f', '#f07a6a', '#a3b86c', '#e6b45a', '#8fb0b8', '#d495b0', '#8cbfa5', '#d0c0ae', '#66554a', '#f59c8f', '#bccb8f', '#efca85', '#adc6cc', '#e2b2c6', '#acd1bd', '#f6ede4'] };
 
 export const THEME_PACKS = [
   {
@@ -499,6 +519,334 @@ export const THEME_PACKS = [
           accent: '#78a9ff', accentFill: '#0f62fe', ok: '#42be65', warn: '#ff832b', fail: '#ff8389',
           hues: { blue: '#4589ff', teal: '#08bdba', amber: '#f1c21b', pink: '#ee5396', violet: '#a56eff', cyan: '#33b1ff', red: '#fa4d56', lime: '#42be65' },
           term: STEEL,
+        },
+      },
+    ],
+  },
+  {
+    id: 'lighthouse',
+    family: 'Lighthouse',
+    // Colour-blind safe for protan and deutan vision: every state on the blue–orange axis they keep, apart in lightness
+    // too. Its terminal draws green as blue and red as orange, so a diff reads.
+    credit: "agent-board's own · colour-blind safe (red–green) · hues after Paul Tol's vibrant scheme",
+    themes: [
+      {
+        id: 'lighthouse-light',
+        name: 'Lighthouse Light',
+        scheme: 'light',
+        palette: {
+          desk: '#eef1f5', tile: '#ffffff', panel: '#f6f8fa', border: '#d3dae3', text: '#121c2a', muted: '#4f5d6f',
+          accent: '#0b5fc4', ok: '#1f5aa6', warn: '#d4610d', fail: '#b3261e',
+          limited: '#3197cf', done: '#2e3f52', paused: '#7484a6',
+          stickies: { yellow: '#fff1a6', pink: '#ffd3e2', blue: '#cde6ff', green: '#d4efe9' },
+          hues: { blue: '#0b5fc4', teal: '#00897a', amber: '#d4610d', pink: '#d13d76', violet: '#6a5acd', cyan: '#2b97c9', red: '#c4300f', lime: '#8a9a1c' },
+          term: LIGHTHOUSE_TERM,
+        },
+      },
+      {
+        id: 'lighthouse-dark',
+        name: 'Lighthouse Dark',
+        scheme: 'dark',
+        palette: {
+          desk: '#0e151f', tile: '#16202d', panel: '#121b27', border: '#2a394c', text: '#e8eef5', muted: '#a2b2c4',
+          accent: '#5aa9ff', ok: '#4ba6e6', warn: '#ffa65c', fail: '#e0533a',
+          limited: '#a6e0f8', done: '#dfe5ec', paused: '#7f8ca0',
+          stickies: { yellow: '#ece08c', pink: '#f0bfd0', blue: '#b9d6f2', green: '#bfe0d8' },
+          hues: { blue: '#5aa9ff', teal: '#36b8a6', amber: '#f28a3d', pink: '#f07aa8', violet: '#a99cf2', cyan: '#8fd6f5', red: '#ff6e4f', lime: '#c9d65a' },
+          term: LIGHTHOUSE_TERM,
+        },
+      },
+    ],
+  },
+  {
+    id: 'reef',
+    family: 'Reef',
+    // Colour-blind safe for tritan vision: coral against teal, the red–cyan axis it keeps, in clear steps of lightness.
+    credit: "agent-board's own · colour-blind safe (blue–yellow)",
+    themes: [
+      {
+        id: 'reef-light',
+        name: 'Reef Light',
+        scheme: 'light',
+        palette: {
+          desk: '#f3f1f0', tile: '#ffffff', panel: '#f8f7f6', border: '#ddd6d4', text: '#1f1a1b', muted: '#5f5557',
+          accent: '#00727a', ok: '#00727a', warn: '#dd3d24', fail: '#8f1733',
+          limited: '#c25a84', done: '#2a9ea4', paused: '#767079',
+          stickies: { yellow: '#ffe9b8', pink: '#ffd0d6', blue: '#c9eef0', green: '#e4ecea' },
+          hues: { blue: '#00727a', teal: '#2a9ea4', amber: '#dd3d24', pink: '#c25a84', violet: '#8f1733', cyan: '#4fb3c2', red: '#b23a2a', lime: '#6f7d7e' },
+          term: REEF_TERM,
+        },
+      },
+      {
+        id: 'reef-dark',
+        name: 'Reef Dark',
+        scheme: 'dark',
+        palette: {
+          desk: '#121516', tile: '#1a1f20', panel: '#161a1b', border: '#2f3839', text: '#ebf0ef', muted: '#a7b3b2',
+          accent: '#4fd0c6', ok: '#3cc6ba', warn: '#ff6f52', fail: '#e2405e',
+          limited: '#f08cb2', done: '#9ae6df', paused: '#9a9ea3',
+          stickies: { yellow: '#eed9a8', pink: '#f0c0c6', blue: '#b6dde0', green: '#d2dcda' },
+          hues: { blue: '#3cc6ba', teal: '#9ae6df', amber: '#ff6f52', pink: '#f08cb2', violet: '#e2405e', cyan: '#62c6dc', red: '#ff9686', lime: '#a7b3b2' },
+          term: REEF_TERM,
+        },
+      },
+    ],
+  },
+  {
+    id: 'sage',
+    family: 'Sage',
+    // Calm: linen and moss, soft greens and clay.
+    credit: "agent-board's own · calm",
+    themes: [
+      {
+        id: 'sage-light',
+        name: 'Sage Light',
+        scheme: 'light',
+        palette: {
+          desk: '#eceee7', tile: '#f9faf6', panel: '#f2f4ee', border: '#d4d9cc', text: '#273025', muted: '#5a6656',
+          accent: '#47715a', ok: '#4e8665', warn: '#b9713a', fail: '#ad5550',
+          limited: '#a08a3e', done: '#5f8f86', paused: '#77808f',
+          stickies: { yellow: '#f3ecbf', pink: '#f1d9d6', blue: '#d6e4ea', green: '#dbe8d6' },
+          hues: { blue: '#47715a', teal: '#5f8f86', amber: '#b9713a', pink: '#b5708a', violet: '#7d6ea6', cyan: '#5d8fa8', red: '#ad5550', lime: '#8a9a4a' },
+          term: SAGE_TERM,
+        },
+      },
+      {
+        id: 'sage-dark',
+        name: 'Sage Dark',
+        scheme: 'dark',
+        palette: {
+          desk: '#181c19', tile: '#202621', panel: '#1c211d', border: '#323a33', text: '#dde3da', muted: '#a1ab9d',
+          accent: '#8fbb9f', ok: '#86b893', warn: '#d9a06a', fail: '#d98c84',
+          limited: '#cbb777', done: '#94c2b5', paused: '#97a2b0',
+          stickies: { yellow: '#ddd5a5', pink: '#dcc3c0', blue: '#bfcfd6', green: '#c4d4bf' },
+          hues: { blue: '#8fbb9f', teal: '#94c2b5', amber: '#d9a06a', pink: '#d6a2b4', violet: '#b2a6d6', cyan: '#8fb0c4', red: '#d98c84', lime: '#bcc781' },
+          term: SAGE_TERM,
+        },
+      },
+    ],
+  },
+  {
+    id: 'dusk',
+    family: 'Dusk',
+    // Calm: mist by day, dusk by night, low-saturation periwinkle and rose.
+    credit: "agent-board's own · calm",
+    themes: [
+      {
+        id: 'dusk-light',
+        name: 'Dusk Light',
+        scheme: 'light',
+        palette: {
+          desk: '#eceef4', tile: '#fafbfd', panel: '#f2f3f8', border: '#d6dae5', text: '#262a3a', muted: '#5a6075',
+          accent: '#5a5fa6', ok: '#4f86a0', warn: '#b87458', fail: '#ad5267',
+          limited: '#9c8650', done: '#5c907c', paused: '#7f849a',
+          stickies: { yellow: '#f1ead0', pink: '#f0dbe2', blue: '#dbe1f3', green: '#d9e9e2' },
+          hues: { blue: '#5a5fa6', teal: '#5c907c', amber: '#b87458', pink: '#ad6a98', violet: '#8a6fb8', cyan: '#4f86a0', red: '#ad5267', lime: '#8f9152' },
+          term: DUSK_TERM,
+        },
+      },
+      {
+        id: 'dusk-dark',
+        name: 'Dusk Dark',
+        scheme: 'dark',
+        palette: {
+          desk: '#1a1c26', tile: '#222431', panel: '#1e202b', border: '#343749', text: '#dcdfeb', muted: '#a0a5ba',
+          accent: '#a3a8e6', ok: '#87b6cc', warn: '#e0a48c', fail: '#e08d9f',
+          limited: '#d1bd86', done: '#93c4ae', paused: '#9ca1b8',
+          stickies: { yellow: '#dad3b8', pink: '#d9c3cb', blue: '#c2c9dc', green: '#c1d2ca' },
+          hues: { blue: '#a3a8e6', teal: '#93c4ae', amber: '#e0a48c', pink: '#d6a2c6', violet: '#c0a8e6', cyan: '#87b6cc', red: '#e08d9f', lime: '#c5c68a' },
+          term: DUSK_TERM,
+        },
+      },
+    ],
+  },
+  {
+    id: 'fog',
+    family: 'Fog',
+    // Low contrast: soft edges, its text a little past AA (about 5.6:1) and muted text just past it (about 4.9:1).
+    credit: "agent-board's own · low contrast",
+    themes: [
+      {
+        id: 'fog-light',
+        name: 'Fog Light',
+        scheme: 'light',
+        palette: {
+          desk: '#e6e5e1', tile: '#efeeea', panel: '#eae9e5', border: '#d9d7d1', text: '#5f5d57', muted: '#686660',
+          accent: '#566b92', ok: '#5f8a71', warn: '#ae7748', fail: '#ad6262',
+          limited: '#958351', done: '#5f8b8b', paused: '#7b8299',
+          stickies: { yellow: '#ece6c8', pink: '#ead9d8', blue: '#d9dfe8', green: '#d9e4dc' },
+          hues: { blue: '#566b92', teal: '#5f8b8b', amber: '#ae7748', pink: '#a66d8a', violet: '#7f72a3', cyan: '#5f8aa6', red: '#ad6262', lime: '#86904f' },
+          term: FOG_TERM,
+        },
+      },
+      {
+        id: 'fog-dark',
+        name: 'Fog Dark',
+        scheme: 'dark',
+        palette: {
+          desk: '#2a2b2e', tile: '#313236', panel: '#2e2f33', border: '#3c3e43', text: '#a9aaae', muted: '#9fa0a5',
+          accent: '#97a8c8', ok: '#8fb09c', warn: '#c7a07e', fail: '#c99393',
+          limited: '#bdae86', done: '#8fb2b2', paused: '#8a91a5',
+          stickies: { yellow: '#cfc9ad', pink: '#cfbfbe', blue: '#bfc5cf', green: '#bfcbc3' },
+          hues: { blue: '#97a8c8', teal: '#8fb2b2', amber: '#c7a07e', pink: '#c19cae', violet: '#aea4c8', cyan: '#94adc2', red: '#c99393', lime: '#b0b585' },
+          term: FOG_TERM,
+        },
+      },
+    ],
+  },
+  {
+    id: 'beacon',
+    family: 'Beacon',
+    // High contrast: text at AAA, and a focus ring of its own (deep blue on white, yellow on black).
+    credit: "agent-board's own · high contrast",
+    themes: [
+      {
+        id: 'beacon-light',
+        name: 'Beacon Light',
+        scheme: 'light',
+        palette: {
+          desk: '#ffffff', tile: '#ffffff', panel: '#f0f0f0', border: '#1a1a1a', text: '#000000', muted: '#333333',
+          accent: '#0036a8', ok: '#00703c', warn: '#b83c00', fail: '#b0001e',
+          limited: '#806000', done: '#005f99', paused: '#3d4a5c', focus: '#0036a8',
+          stickies: { yellow: '#fff36b', pink: '#ffc2dc', blue: '#b8dcff', green: '#b6f2c6' },
+          hues: { blue: '#0036a8', teal: '#00703c', amber: '#b83c00', pink: '#a3006b', violet: '#5a2ca0', cyan: '#005f99', red: '#b0001e', lime: '#4f6300' },
+          term: BEACON_TERM,
+        },
+      },
+      {
+        id: 'beacon-dark',
+        name: 'Beacon Dark',
+        scheme: 'dark',
+        palette: {
+          desk: '#000000', tile: '#0b0b0b', panel: '#161616', border: '#e6e6e6', text: '#ffffff', muted: '#dadada',
+          accent: '#7ab8ff', ok: '#4ee08a', warn: '#ffa04d', fail: '#ff7070',
+          limited: '#ffe14d', done: '#5cc8ff', paused: '#c0ccdc', focus: '#ffd400',
+          stickies: { yellow: '#fff36b', pink: '#ffc2dc', blue: '#b8dcff', green: '#b6f2c6' },
+          hues: { blue: '#7ab8ff', teal: '#4ee08a', amber: '#ffa04d', pink: '#ff8ce0', violet: '#c3a6ff', cyan: '#5cc8ff', red: '#ff7070', lime: '#d4f05c' },
+          term: BEACON_TERM,
+        },
+      },
+    ],
+  },
+  {
+    id: 'zine',
+    family: 'Zine',
+    // Fluoro pink and blue on newsprint.
+    credit: "agent-board's own · fluoro pink and blue on newsprint",
+    themes: [
+      {
+        id: 'zine-light',
+        name: 'Zine Light',
+        scheme: 'light',
+        palette: {
+          desk: '#efe9dc', tile: '#fbf8f0', panel: '#f4efe3', border: '#d8cfbb', text: '#1d1a33', muted: '#575170',
+          accent: '#c4127a', accentFill: '#ff48b0', ok: '#0070b8', warn: '#e0531a', fail: '#d41c3d',
+          limited: '#b07800', done: '#00915a', paused: '#69667c',
+          stickies: { yellow: '#ffe94f', pink: '#ffb3d9', blue: '#9fd8ff', green: '#9ff0c2' },
+          hues: { blue: '#ff48b0', teal: '#0070b8', amber: '#e0531a', pink: '#00a95c', violet: '#7a4fd0', cyan: '#0aa0c8', red: '#d41c3d', lime: '#a7b800' },
+          term: ZINE_TERM,
+        },
+      },
+      {
+        id: 'zine-dark',
+        name: 'Zine Dark',
+        scheme: 'dark',
+        palette: {
+          desk: '#141218', tile: '#1c1a21', panel: '#18161d', border: '#36313f', text: '#f4efe3', muted: '#b3acbb',
+          accent: '#ff6cc0', accentFill: '#ff48b0', ok: '#3fa9f5', warn: '#ff7a3d', fail: '#ff4d5e',
+          limited: '#ffc233', done: '#2fd07d', paused: '#a29db0',
+          stickies: { yellow: '#ffe94f', pink: '#ffb3d9', blue: '#9fd8ff', green: '#9ff0c2' },
+          hues: { blue: '#ff48b0', teal: '#3fa9f5', amber: '#ff7a3d', pink: '#2fd07d', violet: '#a88cff', cyan: '#5ee0e0', red: '#ff4d5e', lime: '#d4e04a' },
+          term: ZINE_TERM,
+        },
+      },
+    ],
+  },
+  {
+    id: 'blueprint',
+    family: 'Blueprint',
+    // White lines on blueprint blue, or blue ink on drafting paper.
+    credit: "agent-board's own · a drawing office",
+    themes: [
+      {
+        id: 'blueprint-light',
+        name: 'Blueprint Light',
+        scheme: 'light',
+        palette: {
+          desk: '#edf2f8', tile: '#ffffff', panel: '#f4f7fb', border: '#b9cbe0', text: '#0c2747', muted: '#45617f',
+          accent: '#1557b0', ok: '#11795a', warn: '#c95a14', fail: '#bf2c38',
+          limited: '#8e6c00', done: '#2a6fb0', paused: '#627590',
+          stickies: { yellow: '#fff3b0', pink: '#ffd6dc', blue: '#d3e6ff', green: '#d2f0e2' },
+          hues: { blue: '#1557b0', teal: '#11795a', amber: '#c95a14', pink: '#b8467f', violet: '#6a4fc0', cyan: '#1d8bb5', red: '#bf2c38', lime: '#6e8a14' },
+          term: BLUEPRINT_TERM,
+        },
+      },
+      {
+        id: 'blueprint-dark',
+        name: 'Blueprint Dark',
+        scheme: 'dark',
+        palette: {
+          desk: '#0d2a4a', tile: '#123459', panel: '#0f2f52', border: '#2f5c8c', text: '#eef5ff', muted: '#aec8e8',
+          accent: '#7fd6ff', ok: '#6ee0b0', warn: '#ffb05c', fail: '#ff8f8f',
+          limited: '#ffe17a', done: '#a8d0ff', paused: '#a4b8d0',
+          stickies: { yellow: '#f0e3a0', pink: '#f0c6cc', blue: '#c3d6f0', green: '#c2e0d2' },
+          hues: { blue: '#7fd6ff', teal: '#6ee0b0', amber: '#ffb05c', pink: '#ff9ccc', violet: '#c2a8ff', cyan: '#a8d0ff', red: '#ff8f8f', lime: '#d6ea7a' },
+          term: BLUEPRINT_TERM,
+        },
+      },
+    ],
+  },
+  {
+    id: 'night-shift',
+    family: 'Night Shift',
+    // Dark only: amber light and no blue, for the overnight run.
+    credit: "agent-board's own · amber, no blue",
+    themes: [
+      {
+        id: 'night-shift',
+        name: 'Night Shift',
+        scheme: 'dark',
+        palette: {
+          desk: '#16120e', tile: '#201a15', panel: '#1b1612', border: '#3a3027', text: '#f2dfc4', muted: '#bba487',
+          accent: '#f0a84b', ok: '#b2c46a', warn: '#ff7f52', fail: '#ef5f5f',
+          limited: '#e6c36a', done: '#c9c08a', paused: '#a6957f',
+          stickies: { yellow: '#e8cf8a', pink: '#e2b3a8', blue: '#d6c3a8', green: '#cfd0a0' },
+          hues: { blue: '#f0a84b', teal: '#b2c46a', amber: '#ff7f52', pink: '#e08a9a', violet: '#d3a2c0', cyan: '#c9c08a', red: '#ef5f5f', lime: '#d69a6a' },
+          term: NIGHT_SHIFT_TERM,
+        },
+      },
+    ],
+  },
+  {
+    id: 'kiln',
+    family: 'Kiln',
+    // Fired clay, olive and ochre.
+    credit: "agent-board's own · fired clay",
+    themes: [
+      {
+        id: 'kiln-light',
+        name: 'Kiln Light',
+        scheme: 'light',
+        palette: {
+          desk: '#f2ebe2', tile: '#fdf9f4', panel: '#f7f1e9', border: '#e0d2c1', text: '#2d1f18', muted: '#6a5647',
+          accent: '#a5462a', ok: '#5b7d34', warn: '#cc5f1c', fail: '#ab2626',
+          limited: '#987320', done: '#3f7f6a', paused: '#857a72',
+          stickies: { yellow: '#f6e3a6', pink: '#f1cfc4', blue: '#d5e2e4', green: '#dde6c8' },
+          hues: { blue: '#a5462a', teal: '#3f7f6a', amber: '#cc5f1c', pink: '#a8506e', violet: '#76609a', cyan: '#4f8091', red: '#ab2626', lime: '#7a8a2a' },
+          term: KILN_TERM,
+        },
+      },
+      {
+        id: 'kiln-dark',
+        name: 'Kiln Dark',
+        scheme: 'dark',
+        palette: {
+          desk: '#1d1613', tile: '#271e1a', panel: '#221a16', border: '#3f322a', text: '#f0e4d8', muted: '#bba693',
+          accent: '#e8875e', ok: '#a3b86c', warn: '#f29a4f', fail: '#f07a6a',
+          limited: '#d9b86a', done: '#8cbfa5', paused: '#ab9e94',
+          stickies: { yellow: '#e2cf98', pink: '#dcbcb2', blue: '#c1ced0', green: '#c9d2b4' },
+          hues: { blue: '#e8875e', teal: '#8cbfa5', amber: '#f29a4f', pink: '#d495b0', violet: '#b4a0d6', cyan: '#8fb0b8', red: '#f07a6a', lime: '#bccb6f' },
+          term: KILN_TERM,
         },
       },
     ],

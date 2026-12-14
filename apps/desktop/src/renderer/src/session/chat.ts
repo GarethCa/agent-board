@@ -1,4 +1,4 @@
-import type { Agent, AgentState, ChatEntry, MessageSender, TranscriptChunk } from '@agent-board/daemon/protocol';
+import type { Agent, AgentState, ChatEntry, MessageSender, PressMessage, TranscriptChunk } from '@agent-board/daemon/protocol';
 
 /** The most entries the chat view shows: the latest. Earlier ones are only in the terminal. */
 export const MAX_SHOWN_ENTRIES = 500;
@@ -39,8 +39,11 @@ export interface SubagentMessage {
  */
 export type ChatItem =
   | { kind: 'assistant' | 'notice'; key: string; text: string; at?: string }
-  /** `from` names the agent a message came from (ADR-0023); a message without one is the user's. */
-  | { kind: 'user'; key: string; text: string; from?: MessageSender; at?: string }
+  /**
+   * `from` names the agent a message came from (ADR-0023); a message without one is the user's, and `press` one they
+   * sent by pressing a button of the agent's review page.
+   */
+  | { kind: 'user'; key: string; text: string; from?: MessageSender; press?: PressMessage; at?: string }
   | { kind: 'thinking'; key: string; text: string; ms?: number; at?: string }
   | { kind: 'compacted'; key: string; at?: string }
   | { kind: 'interrupted'; key: string; stopped?: ToolCall; at?: string }
@@ -124,7 +127,14 @@ export function chatItems(entries: readonly ChatEntry[]): ChatItem[] {
           break;
         }
         if (entry.kind === 'user') {
-          items.push({ kind: 'user', key: `user-${index}`, text: entry.text, ...(entry.from === undefined ? {} : { from: entry.from }), ...stamp(entry.at) });
+          items.push({
+            kind: 'user',
+            key: `user-${index}`,
+            text: entry.text,
+            ...(entry.from === undefined ? {} : { from: entry.from }),
+            ...(entry.press === undefined ? {} : { press: entry.press }),
+            ...stamp(entry.at),
+          });
           break;
         }
         items.push({ kind: entry.kind, key: `${entry.kind}-${index}`, text: entry.text, ...stamp(entry.at) });

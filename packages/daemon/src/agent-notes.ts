@@ -49,6 +49,20 @@ const LOOKS: readonly Look[] = [
 const CHROME_WIDTH = AGENT_NOTE_FACE_WIDTH + 27;
 const CHROME_HEIGHT = 70;
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/;
+/**
+ * The "You asked" line over an answer's text, in either look: the document's letters at its smaller size (10.5 of 12 px),
+ * a line of 15.5 px and 6 px above, rounded up.
+ */
+const ASKED_LOOK: Look = { ...LOOKS[0]!, width: (char) => LOOKS[0]!.width(char) * 0.9, shown: (line) => line, lineHeight: 15.5 };
+const ASKED_TOP = 6;
+/** An answer's suggested-edits bar: its rule, padding and one line of 10.5 px, rounded up. */
+const EDITS_HEIGHT = 30;
+
+/** What a note shows besides its text: the question it answers, and how many edits it suggests. */
+export interface AgentNoteExtras {
+  asked?: string;
+  edits?: number;
+}
 
 /**
  * How many lines `text` takes `room` px wide in `look`: broken between words, and a word too long for a line anywhere
@@ -94,8 +108,15 @@ export function agentNoteData(author: AgentNoteAuthor, text: string, more: Pick<
  * The size a new agent note of `text` starts at, `width` wide: tall enough to show all its text whichever way the board
  * draws it, and no shorter than `least`. Past `MAX_AGENT_NOTE_HEIGHT` it scrolls. With a line budget (`lines`, as its
  * agent asked), it is as tall as that many lines, as the board draws it, and no shorter than the least it can be resized to.
+ * An answer's "You asked" line and its suggested-edits bar (`extras`) take room of their own, as the board draws them.
  */
-export function agentNoteSize(text: string, width = AGENT_NOTE_SIZE.width, least = AGENT_NOTE_SIZE.height, lines?: number | null): { width: number; height: number } {
+export function agentNoteSize(
+  text: string,
+  width = AGENT_NOTE_SIZE.width,
+  least = AGENT_NOTE_SIZE.height,
+  lines?: number | null,
+  extras: AgentNoteExtras = {},
+): { width: number; height: number } {
   const rows = text.split('\n');
   const budgeted = typeof lines === 'number' && lines > 0;
   const body = Math.max(
@@ -117,7 +138,9 @@ export function agentNoteSize(text: string, width = AGENT_NOTE_SIZE.width, least
       return look.inset.down + (budgeted ? Math.min(height, lines * look.lineHeight) : height);
     }),
   );
+  const asked = extras.asked === undefined ? 0 : ASKED_TOP + wrappedLines(`You asked: “${extras.asked}”`, width - CHROME_WIDTH, ASKED_LOOK) * ASKED_LOOK.lineHeight;
+  const edits = (extras.edits ?? 0) > 0 ? EDITS_HEIGHT : 0;
   const floor = budgeted ? Math.min(least, MIN_AGENT_NOTE_SIZE.height) : least;
-  const height = Math.min(MAX_AGENT_NOTE_HEIGHT, Math.max(floor, Math.ceil(CHROME_HEIGHT + body)));
+  const height = Math.min(MAX_AGENT_NOTE_HEIGHT, Math.max(floor, Math.ceil(CHROME_HEIGHT + body + asked + edits)));
   return { width, height };
 }

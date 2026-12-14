@@ -64,13 +64,13 @@ const EXTRAS: Record<GalleryState, { harness: Harness; name: string } & Partial<
   'rate-limited': {
     harness: 'claude',
     name: 'Review the diff',
-    schedule: { clockId: 'clock-1', cron: '@daily', prompt: 'Review the diff', enabled: false, nextRunAt: null, lastRun: null, hibernates: false },
+    schedule: { clockId: 'clock-1', cron: '@daily', prompt: 'Review the diff', enabled: false, nextRunAt: null, lastRun: null, hibernates: false, startsFresh: false },
   },
   failed: { harness: 'codex', name: 'Migrate the schema', notice: 'Its process crashed (exit code 1).' },
   scheduled: {
     harness: 'claude',
     name: 'Triage new issues',
-    schedule: { clockId: 'clock-1', cron: '0 9 * * *', prompt: 'Triage new issues', enabled: true, nextRunAt: NEXT_RUN, lastRun: null, hibernates: false },
+    schedule: { clockId: 'clock-1', cron: '0 9 * * *', prompt: 'Triage new issues', enabled: true, nextRunAt: NEXT_RUN, lastRun: null, hibernates: false, startsFresh: false },
   },
   // Stopped as it entered its state, so its line's time reads the same whenever the gallery is shown.
   'stopped-by-restart': { harness: 'codex', name: 'Port the scheduler', endedAt: new Date(Date.now() - 3 * 60_000).toISOString() },
@@ -198,7 +198,7 @@ const CROWDED: Agent = {
     { number: 215, title: 'Movable sessions, part two', url: '', state: 'open', checks: 'failing' },
     { number: 216, title: 'Movable sessions, part three', url: '', state: 'draft', checks: 'pending' },
   ],
-  schedule: { clockId: 'clock-1', cron: '0 9 * * 2', prompt: 'Follow up', enabled: true, nextRunAt: NEXT_RUN, lastRun: null, hibernates: false },
+  schedule: { clockId: 'clock-1', cron: '0 9 * * 2', prompt: 'Follow up', enabled: true, nextRunAt: NEXT_RUN, lastRun: null, hibernates: false, startsFresh: false },
 };
 
 /**
@@ -222,7 +222,7 @@ const CROWDED_ORCHESTRATOR: Agent = {
     { number: 215, title: 'Movable sessions, part two', url: '', state: 'open', checks: 'failing' },
     { number: 216, title: 'Movable sessions, part three', url: '', state: 'draft', checks: 'pending' },
   ],
-  schedule: { clockId: 'clock-1', cron: '0 9 * * 2', prompt: 'Follow up', enabled: true, nextRunAt: NEXT_RUN, lastRun: null, hibernates: false },
+  schedule: { clockId: 'clock-1', cron: '0 9 * * 2', prompt: 'Follow up', enabled: true, nextRunAt: NEXT_RUN, lastRun: null, hibernates: false, startsFresh: false },
   plan: { id: 'plan', version: 3, title: 'Cut the release', format: 'markdown', presentedAt: JUST_NOW, expiresAt: null, left: true, decision: null, author: 'agent' } as PlanSummary,
   docs: [
     { id: 'doc-1', sessionId: 'gallery-crowded-orchestrator', path: '/docs/a.md', title: 'Status', format: 'markdown', version: 1, writtenAt: AT, writtenBy: 'agent' },

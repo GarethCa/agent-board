@@ -1,0 +1,88 @@
+// Xcode's simulators as the daemon last said, shared by every simulator tile and add menu in the window: one list as
+// the first of them starts and each time the window comes back, one subscription to the daemon's changes while any is
+// drawn.
+import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react';
+import type { SimulatorsState } from '@agent-board/daemon/protocol';
+
+let simulators: SimulatorsState | null = null;
+const listeners = new Set<() => void>();
+let stopHearing: (() => void) | undefined;
+
+function set(next: SimulatorsState): void {
+  simulators = next;
+  for (const listener of listeners) listener();
+}
+
+let listing: Promise<SimulatorsState | null> | undefined;
+
+/**
+ * Lists the simulators again (a menu opening, say: one booted from Xcode isn't announced), and answers them; null if the
+ * daemon couldn't. An ask while a list is on its way shares it: the window shown and focused at once lists once.
+ */
+export function refreshSimulators(): Promise<SimulatorsState | null> {
+  listing ??= window.agentBoard.simulators
+    .list()
+    .then(
+      (listed) => {
+        set(listed);
+        return listed;
+      },
+      () => null,
+    )
+    .finally(() => {
+      listing = undefined;
+    });
+  return listing;
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  if (stopHearing === undefined) {
+    // A device booted or shut down from Xcode or `simctl` isn't announced: the list is made again as the window comes back.
+    const onShown = () => {
+      if (document.visibilityState === 'visible') void refreshSimulators();
+    };
+    const stopChanges = window.agentBoard.simulators.onChanged((event) => set(event.simulators));
+    document.addEventListener('visibilitychange', onShown);
+    window.addEventListener('focus', onShown);
+    stopHearing = () => {
+      stopChanges();
+      document.removeEventListener('visibilitychange', onShown);
+      window.removeEventListener('focus', onShown);
+    };
+    void refreshSimulators();
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size > 0) return;
+    stopHearing?.();
+    stopHearing = undefined;
+  };
+}
+
+/** The simulators, kept current while drawn: null till the first list comes. */
+export function useSimulators(): SimulatorsState | null {
+  return useSyncExternalStore(subscribe, () => simulators);
+}
+
+/**
+ * Whether `element` is on the screen now: in the window's view (not panned or zoomed off it) and the window not hidden.
+ * A screen streamed while nobody can see it costs a core and a busy network, so a tile asks for it only while this holds.
+ */
+export function useOnScreen(element: RefObject<HTMLElement | null>): boolean {
+  const [inView, setInView] = useState(false);
+  const [shown, setShown] = useState(() => document.visibilityState === 'visible');
+  useEffect(() => {
+    const onVisibility = () => setShown(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+  useEffect(() => {
+    const target = element.current;
+    if (target === null) return;
+    const observer = new IntersectionObserver((entries) => setInView(entries.some((entry) => entry.isIntersecting)));
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [element]);
+  return inView && shown;
+}

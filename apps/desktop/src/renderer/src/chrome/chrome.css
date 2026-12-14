@@ -423,6 +423,19 @@
   height: var(--icon-xs);
 }
 
+/* The top bar's Paused pill, after the board's name: the stopped tone, as a paused agent's resume waits. */
+.board-menu-paused-pill {
+  border-radius: var(--radius-pill);
+  background: var(--state-stopped-by-restart-soft);
+  color: var(--state-stopped-by-restart-ink);
+  font-size: var(--font-size-xs);
+}
+
+.board-menu-paused-pill svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
 .board-menu-board-row[data-paused] .board-dot {
   opacity: 0.5;
 }
@@ -595,6 +608,47 @@
 .board-settings-path[data-none] {
   color: var(--muted);
   font-family: var(--font-sans);
+}
+
+/* New board: its default repo picker (the one New agent has), with its ×, and the suggested icon above the colours. */
+.new-board-place {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.new-board-optional {
+  color: var(--muted);
+  font-weight: var(--weight-regular);
+}
+
+.new-board-place-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.new-board-place-row .repo-field-button {
+  flex: 1;
+}
+
+.new-board-place-row .repo-field-name[data-none] {
+  color: var(--muted);
+  font-weight: var(--weight-regular);
+}
+
+.new-board-look {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+/* Every colour of the palette on one row, under the icon. */
+.new-board-look .board-settings-colors {
+  flex-wrap: nowrap;
 }
 
 /* Quick settings: a segmented control and switches, one per row, each label at the leading edge. */
@@ -925,9 +979,10 @@
 }
 
 /*
- * While the top row's folds are measured (chrome-folds.ts), the right island takes its widest form, so the folds don't
- * change as something comes to need you: the pill as wide as its widest words, and an empty count badge on the pill and
- * the Captain button. Otherwise the pill fits its words and a count of none shows no badge.
+ * While the toolbar's place is measured (chrome-folds.ts), the right island takes its widest form, so the toolbar
+ * stays put as something comes to need you wherever the row has room for that: the pill as wide as its widest words,
+ * and an empty count badge on the pill and the Captain button. Otherwise the pill fits its words and a count of none
+ * shows no badge.
  */
 .board[data-folds~='widest'] .needs-you-words {
   display: inline-grid;
@@ -2401,10 +2456,11 @@
   clip-path: inset(50%);
 }
 
-/* First Find's key hint gives way (the magnifier stays), then the app's mark and the repo chip, as decoration; the
-   board's name stays. */
+/* First the repo chip gives way, then Find's key hint (the magnifier stays), then the app's mark; the board's name
+   stays. */
+.board[data-folds~='repo'] .board-menu-repo,
 .board[data-folds~='hint'] .board-menu-find .ui-kbd,
-.board[data-folds~='mark'] :is(.board-menu-logo-button, .board-menu-repo) {
+.board[data-folds~='mark'] .board-menu-logo-button {
   display: none;
 }
 
@@ -2934,6 +2990,19 @@
   width: var(--size-dialog-wide);
 }
 
+/* The paused bar and the top bar's Paused pill in the gallery (BoardsGallery.tsx): in the page, not over a board. */
+.pause-board-gallery-paused {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.pause-board-gallery-paused .paused-bar {
+  position: static;
+  translate: none;
+}
+
 /* The Boards home drawn open in the gallery (BoardsGallery.tsx). */
 .boards-home-gallery {
   padding: var(--space-6);
@@ -3049,18 +3118,28 @@
   stroke-width: 2px;
 }
 
-/* A paused board's map, veiled, saying how many agents rest on it. */
+/* A paused board's map, veiled, with a pill saying how many agents rest on it. */
 .boards-home-veil {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+.boards-home-veil-pill {
+  display: inline-flex;
+  align-items: center;
   gap: var(--space-1);
-  background: color-mix(in srgb, var(--sunken) 80%, transparent);
-  color: var(--text-soft);
+  padding: var(--space-1) var(--space-2-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  box-shadow: var(--shadow-raised);
+  color: var(--state-stopped-by-restart-ink);
   font-size: var(--font-size-xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-bold);
 }
 
 /* An empty board's map says so, rather than look not loaded yet. */
@@ -3075,8 +3154,8 @@
 }
 
 .boards-home-veil svg {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
+  width: var(--icon-xs);
+  height: var(--icon-xs);
 }
 
 .boards-home-card-head {
@@ -3112,9 +3191,19 @@
   opacity: 0.5;
 }
 
-.boards-home-paused svg {
-  width: var(--icon-xs);
-  height: var(--icon-xs);
+/* A paused card's Resume, over its head's end, where its count would be: the room it keeps is the same size, a tag's height as the Paused tag was. */
+.boards-home-resume-room {
+  width: var(--size-board-resume);
+  height: var(--size-tag);
+}
+
+.boards-home-resume.ui-button {
+  position: absolute;
+  top: calc(var(--size-board-map) + var(--space-1-5));
+  right: var(--space-3);
+  justify-content: center;
+  width: var(--size-board-resume);
+  height: var(--size-tag);
 }
 
 .boards-home-count {
@@ -3223,4 +3312,37 @@
 .boards-home-new svg {
   width: var(--icon-md);
   height: var(--icon-md);
+}
+
+/*
+ * The one-time hint that there can be more than one board: a toast under the top-left island, by the board's name,
+ * which pulses softly once while it is up (held still with reduced motion).
+ */
+.boards-hint {
+  position: absolute;
+  top: calc(var(--island-inset) + var(--island-height) + var(--space-2) + var(--toolbar-row, 0px));
+  left: var(--island-start);
+  z-index: var(--layer-notice);
+}
+
+/* Under a paused board's bar, which holds this spot while the board is paused, as the restart banner goes. */
+.board:has(> .paused-bar) > .boards-hint {
+  top: calc(var(--island-inset) + var(--island-height) + var(--space-2) + var(--toolbar-row, 0px) + var(--size-paused-bar) + var(--space-2));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .board-menu .board-menu-board[data-pulse] {
+    animation: board-name-pulse var(--motion-pulse) var(--ease-in-out) 1;
+  }
+}
+
+@keyframes board-name-pulse {
+  0%,
+  100% {
+    box-shadow: none;
+  }
+
+  50% {
+    box-shadow: var(--shadow-pulse);
+  }
 }

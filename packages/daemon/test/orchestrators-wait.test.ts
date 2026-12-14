@@ -81,6 +81,7 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
       queueAfterTurn: () => {
         throw new Error('not here');
       },
+      deliveryOf: () => undefined,
       dropNotices: () => 0,
       deliverAfterTurn: () => {},
       restedWith: () => undefined,
@@ -180,7 +181,10 @@ describe('waiting for the turn an orchestrator caused', () => {
     const kept: string[] = [];
     const { handlers } = host(undefined, {
       answer: () => Promise.resolve({ userTyping: true }),
-      queueAfterTurn: (sessionId, item) => void kept.push(`${sessionId}: ${item.text}`),
+      queueAfterTurn: (sessionId, item) => {
+        kept.push(`${sessionId}: ${item.text}`);
+        return {};
+      },
     });
     const sent = await handlers['orchestrator.send']({ token: 'me-token', sessionId: 'worker', text: 'continue' }, {});
     expect(sent).toMatchObject({ delivery: 'queued-while-typing' });

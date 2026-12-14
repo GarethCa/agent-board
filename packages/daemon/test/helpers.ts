@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterAll, onTestFinished, vi } from 'vitest';
 import { createMemoryCredentialStore } from '@agent-board/tracker/testing';
 import { startDaemon, type Daemon, type DaemonOptions } from '../src/daemon.ts';
-import { connectDaemon, type DaemonClient } from '../src/client.ts';
+import { connectDaemon, DAEMON_RETRY, type DaemonClient } from '../src/client.ts';
 import { BOARD_SESSION_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV, BOARD_ZONE_ENV } from '../src/board-env.ts';
 import { HOOK_TOKEN_ENV, HOOK_URL_ENV, type CliLauncher } from '../src/hook-forwarder.ts';
 import { hashToken } from '../src/tokens.ts';
@@ -20,6 +20,16 @@ import { daemonPaths } from '../src/paths.ts';
 
 /** What an agent's tile takes up on the board. */
 export const tileOf = (agent: Pick<Agent, 'position'>): Rect => ({ ...agent.position!, ...AGENT_TILE_SIZE });
+
+/**
+ * Makes the CLI and MCP sessions give up on a missing daemon at once, for the rest of the test, rather than wait out
+ * their retry budget: for a test where none will come.
+ */
+export function retryNone(): void {
+  const saved = { ...DAEMON_RETRY };
+  DAEMON_RETRY.budgetMs = 0;
+  onTestFinished(() => void Object.assign(DAEMON_RETRY, saved));
+}
 
 /** A fresh data dir, removed when the test ends. */
 export function tempDataDir(): string {
@@ -231,6 +241,9 @@ function testDaemonOptions(): Omit<DaemonOptions, 'dataDir'> {
     pullRequestPollMs: 0,
     // Brings back nothing a restart stopped unless a test wants it to: most restart a daemon to see what stopped.
     resumeAfterRestart: false,
+    // Never Xcode's own simctl, which would list (and could boot) the Mac's real simulators: no simulators at all,
+    // unless a test gives fakes.
+    simulators: { platform: 'linux' },
   };
 }
 
@@ -279,6 +292,12 @@ export function insertFakeSession(dataDir: string, session: { id: string; hookTo
   };
 }
 
+/**
+ * `text` with the delivery key taken out of each sender mark (`⟨send from lead · agent:ab12 · #3f9a⟩` reads
+ * `⟨send from lead · agent:ab12⟩`): a key is random, so a test compares what was typed without it.
+ */
+export const unkeyed = (text: string) => text.replace(/ · #[A-Za-z0-9_-]{1,64}⟩/g, '⟩');
+
 /** Records a client's events, and waits for conditions on them. */
 export function recordEvents(client: DaemonClient) {
   const events: DaemonEvent[] = [];
@@ -322,11 +341,14 @@ export function recordEvents(client: DaemonClient) {
       if (!check()) waiters.add(check);
     });
 
-  const screenText = (sessionId: string) => texts.get(sessionId) ?? '';
+  /** What it showed, delivery keys left out of the sender marks (see `unkeyed`); `rawScreenText` keeps them. */
+  const rawScreenText = (sessionId: string) => texts.get(sessionId) ?? '';
+  const screenText = (sessionId: string) => unkeyed(rawScreenText(sessionId));
 
   return {
     events,
     screenText,
+    rawScreenText,
     /** Resolves with the first event, seen or still to come, that matches; with `since`, from the `since`th event on. */
     async waitFor<E extends DaemonEvent>(match: (event: DaemonEvent) => event is E, since = 0): Promise<E> {
       const found = () => events.slice(since).find(match);
@@ -368,4 +390,13 @@ export function sendLogLines(logs: readonly string[], sessionId: string): string
     if (match !== null) lines.set(match[1]!, [...(lines.get(match[1]!) ?? []), `${match[2]}: ${match[3]}`]);
   }
   return [...lines.values()];
+}
+
+/** A flow board `id` (kind `flow`, last in the list) in a migrated database, for intake flows to be made on. */
+export function insertFlowBoard(db: DatabaseSync, id = 'fb', name = 'Intake'): string {
+  db.prepare(
+    `INSERT INTO boards (id, name, color, position, created_at, owner, kind)
+     VALUES (?, ?, '#0ca678', (SELECT coalesce(max(position) + 1, 0) FROM boards), '2026-11-29T09:00:00.000Z', (SELECT id FROM install), 'flow')`,
+  ).run(id, name);
+  return id;
 }

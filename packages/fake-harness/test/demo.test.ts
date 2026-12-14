@@ -185,6 +185,77 @@ describe('demo scenarios on the fake claude', () => {
     expect(finals()[0]).toMatch(/^show_doc \{"path":"docs\/migration\.md","plan":true,"on_board":true\}/);
   });
 
+  it('demo-ask: pins three fixes to the sketch and suggests a cleaner layout beside it, past its note', async () => {
+    const nodes = [
+      { id: 'n1', kind: 'shape', text: 'Electron app', x: 0, y: 40, width: 180, height: 72 },
+      { id: 'n2', kind: 'shape', text: 'daemon?', x: 300, y: 0, width: 170, height: 120 },
+      { id: 'n3', kind: 'shape', text: 'agents', x: 30, y: 260, width: 160, height: 84 },
+      { id: 'n4', kind: 'shape', text: 'board', x: 300, y: 290, width: 150, height: 70 },
+      { id: 'n5', kind: 'shape', text: 'codex', x: 520, y: 170, width: 120, height: 64 },
+    ];
+    const prompt = ['Review this architecture', '', '- The picture: `/nowhere/selection.png`', '', '```json', JSON.stringify({ nodes, edges: [] }), '```', '', 'End with agent-board-suggestions.'].join('\n');
+    await runFake('claude', { scenario: 'demo-ask', args: ['-p', '--settings', settings(), prompt] });
+
+    const answer = finals()[0]!;
+    expect(answer).toMatch(/^\*\*3 fixes, and a cleaner layout\*\*\n\n1\. /);
+    const suggestions = JSON.parse(/```agent-board-suggestions\n(.*)\n```$/.exec(answer)![1]!) as { title: string; shapes: { id: string; shape: string; x: number }[]; arrows: { from: string; to: string }[] }[];
+    expect(suggestions.map((each) => each.title)).toEqual(['Agents report to the daemon', 'Add a store', 'The daemon runs Codex', 'Cleaner layout']);
+    // The app drops a shape of a kind it doesn't know, and an arrow whose end is neither a node nor one of its own shapes.
+    expect(suggestions.map((each) => each.shapes.map((shape) => shape.shape))).toEqual([[], ['database'], [], ['browser', 'server', 'database', 'service', 'service']]);
+    for (const { shapes, arrows } of suggestions) {
+      const ends = new Set([...nodes.map((node) => node.id), ...shapes.map((shape) => shape.id)]);
+      for (const { from, to } of arrows) expect([ends.has(from), ends.has(to)]).toEqual([true, true]);
+    }
+    expect(suggestions[3]!.arrows.map(({ from, to }) => `${from}>${to}`)).toEqual(['app>daemon', 'daemon>store', 'daemon>claude', 'daemon>codex']);
+    expect(suggestions[0]!.arrows).toEqual([{ from: 'n3', to: 'n2', label: 'hooks' }]);
+    expect(suggestions[2]!.arrows).toEqual([{ from: 'n2', to: 'n5', label: 'runs' }]);
+    // The note (48 + 272) and its tile (320) go right of the sketch, which ends at 640: the layout starts past them.
+    expect(Math.min(...suggestions[3]!.shapes.map((shape) => shape.x))).toBeGreaterThan(640 + 48 + 320);
+  });
+
+  it('demo-ask: adds the MCP server and git worktrees to the accepted layout with the board tools when asked', async () => {
+    const server = join(import.meta.dirname, 'fixtures', 'mcp', 'shapes-server.mjs');
+    const config = { mcpServers: { 'agent-board': { type: 'stdio', command: process.execPath, args: [server] } } };
+    const { child, done } = startFake('claude', { scenario: 'demo-ask', args: ['--settings', settings(), '--mcp-config', JSON.stringify(config), 'Review this architecture'] });
+
+    await untilEvents(recorder, 'Stop', 1);
+    child.stdin.end('Looks good, but add the MCP server and git worktrees\n');
+    const result = await done;
+
+    expect(result.code).toBe(0);
+    expect(finals()[1]).toBe('Added both: the **MCP server** agents work the board through, and the **git worktrees** each one works in.');
+    expect(result.stdout).toContain('add_shape {"shape":"component","text":"MCP server","near":"item:a1","side":"left"}');
+    expect(result.stdout).toContain('add_shape {"shape":"multi-document","text":"Git worktrees","near":"item:a2","side":"below"}');
+    for (const call of ['{"from":"item:a2","to":"item:b1","label":"board tools"}', '{"from":"item:b1","to":"item:a1"}', '{"from":"item:a2","to":"item:b2","label":"works in"}', '{"from":"item:a3","to":"item:b2","label":"works in"}']) {
+      expect(result.stdout).toContain(`connect ${call}`);
+    }
+  });
+
+  it('demo-ask: says it cannot reach the board when asked to add to it without the board tools', async () => {
+    const { child, done } = startFake('claude', { scenario: 'demo-ask', args: ['--settings', settings(), 'Review this architecture'] });
+
+    await untilEvents(recorder, 'Stop', 1);
+    child.stdin.end('Looks good, but add the MCP server and git worktrees\n');
+    const result = await done;
+
+    expect(result.code).toBe(0);
+    expect(finals()[1]).toBe("I can't reach the board to add to it.");
+  });
+
+  it('demo-ask: asks for the cleaner layout first when the board has none to add to', async () => {
+    const server = join(import.meta.dirname, 'fixtures', 'mcp', 'shapes-server.mjs');
+    const config = { mcpServers: { 'agent-board': { type: 'stdio', command: process.execPath, args: [server], env: { SHAPES_EMPTY_BOARD: '1' } } } };
+    const { child, done } = startFake('claude', { scenario: 'demo-ask', args: ['--settings', settings(), '--mcp-config', JSON.stringify(config), 'Review this architecture'] });
+
+    await untilEvents(recorder, 'Stop', 1);
+    child.stdin.end('Looks good, but add the MCP server and git worktrees\n');
+    const result = await done;
+
+    expect(result.code).toBe(0);
+    expect(finals()[1]).toBe('Accept the cleaner layout first, then I can add to it.');
+    expect(result.stdout).not.toContain('add_shape');
+  });
+
   it('types a character at a time with FAKE_HARNESS_TYPE_MS, each one written on its own', async () => {
     const typed = async (env: Record<string, string>) => {
       const { child, done } = startFake('claude', { scenario: 'output', args: ['-p', 'fix the tests'], env });

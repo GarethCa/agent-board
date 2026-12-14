@@ -5,6 +5,7 @@ import { checkGraph } from '../src/prefab-checks.ts';
 import { graphFromStarts, graphOf, roundLimitOf, unrunnable } from '../src/prefab-graph.ts';
 import { normaliseWritesPath } from '../src/prefab-paths.ts';
 import { withHuddleChat } from '../src/huddles.ts';
+import type { CrewPrefab } from '../src/protocol.ts';
 
 /** A small valid file, as a person might write it by hand. */
 const pairFile = () => ({
@@ -730,6 +731,30 @@ describe("a prefab's graph as it is saved", () => {
   it('keeps a graph whose members still start as its lines say', () => {
     const prefab = { ...pair(), gates: [{ id: 'loop', rule: 'done' as const, cap: 3, atCap: 'ask' as const, timeout: 45 }] };
     expect(graphOf(prefab).gates).toEqual(prefab.gates);
+  });
+
+  it('reads a graph with its inputs and lines but no loop gates as one with none, and writes it so', () => {
+    const lone: CrewPrefab = {
+      name: 'Build, then your OK',
+      icon: 'crew',
+      purpose: 'Builds, then waits for your OK',
+      roundLimit: 1,
+      onBoard: 'card',
+      members: [{ id: 'builder', role: 'implementer', name: null, harness: 'claude', model: null, effort: null, template: null, starts: 'prompt', subagents: [] }],
+      inputs: [
+        { id: 'task', kind: 'prompt' },
+        { id: 'ok', kind: 'user' },
+        { id: 'done', kind: 'end', as: 'ready' },
+      ],
+      lines: [
+        { from: 'task', to: 'builder' },
+        { from: 'builder', to: 'ok' },
+        { from: 'ok', to: 'done' },
+      ],
+    };
+    expect(graphOf(lone)).toEqual({ inputs: lone.inputs, gates: [], lines: lone.lines });
+    expect(parsePrefab(prefabFile(lone))).toMatchObject({ inputs: lone.inputs, gates: [], lines: lone.lines });
+    expect(unrunnable(lone)).toBeNull();
   });
 
   it('moves a changed round limit onto its first loop gate, keeping the rest of it', () => {

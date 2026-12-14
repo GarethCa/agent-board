@@ -112,3 +112,11 @@ export function watchLine(watch: HuddleWatch | undefined): WatchLine | undefined
   return quiet === undefined ? undefined : { text: `${quiet.text}.`, review: false };
 }
 
+/**
+ * Whether the Watches sheet under an open view's ⋯ gives the focus back to that ⋯ as it closes. It does after Esc,
+ * the focus gone from the sheet with it. After a press outside it doesn't, wherever the focus went, as a menu's own
+ * button wouldn't: the press may have put it in a terminal or composer, or meant to leave the view for the board.
+ */
+export function focusBackOnClose({ pressedOutside, active, body }: { pressedOutside: boolean; active: object | null; body: object }): boolean {
+  return !pressedOutside && (active === null || active === body);
+}

@@ -1,6 +1,6 @@
 // Where tiles, items and zones go on the board: the pure geometry the board and the daemon's layout
 // commands share, so a tile an orchestrator moves lands where a drop would. Pure, so every case is unit-tested.
-import type { Agent, ArrangeSpacing, TileSide, ZoneLayout } from './protocol.ts';
+import type { Agent, ArrangeSpacing, TileSide, Zone, ZoneLayout } from './protocol.ts';
 
 export interface Point {
   x: number;
@@ -643,6 +643,12 @@ export function leastZoneSize(tileCount: number, size: { width: number; height: 
   const perRow = Math.ceil(tileCount / rows);
   return { width: 2 * padding + perRow * width + (perRow - 1) * (grid.column - width), height: zoneHeightFor(tileCount, size.width, grid) };
 }
+
+/**
+ * Whether `zone` lays its tiles out itself, on shelves or in clusters, drawing them away from where they were saved: a
+ * tile's saved place there, outside its free area, says nothing of where it is drawn, so it never sizes the zone.
+ */
+export const laysOutItsTiles = (zone: Pick<Zone, 'layoutMode'>): boolean => zone.layoutMode === 'shelves' || zone.layoutMode === 'clusters';
 
 /**
  * Whether the tile `key` is in its zone's free area: marked so (`Zone.free`) while the zone has a lanes area of its own.

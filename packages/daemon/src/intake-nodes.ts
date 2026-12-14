@@ -3,6 +3,7 @@
 // can be sorted onto a wrong line, never made to do anything. A function step with a script runs it shut away, in
 // `intake-function.ts`. Dedupe and Rate window read the flow's history, which the store keeps. A node whose config
 // these can't read fails its step, and the engine holds the item.
+import { createQuickAgentDecider, type QuickAgentOptions } from './intake-quick-agent.ts';
 import type { IntakeDecider, IntakeDeciders, IntakeDecision } from './intake-engine.ts';
 import { decideScript, scriptOf } from './intake-function.ts';
 import type { IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeItem, IntakeNode, IntakeSource } from './protocol.ts';
@@ -421,13 +422,13 @@ export function decideBuiltin(node: IntakeDeciderNode, item: IntakeItem, flow: I
 }
 
 /** The rule and function deciders (a function by its built-in, or its script), reading the flow's history from `history` and the time from `now`. */
-export function createIntakeDeciders(options: { history: IntakeHistory; now: () => number }): IntakeDeciders {
+export function createIntakeDeciders(options: { history: IntakeHistory; now: () => number; quickAgent?: QuickAgentOptions }): IntakeDeciders {
   const rule: IntakeDecider = { decide: (node, item, { flow }) => decideRule(node, item, flow) };
   const fn: IntakeDecider = {
     decide: (node, item, { flow, signal }) =>
       scriptOf(node) === undefined ? decideBuiltin(node, item, flow, options.history, options.now()) : decideScript(node, item, flow, { signal }),
   };
-  return { rule, function: fn };
+  return { rule, function: fn, ...(options.quickAgent === undefined ? {} : { quickAgent: createQuickAgentDecider(options.quickAgent) }) };
 }
 
 /** What the instruction check's hold says, tagged, as the user sees it at Your OK. */

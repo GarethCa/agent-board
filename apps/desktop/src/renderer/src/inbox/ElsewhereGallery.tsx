@@ -9,6 +9,7 @@ const noop = () => undefined;
 const [blue, green, amber] = ZONE_COLORS;
 
 const board = (id: string, name: string, color: string, extra: Partial<Board> = {}): Board => ({
+  kind: 'board',
   id,
   name,
   icon: null,

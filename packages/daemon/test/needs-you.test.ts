@@ -1,15 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
-import { CREW_PLAN_PATH, CREW_QUESTION_PATH, MAX_FLAG_LENGTH, RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent, type SettingsUpdatedEvent } from '../src/protocol.ts';
+import { BOARD_ERROR, CREW_PLAN_PATH, CREW_QUESTION_PATH, MAX_FLAG_LENGTH, RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent, type SettingsUpdatedEvent } from '../src/protocol.ts';
 import { runBoardCommand } from '../src/board-cli.ts';
 import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
 import { CREW_FLAG_GATHER_MS, refOf } from '../src/crew-flags.ts';
-import { markSender } from '../src/sender-marker.ts';
-import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
+import { markSender, readSender } from '../src/sender-marker.ts';
+import { connectTestClient, recordEvents, sendLogLines, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 import { createFakeClock } from './fake-clock.ts';
 import type { Clock } from '../src/clock.ts';
+import { daemonPaths } from '../src/paths.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -19,9 +21,19 @@ const SIZE = { cols: 120, rows: 40 };
  * with `loseEnters` (after `loseEntersAfter` lines), they lose Enters, each pressed again `submitConfirmMs` later.
  */
 async function flagDaemon(
-  options: { clock?: Clock; noSessionStart?: boolean; trustScreen?: boolean; loseEnters?: number; loseEntersAfter?: number; submitConfirmMs?: number } = {},
+  options: {
+    clock?: Clock;
+    dataDir?: string;
+    noSessionStart?: boolean;
+    trustScreen?: boolean;
+    loseEnters?: number;
+    loseEntersAfter?: number;
+    submitConfirmMs?: number;
+    log?: (message: string) => void;
+  } = {},
 ) {
   const daemon = await startTestDaemon({
+    ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }),
     worktreesDir: tempDataDir(),
     agentEnv: fakeHarnessEnv({
       scenario: 'orchestrate',
@@ -34,6 +46,7 @@ async function flagDaemon(
     }),
     submitConfirmMs: options.submitConfirmMs,
     ...(options.clock === undefined ? {} : { clock: options.clock }),
+    ...(options.log === undefined ? {} : { log: options.log }),
   });
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
@@ -42,6 +55,22 @@ async function flagDaemon(
 }
 
 type Setup = Awaited<ReturnType<typeof flagDaemon>>;
+
+/** What an earlier daemon handed back to `sessionId` as never delivered, left in its database for the next to show. */
+function handedBack(dataDir: string, sessionId: string, what: string, text: string): void {
+  const db = new DatabaseSync(daemonPaths(dataDir).database);
+  try {
+    db.prepare('INSERT INTO undelivered_messages (session_id, what, text, reason, at) VALUES (?, ?, ?, ?, ?)').run(
+      sessionId,
+      what,
+      text,
+      'the daemon shut down before it was up',
+      new Date().toISOString(),
+    );
+  } finally {
+    db.close();
+  }
+}
 
 async function untilAgent(recorder: Setup['recorder'], sessionId: string, match: (agent: Agent) => boolean): Promise<Agent> {
   const event = await recorder.waitFor(
@@ -141,43 +170,60 @@ describe('an agent flagging the user', () => {
   });
 
   /**
-   * An agent that flagged the user, whose first prompt was left unsent and a message queued behind it never delivered:
-   * its flags then stand one in place of another.
+   * An agent that flagged the user, holding a scheduled run an earlier daemon handed back as never delivered, with a
+   * message of the user's then left unsent: its flags stand one in place of another. A run or a message sent it now
+   * would be kept in its outbox instead, never flagged; what an earlier daemon handed back stays until the user sees to it.
    */
-  const unsentAndUndelivered = async () => {
-    const clock = createFakeClock(new Date());
-    // Its own line goes up; every Enter after it is lost, so its first prompt stays unsent.
-    const setup = await flagDaemon({ clock, noSessionStart: true, loseEnters: 10, loseEntersAfter: 1, submitConfirmMs: 100 });
-    const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await setup.client.call('session.write', { sessionId: agent.sessionId, data: 'Print your board identity\r' });
-    const { token, connection } = await agentSideOf(setup, agent.sessionId);
-    const own = (await connection.call('board.needsYou', { token, reason: 'Which docs?' })).flag!;
-    expect(await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
+  const unsentAndUndelivered = async (log?: (message: string) => void) => {
+    const dataDir = tempDataDir();
+    const before = await flagDaemon({ dataDir, noSessionStart: true });
+    const { sessionId } = await before.client.call('agent.spawn', { zoneId: before.zone.id, ...SIZE });
+    await before.daemon.stop();
+    handedBack(dataDir, sessionId, 'A scheduled run', 'Also lint');
 
-    clock.advance(60_000);
-    await untilAgent(setup.recorder, agent.sessionId, (a) => a.untypedPrompt !== null);
-    await setup.client.call('agent.typeFirstPrompt', { sessionId: agent.sessionId });
-    const lost = await untilAgent(setup.recorder, agent.sessionId, (a) => a.undelivered.length > 0);
-    expect(lost.unsent).toBe('Its first prompt');
-    expect(lost.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/not delivered.*Also: .*not sent.*Also: Which docs\?$/) });
-    return { setup, agent, own };
+    // Its own line goes up; every Enter after it is lost, so the user's message after it stays unsent.
+    const setup = await flagDaemon({ dataDir, loseEnters: 10, loseEntersAfter: 1, submitConfirmMs: 100, log });
+    await setup.client.call('agent.resume', { sessionId });
+    await untilAgent(setup.recorder, sessionId, (a) => a.endedAt === null && a.state !== 'starting');
+    await setup.client.call('agent.answer', { sessionId, text: 'Print your board identity' });
+    const { token, connection } = await agentSideOf(setup, sessionId);
+    const own = (await connection.call('board.needsYou', { token, reason: 'Which docs?' })).flag!;
+    await setup.client.call('agent.answer', { sessionId, text: 'Tidy the docs' });
+    const lost = await untilAgent(setup.recorder, sessionId, (a) => a.unsent !== null);
+    return { setup, agent: lost, own };
   };
 
-  it('keeps its own flag beside a message never delivered behind a first prompt left unsent, and stands alone again once both are cleared', async () => {
+  it('keeps its own flag beside a message never delivered and one left unsent, and stands alone again once both are cleared', async () => {
     const { setup, agent, own } = await unsentAndUndelivered();
 
-    // Its first prompt still sits unsent: that flag stands again, carrying its own, until it is cleared too.
+    // Its message still sits unsent: that flag stands again, carrying its own, until it is cleared too.
     const cleared = await setup.client.call('agent.clearUndelivered', { sessionId: agent.sessionId });
-    expect(cleared.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/^Its first prompt was typed at its prompt but not sent .*Also: Which docs\?$/) });
+    expect(cleared.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/^A message was typed at its prompt but not sent .*Also: Which docs\?$/) });
     expect((await setup.client.call('agent.clearUnsent', { sessionId: agent.sessionId })).flag).toEqual(own);
   });
 
-  it('never puts back a flag for a first prompt no longer unsent, whichever is cleared first', async () => {
+  it('is not dismissed while it stands in place of a message never delivered or left unsent, and nothing is logged', async () => {
+    const logged: string[] = [];
+    const { setup, agent } = await unsentAndUndelivered((message) => void logged.push(message));
+    const shown = (await setup.client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag!;
+
+    for (let click = 0; click < 2; click++) {
+      await expect(setup.client.call('agent.dismissFlag', { sessionId: agent.sessionId, flagId: shown.id })).rejects.toMatchObject({
+        code: RPC_ERROR.invalidParams,
+        message: expect.stringContaining('goes once answered'),
+      });
+    }
+    // Its own flag, folded in, is still there: the user reads it once the message is resent or cleared.
+    expect((await setup.client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag).toEqual(shown);
+    expect(logged.filter((line) => line.includes('dismissed by you'))).toEqual([]);
+  });
+
+  it('never puts back a flag for a message no longer unsent, whichever is cleared first', async () => {
     const { setup, agent, own } = await unsentAndUndelivered();
 
-    // Nothing sits unsent now: what was never delivered says so alone, beside its own.
+    // Nothing sits unsent now, and its own flag, newer than what was never delivered, stands alone in its place.
     const cleared = await setup.client.call('agent.clearUnsent', { sessionId: agent.sessionId });
-    expect(cleared).toMatchObject({ unsent: null, flag: { to: 'user', reason: expect.stringMatching(/^A message was not delivered .*Resend on its tile\. Also: Which docs\?$/) } });
+    expect(cleared).toMatchObject({ unsent: null, undelivered: [{ what: 'A scheduled run' }], flag: own });
     expect((await setup.client.call('agent.clearUndelivered', { sessionId: agent.sessionId })).flag).toEqual(own);
   });
 
@@ -222,8 +268,8 @@ describe('an agent flagging the user', () => {
 
     // Its newer flag stood in place of its first, so neither comes back: only what still waits on the user does.
     const cleared = await connection.call('board.needsYou', { token, clear: true });
-    expect(cleared.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/^A message was not delivered .*Also: Its first prompt was typed at its prompt but not sent .*on its tile$/) });
-    expect((await setup.client.call('agent.clearUndelivered', { sessionId: agent.sessionId })).flag).toMatchObject({ reason: expect.stringMatching(/^Its first prompt .*on its tile$/) });
+    expect(cleared.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/^A message was typed at its prompt but not sent .*Also: A scheduled run was not delivered .*Resend on its tile$/) });
+    expect((await setup.client.call('agent.clearUndelivered', { sessionId: agent.sessionId })).flag).toMatchObject({ reason: expect.stringMatching(/^A message .*on its tile$/) });
     expect((await setup.client.call('agent.clearUnsent', { sessionId: agent.sessionId })).flag).toBeNull();
   });
 
@@ -233,11 +279,11 @@ describe('an agent flagging the user', () => {
     let out = '';
     const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token };
     expect(await runBoardCommand('needs-you', ['--clear'], { out: (text) => (out += text), err: (text) => (out += text), env })).toBe(0);
-    expect(out).toMatch(/^Nothing of yours is flagged now\. Still in Needs you, for the user to see to: "A message was not delivered/);
+    expect(out).toMatch(/^Nothing of yours is flagged now\. Still in Needs you, for the user to see to: "A message was typed at its prompt but not sent .*Also: A scheduled run was not delivered/);
 
     const [left] = await setup.client.call('agent.list');
-    expect(left!.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/^A message was not delivered .*Also: Its first prompt was typed at its prompt but not sent .*on its tile$/) });
-    expect((await setup.client.call('agent.clearUndelivered', { sessionId: agent.sessionId })).flag?.reason).toMatch(/^Its first prompt .*on its tile$/);
+    expect(left!.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/^A message was typed at its prompt but not sent .*Also: A scheduled run was not delivered .*Resend on its tile$/) });
+    expect((await setup.client.call('agent.clearUndelivered', { sessionId: agent.sessionId })).flag?.reason).toMatch(/^A message .*on its tile$/);
   });
 
   it('takes its own reason, which it can no longer answer, off the flag for a message never delivered once its session ends', async () => {
@@ -247,7 +293,7 @@ describe('an agent flagging the user', () => {
     // As it stops, it may still show its reason: once it has ended, that is gone.
     await untilAgent(setup.recorder, agent.sessionId, (a) => a.endedAt !== null && a.state !== 'waiting');
     const [ended] = await setup.client.call('agent.list');
-    expect(ended!.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/^A message was not delivered .*Resend on its tile$/) });
+    expect(ended!.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/^A scheduled run was not delivered .*Resend on its tile$/) });
   });
 
   it('raises again the flag for a message never delivered once its session ends under a newer flag of its own', async () => {
@@ -257,7 +303,7 @@ describe('an agent flagging the user', () => {
 
     await setup.client.call('agent.stop', { sessionId: agent.sessionId });
     const ended = await untilAgent(setup.recorder, agent.sessionId, (a) => a.endedAt !== null && a.flag !== null);
-    expect(ended.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/^A message was not delivered .*Resend on its tile$/) });
+    expect(ended.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/^A scheduled run was not delivered .*Resend on its tile$/) });
   });
 
   it('refuses a blank or overlong reason', async () => {
@@ -275,6 +321,100 @@ describe('an agent flagging the user', () => {
     await connection.call('board.needsYou', { token, reason: 'Look at this' });
     await setup.client.call('agent.stop', { sessionId: agent.sessionId });
     expect((await untilAgent(setup.recorder, agent.sessionId, (a) => a.endedAt !== null)).flag).toBeNull();
+  });
+});
+
+describe('a command the user must run', () => {
+  it('goes with the flag, one shell line at most as long as a reason, and goes when the flag is replaced', async () => {
+    const setup = await flagDaemon();
+    const { token, connection } = await topLevel(setup);
+    const flagged = await connection.call('board.needsYou', { token, reason: 'gh auth expired: log in, then I carry on', run: '  gh auth login\n' });
+    expect(flagged.flag).toMatchObject({ reason: 'gh auth expired: log in, then I carry on', run: 'gh auth login', to: 'user' });
+    expect((await connection.call('board.needsYou', { token, reason: 'Ready for review' })).flag).not.toHaveProperty('run');
+
+    const hidden = ['gh auth login\x1b[2J', 'gh\tauth login', 'gh auth login\u009b2J', 'gh auth login\u2028rm -rf /', 'gh auth \u202enigol', 'gh\u200b auth login'];
+    for (const run of ['   ', 'git pull\nrm -rf /', 'x'.repeat(MAX_FLAG_LENGTH + 1), ...hidden]) {
+      await expect(connection.call('board.needsYou', { token, reason: 'Run this', run })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
+    }
+    await expect(connection.call('board.needsYou', { token, clear: true, run: 'gh auth login' })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
+  });
+
+  it('is given over the CLI with --run, and said back', async () => {
+    const setup = await flagDaemon();
+    const { agent, token } = await topLevel(setup);
+    const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token };
+    let out = '';
+    const code = await runBoardCommand('needs-you', ['--run', 'gh auth login', '--', 'gh auth expired'], { out: (text) => (out += text), err: (text) => (out += text), env });
+    expect({ code, out }).toEqual({ code: 0, out: expect.stringContaining('Flagged for the user in Needs you: "gh auth expired", asking them to run `gh auth login`.') });
+    expect((await setup.client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)?.flag?.run).toBe('gh auth login');
+    out = '';
+    expect(await runBoardCommand('needs-you', ['--clear', '--run', 'gh auth login'], { out: (text) => (out += text), err: (text) => (out += text), env })).toBe(2);
+  });
+
+  it('is given over MCP with run', async () => {
+    const setup = await flagDaemon();
+    const { agent, token } = await topLevel(setup, 'codex');
+    const mcp = new McpClient(
+      { command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token } },
+      tempDataDir(),
+    );
+    expect(await mcp.callTool('needs_you', { reason: 'gh auth expired', run: 'gh auth login' })).toMatchObject({ text: expect.stringContaining('asking them to run `gh auth login`') });
+    expect((await untilAgent(setup.recorder, agent.sessionId, (a) => a.flag !== null)).flag?.run).toBe('gh auth login');
+  });
+});
+
+describe('the user dismissing a flag', () => {
+  it('clears that flag and tells every client, logs it, and sends the agent nothing', async () => {
+    const logged: string[] = [];
+    const setup = await flagDaemon({ log: (message) => void logged.push(message) });
+    const { agent, token, connection } = await topLevel(setup);
+    await untilAgent(setup.recorder, agent.sessionId, (a) => a.state === 'idle' || a.state === 'waiting');
+    const flagged = await connection.call('board.needsYou', { token, reason: 'Is this still needed?', run: 'gh auth login' });
+    const screen = setup.recorder.screenText(agent.sessionId);
+    const since = setup.recorder.events.length;
+
+    const dismissed = await setup.client.call('agent.dismissFlag', { sessionId: agent.sessionId, flagId: flagged.flag!.id });
+    expect(dismissed.flag).toBeNull();
+    await setup.recorder.waitFor((e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === agent.sessionId && e.agent.flag === null, since);
+    expect(logged).toContainEqual(expect.stringMatching(new RegExp(`^${agent.name} \\(${agent.sessionId}\\): its flag "Is this still needed\\?" was dismissed by you`)));
+
+    // Nothing reaches the session: no send, nothing typed, no turn.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(sendLogLines(logged, agent.sessionId)).toEqual([]);
+    expect(setup.recorder.screenText(agent.sessionId)).toBe(screen);
+    const after = setup.recorder.events.slice(since).filter((e): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === agent.sessionId);
+    expect(after.map((e) => e.agent.state).filter((state) => state === 'running')).toEqual([]);
+  });
+
+  it("is not dismissed while Claude waits on its trust screen", async () => {
+    const setup = await flagDaemon({ trustScreen: true });
+    const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Print your board identity', ...SIZE });
+    const asking = await untilAgent(setup.recorder, agent.sessionId, (a) => a.trustFolder !== null && a.flag !== null);
+    await expect(setup.client.call('agent.dismissFlag', { sessionId: agent.sessionId, flagId: asking.flag!.id })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
+    expect((await setup.client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag).toEqual(asking.flag);
+  });
+
+  it('does nothing for a flag that is no longer the one shown', async () => {
+    const setup = await flagDaemon();
+    const { agent, token, connection } = await topLevel(setup);
+    const first = await connection.call('board.needsYou', { token, reason: 'First look' });
+    await connection.call('board.needsYou', { token, reason: 'Second look' });
+    const since = setup.recorder.events.length;
+    expect((await setup.client.call('agent.dismissFlag', { sessionId: agent.sessionId, flagId: first.flag!.id })).flag?.reason).toBe('Second look');
+    await setup.client.call('daemon.health');
+    expect(setup.recorder.events.slice(since).some((e) => e.type === 'agent.updated' && e.agent.sessionId === agent.sessionId)).toBe(false);
+
+    await connection.call('board.needsYou', { token, clear: true });
+    expect((await setup.client.call('agent.dismissFlag', { sessionId: agent.sessionId, flagId: first.flag!.id })).flag).toBeNull();
+  });
+
+  it('is the user\'s alone, and refuses an unknown agent', async () => {
+    const setup = await flagDaemon();
+    const { agent, token, connection } = await topLevel(setup);
+    const flagged = await connection.call('board.needsYou', { token, reason: 'Look' });
+    await expect(connection.call('agent.dismissFlag', { sessionId: agent.sessionId, flagId: flagged.flag!.id })).rejects.toMatchObject({ code: BOARD_ERROR.notAllowed });
+    await expect(setup.client.call('agent.dismissFlag', { sessionId: 'nope', flagId: 1 })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
+    await expect(setup.client.call('agent.dismissFlag', { sessionId: agent.sessionId, flagId: 'x' as unknown as number })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
   });
 });
 
@@ -570,7 +710,9 @@ describe("a crew member's flag", () => {
     await untilAgent(setup.recorder, member.agent.sessionId, (a) => a.state === 'idle' || a.state === 'waiting');
     const sent = await lead.connection.call('orchestrator.send', { token: lead.token, sessionId: member.agent.sessionId, text: 'Use the fake clock' });
     expect(sent.flag).toBeNull();
-    expect(sent.typed).toBe(markSender('reply', lead.agent.name, refOf(lead.agent), 'Use the fake clock'));
+    const { key } = readSender(sent.typed!);
+    expect(key).toBeDefined();
+    expect(sent.typed).toBe(markSender('reply', lead.agent.name, refOf(lead.agent), 'Use the fake clock', key));
   });
 
   it("is led by its orchestrator's name while that one is live, and by none once it has ended", async () => {

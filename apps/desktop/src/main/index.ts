@@ -28,6 +28,7 @@ import { registerExternalIpc } from './external';
 import { registerBoardIpc } from './boards';
 import { registerConnectorIpc } from './connectors';
 import { registerFlowEdgeIpc } from './flow-edges';
+import { registerSimulatorIpc } from './simulators';
 import { registerPullRequestIpc } from './pull-requests';
 import { registerGateIpc } from './gates';
 import { registerAskIpc } from './asks';
@@ -208,6 +209,9 @@ function openWindow(
     // What a double-click opens before one is picked (board/click-opens.ts): specs written for the session window keep
     // it. Never in a packaged build.
     ...(!app.isPackaged && process.env.AGENT_BOARD_CLICK_OPENS ? { clickOpens: process.env.AGENT_BOARD_CLICK_OPENS } : {}),
+    // The tile design before one is picked (board/tile-design.ts): specs written for today's tile keep it. Never in a
+    // packaged build.
+    ...(!app.isPackaged && process.env.AGENT_BOARD_TILE_DESIGN ? { tileDesign: process.env.AGENT_BOARD_TILE_DESIGN } : {}),
   };
   if (devServerUrl) {
     void window.loadURL(`${devServerUrl}?${new URLSearchParams(withAppearance)}`);
@@ -289,6 +293,7 @@ registerImageScheme();
 registerItemIpc(daemon, dataDir);
 registerConnectorIpc(daemon);
 registerFlowEdgeIpc(daemon);
+registerSimulatorIpc(daemon);
 registerReviewIpc(daemon);
 registerPullRequestIpc(daemon);
 registerGateIpc(daemon);

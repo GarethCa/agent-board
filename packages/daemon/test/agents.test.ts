@@ -28,7 +28,7 @@ import {
 } from '../src/protocol.ts';
 import type { Clock } from '../src/clock.ts';
 import { QUIET_TURN_MS, readTranscriptTail, turnEndedInTranscript } from '../src/quiet-turns.ts';
-import { markClock, readSender } from '../src/sender-marker.ts';
+import { readSender } from '../src/sender-marker.ts';
 import { createFakeClock } from './fake-clock.ts';
 import { newestPromptRecording, recordingBytes } from './startup-recordings.ts';
 import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
@@ -573,7 +573,7 @@ describe('Claude agents', () => {
     expect((await client.call('agent.list'))[0]).toMatchObject({ flag: null, unsent: null, queuedUntilUp: 0 });
   });
 
-  it('hands back a message queued for a Claude agent with no task whose session ends before it is up, never typing it', async () => {
+  it('keeps a message queued for a Claude agent with no task whose session ends before it is up, never typing it', async () => {
     // It still reads what is typed for a while after its `SessionEnd`: long enough for a message to be taken up there.
     const { client, recorder } = await agentDaemon('output', { noSessionStart: true, sessionEndExitMs: 3_000 });
     const zone = await addZone(client, tempRepo());
@@ -587,8 +587,8 @@ describe('Claude agents', () => {
       await client.call('session.write', { sessionId: agent.sessionId, data: '\x03' });
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    const lost = await untilAgent(recorder, agent.sessionId, (a) => a.endedAt !== null && a.undelivered.length > 0);
-    expect(lost.undelivered).toEqual([{ what: 'A message', text: 'Also lint', reason: expect.stringContaining('ended') }]);
+    const kept = await untilAgent(recorder, agent.sessionId, (a) => a.endedAt !== null && a.messagesWaiting === 1);
+    expect(kept.undelivered).toEqual([]);
     expect(recorder.screenText(agent.sessionId)).not.toContain('Also lint');
     expect(recorder.events.some((e) => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit')).toBe(false);
   });
@@ -751,7 +751,7 @@ describe('Claude agents', () => {
     await expect(client.call('agent.trustFolder', { sessionId: agent.sessionId })).rejects.toThrow('is not asking whether to trust its folder');
   });
 
-  it('flags what was queued for an agent whose session ended before it was up, and Resend starts it again with it', async () => {
+  it('keeps what was queued for an agent whose session ended before it was up for its next session, flagging nothing', async () => {
     const { client, recorder } = await agentDaemon('output', { trustScreen: true });
     const zone = await addZone(client, tempRepo());
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
@@ -761,21 +761,11 @@ describe('Claude agents', () => {
 
     // Enter on the trust screen picks `No, exit`: Claude quits before it was ever up.
     await client.call('session.write', { sessionId: agent.sessionId, data: '\r' });
-    const lost = await untilAgent(recorder, agent.sessionId, (a) => a.endedAt !== null && a.undelivered.length > 0);
-    expect(lost.undelivered).toEqual([{ what: 'A message', text: 'Also lint', reason: expect.stringContaining('has ended') }]);
-    expect(lost.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/^A message was not delivered .*Resend/) });
-
-    const resent = recorder.events.length;
-    // Looking at it resends nothing: it stays flagged.
-    expect((await client.call('agent.markSeen', { sessionId: agent.sessionId })).flag).toEqual(lost.flag);
-    await client.call('agent.resendUndelivered', { sessionId: agent.sessionId });
-    expect((await client.call('agent.list'))[0]).toMatchObject({ undelivered: [], flag: null });
-    // Started again with it as its first message, which waits on the trust screen in turn.
-    await untilAgent(recorder, agent.sessionId, (a) => a.endedAt === null && a.trustFolder !== null, resent);
-    await client.call('agent.trustFolder', { sessionId: agent.sessionId });
-    await recorder.waitFor(
-      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && e.payload.prompt === 'Also lint',
-    );
+    // Its tile says why the message waits, for once it has waited longer than expected.
+    const kept = await untilAgent(recorder, agent.sessionId, (a) => a.endedAt !== null && a.messagesWaiting === 1 && a.messageWait?.why != null);
+    expect(kept).toMatchObject({ undelivered: [], flag: null, messageWait: { since: expect.any(String), why: 'it waits for its next session' } });
+    // An ISO time the app reads to say how long it has waited.
+    expect(Math.abs(Date.now() - Date.parse(kept.messageWait!.since))).toBeLessThan(60_000);
     await expect(client.call('agent.resendUndelivered', { sessionId: agent.sessionId })).rejects.toThrow('nothing undelivered to resend');
   });
 
@@ -1524,7 +1514,7 @@ describe('Claude agents', () => {
       ]);
     });
 
-    it('keeps a message queued for an agent not yet up when the daemon shuts down, flagged with Resend after the restart', async () => {
+    it('keeps a message queued for an agent not yet up when the daemon shuts down in its outbox, however many restarts come', async () => {
       const dataDir = tempDataDir();
       const first = await agentDaemon('output', { dataDir, noSessionStart: true });
       const zone = await addZone(first.client, tempRepo());
@@ -1532,38 +1522,27 @@ describe('Claude agents', () => {
       expect(await first.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
       await first.daemon.stop();
 
-      const second = await agentDaemon('output', { dataDir });
-      const [kept] = await second.client.call('agent.list');
-      expect(kept).toMatchObject({
-        sessionId: agent.sessionId,
-        state: 'stopped-by-restart',
-        undelivered: [{ what: 'A message', text: 'Also lint', reason: expect.any(String) }],
-        flag: { to: 'user', reason: expect.stringMatching(/^A message was not delivered .*Resend/) },
-      });
-      await second.daemon.stop();
-
-      // Kept until the user resends or clears it, however many restarts come between.
-      const third = await agentDaemon('output', { dataDir });
-      expect((await third.client.call('agent.list'))[0]).toMatchObject({ undelivered: kept!.undelivered, flag: kept!.flag });
-      await third.client.call('session.attach', { sessionId: agent.sessionId });
-      await third.client.call('agent.resendUndelivered', { sessionId: agent.sessionId });
-      expect((await third.client.call('agent.list'))[0]).toMatchObject({ undelivered: [], flag: null });
-      await third.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && e.payload.prompt === 'Also lint',
-      );
-      await third.daemon.stop();
-
-      const fourth = await agentDaemon('output', { dataDir });
-      expect((await fourth.client.call('agent.list'))[0]).toMatchObject({ undelivered: [] });
+      for (let restart = 0; restart < 2; restart += 1) {
+        const next = await agentDaemon('output', { dataDir });
+        expect((await next.client.call('agent.list'))[0]).toMatchObject({ sessionId: agent.sessionId, state: 'stopped-by-restart', messagesWaiting: 1, undelivered: [], flag: null });
+        await next.daemon.stop();
+      }
     });
 
-    it('keeps a clock run queued for an agent not yet up when the daemon shuts down, flagged with Resend, its run settled', async () => {
+    it.each([
+      ['', false],
+      [', what its only-if script printed with it', true],
+    ])('keeps a clock run queued for an agent not yet up when the daemon shuts down in its outbox, its run open, and types it to its next session%s', async (_with, onlyIf) => {
       const dataDir = tempDataDir();
       const clock = createFakeClock(new Date(2026, 9, 10, 7, 30));
       const first = await agentDaemon('output', { dataDir, clock, noSessionStart: true });
       const zone = await addZone(first.client, tempRepo());
       const agent = await first.client.call('agent.spawn', { zoneId: zone.id, ...SIZE });
       const made = await first.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'Check Slack', hibernate: false } });
+      if (onlyIf) {
+        writeFileSync(join(agent.cwd, 'check.sh'), 'echo "PR 12 waits for review"\n');
+        await first.client.call('clock.setOnlyIf', { id: made.id, command: 'sh check.sh' });
+      }
       clock.advance(30 * 60_000);
       await first.recorder.waitFor((e): e is DaemonEvent => e.type === 'clock.updated' && e.status.id === made.id && e.status.runs.length > 0);
       await vi.waitFor(async () => expect((await first.client.call('agent.list'))[0]!.queuedUntilUp).toBe(1));
@@ -1572,31 +1551,87 @@ describe('Claude agents', () => {
       // Back a few minutes later, its next fire an hour off: the run under test is its only one.
       const second = await agentDaemon('output', { dataDir, clock: createFakeClock(new Date(2026, 9, 10, 8, 5)) });
       expect((await second.client.call('agent.list'))[0]).toMatchObject({
-        undelivered: [{ what: 'A scheduled run', text: markClock('Check Slack', made.id, 'Check Slack'), reason: expect.any(String) }],
-        flag: { to: 'user', reason: expect.stringMatching(/^A scheduled run was not delivered .*Resend/) },
+        state: 'stopped-by-restart',
+        messagesWaiting: 1,
+        undelivered: [],
+        flag: null,
       });
-      // Its run is over, not left waiting on a turn that never starts.
+      // Its run goes on, its message still to be typed: nothing fails it, nor runs it again over it.
+      const [status] = await second.client.call('clock.list');
+      expect(status!.runs).toEqual([expect.objectContaining({ outcome: 'started', finishedAt: null })]);
+
+      // The user starts its next session: the run is typed there, once, under its clock's mark.
+      await second.client.call('agent.resume', { sessionId: agent.sessionId });
+      await second.client.call('session.attach', { sessionId: agent.sessionId });
+      await vi.waitFor(() => expect(second.recorder.screenText(agent.sessionId)).toContain('Check Slack'), { timeout: 10_000 });
+      if (onlyIf) expect(second.recorder.screenText(agent.sessionId)).toContain('PR 12 waits for review');
+      await vi.waitFor(async () => expect((await second.client.call('agent.list'))[0]).toMatchObject({ messagesWaiting: 0, undelivered: [] }), { timeout: 10_000 });
+      // Its turn over, its run is too.
       await vi.waitFor(async () => {
-        const [status] = await second.client.call('clock.list');
-        expect(status!.runs).toEqual([expect.objectContaining({ outcome: 'failed', reason: 'the app stopped during its run', finishedAt: expect.any(String) })]);
-      });
+        const [after] = await second.client.call('clock.list');
+        expect(after!.runs).toEqual([expect.objectContaining({ outcome: 'done', result: 'All tests pass.', finishedAt: expect.any(String) })]);
+      }, { timeout: 10_000 });
     });
 
-    it('keeps the flag of a message not delivered because its agent ended before it was up, across a restart', async () => {
+    it.each([
+      ['its rollout shows it taken up', 'before', 0],
+      ['its rollout never shows it', 'after', 1],
+    ])('delivers a message typed at a Codex agent as the daemon stopped exactly once, after its restart, when %s', async (_how, markAt, typedAgain) => {
+      const dataDir = tempDataDir();
+      const home = tempDataDir();
+      const first = await agentDaemon('output', { dataDir, home });
+      const zone = await addZone(first.client, tempRepo());
+      const agent = await spawnAttached(first.client, zone.id, 'Fix the tests', 'codex');
+      const start = await first.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart');
+      await first.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+      const rollout = String(start.payload.transcript_path);
+      const before = readFileSync(rollout).length;
+      await first.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' });
+      await first.recorder.waitForText(agent.sessionId, 'Done: Also lint.');
+      await vi.waitFor(() => expect(readFileSync(rollout, 'utf8').slice(before)).toContain('Also lint'));
+      await first.daemon.stop();
+
+      // As if the daemon stopped between typing it and seeing its turn start: typed, its rollout marked where it stood.
+      const db = new DatabaseSync(daemonPaths(dataDir).database);
+      try {
+        db.prepare("UPDATE outbox SET state = 'delivered', delivered_at = ? WHERE session_id = ?").run(new Date().toISOString(), agent.sessionId);
+        db.prepare(
+          "INSERT INTO outbox (key, session_id, text, what, state, transcript_path, transcript_at, typed_at, at) VALUES ('typed-as-it-stopped', ?, 'Also lint', 'A message', 'typed', ?, ?, ?, ?)",
+        ).run(agent.sessionId, rollout, markAt === 'before' ? before : readFileSync(rollout).length, new Date().toISOString(), new Date().toISOString());
+      } finally {
+        db.close();
+      }
+
+      const second = await agentDaemon('output', { dataDir, home });
+      await second.client.call('agent.resume', { sessionId: agent.sessionId });
+      await second.client.call('session.attach', { sessionId: agent.sessionId });
+      await vi.waitFor(async () => expect((await second.client.call('agent.list'))[0]).toMatchObject({ endedAt: null, messagesWaiting: 0, undelivered: [] }), {
+        timeout: 10_000,
+      });
+      const typed = () =>
+        second.recorder.events.filter((e) => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && e.payload.prompt === 'Also lint');
+      await vi.waitFor(() => expect(typed()).toHaveLength(typedAgain));
+      // A message after it is typed once its turn is over: by then it would have been typed again, were it to be.
+      await second.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Then format' });
+      await second.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && e.payload.prompt === 'Then format');
+      expect(typed()).toHaveLength(typedAgain);
+    });
+
+    it('keeps a message for an agent stopped before it was up, across a restart, flagging nothing', async () => {
       const dataDir = tempDataDir();
       const first = await agentDaemon('output', { dataDir, noSessionStart: true });
       const zone = await addZone(first.client, tempRepo());
       const agent = await first.client.call('agent.spawn', { zoneId: zone.id, ...SIZE });
       expect(await first.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
       await first.client.call('agent.stop', { sessionId: agent.sessionId });
-      const lost = await untilAgent(first.recorder, agent.sessionId, (a) => a.endedAt !== null && a.undelivered.length > 0);
+      await untilAgent(first.recorder, agent.sessionId, (a) => a.endedAt !== null && a.messagesWaiting === 1);
       await first.daemon.stop();
 
       const second = await agentDaemon('output', { dataDir });
-      expect((await second.client.call('agent.list'))[0]).toMatchObject({ undelivered: lost.undelivered, flag: { to: 'user', reason: lost.flag!.reason } });
+      expect((await second.client.call('agent.list'))[0]).toMatchObject({ messagesWaiting: 1, undelivered: [], flag: null });
     });
 
-    it('keeps a message still waiting behind a first prompt being sent as the daemon shuts down, as not delivered', async () => {
+    it('keeps a message still waiting behind a first prompt being sent as the daemon shuts down, in its outbox', async () => {
       const dataDir = tempDataDir();
       // Its Enters are lost: the daemon is still pressing Enter on its task when it stops, the message behind it.
       const first = await agentDaemon('output', { dataDir, loseEnters: 10 });
@@ -1608,10 +1643,7 @@ describe('Claude agents', () => {
       await first.daemon.stop();
 
       const second = await agentDaemon('output', { dataDir });
-      expect((await second.client.call('agent.list'))[0]).toMatchObject({
-        undelivered: [{ what: 'A message', text: 'Also lint', reason: 'the daemon shut down before it was up' }],
-        flag: { to: 'user', reason: expect.stringMatching(/^A message was not delivered .*Resend/) },
-      });
+      expect((await second.client.call('agent.list'))[0]).toMatchObject({ messagesWaiting: 1, undelivered: [], flag: null });
     });
 
     it('forgets what was not delivered to an agent for good once the user clears it', async () => {
@@ -2953,32 +2985,118 @@ describe('long-lived agents', () => {
     expect(await client.call('session.list')).toEqual([expect.objectContaining({ id: agent.sessionId })]);
   });
 
-  it('starts nothing over the shell its pane dropped into while that shell runs something, keeping the run as not delivered', async () => {
+  /**
+   * An ended agent whose pane's shell runs something, and a clock hourly from nine that messages it: its run at nine is
+   * kept in its outbox, the wake its clock makes turned away. `ctrlC` ends the shell's command; `untilWoken` lets a
+   * minute pass at a time, up to half an hour, until the agent is up again, and returns it, or undefined.
+   */
+  const keptBehindBusyShell = async () => {
     const clock = createFakeClock(start);
     const { client, recorder } = await agentDaemon('output', { clock });
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Fix the tests');
     await untilFirstStop(recorder, agent.sessionId);
     await client.call('session.write', { sessionId: agent.sessionId, data: '\x04' });
-    const ended = await untilAgent(recorder, agent.sessionId, (a) => a.shellSessionId !== null);
+    const shellId = (await untilAgent(recorder, agent.sessionId, (a) => a.shellSessionId !== null)).shellSessionId!;
     // Its own echo of the line never reads "running": only the command's output does, as it starts its sleep.
-    await client.call('session.attach', { sessionId: ended.shellSessionId! });
-    await client.call('session.write', { sessionId: ended.shellSessionId!, data: 'echo run""ning; sleep 30\r' });
-    await recorder.waitForText(ended.shellSessionId!, '\nrunning');
-    await client.call('agent.setSchedule', { sessionId: agent.sessionId, schedule: { cron: '0 9 * * *', prompt: 'Check the nightly build' } });
-
+    await client.call('session.attach', { sessionId: shellId });
+    await client.call('session.write', { sessionId: shellId, data: 'echo run""ning; sleep 300\r' });
+    await recorder.waitForText(shellId, '\nrunning');
+    // Hourly from nine, its first fire at nine.
+    await client.call('agent.setSchedule', { sessionId: agent.sessionId, schedule: { cron: '0 9-11 * * *', prompt: 'Check the nightly build' } });
     const fired = recorder.events.length;
     clock.advanceTo(nineOClock);
-    const kept = await untilAgent(recorder, agent.sessionId, (a) => a.undelivered.length > 0, fired);
-    expect(kept).toMatchObject({ endedAt: expect.any(String), shellSessionId: ended.shellSessionId });
-    expect(kept.undelivered).toEqual([{ what: 'A scheduled run', text: expect.any(String), reason: 'its shell is running something' }]);
-    expect(isClockRun(kept.undelivered[0]!.text, 'Check the nightly build')).toBe(true);
-    const run = await untilAgent(recorder, agent.sessionId, (a) => a.schedule?.lastRun?.outcome !== 'started' && a.schedule?.lastRun != null, fired);
-    expect(run.schedule!.lastRun).toMatchObject({ reason: expect.stringContaining('its shell is running something') });
+    const kept = await untilAgent(recorder, agent.sessionId, (a) => a.messagesWaiting === 1 && a.messageWait?.why?.startsWith("it can't be woken") === true, fired);
+    const listed = async () => (await client.call('agent.list')).find((a) => a.sessionId === agent.sessionId)!;
+    // A try at its wake just after, looking at the shell over real time, is turned away too: none is under way now.
+    await vi.waitFor(async () => expect((await listed()).messageWait?.why).toBe("it can't be woken: its shell is running something"));
+    return {
+      clock,
+      client,
+      recorder,
+      agent,
+      shellId,
+      fired,
+      kept,
+      listed,
+      // Its schedule is the board's one clock.
+      runs: async () => (await client.call('clock.list'))[0]!.runs,
+      ctrlC: () => client.call('session.write', { sessionId: shellId, data: '\x03' }),
+      untilWoken: async () => {
+        for (let minute = 0; minute < 30; minute++) {
+          clock.advance(60_000);
+          const now = await listed();
+          if (now.endedAt === null) return now;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        return undefined;
+      },
+    };
+  };
+
+  it('starts nothing over the shell its pane dropped into while that shell runs something, keeping one run in its outbox until the command ends, its later fires skipped', async () => {
+    const { clock, client, recorder, agent, shellId, fired, kept, listed, runs, ctrlC, untilWoken } = await keptBehindBusyShell();
+    expect(kept).toMatchObject({ endedAt: expect.any(String), shellSessionId: shellId, undelivered: [], flag: null });
+    expect(kept.messageWait?.why).toBe("it can't be woken: its shell is running something");
+    expect(kept.schedule!.lastRun).toMatchObject({ outcome: 'started' });
+
+    // Its next two fires find that run still kept: each skips, keeping nothing more, and the first run goes on.
+    for (const count of [2, 3]) {
+      clock.advance(60 * 60_000);
+      await vi.waitFor(async () => expect(await runs()).toHaveLength(count));
+    }
+    expect(await runs()).toEqual([
+      expect.objectContaining({ outcome: 'skipped', reason: 'its last run still waits to be typed' }),
+      expect.objectContaining({ outcome: 'skipped', reason: 'its last run still waits to be typed' }),
+      expect.objectContaining({ outcome: 'started', finishedAt: null }),
+    ]);
+    expect(await listed()).toMatchObject({ messagesWaiting: 1, endedAt: expect.any(String) });
     expect(recorder.events.some(isRunPrompt('Check the nightly build'))).toBe(false);
-    // Resend asks the same: still refused, still kept.
-    await expect(client.call('agent.resendUndelivered', { sessionId: agent.sessionId })).rejects.toThrow('running something');
-    expect((await client.call('agent.list'))[0]!.undelivered).toHaveLength(1);
+
+    // The user's command ends: the next try, within a few minutes, starts it again in its pane and types the run, once.
+    await ctrlC();
+    const woken = await untilWoken();
+    expect(woken).toMatchObject({ endedAt: null, undelivered: [] });
+    await client.call('session.attach', { sessionId: agent.sessionId });
+    await recorder.waitFor(isRunPrompt('Check the nightly build'), fired);
+    await untilAgent(recorder, agent.sessionId, (a) => a.messagesWaiting === 0, fired);
+    // Its turn over, its run is done: typed, not failed for being kept so long.
+    await vi.waitFor(async () => expect((await runs()).at(-1)).toMatchObject({ outcome: 'done', finishedAt: expect.any(String) }), { timeout: 10_000 });
+    expect(recorder.events.filter(isRunPrompt('Check the nightly build'))).toHaveLength(1);
+  });
+
+  it('holds a kept run that would start its ended agent while its board is paused, and starts it once the board goes on', async () => {
+    const { client, recorder, agent, fired, runs, ctrlC, untilWoken, listed } = await keptBehindBusyShell();
+    const [board] = await client.call('boards.list');
+    await client.call('boards.setPaused', { id: board!.id, paused: true });
+    await ctrlC();
+    expect(await untilWoken()).toBeUndefined();
+    expect(await listed()).toMatchObject({ messagesWaiting: 1, messageWait: { why: "it can't be woken: board paused" } });
+    expect(recorder.events.some(isRunPrompt('Check the nightly build'))).toBe(false);
+
+    // Resuming its board tries it again at once, not at a retry its wait while held has pushed back. The clock stands
+    // still from here, so its next fire can't be what starts it.
+    await client.call('boards.setPaused', { id: board!.id, paused: false });
+    expect((await listed()).messageWait?.why).toBe('it is being woken for it');
+    await vi.waitFor(async () => expect(await listed()).toMatchObject({ endedAt: null }), { timeout: 10_000 });
+    await client.call('session.attach', { sessionId: agent.sessionId });
+    await recorder.waitFor(isRunPrompt('Check the nightly build'), fired);
+    await vi.waitFor(async () => expect((await runs()).at(-1)).toMatchObject({ outcome: 'done' }), { timeout: 10_000 });
+  });
+
+  it.each([
+    ['deleted', 'its clock was deleted'],
+    ['turned off', 'its clock was turned off'],
+  ])('drops a kept run that would start its ended agent once its clock is %s, its run skipped', async (how, why) => {
+    const { client, recorder, runs, ctrlC, untilWoken, listed } = await keptBehindBusyShell();
+    const [status] = await client.call('clock.list');
+    if (how === 'deleted') await client.call('item.delete', { id: status!.id });
+    else await client.call('item.update', { id: status!.id, data: { enabled: false } });
+    await ctrlC();
+    expect(await untilWoken()).toBeUndefined();
+    expect(await listed()).toMatchObject({ messagesWaiting: 0, undelivered: [], endedAt: expect.any(String) });
+    expect(recorder.events.some(isRunPrompt('Check the nightly build'))).toBe(false);
+    if (how === 'turned off') expect((await runs()).at(-1)).toMatchObject({ outcome: 'skipped', reason: `${why} before its run was typed`, finishedAt: expect.any(String) });
   });
 
   it("keeps the Codex setting it last started with when its repo's last zone has gone", async () => {

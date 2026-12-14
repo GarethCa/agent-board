@@ -1,28 +1,24 @@
-import { useState, type FormEvent } from 'react';
-import { planPending, type Agent, type AgentAsk, type AgentFlag, type Board, type NeedsYouKind, type PlanSummary, type Zone } from '@agent-board/daemon/protocol';
-import { InboxQuickAsk } from './InboxQuickAsk';
-import { StepsWaitBody } from './StepsWaitBody';
-import { CheckCheck, ClipboardList, FolderCheck, SendHorizontal, SquareArrowOutUpRight, Timer } from 'lucide-react';
-import { Button, EmptyState, ErrorText, Input, Kbd, Truncate } from '../ui';
-import { useAction } from '../use-action';
-import { PermissionRow } from './PermissionRow';
-import { RemoveAskRow } from './RemoveAskRow';
-import { KIND_TAGS } from './kind-tags';
+import type { KeyboardEvent, ReactNode } from 'react';
+import type { Agent, Board, Zone } from '@agent-board/daemon/protocol';
+import { Ban, BookOpen, CheckCheck, MousePointerClick, Play, SquareArrowOutUpRight, Terminal } from 'lucide-react';
+import { Button, EmptyState, Kbd, useToast } from '../ui';
 import { HarnessMark } from '../board/HarnessMark';
-import { HARNESSES } from '../harness';
-import { askAnsweredElsewhere, heldPrompts, needsYouEntries, rowTicks, secondsLeft, sinceText, stepsWaitKey, waitLeft } from '../../../shared/needs-you';
-import { PlanDecisionBar } from '../plan/PlanTab';
-import { planSurfaceOf } from '../session/tabs';
-import { requestTab } from '../session/tab-request';
+import { dismissal, heldPrompts, needsYouEffortSections, rowTicks, secondsLeft, sinceText, type NeedsYouEffort, type NeedsYouEffortSection, type NeedsYouRowKind } from '../../../shared/needs-you';
 import { useNeedsYouShows } from '../needs-you-setting';
-import { useNow } from './use-now';
-import { useAskAnswer } from './use-ask-answer';
+import { useNow, useNowForSince } from './use-now';
 import { useSimplified } from '../design';
 import { GroupedInbox } from './GroupedInbox';
 import { AlertLine, OpenAlertLink, openAlerted } from './alert-parts';
 import { DraftsList, useDraftsToReview } from './DraftsList';
 import { inboxTitle, OtherBoardsGroup } from './OtherBoards';
 import type { BoardNeeds } from '../../../shared/needs-you-boards';
+import { startDismissal, useDismissing } from './dismiss-later';
+import { ROW_TAGS, RowBody } from './row-body';
+import { startOrResumeTriage, triageView, useTriage } from './triage';
+import { TriageResume, TriageRun } from './TriageRun';
+import { pressed } from '../keys/registry';
+import { isTyping } from '../keys/typing';
+import { dismissProblem, useDismissedProblems } from './dismissed-problems';
 
 interface InboxProps {
   agents: readonly Agent[];
@@ -47,9 +43,12 @@ interface InboxProps {
 }
 
 /**
- * The needs-you inbox, oldest first: what agents asked of the user (a permission prompt, a question, a plan, or a flag
- * with its reason) and, if the settings say so, every agent whose turn ended, each row tagged with its kind and
- * answerable without opening its shell. It follows the agents live, so an item goes as soon as the agent moves on,
+ * The needs-you inbox: what agents asked of the user (a permission prompt, a question, a plan, or a flag with its
+ * reason), changes ready to accept, failed or stuck agents and, if the settings say so, every agent whose turn ended,
+ * each row tagged with its kind and answerable without opening its shell. Its rows are in sections by what each takes
+ * (`needsYouEffortSections`): one click, read then decide, and a command to run outside the app, each oldest first.
+ * ↑ and ↓ move between rows across sections, Return opens the row's agent, 1–9 pick a question's answer, and D
+ * dismisses a request that isn't real (a question's being its Skip), held a moment for Undo. It follows the agents live, so an item goes as soon as the agent moves on,
  * however it was answered. An item whose session was opened since it began asking is read: it stays while the agent
  * waits, but no longer counts. A flag goes once its session is opened. Below it, apart, a Done list holds what agents
  * alerted the user is done: no request, so it counts toward no badge, and it goes once the agent's session is opened.
@@ -58,24 +57,86 @@ interface InboxProps {
  * The Simplified design groups it by zone instead (`GroupedInbox`), with the same items.
  */
 export function Inbox({ zones = [], ...props }: InboxProps) {
-  return useSimplified() ? <GroupedInbox zones={zones} {...props} /> : <ClassicInbox {...props} />;
+  return useSimplified() ? <GroupedInbox zones={zones} {...props} /> : <ClassicInbox zones={zones} {...props} />;
 }
 
-function ClassicInbox({ agents, onOpen, onSettings, onLeave, heading = true, boardName, elsewhere = [], elsewhereCount = 0, onOpenBoard }: Omit<InboxProps, 'zones'>) {
+/** Each section's icon: a click, something to read, a terminal. */
+const EFFORT_ICONS: Record<NeedsYouEffort, ReactNode> = {
+  one: <MousePointerClick aria-hidden className="inbox-effort-icon" />,
+  read: <BookOpen aria-hidden className="inbox-effort-icon" />,
+  out: <Terminal aria-hidden className="inbox-effort-icon" />,
+};
+
+/** How long a section's oldest request waits before its head says so in the waiting colour. */
+const LONG_WAIT_MS = 30 * 60_000;
+
+/** What a section's head says of its oldest row's wait, and whether that wait is long enough to stand out. */
+export function sectionWait(oldest: string, now: number): { text: string; long: boolean } {
+  return { text: `oldest ${sinceText(oldest, now)}`, long: now - Date.parse(oldest) >= LONG_WAIT_MS };
+}
+
+/**
+ * A section's head: its icon, name, count and how long its oldest row has waited. Its own minute clock keeps that wait
+ * moving, as rows that count nothing down (a failure, a pull request) never re-render the list.
+ */
+function SectionHead({ section, oldest }: { section: NeedsYouEffortSection; oldest: string }) {
+  const wait = sectionWait(oldest, useNowForSince(oldest));
+  return (
+    <h3 className="inbox-group-head">
+      {EFFORT_ICONS[section.id]}
+      <span className="inbox-group-name">{section.title}</span>
+      <span className="inbox-group-count" aria-label={`${section.rows.length} waiting`}>
+        {section.rows.length}
+      </span>
+      <span className="inbox-effort-wait" data-testid="inbox-effort-wait" data-long={wait.long}>
+        {wait.text}
+      </span>
+    </h3>
+  );
+}
+
+function ClassicInbox({ agents, zones = [], onOpen, onSettings, onLeave, heading = true, boardName, elsewhere = [], elsewhereCount = 0, onOpenBoard }: InboxProps) {
   const shows = useNeedsYouShows();
   const drafts = useDraftsToReview();
-  const entries = needsYouEntries(agents, shows);
-  const items = entries.map((entry) => entry.agent);
-  const now = useNow(items.some(rowTicks));
+  const [dismissed] = useDismissedProblems();
+  const dismissing = useDismissing();
+  // A row whose dismissal waits for Undo is hidden meanwhile; Undo brings it back.
+  const sections = needsYouEffortSections(
+    agents.filter((agent) => !dismissing.has(agent.sessionId)),
+    shows,
+    dismissed,
+  );
+  const count = sections.reduce((sum, section) => sum + section.rows.length, 0);
+  const now = useNow(sections.some(({ rows }) => rows.some(({ agent }) => rowTicks(agent))));
+  const triage = useTriage();
+  const left = triage === undefined || triage.active ? undefined : triageView(triage.run, sections);
+  const startTriage = () => startOrResumeTriage(sections);
+  const onKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || isTyping(event) || !pressed('dialog.triage', event) || (count === 0 && triage === undefined)) return;
+    event.preventDefault();
+    startTriage();
+  };
+  if (triage?.active)
+    return (
+      <section className="inbox" data-testid="needs-you-inbox" aria-label="Needs you">
+        <TriageRun run={triage.run} sections={sections} agents={agents} zones={zones} now={now} onOpen={onOpen} />
+      </section>
+    );
   return (
-    <section className="inbox" data-testid="needs-you-inbox" aria-label="Needs you">
-      {(heading || items.length > 1) && (
+    <section className="inbox" data-testid="needs-you-inbox" aria-label="Needs you" onKeyDown={onKey}>
+      {(heading || count > 0) && (
         <header className="inbox-head">
           {heading && <h2>{inboxTitle(boardName)}</h2>}
-          {items.length > 1 && <span className="inbox-order">oldest first</span>}
+          {count > 1 && <span className="inbox-order">oldest first</span>}
+          {count > 0 && (left === undefined || left.left === 0) && (
+            <Button size="xs" variant="secondary" className="inbox-triage" data-testid="inbox-triage" icon={<Play />} title="Answer them one card at a time" onClick={startTriage}>
+              Triage <Kbd aria-hidden>T</Kbd>
+            </Button>
+          )}
         </header>
       )}
-      {items.length === 0 ? (
+      {left !== undefined && left.left > 0 && <TriageResume at={left.at} of={left.of} next={left.current?.row.agent.name} onResume={startTriage} />}
+      {count === 0 ? (
         // Drafts waiting are something to look at, so it never says nothing is.
         drafts.length === 0 && (
           <EmptyState framed={false} title={elsewhere.length > 0 ? 'Nothing needs you on this board.' : 'Nothing needs you.'}>
@@ -85,11 +146,27 @@ function ClassicInbox({ agents, onOpen, onSettings, onLeave, heading = true, boa
           </EmptyState>
         )
       ) : (
-        <ul className="inbox-items">
-          {entries.map(({ agent, kind }) => (
-            <InboxItem key={agent.sessionId} agent={agent} kind={kind} lead={agents.find((each) => each.sessionId === agent.spawnedBy)} now={now} onOpen={onOpen} />
-          ))}
-        </ul>
+        sections.map((section) => {
+          const oldest = section.rows[0]!.since;
+          return (
+            <section key={section.id} className="inbox-group inbox-effort" data-testid="inbox-group" data-section={section.id} aria-label={section.title}>
+              <SectionHead section={section} oldest={oldest} />
+              <ul className="inbox-items">
+                {section.rows.map(({ agent, kind }) => (
+                  <InboxItem
+                    key={agent.sessionId}
+                    agent={agent}
+                    kind={kind}
+                    lead={agents.find((each) => each.sessionId === agent.spawnedBy)}
+                    gated={zones.find((zone) => zone.id === agent.zoneId)?.gateCommand != null}
+                    now={now}
+                    onOpen={onOpen}
+                  />
+                ))}
+              </ul>
+            </section>
+          );
+        })
       )}
       <DoneList agents={agents} onOpen={onOpen} />
       <DraftsList drafts={drafts} {...(onLeave === undefined ? {} : { onOpened: onLeave })} />
@@ -151,14 +228,24 @@ function DoneList({ agents, onOpen }: { agents: readonly Agent[]; onOpen(agent: 
   );
 }
 
-function InboxItem({ agent, kind, lead, now, onOpen }: { agent: Agent; kind: NeedsYouKind; lead: Agent | undefined; now: number; onOpen(agent: Agent): void }) {
-  const asking = agent.permissions.length > 0;
-  const tag = KIND_TAGS[kind];
+function InboxItem({ agent, kind, lead, gated, now, onOpen }: { agent: Agent; kind: NeedsYouRowKind; lead: Agent | undefined; gated: boolean; now: number; onOpen(agent: Agent): void }) {
+  const tag = ROW_TAGS[kind];
   // A flag stands until its session is opened, so a row with one is never read while it is listed.
   const flag = agent.flag?.to === 'user' ? agent.flag : null;
-  const read = flag === null && agent.seen;
+  const read = flag === null && agent.seen && kind !== 'accept' && kind !== 'problem';
+  const open = () => onOpen(agent);
+  const dismiss = useRowDismiss(agent, kind);
   return (
-    <li className="inbox-item" data-testid="inbox-item" data-session-id={agent.sessionId} data-state={agent.state} data-kind={kind} data-read={read}>
+    <li
+      className="inbox-item"
+      data-testid="inbox-item"
+      data-session-id={agent.sessionId}
+      data-state={agent.state}
+      data-kind={kind}
+      data-read={read}
+      tabIndex={0}
+      onKeyDown={(event) => rowKeys(event, open, dismiss)}
+    >
       <div className="inbox-item-head">
         <HarnessMark className="inbox-item-mark" harness={agent.harness} />
         <span className="inbox-item-name" title={agent.name}>{agent.name}</span>
@@ -166,200 +253,81 @@ function InboxItem({ agent, kind, lead, now, onOpen }: { agent: Agent; kind: Nee
           {tag.icon}
           {tag.label}
         </span>
-        <Button size="sm" variant="ghost" className="inbox-item-open" icon={<SquareArrowOutUpRight />} aria-label={`Open ${agent.name}`} onClick={() => onOpen(agent)}>
+        {dismiss !== undefined && (
+          <Button size="xs" variant="ghost" className="inbox-item-dismiss" icon={<Ban />} aria-keyshortcuts="d" title="Not a real request: clear it" aria-label={`Dismiss ${agent.name}'s request`} onClick={dismiss}>
+            Dismiss
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" className="inbox-item-open" icon={<SquareArrowOutUpRight />} aria-label={`Open ${agent.name}`} onClick={open}>
           Open
         </Button>
       </div>
-      {kind === 'permission' && lead !== undefined && (
-        <p className="inbox-item-meta">
-          crew of <Truncate text={`◆ ${lead.name}`} title={lead.name} className="inbox-crew" /> · permission prompts always reach you
-        </p>
-      )}
-      {/* A flag shows whatever else the agent asks, so a seen question never hides it. */}
-      {flag !== null && <FlagRow agent={agent} flag={flag} now={now} />}
-      {kind === 'flagged' ? null : asking ? (
-        agent.permissions.map((prompt) => (
-          // Keyed by request, so a new request never inherits an old one's error.
-          <PermissionRow key={prompt.id} agent={agent} prompt={prompt} now={now} onOpen={() => onOpen(agent)} />
-        ))
-      ) : agent.state === 'needs-permission' ? (
-        <p className="inbox-item-note">Asking for permission in its terminal.</p>
-      ) : agent.removeAsk ? (
-        // Keyed by ask, so a new one never inherits an old one's ticks or error.
-        <RemoveAskRow key={agent.removeAsk.id} agent={agent} ask={agent.removeAsk} now={now} />
-      ) : agent.ask !== null ? (
-        // Keyed by question, so a new one never inherits an old one's reply or error.
-        agent.ask.questions.length > 1 && agent.ask.card === null ? (
-          <InboxQuickAsk key={agent.ask.id} agent={agent} ask={agent.ask} />
-        ) : (
-          <AskRow key={agent.ask.id} agent={agent} ask={agent.ask} now={now} />
-        )
-      ) : planPending(agent) ? (
-        <PlanRow
-          key={agent.plan.id}
-          agent={agent}
-          plan={agent.plan}
-          now={now}
-          onShow={() => {
-            requestTab(agent.sessionId, planSurfaceOf(agent.sessionId));
-            onOpen(agent);
-          }}
-        />
-      ) : agent.stepsWait !== null ? (
-        // Keyed by its card (and a to-do's step), so a new one starts closed, and an answer keeps the stepper open.
-        <StepsWaitBody key={stepsWaitKey(agent.stepsWait)} wait={agent.stepsWait} agents={[agent]} />
-      ) : (
-        <Answer agent={agent} />
-      )}
+      <RowBody agent={agent} kind={kind} lead={lead} gated={gated} now={now} onOpen={onOpen} />
     </li>
   );
 }
 
 /**
- * A question an agent asks through the board: each option a button that answers in one click (keys 1–9
- * while the card has focus), and with `freeText` a reply field and Send. A timer line says how long it waits, then
- * that it carries on without an answer, with Skip.
+ * Keys on a focused row: ↑ and ↓ move to the row before or after it, across sections; Return opens its agent; 1–9
+ * press the answer with that number; D dismisses it, or skips a question.
  */
-function AskRow({ agent, ask, now }: { agent: Agent; ask: AgentAsk; now: number }) {
-  const { text, setText, busy, error, answer, submit, pick } = useAskAnswer(agent.sessionId, ask);
-  const elsewhere = askAnsweredElsewhere(ask);
-  return (
-    <form className="inbox-ask" data-testid="inbox-ask" onSubmit={submit} onKeyDown={elsewhere === undefined ? pick : undefined}>
-      <p className="inbox-ask-question">{ask.question}</p>
-      {elsewhere !== undefined && <p className="inbox-ask-timer">{elsewhere}</p>}
-      {elsewhere === undefined && ask.options.length > 0 && (
-        <div className="inbox-ask-options" role="group" aria-label={`Answers for ${agent.name}`}>
-          {ask.options.map((option, index) => (
-            <Button key={index} size="sm" className="inbox-ask-option" disabled={busy} aria-keyshortcuts={index < 9 ? String(index + 1) : undefined} onClick={() => answer({ option: index })}>
-              <Truncate text={option} />
-              {index < 9 && <Kbd aria-hidden>{index + 1}</Kbd>}
-            </Button>
-          ))}
-        </div>
-      )}
-      {ask.freeText && (
-        <div className="inbox-item-actions">
-          <Input
-            size="sm"
-            aria-label={`Reply to ${agent.name}`}
-            placeholder={ask.options.length > 0 ? 'Or reply in your own words…' : 'Answer…'}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-          <Button type="submit" size="sm" variant="primary" loading={busy} disabled={text.trim() === ''} aria-label={`Send to ${agent.name}`}>
-            Send
-          </Button>
-        </div>
-      )}
-      <p className="inbox-ask-timer">
-        <Timer aria-hidden />
-        <span>Waits {waitLeft(ask.expiresAt, now)}, then carries on without an answer</span>
-        <span aria-hidden>·</span>
-        <button type="button" className="inbox-ask-skip" disabled={busy} aria-label={`Skip ${agent.name}'s question`} onClick={() => answer({ skip: true })}>
-          Skip
-        </button>
-      </p>
-      {error && <ErrorText>{error}</ErrorText>}
-    </form>
-  );
+function rowKeys(event: KeyboardEvent<HTMLLIElement>, open: () => void, dismiss: (() => void) | undefined) {
+  if (event.target !== event.currentTarget) return;
+  const action = rowKeyAction(event, dismiss !== undefined);
+  if (action === undefined) return;
+  const row = event.currentTarget;
+  const press = (selector: string) => {
+    const button = row.querySelector<HTMLButtonElement>(selector);
+    if (button === null || button.disabled) return;
+    event.preventDefault();
+    button.click();
+  };
+  if (action === 'open') {
+    event.preventDefault();
+    open();
+  } else if (action === 'dismiss') {
+    event.preventDefault();
+    dismiss?.();
+  } else if (action === 'skip') press('.inbox-ask-skip');
+  else if (typeof action === 'number') press(`button[aria-keyshortcuts="${action}"]`);
+  else {
+    const rows = [...(row.closest('.inbox')?.querySelectorAll<HTMLElement>('.inbox-effort [data-testid="inbox-item"]') ?? [])];
+    const next = rowAfter(rows, row, action);
+    if (next === undefined) return;
+    event.preventDefault();
+    next.focus();
+  }
+}
+
+/** What a key does on a focused Needs-you row: open it, dismiss it (Skip on a question), answer 1–9, or move up or down. */
+export type RowKeyAction = 'open' | 'dismiss' | 'skip' | 'next' | 'previous' | number;
+
+/** The action for a key pressed on a focused row (`dismisses`: the row has Dismiss), or none. */
+export function rowKeyAction(key: { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean }, dismisses: boolean): RowKeyAction | undefined {
+  if (key.metaKey || key.ctrlKey || key.altKey) return undefined;
+  if (key.key === 'Enter') return 'open';
+  if (/^[1-9]$/.test(key.key)) return Number(key.key);
+  if (key.key === 'd' || key.key === 'D') return dismisses ? 'dismiss' : 'skip';
+  if (key.key === 'ArrowDown') return 'next';
+  if (key.key === 'ArrowUp') return 'previous';
+  return undefined;
+}
+
+/** The row ↑ or ↓ moves to from `row`, across every section in list order; none past either end. */
+export function rowAfter<Row>(rows: readonly Row[], row: Row, way: 'next' | 'previous'): Row | undefined {
+  const at = rows.indexOf(row);
+  return at === -1 ? undefined : rows[at + (way === 'next' ? 1 : -1)];
 }
 
 /**
- * A flag an agent raised for a look: its reason, and who it came through. It has nothing to answer: Open is the action,
- * but for Claude's trust screen, which Trust folder answers (`Agent.trustFolder`).
+ * Dismiss for a row whose request isn't real (`dismissal`): it hides the row and holds the call `DISMISS_AFTER_MS`
+ * with Undo on a toast (`startDismissal`). Undefined for a row that has no Dismiss.
  */
-function FlagRow({ agent, flag, now }: { agent: Agent; flag: AgentFlag; now: number }) {
-  const { busy, error, run } = useAction();
-  return (
-    <>
-      <blockquote className="inbox-item-message" data-testid="inbox-flag" title={flag.reason}>
-        {flag.reason}
-      </blockquote>
-      <p className="inbox-item-meta">
-        {flag.via !== null && (
-          <>
-            via <Truncate text={flag.via} className="inbox-crew" /> ·
-          </>
-        )}{' '}
-        {HARNESSES[agent.harness].label} · {sinceText(flag.at, now)} · {agent.trustFolder !== null ? 'clears once its folder is trusted' : agent.undelivered.length > 0 ? 'clears once it is resent or cleared' : 'clears when you open it'}
-      </p>
-      {agent.undelivered.length > 0 && (
-        <div className="inbox-item-actions">
-          <Button
-            size="sm"
-            variant="primary"
-            icon={<SendHorizontal />}
-            loading={busy}
-            aria-label={`Resend what was not delivered to ${agent.name}`}
-            onClick={() => run(() => window.agentBoard.agents.resendUndelivered(agent.sessionId))}
-          >
-            Resend
-          </Button>
-        </div>
-      )}
-      {agent.trustFolder !== null && (
-        <div className="inbox-item-actions">
-          <Button
-            size="sm"
-            variant="primary"
-            icon={<FolderCheck />}
-            loading={busy}
-            aria-label={`Trust ${agent.name}'s folder`}
-            onClick={() => run(() => window.agentBoard.agents.trustFolder(agent.sessionId))}
-          >
-            Trust folder
-          </Button>
-        </div>
-      )}
-      {error && <ErrorText>{error}</ErrorText>}
-    </>
-  );
-}
-
-/** A plan an agent waits on: its title and version, Show plan, which opens its Plan tab, and the decision. */
-function PlanRow({ agent, plan, now, onShow }: { agent: Agent; plan: PlanSummary; now: number; onShow(): void }) {
-  return (
-    <div className="inbox-plan" data-testid="inbox-plan">
-      <div className="inbox-plan-head">
-        <ClipboardList aria-hidden />
-        <span className="inbox-plan-title" title={plan.title}>{plan.title}</span>
-        <span className="inbox-plan-version">v{plan.version}</span>
-        <Button size="sm" variant="ghost" aria-label={`Show ${agent.name}'s plan`} onClick={onShow}>
-          Show plan
-        </Button>
-      </div>
-      <PlanDecisionBar agent={agent} plan={plan} compact />
-      <p className="inbox-ask-timer">
-        <Timer aria-hidden />
-        <span>{plan.expiresAt === null ? 'Waits for your decision' : `Waits ${waitLeft(plan.expiresAt, now)} for your decision`}</span>
-      </p>
-    </div>
-  );
-}
-
-function Answer({ agent }: { agent: Agent }) {
-  const [text, setText] = useState('');
-  const { busy, error, run } = useAction();
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (text.trim() !== '') run(() => window.agentBoard.agents.answer(agent.sessionId, text), () => setText(''));
-  };
-  return (
-    <form className="inbox-item-answer" onSubmit={submit}>
-      {agent.lastMessage && (
-        <blockquote className="inbox-item-message" data-testid="inbox-last-message" title={agent.lastMessage}>
-          {agent.lastMessage}
-        </blockquote>
-      )}
-      <div className="inbox-item-actions">
-        <Input size="sm" aria-label={`Answer ${agent.name}`} placeholder="Answer…" value={text} onChange={(event) => setText(event.target.value)} />
-        <Button type="submit" size="sm" variant="primary" loading={busy} disabled={text.trim() === ''} aria-label={`Send to ${agent.name}`}>
-          Send
-        </Button>
-      </div>
-      {error && <ErrorText>{error}</ErrorText>}
-    </form>
-  );
+function useRowDismiss(agent: Agent, kind: NeedsYouRowKind): (() => void) | undefined {
+  const toast = useToast();
+  const what = dismissal({ agent, kind });
+  if (what === undefined) return undefined;
+  return () => startDismissal(agent, what, { dismissFlag: window.agentBoard.agents.dismissFlag, dismissProblem, toast });
 }
 
 /**

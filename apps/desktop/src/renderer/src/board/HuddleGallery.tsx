@@ -9,6 +9,7 @@ import { tokenNumber } from '../theme';
 import { PopoverPreview } from '../ui';
 import { newStickyData } from './items/StickyNode';
 import { HuddleBoard } from './HuddleBoard';
+import { ExpandedMember } from './ExpandedTile';
 import { galleryAgent } from './TileGallery';
 import { WatchesSheet } from './HuddleWatches';
 import { HuddleViewsContext } from './tile';
@@ -46,6 +47,8 @@ const crew = (huddle: string, states: [AgentState, AgentState, AgentState], fiel
   helper(huddle, 'build', 'Builder', states[1], { role: 'implementer', ...fields[1] }),
   helper(huddle, 'review', 'Reviewer', states[2], { role: 'reviewer', reviewOf: `${huddle}-build`, ...fields[2] }),
 ];
+
+const subagent = (id: string, type: string, state: Agent['subagents'][number]['state'] = 'running'): Agent['subagents'][number] => ({ id, type, state, startedAt: AT, endedAt: null, result: null });
 
 const ready = { category: 'ready-for-review' as const, label: null, waitingOn: null, setAt: AT, setBy: null };
 const ask = { question: 'Retry the flaky check for two minutes or five?', options: [], at: AT } as unknown as Agent['ask'];
@@ -90,12 +93,12 @@ export const HUDDLES: Record<string, { chat: Agent; helpers: Agent[] }> = {
     chat: chat('huddle-merged', 'idle', { pullRequests: [pr(645, 'merged')] }),
     helpers: crew('huddle-merged', ['done', 'done', 'done'], [{}, { endedAt: AT }, { endedAt: AT }]),
   },
-  // Its chat alone, before it starts a helper: no crew row.
+  // Its chat alone, before it starts a helper: nothing perched.
   'no-helpers': {
     chat: chat('huddle-alone', 'running', { status: line('Reading the issue before it starts its helpers.') }),
     helpers: [],
   },
-  // Six helpers: the one that failed and two working lead the row, the rest in its "+N".
+  // Six helpers: the one that failed and three more lead the top edge, the rest in its "+N".
   'six-helpers': {
     chat: chat('huddle-six', 'running', { status: line('Two builders and a tester at work; the fixer stopped.') }),
     helpers: [
@@ -105,18 +108,82 @@ export const HUDDLES: Record<string, { chat: Agent; helpers: Agent[] }> = {
       helper('huddle-six', 'fix', 'Fixer', 'failed', { role: 'implementer' }),
     ],
   },
+  // One helper, its reviewer, perched alone on the card's top edge.
+  'one-helper': {
+    chat: chat('huddle-one', 'idle', { status: line('The reviewer is reading the change.') }),
+    helpers: [helper('huddle-one', 'review', 'Reviewer', 'running', { role: 'reviewer' })],
+  },
+  // Two helpers: the builder that needs you leads, then the reviewer.
+  'two-helpers': {
+    chat: chat('huddle-two', 'idle', { status: line('Waiting on the builder') }),
+    helpers: [helper('huddle-two', 'review', 'Reviewer', 'idle', { role: 'reviewer' }), helper('huddle-two', 'build', 'Builder', 'waiting', { role: 'implementer', ask })],
+  },
+  // Two helpers, then three of its chat's four subagents beside them, the fourth past the edge's room in a "+1".
+  'helpers-and-subagents': {
+    chat: chat('huddle-subagents', 'running', {
+      status: line('Searching the code while its helpers work.'),
+      subagents: [subagent('explore-1', 'Explore'), subagent('explore-2', 'Explore', 'thinking'), subagent('plan', 'Plan'), subagent('general', 'general-purpose')],
+    }),
+    helpers: [helper('huddle-subagents', 'build', 'Builder', 'running', { role: 'implementer' }), helper('huddle-subagents', 'review', 'Reviewer', 'idle', { role: 'reviewer' })],
+  },
 };
 
 /** Every huddle here as a card, whatever Settings says they open as. */
 const AS_CARDS = Object.fromEntries(Object.values(HUDDLES).map(({ chat: each }) => [`agent:${each.sessionId}`, 'card' as const]));
 
-/** Huddles at rest, needing the user, ready to merge and merged, then with no helpers and with six: the gallery shows them, in either design. */
+/** Huddles at rest, needing the user, ready to merge and merged, then with no helpers, six, one, two, and helpers beside subagents: the gallery shows them, in either design. */
 export function HuddleGallery() {
   return (
     <HuddleViewsContext value={AS_CARDS}>
       <div className="tile-gallery" data-testid="huddle-gallery">
         {Object.entries(HUDDLES).map(([name, { chat: shown, helpers }]) => (
           <div key={name} style={AGENT_TILE_SIZE} data-testid={`huddle-${name}`}>
+            <HybridTile id={`agent:${shown.sessionId}`} tile={{ label: shown.name, harness: shown.harness, agent: shown, helpers }} />
+          </div>
+        ))}
+      </div>
+    </HuddleViewsContext>
+  );
+}
+
+/** A minute ago: later than a gallery agent's own time, so a reviewer here started working after its chat. */
+const LATER = new Date(Date.now() - 60_000).toISOString();
+const reviewer = (huddle: string, state: AgentState, fields: Partial<Agent> = {}): Agent =>
+  helper(huddle, 'review', 'Reviewer', state, { role: 'reviewer', reviewOf: huddle, stateSince: LATER, ...fields });
+
+/** A huddle's card by what its crew does, by the name its screenshot takes: the word says who, the robot is who it speaks for. */
+export const CREW_STATES: Record<string, { chat: Agent; helpers: Agent[] }> = {
+  // Its chat paused, its reviewer at work: it works, and doesn't frost.
+  'builder-rests': {
+    chat: chat('crew-rests', 'hibernated', { status: line('Added the zone watch settings and opened #648.'), pullRequests: watchedPr }),
+    helpers: [reviewer('crew-rests', 'running', { status: line('Reading the diff: 4 of 9 files') })],
+  },
+  // Both at work: it counts them, with the line of the one that started last.
+  'both-work': {
+    chat: chat('crew-both', 'running', { status: line('Fixing the two findings from round 1') }),
+    helpers: [reviewer('crew-both', 'running', { status: line('Re-checking the retry logic') })],
+  },
+  // Its whole crew paused: Paused, and frosted.
+  'all-paused': {
+    chat: chat('crew-paused', 'hibernated', { status: line('Fixed both findings; waiting on round 2.') }),
+    helpers: [reviewer('crew-paused', 'hibernated', { status: line('Round 1 sent: two findings') })],
+  },
+  // Its reviewer asks: who asks, and what.
+  'reviewer-asks': {
+    chat: chat('crew-asks', 'running', { status: line('Fixing the two findings from round 1') }),
+    helpers: [reviewer('crew-asks', 'waiting', { ask, lastMessage: 'Retry the flaky check for two minutes or five?' })],
+  },
+};
+
+const CREW_AS_CARDS = Object.fromEntries(Object.values(CREW_STATES).map(({ chat: each }) => [`agent:${each.sessionId}`, 'card' as const]));
+
+/** A huddle's card while its reviewer works and its chat rests, while both work, all paused, and while its reviewer asks. */
+export function HuddleCrewGallery() {
+  return (
+    <HuddleViewsContext value={CREW_AS_CARDS}>
+      <div className="tile-gallery" data-testid="huddle-crew-gallery">
+        {Object.entries(CREW_STATES).map(([name, { chat: shown, helpers }]) => (
+          <div key={name} style={AGENT_TILE_SIZE} data-testid={`crew-${name}`}>
             <HybridTile id={`agent:${shown.sessionId}`} tile={{ label: shown.name, harness: shown.harness, agent: shown, helpers }} />
           </div>
         ))}
@@ -233,7 +300,28 @@ export function HuddleBoardGallery({ inPopUp = false }: { inPopUp?: boolean }) {
   const desk = useMemo(() => ({ gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }), []);
   return (
     <div className="huddle-board-gallery" data-testid="huddle-board-gallery">
-      <HuddleBoard chatId={ZOOMED.chat.sessionId} boardName="My board" agents={ZOOMED_AGENTS} onLeave={() => {}} onOpenAgent={() => {}} onError={NO_ERROR} desk={desk} shownItems={ZOOMED_ITEMS} inPopUp={inPopUp} />
+      <HuddleBoard chatId={ZOOMED.chat.sessionId} boardName="My board" agents={ZOOMED_AGENTS} onLeave={() => {}} onOpenAgent={() => {}} onError={NO_ERROR} desk={desk} shownItems={ZOOMED_ITEMS} inPopUp={inPopUp} expandedMember={ExpandedMember} />
+    </div>
+  );
+}
+
+/** The same board with its Builder expanded in place: grown where it stood, the others pushed aside. */
+export function HuddleBoardExpandedGallery() {
+  const desk = useMemo(() => ({ gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }), []);
+  return (
+    <div className="huddle-board-gallery" data-testid="huddle-board-expanded-gallery">
+      <HuddleBoard
+        chatId={ZOOMED.chat.sessionId}
+        agents={ZOOMED_AGENTS}
+        onLeave={() => {}}
+        onOpenAgent={() => {}}
+        onError={NO_ERROR}
+        desk={desk}
+        shownItems={ZOOMED_ITEMS}
+        inPopUp
+        expanded={ZOOMED.helpers[1]!.sessionId}
+        expandedMember={ExpandedMember}
+      />
     </div>
   );
 }

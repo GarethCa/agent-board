@@ -85,6 +85,7 @@ interface ZoneRow {
   lanes_width: number | null;
   lanes_height: number | null;
   folded: number;
+  sized_by_hand: number;
   tracker_provider: TrackerProvider | null;
   tracker_scope: string | null;
   tracker_project: string | null;
@@ -290,6 +291,7 @@ export function createZoneTable(
     free: row.lanes_x === null ? [] : (selectFree.all(row.id) as { tile_key: string }[]).map((mark) => mark.tile_key),
     clusterPlaces: clusterPlacesFrom(row.cluster_places),
     folded: row.folded === 1,
+    sizedByHand: row.sized_by_hand === 1,
     tracker:
       row.tracker_provider === null || row.tracker_scope === null
         ? null
@@ -441,6 +443,7 @@ export function zoneHandlers<Context>(
   const updateSpacing = db.prepare('UPDATE zones SET spacing = ? WHERE id = ?');
   const updatePlacements = db.prepare('UPDATE zones SET placements = ? WHERE id = ?');
   const updateLayoutMode = db.prepare('UPDATE zones SET layout_mode = ? WHERE id = ?');
+  const updateSizedByHand = db.prepare('UPDATE zones SET sized_by_hand = ? WHERE id = ?');
   const updateLayoutRule = db.prepare('UPDATE zones SET layout_rule = ? WHERE id = ?');
   const updateTracker = db.prepare('UPDATE zones SET tracker_provider = ?, tracker_scope = ?, tracker_project = ? WHERE id = ?');
   // Its tracker stays, and so its issue cards and agents' links: a group's issues start agents in a repo picked for
@@ -562,8 +565,10 @@ export function zoneHandlers<Context>(
       const id = stringParam(fields, 'id');
       const layout = layoutParams(fields);
       const given = fields.lanes === undefined ? undefined : lanesParam(fields);
+      const byHand = optionalBooleanParam(fields, 'byHand');
       const was = zones.get(id).lanes;
       updateLayout.run(layout.x, layout.y, layout.width, layout.height, id);
+      if (byHand !== undefined) updateSizedByHand.run(byHand ? 1 : 0, id);
       // Kept inside the zone, resized under it or given reaching past it.
       const lanes = given === undefined ? was : given;
       const kept = lanes === null ? null : lanesInside(lanes, layout);
@@ -614,6 +619,8 @@ export function zoneHandlers<Context>(
       if (layoutRule !== undefined) updateLayoutRule.run(layoutRule, id);
       // The tiles placed by hand were placed against the rule they left: under another rule, or none, they start afresh.
       if (zones.get(id).layoutRule !== zone.layoutRule) zones.dropHandPlaced(id);
+      // A size the user gave it was for the layout it had: under another, it is fitted afresh.
+      if (zones.get(id).layoutMode !== zone.layoutMode) updateSizedByHand.run(0, id);
       if (bypass !== undefined) updateBypass.run(bypass ? 1 : 0, id);
       if (trustsFolder !== undefined) updateTrustsFolder.run(trustsFolder ? 1 : 0, id);
       if (boardMcp !== undefined) updateBoardMcp.run(boardMcp ? 1 : 0, id);
@@ -689,6 +696,7 @@ export function zoneHandlers<Context>(
         updateLayoutMode.run(layoutRule === 'off' ? layoutMode : 'free', id);
         updateLayoutRule.run(layoutRule, id);
         updateLanes.run(lanes?.x ?? null, lanes?.y ?? null, lanes?.width ?? null, lanes?.height ?? null, id);
+        updateSizedByHand.run(optionalBooleanParam(fields, 'sizedByHand') === true ? 1 : 0, id);
         updateBypass.run(optionalBooleanParam(fields, 'codexBypassHookTrust') === false ? 0 : 1, id);
         updateTrustsFolder.run(bound !== null && optionalBooleanParam(fields, 'trustsFolder') === true ? 1 : 0, id);
         updateBoardMcp.run(optionalBooleanParam(fields, 'boardMcp') === false ? 0 : 1, id);

@@ -42,6 +42,7 @@ const SHORTCUTS: readonly (readonly [KeyId, BoardShortcut])[] = [
   ['make.note', { kind: 'note' }],
   ['make.steps', { kind: 'steps' }],
   ['make.queue', { kind: 'queue' }],
+  ['make.simulator', { kind: 'simulator' }],
   ['make.text', { kind: 'tool', tool: 'text' }],
   ['make.shape', { kind: 'tool', tool: 'shape' }],
   ['make.zone', { kind: 'tool', tool: 'zone' }],
@@ -60,6 +61,7 @@ export type BoardShortcut =
   | { kind: 'note' }
   | { kind: 'steps' }
   | { kind: 'queue' }
+  | { kind: 'simulator' }
   | { kind: 'tool'; tool: ArmedTool }
   | { kind: 'mode'; mode: PointerMode }
   | { kind: 'connections' }
@@ -68,7 +70,7 @@ export type BoardShortcut =
   | { kind: 'arrangeBoard' };
 
 /**
- * The shortcut a key press is, if any: N adds a note, K a steps card and Q a queue; T, S, Z, A and ` arm a tool; V selects, B box-selects and H pans;
+ * The shortcut a key press is, if any: N adds a note, K a steps card and Q a queue; I a simulator; T, S, Z, A and ` arm a tool; V selects, B box-selects and H pans;
  * ⇧E cycles which connections are drawn and ⇧C how a crew is shown; / opens the shape palette at the pointer; ? opens
  * the cheat sheet and ⇧L arranges the board (with the extended keys on); and Escape. Never with ⌘, Ctrl or ⌥ held, nor as the key repeats.
  */

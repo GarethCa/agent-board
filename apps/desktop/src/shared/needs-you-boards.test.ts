@@ -3,6 +3,7 @@ import type { Agent, Board, Zone } from '@agent-board/daemon/protocol';
 import { alertingCount, boardAlerts, needsYouAcrossBoards, notificationBoardName } from './needs-you-boards';
 
 const board = (id: string, position: number, extra: Partial<Board> = {}): Board => ({
+  kind: 'board',
   id,
   name: id,
   icon: null,

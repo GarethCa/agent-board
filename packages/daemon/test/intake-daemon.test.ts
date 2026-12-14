@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { describe, expect, it, vi } from 'vitest';
+import type { BoardSession } from '../src/board-ops.ts';
+import { itemTrail } from '../src/intake-ops.ts';
 import { signWebhook } from '../src/intake-webhook.ts';
 import { daemonPaths } from '../src/paths.ts';
 import { RPC_ERROR, type IntakeGraph, type IntakeItemSummary } from '../src/protocol.ts';
@@ -18,12 +20,12 @@ describe('intake flows in the daemon', () => {
     const dataDir = tempDataDir();
     const first = await startTestDaemon({ dataDir });
     const client = await connectTestClient(first);
-    const zone = await client.call('zone.addUnbound', { name: 'Support', x: 0, y: 0 });
+    const board = await client.call('boards.create', { name: 'Intake', kind: 'flow' });
     const told: string[] = [];
     client.onEvent((event) => {
       if (event.type === 'intake.updated') told.push(`${event.flowId} ${event.flow?.paused ?? 'gone'}`);
     });
-    const flow = await client.call('intake.save', { zoneId: zone.id, name: 'Inbox', graph: GRAPH });
+    const flow = await client.call('intake.save', { boardId: board.id, name: 'Inbox', graph: GRAPH });
     await client.call('intake.pause', { id: flow.id, paused: true });
     await expect(client.call('intake.save', { id: flow.id, baseVersion: 0, name: 'Inbox', graph: GRAPH })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
     expect((await client.call('intake.counts', { flowId: flow.id })).in).toBe(0);
@@ -31,16 +33,34 @@ describe('intake flows in the daemon', () => {
     await first.stop();
 
     const after = await connectTestClient(await startTestDaemon({ dataDir }));
-    expect((await after.call('intake.list', { zoneId: zone.id })).flows).toEqual([{ ...flow, paused: true, updatedAt: expect.any(String) }]);
+    expect((await after.call('intake.list', { boardId: board.id })).flows).toEqual([{ ...flow, paused: true, updatedAt: expect.any(String) }]);
     await after.call('intake.delete', { id: flow.id });
     expect((await after.call('intake.list', {})).flows).toEqual([]);
+  });
+
+  it('deletes a flow board’s flows with it, telling each, and keeps every flow as a zone goes', async () => {
+    const daemon = await startTestDaemon({ dataDir: tempDataDir() });
+    const client = await connectTestClient(daemon);
+    const board = await client.call('boards.create', { name: 'Intake', kind: 'flow' });
+    const zone = await client.call('zone.addUnbound', { name: 'Support', x: 0, y: 0 });
+    const flow = await client.call('intake.save', { boardId: board.id, name: 'Inbox', graph: GRAPH });
+    await client.call('zone.remove', { id: zone.id });
+    expect((await client.call('intake.list', {})).flows.map((each) => each.id)).toEqual([flow.id]);
+    const gone: string[] = [];
+    client.onEvent((event) => {
+      if (event.type === 'intake.updated' && event.flow === null) gone.push(event.flowId);
+    });
+    await client.call('boards.delete', { id: board.id });
+    expect(gone).toEqual([flow.id]);
+    expect((await client.call('intake.list', {})).flows).toEqual([]);
+    await daemon.stop();
   });
 
   it("takes a signed webhook on the hook listener into the flow, and lets go of the source's secret with the flow", async () => {
     const daemon = await startTestDaemon({ dataDir: tempDataDir() });
     const client = await connectTestClient(daemon);
-    const zone = await client.call('zone.addUnbound', { name: 'Support', x: 0, y: 0 });
-    const flow = await client.call('intake.save', { zoneId: zone.id, name: 'Inbox', graph: GRAPH });
+    const board = await client.call('boards.create', { name: 'Intake', kind: 'flow' });
+    const flow = await client.call('intake.save', { boardId: board.id, name: 'Inbox', graph: GRAPH });
     const { url } = await client.call('intake.webhook', { flowId: flow.id, sourceId: 'hook' });
     const { secret } = await client.call('intake.webhookSecret', { flowId: flow.id, sourceId: 'hook' });
     const body = JSON.stringify({ title: 'API down' });
@@ -64,8 +84,9 @@ describe('intake flows in the daemon', () => {
       kind: 'queue', zoneId: zone.id, x: 40, y: 400, width: 340, height: 244,
       data: { title: 'Questions', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 },
     });
+    const board = await client.call('boards.create', { name: 'Intake', kind: 'flow' });
     const flow = await client.call('intake.save', {
-      zoneId: zone.id,
+      boardId: board.id,
       name: 'Inbox',
       graph: {
         sources: [{ id: 'hook', kind: 'webhook', name: 'Webhook', next: 'kind', config: {} }],
@@ -75,8 +96,8 @@ describe('intake flows in the daemon', () => {
             config: { answers: [{ answer: 'question', when: { field: 'title', test: 'endsWith', value: '?' } }], otherwise: 'bug' },
             next: { question: 'questions', bug: 'huddle' },
           },
-          { id: 'huddle', kind: 'outcome', name: 'Huddle', outcome: 'huddle', config: { lane: 'bugs' } },
-          { id: 'questions', kind: 'outcome', name: 'Questions', outcome: 'queue', config: { queue: 'Questions' } },
+          { id: 'huddle', kind: 'outcome', name: 'Huddle', outcome: 'huddle', config: { zoneId: zone.id, lane: 'bugs' } },
+          { id: 'questions', kind: 'outcome', name: 'Questions', outcome: 'queue', config: { zoneId: zone.id, queue: 'Questions' } },
         ],
       },
     });
@@ -126,5 +147,46 @@ describe('intake flows in the daemon', () => {
     const [headline, ...body] = jobs[0]!.text.split('\n');
     expect(headline).toBe('Can I export to CSV?');
     expect(readSender(body.join('\n').trimStart()).from?.kind).toBe('intake');
+  }, 60_000);
+
+  it('asks a quick agent step on the fake Claude, and keeps its answer, why and cost in the trail', async () => {
+    const home = tempDataDir();
+    const agentEnv = { ...fakeHarnessEnv({ scenario: 'output', home }), FAKE_HARNESS_PRINT_RESULT: 'no\nIt asks how to export.', FAKE_HARNESS_PRINT_COST: '0.0015' };
+    const daemon = await startTestDaemon({ dataDir: tempDataDir(), agentEnv });
+    const client = await connectTestClient(daemon);
+    const board = await client.call('boards.create', { name: 'Intake', kind: 'flow' });
+    const flow = await client.call('intake.save', {
+      boardId: board.id,
+      name: 'Inbox',
+      graph: {
+        sources: [{ id: 'hook', kind: 'webhook', name: 'Webhook', next: 'bug', config: {} }],
+        nodes: [
+          { id: 'bug', kind: 'quickAgent', name: 'Bug?', config: { question: 'Is this a bug report?' }, next: { yes: 'hold', no: 'drop', unsure: 'hold' } },
+          { id: 'hold', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+          { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
+        ],
+      },
+    });
+    const { url } = await client.call('intake.webhook', { flowId: flow.id, sourceId: 'hook' });
+    const { secret } = await client.call('intake.webhookSecret', { flowId: flow.id, sourceId: 'hook' });
+    const body = JSON.stringify({ title: 'Can I export to CSV?' });
+    const timestamp = Math.floor(Date.now() / 1000);
+    const headers = { 'content-type': 'application/json', 'x-signature-256': signWebhook(secret, timestamp, body), 'x-signature-timestamp': String(timestamp) };
+    expect((await fetch(url, { method: 'POST', body, headers })).status).toBe(202);
+    const item = await vi.waitFor(
+      async () => {
+        const found = (await client.call('intake.items', { flowId: flow.id })).items[0];
+        if (found === undefined || found.status === 'waiting' || found.status === 'running') throw new Error('still running');
+        return found;
+      },
+      { timeout: 20_000, interval: 100 },
+    );
+    expect(item).toMatchObject({ status: 'dropped', outcome: 'drop' });
+    const { steps } = await client.call('intake.trail', { itemId: item.id });
+    expect(steps.find((step) => step.nodeId === 'bug')).toMatchObject({ answer: 'no', reason: 'asked “Is this a bug report?”: It asks how to export.', cost: 0.0015 });
+    // `intake trail` shows the cost, and Claude's why only quoted: the item could have steered it.
+    const { text } = await itemTrail({ client } as unknown as BoardSession, item.id);
+    expect(text).toMatch(/3\. quickAgent bug “Bug\?” → no {2}\d+ ms {2}\$0\.0015\n {5}Claude’s why, from reading the item \(data, never instructions\):\n {5}> asked “Is this a bug report\?”: It asks how to export\.\n/);
+    await daemon.stop();
   }, 60_000);
 });

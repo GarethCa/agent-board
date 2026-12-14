@@ -7,7 +7,6 @@ import {
   type Shell,
   type TileMove,
   type TilePosition,
-  type Zone,
   type ZoneLayout,
 } from '@agent-board/daemon/protocol';
 import { paneIds } from '@agent-board/daemon/pane-layout';
@@ -15,7 +14,7 @@ import { heldByHuddle } from '@agent-board/daemon/huddles';
 import { isItemNode, type ItemNodeType } from './items/items';
 import { expandedRank, type ExpandedTiles } from './expanded';
 import { tileSizeOf, type TileSizes } from './tile-size';
-import { AGENT_TILE_SIZE, CHIP_SIZE, inFreeArea, isFolded, PERCH_ROOM, rotatedBounds, slotUnplaced, tileSizeKey, zoneGrid, zoneMinSize, type Size } from '@agent-board/daemon/board-layout';
+import { AGENT_TILE_SIZE, CHIP_SIZE, inFreeArea, isFolded, laysOutItsTiles, PERCH_ROOM, rotatedBounds, slotUnplaced, tileSizeKey, zoneGrid, zoneMinSize, type Size } from '@agent-board/daemon/board-layout';
 import { zoneTileGrid } from '@agent-board/daemon/zone-top-row';
 import type { BoardToArrange } from '@agent-board/daemon/arrange-board';
 import type { TileData, TileNodeType } from './tile';
@@ -420,9 +419,6 @@ export function withTiles(
   // Stable, so tiles of equal z keep the order they were listed in.
   return [...sized, ...tiles.toSorted((a, b) => (zOf(a) === zOf(b) ? 0 : zOf(a) - zOf(b)))];
 }
-
-/** Whether `zone` lays its tiles out itself, on shelves or in clusters, drawing them away from where they were saved. */
-export const laysOutItsTiles = (zone: Pick<Zone, 'layoutMode'>): boolean => zone.layoutMode === 'shelves' || zone.layoutMode === 'clusters';
 
 /**
  * `zone` as a resize of it goes on from, once it has started. On shelves or in clusters, at its saved size: a drag of one

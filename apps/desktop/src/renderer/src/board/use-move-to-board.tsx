@@ -5,7 +5,7 @@ import type { Agent, Board, MoveToBoardParams } from '@agent-board/daemon/protoc
 import { errorMessage } from '../../../shared/errors';
 import { Button, Dialog, useToast } from '../ui';
 import type { ModelEntry } from './menu-model';
-import { moveConfirmation, movedMessage, moveToBoardRow, type MoveAsk, type MoveConfirmation, type MoveRequest } from './move-to-board';
+import { moveConfirmation, movedMessage, moveToBoardRow, undoToast, type MoveAsk, type MoveConfirmation, type MoveRequest, type UndoOutcome } from './move-to-board';
 
 export interface MoveToBoard {
   /** Move to board ▸ for what `request` names. */
@@ -67,15 +67,21 @@ export function useMoveToBoard({
 
   const failed = useCallback((what: string) => (error: unknown) => void toasts.show({ id: TOAST, tone: 'error', message: `Could not ${what}: ${errorMessage(error)}` }), [toasts]);
 
-  /** Undo for `undo`: kept on the toast when the daemon refuses it, as for a line drawn since, to try again once it's gone. */
+  /**
+   * Undo for `undo`: kept on the toast when the daemon refuses it, as for a line drawn since, to try again once it's gone;
+   * not once the undo is too old or was already used.
+   */
   const undoAction = useCallback(
     (undo: string): { label: string; onClick(): void } => ({
       label: 'Undo',
       onClick: () =>
-        void window.agentBoard.boards.undoMove(undo).then(
-          () => toasts.show({ id: TOAST, tone: 'success', message: 'Put back' }),
-          (error: unknown) => toasts.show({ id: TOAST, tone: 'error', message: `Could not put it back: ${errorMessage(error)}`, lingerMs: LINGER_MS, action: undoAction(undo) }),
-        ),
+        void window.agentBoard.boards
+          .undoMove(undo)
+          .then(
+            (outcome): UndoOutcome => outcome,
+            (error: unknown): UndoOutcome => ({ status: 'failed', message: errorMessage(error) }),
+          )
+          .then((outcome) => toasts.show({ id: TOAST, ...undoToast(outcome, undoAction(undo)) })),
     }),
     [toasts],
   );

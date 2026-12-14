@@ -54,6 +54,7 @@ export function registerAgentIpc(daemon: DaemonLink, dataDir: string): void {
   passthrough(daemon, AGENT_IPC.interrupt, 'agent.interrupt', (sessionId: string) => ({ sessionId }));
   passthrough(daemon, AGENT_IPC.continueOnCredits, 'agent.continueOnCredits', (sessionId: string) => ({ sessionId }));
   passthrough(daemon, AGENT_IPC.carryOn, 'agent.carryOn', (sessionId: string) => ({ sessionId }));
+  passthrough(daemon, AGENT_IPC.wakeFresh, 'agent.resume', (sessionId: string) => ({ sessionId, fresh: true }));
   passthrough(daemon, AGENT_IPC.sendUnsent, 'agent.sendUnsent', (sessionId: string) => ({ sessionId }));
   passthrough(daemon, AGENT_IPC.clearUnsent, 'agent.clearUnsent', (sessionId: string) => ({ sessionId }));
   passthrough(daemon, AGENT_IPC.typeFirstPrompt, 'agent.typeFirstPrompt', (sessionId: string) => ({ sessionId }));
@@ -82,6 +83,7 @@ export function registerAgentIpc(daemon: DaemonLink, dataDir: string): void {
   passthrough(daemon, AGENT_IPC.setSchedule, 'agent.setSchedule', (sessionId: string, schedule: ScheduleSpec | null) => ({ sessionId, schedule }));
   passthrough(daemon, AGENT_IPC.setName, 'agent.setName', (sessionId: string, name: string) => ({ sessionId, name }));
   passthrough(daemon, AGENT_IPC.markSeen, 'agent.markSeen', (sessionId: string, opened: boolean) => ({ sessionId, opened }));
+  passthrough(daemon, AGENT_IPC.dismissFlag, 'agent.dismissFlag', (sessionId: string, flagId: number) => ({ sessionId, flagId }));
   passthrough(daemon, AGENT_IPC.setMuted, 'agent.setMuted', (sessionId: string, muted: boolean) => ({ sessionId, muted }));
   passthrough(daemon, AGENT_IPC.setPinnedExpanded, 'agent.setPinnedExpanded', (sessionId: string, pinned: boolean) => ({ sessionId, pinned }));
   passthrough(daemon, AGENT_IPC.setEffort, 'agent.setEffort', (sessionId: string, effort: Effort | null) => ({ sessionId, effort }));

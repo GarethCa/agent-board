@@ -36,9 +36,9 @@ export function settledSlots(tiles: readonly ZoneTile[], obstacles: readonly Rec
 /**
  * Where a zone `size`'s `tiles` (relative to it) go when it is tidied, and its size then: its clocks, queues and to-do
  * lists first, in its top row (`row`, in its order: `topRow`), then the tiles below it, in the rows `tileSlot` lays out
- * at its width on the grid of its `spacing`, in reading order, round its other notes and cards (`items`, which stay
- * where they are). It keeps its width, at least one tile wide, and its height fits what it holds. A zone with neither
- * tiles nor a row stays as it is.
+ * at its width on the grid of its `spacing`, in reading order, both round its other notes and cards (`items`, which
+ * stay where they are: `rowObstacles`). It keeps its width, at least one tile wide, and its height fits what it holds.
+ * A zone with neither tiles nor a row stays as it is.
  */
 export function tidyZone(
   size: Size,
@@ -48,7 +48,7 @@ export function tidyZone(
   row: readonly (Size & { id: string })[] = [],
 ): { positions: Map<string, Point>; row: Map<string, Point>; size: Size } {
   if (tiles.length === 0 && row.length === 0) return { positions: new Map(), row: new Map(), size };
-  const top = topRow(row, size.width, spacing);
+  const top = topRow(row, size.width, spacing, items);
   const grid = gridUnder(top, spacing);
   const { tile: gap, padding } = grid.gaps;
   const width = Math.max(size.width, ...tiles.map((tile) => 2 * padding + sizeOfZoneTile(tile).width));

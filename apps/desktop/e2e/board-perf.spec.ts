@@ -140,14 +140,18 @@ for (const scenario of SCENARIOS) {
 
       // Pan: drag bare desk above the grid (checked, so a drag can't grab a tile instead), there and back and there
       // again, ending 300 px right and 120 px lower than it started.
-      // Just right of the board menu, between it and the creation toolbar.
+      // Midway between the board menu and the creation toolbar: the toolbar moves off the board's middle towards the
+      // menu where the row is tight, keeping only the row's least gap between them, so a fixed offset can land on it.
       const menu = (await window.getByTestId('board-menu').boundingBox())!;
-      const grab = { x: menu.x + menu.width + 30, y: pane.y + 20 };
-      const onDesk = await window.evaluate(
-        ({ x, y }) => document.elementFromPoint(x, y)?.classList.contains('react-flow__pane') ?? false,
-        grab,
-      );
-      expect(onDesk, 'the pan grab point is bare desk').toBe(true);
+      const toolbar = (await window.getByRole('toolbar', { name: 'Create' }).boundingBox())!;
+      expect(toolbar.x, "the toolbar shares the islands' row").toBeGreaterThan(menu.x + menu.width);
+      const grab = { x: (menu.x + menu.width + toolbar.x) / 2, y: pane.y + 20 };
+      const underGrab = await window.evaluate(({ x, y }) => {
+        const hit = document.elementFromPoint(x, y);
+        if (hit === null) return 'nothing';
+        return hit.classList.contains('react-flow__pane') ? 'desk' : hit.outerHTML.slice(0, 120);
+      }, grab);
+      expect(underGrab, 'the pan grab point is bare desk').toBe('desk');
       // With the Hand: in Select mode a drag on bare desk draws a marquee.
       await window.keyboard.press('h');
       await expect(window.getByRole('button', { name: 'Hand' })).toHaveAttribute('aria-pressed', 'true');

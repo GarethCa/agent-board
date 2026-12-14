@@ -55,6 +55,7 @@ import {
   zoneLayoutChoiceOf,
   zoneSnapshot,
   type LaunchSettings,
+  type SimulatorDevice,
 } from '@agent-board/daemon/protocol';
 import { EFFORT_LABELS } from './AgentSetup';
 import { paneIds } from '@agent-board/daemon/pane-layout';
@@ -108,6 +109,7 @@ import { shownWindow } from '../windows/session-windows';
 import { doBoardAgentAction } from '../windows/pop-out-actions';
 import { BoardBackdrop } from './BoardBackdrop';
 import { HuddleBoard, useBoardLevel } from './HuddleBoard';
+import { ExpandedMember } from './ExpandedTile';
 import { moveRequestOf } from './move-to-board';
 import { boardRowAt, MoveToBoardContext, useMoveToBoard } from './use-move-to-board';
 import { PrefabBoard, type PrefabBoardStart } from '../crews/PrefabBoard';
@@ -142,6 +144,8 @@ import { draggedZoneLayout, popoverPlacement } from './add-zone';
 import { AgentFlowEdge, BriefEdge, FlowEdgeActionsContext, type FlowEdgeActions } from './FlowEdge';
 import { TakenJobsContext, useTakenJobs } from './items/taken-jobs';
 import { queueData } from './items/queue-card';
+import { defaultSimulator, simulatorData, simulatorOnBoard } from './items/simulator-tile';
+import { refreshSimulators } from './items/use-simulators';
 import { draggedJob, JOB_DRAG, openHandOn, QueueBoardContext, setJobDropOver, startJobDrag, stopGoingThroughUnless, takesJobFrom, type QueueBoard } from './items/queue-board';
 import { HandOnHost } from './items/HandOn';
 import { DrainSheetHost } from './items/DrainSheet';
@@ -176,6 +180,7 @@ import { IssueCardContext, type IssueCardActions } from './items/IssueNode';
 import { rebasedReplaces } from './node-replace';
 import { runOnceCreated } from './once-created';
 import { droppedLayout, withSavedLayout, withZone } from './zone-nodes';
+import { fitsToSave } from './zone-fit';
 import type { States } from './editing/history';
 import { SelectionBox, SnapGuides } from './editing/SelectionOverlays';
 import { useAskClaude } from './ask/AskClaude';
@@ -238,11 +243,11 @@ import type { BoardRequest, ScreenPoint, WindowTarget } from '../../../preload/a
 import { VIEW_KEYS } from '../../../shared/view-saver';
 import { useProvideBoardCommands, type BoardCommands } from './commands';
 import { tileSizeOf, withTileSize } from './tile-size';
-import { AGENT_TILE_SIZE, freeItemSpot, freeZoneSpot, inFreeArea, isFolded, overlaps, TILE_GAP, ZONE_PADDING, zoneGrid, type Point } from '@agent-board/daemon/board-layout';
+import { AGENT_TILE_SIZE, freeItemSpot, freeZoneSpot, inFreeArea, isFolded, laysOutItsTiles, overlaps, TILE_GAP, ZONE_PADDING, zoneGrid, type Point } from '@agent-board/daemon/board-layout';
 import { STAGE_BOARD_KIND } from '@agent-board/daemon/stage-board';
 import { arrangeBoard as arrangeBoardLayout } from '@agent-board/daemon/arrange-board';
 import { tidyLoose as tidyLooseLayout, tidyZone as tidyZoneLayout } from '@agent-board/daemon/board-tidy';
-import { rowItemPlan, rowItemsOf } from '@agent-board/daemon/zone-top-row';
+import { rowItemPlan, rowItemsOf, rowObstacles } from '@agent-board/daemon/zone-top-row';
 import { LinkIssueDialog } from './LinkIssueDialog';
 import { ClockDialog, type ClockEditing } from './ClockDialog';
 import { clockData, clockTethers } from './clocks';
@@ -273,7 +278,6 @@ import {
   boardToArrange,
   isStartTile,
   isZone,
-  laysOutItsTiles,
   layoutOf,
   shellWithPane,
   compactSizeOf,
@@ -521,6 +525,15 @@ function BoardView() {
   const [gateCommandZone, setGateCommandZone] = useState<Zone>();
   const [roleTemplatesZone, setRoleTemplatesZone] = useState<Zone>();
   const [crewFlow, setCrewFlow] = useState<CrewFlowStart>();
+  // A board just made from a crew prefab: its prompt box waits for that board to be the one shown, so it lists that
+  // board's zones and not the ones of the board it was made from.
+  const [crewOnBoard, setCrewOnBoard] = useState<{ prefab: string; zone: Zone | undefined; boardId: string }>();
+  useEffect(() => {
+    if (crewOnBoard === undefined || crewOnBoard.boardId !== boardId) return;
+    setCrewOnBoard(undefined);
+    const prefab = prefabNamed(crewOnBoard.prefab);
+    if (prefab !== undefined) setCrewFlow({ kind: 'prompt', prefab, zone: crewOnBoard.zone });
+  }, [crewOnBoard, boardId]);
   /** A crew prefab open on its own board, zoomed into as a huddle's is. */
   const [prefabLevel, setPrefabLevel] = useState<PrefabBoardStart>();
   // Whether the one open holds changes not saved yet, as it last said.
@@ -890,6 +903,7 @@ function BoardView() {
     allowOverlap,
     freeOverlaps,
     putDown,
+    restored: expandedRestored,
   } = useExpandedTiles({ nodes: nodesOnBoard, loaded, agents, shells, externals, windows, windowsRestored, relayout, crews: crewBlocks, poppedUp: popUpId });
   keptOnBoard.current = (sessionId, path) => {
     const nodeId = tileNodeId('agent', sessionId);
@@ -1418,6 +1432,7 @@ function BoardView() {
       clearUndelivered: (sessionId) => window.agentBoard.agents.clearUndelivered(sessionId).then(agentHeard, report('clear what was not delivered')),
       restartAgent: (sessionId) => void restartAgent(sessionId, false),
       restartWith: setRestartingWith,
+      wakeFresh: (agent) => lifecycleOnce(agent.sessionId, () => window.agentBoard.agents.wakeFresh(agent.sessionId).then(agentHeard, report('wake it fresh'))),
       wakeAgent: (agent) => {
         const act = wakeAct(agent);
         if (act === 'resume') return lifecycleOnce(agent.sessionId, () => window.agentBoard.agents.resume(agent.sessionId).then(agentHeard, report('wake the agent')));
@@ -1608,7 +1623,7 @@ function BoardView() {
   // The desk's dot grid, read once: React Flow draws it as an SVG pattern from numbers. A drag snaps to it too.
   const desk = useMemo(() => ({ gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }), []);
   // What a huddle's pop-up draws its Board tab from.
-  const popUpBoard = useMemo(() => ({ agents, desk, onError: report }), [agents, desk, report]);
+  const popUpBoard = useMemo(() => ({ agents, desk, onError: report, expandedMember: ExpandedMember }), [agents, desk, report]);
   const snapping = useSnapping({ applyNodeChanges, nodesRef: boardNodesRef, getInternalNode, getZoom, viewRect, grid, gap: desk.gap });
   const tileMoves = useTileMoves({
     loaded,
@@ -2403,23 +2418,38 @@ function BoardView() {
 
   /**
    * Saves the zone's new layout, which can be undone (unless not `record`ed), and draws it so while its tiles are laid
-   * out again. With `move`, draws it at its new place too: nothing dragged it there.
+   * out again. With `move`, draws it at its new place too: nothing dragged it there. `byHand`: the user gave it this size.
    */
   const saveZoneLayout = useCallback(
-    (id: string, layout: ZoneLayout, { move = false, record = true, lanes }: { move?: boolean; record?: boolean; lanes?: ZoneLayout | null } = {}) => {
+    (id: string, layout: ZoneLayout, { move = false, record = true, lanes, byHand }: { move?: boolean; record?: boolean; lanes?: ZoneLayout | null; byHand?: true } = {}) => {
       const zone = nodesRef.current.filter(isZone).find((node) => node.id === id)?.data.zone;
       const before = savedZoneLayouts.current.get(id) ?? (zone && { x: zone.x, y: zone.y, width: zone.width, height: zone.height });
-      if (record && before !== undefined) history.record([[historyKey.zone(id), { type: 'zone', layout: before }, { type: 'zone', layout }]]);
+      const wasByHand = zone?.sizedByHand ?? false;
+      if (record && before !== undefined) {
+        history.record([[historyKey.zone(id), { type: 'zone', layout: before, byHand: wasByHand }, { type: 'zone', layout, byHand: byHand ?? wasByHand }]]);
+      }
       savedZoneLayouts.current.set(id, layout);
-      window.agentBoard.zones.update(id, lanes === undefined ? layout : { ...layout, lanes }).catch(report("save the zone's layout"));
+      window.agentBoard.zones.update(id, { ...layout, ...(lanes === undefined ? {} : { lanes }), ...(byHand === undefined ? {} : { byHand }) }).catch(report("save the zone's layout"));
       // The node may still have a dragged size: set this one while the tiles are laid out again.
-      const withLanes = (node: ZoneNodeType): ZoneNodeType => (lanes === undefined ? node : { ...node, data: { ...node.data, zone: { ...node.data.zone, lanes } } });
+      const withLanes = (node: ZoneNodeType): ZoneNodeType =>
+        lanes === undefined && byHand === undefined
+          ? node
+          : { ...node, data: { ...node.data, zone: { ...node.data.zone, ...(lanes === undefined ? {} : { lanes }), ...(byHand === undefined ? {} : { sizedByHand: byHand }) } } };
       setNodes((current) =>
         laidOut(current.map((node) => (isZone(node) && node.id === id ? withSavedLayout(withLanes(node), layout, { move }) : node))),
       );
     },
     [report, setNodes, laidOut, history],
   );
+
+  // A zone on shelves or in clusters saved bigger than it draws (an older board's, or one grown round places its layout
+  // doesn't use) shrinks to fit, unless the user sized it by hand. Only once its expanded tiles and huddle views are
+  // back, so it fits what it really draws.
+  const fitsSent = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!loaded || !expandedRestored) return;
+    for (const { id, layout } of fitsToSave(shelved, fitsSent.current)) saveZoneLayout(id, layout, { record: false });
+  }, [loaded, expandedRestored, shelved, saveZoneLayout]);
 
   const saveLayout = useCallback(
     (id: string, resized: ZoneLayout) => {
@@ -2439,7 +2469,7 @@ function BoardView() {
         lanes === null || before === undefined || (before.x === layout.x && before.y === layout.y)
           ? undefined
           : lanesInside({ ...lanes, x: lanes.x + before.x - layout.x, y: lanes.y + before.y - layout.y }, layout);
-      saveZoneLayout(id, layout, { lanes: shifted });
+      saveZoneLayout(id, layout, { lanes: shifted, byHand: true });
       // Its tiles where the resize packed them; and resized from its left or top, its origin moved and React Flow kept
       // what is in it where it was on the board. Save their places in the zone's new terms.
       const zone = nodesRef.current.filter(isZone).find((node) => node.id === id);
@@ -2531,6 +2561,33 @@ function BoardView() {
   );
 
   /**
+   * Puts a simulator tile showing `device` at board position `centre`, or flies to the tile already showing it: a device
+   * is shown once on a board. With no device given, it takes the booted one (or the first), and a tile with no device yet
+   * when Xcode has none. With `boot`, a shut-down device is booted too, its tile showing the steps.
+   */
+  const addSimulator = useCallback(
+    async (centre: Point, device?: SimulatorDevice, { boot = false }: { boot?: boolean } = {}) => {
+      const shown = device ?? defaultSimulator(await refreshSimulators());
+      const items = nodesRef.current.filter(isItemNode).map((node) => node.data.item);
+      const onBoard = shown === undefined ? undefined : simulatorOnBoard(items, shown.udid);
+      if (onBoard !== undefined) {
+        const nodeId = `${ITEM_NODE_PREFIX}${onBoard}`;
+        const node = getInternalNode(nodeId);
+        if (node === undefined) return;
+        toMainBoard();
+        selectOnly(new Set([nodeId]));
+        bringIntoView({ ...node.internals.positionAbsolute, ...sizeOfNode(node) });
+        return;
+      }
+      createItem('simulator', centre, { data: { ...simulatorData(shown) } });
+      if (boot && shown !== undefined && shown.state === 'shutdown') {
+        window.agentBoard.simulators.boot(shown.udid).catch((error: unknown) => toasts.show({ tone: 'error', id: `simulator-boot-${shown.udid}`, message: `Could not boot ${shown.name}: ${errorMessage(error)}` }));
+      }
+    },
+    [bringIntoView, createItem, getInternalNode, selectOnly, toMainBoard, toasts],
+  );
+
+  /**
    * Tidies the zone: its tiles in rows, in reading order, round its notes and cards, and its height fitted to
    * them, at its spacing (or `spacing`, one just picked). Saved, as one step to undo.
    */
@@ -2576,13 +2633,13 @@ function BoardView() {
       const tiles = children.filter(isSessionTile);
       const items = children.filter(isItemNode).map((node) => node.data.item);
       // Its clocks, queues and to-do lists go back in its top row first, the ones dragged out of it too; the tiles below.
+      // The rest stay where they are, the row and the tiles round them.
       const rowItems = rowItemsOf(zone.data.zone, items, { tidy: true });
-      const inRow = new Set(rowItems.map((item) => item.id));
       const layout = layoutOf(zone);
       const { positions, row, size } = tidyZoneLayout(
         layout,
         tiles.map((node) => ({ id: node.id, ...node.position, ...tidySizeOf(node) })),
-        items.filter((item) => !inRow.has(item.id)),
+        rowObstacles(zone.data.zone, items, { tidy: true }),
         spacing ?? zone.data.zone.spacing,
         rowItems,
       );
@@ -2788,11 +2845,13 @@ function BoardView() {
       if (state?.type === 'zone') {
         const id = key.slice(historyKey.zone('').length);
         if (!nodeIds.has(id)) continue;
-        const { layout } = state;
+        const { layout, byHand } = state;
         savedZoneLayouts.current.set(id, layout);
-        window.agentBoard.zones.update(id, layout).catch(report("save the zone's layout"));
+        window.agentBoard.zones.update(id, { ...layout, ...(byHand === undefined ? {} : { byHand }) }).catch(report("save the zone's layout"));
+        const withHand = (node: ZoneNodeType): ZoneNodeType =>
+          byHand === undefined ? node : { ...node, data: { ...node.data, zone: { ...node.data.zone, sizedByHand: byHand } } };
         setNodes((current) =>
-          laidOut(current.map((node) => (isZone(node) && node.id === id ? withSavedLayout(node, layout) : node))),
+          laidOut(current.map((node) => (isZone(node) && node.id === id ? withSavedLayout(withHand(node), layout) : node))),
         );
       } else if (state?.type === 'zoneGroup') {
         // Undoing a delete: the zone again under its own id, then its tiles and items back in it. This runs after the
@@ -3026,6 +3085,7 @@ function BoardView() {
   useBoardShortcuts({
     openCheatSheet: cheatSheet.open,
     arrangeBoard,
+    addSimulator: () => void addSimulator(pointer.current === undefined ? boardCentre() : screenToFlowPosition(pointer.current)),
     typeInShape,
     cycleConnections,
     openQuickInsert,
@@ -3450,6 +3510,15 @@ function BoardView() {
       editPrefab: (prefab) => openPrefab(prefab === null ? { prefab: newPrefab(), replaces: null } : libraryBoard(prefab)),
       describeCrew: (zone: Zone) => setCrewFlow({ kind: 'describe', zone }),
       newHuddle: (zone: Zone) => setCrewFlow({ kind: 'huddle', zone }),
+      // In the first spot clear of what the zone holds, as an issue's card goes.
+      newSimulator: (device, zone) => {
+        const { size } = ITEM_KINDS.simulator;
+        const taken = getNodes()
+          .filter((node) => node.parentId === zone.id && (isSessionTile(node) || isItemNode(node)))
+          .map((node) => (isItemNode(node) ? node.data.item : { ...node.position, ...sizeOfNode(node) }));
+        const at = freeItemSpot(zone.width, size, taken);
+        void addSimulator({ x: zone.x + at.x + size.width / 2, y: zone.y + at.y + size.height / 2 }, device, { boot: true });
+      },
       // Under what stays outside it, selected so it can be dragged where it is wanted; the daemon keeps it to one a zone.
       addStageBoard: (zone: Zone) => {
         const { size, newData } = ITEM_KINDS.stages;
@@ -3459,7 +3528,7 @@ function BoardView() {
         selectOnly(new Set([`${ITEM_NODE_PREFIX}${id}`]));
       },
     }),
-    [setNodes, reloadExternals, toasts, report, tidyZone, deleteZones, history, makeRoomToUnfold, zoneTilePlaces, putItem, topZ, selectOnly],
+    [setNodes, reloadExternals, toasts, report, tidyZone, deleteZones, history, makeRoomToUnfold, zoneTilePlaces, putItem, topZ, selectOnly, getNodes, addSimulator],
   );
   /**
    * Starts a shell tile loose on the board and opens its window, typing `command` into it if given (the PTY holds it
@@ -4378,7 +4447,7 @@ function BoardView() {
                             </ReactFlow>
                             {boardLevel.level !== null && (
                               <MoveToBoardContext value={undefined}>
-                              <HuddleBoard chatId={boardLevel.level} boardName={currentBoard.board?.name} agents={agents} onLeave={boardLevel.leave} onOpenAgent={openAgent} onError={report} desk={desk} focus={keptFocus(huddleFocus, boardLevel.level)} />
+                              <HuddleBoard chatId={boardLevel.level} boardName={currentBoard.board?.name} agents={agents} onLeave={boardLevel.leave} onOpenAgent={openAgent} onError={report} desk={desk} focus={keptFocus(huddleFocus, boardLevel.level)} expandedMember={ExpandedMember} />
                               </MoveToBoardContext>
                             )}
                             {savingPrefab !== undefined && (
@@ -4471,10 +4540,11 @@ function BoardView() {
             allZones={zones}
             needs={needsYouHere}
             onOpenBoard={(picked) => void currentBoard.open(picked.id)}
+            onStartCrew={setCrewOnBoard}
             onKeyboardHelp={cheatSheet.open}
             loaded={loaded}
             zoomedIn={zoomedIn}
-            empty={loaded && nodesOnBoard.length === 0 && newAgent === undefined}
+            empty={loaded && nodesOnBoard.length === 0 && newAgent === undefined && addingZone === undefined}
             loadedEmpty={loadedEmpty}
             zones={zonesOnBoard}
             agents={agents}
@@ -4514,6 +4584,7 @@ function BoardView() {
             onSteps={() => createItem('steps', boardCentre())}
             onQueue={() => createRowItem('queue', boardCentre())}
             onTodo={() => createRowItem('todo', boardCentre())}
+            onSimulator={() => void addSimulator(boardCentre())}
             onRunInShell={startLooseShell}
             onCloseWindow={closeWindow}
           />

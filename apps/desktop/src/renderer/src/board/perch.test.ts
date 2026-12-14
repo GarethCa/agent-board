@@ -61,6 +61,13 @@ describe('perching subagents on a tile', () => {
     expect(overflow).toBe(0);
   });
 
+  it('perches only as many live subagents as the room a huddle’s helpers leave, and counts the rest', () => {
+    const { perched, overflow } = perch([subagent('a'), subagent('b'), subagent('c')], NOW, 2);
+    expect(ids(perched)).toEqual(['a', 'b']);
+    expect(overflow).toBe(1);
+    expect(perch([subagent('a')], NOW, 0)).toMatchObject({ perched: [], overflow: 1 });
+  });
+
   it('says when the next leaving subagent will be gone, so the tile can redraw then', () => {
     expect(perch([subagent('a')], NOW).nextChangeInMs).toBeUndefined();
     expect(perch([subagent('a', 'done', 400), subagent('b', 'done', 100)], NOW).nextChangeInMs).toBe(LEAVE_MS - 400);

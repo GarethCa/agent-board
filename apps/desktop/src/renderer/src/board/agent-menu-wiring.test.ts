@@ -2,7 +2,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Agent, PullRequest } from '@agent-board/daemon/protocol';
+import type { Agent, HuddleWatch, PullRequest } from '@agent-board/daemon/protocol';
 import { menuIds, type ModelEntry } from './menu-model';
 import { galleryAgent } from './TileGallery';
 
@@ -65,6 +65,21 @@ describe("each agent ⋯ asks for its own place's rows", () => {
     expect(ids[0]).toBe('huddle-board');
     expect(ids.at(-1)).toBe('close-huddle');
     for (const own of ['open', 'pop-out', 'rename', 'expand']) expect(ids).not.toContain(own);
+  });
+
+  it("a huddle's pop-up ⋯ has its Watches… and its pull request, as its header has neither", () => {
+    const off = { tile: false, chat: false };
+    const watch: HuddleWatch = {
+      settings: { reviews: { tile: true, chat: false }, approvals: off, merge: off, checks: off, everyMinutes: 5 },
+      pullRequest: { repo: 'o/r', number: 7, url: '', state: 'open' },
+      seen: null,
+      news: [],
+      ask: null,
+      checkedAt: null,
+      problem: null,
+    };
+    const ids = top(rowsOf(createElement(HuddleMoreMenu, { chat: { ...chat, watch }, helpers: [], nodeId: 'n1', name: 'T-1', rename: () => {} })));
+    expect(ids.slice(0, 3)).toEqual(['huddle-board', 'huddle-watches', 'huddle-pr']);
   });
 
   it("an agent tile's menu follows the design: Classic's, or Simplified's", () => {

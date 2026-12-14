@@ -1,0 +1,63 @@
+---
+status: accepted
+---
+# Flow boards: intake flows live on a board of their own, and each outcome names its zone
+
+ADR 0029 put each intake flow in a zone: a zone held up to ten, its huddle and queue outcomes landed in it, and
+deleting the zone deleted its flows. A flow is not work in one place, though. One flow can sort GitHub issues into
+the web zone and incidents into the ops zone, and the user wants to see and edit their flows together, as graphs, not
+as a list tucked behind each zone. So flows move onto a board of their own kind, a **flow board**, and the zone an item
+lands in becomes a setting of the outcome that sends it there.
+
+This updates ADR 0029 where it says a zone holds a flow: its caps, its outcomes' zone, and what deleting a zone does.
+The rest of ADR 0029 (versions, the engine, trails, drafts, proposals, the instruction check) stands as it was.
+
+## Decision
+
+- **A board has a kind: `board` or `flow`** (`boards.kind`, migration 0123). A board of zones is what there was
+  before. A flow board holds up to 50 intake flows and nothing else: no zone, agent, shell or item. A board of zones
+  holds no flow. `boards.create` takes `kind`, `board` by default.
+- **A flow belongs to a board, not a zone** (`intake_flows.board_id`). Each flow is its own graph: two flows on one
+  board share no node. The cap is 50 flows a flow board, and 3 drafts, which take none of the 50's room; the cap of
+  ten a zone goes.
+- **A huddle or queue outcome names the zone it lands in** (`config.zoneId`). It is checked as the item reaches it,
+  not as the flow is saved: an outcome that names no zone, or a zone deleted since, holds the item, with the reason
+  ("its step names no zone to land in", "the zone it lands in was deleted"), and the user points the step at another
+  zone for the items after it.
+- **Deleting a zone deletes no flow.** Its flows' items still reaching it are held, as above. **Deleting a flow
+  board deletes its flows**, one by one as `intake.delete` does: each stops its runs, removes its webhook secrets and
+  sends its `intake.updated`. A draft goes as `intake.discard` does, which also closes a drafter started only to draft
+  it. Its flows can't move to another board, so a flow board's delete takes no `move` or `close`: both are refused.
+  An undoable delete hides the board, and a flow saved onto it meanwhile keeps it, as a zone or item that lands on a
+  board of zones does.
+- **A flow board is no place for tiles.** A new zone, agent, shell or item never goes on one: a call naming one is
+  refused, and one naming no board skips flow boards when it falls back to the board last opened or the first.
+  `boards.moveItems` refuses one as its target, and so does `boards.delete`'s `move`. The "only board" rule counts
+  boards of zones: the last of them can't be deleted, whatever flow boards there are, and a flow board can always go.
+- **A flow board has no pause.** A board's pause pauses its agents, and a flow board has none, so `boards.setPaused`
+  refuses one. Each flow pauses on its own (`intake.pause`).
+- **A flow's colour and its nodes' places are kept on the flow, outside its versions** (`intake_flows.color` and
+  `places`, set by `intake.arrange`). Moving a node or recolouring a flow saves no version, takes no `baseVersion`, and
+  adds no line to its log. A place names a node of the flow's current graph: a save drops the places of the nodes it
+  takes out, and `intake.arrange` drops a place for a node the flow doesn't have, which the app may still hold.
+- **Calls take a flow board where they took a zone.** `intake.list` and `intake.save` take `boardId`, and refuse a
+  board of zones;
+  `board.draftIntake` and `intake.describe` too, the only flow board when there is one and none is named. A new
+  drafter starts in the zone the call names (`drafterZoneId`), as a flow board has no zone to start one in.
+  `agent-board intake ls|draft --board <ref>` and the `intake_read` and `intake_draft` tools' `board` do the same.
+  A `zoneId` (or `--zone`, or the tools' `zone`) is refused, with an error that names the flow board the zone's flows
+  went to (that of the oldest flow with a step landing in it), else the flow boards there are, so the caller knows what
+  to ask for next time.
+- **The migration moves every flow onto one flow board, Intake.** If any flow exists, 0123 makes a flow board named
+  Intake, last in the board list, and moves every flow onto it with its versions, items, trails, logs, drafts,
+  proposals and source cursors, which keep their flow's id. Each saved version and proposal has its old zone written
+  into its huddle and queue outcomes, so an item lands where it did before. With no flow, no board is made.
+
+## Consequences
+
+- Migration 0123 is not backward-safe: an older daemon reads a `zone_id` the flows no longer have. An older daemon
+  opening the database refuses it before writing anything, as it does any newer schema.
+- Until the app draws flow boards, the Intake board shows as an empty board in the board list. Nothing can be put on
+  it, and its flows run as before.
+- A flow can send items to zones on several boards. Moving a zone to another board leaves its outcomes pointing at it.
+- An item held because its zone was deleted waits for the user like any other hold. Nothing re-routes it by itself.

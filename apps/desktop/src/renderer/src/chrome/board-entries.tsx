@@ -9,15 +9,19 @@ export const ONLY_BOARD = 'You need at least one board';
 /**
  * A board's ⋯ menu, the same on its row in the board menu and its card on the Boards home: rename, mute or unmute, pause
  * (which asks first) or resume, its settings, and delete, which asks first (never the `only` board: there is always one
- * to be on).
+ * to be on). A flow board has no pause: it holds no agents, and each of its flows pauses on its own.
  */
 export function boardEntries(board: Board, only: boolean, act: { rename(): void; mute(): void; pause(): void; settings(): void; delete(): void }): MenuEntry[] {
   return [
     { label: 'Rename', icon: <Pencil />, onSelect: act.rename },
     board.muted ? { label: 'Unmute', icon: <Bell />, onSelect: act.mute } : { label: 'Mute', icon: <BellOff />, onSelect: act.mute, hint: 'Its agents still run' },
-    board.pausedAt === null
-      ? { label: 'Pause board…', icon: <Pause />, onSelect: act.pause, hint: 'Its agents rest, its clocks hold' }
-      : { label: 'Resume board', icon: <Play />, onSelect: act.pause },
+    ...(board.kind === 'flow'
+      ? []
+      : [
+          board.pausedAt === null
+            ? { label: 'Pause board…', icon: <Pause />, onSelect: act.pause, hint: 'Its agents rest, its clocks hold' }
+            : { label: 'Resume board', icon: <Play />, onSelect: act.pause },
+        ]),
     { label: 'Board settings…', icon: <Layers />, onSelect: act.settings },
     'separator',
     only

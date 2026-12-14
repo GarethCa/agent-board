@@ -451,7 +451,7 @@ describe('subagents on a Hybrid tile', () => {
     restoreViewSettings({ tileShows: { chips: true, statePill: true } });
     onTestFinished(() => restoreViewSettings({ tileShows: QUIET_TILE }));
     const nextRunAt = new Date(Date.now() + 60 * 60_000);
-    const schedule = { clockId: 'clock-1', cron: '0 * * * *', prompt: 'Sweep', enabled: true, nextRunAt: nextRunAt.toISOString(), lastRun: null, hibernates: false };
+    const schedule = { clockId: 'clock-1', cron: '0 * * * *', prompt: 'Sweep', enabled: true, nextRunAt: nextRunAt.toISOString(), lastRun: null, hibernates: false, startsFresh: false };
     const time = `${String(nextRunAt.getHours()).padStart(2, '0')}:${String(nextRunAt.getMinutes()).padStart(2, '0')}`;
 
     // It says the time to go; its clock time is in its tooltip.

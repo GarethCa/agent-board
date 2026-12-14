@@ -570,8 +570,19 @@ test('linked sessions as one rail: a pair waiting for Send beside a one-way link
      * lays them, and no control keeping focus to show its tooltip, as one does once a dismissed toast hands focus on.
      */
     const shoot = async (name: string) => {
+      // A tip stays open when the top row moves its control out from under a pointer that hasn't moved since: the
+      // pointer passes over that control and off again. Off it, the tip closes on the next move out of its hover grace
+      // area, which it only listens for once the leave has re-rendered it: so off, then a step further.
+      const stuck = await window.evaluate(() => {
+        const tip = document.querySelector('[role="tooltip"][id]');
+        const box = tip === null ? undefined : document.querySelector(`[aria-describedby~="${tip.id}"]`)?.getBoundingClientRect();
+        return box === undefined ? undefined : { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      });
+      if (stuck !== undefined) await window.mouse.move(stuck.x, stuck.y);
       await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2);
+      await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2 + 8);
       await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await expect(window.getByRole('tooltip')).toHaveCount(0);
       await pinRandomText(window);
       const restorePointer = await ignorePointer(window);
       await settle(window);

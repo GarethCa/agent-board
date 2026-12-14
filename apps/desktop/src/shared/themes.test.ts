@@ -29,8 +29,8 @@ describe('the theme registry', () => {
   it("lists every theme pack's themes after the app's own, each under its family, none of them System's pick", () => {
     const packs = THEMES.slice(2);
     expect(packs.map(({ id }) => id)).toEqual(THEME_PACKS.flatMap(({ themes }) => themes.map(({ id }) => id)));
-    expect(THEME_PACKS).toHaveLength(13);
-    expect(packs).toHaveLength(27);
+    expect(THEME_PACKS).toHaveLength(23);
+    expect(packs).toHaveLength(46);
     for (const theme of packs) expect(theme).toMatchObject({ system: false, family: expect.any(String) });
     expect(THEMES.find(({ id }) => id === 'catppuccin-mocha')).toEqual({
       id: 'catppuccin-mocha',

@@ -11,6 +11,22 @@ import { showTileParts } from '../settings-helpers.ts';
 
 test.use({ viewport: null });
 
+/** The state pill in the session window's header. */
+function headerPill(page: Page) {
+  return sessionWindow(page).locator('.session-window-head .session-window-head-status > .ui-pill');
+}
+
+/**
+ * Waits for the session window's header to show the agent's state as its shot does: the pill's look (`state`, which is
+ * `idle` for a turn already seen) and its word. The chat can show a turn's end a beat before the header hears the
+ * agent's new state, and a shot taken between the two catches the old one.
+ */
+async function headerShows(page: Page, state: string, label: string): Promise<void> {
+  const pill = headerPill(page);
+  await expect(pill).toHaveAttribute('data-state', state, { timeout: TURN_MS });
+  await expect(pill.locator('.ui-pill-label')).toHaveText(label);
+}
+
 for (const { theme, scheme } of [{ theme: 'light', scheme: 'light' }, { theme: 'dark', scheme: 'dark' }, ...PACK_SHOTS] as const) {
   test(`the chat view in the ${theme} theme: Markdown replies, a folded run of tool calls and the message box`, async () => {
     const shot = theme === 'light' ? 'chat-markdown' : `${theme}-chat-markdown`;
@@ -42,6 +58,7 @@ for (const { theme, scheme } of [{ theme: 'light', scheme: 'light' }, { theme: '
       // A draft of two lines, so the box shows how it grows.
       await box.fill('Then open the pull request\nand link the issue');
       await expect(sessionWindow(window).getByTestId('chat-live')).toHaveAttribute('data-live', 'done');
+      await headerShows(window, 'waiting', 'waiting for you');
       await pinRandomText(window);
       await pinChatTimes(window);
       await ignorePointer(window);
@@ -84,6 +101,7 @@ for (const style of ['Cards', 'Timeline', 'Status line'] as const) {
         await box.fill('Ask permission');
         await box.press('Enter');
         await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'permission', { timeout: TURN_MS });
+        await headerShows(window, 'needs-permission', 'needs permission');
         // The pointer off the style button it pressed, so its tooltip, shown or not by the time of the shot, is not in it.
         await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2);
         await pinRandomText(window);
@@ -158,6 +176,7 @@ async function showAgentMessage(app: ElectronApplication, window: Page, repo: st
   await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
   const chat = sessionWindow(window).getByTestId('chat-frame');
   await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
+  await headerShows(window, 'idle', 'waiting for you');
 }
 
 /** The chat styles shot, in the order they are shown. Cards is also shot narrow, folded, last, in the dark theme. */
@@ -294,6 +313,7 @@ test("the dark theme: a review doc in its implementer's session window, then its
     }
     const viewer = sessionWindow(window).getByTestId('review-viewer');
     await expect(viewer.getByTestId('review-verdict')).toContainText('Changes requested');
+    await headerShows(window, 'idle', 'waiting for you');
     await pinRandomText(window);
     let restorePointer = await ignorePointer(window);
     await settle(window);
@@ -313,6 +333,7 @@ test("the dark theme: a review doc in its implementer's session window, then its
     for (const elsewhere of [win.locator('.session-window-head'), win.getByRole('tablist')]) {
       await expect(elsewhere.getByRole('button', { name: 'Expand all' })).toHaveCount(0);
     }
+    await headerShows(window, 'idle', 'waiting for you');
     await pinRandomText(window);
     await pinChatTimes(window);
     restorePointer = await ignorePointer(window);
@@ -321,7 +342,7 @@ test("the dark theme: a review doc in its implementer's session window, then its
     await expect.soft(win).toHaveScreenshot('dark-review-tab-row.png', { ...SHOT, mask: [win.getByTestId('chat-tool-outcome'), win.getByTestId('chat-time')] });
     // Narrow, 612 px wide inside its 24 px gutters: Expand all is still at the chat's top, and the tabs keep their words.
     // Wide, the state pill's word is drawn whole; its label, not the pill, clips it once the pill gives way.
-    const stateWord = win.locator('.session-window-head .session-window-head-status > .ui-pill .ui-pill-label');
+    const stateWord = headerPill(window).locator('.ui-pill-label');
     const clipped = () => stateWord.evaluate((el) => el.scrollWidth > el.clientWidth);
     expect(await clipped()).toBe(false);
     await window.setViewportSize({ width: 660, height: VIEWPORT.height });

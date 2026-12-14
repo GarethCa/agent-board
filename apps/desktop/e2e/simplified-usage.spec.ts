@@ -41,7 +41,8 @@ test('under the Simplified design usage is figures in the top-right island, befo
       window.evaluate(() => document.querySelector('.island-top-right')!.getBoundingClientRect().left - document.querySelector('.island-top-centre')!.getBoundingClientRect().right);
     for (const width of [1400, 1240, 1239, 1140, 1139, 1100, 1050, 960, 959, 840, 839]) {
       await window.setViewportSize({ width, height: 800 });
-      expect(await room(), `the islands' room at ${width}px`).toBeGreaterThanOrEqual(8);
+      // The row refolds as the resize lands (a ResizeObserver, before the next paint), so read it once it has.
+      await expect.poll(room, { message: `the islands' room at ${width}px` }).toBeGreaterThanOrEqual(8);
     }
     await window.setViewportSize({ width: 1400, height: 900 });
 

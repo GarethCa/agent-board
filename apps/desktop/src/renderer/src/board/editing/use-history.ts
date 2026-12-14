@@ -16,7 +16,8 @@ export type BoardState =
   | { type: 'item'; item: BoardItem }
   | { type: 'connector'; connector: Connector }
   | { type: 'flowEdge'; edge: FlowEdge }
-  | { type: 'zone'; layout: ZoneLayout }
+  // `byHand`: whether the user had sized it (`Zone.sizedByHand`), put back with its size. Undefined from before that.
+  | { type: 'zone'; layout: ZoneLayout; byHand?: boolean }
   | { type: 'zoneLook'; look: ZoneLook }
   | { type: 'zoneSpacing'; spacing: ArrangeSpacing }
   | { type: 'zoneLayoutChoice'; choice: ZoneLayoutChoice }

@@ -44,6 +44,7 @@ import {
   CHIP_SIZE,
   inFreeArea,
   isFolded,
+  laysOutItsTiles,
   unfoldedFrom,
   tileSizeKey,
   SPACING_GAPS,
@@ -59,9 +60,14 @@ import { notReadBecause } from './item-scope.ts';
 import { checkedData } from './items.ts';
 import { keyedQueue } from './keyed-queue.ts';
 import type { ActivityEntry, Orchestrator, OrchestratorAccess } from './orchestrator-types.ts';
-import { finiteNumberParam, invalidParams, oneOf, optionalBooleanParam, optionalStringParam, paramsObject, placementsParam, stringParam } from './params.ts';
+import { finiteNumberParam, invalidParams, oneOf, optionalBooleanParam, optionalCountParam, optionalStringParam, paramsObject, placementsParam, stringParam } from './params.ts';
+import type { RemoveAskEnd, RemoveAskStore } from './remove-asks.ts';
 import {
   AGENT_STATES,
+  DEFAULT_ASK_WAIT_MS,
+  MAX_ASK_WAIT_MS,
+  type ItemDeleteResult,
+  type RemoveAskResult,
   ARRANGE_BYS,
   ARRANGE_ITEM_KINDS,
   ARRANGE_LAYOUTS,
@@ -205,6 +211,8 @@ export interface LayoutHandlerOptions {
   visible: (list: BoardItem[], connection: BoardConnection) => BoardItem[];
   /** Tells every client: an open board hears the overlaps an arrange ends. */
   broadcast: (event: DaemonEvent) => void;
+  /** The user's Allow/Deny on removing a zone that holds what is theirs to give up (`remove-asks.ts`). */
+  removeAsks: Pick<RemoveAskStore, 'ask'>;
 }
 
 /** How the Lanes rule arranges its zone. Spine lays its zone out by a pass of its own (`spineIn`). */
@@ -1040,21 +1048,35 @@ export function layoutHandlers<Context extends BoardConnection>({
   zones,
   visible,
   broadcast,
+  removeAsks,
   warn = () => {},
 }: LayoutHandlerOptions): RpcHandlers<LayoutMethods & Pick<DaemonMethods, 'orchestrator.spawn' | 'orchestrator.close'>, Context> {
-  const zoneMadeBy = db.prepare('SELECT made_by FROM zones WHERE id = ?');
   const markZone = db.prepare('UPDATE zones SET made_by = ? WHERE id = ?');
   const itemMadeBy = db.prepare('SELECT made_by FROM board_items WHERE id = ?');
   const markItem = db.prepare('UPDATE board_items SET made_by = ? WHERE id = ?');
-  const connectorMadeBy = db.prepare('SELECT made_by FROM connectors WHERE id = ?');
   const markConnector = db.prepare('UPDATE connectors SET made_by = ? WHERE id = ?');
+  const savedRolesIn = db.prepare('SELECT COUNT(*) AS n FROM role_templates WHERE zone_id = ?');
+  /**
+   * What removing `zone` would take that is the user's to give up, and no undo brings back: its repo or folder, the
+   * merge gate its agents' pull requests wait on, its board tools turned off, its tracker and its saved roles. Its trust
+   * settings are not among them: losing those only asks more. Empty for a plain group: it goes at once.
+   */
+  const zoneHolds = (zone: Zone): string[] => {
+    const holds: string[] = [];
+    if (zone.kind !== 'unbound') holds.push(`its ${zone.kind}`);
+    if (zone.gateCommand !== null) holds.push('the merge gate its pull requests wait on');
+    if (!zone.boardMcp) holds.push('its board tools turned off');
+    if (zone.tracker !== null) holds.push('its tracker');
+    if ((savedRolesIn.get(zone.id) as { n: number }).n > 0) holds.push('its saved roles');
+    return holds;
+  };
   /** Arranges, one at a time per zone. */
   const arranging = keyedQueue();
 
   /** `placed` where and how big the app draws it (`drawnAs`), by what it measured. */
   const asDrawn = (placed: Placed, at?: readonly ExpandedBox[]): Placed => drawnAs(measures, placed, at);
 
-  const madeBy = (statement: typeof zoneMadeBy, id: string): string | null =>
+  const madeBy = (statement: typeof itemMadeBy, id: string): string | null =>
     (statement.get(id) as { made_by: string | null } | undefined)?.made_by ?? null;
 
   const readBoard = () => readLayoutBoard(call);
@@ -1114,7 +1136,7 @@ export function layoutHandlers<Context extends BoardConnection>({
     if (there !== undefined) {
       throw outOfScope(
         there.kind === 'item'
-          ? `${there.name} is there, and you didn't make it: only the user moves their notes and cards. Pick another spot`
+          ? `${there.name} is there and isn't your crew's, so nothing pushes it aside: move it by name, or pick another spot`
           : `${there.name} is there, and the user started it by hand: pick another spot`,
       );
     }
@@ -1144,8 +1166,14 @@ export function layoutHandlers<Context extends BoardConnection>({
     return place.zoneId === undefined ? fallback : place.zoneId;
   };
 
-  /** The size `zone` grows to, to hold `rect` (relative to it), as the board grows a zone round what is dropped in it. */
-  const grownTo = (zone: Zone, rect: Rect, isNote: boolean): Size => {
+  /**
+   * The size `zone` grows to, to hold `rect` (relative to it), as the board grows a zone round what is dropped in it. On
+   * shelves or in clusters, a tile's spot isn't where its layout draws it, so it grows the zone not at all: the zone's
+   * layout sizes it. A tile in the free area of a zone with a lanes area of its own (`key`, `Zone.free`) is drawn at its
+   * spot, so it grows the zone as in free.
+   */
+  const grownTo = (zone: Zone, rect: Rect, isNote: boolean, key: string | null): Size => {
+    if (!isNote && laysOutItsTiles(zone) && (key === null || !inFreeArea(zone, key))) return { width: zone.width, height: zone.height };
     const { padding, tile } = SPACING_GAPS[zone.spacing];
     return {
       width: Math.max(zone.width, rect.x + rect.width + padding),
@@ -1153,11 +1181,12 @@ export function layoutHandlers<Context extends BoardConnection>({
     };
   };
 
-  /** The size `zone` grows to, to hold `placed` and what moved aside to make room for it. */
-  const grownWith = (zone: Zone, placed: Rect, isNote: boolean, aside: readonly { placed: Placed; spot: Point }[]): Size =>
+  /** The size `zone` grows to, to hold `placed` (the tile `key`, if a tile) and what moved aside to make room for it. */
+  const grownWith = (zone: Zone, placed: Rect, isNote: boolean, key: string | null, aside: readonly { placed: Placed; spot: Point }[]): Size =>
     aside.reduce(
-      (size, each) => grownTo({ ...zone, ...size }, { ...each.spot, width: each.placed.rect.width, height: each.placed.rect.height }, each.placed.kind === 'item'),
-      grownTo(zone, placed, isNote),
+      (size, each) =>
+        grownTo({ ...zone, ...size }, { ...each.spot, width: each.placed.rect.width, height: each.placed.rect.height }, each.placed.kind === 'item', each.placed.key),
+      grownTo(zone, placed, isNote, key),
     );
 
   /** The zone `zone` would cover, grown to `size`, if any. */
@@ -1239,22 +1268,18 @@ export function layoutHandlers<Context extends BoardConnection>({
   /** The huddle whose own board `me`'s notes go on when it names no place: a helper's huddle's, while its huddle holds it. */
   const ownHuddleOf = (me: Orchestrator, board: Board): string | null => (me.agent === null ? null : ownHuddleBoard(me.agent, board.agents));
 
-  /** The group `id`, which `me` may change: a group, made by it or its crew (any, on the user's side). */
-  const ownGroup = (me: Orchestrator, board: Board, id: string): Zone => {
+  /** The zone `id`, which any agent may change: a group or one bound to a repo, whoever made it. */
+  const zoneNamed = (board: Board, id: string): Zone => {
     const zone = board.zones.find((each) => each.id === id);
     if (zone === undefined) throw invalidParams(`no zone ${id}`);
-    if (zone.kind !== 'unbound') throw invalidParams(`${zone.name} is bound to a repo: the zone commands change only groups`);
-    if (!access.madeByCrew(me, madeBy(zoneMadeBy, zone.id))) {
-      throw outOfScope(`${zone.name} was not made by you or an agent you started: an orchestrator changes only the groups its crew made`);
-    }
     return zone;
   };
 
   /**
-   * The note `id`, which `me` may change: a sticky note or text item made by it or its crew (any, on the user's side);
-   * to remove, a link card too.
+   * The note `id`, which any agent may change, whoever made it: a sticky note or text item; to remove, a link card too;
+   * or, with `SHAPE_KINDS`, a shape.
    */
-  const ownNote = (me: Orchestrator, id: string, items: BoardItem[], kinds: ReadonlySet<string> = NOTE_ITEM_KINDS): BoardItem => {
+  const noteNamed = (id: string, items: BoardItem[], kinds: ReadonlySet<string> = NOTE_ITEM_KINDS): BoardItem => {
     const item = items.find((each) => each.id === id);
     if (item === undefined) throw invalidParams(`no board item ${id}`);
     if (!kinds.has(item.kind)) {
@@ -1263,10 +1288,6 @@ export function layoutHandlers<Context extends BoardConnection>({
           ? `that is a ${item.kind} item: the shape commands change only shapes`
           : `that is a ${item.kind} item: the note commands change only notes and text, and remove link cards`,
       );
-    }
-    if (!access.madeByCrew(me, madeBy(itemMadeBy, item.id))) {
-      const what = item.kind === 'shape' ? 'shape' : 'note';
-      throw outOfScope(`that ${what} was not made by you or an agent you started: an orchestrator changes only the ${what}s its crew made`);
     }
     return item;
   };
@@ -1290,13 +1311,10 @@ export function layoutHandlers<Context extends BoardConnection>({
   /** What a connector is called in a log line: its label, or that it is one. */
   const connectorName = (connector: Connector) => (connector.label === '' ? 'a connector' : `connector ${quoted(connector.label)}`);
 
-  /** The connector `id`, which `me` may change: one it or its crew made (any, on the user's side). */
-  const ownConnector = async (me: Orchestrator, id: string): Promise<Connector> => {
+  /** The connector `id`, which any agent may change, whoever made it. */
+  const connectorNamed = async (id: string): Promise<Connector> => {
     const connector = (await call('connector.list', undefined)).find((each) => each.id === id);
     if (connector === undefined) throw invalidParams(`no connector ${id}`);
-    if (!access.madeByCrew(me, madeBy(connectorMadeBy, connector.id))) {
-      throw outOfScope('that connector was not made by you or an agent you started: an agent changes only the connectors its crew made');
-    }
     return connector;
   };
 
@@ -1549,7 +1567,7 @@ export function layoutHandlers<Context extends BoardConnection>({
     let grown: Size;
     try {
       aside = roomFor(me, board, zone, sizedFootprint(spot, size), key);
-      grown = grownWith(zone, { ...spot, ...size }, false, aside);
+      grown = grownWith(zone, { ...spot, ...size }, false, key, aside);
       checkGrowth(board, zone, grown, 'joined to its cluster,');
     } catch {
       return reviewer;
@@ -2457,7 +2475,7 @@ export function layoutHandlers<Context extends BoardConnection>({
         const spot = spotFor(level, zone, size, place, tileKey(target), isNote, measures);
         const rect = isNote ? { ...spot, ...size } : sizedFootprint(spot, size);
         const aside = zone === undefined || (place.at === undefined && place.near === undefined) ? [] : roomFor(me, level, zone, rect, tileKey(target));
-        const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, isNote, aside);
+        const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, isNote, tileKey(target), aside);
         if (zone !== undefined) checkGrowth(level, zone, grown!, 'moved there,');
         // Never placed by hand, wherever it is put: only the user's own move takes a tile out of its zone's rule.
         await moveTo(placed, zoneId, spot, huddle);
@@ -2645,7 +2663,7 @@ export function layoutHandlers<Context extends BoardConnection>({
       const entry: ActivityEntry = { detail: '' };
       return access.logged(me, 'change-zone', entry, async () => {
         const board = await readBoard();
-        const zone = ownGroup(me, board, stringParam(p, 'id'));
+        const zone = zoneNamed(board, stringParam(p, 'id'));
         entry.on = { id: zone.id, name: zone.name };
         const rawName = optionalStringParam(p, 'name');
         const name = rawName === undefined ? undefined : groupName(rawName);
@@ -2692,12 +2710,48 @@ export function layoutHandlers<Context extends BoardConnection>({
       const p = paramsObject(params);
       const me = access.caller('orchestrator.removeZone', p, connection);
       const entry: ActivityEntry = { detail: '' };
-      return access.logged(me, 'remove-zone', entry, async () => {
-        const zone = ownGroup(me, await readBoard(), stringParam(p, 'id'));
+      return access.logged(me, 'remove-zone', entry, async (): Promise<ItemDeleteResult> => {
+        const zone = zoneNamed(await readBoard(), stringParam(p, 'id'));
+        const name = `zone “${zone.name}”`;
         entry.on = { id: zone.id, name: zone.name };
-        // As the board's Delete: its tiles and notes stay where they are drawn, loose.
-        await call('zone.dissolve', { id: zone.id });
-        return null;
+        // As the board's Delete: its tiles and notes stay where they are drawn, loose. No repo folder, worktree or branch goes.
+        const dissolve = async () => {
+          await call('zone.dissolve', { id: zone.id });
+          return { outcome: 'deleted' as const, id: zone.id, name, why: null };
+        };
+        // The user's side (a shell, or the user with no token) removes any zone at once, as the board's Delete does.
+        const requester = me.agent;
+        const holds = requester === null ? [] : zoneHolds(zone);
+        if (requester === null || holds.length === 0) return dissolve();
+        // One that holds what is the user's (its repo, merge gate, settings, saved roles) goes only on their Allow: its
+        // settings go with its row, and removing it would let its agents' pull requests open and merge ungated.
+        if (optionalBooleanParam(p, 'ask') !== true) {
+          throw outOfScope(`${name} holds ${holds.join(', ')}, which go with it for good: add --ask to ask the user to remove it`);
+        }
+        const ms = Math.min(optionalCountParam(p, 'timeoutMs') ?? DEFAULT_ASK_WAIT_MS, MAX_ASK_WAIT_MS);
+        const signal = connection.closed ?? new AbortController().signal;
+        let told: ItemDeleteResult | undefined;
+        const tile = { sessionId: zone.id, name: `${name}, with ${holds.join(', ')}` };
+        const finish = async (end: RemoveAskEnd): Promise<RemoveAskResult> => {
+          const kept = (outcome: ItemDeleteResult['outcome'], why: string): RemoveAskResult => {
+            told = { outcome, id: zone.id, name, why };
+            return { outcome: outcome === 'timed-out' ? 'timed-out' : outcome === 'denied' ? 'denied' : 'allowed', removed: [], kept: [{ ...tile, why }] };
+          };
+          if (end === null) return kept('kept', 'the ask was withdrawn before the user answered');
+          if (end === 'timed-out') return kept('timed-out', 'the user did not answer in time');
+          if (!end.allow) return kept('denied', 'the user said no');
+          const now = (await call('zone.list', undefined)).find((each) => each.id === zone.id);
+          if (now === undefined) return kept('kept', 'it was gone already');
+          if (!access.mayOrchestrate(requester.sessionId)) return kept('kept', 'you may not act on the board now');
+          // The user allowed what the ask named: a gate or setting added since was not theirs to weigh.
+          const added = zoneHolds(now).filter((each) => !holds.includes(each));
+          if (added.length > 0) return kept('kept', `it holds ${added.join(', ')} now, which the user wasn't asked about`);
+          told = await dissolve();
+          return { outcome: 'allowed', removed: [tile], kept: [] };
+        };
+        entry.detail = 'asked the user';
+        await removeAsks.ask(requester.sessionId, [{ ...tile, held: null }], ms, finish, signal, true);
+        return told ?? { outcome: 'kept', id: zone.id, name, why: 'the ask ended with no answer' };
       });
     },
 
@@ -2712,14 +2766,9 @@ export function layoutHandlers<Context extends BoardConnection>({
         const board = await readBoard();
         const zone = checkDestination(me, board, zoneId)!;
         entry.on = { id: zone.id, name: zone.name };
-        // A view only changes how the zone draws what it holds, so back to free is as it was; a rule lays it out (`zone-rules.ts`),
-        // moving every tile in it. So an agent turns a rule on only where it would move none the user started by hand.
-        const fields = zoneLayoutChoiceFields(mode);
-        if (fields.layoutRule !== 'off' && fields.layoutRule !== zone.layoutRule) {
-          const kept = board.agents.find((agent) => agent.zoneId === zone.id && staysPut(me, agent));
-          if (kept !== undefined) throw outOfScope(`${kept.name} is one the user started by hand, and ${mode} would move its tile: ask the user to lay out ${zone.name}`);
-        }
-        return call('zone.configure', { id: zone.id, ...fields });
+        // A view only changes how the zone draws what it holds; a rule lays it out (`zone-rules.ts`), moving every tile in
+        // it, the user's own too. Any agent may set any zone's layout.
+        return call('zone.configure', { id: zone.id, ...zoneLayoutChoiceFields(mode) });
       });
     },
 
@@ -2792,8 +2841,8 @@ export function layoutHandlers<Context extends BoardConnection>({
             const candidates = clearOf(rect, here.filter((each) => each.kind !== 'item').map(takenBy))
               ? []
               : [besideSpot(asDrawn(nearAgent!, expanded).rect, 'right', size), { x: padding, y: bottom + SPACING_GAPS[zone!.spacing].tile }].map((wanted) => nearestFreeSpot(wanted, others, region, size)!);
-            const spot = candidates.find((each) => coveredBy(board, zone!, grownTo(zone!, { ...each, ...size }, true)) === undefined);
-            const grew = spot === undefined ? undefined : grownTo(zone!, { ...spot, ...size }, true);
+            const spot = candidates.find((each) => coveredBy(board, zone!, grownTo(zone!, { ...each, ...size }, true, null)) === undefined);
+            const grew = spot === undefined ? undefined : grownTo(zone!, { ...spot, ...size }, true, null);
             const updated = await call('item.update', { id: clusterSticky.id, data, ...taller, ...spot });
             if (grew !== undefined) await growTo(zone, grew);
             return updated;
@@ -2804,7 +2853,7 @@ export function layoutHandlers<Context extends BoardConnection>({
             slotOf !== undefined ? AGENT_TILE_SIZE : agentNote ? agentNoteSize(text, undefined, undefined, lines) : asked === 'sticky' ? STICKY_SIZE : textSize(signed);
           const spot = slotOf !== undefined ? { x: slotOf.rect.x, y: slotOf.rect.y } : spotFor(board, zone, size, place, null, true, measures);
           const aside = zone === undefined || (place.at === undefined && place.near === undefined) ? [] : roomFor(me, board, zone, { ...spot, ...size }, null);
-          const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, true, aside);
+          const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, true, null, aside);
           if (zone !== undefined) checkGrowth(board, zone, grown!, 'put there,');
           const [kind, data] = agentNote
             ? (['agent-note', { ...agentNoteData(agentNoteAuthor(me.agent!), text, place.near?.kind === 'agent' ? { about: place.near.id } : {}), ...(lines === undefined ? {} : { lines }) }] as const)
@@ -2834,7 +2883,7 @@ export function layoutHandlers<Context extends BoardConnection>({
         const found = (await everyItem()).find((each) => each.id === p.id);
         // In its zone's (or huddle's board's) layout queue: an arrange or join under way can't write over the edit.
         return arranging(found?.huddle ?? found?.zoneId ?? '', async () => {
-          const item = ownNote(me, stringParam(p, 'id'), await everyItem());
+          const item = noteNamed(stringParam(p, 'id'), await everyItem());
           entry.on = { id: item.id, name: `note ${quoted(noteText(item))}` };
           const text = optionalStringParam(p, 'text');
           const color = optionalStringParam(p, 'color');
@@ -2889,7 +2938,7 @@ export function layoutHandlers<Context extends BoardConnection>({
       const me = access.caller('orchestrator.removeNote', p, connection);
       const entry: ActivityEntry = { detail: '' };
       return access.logged(me, 'remove-note', entry, async () => {
-        const item = ownNote(me, stringParam(p, 'id'), await everyItem(), REMOVABLE_KINDS);
+        const item = noteNamed(stringParam(p, 'id'), await everyItem(), REMOVABLE_KINDS);
         entry.on = { id: item.id, name: itemName(item) };
         await call('item.delete', { id: item.id });
         return null;
@@ -2915,7 +2964,7 @@ export function layoutHandlers<Context extends BoardConnection>({
           const size = shapeSize(data);
           const spot = spotFor(board, zone, size, place, null, true, measures);
           const aside = zone === undefined || (place.at === undefined && place.near === undefined) ? [] : roomFor(me, board, zone, { ...spot, ...size }, null);
-          const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, true, aside);
+          const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, true, null, aside);
           if (zone !== undefined) checkGrowth(board, zone, grown!, 'put there,');
           const item = await call('item.create', { kind: 'shape', zoneId, huddle, ...spot, ...size, data, ...ownBoard(me, zoneId) });
           markItem.run(me.agent?.sessionId ?? null, item.id);
@@ -2954,7 +3003,7 @@ export function layoutHandlers<Context extends BoardConnection>({
           const size = { width: drawn.width, height: drawn.height };
           const spot = spotFor(board, zone, size, place, null, true, measures);
           const aside = zone === undefined || (place.at === undefined && place.near === undefined) ? [] : roomFor(me, board, zone, { ...spot, ...size }, null);
-          const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, true, aside);
+          const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, true, null, aside);
           if (zone !== undefined) checkGrowth(board, zone, grown!, 'put there,');
           const items = new Map<string, BoardItem>();
           const connectors: Connector[] = [];
@@ -3005,7 +3054,7 @@ export function layoutHandlers<Context extends BoardConnection>({
         const found = (await everyItem()).find((each) => each.id === p.id);
         // In its zone's (or huddle's board's) layout queue: an arrange or add under way can't place things by its old size.
         return arranging(found?.huddle ?? found?.zoneId ?? '', async () => {
-          const item = ownNote(me, stringParam(p, 'id'), await everyItem(), SHAPE_KINDS);
+          const item = noteNamed(stringParam(p, 'id'), await everyItem(), SHAPE_KINDS);
           entry.on = { id: item.id, name: itemName(item) };
           const asked = shapeKindParam(p);
           const was = SHAPE_TYPES.includes(item.data.shape as ShapeType) ? (item.data.shape as ShapeType) : 'rectangle';
@@ -3030,7 +3079,7 @@ export function layoutHandlers<Context extends BoardConnection>({
       const me = access.caller('orchestrator.removeShape', p, connection);
       const entry: ActivityEntry = { detail: '' };
       return access.logged(me, 'remove-shape', entry, async () => {
-        const item = ownNote(me, stringParam(p, 'id'), await everyItem(), SHAPE_KINDS);
+        const item = noteNamed(stringParam(p, 'id'), await everyItem(), SHAPE_KINDS);
         entry.on = { id: item.id, name: itemName(item) };
         await call('item.delete', { id: item.id });
         return null;
@@ -3065,7 +3114,7 @@ export function layoutHandlers<Context extends BoardConnection>({
       const me = access.caller('orchestrator.editConnector', p, connection);
       const entry: ActivityEntry = { detail: typeof p.relation === 'string' ? p.relation : '' };
       return access.logged(me, 'edit-connector', entry, async () => {
-        const connector = await ownConnector(me, stringParam(p, 'id'));
+        const connector = await connectorNamed(stringParam(p, 'id'));
         entry.on = { id: connector.id, name: connectorName(connector) };
         const look = connectorLookParams(p);
         if (Object.keys(look).length === 0) throw invalidParams('give the relation, style or a label to change');
@@ -3078,7 +3127,7 @@ export function layoutHandlers<Context extends BoardConnection>({
       const me = access.caller('orchestrator.removeConnector', p, connection);
       const entry: ActivityEntry = { detail: '' };
       return access.logged(me, 'remove-connector', entry, async () => {
-        const connector = await ownConnector(me, stringParam(p, 'id'));
+        const connector = await connectorNamed(stringParam(p, 'id'));
         entry.on = { id: connector.id, name: connectorName(connector) };
         await call('connector.delete', { id: connector.id });
         return null;

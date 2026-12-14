@@ -1,10 +1,10 @@
-import { useContext, useRef, useState, type ReactNode } from 'react';
+import { useContext, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Check, Eye, GitMerge, Play, UserRound } from 'lucide-react';
 import { HUDDLE_WATCH_EVERY_MINUTES, HUDDLE_WATCH_KINDS, type Agent, type HuddleWatch, type HuddleWatchChange, type HuddleWatchEvery, type HuddleWatchKind } from '@agent-board/daemon/protocol';
 import { AnchoredPopover, Button, Popover, Segmented, Switch, type Measured } from '../ui';
 import { TileActionsContext } from './tile';
 import { TileButton } from './tile-parts';
-import { LABELLED_WATCHES, WATCH_ROWS, type WatchIcon } from './huddle-watch-view';
+import { focusBackOnClose, LABELLED_WATCHES, WATCH_ROWS, type WatchIcon } from './huddle-watch-view';
 
 const WATCH_KIND_ICONS: Record<HuddleWatchKind, ReactNode> = {
   reviews: <UserRound aria-hidden />,
@@ -45,7 +45,7 @@ interface WatchesMenuProps {
 
 const anyOn = (watch: HuddleWatch) => HUDDLE_WATCH_KINDS.some((kind) => watch.settings[kind].tile || watch.settings[kind].chat);
 
-/** The eye on a huddle, in its corner at rest or its header opened: its chat's Watches menu, changed and read through the tile's actions. */
+/** The eye on a huddle's own board, beside its breadcrumb: its chat's Watches menu, changed and read through the tile's actions. */
 export function HuddleWatchesMenu({ chat, name, className }: { chat: Agent; name: string; className?: string }) {
   const { setWatches, readWatches } = useContext(TileActionsContext);
   if (chat.watch === undefined) return null;
@@ -53,23 +53,61 @@ export function HuddleWatchesMenu({ chat, name, className }: { chat: Agent; name
 }
 
 /**
- * The huddle's Watches sheet opened from its ⋯ menu's Watches…, while `open`: beside its tile, pointed at the tile's
- * frame, as the tile has no button of its own to point at.
+ * The huddle's Watches sheet opened from its ⋯ menu's Watches…, while `open`. Given `at`, the ⋯ that opened it in an
+ * open view's header, it hangs under it, as a header's menus do; else beside its tile, pointed at the tile's frame, as
+ * the tile has no button of its own to point at.
  */
-export function HuddleWatchesPopover({ chat, name, open, onOpenChange }: { chat: Agent; name: string; open: boolean; onOpenChange(open: boolean): void }) {
+export function HuddleWatchesPopover({
+  chat,
+  name,
+  open,
+  onOpenChange,
+  at,
+}: {
+  chat: Agent;
+  name: string;
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  at?: RefObject<HTMLElement | null> | undefined;
+}) {
   const { setWatches, readWatches } = useContext(TileActionsContext);
   const frame = useRef<Measured>({
     getBoundingClientRect: () => document.querySelector(`.react-flow__node [data-huddle][data-session-id="${CSS.escape(chat.sessionId)}"]`)?.getBoundingClientRect() ?? new DOMRect(),
   });
+  const pressedOutside = useRef(false);
   if (chat.watch === undefined) return null;
   return (
-    <AnchoredPopover anchor={{ measured: frame }} open={open} onOpenChange={onOpenChange} aria-label={`What ${name} watches`} side="right" align="start" className="huddle-watches-popover">
+    <AnchoredPopover
+      anchor={{ measured: at ?? frame }}
+      open={open}
+      onOpenChange={onOpenChange}
+      aria-label={`What ${name} watches`}
+      side={at === undefined ? 'right' : 'bottom'}
+      align={at === undefined ? 'start' : 'end'}
+      className="huddle-watches-popover"
+      // It has no button of its own: the one it hangs from takes the focus back after Esc, as its eye did, and not
+      // after a press outside, as the eye didn't.
+      onPointerDownOutside={() => {
+        pressedOutside.current = true;
+      }}
+      onCloseAutoFocus={
+        at === undefined
+          ? undefined
+          : (event) => {
+              event.preventDefault();
+              const button = at.current;
+              const back = button !== null && focusBackOnClose({ pressedOutside: pressedOutside.current, active: button.ownerDocument.activeElement, body: button.ownerDocument.body });
+              pressedOutside.current = false;
+              if (back) button.focus({ preventScroll: true });
+            }
+      }
+    >
       <WatchesSheet name={name} watch={chat.watch} onChange={(change) => setWatches(chat.sessionId, change)} onRead={() => readWatches(chat.sessionId)} />
     </AnchoredPopover>
   );
 }
 
-/** The huddle's Watches menu, from the eye in its header: `WatchesSheet` in a popover. */
+/** The huddle's Watches menu, from its eye: `WatchesSheet` in a popover. */
 function WatchesMenu(props: WatchesMenuProps) {
   const [open, setOpen] = useState(false);
   return (

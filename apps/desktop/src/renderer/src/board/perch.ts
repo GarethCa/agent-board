@@ -26,18 +26,19 @@ export interface Perch {
 }
 
 /**
- * Which of an agent's subagents its tile draws at `now`: up to `MAX_PERCHED` live ones, the ones that need the user
- * first, and those that finished less than `LEAVE_MS` ago in any places left (at least `MAX_LEAVING_PAST_CAP`).
+ * Which of an agent's subagents its tile draws at `now`: up to `room` live ones (`MAX_PERCHED`, less what a huddle's
+ * helpers take), the ones that need the user first, and those that finished less than `LEAVE_MS` ago in any places left
+ * (at least `MAX_LEAVING_PAST_CAP`).
  */
-export function perch(subagents: readonly Subagent[], now: number): Perch {
+export function perch(subagents: readonly Subagent[], now: number, room = MAX_PERCHED): Perch {
   const live = subagents.filter((subagent) => subagent.endedAt === null);
   const liveShown = [
     ...live.filter((subagent) => NEEDS_YOU.has(subagent.state)),
     ...live.filter((subagent) => !NEEDS_YOU.has(subagent.state)),
-  ].slice(0, MAX_PERCHED);
+  ].slice(0, room);
   const leftFor = (subagent: Subagent) => LEAVE_MS - (now - Date.parse(subagent.endedAt!));
   const leaving = subagents.filter((subagent) => subagent.endedAt !== null && leftFor(subagent) > 0);
-  const leavingShown = leaving.slice(0, Math.max(MAX_PERCHED - liveShown.length, MAX_LEAVING_PAST_CAP));
+  const leavingShown = leaving.slice(0, Math.max(room - liveShown.length, MAX_LEAVING_PAST_CAP));
   const shown = new Set([...liveShown, ...leavingShown]);
   const nextChangeInMs = leaving.length > 0 ? Math.min(...leaving.map(leftFor)) : undefined;
   return {

@@ -5,7 +5,7 @@ import { runBoardCommand } from '../src/board-cli.ts';
 import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
 import { refOf } from '../src/crew-flags.ts';
 import { markSender } from '../src/sender-marker.ts';
-import { connectTestClient, recordEvents, sendLogLines, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, sendLogLines, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo, unkeyed } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -84,6 +84,35 @@ describe('a send whose Enter never starts a turn', () => {
     expect(line).toMatchObject({ action: 'send', outcome: 'refused', reason: expect.stringContaining('typed at its prompt but not sent') });
   });
 
+  it('answers a send tried again under its key, while the first is typed and after, with the first: not sent, never queued', async () => {
+    const setup = await sendDaemon();
+    const { token, connection, worker } = await leadAndWorker(setup);
+    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
+    const send = () => connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test', key: 'send-1' });
+
+    // The second comes while the first is still being typed: told how the first went once it has, not that it waits.
+    const tries = await Promise.allSettled([send(), send()]);
+    for (const each of tries) expect(each).toMatchObject({ status: 'rejected', reason: { code: RPC_ERROR.invalidParams, message: expect.stringContaining('typed at its prompt but not sent') } });
+    await expect(send()).rejects.toThrow(/typed at its prompt but not sent/);
+    // Typed once: the one message left at its prompt.
+    expect(setup.recorder.screenText(worker.sessionId).split('Also add a test')).toHaveLength(2);
+  });
+
+  it('answers a delivered send tried again under its key with the first, typing nothing again', async () => {
+    const setup = await sendDaemon(0);
+    const { lead, token, connection, worker } = await leadAndWorker(setup);
+    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
+    const send = () => connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test', key: 'send-2' });
+
+    const [first, again] = await Promise.all([send(), send()]);
+    expect(first).toMatchObject({ delivery: 'started' });
+    expect(first.duplicate).toBeUndefined();
+    expect(again).toMatchObject({ delivery: 'started', duplicate: 'delivered' });
+    expect(await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] })).toMatchObject({ timedOut: false });
+    expect(await send()).toMatchObject({ duplicate: 'delivered' });
+    expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text)).toBe(`Done: ${sentBy(lead, 'Also add a test')}.`);
+  });
+
   it('says so in the CLI, exiting 1, after an interrupt as before it', async () => {
     const setup = await sendDaemon();
     const { token, connection, worker, ref } = await leadAndWorker(setup, 'Work slowly');
@@ -104,7 +133,7 @@ describe('a send whose Enter never starts a turn', () => {
     const submitted = await board(setup, token, 'send', [ref, '--submit']);
     expect(submitted).toMatchObject({ code: 0, out: expect.stringMatching(/^Sent what was typed at its prompt: agent:/) });
     expect(await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] })).toMatchObject({ timedOut: false });
-    expect((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text).toBe(`Done: ${sentBy(lead, 'Also add a test')}.`);
+    expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text)).toBe(`Done: ${sentBy(lead, 'Also add a test')}.`);
     expect((await setup.client.call('agent.list')).find((a) => a.sessionId === worker.sessionId)?.unsent).toBeNull();
   });
 
@@ -124,7 +153,7 @@ describe('a send whose Enter never starts a turn', () => {
     // The next Enter lands.
     expect(await board(setup, token, 'send', [ref, '--submit'])).toMatchObject({ code: 0, out: expect.stringMatching(/^Sent what was typed at its prompt/) });
     expect(await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] })).toMatchObject({ timedOut: false });
-    expect((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text).toBe(`Done: ${sentBy(lead, 'Also add a test')}.`);
+    expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text)).toBe(`Done: ${sentBy(lead, 'Also add a test')}.`);
   });
 
   it('says a send that wakes a paused agent is waking it, not sent: it is typed once the agent is up', async () => {
@@ -136,7 +165,7 @@ describe('a send whose Enter never starts a turn', () => {
 
     expect(await board(setup, token, 'send', [ref, '--', 'Rename the file'])).toMatchObject({ code: 0, out: expect.stringMatching(/^Waking it with the message, typed once it's up: /) });
     expect(await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] })).toMatchObject({ timedOut: false });
-    expect((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text).toBe(`Done: ${sentBy(lead, 'Rename the file')}.`);
+    expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text)).toBe(`Done: ${sentBy(lead, 'Rename the file')}.`);
   });
 
   it('is cleared with --clear: its flag goes, and the next message goes up alone', async () => {
@@ -153,9 +182,9 @@ describe('a send whose Enter never starts a turn', () => {
     // It says what the worker reads: the message headed with the lead's sender mark.
     const sent = await board(setup, token, 'send', [ref, '--', 'Rename the file']);
     expect(sent).toMatchObject({ code: 0, out: expect.stringMatching(/^Sent to /) });
-    expect(sent.out).toContain(`\nIt reads: ${sentBy(lead, 'Rename the file')}`);
+    expect(unkeyed(sent.out)).toContain(`\nIt reads: ${sentBy(lead, 'Rename the file')}`);
     expect(await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] })).toMatchObject({ timedOut: false });
-    expect((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text).toBe(`Done: ${sentBy(lead, 'Rename the file')}.`);
+    expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text)).toBe(`Done: ${sentBy(lead, 'Rename the file')}.`);
   });
 
   it('is sent or cleared over the MCP send tool too, saying how it went', async () => {
@@ -210,7 +239,7 @@ describe('a send while the user is typing at the prompt', () => {
 
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: ' here\r' });
     await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage === 'Done: weird issue here.');
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage === `Done: ${sentBy(lead, 'Rename the file')}.`);
+    await untilAgent(setup.recorder, worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
     expect(await listed(setup, worker.sessionId)).toMatchObject({ messagesWaiting: 0, unsent: null });
   });
 
@@ -221,7 +250,7 @@ describe('a send while the user is typing at the prompt', () => {
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: 'never mind\x15' });
 
     expect(await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Rename the file' })).toMatchObject({ delivery: 'queued-while-typing' });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage === `Done: ${sentBy(lead, 'Rename the file')}.`);
+    await untilAgent(setup.recorder, worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
   });
 
   it('goes at once to an empty prompt the user has not typed at lately', async () => {
@@ -257,7 +286,7 @@ describe('a send queued until a turn ends that the user typed in', () => {
     await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage === 'Slow work done.');
     const mine = await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage?.startsWith('Done: ') === true);
     expect(mine.lastMessage).toBe('Done: my line.');
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage === `Done: ${sentBy(lead, 'Rename the file')}.`);
+    await untilAgent(setup.recorder, worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
   });
 
   it('waits on a line they typed mid-turn and have not sent, past its end, then goes after the one they send', async () => {
@@ -272,7 +301,7 @@ describe('a send queued until a turn ends that the user typed in', () => {
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: ' here\r' });
     const mine = await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage?.startsWith('Done: ') === true);
     expect(mine.lastMessage).toBe('Done: my line here.');
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage === `Done: ${sentBy(lead, 'Rename the file')}.`);
+    await untilAgent(setup.recorder, worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
   });
 
   it('waits on a draft of several lines at its prompt after the turn, through a ⌘⌫ that clears only its last line', async () => {
@@ -290,7 +319,7 @@ describe('a send queued until a turn ends that the user typed in', () => {
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: 'here\r' });
     const mine = await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage?.startsWith('Done: ') === true);
     expect(mine.lastMessage).toBe('Done: my line\n\nhere.');
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage === `Done: ${sentBy(lead, 'Rename the file')}.`);
+    await untilAgent(setup.recorder, worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
   });
 });
 
@@ -314,7 +343,7 @@ describe("a send, in the daemon's log", () => {
 
     expect(sendsTo(worker.sessionId)).toEqual([['15: typing at its prompt', '15: turn started on it']]);
     expect(await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] })).toMatchObject({ timedOut: false });
-    expect((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text).toBe(`Done: ${sentBy(lead, 'Rename the file')}.`);
+    expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text)).toBe(`Done: ${sentBy(lead, 'Rename the file')}.`);
   });
 
   it('left typed at the prompt with no turn started on it is logged as a draft, and why', async () => {

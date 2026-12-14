@@ -3,6 +3,7 @@ import type { Agent, Board, Shell, Zone } from '@agent-board/daemon/protocol';
 import { boardPreview, boardsMatching, boardTally, homeKey, isRunning, keepUnchanged, listsByBoard, needsYouLine, PREVIEW_MAX_TILES, PREVIEW_MIN_SPAN, type BoardLists } from './boards-home';
 
 const board = (id: string, extra: Partial<Board> = {}): Board => ({
+  kind: 'board',
   id,
   name: id,
   icon: null,

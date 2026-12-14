@@ -28,6 +28,8 @@ export const VIEW_KEYS = {
   putDown: PUT_DOWN_VIEW_KEY,
   /** Whether onboarding was finished or skipped, and whether the board menu offers it again. */
   onboarding: 'onboarding',
+  /** Whether the one-time hint that there can be more than one board was shown (or put away unshown): it never shows again. */
+  boardsHint: 'boards.hint',
   /** Whether onboarding sent its test notification, the one that makes the OS ask; not whether the OS allowed it. */
   notificationsTested: 'notifications.tested',
   /** Whether a drag snaps to the grid rather than to what is near it. */

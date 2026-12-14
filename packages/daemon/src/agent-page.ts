@@ -31,7 +31,7 @@ import {
 const PAGE_KIND = 'page';
 const PAGE_KEY = 'page';
 /** The icon a stored page's tab gets when its own is one this daemon doesn't offer (a later daemon's). */
-const FALLBACK_ICON: PageIcon = 'compass';
+export const FALLBACK_ICON: PageIcon = 'compass';
 
 export interface AgentPageStore {
   /** The agent's page; undefined for none, or one this daemon can't read. */
@@ -75,7 +75,7 @@ export function createAgentPageStore(db: DatabaseSync): AgentPageStore {
  * How a page is read: as an agent writes it, every field checked and a link's file from `cwd`; or as it was stored,
  * where what this daemon doesn't know (a later one's icon, tone or field) is let go rather than refused.
  */
-type Source = { cwd: string } | 'stored';
+export type Source = { cwd: string } | 'stored';
 
 /**
  * `board.setPage`'s `page`, checked, as it is stored: its name trimmed, each block with its title, icon and tone (or
@@ -122,7 +122,7 @@ const BLOCK_FIELDS: Record<PageBlock['kind'], readonly string[]> = {
   note: ['text'],
 };
 
-function blockFor(block: unknown, where: string, source: Source): PageBlock {
+export function blockFor(block: unknown, where: string, source: Source): PageBlock {
   if (!isObject(block)) throw invalidParams(`${where} must be an object with a kind`);
   const kind = block.kind as PageBlock['kind'];
   if (!(PAGE_BLOCK_KINDS as readonly unknown[]).includes(kind)) throw invalidParams(`${where}: kind must be one of ${PAGE_BLOCK_KINDS.join(', ')}`);
@@ -201,14 +201,14 @@ function linkFor(link: unknown, where: string, source: Source): PageLink {
 }
 
 /** Refuses a field of `fields` not in `known`, so a misspelt or misplaced one isn't lost quietly; a stored one is let go. */
-function onlyKeys(fields: Record<string, unknown>, known: readonly string[], where: string, source: Source): void {
+export function onlyKeys(fields: Record<string, unknown>, known: readonly string[], where: string, source: Source): void {
   if (source === 'stored') return;
   const unknown = Object.keys(fields).filter((key) => !known.includes(key));
   if (unknown.length > 0) throw invalidParams(`${where}: ${unknown.join(', ')} ${unknown.length === 1 ? 'is not a field' : 'are not fields'} here; it takes ${known.join(', ')}`);
 }
 
 /** Field `name` of `fields`: a string, trimmed, not blank, at most `max` characters. */
-function text(fields: Record<string, unknown>, name: string, where: string, max: number, source: Source, lines = false): string {
+export function text(fields: Record<string, unknown>, name: string, where: string, max: number, source: Source, lines: boolean | 'code' = false): string {
   const value = optionalText(fields, name, where, max, source, lines);
   if (value === null) throw invalidParams(`${where}: ${name} must not be empty`);
   return value;
@@ -216,16 +216,18 @@ function text(fields: Record<string, unknown>, name: string, where: string, max:
 
 /**
  * As `text`, but absent or blank is null. With `lines` (a block's text) it keeps its line breaks; else it is one line.
+ * With `'code'` it keeps them and its indent too, trimming only the end.
  * Characters are counted as the eye counts them (an emoji, an accented letter, one each), after NFC.
  */
-function optionalText(fields: Record<string, unknown>, name: string, where: string, max: number, source: Source, lines = false): string | null {
+export function optionalText(fields: Record<string, unknown>, name: string, where: string, max: number, source: Source, lines: boolean | 'code' = false): string | null {
   const value = fields[name];
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string') throw invalidParams(`${where}: ${name} must be a string`);
   if (source === 'stored') return value === '' ? null : value;
-  const kept = (lines ? value.replace(/\r\n?/g, '\n') : value.replace(/\s+/g, ' ')).replace(UNSEEN, (each) => (UNSEEN_KEPT.has(each) ? each : '')).trim().normalize('NFC');
-  if (characters(kept) > max) throw invalidParams(`${where}: ${name} is at most ${max} characters`);
-  return kept === '' ? null : kept;
+  const kept = (lines ? value.replace(/\r\n?/g, '\n') : value.replace(/\s+/g, ' ')).replace(UNSEEN, (each) => (UNSEEN_KEPT.has(each) ? each : ''));
+  const trimmed = (lines === 'code' ? kept.replace(/^\n+/, '').trimEnd() : kept.trim()).normalize('NFC');
+  if (characters(trimmed) > max) throw invalidParams(`${where}: ${name} is at most ${max} characters`);
+  return trimmed.trim() === '' ? null : trimmed;
 }
 
 /**
@@ -238,14 +240,14 @@ const UNSEEN_KEPT = new Set(['\n', '\t']);
 const segmenter = new Intl.Segmenter();
 const characters = (value: string): number => [...segmenter.segment(value)].length;
 
-function listOf(fields: Record<string, unknown>, name: string, where: string, max: number): unknown[] {
+export function listOf(fields: Record<string, unknown>, name: string, where: string, max: number): unknown[] {
   const value = fields[name];
   if (!Array.isArray(value) || value.length === 0) throw invalidParams(`${where}: ${name} must be a list of at least one`);
   if (value.length > max) throw invalidParams(`${where}: at most ${max} ${name}`);
   return value;
 }
 
-function iconOf(value: unknown, where: string, source: Source): PageIcon | null {
+export function iconOf(value: unknown, where: string, source: Source): PageIcon | null {
   if (value === undefined || value === null) return null;
   if ((PAGE_ICONS as readonly unknown[]).includes(value)) return value as PageIcon;
   if (source === 'stored') return null;

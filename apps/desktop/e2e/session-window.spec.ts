@@ -232,7 +232,7 @@ test('⌘\\ belongs to the text while typing, in a terminal leaving the board me
     await window.keyboard.press('ControlOrMeta+Backslash');
     await expect(menu).toBeVisible();
     // It opens on its search field.
-    await expect(menu.getByRole('searchbox', { name: 'Find a zone or agent' })).toBeFocused();
+    await expect(menu.getByRole('searchbox', { name: 'Search boards, zones, agents' })).toBeFocused();
     // Typed into the search field, ⌘\ is the field's too.
     await window.keyboard.press('ControlOrMeta+Backslash');
     await expect(menu).toBeVisible();

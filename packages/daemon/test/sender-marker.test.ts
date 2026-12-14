@@ -12,6 +12,12 @@ describe('markSender', () => {
     expect(markSender('reply', 'Le⟩ad\n\x1b one', 'agent:1', 'Hi')).toBe('⟨reply from Le ad one · agent:1⟩ Hi');
     expect(markSender('send', '⟨⟩', 'agent:1', 'Hi')).toBe('⟨send from an agent · agent:1⟩ Hi');
   });
+
+  it('carries the delivery key last in the mark, kept to the characters a key may hold', () => {
+    expect(markSender('send', 'Captain', 'agent:944e1234', 'Fix it', 'k7f3')).toBe('⟨send from Captain · agent:944e1234 · #k7f3⟩ Fix it');
+    expect(markSender('send', 'Captain', 'agent:1', 'Fix it', 'k 7⟩f')).toBe('⟨send from Captain · agent:1 · #k7f⟩ Fix it');
+    expect(markSender('send', 'Captain', 'agent:1', 'Fix it', '⟩')).toBe('⟨send from Captain · agent:1⟩ Fix it');
+  });
 });
 
 describe('markClock', () => {
@@ -165,6 +171,14 @@ describe('readSender', () => {
     expect(readSender('Fix it')).toEqual({ text: 'Fix it' });
     expect(readSender('See ⟨send from Captain · agent:944e1234⟩ Fix it')).toEqual({ text: 'See ⟨send from Captain · agent:944e1234⟩ Fix it' });
     expect(readSender('⟨shout from Captain · agent:944e1234⟩ Fix it').from).toBeUndefined();
+  });
+
+  it('reads the delivery key of a mark that carries one, and a mark without one as it always did', () => {
+    const keyed = markSender('send', 'Captain', 'agent:944e1234', 'Ship it', 'k7f3');
+    expect(readSender(keyed)).toEqual({ text: 'Ship it', from: { ref: 'agent:944e1234', name: 'Captain', kind: 'send' }, key: 'k7f3' });
+    expect(readSender('⟨send from Captain · agent:944e1234⟩ Ship it')).toEqual({ text: 'Ship it', from: { ref: 'agent:944e1234', name: 'Captain', kind: 'send' } });
+    // A name with the separator in it still ends where the ref begins.
+    expect(readSender('⟨reply from A · B · agent:1 · #k1⟩ Hi')).toEqual({ text: 'Hi', from: { ref: 'agent:1', name: 'A · B', kind: 'reply' }, key: 'k1' });
   });
 
   it('takes the first mark, never one in the text after it', () => {

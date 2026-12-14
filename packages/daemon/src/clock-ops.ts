@@ -3,12 +3,14 @@
 import { BoardError, BoardRefs, faceOf, inZone, readBoard, resolveAgent, type BoardSession, type BoardView, type Hint } from './board-ops.ts';
 import { cronWords, lastRunWords, parseCron } from './cron.ts';
 import {
+  CLOCK_CONVERSATIONS,
   CLOCK_MODES,
   CLOCK_RESULTS,
   HARNESSES,
   clockMode,
   withClockMode,
   type BoardItem,
+  type ClockConversation,
   type ClockData,
   type ClockMode,
   type ClockResult,
@@ -31,6 +33,8 @@ export interface ScheduleOptions {
   self?: boolean;
   /** What a clock of its own does with the caller after each run: hibernate or idle. */
   after?: string;
+  /** How each run wakes the agent it messages: `carry-on` in the conversation it had, or `fresh` in a new one. */
+  conversation?: string;
   /** Starts a fresh agent instead. */
   fresh?: boolean;
   /** A fresh agent's zone: a ref. */
@@ -54,6 +58,8 @@ export function checkSchedule(options: ScheduleOptions): void {
   if (targets > 1 || (targets === 0 && !template)) throw new BoardError('give --to <agent> to message one, --self to message you, or --fresh to start one each run', 'give `to` (an agent) to message one, or `fresh` to start one each run: a clock of your own is `clock_add`');
   if (options.after !== undefined && options.self !== true) throw new BoardError('--after is only for --self: `schedule set` changes a clock you have', '`after` is only for a clock of your own: `clock_set` changes a clock you have');
   if (options.after !== undefined && options.after !== 'hibernate' && options.after !== 'idle') throw new BoardError('--after must be hibernate or idle: a clock of your own messages you', '`after` must be hibernate or idle: a clock of your own messages you');
+  checkConversation(options.conversation);
+  if (options.conversation !== undefined && options.fresh === true) throw new BoardError('--conversation is for a clock that messages an agent: --fresh starts a new agent each run', '`conversation` is for a clock that messages an agent: `fresh` starts a new agent each run');
   // A template's own clock, with no --to, --self or --fresh, goes in a zone too: a fresh agent's, or one it starts.
   const zoned = template && targets === 0;
   const freshOnly = (['zone', 'harness', 'model', 'role', 'keep', 'result', 'handoffTo'] as const).find((key) => options[key] !== undefined && !(key === 'zone' && zoned));
@@ -61,6 +67,10 @@ export function checkSchedule(options: ScheduleOptions): void {
   if (options.harness !== undefined && !(HARNESSES as readonly string[]).includes(options.harness)) throw BoardError.flagged(`--harness must be ${HARNESSES.join(' or ')}`);
   if (options.result !== undefined && !(CLOCK_RESULTS as readonly string[]).includes(options.result)) throw BoardError.flagged(`--result must be ${CLOCK_RESULTS.join(', ')}`);
   if ((options.result === 'handoff') !== (options.handoffTo !== undefined)) throw BoardError.flagged('--result handoff goes with --handoff-to <agent>');
+}
+
+function checkConversation(conversation: string | undefined): void {
+  if (conversation !== undefined && !(CLOCK_CONVERSATIONS as readonly string[]).includes(conversation)) throw BoardError.flagged(`--conversation must be ${CLOCK_CONVERSATIONS.join(' or ')}`);
 }
 
 function checkCron(cron: string): void {
@@ -88,7 +98,7 @@ const LIST_PROMPT_CHARS = 80;
 function clockLine(refs: BoardRefs, data: ClockData, status: ClockStatus | undefined, id: string, full = false): string {
   const agentName = (sessionId: string | null) =>
     sessionId === null ? 'no agent' : `${refs.of('agent', sessionId)} ${refs.board.agents.find((each) => each.sessionId === sessionId)?.name ?? '(gone)'}`;
-  const does = data.does === 'message' ? `messages ${agentName(data.agent)}${data.hibernate === true ? ', hibernating it after each run' : ''}` : `starts a fresh ${data.fresh.role ?? 'agent'}${data.result === 'handoff' ? `, handing its result to ${agentName(data.handoffTo)}` : ''}`;
+  const does = data.does === 'message' ? `messages ${agentName(data.agent)}${data.startsFresh === true ? ' in a new conversation' : ''}${data.hibernate === true ? ', hibernating it after each run' : ''}` : `starts a fresh ${data.fresh.role ?? 'agent'}${data.result === 'handoff' ? `, handing its result to ${agentName(data.handoffTo)}` : ''}`;
   const next = !data.enabled ? 'off' : status?.nextRunAt == null ? 'not set' : `next ${status.nextRunAt}`;
   const last = status === undefined ? undefined : lastRunWords(status, new Date());
   return `${refs.of('item', id)}  ${cronWords(data.cron)} (${data.cron})  ${does}  ${next}${last === undefined ? '' : `  ${last}`}\n    ${JSON.stringify(full || [...data.prompt].length <= LIST_PROMPT_CHARS ? data.prompt : `${[...data.prompt].slice(0, LIST_PROMPT_CHARS - 1).join('').trimEnd()}…`)}`;
@@ -106,7 +116,8 @@ export async function addSchedule(session: BoardSession, options: ScheduleOption
   };
   if (options.self === true) {
     const after = options.after as 'hibernate' | 'idle' | undefined;
-    const item = await session.client.call('clock.addSelf', { token: session.token, ...typed, ...(after === undefined ? {} : { after }) });
+    const conversation = options.conversation as ClockConversation | undefined;
+    const item = await session.client.call('clock.addSelf', { token: session.token, ...typed, ...(after === undefined ? {} : { after }), ...(conversation === undefined ? {} : { conversation }) });
     return addedView(session, item);
   }
   const refs = new BoardRefs(await readBoard(session.client));
@@ -119,6 +130,7 @@ export async function addSchedule(session: BoardSession, options: ScheduleOption
     ...given,
     // A template's mode stands unless --to or --fresh says otherwise; one that messages its agent takes --to's.
     ...(options.to === undefined ? {} : { does: 'message', agent: agentId(options.to), startsAgent: false, ...(template?.data.does === 'fresh' ? { hibernate: false } : {}) }),
+    ...(options.conversation === undefined ? {} : { startsFresh: options.conversation === 'fresh' }),
     ...(options.fresh === true
       ? {
           does: 'fresh',
@@ -175,6 +187,8 @@ export async function removeSchedule(session: BoardSession, ref: string): Promis
 export interface OwnScheduleOptions {
   ref?: string;
   after?: string;
+  /** How each run wakes the caller: `carry-on` or `fresh`. */
+  conversation?: string;
   stop?: boolean;
   why: string;
 }
@@ -183,10 +197,12 @@ export interface OwnScheduleOptions {
 export function checkOwnSchedule(options: OwnScheduleOptions): void {
   if (options.why.trim() === '') throw new BoardError('say why with --why "…": the user sees it on the clock', 'say why with `why`: the user sees it on the clock');
   if (options.stop === true) {
-    if (options.after !== undefined) throw new BoardError('--after is for `schedule set`, not `schedule stop`', 'give `after` or `stop: true`, not both');
+    if (options.after !== undefined || options.conversation !== undefined) throw new BoardError('--after and --conversation are for `schedule set`, not `schedule stop`', 'give `after` or `conversation`, or `stop: true`, not both');
     return;
   }
-  if (options.after === undefined) throw new BoardError(`give --after ${CLOCK_MODES.join('|')}`, `give \`after\` (${CLOCK_MODES.join(', ')}), or \`stop: true\``);
+  checkConversation(options.conversation);
+  if (options.after === undefined && options.conversation !== undefined) return;
+  if (options.after === undefined) throw new BoardError(`give --after ${CLOCK_MODES.join('|')} or --conversation ${CLOCK_CONVERSATIONS.join('|')}`, `give \`after\` (${CLOCK_MODES.join(', ')}) or \`conversation\`, or \`stop: true\``);
   if (!(CLOCK_MODES as readonly string[]).includes(options.after)) throw new BoardError(`--after must be ${CLOCK_MODES.join(', ')}`, `\`after\` must be ${CLOCK_MODES.join(', ')}`);
 }
 
@@ -200,7 +216,10 @@ export async function setOwnSchedule(session: BoardSession, options: OwnSchedule
     if (object.kind !== 'item' || object.item.kind !== 'clock') throw notSchedule(options.ref);
     clock = object.item.id;
   }
-  const change = options.stop === true ? { stop: true } : { after: options.after as ClockMode };
+  const change =
+    options.stop === true
+      ? { stop: true }
+      : { ...(options.after === undefined ? {} : { after: options.after as ClockMode }), ...(options.conversation === undefined ? {} : { conversation: options.conversation as ClockConversation }) };
   const set = await session.client.call('clock.self', { token: session.token, ...(clock === undefined ? {} : { clock }), ...change, why: options.why.trim() });
   return { text: set.said, json: set };
 }

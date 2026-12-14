@@ -13,7 +13,7 @@ export type ClusterMark = 'placed' | 'pinned' | 'by-hand' | 'order';
 
 /** A cluster: one unit of work's tiles drawn together, at one size, headed by its label. */
 export interface ShelfCluster extends ShelfStack {
-  /** A single tile: the tile is the group, drawn with no outline or label of its own. */
+  /** A single tile drawn (its huddle's held helpers count for none): the tile is the group, with no outline or label of its own. */
   solo: boolean;
   /** Its tiles' places, by node key, relative to the zone. */
   tiles: { key: string; x: number; y: number }[];
@@ -55,7 +55,7 @@ export interface ClusterInput extends Omit<ShelfInput, 'footOf' | 'open'> {
   places?: ClusterPlaces;
   /**
    * The agents (by session id) drawn in another's tile, with none of their own: a huddle's helpers its card holds. They
-   * count toward their unit's stage and needs-you, but take no slot, so its outline hugs only the tiles drawn. None without.
+   * count toward their unit's stage and needs-you, but take no slot: a unit that draws one tile is solo. None without.
    */
   held?: ReadonlySet<string>;
 }
@@ -301,9 +301,11 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
   stacks.sort((a, b) => clusterRank(a) - clusterRank(b) || shelfOrder(a.stage, ended)(a, b));
   const isDone = (stack: ShelfStack) => stack.stage === 'done' && !stack.needsYou;
   const shaped = stacks.map((stack) => {
-    const solo = stack.members.length === 1;
     // Done keeps nothing the user placed: it is laid out after the rest, in its own order. Only its drawn tiles take slots.
     const drawn = { ...stack, members: stack.members.filter((id) => !held.has(id)) };
+    // One tile drawn is its own group, with no outline or label, whatever helpers its huddle holds in its card: it sits
+    // on the same grid as every other lone tile.
+    const solo = drawn.members.length === 1;
     const { ids, slots, mark } = slotsOf(drawn, style, isDone(stack) ? NO_CLUSTER_PLACES : places, solo);
     const sizes = ids.map((id) => input.sizeOf(tileSizeKey('agent', id)));
     const cell = { width: Math.max(...sizes.map((size) => size.width)), height: Math.max(...sizes.map((size) => size.height)) };
@@ -387,7 +389,7 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
       cell,
       slots,
       // One tile has no order or layout of its own to undo.
-      mark: ids.length === 1 && (mark === 'by-hand' || mark === 'order') ? null : mark,
+      mark: solo && (mark === 'by-hand' || mark === 'order') ? null : mark,
       tiles: ids.map((id, at) => ({ key: tileSizeKey('agent', id), x: x + frame.left + slots[at]!.u * step.u, y: y + frame.top + slots[at]!.v * step.v })),
     };
   });
@@ -474,7 +476,7 @@ export function unpinned(places: ClusterPlaces, key: string): ClusterPlaces {
  */
 export function droppedTile(layout: ClusterLayout, places: ClusterPlaces, tileKey: string, to: Point): ClusterPlaces | null {
   const cluster = placeable(layout).find((each) => each.tiles.some((tile) => tile.key === tileKey));
-  if (cluster === undefined || cluster.tiles.length === 1) return null;
+  if (cluster === undefined || cluster.solo) return null;
   const index = cluster.tiles.findIndex((tile) => tile.key === tileKey);
   const ids = cluster.tiles.map((tile) => tile.key.slice(tileSizeKey('agent', '').length));
   if (layout.style === 'grid') {

@@ -99,7 +99,7 @@ export function registerZoneIpc(daemon: DaemonLink): void {
     );
     return result.status === 'done' ? { status: 'bound', zone: result.zone } : result;
   });
-  ipcMain.handle(ZONE_IPC.update, (_event, id: string, layout: ZoneLayout & { lanes?: ZoneLayout | null }) =>
+  ipcMain.handle(ZONE_IPC.update, (_event, id: string, layout: ZoneLayout & { lanes?: ZoneLayout | null; byHand?: boolean }) =>
     daemon.call('zone.update', { id, ...layout }),
   );
   ipcMain.handle(ZONE_IPC.placeClusters, (_event, id: string, style: ClusterStyle, places: ClusterPlaces | null) =>
@@ -149,8 +149,8 @@ export function registerZoneIpc(daemon: DaemonLink): void {
 }
 
 /** Only the fields of a new zone the daemon takes, whatever else the renderer sent. */
-function newZone({ x, y, width, height, name, color, tracker, trustsFolder }: NewZoneParams): NewZoneParams {
-  return { x, y, width, height, name, color, tracker, trustsFolder };
+function newZone({ x, y, width, height, name, color, tracker, trustsFolder, boardId }: NewZoneParams): NewZoneParams {
+  return { x, y, width, height, name, color, tracker, trustsFolder, boardId };
 }
 
 /** Asks the user for a folder, then hands it to `use`; a folder the daemon refuses comes back with its reason. */

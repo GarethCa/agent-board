@@ -4,10 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { runBoardCommand } from '../src/board-cli.ts';
 import { paneIds } from '../src/pane-layout.ts';
-import { connectTestClient, enclosingBoard, recordEvents, startTestDaemon, tempDataDir } from './helpers.ts';
+import { connectTestClient, enclosingBoard, recordEvents, retryNone, startTestDaemon, tempDataDir } from './helpers.ts';
 
 describe('a test run inside an agent on a live board', () => {
   it("gives the fakes no socket of the live board for the agent-board CLI to reach (fakeHarnessEnv's scrub)", async () => {
+    retryNone();
     const { hits } = await enclosingBoard();
     let err = '';
     const env = fakeHarnessEnv({ scenario: 'output', home: tempDataDir() });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { chromeFolds, islandsWidth, onOwnRow, pickFolds, rowShift, toolbarShift, watchZone, type OwnRow, type TopRow } from './chrome-folds';
+import { chromeFolds, fold, islandsWidth, onOwnRow, pickFolds, rowShift, toolbarShift, watchZone, type OwnRow, type TopRow } from './chrome-folds';
 
 describe('the top row’s folds', () => {
   it('folds nothing in a wide window, then each step below its width', () => {
@@ -57,6 +57,7 @@ describe('the top row’s folds', () => {
 describe('which folds the top row takes', () => {
   /** What each fold saves, in px, from the left island, the toolbar or the right island. */
   const SAVES: Record<string, { left?: number; toolbar?: number; right?: number }> = {
+    repo: { left: 50 },
     hint: { left: 10 },
     mark: { left: 20 },
     name: { left: 30 },
@@ -78,45 +79,78 @@ describe('which folds the top row takes', () => {
     expect(pickFolds('1240', measuring({ left: 100, toolbar: 300, right: 100 }), 14)).toEqual({ folds: '1240', shift: 0 });
   });
 
-  it('takes as few fit folds as let the toolbar fit, and moves it the least way clear', () => {
+  it('takes as few fit folds as let the toolbar fit', () => {
     const picked = pickFolds('', measuring({ left: 320, toolbar: 330, right: 160 }), 14);
-    expect(picked.folds).toBe('hint mark name title caret draw');
-    expect(picked.shift).toBeGreaterThan(0);
+    expect(picked).toEqual({ folds: 'repo hint mark name title caret draw', shift: 0 });
   });
 
-  it("gives up Find's hint, then the app's mark and repo chip, to keep the toolbar in the board's middle", () => {
-    // Centred, the 260 px toolbar starts at 190, so the left island keeps its 14 px gap ending at 176.
+  it("moves the toolbar off the board's middle before the island gives anything up", () => {
+    // Centred, the 260 px toolbar starts at 190, so the left island keeps its 14 px gap ending at 176; past that the
+    // toolbar moves right, as far as its 14 px gap from the right island allows (it may start at 206).
     expect(pickFolds('', measuring({ left: 176, toolbar: 260, right: 160 }), 14)).toEqual({ folds: '', shift: 0 });
-    expect(pickFolds('', measuring({ left: 186, toolbar: 260, right: 160 }), 14)).toEqual({ folds: 'hint', shift: 0 });
-    expect(pickFolds('', measuring({ left: 206, toolbar: 260, right: 160 }), 14)).toEqual({ folds: 'hint mark', shift: 0 });
+    expect(pickFolds('', measuring({ left: 192, toolbar: 260, right: 160 }), 14)).toEqual({ folds: '', shift: 16 });
   });
 
-  it("moves the toolbar off the board's middle, once the hint and the mark have gone, before the board's name", () => {
-    // Folded 'hint mark', the left island ends at 186: the toolbar moves 10 px right, and its right gap is still 14.
-    expect(pickFolds('', measuring({ left: 216, toolbar: 260, right: 160 }), 14)).toEqual({ folds: 'hint mark', shift: 10 });
+  it("gives up the repo chip first, then Find's hint, then the app's mark", () => {
+    expect(pickFolds('', measuring({ left: 230, toolbar: 260, right: 160 }), 14)).toEqual({ folds: 'repo', shift: 4 });
+    expect(pickFolds('', measuring({ left: 246, toolbar: 260, right: 160 }), 14)).toEqual({ folds: 'repo hint', shift: 10 });
+    expect(pickFolds('', measuring({ left: 270, toolbar: 260, right: 160 }), 14)).toEqual({ folds: 'repo hint mark', shift: 14 });
   });
 
   it('cuts a long board name short before it folds the board to its dot', () => {
-    expect(pickFolds('', measuring({ left: 230, toolbar: 260, right: 160 }), 14).folds).toBe('hint mark name');
-    expect(pickFolds('', measuring({ left: 260, toolbar: 260, right: 160 }), 14).folds).toBe('hint mark name title');
+    expect(pickFolds('', measuring({ left: 290, toolbar: 260, right: 160 }), 14).folds).toBe('repo hint mark name');
+    expect(pickFolds('', measuring({ left: 330, toolbar: 260, right: 160 }), 14).folds).toBe('repo hint mark name title');
   });
 
   it('keeps the caret beside the dot until the drawing tools are the next to go', () => {
-    expect(pickFolds('', measuring({ left: 300, toolbar: 260, right: 160 }), 14).folds).toBe('hint mark name title caret');
+    expect(pickFolds('', measuring({ left: 350, toolbar: 260, right: 160 }), 14).folds).toBe('repo hint mark name title caret');
+    expect(pickFolds('', measuring({ left: 360, toolbar: 260, right: 160 }), 14).folds).toBe('repo hint mark name title caret draw');
+  });
+
+  it('keeps the toolbar where the right island at its widest puts it, so it stays put as something comes to need you', () => {
+    // Centred, the toolbar would clear the right island as it is (it starts at 480), but not at its widest (450): it
+    // moves 14 px left whatever the pill shows, with nothing needing you or with the pill's count narrower still.
+    const widest = measuring({ left: 150, toolbar: 260, right: 190 });
+    expect(pickFolds('', measuring({ left: 150, toolbar: 260, right: 160 }), 14, widest)).toEqual({ folds: '', shift: -14 });
+    expect(pickFolds('', measuring({ left: 150, toolbar: 260, right: 120 }), 14, widest)).toEqual({ folds: '', shift: -14 });
+  });
+
+  it('folds no further for the right island at its widest: the toolbar moves with the island instead', () => {
+    // At its widest the right island would take the hint; as it is, the toolbar fits beside the whole left island.
+    const widest = measuring({ left: 186, toolbar: 260, right: 200 });
+    expect(pickFolds('', measuring({ left: 186, toolbar: 260, right: 160 }), 14, widest)).toEqual({ folds: '', shift: 10 });
+  });
+
+  it('keeps the caret at 1100 px in Classic, where the right island at its widest would fold it and the drawing tools', () => {
+    // As measured at 1100 px with nothing needing you: the left island ends at 369 unfolded, at 313 once the mark and
+    // hint have gone, at 238 without the name and at 224 without the caret; the toolbar is 525 px (451 folded into
+    // Draw); the right island starts at 807 as it is, and at about 760 at its widest.
+    const ENDS: [string, number][] = [['caret', 224], ['title', 238], ['mark', 313], ['hint', 345], ['repo', 369]];
+    const at1100 = (rightStart: number) => (folds: string): TopRow & OwnRow => {
+      const tokens = folds.split(' ');
+      const leftEnd = ENDS.find(([fold]) => tokens.includes(fold))?.[1] ?? 369;
+      const toolbar = tokens.includes('draw') ? 451 : 525;
+      return { leftEnd, rightStart, toolbar, centre: 550, start: 0, end: 1100 };
+    };
+    // Measured with the right island at its widest, as before, the caret went with room to spare: the bare dot.
+    expect(pickFolds('1240', at1100(760), 14).folds).toBe('1240 repo hint mark name title caret draw');
+    // As it is, the toolbar keeps its tools and moves left of the middle, clear of the right island; "(M) ▾" stays.
+    expect(pickFolds('1240', at1100(807), 14, at1100(760))).toEqual({ folds: '1240 repo hint mark name title', shift: 807 - 14 - 525 - (550 - 262.5) });
   });
 
   it('puts the toolbar on its own row where no fold lets it fit between the islands, unfolding what its row has room for', () => {
     // As at 640 px with the traffic lights pushing the board menu in: every fold leaves the toolbar too little room. On
-    // its own row the board's name still goes, as the islands would meet without it, but the toolbar keeps its tools.
+    // its own row the repo chip, the hint and the mark still go, as the islands would meet without them, but the
+    // toolbar keeps its tools.
     const picked = pickFolds('1240 1100 960', measuring({ left: 400, toolbar: 560, right: 300 }), 14);
-    expect(picked).toEqual({ folds: '1240 1100 960 hint mark name title row', shift: 0 });
+    expect(picked).toEqual({ folds: '1240 1100 960 repo hint mark row', shift: 0 });
   });
 
   it('on its own row, folds the islands only as far as keeps them clear of each other, and the toolbar as far as the board needs', () => {
-    const picked = pickFolds('', measuring({ left: 440, toolbar: 700, right: 300 }), 14);
+    const picked = pickFolds('', measuring({ left: 500, toolbar: 700, right: 300 }), 14);
     // The menu's own folds leave the islands 330 and 340, closer than 14; Find's clears them. 700 is wider than the
     // board less its gaps (612), and Draw's fold brings it to 580.
-    expect(picked.folds).toBe('hint mark name title caret find draw row');
+    expect(picked.folds).toBe('repo hint mark name title caret find draw row');
     expect(picked.shift).toBe(0);
   });
 
@@ -132,6 +166,36 @@ describe('which folds the top row takes', () => {
 
 describe('the top row and the traffic lights’ safe zone', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('measures the board as it is, then with the right island at its widest, and moves the toolbar as the widest row asks', () => {
+    // A Simplified board 1280 px wide: the right island starts at 1120 as it is and at 1090 at its widest (the pill's
+    // widest words), where the 900 px toolbar, centred, would come within 8 px of it.
+    vi.stubGlobal('window', { innerWidth: 1280 });
+    vi.stubGlobal('document', { documentElement: { dataset: { design: 'simplified' } } });
+    const style = new Map<string, string>();
+    const seen: string[] = [];
+    const board = {
+      dataset: {} as DOMStringMap,
+      clientWidth: 1280,
+      getBoundingClientRect: () => ({ left: 0 }),
+      style: { setProperty: (name: string, value: string) => style.set(name, value), removeProperty: (name: string) => style.delete(name) },
+      querySelector: (selector: string) => islands[selector] ?? null,
+    };
+    const islands: Record<string, unknown> = {
+      '.island-top-left': { getBoundingClientRect: () => ({ right: 150 }) },
+      '.create-toolbar': { offsetWidth: 900 },
+      '.island-top-right': {
+        getBoundingClientRect: () => {
+          seen.push(board.dataset.folds ?? '');
+          return { left: board.dataset.folds?.split(' ').includes('widest') === true ? 1090 : 1120 };
+        },
+      },
+    };
+    fold(board as unknown as HTMLElement, null);
+    expect(seen).toEqual(['', 'widest']);
+    expect(board.dataset.folds).toBe('');
+    expect(style.get('--toolbar-shift')).toBe('-8px');
+  });
 
   it('folds again when the zone changes, as leaving full screen brings the lights back with nothing resized, and not for other style changes', () => {
     const properties = new Map<string, string>([['--traffic-lights-right', '0px']]);

@@ -66,6 +66,64 @@ describe('which sent messages the transcript has yet to show', () => {
     expect(waiting([onlyImage], transcript([user('[Image #1]')]))).toEqual([]);
   });
 
+  describe('a message with pasted images, as each harness writes its copy', () => {
+    // The composer pastes each image's path shell-escaped; Claude Code and Codex may keep it as typed, unescaped, or
+    // take the image and write a placeholder for it.
+    const shot = '/Users/ada/Library/Application\\ Support/agent-board/pasted-images/4f9a.png';
+    const plain = '/Users/ada/Library/Application Support/agent-board/pasted-images/4f9a.png';
+    const other = '/Users/ada/Library/Application\\ Support/agent-board/pasted-images/00c5.png';
+    const withImages = (text: string, images: string[]) => sent(text, undefined, { images });
+
+    test('an image with text: its path kept as pasted, unescaped, or as a placeholder', () => {
+      const message = withImages(`${shot}\nT shaped zone for no reason`, [shot]);
+      expect(waiting([message], transcript([user(`${shot}\nT shaped zone for no reason`)]))).toEqual([]);
+      expect(waiting([message], transcript([user(`${plain} T shaped zone for no reason`)]))).toEqual([]);
+      expect(waiting([message], transcript([user('[Image #1] T shaped zone for no reason')]))).toEqual([]);
+      expect(waiting([withImages(`why so? ${shot}`, [shot])], transcript([user(`why so?\n${shot}`)]))).toEqual([]);
+    });
+
+    test('an image alone', () => {
+      const message = withImages(shot, [shot]);
+      expect(waiting([message], transcript([user(shot)]))).toEqual([]);
+      expect(waiting([message], transcript([user(plain)]))).toEqual([]);
+      expect(waiting([message], transcript([user('[Image #1]')]))).toEqual([]);
+    });
+
+    test('several images', () => {
+      const message = withImages(`${shot} ${other} which is better?`, [shot, other]);
+      expect(waiting([message], transcript([user(`${shot} ${other} which is better?`)]))).toEqual([]);
+      expect(waiting([message], transcript([user('[Image #1] [Image #2] which is better?')]))).toEqual([]);
+    });
+
+    test('a quoted path, and Codex wrapping an image it took in tags', () => {
+      const quoted = withImages(`'${plain}' look`, [`'${plain}'`]);
+      expect(waiting([quoted], transcript([user(`${plain} look`)]))).toEqual([]);
+      const codex = '<image name=[Image #1]>\n</image>\n[Image #1] look';
+      expect(waiting([withImages(`${shot} look`, [shot])], transcript([user(codex)]))).toEqual([]);
+    });
+
+    test("another image's path, or a path typed rather than pasted, still has to be in the copy", () => {
+      const message = withImages(`${shot} look`, [shot]);
+      expect(waiting([message], transcript([user(`${other} look`)]))).toEqual([message]);
+      const typed = sent('see /tmp/a.png');
+      expect(waiting([typed], transcript([user('see')]))).toEqual([typed]);
+    });
+
+    test('a message with no images keeps every word, image placeholders and tags included', () => {
+      for (const text of ['wrap it in <image> please', 'close with </image>', 'what is [Image #1] in the chat?']) {
+        expect(waiting([sent(text)], transcript([user(text)]))).toEqual([]);
+      }
+      const placeholder = sent('[Image #1] look');
+      expect(waiting([placeholder], transcript([user('look')]))).toEqual([placeholder]);
+    });
+
+    test('two sent one after another, one with an image, may come as one copy', () => {
+      const one = withImages(`${shot} this`, [shot]);
+      const two = sent('and fix it', undefined, { id: 'two' });
+      expect(waiting([one, two], transcript([user(`${shot} this\nand fix it`)]))).toEqual([]);
+    });
+  });
+
   test("the agent's own words and tool results never stand in for a message", () => {
     const yes = sent('yes');
     expect(waiting([yes], transcript([{ kind: 'assistant', text: 'yes' }, { kind: 'tool-result', id: 'a', output: 'yes', isError: false }]))).toEqual([yes]);

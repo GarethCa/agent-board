@@ -1,3 +1,5 @@
+import type { ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Agent, PullRequest, HuddleWatch } from '@agent-board/daemon/protocol';
 import type { MenuAction } from '../ui';
@@ -169,6 +171,16 @@ describe('the PR row', () => {
     expect(prLabel(pr({ checks: 'none' }), undefined)).toBe('PR #725');
     expect(prLabel(pr({ state: 'merged', checks: 'passing' }), undefined)).toBe('PR #725 · merged');
     expect(prLabel(pr({ state: 'closed', checks: 'failing' }), undefined)).toBe('PR #725 · closed');
+  });
+
+  it('has the merge icon once its pull request is merged, as its chip on the tile has, and the pull request icon until then', () => {
+    const icon = (state: PullRequest['state']) => {
+      const entries = huddleChatMenu({ chat: chat({ pullRequests: [pr({ state })] }), helpers: [], views: [], own, actions: actions() });
+      return renderToStaticMarkup(row(entries, 'huddle-pr').icon as ReactElement);
+    };
+    expect(icon('merged')).toContain('lucide-git-merge');
+    expect(icon('open')).toContain('lucide-git-pull-request');
+    expect(icon('draft')).toContain('lucide-git-pull-request');
   });
 });
 

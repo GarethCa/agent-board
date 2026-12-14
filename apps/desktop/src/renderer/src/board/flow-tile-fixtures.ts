@@ -25,8 +25,10 @@ function flow(name: string, sources: IntakeSource[], steps: number, paused = fal
   const stamp = minutesAgo(600);
   return {
     id: 'flow-1',
-    zoneId: 'zone-1',
+    boardId: 'board-1',
     name,
+    color: null,
+    places: {},
     version: 3,
     paused,
     graph: { sources, nodes: Array.from({ length: steps }, (_, n) => step(`step-${n + 1}`)) },

@@ -16,6 +16,7 @@ import { useAction } from '../use-action';
 import { shortWhen } from '../when';
 import { approveLabel, planStamp, shownPlan, versionAuthor } from './plan-view';
 import { markUnsavedEdit, useUnsavedEdit } from './unsaved-edits';
+import { AnswerKey } from '../inbox/answer-key';
 
 const openLink = (url: string) => void window.agentBoard.trackers.openLink(url).catch(() => {});
 
@@ -278,20 +279,24 @@ export function PlanDecisionBar({ agent, plan, compact = false, approveKey = fal
         onChange={(event) => setComments(event.target.value)}
       />
       <div className="plan-decision-actions">
-        <Button size="sm" variant="danger" disabled={stopped} tooltip={held} aria-label={`Reject ${named}`} onClick={() => decide('rejected')}>
+        <Button size="sm" variant="danger" disabled={stopped} tooltip={held} aria-label={`Reject ${named}`} data-answer="3" onClick={() => decide('rejected')}>
           Reject
+          <AnswerKey n={3} />
         </Button>
         <Button
           size="sm"
           disabled={stopped || unsaid}
           tooltip={held ?? (unsaid ? 'Say what to change in the comments first' : undefined)}
           aria-label={`Request changes to ${named}`}
+          data-answer="2"
           onClick={() => decide('changes-requested')}
         >
           Request changes
+          <AnswerKey n={2} />
         </Button>
-        <Button size="sm" variant="primary" disabled={stopped} tooltip={held} aria-label={`Approve ${named}`} onClick={() => decide('approved')}>
+        <Button size="sm" variant="primary" disabled={stopped} tooltip={held} aria-label={`Approve ${named}`} data-answer="1" onClick={() => decide('approved')}>
           {approveLabel(plan)}
+          <AnswerKey n={1} />
           {approveKey && <Kbd aria-hidden>{keyText('window.approvePlan')}</Kbd>}
         </Button>
       </div>

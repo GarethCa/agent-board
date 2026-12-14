@@ -1,15 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { PullRequest } from '@agent-board/tracker';
 import type { AgentPageStore } from './agent-page.ts';
+import type { ReviewPageStore } from './review-page.ts';
 import type { AgentRecordStore } from './agent-records.ts';
 import type { Clock } from './clock.ts';
 import type { StartChange } from './agent-starts.ts';
-import type { AfterTurn, Answered, UnsentSent } from './deliveries.ts';
+import type { AfterTurn, Answered, QueuedAfterTurn, UnsentSent } from './deliveries.ts';
 import type { SendTrail } from './send-log.ts';
 import type { HarnessPaths } from './harness-path.ts';
 import type { LaunchSettingsKeeper } from './launch-settings-keychain.ts';
 import type { HookReply } from './permissions.ts';
-import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, DaemonEvent, Effort, EffortApplies, Harness, HuddleBoardPlace, NewAgentsOn, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, SpawnAgentParams, TerminalSize, TilePosition, TranscriptChunk } from './protocol.ts';
+import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, DaemonEvent, Effort, EffortApplies, Harness, HuddleBoardPlace, NewAgentsOn, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, SpawnAgentParams, StuckWatchSettings, TerminalSize, TilePosition, TranscriptChunk } from './protocol.ts';
 import type { RunStart, ScheduleHost } from './schedules.ts';
 import type { SessionHost } from './sessions.ts';
 import type { CharacterSet } from './character.ts';
@@ -19,6 +20,11 @@ import type { RoleTemplates } from './role-templates.ts';
 
 export interface AgentHostOptions {
   db: DatabaseSync;
+  /**
+   * Whether a kept clock run that would start its ended agent again, kept under `key`, waits (its board paused) or goes
+   * (its clock deleted or turned off), and why: the clocks answer, made before the agents.
+   */
+  wakeHeld?(sessionId: string, key: string | undefined): { hold: string } | { drop: string } | undefined;
   /** The time `starting` gives up by: the system clock by default. */
   clock?: Clock;
   /** How often agents at their prompt are looked at for commands left running: 5 s by default. */
@@ -61,6 +67,8 @@ export interface AgentHostOptions {
   clickableLinks: () => boolean;
   /** Whether an agent that rests (`rest`) is paused as its turn ends (`DaemonSettings.agentsRest`); on without. */
   agentsRest?: () => boolean;
+  /** Which stalls the stuck watch flags, and after how long (`DaemonSettings.stuckWatch`); every kind, by default, without. */
+  stuckWatch?: () => StuckWatchSettings;
   /** The environment harness sessions start from. */
   env: NodeJS.ProcessEnv;
   /** The user's shell and its arguments. A login shell (`-l`) also launches the harness, so it gets the profile's PATH. */
@@ -242,11 +250,18 @@ export interface AgentHost {
   /**
    * Flags the live agent for a look (`Agent.flag`), replacing any flag it had: `reason` trimmed to one line, at most
    * `MAX_FLAG_LENGTH`; `via` the crew member an orchestrator passes on, by name. `forUser` sends it to the user even
-   * while the agent's orchestrator is live, for what only the user can answer.
+   * while the agent's orchestrator is live, for what only the user can answer; `run` is a shell line the user must run
+   * outside the app (`AgentFlag.run`), held to the same length, one line with no control characters.
    */
-  flag(sessionId: string, reason: string, via: string | null, forUser?: boolean): Agent;
+  flag(sessionId: string, reason: string, via: string | null, extra?: { forUser?: boolean; run?: string }): Agent;
   /** Drops the agent's flag, if it has one. */
   clearFlag(sessionId: string): Agent;
+  /**
+   * The user dismisses the agent's flag `flagId` (`agent.dismissFlag`): it goes, and the daemon log says so, but the
+   * agent is sent nothing. A flag no longer the one shown (`flagId` stale) stays, unchanged. One that goes only once
+   * answered (Claude's trust screen, a message never delivered or left unsent, as `markSeen` keeps) is refused.
+   */
+  dismissFlag(sessionId: string, flagId: number): Agent;
   /**
    * Tells the user something is done (`Agent.alert`), replacing any alert it had: `line` trimmed to one line, at most
    * `MAX_ALERT_LENGTH`; `link` an https URL or null. Within `ALERT_INTERVAL_MS` of its last banner it raises none.
@@ -301,7 +316,9 @@ export interface AgentHost {
    * Sends `text` to the agent as the user's next message, after any answer to it still being typed: its line breaks
    * kept, pasted as a terminal pastes them, and pasted even as one line with `paste`. Resolves with how it went.
    */
-  answer(sessionId: string, text: string, paste?: boolean, trail?: SendTrail, from?: string): Promise<Answered>;
+  answer(sessionId: string, text: string, paste?: boolean, trail?: SendTrail, from?: string, key?: string): Promise<Answered>;
+  /** How the delivery sent under `key` stands in the outbox: still waiting, delivered, or not known. */
+  deliveryOf(key: string, sessionId: string): 'waiting' | 'delivered' | 'elsewhere' | undefined;
   /** A trail for the daemon log of one message of `chars` characters sent to the agent (`sendTrail`). */
   sendTrail(sessionId: string, chars: number): SendTrail;
   /**
@@ -309,7 +326,7 @@ export interface AgentHost {
    * (`Agent.messagesWaiting`): in the database too, so a daemon restart types it once the agent is resumed. Handed
    * back as not delivered if the agent ends first: to the agent that sent it (`from`), else to the user.
    */
-  queueAfterTurn(sessionId: string, item: AfterTurn): void;
+  queueAfterTurn(sessionId: string, item: AfterTurn): QueuedAfterTurn;
   /**
    * Drops the notices waiting for the agent that a message of its to `about` was not delivered (`keepUndelivered`):
    * its new message to that agent says what the lost one did. Returns how many went.
@@ -317,6 +334,13 @@ export interface AgentHost {
   dropNotices(sessionId: string, about: string): number;
   /** Types the next message kept for the agent's turn to end, if it is ready for it now (call on each change of it). */
   deliverAfterTurn(sessionId: string): void;
+  /** Tries again now each kept run held for an ended agent (`AgentHostOptions.wakeHeld`): what held it may be over. */
+  retryHeld(): void;
+  /**
+   * Whether a run of the clock `clockId` is kept in the outbox for the agent, not yet delivered (`clockRunKey`): a run
+   * waiting there for its agent's next session, or for a wake turned away, is a run still going.
+   */
+  keepsRun(sessionId: string, clockId: string): boolean;
   /**
    * Whether the user is at the agent's prompt: a draft of theirs is there, or they pressed a key in its terminal in the
    * last few seconds. Another agent's message waits then (`queueAfterTurn`), never typed into what they type.
@@ -370,6 +394,13 @@ export interface AgentHost {
    */
   resume(sessionId: string, why: string, force: boolean, fresh?: { prompt?: string }, quiet?: boolean): Promise<Agent>;
   /**
+   * Wake fresh: starts the agent again in a new conversation in its tile, worktree and branch, the old one kept in
+   * `Agent.earlierConversations`, as `resume` with `fresh` does. A live agent at its prompt (`scheduled`, or any with
+   * `live`, which a scheduled run checked) is ended first. Its first message is `prompt`, else its task; an agent that
+   * leads a crew keeps it, and is pointed at its handover file if it has one. Refuses as `resume` does.
+   */
+  wakeFresh(sessionId: string, why: string, prompt?: string, live?: boolean): Promise<Agent>;
+  /**
    * Gives the agent its own launch settings (`LaunchSettings`, checked for its harness; empty parts clear them) and
    * starts it again with them, as `resume` does: carrying on its conversation, or with `fresh` a new one. A live agent
    * is stopped first; one mid-turn only with `midTurn`, and its resume then tells it to carry on. Refused, with nothing
@@ -403,22 +434,27 @@ export interface AgentHost {
    * message. An ended agent is relaunched in its worktree with `prompt`: Claude resumes its conversation, Codex starts
    * a new one unless it was paused (a hand-off resumes it). The run is skipped, saying why, while the agent is still working, rate-limited, waiting for you (on a
    * permission prompt, or its last message asks you something) or you are typing at its prompt. `label` names it where
-   * it is kept as not delivered (a huddle's news, say); a scheduled run without.
+   * it is kept as not delivered (a huddle's news, say); a scheduled run without. With `fresh` the run starts the agent
+   * in a new conversation (`wakeFresh`) instead, ending a live one at its prompt first.
    */
-  runScheduled(sessionId: string, prompt: string, notTyped?: (reason: string) => void, label?: string): RunStart;
+  runScheduled(sessionId: string, prompt: string, notTyped?: (reason: string) => void, label?: string, fresh?: boolean, key?: string): RunStart;
   /** Whether the ended agent is being started again, its shell looked at first: a run started on it hasn't ended. */
   isWaking(sessionId: string): boolean;
   /**
    * Delivers `text`, the payload `name` (`final message`, `plan.md`, `review, round 1`), from agent `from` to agent
    * `to` as `to`'s next message, headed with both, as a scheduled run does (relaunching an ended `to`, resuming its
    * conversation whichever the harness, skipping one that can't take it now, saying why), `from` showing `handing-off` until it has landed.
+   * With `keep`, one `to` can't take now is kept in its outbox instead, typed once it can (waking it if it is paused),
+   * after a restart too: started and `queued`.
    */
-  deliver(from: string, to: string, name: string, text: string): Promise<RunStart>;
+  deliver(from: string, to: string, name: string, text: string, keep?: boolean): Promise<RunStart>;
   /**
    * Types `text` for the board at the live agent's prompt, once it is ready for its next message, as a hand-off is
-   * (`whyNotReady`): never into a turn, a question or the user's half-typed line. Not started, busy, otherwise.
+   * (`whyNotReady`): never into a turn, a question or the user's half-typed line. Not started, busy, otherwise; with
+   * `keep`, kept in its outbox instead, typed once it is ready (a paused or ended agent in its next session), after a
+   * restart too: started and `queued`.
    */
-  tell(to: string, text: string, what?: string): Promise<RunStart>;
+  tell(to: string, text: string, what?: string, keep?: boolean): Promise<RunStart>;
   /** The agent's final message from the turn it last finished, if it has finished one. */
   finalMessage(sessionId: string): string | undefined;
   /** Hears what a client typed into the agent's terminal, so a run never adds to a draft at its prompt. */
@@ -469,6 +505,8 @@ export interface AgentHost {
   records: AgentRecordStore;
   /** The pages agents wrote for their sidebars (`Agent.page`). */
   pages: AgentPageStore;
+  /** The review pages agents wrote of pull requests (`board.setReview`). */
+  reviews: ReviewPageStore;
   /**
    * Tells every client the agent began (`began`) or stopped waiting on a question or plan. One beginning is a
    * new ask: what the user saw of its last is over.

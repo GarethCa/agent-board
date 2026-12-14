@@ -74,6 +74,13 @@ export function wakeAct(agent: Pick<Agent, 'endedAt' | 'state' | 'reviewOf' | 's
   return undefined;
 }
 
+/**
+ * How its clock wakes it each run, after its wake time on its line and chip: "carries on" its conversation, or a
+ * "fresh start" in a new one. A clock that doesn't say carries on.
+ */
+export const clockWakesHow = (schedule: Pick<NonNullable<Agent['schedule']>, 'startsFresh'> | null | undefined): string =>
+  schedule?.startsFresh === true ? 'fresh start' : 'carries on';
+
 /** What Wake now does, as its hint: a scheduled agent runs at once, and its clock still fires when it would have. */
 export const WAKE_NOW_HINT = 'Run it now: its clock keeps its next time';
 
@@ -168,7 +175,7 @@ export function frozenChip(agent: FrostFacts, shows: NeedsYouShows, now: number 
   const at = agent.endedAt === null ? '' : clockTime(agent.endedAt);
   switch (frozenKind(agent, shows)) {
     case 'scheduled':
-      return `Scheduled · wakes ${whenLabel(new Date(agent.schedule?.nextRunAt ?? now), new Date(now))}`;
+      return `Scheduled · wakes ${whenLabel(new Date(agent.schedule?.nextRunAt ?? now), new Date(now))} · ${clockWakesHow(agent.schedule)}`;
     case 'paused':
       return agent.state === 'stopped-by-restart' ? 'Stopped by a restart' : 'Paused';
     case 'done':

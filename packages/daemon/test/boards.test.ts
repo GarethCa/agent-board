@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { boardDefaultPath, createBoards, type BoardEffects } from '../src/boards.ts';
+import { boardDefaultPath, boardPlacer, createBoards, type BoardEffects } from '../src/boards.ts';
 import { migrate } from '../src/migrate.ts';
 import { BOARD_DELETE_UNDO_MS, BOARDS_ERROR, RPC_ERROR, type Board, type DaemonEvent } from '../src/protocol.ts';
 
@@ -35,6 +35,12 @@ function setUp(effects: Partial<BoardEffects> = {}) {
       db.prepare("DELETE FROM shells WHERE (owner_kind = 'shell' AND owner_id = ?1) OR id = ?1").run(id);
     },
     removeFlowEdge: (id) => db.prepare('DELETE FROM flow_edges WHERE id = ?').run(id),
+    removeFlows: (boardId) => {
+      for (const { id } of db.prepare('SELECT id FROM intake_flows WHERE board_id = ?').all(boardId) as { id: string }[]) {
+        removed.push(`flow ${id}`);
+        db.prepare('DELETE FROM intake_flows WHERE id = ?').run(id);
+      }
+    },
     announceLines: () => {},
     pauseChanged: () => {},
     pausePreview: () => ({ pausesNow: 0, midTurn: 0, waitingOnYou: 0, clocks: 0 }),
@@ -110,7 +116,7 @@ describe('boards.list', () => {
   it('lists My board, unmuted, owned by this install', () => {
     const { call, boards, myBoard } = setUp();
     expect(call('boards.list', undefined)).toEqual([
-      expect.objectContaining({ id: myBoard, name: 'My board', color: '#4c6ef5', position: 0, muted: false, pausedAt: null, owner: boards.installId }),
+      expect.objectContaining({ id: myBoard, name: 'My board', kind: 'board', color: '#4c6ef5', position: 0, muted: false, pausedAt: null, owner: boards.installId }),
     ]);
     expect(boards.installId).toMatch(/^ins_/);
   });
@@ -120,7 +126,7 @@ describe('boards.create', () => {
   it('adds a board after the others, with a brd_ id, and tells every client', () => {
     const { call, events } = setUp();
     const board = call('boards.create', { name: '  Side project ', icon: '🚀' });
-    expect(board).toMatchObject({ name: 'Side project', icon: '🚀', position: 1, muted: false, defaultRepo: null, lastOpenedAt: null });
+    expect(board).toMatchObject({ name: 'Side project', kind: 'board', icon: '🚀', position: 1, muted: false, defaultRepo: null, lastOpenedAt: null });
     expect(board.id).toMatch(BOARD_ID);
     // Not My board's colour: the least used.
     expect(board.color).not.toBe('#4c6ef5');
@@ -133,6 +139,112 @@ describe('boards.create', () => {
     expect(await codeOf(() => call('boards.create', { name: '  ' }))).toBe(RPC_ERROR.invalidParams);
     expect(await codeOf(() => call('boards.create', { name: 'x'.repeat(81) }))).toBe(RPC_ERROR.invalidParams);
     expect(await codeOf(() => call('boards.create', { name: 'A', color: 'red' }))).toBe(RPC_ERROR.invalidParams);
+    expect(await codeOf(() => call('boards.create', { name: 'A', kind: 'zone' as never }))).toBe(RPC_ERROR.invalidParams);
+  });
+});
+
+describe('flow boards', () => {
+  /** A flow on board `boardId`, at version 1, with an item and a log line. */
+  function addFlow(db: DatabaseSync, id: string, boardId: string) {
+    db.prepare("INSERT INTO intake_flows (id, board_id, name, version, created_at, updated_at) VALUES (?, ?, ?, 1, 0, 0)").run(id, boardId, id);
+    db.prepare("INSERT INTO intake_flow_versions (flow_id, version, graph, saved_at, saved_by) VALUES (?, 1, '{\"sources\":[],\"nodes\":[]}', 0, '{\"kind\":\"user\"}')").run(id);
+  }
+
+  it('makes a flow board, which the summary and list name as one', () => {
+    const { call, myBoard } = setUp();
+    const intake = call('boards.create', { name: 'Intake', kind: 'flow' });
+    expect(intake).toMatchObject({ name: 'Intake', kind: 'flow', position: 1 });
+    expect(call('boards.summary', undefined).map((board) => [board.id, board.kind])).toEqual([
+      [myBoard, 'board'],
+      [intake.id, 'flow'],
+    ]);
+  });
+
+  it('deletes its flows as it is deleted, and only its own', async () => {
+    const { call, db, removed } = setUp();
+    const intake = call('boards.create', { name: 'Intake', kind: 'flow' });
+    const other = call('boards.create', { name: 'Ops', kind: 'flow' });
+    addFlow(db, 'f1', intake.id);
+    addFlow(db, 'f2', intake.id);
+    addFlow(db, 'f3', other.id);
+    await call('boards.delete', { id: intake.id });
+    expect(removed).toEqual(['flow f1', 'flow f2']);
+    expect(db.prepare('SELECT id FROM intake_flows').all()).toEqual([{ id: 'f3' }]);
+  });
+
+  it('moves and closes nothing as it is deleted: its flows go only with it', async () => {
+    const { call, db, myBoard, removed } = setUp();
+    const intake = call('boards.create', { name: 'Intake', kind: 'flow' });
+    addFlow(db, 'f1', intake.id);
+    await expect(call('boards.delete', { id: intake.id, move: myBoard })).rejects.toThrow(/Intake is a flow board: its flows can't move, and it has nothing to close; delete it to delete them/);
+    await expect(call('boards.delete', { id: intake.id, close: true })).rejects.toThrow(/Intake is a flow board: its flows can't move/);
+    expect(removed).toEqual([]);
+    expect(db.prepare('SELECT id FROM intake_flows').all()).toEqual([{ id: 'f1' }]);
+  });
+
+  it('keeps a flow board an undoable delete hid, with its flows, when a flow landed on it meanwhile', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { call, db, removed } = setUp();
+    const intake = call('boards.create', { name: 'Intake', kind: 'flow' });
+    addFlow(db, 'f1', intake.id);
+    await call('boards.delete', { id: intake.id, undoable: true });
+    addFlow(db, 'late', intake.id);
+    await vi.advanceTimersByTimeAsync(BOARD_DELETE_UNDO_MS);
+    expect(call('boards.list', undefined).map((board) => board.id)).toContain(intake.id);
+    expect(removed).toEqual([]);
+    expect(db.prepare('SELECT id FROM intake_flows ORDER BY id').all()).toEqual([{ id: 'f1' }, { id: 'late' }]);
+  });
+
+  it('removes a flow board an undoable delete hid, with its flows, once the undo runs out', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { call, db, removed } = setUp();
+    const intake = call('boards.create', { name: 'Intake', kind: 'flow' });
+    addFlow(db, 'f1', intake.id);
+    await call('boards.delete', { id: intake.id, undoable: true });
+    await vi.advanceTimersByTimeAsync(BOARD_DELETE_UNDO_MS);
+    expect(removed).toEqual(['flow f1']);
+    expect(db.prepare('SELECT count(*) AS n FROM boards WHERE id = ?').get(intake.id)).toEqual({ n: 0 });
+  });
+
+  it('has no pause: it holds no agents, and each flow pauses on its own', async () => {
+    const changes: [string, boolean][] = [];
+    const { call } = setUp({ pauseChanged: (boardId, paused) => changes.push([boardId, paused]) });
+    const intake = call('boards.create', { name: 'Intake', kind: 'flow' });
+    await expect(async () => call('boards.setPaused', { id: intake.id, paused: true })).rejects.toThrow(/Intake is a flow board, which has no pause: pause its flows one by one/);
+    expect(call('boards.list', undefined).find((board) => board.id === intake.id)!.pausedAt).toBeNull();
+    expect(changes).toEqual([]);
+  });
+
+  it('is no board to be on: the last board of zones is refused, a flow board beside it or not', async () => {
+    const { call, myBoard } = setUp();
+    const intake = call('boards.create', { name: 'Intake', kind: 'flow' });
+    expect(await codeOf(() => call('boards.delete', { id: myBoard }))).toBe(BOARDS_ERROR.lastBoard);
+    await call('boards.delete', { id: intake.id });
+    expect(call('boards.list', undefined).map((board) => board.id)).toEqual([myBoard]);
+  });
+
+  it('takes no zones, agents, shells or items, moved or left by a deleted board', async () => {
+    const { call, db, myBoard } = setUp();
+    const intake = call('boards.create', { name: 'Intake', kind: 'flow' });
+    addZone(db, 'work', myBoard);
+    expect(await codeOf(() => call('boards.moveItems', { to: intake.id, zones: ['work'] }))).toBe(RPC_ERROR.invalidParams);
+    const side = call('boards.create', { name: 'Side' });
+    expect(await codeOf(() => call('boards.delete', { id: side.id, move: intake.id }))).toBe(RPC_ERROR.invalidParams);
+    expect(db.prepare('SELECT board_id FROM zones WHERE id = ?').get('work')).toEqual({ board_id: myBoard });
+  });
+
+  it('is no place for a new row: one naming it is refused, and one naming no board skips it, open or first', async () => {
+    const { call, db, myBoard } = setUp();
+    const intake = call('boards.create', { name: 'Intake', kind: 'flow' });
+    const place = boardPlacer(db);
+    expect(() => place({ boardId: intake.id })).toThrow(/Intake is a flow board/);
+    call('boards.open', { id: intake.id });
+    expect(place({})).toBe(myBoard);
+    call('boards.reorder', { ids: [intake.id, myBoard] });
+    db.prepare("DELETE FROM view_state WHERE key = 'lastBoard'").run();
+    expect(place({})).toBe(myBoard);
   });
 });
 
@@ -853,7 +965,7 @@ describe('boards.moveItems', () => {
     expect(call('boards.undoMove', { undo: undo! })).toMatchObject({ restored: 1 });
     expect(boardOf(db, 'board_items', 'id', 'a').board).toBe(myBoard);
     expect(db.prepare('SELECT id FROM connectors').all()).toEqual([]);
-    expect(await codeOf(() => call('boards.undoMove', { undo: undo! }))).toBe(RPC_ERROR.invalidParams);
+    expect(await codeOf(() => call('boards.undoMove', { undo: undo! }))).toBe(BOARDS_ERROR.undoGone);
   });
 
   it('never puts back a removed line whose other end has gone to another board since, nor tells anyone of it', () => {

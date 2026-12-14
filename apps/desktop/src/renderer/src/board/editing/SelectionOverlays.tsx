@@ -25,6 +25,7 @@ const NAMES: Record<BoardItemKind | 'item' | 'zone' | 'agent' | 'shell' | 'exter
   steps: ['steps card', 'steps cards'],
   queue: ['queue', 'queues'],
   todo: ['to-do list', 'to-do lists'],
+  simulator: ['simulator', 'simulators'],
   crew: ['crew card', 'crew cards'],
   stages: ['stage board', 'stage boards'],
   'done-line': ['Done line', 'Done lines'],

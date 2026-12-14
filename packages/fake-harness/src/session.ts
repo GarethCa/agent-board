@@ -7,6 +7,7 @@ import { runHooks, runStatusLine, permissionDecision, planDecision, permissionUp
 import { execFile, spawnSync } from 'node:child_process';
 import { McpClient, type McpServerConfig, type McpToolResult } from './mcp.ts';
 import type { HarnessName } from './paths.ts';
+import type { PrintRequest } from './print.ts';
 import { CODEX_START_SCREENS, codexComposer, codexLoadingComposer, codexStartScreen, isCodexStartScreen } from './codex-screens.ts';
 import * as demo from './demo.ts';
 import { drawRateLimitMenu, rateLimitMenuRows, RATE_LIMIT_CONTINUE, RATE_LIMIT_STOP_ROW } from './rate-limit-menu.ts';
@@ -223,6 +224,7 @@ export interface Dialect {
 /** What a fake CLI was asked to do: answer at once (its version, its login), or run a session. */
 export type Invocation =
   | { reply: string; stream?: 'stdout' | 'stderr'; exitCode?: number }
+  | { print: PrintRequest }
   | { dialect: Omit<Dialect, 'stepDelayMs' | 'idleNotifyMs' | 'typeMs' | 'demo'>; prompt: string | undefined; warnings?: string[] };
 
 const MATCH_FIELD: Record<string, string> = {

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it, onTestFailed } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { DatabaseSync } from 'node:sqlite';
+import { agentNoteSize } from '../src/agent-notes.ts';
 import { checkDiagram, createSelectionAsks, parseAnswer, selectionPrompt, SUGGESTIONS_FENCE } from '../src/selection-asks.ts';
 import { migrate } from '../src/migrate.ts';
 import type { Agent, AgentNoteData, BoardItem, DaemonEvent, SelectionDiagram } from '../src/protocol.ts';
@@ -320,6 +321,20 @@ describe('createSelectionAsks', () => {
     await ask();
     await expect.poll(() => calls.map(([method]) => method)).toEqual(['item.create', 'connector.create', 'agent.move']);
     expect(calls[0]![1]).toMatchObject({ kind: 'agent-note', data: { text: '**Fine.**', asked: 'Review' } });
+  });
+
+  it('puts its tile 16 px under the note’s bottom edge as the board draws it, "You asked" line and edits bar included', async () => {
+    const outbox = [{ title: 'Outbox', shapes: [{ id: 's1', shape: 'database', text: 'outbox', x: 400, y: 180, width: 90, height: 70 }], arrows: [{ from: 'n2', to: 's1' }] }];
+    const { calls, ask } = host({ answered: `**1 risk**\n\n1. Use an outbox.\n\n\`\`\`${SUGGESTIONS_FENCE}\n${JSON.stringify(outbox)}\n\`\`\`` });
+    await ask();
+    await expect.poll(() => calls.map(([method]) => method)).toEqual(['item.create', 'connector.create', 'agent.move']);
+    const note = calls[0]![1] as { y: number; height: number; data: { text: string; asked: string; suggestions: unknown[] } };
+    expect(note.data).toMatchObject({ asked: 'Review', suggestions: [{ title: 'Outbox' }] });
+    // As tall as its text, its "You asked" line and its edits bar together: not its text's height alone.
+    expect(note.height).toBe(agentNoteSize(note.data.text, undefined, undefined, undefined, { asked: 'Review', edits: 1 }).height);
+    expect(note.height).toBeGreaterThan(agentNoteSize(note.data.text, undefined, undefined, undefined, { asked: 'Review' }).height);
+    expect(note.height).toBeGreaterThan(agentNoteSize(note.data.text).height);
+    expect(calls[2]![1]).toMatchObject({ sessionId: 's1', x: 660, y: note.y + note.height + 16 });
   });
 
   it('leaves the tile where the user moved it, and makes one note however often the turn ends', async () => {

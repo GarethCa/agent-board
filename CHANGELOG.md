@@ -1,5 +1,49 @@
 # Changelog
 
+## v0.10.0 (2026-12-14)
+
+**Rolling back:** this release changes the database in a way older versions can't read (`0123_flow_boards`, `0124_outbox`). It backs the database up first. To go back to an older version afterwards, restore that backup: see [Rolling back](https://github.com/GarethCa/agent-board/blob/main/docs/rolling-back.md).
+
+- Needs you: Triage, one card at a time in section order, with Later, Skip and Dismiss
+- Agents change any zone, note or shape, repo-bound zones too
+- A simulator tile shows the live screen, and you can add one
+- A zone in Clusters or on Shelves fits what it draws, unless sized by hand
+- The Classic Needs-you list in three sections, with Dismiss and Undo
+- Clock runs and failed first prompts wait in the outbox, ended agents wait for their next session, Codex delivery confirmed exactly once
+- Needs you rows know what they take; needs_you takes a command; the user can dismiss a flag
+- No pty outlives the daemon's database: the session host starts nothing once shutting down
+- Stuck watch: flag each kind of stalled agent to its lead or Needs you
+- Every waiting message, the board's own too, is kept in the outbox until delivered once, and a tile says why one waits (Part 2)
+- The daemon runs serve-sim and lists, boots, shuts down and streams simulators
+- Porthole is the default tile design; a Classic pick sticks
+- A durable outbox keeps every waiting message until delivered, exactly once, and the CLI and MCP ride out a restarting daemon (Part 1)
+- A huddle's card says what its whole crew does, naming who; Simplified counts a huddle once
+- A huddle's helpers perch on its card's top edge, beside its subagents, not in the foot's corner
+- A message with pasted images matches its transcript copy and no longer lingers as Not seen
+- Flow boards: a board kind that holds intake flows, each zone's flows moved onto one called Intake
+- A quick agent step asks a read-only Claude one question about each item
+- Pressing a review page's button tells the agent, and its review_reply comes back
+- Expand a member in place on a huddle's board, like Expand on the main board
+- An expired or used Move to board undo drops Undo from its error toast
+- The review block kit: verdict, findings, code, files, quote, draft, rounds and buttons
+- Pause board: the top-bar Paused pill, the Home card veil and Resume, ⌘K Pause or Resume board, and gallery shots
+- A huddle whose helpers are inside its card draws as one tile in Clusters, lined up with the rest
+- A clock wakes its agent carrying on or fresh, and Wake fresh in ⋯
+- The top row keeps the mark, the ⌘K hint and the repo chip where it has room, and the caret at 1100 px
+- Agents can write a review page of a pull request (set_review)
+- A one-time hint after the update that boards exist, and docs for several boards
+- An open huddle's pull request and Watches… are in its header's ⋯, as one agent alone's are (Part 4)
+- Tidy, new row items, zoneTileGrid and shelves step past a user's stickies
+- README part 5: the crew GIF, and no round count on a no-loop crew card
+- The board menu's search finds boards
+- New board opens a dialog: name, default repo, start empty or from a crew prefab, suggested icon and colour
+- README part 4: the hero GIF, a huddle going Ready to merge, and arrange tidying a zone
+- A prefab graph saved with no loop gates keeps its Your OK, so its crew and crew card start
+- README part 3: fix the leftover shots, add huddles, Ask Claude, queues and to-dos, crews and prefabs, several boards, and two GIFs
+- The launch film, passes 9 to 12: 80.3 s in four cuts, with the diagram act on the real app and the fake claude's demo-ask scenario
+- Ten new theme families: colour-blind safe, calm, low and high contrast, and four creative ones
+- An Ask Claude answer's note is sized with its "You asked" line and edits bar, so its tile lands 16 px clear of it
+
 ## v0.9.2 (2026-12-05)
 
 - Back to the MIT Licence

@@ -173,14 +173,14 @@ describe('review rounds', { timeout: ROUNDS_MS }, () => {
     );
   });
 
-  it('refuses to send a doc the implementer can not take now, saying why', async () => {
+  it("keeps a doc the implementer can not take now in its outbox, never typed into the user's half-typed line", async () => {
     const { client, recorder, implementer } = await reviewDaemon();
     const round = await client.call('review.start', { sessionId: implementer.sessionId });
     await untilRound(recorder, round.id, (r) => r.status === 'ready');
     await client.call('session.write', { sessionId: implementer.sessionId, data: 'half a thought' });
 
-    await refused(client.call('review.send', { id: round.id }), /not sent: you were typing in its terminal/);
-    expect((await client.call('review.list'))[0]!.sentAt).toBeNull();
+    expect(await client.call('review.send', { id: round.id })).toMatchObject({ sentAt: expect.any(String) });
+    expect((await client.call('agent.list')).find((agent) => agent.sessionId === implementer.sessionId)).toMatchObject({ messagesWaiting: 1 });
   });
 
   it('numbers rounds per implementer, one at a time, up to its cap, which the user can change', async () => {

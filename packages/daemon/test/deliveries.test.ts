@@ -1,11 +1,14 @@
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 import { submittedText } from '../src/terminal-input.ts';
 import { drawRateLimitMenu, rateLimitMenuRows } from '@agent-board/fake-harness';
-import { createDeliveries, USER_IDLE_MS, type DeliveryRow, type KeptWaiting, type PromptNow, type WaitingStore } from '../src/deliveries.ts';
+import { createDeliveries, refusedForNow, OUTBOX_CAP, RETRY_FIRST_MS, RETRY_MOST_MS, USER_IDLE_MS, type DeliveryRow, type KeptWaiting, type OutboxStore, type PromptNow } from '../src/deliveries.ts';
 import { invalidParams } from '../src/params.ts';
 import { CREW_FLAG_GATHER_MS, createCrewFlags } from '../src/crew-flags.ts';
 import type { Agent, AgentState, PermissionPrompt } from '../src/protocol.ts';
 import type { RunStart } from '../src/schedules.ts';
+import { createReviewPageStore, reviewFor } from '../src/review-page.ts';
+import { createReviewPresses, pressSender } from '../src/review-presses.ts';
 import { createFakeClock } from './fake-clock.ts';
 
 interface Row extends DeliveryRow {
@@ -27,22 +30,59 @@ const flush = async () => {
   for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
 };
 
-/** A store of waiting messages in memory, as the daemon keeps them in its database: what outlives a restart. */
-function memoryStore(): WaitingStore & { rows: KeptWaiting[] } {
+/** An outbox in memory, as the daemon keeps it in its database: what outlives a restart. Delivered rows stay, marked. */
+function memoryStore(): OutboxStore & { rows: (KeptWaiting & { delivered?: true })[] } {
   let last = 0;
-  const rows: KeptWaiting[] = [];
+  const rows: (KeptWaiting & { delivered?: true })[] = [];
+  const find = (id: number) => rows.find((each) => each.id === id);
   return {
     rows,
-    add(sessionId, item) {
+    add(sessionId, item, key) {
+      const before = key === undefined ? undefined : rows.find((each) => each.key === key);
+      if (before !== undefined) return { id: before.id, key: before.key, duplicate: before.delivered ? 'delivered' : 'waiting' };
       last += 1;
-      rows.push({ id: last, sessionId, ...item });
-      return last;
+      rows.push({ id: last, key: key ?? `k${last}`, sessionId, since: 0, ...item });
+      return { id: last, key: key ?? `k${last}` };
+    },
+    typed(id, mark) {
+      const row = find(id);
+      if (row !== undefined && !row.delivered) row.typed = mark ?? null;
+    },
+    delivered(id) {
+      const row = find(id);
+      if (row === undefined) return;
+      row.delivered = true;
+      delete row.typed;
+    },
+    untyped(id) {
+      const row = find(id);
+      if (row !== undefined && !row.delivered) delete row.typed;
+    },
+    retext(id, text) {
+      const row = find(id);
+      if (row === undefined || row.delivered || row.typed !== undefined) return false;
+      row.text = text;
+      return true;
     },
     remove(id) {
       const at = rows.findIndex((each) => each.id === id);
       if (at !== -1) rows.splice(at, 1);
     },
-    all: () => [...rows],
+    all: () =>
+      rows
+        .filter((each) => !each.delivered)
+        .map((each) => {
+          const { delivered, ...kept } = each;
+          void delivered;
+          return kept;
+        }),
+    state(key, sessionId) {
+      const row = rows.find((each) => each.key === key);
+      if (row === undefined) return undefined;
+      if (sessionId !== undefined && row.sessionId !== sessionId) return 'elsewhere';
+      return row.delivered ? 'delivered' : 'waiting';
+    },
+    waiting: (sessionId) => rows.filter((each) => each.sessionId === sessionId && !each.delivered && each.typed === undefined && each.about === undefined).length,
   };
 }
 
@@ -53,7 +93,7 @@ function memoryStore(): WaitingStore & { rows: KeptWaiting[] } {
 function setup(
   rows: Row[],
   notReady?: string,
-  waiting?: WaitingStore,
+  waiting?: OutboxStore,
   draftHeldFor?: (sessionId: string) => number | undefined,
   userQueued?: (sessionId: string) => boolean,
 ) {
@@ -62,6 +102,9 @@ function setup(
   /** What waking an agent answers: started, unless a test says otherwise (a busy shell's refusal, after a look). */
   const waking: { answer: () => RunStart | Promise<RunStart> } = { answer: () => ({ started: true }) };
   const announced: { sessionId: string; handingOff: boolean }[] = [];
+  /** The fresh starts asked for (`wakeFresh`), what each answers, and whether an agent shows being started fresh. */
+  const freshStarts: { sessionId: string; prompt: string; why: string }[] = [];
+  const fresh: { starting: boolean; answer: () => Promise<RunStart> } = { starting: false, answer: async () => ({ started: true }) };
   /** What was handed back, never typed: `sessionId what: text (reason)`, and ` from <sender>` for an agent's. */
   const undelivered: string[] = [];
   /** What the user was told of messages given up on at a prompt, and of them going: `notSent`'s arguments. */
@@ -78,13 +121,15 @@ function setup(
   const ready: { why: string | undefined; lapsedDraft?: string } = { why: notReady };
   /** What writing to an agent's terminal throws, if it fails. */
   const failing: { write: Error | undefined } = { write: undefined };
+  /** Whether a kept run that would start its ended agent again waits or goes, by its key (`wakeHeld`): neither, unless a test says. */
+  const held: { answer: (sessionId: string, key: string | undefined) => { hold: string } | { drop: string } | undefined } = { answer: () => undefined };
   /**
    * Whether the agents' database has closed, as the daemon's does, and how many reads of it came after: each then
    * throws, as a finalized statement does.
    */
   const database = { closed: false, readsAfterClose: 0 };
   /** The prompts the agents' transcript records their harness taking, oldest first. */
-  const transcript: string[] = [];
+  const transcript: string[] & { unreadable?: boolean } = [];
   const read = () => {
     if (!database.closed) return;
     database.readsAfterClose += 1;
@@ -111,6 +156,12 @@ function setup(
       wakes.push({ sessionId: target.session_id, prompt, why, codexSessionId });
       return waking.answer();
     },
+    wakeFresh(sessionId, prompt, why) {
+      freshStarts.push({ sessionId, prompt, why });
+      return fresh.answer();
+    },
+    startingFresh: () => fresh.starting,
+    wakeHeld: (sessionId, key) => held.answer(sessionId, key),
     promptNow() {
       read();
       return prompt.now;
@@ -123,6 +174,8 @@ function setup(
       const mark = transcript.length;
       return () => transcript.slice(mark);
     },
+    transcriptMark: () => (transcript.unreadable ? undefined : { path: '/transcript.jsonl', at: transcript.length }),
+    promptsSince: (_sessionId, mark) => (transcript.unreadable ? undefined : transcript.slice(mark.at)),
     log: () => {},
     clock,
     submitConfirmMs: 1_000,
@@ -155,7 +208,7 @@ function setup(
     database.closed = true;
   };
 
-  return { deliveries, writes, wakes, waking, announced, undelivered, notSent, prompt, shown, ready, failing, database, transcript, clock, advance, land, closeDaemon };
+  return { deliveries, writes, wakes, waking, freshStarts, fresh, announced, undelivered, notSent, prompt, shown, ready, failing, held, database, transcript, clock, advance, land, closeDaemon };
 }
 
 describe('a long message at a Claude prompt', () => {
@@ -1393,11 +1446,12 @@ describe('an unsent message', () => {
 });
 
 describe('messages waiting for a turn to end', () => {
-  /** A message kept until the agent's turn ends, recording how it went: `typing`, then `started` or `not started`. */
+  /** A message kept until the agent's turn ends, recording how it went: `typing`, then `started`, `not started` or `still waiting`. */
   const waiting = (text: string, heard: string[]) => ({
     text,
     typing: () => void heard.push(`${text}: typing`),
-    settled: (started: boolean) => void heard.push(`${text}: ${started ? 'started' : 'not started'}`),
+    settled: (started: boolean, _why?: string, kept?: boolean) =>
+      void heard.push(`${text}: ${started ? 'started' : kept === true ? 'still waiting' : 'not started'}`),
   });
 
   it('types the oldest at a ready prompt, counting it until it is typed, and keeps the rest for the next turn to end', async () => {
@@ -1427,7 +1481,7 @@ describe('messages waiting for a turn to end', () => {
     ready.why = 'it is at work';
     await advance(10_000);
     expect(writes.filter(([, data]) => data === 'First')).toEqual([]);
-    expect(heard).toEqual(['First: typing', 'First: not started']);
+    expect(heard).toEqual(['First: typing', 'First: still waiting']);
     expect(deliveries.waitingAfterTurn('a')).toBe(1);
 
     ready.why = undefined;
@@ -1466,6 +1520,7 @@ describe('messages waiting for a turn to end', () => {
     first.deliveries.handBackQueued();
     first.closeDaemon();
     expect(first.undelivered).toEqual([]);
+    expect(heard).toEqual(['First: still waiting', 'Second: still waiting']);
     expect(store.rows.map(({ text }) => text)).toEqual(['First', 'Second']);
 
     const again = setup([row('a')], undefined, store);
@@ -1481,10 +1536,11 @@ describe('messages waiting for a turn to end', () => {
       ['a', '\r'],
     ]);
     expect(again.deliveries.waitingAfterTurn('a')).toBe(0);
-    expect(store.rows).toEqual([]);
+    expect(store.all()).toEqual([]);
   });
 
-  it('keeps no message whose text was typed as the daemon shut down, before its turn was seen: never typed twice', async () => {
+  /** A daemon whose 'First' was typed and its Enter pressed as it shut down, before the turn it started was seen. */
+  const shutDownMidSend = async () => {
     const store = memoryStore();
     const first = setup([row('a')], undefined, store);
     const heard: string[] = [];
@@ -1494,7 +1550,6 @@ describe('messages waiting for a turn to end', () => {
     await flush();
     first.deliveries.outputSeen('a');
     await first.advance(150);
-    // Enter is pressed; the daemon shuts down before the turn it started is seen.
     expect(first.writes).toEqual([
       ['a', 'First'],
       ['a', '\r'],
@@ -1503,16 +1558,114 @@ describe('messages waiting for a turn to end', () => {
     first.closeDaemon();
     await first.advance(10_000);
     expect(first.undelivered).toEqual([]);
-    expect(store.rows.map(({ text }) => text)).toEqual(['Second']);
+    // Both stay in the outbox, the one typed marked so, and each is told it is kept.
+    expect(heard.slice(0, 3)).toEqual(['First: typing', 'First: still waiting', 'Second: still waiting']);
+    expect(store.all().map(({ text, typed }) => ({ text, typed }))).toEqual([
+      { text: 'First', typed: { path: '/transcript.jsonl', at: 0 } },
+      { text: 'Second', typed: undefined },
+    ]);
+    return store;
+  };
 
+  it('delivers one typed as the daemon was killed mid-send without typing it again, once its transcript shows it taken up', async () => {
+    const store = await shutDownMidSend();
     const again = setup([row('a')], undefined, store);
-    expect(again.deliveries.waitingAfterTurn('a')).toBe(1);
+    again.transcript.push('First');
+    expect(again.deliveries.waitingAfterTurn('a')).toBe(2);
     again.deliveries.deliverAfterTurn('a');
     await again.land('a');
     expect(again.writes).toEqual([
       ['a', 'Second'],
       ['a', '\r'],
     ]);
+    expect(store.all()).toEqual([]);
+  });
+
+  it('types again, once, one typed as the daemon was killed mid-send that its transcript shows never taken up', async () => {
+    const store = await shutDownMidSend();
+    const again = setup([row('a')], undefined, store);
+    again.transcript.push('Something else');
+    again.deliveries.deliverAfterTurn('a');
+    await again.land('a');
+    again.deliveries.deliverAfterTurn('a');
+    await again.land('a');
+    expect(again.writes).toEqual([
+      ['a', 'First'],
+      ['a', '\r'],
+      ['a', 'Second'],
+      ['a', '\r'],
+    ]);
+    expect(store.all()).toEqual([]);
+  });
+
+  it('types again one typed before a restart whose transcript cannot be read: never lost', async () => {
+    const store = await shutDownMidSend();
+    const again = setup([row('a')], undefined, store);
+    again.transcript.unreadable = true;
+    again.deliveries.deliverAfterTurn('a');
+    await again.land('a');
+    expect(again.writes).toEqual([
+      ['a', 'First'],
+      ['a', '\r'],
+    ]);
+  });
+
+  describe('a press of a review page’s button, kept for a busy agent', () => {
+    /** Presses on a review page of agent `a`, sent through `deliveries` as a `send` is, the agent at work. */
+    const pressesOn = (deliveries: ReturnType<typeof setup>['deliveries'], db = new DatabaseSync(':memory:')) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS agent_records (session_id TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL,
+        recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), deleted_at TEXT, PRIMARY KEY (session_id, kind, key))`);
+      const reviews = createReviewPageStore(db);
+      if (reviews.get('a', 'acme/shop#12') === undefined) reviews.put('a', 'acme/shop#12', reviewFor('/', { verdict: 'changes', tabs: [{ name: 'Findings', icon: 'bug', blocks: [{ kind: 'markdown', text: 'Looks fine.' }] }], buttons: [{ id: 'approve', label: 'Approve' }] }));
+      const agent = { sessionId: 'a', name: 'Maya', endedAt: null, state: 'running', permissions: [], messagesWaiting: 0, ask: null, removeAsk: null, plan: null } as unknown as Agent;
+      const presses = createReviewPresses({ reviews, send: pressSender({ ...deliveries, get: () => agent, sendTrail: () => () => {} }) });
+      const press = () => presses.press({ sessionId: 'a', pr: 'acme/shop#12', buttonId: 'approve' });
+      const states = () => reviews.get('a', 'acme/shop#12')!.presses.map((one) => one.state);
+      return { db, presses, press, states };
+    };
+
+    it('stays queued, its button refused, when the agent goes to work again before it is typed', async () => {
+      const { deliveries, ready, advance, land } = setup([row('a')]);
+      const { press, states } = pressesOn(deliveries);
+      await press();
+      expect(states()).toEqual(['queued']);
+      // A crew flag is being typed at it first; by the time that is done, it is at work.
+      void deliveries.tell('a', 'A crew flag');
+      deliveries.deliverAfterTurn('a');
+      ready.why = 'it is at work';
+      await advance(10_000);
+      expect(states()).toEqual(['queued']);
+      await expect(press()).rejects.toThrow('still queued');
+      ready.why = undefined;
+      deliveries.deliverAfterTurn('a');
+      await land('a');
+      expect(states()).toEqual(['sent']);
+    });
+
+    it('stays queued as the daemon shuts down, and the next daemon counts it from the agent’s next turn end', async () => {
+      const store = memoryStore();
+      const first = setup([row('a')], 'it is at work', store);
+      const before = pressesOn(first.deliveries);
+      await before.press();
+      first.deliveries.ended('a', true);
+      first.deliveries.handBackQueued();
+      first.closeDaemon();
+      expect(before.states()).toEqual(['queued']);
+      expect(store.rows).toHaveLength(1);
+
+      const again = setup([row('a')], undefined, store);
+      const after = pressesOn(again.deliveries, before.db);
+      after.presses.queuedAcrossRestart();
+      expect(after.states()).toEqual(['queued']);
+      await expect(after.press()).rejects.toThrow('still queued');
+      // The turn it waited on ends: it is typed, and its own turn starts.
+      after.presses.turnEnded('a');
+      again.deliveries.deliverAfterTurn('a');
+      await again.land('a');
+      expect(after.states()).toEqual(['sent']);
+      after.presses.turnEnded('a');
+      expect(after.states()).toEqual(['no-answer']);
+    });
   });
 
   it('keeps nothing in its store for an agent deleted meanwhile, nor one handed back', async () => {
@@ -1524,9 +1677,116 @@ describe('messages waiting for a turn to end', () => {
     deliveries.forget('a');
     expect(store.rows.map(({ text }) => text)).toEqual(['Second']);
     expect(setup([row('b')], 'it is at work', store).deliveries.waitingAfterTurn('a')).toBe(0);
+  });
 
-    deliveries.ended('b');
-    expect(store.rows).toEqual([]);
+  it("keeps what waits for an agent whose session ends, and types it in the agent's next session", async () => {
+    const store = memoryStore();
+    const a = row('a');
+    const { deliveries, undelivered, writes, land, ready } = setup([a], 'it is at work', store);
+    const heard: string[] = [];
+    deliveries.queueAfterTurn('a', { ...waiting('From the lead', heard), from: 'lead' });
+    a.ended_at = '2026-10-22T10:00:01Z';
+    deliveries.ended('a');
+    deliveries.deliverAfterTurn('a');
+    expect(undelivered).toEqual([]);
+    expect(heard).toEqual([]);
+    expect(deliveries.waitingAfterTurn('a')).toBe(1);
+
+    // Resumed, and its turn over.
+    a.ended_at = null;
+    ready.why = undefined;
+    deliveries.deliverAfterTurn('a');
+    await land('a');
+    expect(writes).toEqual([
+      ['a', 'From the lead'],
+      ['a', '\r'],
+    ]);
+    expect(heard).toEqual(['From the lead: typing', 'From the lead: started']);
+    expect(store.all()).toEqual([]);
+  });
+
+  it('keeps one whose session ends as it is typed, to be typed again in its next session', async () => {
+    const store = memoryStore();
+    const a = row('a');
+    const { deliveries, writes, prompt, advance, land } = setup([a], undefined, store);
+    deliveries.queueAfterTurn('a', waiting('First', []));
+    deliveries.deliverAfterTurn('a');
+    await flush();
+    a.ended_at = '2026-10-22T10:00:01Z';
+    deliveries.ended('a');
+    prompt.now = 'at-prompt';
+    deliveries.outputSeen('a');
+    await advance(30_000);
+    expect(store.all().map(({ text, typed }) => ({ text, typed }))).toEqual([{ text: 'First', typed: undefined }]);
+    expect(deliveries.waitingAfterTurn('a')).toBe(1);
+
+    a.ended_at = null;
+    writes.length = 0;
+    deliveries.deliverAfterTurn('a');
+    await land('a');
+    expect(writes).toEqual([
+      ['a', 'First'],
+      ['a', '\r'],
+    ]);
+  });
+
+  it('tries a waiting message again with backoff, with no word from its agent, and types it once it is ready', async () => {
+    const store = memoryStore();
+    const { deliveries, writes, ready, advance, land } = setup([row('a')], 'it is at work', store);
+    deliveries.queueAfterTurn('a', waiting('Lost hook', []));
+    deliveries.deliverAfterTurn('a');
+    // Its turn ends with no hook to say so.
+    await advance(RETRY_FIRST_MS);
+    expect(writes).toEqual([]);
+    ready.why = undefined;
+    await advance(RETRY_FIRST_MS * 2);
+    await land('a');
+    expect(writes).toEqual([
+      ['a', 'Lost hook'],
+      ['a', '\r'],
+    ]);
+  });
+
+  it('answers a message sent again under its key as the first, though the agent is at the cap', () => {
+    const store = memoryStore();
+    const { deliveries } = setup([row('a')], 'it is at work', store);
+    expect(deliveries.queueAfterTurn('a', { ...waiting('First', []), key: 'send-1' })).toEqual({});
+    for (let index = 1; index < OUTBOX_CAP; index += 1) deliveries.queueAfterTurn('a', waiting(`Message ${index}`, []));
+    expect(deliveries.queueAfterTurn('a', { ...waiting('First', []), key: 'send-1' })).toEqual({ duplicate: 'waiting' });
+  });
+
+  it('tries what it kept soon after the daemon starts, with no word from the agent', async () => {
+    const store = memoryStore();
+    store.add('a', { text: 'Kept over a restart' });
+    const { writes, advance, land } = setup([row('a')], undefined, store);
+    await advance(RETRY_FIRST_MS);
+    await land('a');
+    expect(writes).toEqual([
+      ['a', 'Kept over a restart'],
+      ['a', '\r'],
+    ]);
+  });
+
+  it('refuses a message past the cap of those waiting for one agent, but never the board’s own notices', () => {
+    const store = memoryStore();
+    const { deliveries } = setup([row('a')], 'it is at work', store);
+    for (let index = 0; index < OUTBOX_CAP; index += 1) deliveries.queueAfterTurn('a', waiting(`Message ${index}`, []));
+    expect(() => deliveries.queueAfterTurn('a', waiting('One too many', []))).toThrow(`a has ${OUTBOX_CAP} messages waiting to be delivered already`);
+    expect(() => deliveries.queueAfterTurn('a', { ...waiting('[agent-board] Your message to b was not delivered', []), about: 'b' })).not.toThrow();
+    expect(deliveries.waitingAfterTurn('a')).toBe(OUTBOX_CAP + 1);
+  });
+
+  it('queues a message sent again under the same key once, whether the first still waits or was delivered', async () => {
+    const store = memoryStore();
+    const { deliveries, writes, land } = setup([row('a')], undefined, store);
+    expect(deliveries.queueAfterTurn('a', { ...waiting('Once', []), key: 'send-1' })).toEqual({});
+    expect(deliveries.queueAfterTurn('a', { ...waiting('Once', []), key: 'send-1' })).toEqual({ duplicate: 'waiting' });
+    deliveries.deliverAfterTurn('a');
+    await land('a');
+    expect(deliveries.queueAfterTurn('a', { ...waiting('Once', []), key: 'send-1' })).toEqual({ duplicate: 'delivered' });
+    deliveries.deliverAfterTurn('a');
+    await land('a');
+    expect(writes.filter(([, data]) => data === 'Once')).toHaveLength(1);
   });
 
   it('hands back a message with the agent that sent it, and drops a board notice that could not be typed', async () => {
@@ -1904,6 +2164,58 @@ describe('the user typing in an agent terminal', () => {
     expect(notTyped).toEqual([]);
   });
 
+  it('holds a fresh run while the user pressed a key there lately, and starts it fresh once they stop', async () => {
+    const { deliveries, writes, freshStarts, advance } = setup([row('a')]);
+    const notTyped: string[] = [];
+    deliveries.typed('a', '\x1b[A\x15');
+    expect(deliveries.runScheduled('a', 'Sweep', (reason) => notTyped.push(reason), 'A scheduled run', true)).toEqual({ started: true });
+    expect(deliveries.runScheduled('a', 'Again', undefined, 'A scheduled run', true)).toEqual({ started: false, reason: 'a run waits for the user to stop typing' });
+    await advance(USER_IDLE_MS - 1);
+    expect(freshStarts).toEqual([]);
+    await advance(1);
+    expect(freshStarts).toEqual([{ sessionId: 'a', prompt: 'Sweep', why: 'for its scheduled run' }]);
+    expect(writes).toEqual([]);
+    expect(notTyped).toEqual([]);
+  });
+
+  it("keeps a fresh run refused for the user's shell as not delivered, for them to resend", async () => {
+    const a = { ...row('a'), ended_at: '2026-10-22T09:00:00Z', hibernated_at: '2026-10-22T09:00:00Z' };
+    const { deliveries, fresh, undelivered, freshStarts } = setup([a]);
+    fresh.answer = async () => ({ started: false, reason: 'its shell is running something', askUser: true });
+    const notTyped: string[] = [];
+    expect(deliveries.runScheduled('a', 'Sweep', (reason) => notTyped.push(reason), 'A scheduled run', true)).toEqual({ started: true });
+    await flush();
+    expect(freshStarts).toHaveLength(1);
+    expect(notTyped).toEqual(['its shell is running something']);
+    expect(undelivered).toEqual([expect.stringContaining('Sweep (its shell is running something)')]);
+  });
+
+  it('neither wakes nor types at an agent being started fresh, on any path: its sender keeps the message', async () => {
+    const ended = { ...row('a'), ended_at: '2026-10-22T09:00:00Z' };
+    for (const each of [row('a'), ended]) {
+      const { deliveries, fresh, writes, wakes, freshStarts } = setup([each]);
+      fresh.starting = true;
+      expect(deliveries.runScheduled('a', 'Sweep')).toEqual({ started: false, reason: 'it is being started fresh' });
+      expect(deliveries.runScheduled('a', 'Sweep', undefined, 'A scheduled run', true)).toEqual({ started: false, reason: 'it is being started fresh' });
+      expect(await deliveries.tell('a', 'A crew flag')).toMatchObject({ started: false, reason: 'it is being started fresh' });
+      expect(await deliveries.deliver('lead', 'a', 'Lead', 'The hand-off')).toMatchObject({ started: false, reason: 'it is being started fresh' });
+      await expect(deliveries.answer('a', 'Hello')).rejects.toThrow('a is being started fresh');
+      await flush();
+      expect({ writes, wakes, freshStarts }).toEqual({ writes: [], wakes: [], freshStarts: [] });
+    }
+  });
+
+  it('types nothing already waiting at an agent once it is being started fresh', async () => {
+    const { deliveries, writes, fresh, advance } = setup([row('a')]);
+    const notTyped: string[] = [];
+    deliveries.typed('a', '\x15');
+    expect(deliveries.runScheduled('a', 'Sweep', (reason) => notTyped.push(reason))).toEqual({ started: true });
+    fresh.starting = true;
+    await advance(USER_IDLE_MS);
+    expect(writes).toEqual([]);
+    expect(notTyped).toEqual(['it is being started fresh']);
+  });
+
   it('gives up on a held run when the user presses Enter first, as a turn of theirs may start, or its session ends', async () => {
     const a = row('a');
     const { deliveries, writes, advance } = setup([a]);
@@ -1950,5 +2262,558 @@ describe('the user typing in an agent terminal', () => {
     a.ended_at = '2026-10-22T10:00:01Z';
     deliveries.ended('a');
     expect(deliveries.userTyping('a')).toBe(false);
+  });
+});
+
+describe('the outbox carrying every message', () => {
+  const PAUSED = { ended_at: '2026-10-22T09:00:00Z', harness_session_id: 'conv', hibernated_at: '2026-10-22T09:00:00Z' };
+
+  it('keeps a message that wakes a paused agent until its first prompt is typed and taken up', async () => {
+    const store = memoryStore();
+    const a = row('a', PAUSED);
+    const { deliveries, wakes, writes, land, shown } = setup([a], undefined, store);
+    shown.state = 'hibernated';
+    expect(await deliveries.answer('a', 'Wake up', false, undefined, 'lead', 'wake-1')).toEqual({ queued: false, woken: true });
+    expect(wakes.map(({ prompt }) => prompt)).toEqual(['Wake up']);
+    expect(store.all()).toMatchObject([{ key: 'wake-1', text: 'Wake up', from: 'lead', wakes: true }]);
+    expect(deliveries.waitingAfterTurn('a')).toBe(1);
+
+    // Its session comes up, and its first prompt is the message.
+    Object.assign(a, { ended_at: null, hibernated_at: null });
+    deliveries.firstPrompt('a', 'Wake up', Promise.resolve(true));
+    await land('a');
+    expect(writes.map(([, data]) => submittedText(data))).toEqual(['Wake up', '\r']);
+    expect(store.all()).toEqual([]);
+    expect(deliveries.waitingAfterTurn('a')).toBe(0);
+    shown.state = 'hibernated';
+    // Sent again under its key: it stands, and wakes nothing.
+    a.ended_at = PAUSED.ended_at;
+    expect(await deliveries.answer('a', 'Wake up', false, undefined, 'lead', 'wake-1')).toEqual({ queued: false, duplicate: 'delivered' });
+  });
+
+  it("keeps an agent's first prompt its session ended before taking, for its next session, rather than handing it back", async () => {
+    const store = memoryStore();
+    const a = row('a');
+    const { deliveries, land, undelivered, writes } = setup([a], undefined, store);
+    deliveries.firstPrompt('a', 'Fix the tests', Promise.resolve(true));
+    a.ended_at = '2026-10-22T10:00:00Z';
+    await land('a');
+    expect(writes).toEqual([]);
+    expect(undelivered).toEqual([]);
+    expect(store.all()).toMatchObject([{ text: 'Fix the tests', what: 'Its first prompt' }]);
+    expect(deliveries.waitingWhy('a')).toBe('it waits for its next session');
+  });
+
+  it('keeps a message that could not be typed first in line, and types it once it can', async () => {
+    const store = memoryStore();
+    const { deliveries, undelivered, failing, land, writes, advance } = setup([row('a')], undefined, store);
+    deliveries.queueAfterTurn('a', { text: 'First', typing: () => {}, settled: () => {} });
+    failing.write = new Error('write EIO');
+    deliveries.deliverAfterTurn('a');
+    await land('a');
+    expect(undelivered).toEqual([]);
+    expect(deliveries.waitingWhy('a')).toBe('it could not be typed');
+    failing.write = undefined;
+    await advance(2_000);
+    await land('a');
+    expect(writes.map(([, data]) => submittedText(data))).toContain('First');
+  });
+
+  it('keeps nothing for a wake refused, which its caller hears of', async () => {
+    const store = memoryStore();
+    const { deliveries, waking, wakes, shown } = setup([row('a', PAUSED)], undefined, store);
+    shown.state = 'hibernated';
+    waking.answer = () => ({ started: false, reason: 'its worktree is gone' });
+    await expect(deliveries.answer('a', 'Wake up', false, undefined, 'lead', 'wake-1')).rejects.toThrow("a can't be woken: its worktree is gone");
+    expect(wakes).toHaveLength(1);
+    expect(store.rows).toEqual([]);
+    expect(deliveries.waitingAfterTurn('a')).toBe(0);
+  });
+
+  it('wakes a paused agent again with a message kept as the daemon stopped mid-wake', async () => {
+    const store = memoryStore();
+    store.add('a', { text: 'Hand-off', what: 'Hand-off from impl', wakes: true });
+    const a = row('a', PAUSED);
+    const { deliveries, wakes, writes, advance, land } = setup([a], undefined, store);
+    await advance(RETRY_FIRST_MS);
+    expect(wakes.map(({ prompt, codexSessionId }) => ({ prompt, codexSessionId }))).toEqual([{ prompt: 'Hand-off', codexSessionId: 'conv' }]);
+    // Woken once, though tried again meanwhile.
+    await advance(RETRY_FIRST_MS * 4);
+    expect(wakes).toHaveLength(1);
+    Object.assign(a, { ended_at: null, hibernated_at: null });
+    deliveries.firstPrompt('a', 'Hand-off', Promise.resolve(true));
+    await land('a');
+    expect(writes.map(([, data]) => submittedText(data))).toEqual(['Hand-off', '\r']);
+    expect(store.all()).toEqual([]);
+  });
+
+  it.each([
+    ['never went in', [], ['a', 'Hand-off']],
+    ['went in before the daemon stopped', ['Hand-off'], []],
+  ] as const)('leaves a message the daemon stopped as it woke an agent for the session the restart brings back, typed once if it %s', async (_how, taken, typed) => {
+    const store = memoryStore();
+    const kept = store.add('a', { text: 'Hand-off', wakes: true });
+    store.typed(kept.id, { path: '/transcript.jsonl', at: 0 });
+    // As the restart leaves it: its relaunch cleared its pause, and the restart ended its session.
+    const a = row('a', { ended_at: '2026-10-22T10:00:05Z', hibernated_at: null });
+    const { deliveries, wakes, writes, transcript, advance, land } = setup([a], undefined, store);
+    await advance(RETRY_FIRST_MS);
+    expect(wakes).toEqual([]);
+    expect(deliveries.waitingWhy('a')).toBe('it waits for its next session');
+    // Brought back in its conversation after the restart, typing nothing.
+    transcript.push(...taken);
+    a.ended_at = null;
+    deliveries.deliverAfterTurn('a');
+    await land('a');
+    expect(writes.flat().slice(0, 2)).toEqual(typed);
+    expect(store.all()).toEqual([]);
+  });
+
+  it('wakes a paused agent with no message typed twice: one its transcript shows taken up before a restart is delivered', async () => {
+    const store = memoryStore();
+    const kept = store.add('a', { text: 'Hand-off', wakes: true });
+    store.typed(kept.id, { path: '/transcript.jsonl', at: 0 });
+    const { deliveries, wakes, transcript, advance } = setup([row('a', PAUSED)], undefined, store);
+    transcript.push('Hand-off');
+    await advance(RETRY_FIRST_MS);
+    expect(wakes).toEqual([]);
+    expect(store.all()).toEqual([]);
+    expect(deliveries.waitingAfterTurn('a')).toBe(0);
+  });
+
+  it('tries a refused wake again later, the message kept, saying why on its tile', async () => {
+    const store = memoryStore();
+    store.add('a', { text: 'Hand-off', wakes: true });
+    const { deliveries, waking, wakes, advance } = setup([row('a', PAUSED)], undefined, store);
+    waking.answer = () => ({ started: false, reason: 'its shell is busy', askUser: true });
+    await advance(RETRY_FIRST_MS);
+    expect(wakes).toHaveLength(1);
+    expect(deliveries.waitingWhy('a')).toBe("it can't be woken: its shell is busy");
+    waking.answer = () => ({ started: true });
+    await advance(RETRY_FIRST_MS * 2);
+    expect(wakes).toHaveLength(2);
+    expect(store.all()).toHaveLength(1);
+  });
+
+  it('never wakes a paused agent for what the board tells it: that waits for its next session', async () => {
+    const store = memoryStore();
+    const { deliveries, wakes, advance } = setup([row('a', PAUSED)], undefined, store);
+    deliveries.queueAfterTurn('a', { text: 'Your crew needs you', typing: () => {}, settled: () => {} });
+    deliveries.deliverAfterTurn('a');
+    await advance(RETRY_FIRST_MS * 2);
+    expect(wakes).toEqual([]);
+    expect(deliveries.waitingWhy('a')).toBe('it is paused');
+  });
+
+  it('keeps a message for an agent not up yet in the outbox, for the next daemon, never handing it back', async () => {
+    const store = memoryStore();
+    const a = row('a');
+    const { deliveries, undelivered } = setup([a], undefined, store);
+    deliveries.firstPrompt('a', 'Fix the tests', new Promise<boolean>(() => {}));
+    expect(await deliveries.answer('a', 'Also lint', false, undefined, 'lead', 'lint-1')).toEqual({ queued: true });
+    expect(await deliveries.answer('a', 'Also lint', false, undefined, 'lead', 'lint-1')).toEqual({ queued: false, duplicate: 'waiting' });
+    deliveries.handBackQueued();
+    expect(undelivered).toEqual([]);
+    expect(store.all()).toMatchObject([{ key: 'lint-1', text: 'Also lint', from: 'lead' }]);
+
+    const next = setup([row('a')], undefined, store);
+    await next.advance(RETRY_FIRST_MS);
+    await next.land('a');
+    expect(next.writes).toEqual([
+      ['a', 'Also lint'],
+      ['a', '\r'],
+    ]);
+    expect(store.all()).toEqual([]);
+  });
+
+  it('marks a message for an agent not up yet delivered once typed there', async () => {
+    const store = memoryStore();
+    const { deliveries, writes, land } = setup([row('a')], undefined, store);
+    const { promise: up, resolve: comeUp } = Promise.withResolvers<boolean>();
+    deliveries.firstPrompt('a', 'Fix the tests', up);
+    expect(await deliveries.answer('a', 'Also lint')).toEqual({ queued: true });
+    expect(store.all()).toHaveLength(1);
+    comeUp(true);
+    await land('a');
+    await land('a');
+    expect(writes.map(([, data]) => submittedText(data))).toEqual(['Fix the tests', '\r', 'Also lint', '\r']);
+    expect(store.all()).toEqual([]);
+  });
+
+  it('keeps a message for an agent whose session ended before it was up for its next session, handed back to no one', async () => {
+    const store = memoryStore();
+    const a = row('a');
+    const { deliveries, undelivered, land } = setup([a], undefined, store);
+    const { promise: up, resolve: comeUp } = Promise.withResolvers<boolean>();
+    deliveries.firstPrompt('a', 'Fix the tests', up);
+    await deliveries.answer('a', 'Also lint');
+    a.ended_at = '2026-10-22T10:00:01Z';
+    comeUp(false);
+    await land('a');
+    expect(undelivered).toEqual([]);
+    expect(deliveries.waitingAfterTurn('a')).toBe(1);
+    expect(store.all().map(({ text }) => text)).toEqual(['Also lint']);
+  });
+
+  it('keeps a message typed into a turn whose session ended before taking it up, to be typed again', async () => {
+    const store = memoryStore();
+    const a = row('a');
+    const { deliveries, prompt, advance, undelivered } = setup([a], undefined, store);
+    prompt.now = 'working';
+    const answered = deliveries.answer('a', 'and the tests', false, undefined, 'lead');
+    await advance(2_000);
+    expect(await answered).toEqual({ queued: false, inTurn: true });
+    a.ended_at = '2026-10-22T10:00:05Z';
+    deliveries.ended('a');
+    expect(undelivered).toEqual([]);
+    expect(store.all()).toMatchObject([{ text: 'and the tests', from: 'lead' }]);
+    expect(deliveries.waitingAfterTurn('a')).toBe(1);
+  });
+
+  it('keeps a message held in a turn as typed, with what it was, so the next daemon sees it taken in the last moments', async () => {
+    const store = memoryStore();
+    const a = row('a');
+    const first = setup([a], undefined, store);
+    first.transcript.push('Run the tests');
+    first.prompt.now = 'working';
+    const answered = first.deliveries.answer('a', 'and the tests', false, undefined, 'lead');
+    await first.advance(2_000);
+    expect(await answered).toEqual({ queued: false, inTurn: true });
+    first.deliveries.handBackQueued();
+    first.closeDaemon();
+    expect(store.all()).toMatchObject([{ text: 'and the tests', from: 'lead', typed: { path: '/transcript.jsonl', at: 1 } }]);
+    expect(store.all()[0]!.what).toBeDefined();
+
+    const again = setup([row('a')], undefined, store);
+    again.transcript.push('Run the tests', 'and the tests');
+    again.deliveries.deliverAfterTurn('a');
+    await again.advance(RETRY_FIRST_MS);
+    expect(again.writes).toEqual([]);
+    expect(store.all()).toEqual([]);
+  });
+
+  it('marks a message refused as something came up before it was typed as one to keep, but not one for an ended agent', async () => {
+    const a = row('a');
+    const { deliveries, prompt, advance } = setup([a], undefined, memoryStore());
+    // A dialog of its own came up at its prompt.
+    prompt.now = 'moved-on';
+    const answered = deliveries.answer('a', 'Next', false, undefined, 'lead', 'next-1').catch((error: Error) => error);
+    await advance(5_000);
+    const refused = await answered;
+    expect(refused).toBeInstanceOf(Error);
+    expect(refusedForNow.has(refused as Error)).toBe(true);
+    a.ended_at = '2026-10-22T10:00:01Z';
+    const endedAnswer = deliveries.answer('a', 'Next', false, undefined, 'lead', 'next-2').catch((error: Error) => error);
+    await advance(5_000);
+    const ended = await endedAnswer;
+    expect(refusedForNow.has(ended as Error)).toBe(false);
+  });
+
+  it('says how long the oldest message has waited and why it is not typed yet', async () => {
+    const store = memoryStore();
+    const { deliveries, advance } = setup([row('a')], 'it needs permission first', store);
+    deliveries.queueAfterTurn('a', { text: 'Later', typing: () => {}, settled: () => {} });
+    deliveries.deliverAfterTurn('a');
+    const since = deliveries.waitingSince('a');
+    expect(since).toBe(Date.parse('2026-10-22T10:00:00Z'));
+    await advance(10);
+    expect(deliveries.waitingWhy('a')).toBe('it needs permission first');
+    expect(setup([row('b')]).deliveries.waitingSince('b')).toBeUndefined();
+  });
+});
+
+describe('what the board tells an agent, kept', () => {
+  const PAUSED = { ended_at: '2026-10-22T09:00:00Z', harness_session_id: 'conv', hibernated_at: '2026-10-22T09:00:00Z' };
+
+  it('gathers what the board tells a busy agent at once into one message, a turn for them all', async () => {
+    const store = memoryStore();
+    const { deliveries, ready, writes, advance, land } = setup([row('impl')], 'it is at work', store);
+    const board = 'A message from the board';
+    expect(await deliveries.tell('impl', 'Step 1 answered', board, true)).toEqual({ started: true, queued: true });
+    expect(await deliveries.tell('impl', 'Step 2 answered', board, true)).toEqual({ started: true, queued: true });
+    // Another kind of message goes between: what comes after it is a message of its own.
+    expect(await deliveries.tell('impl', 'Your crew needs you', 'A crew flag', true)).toEqual({ started: true, queued: true });
+    expect(await deliveries.tell('impl', 'A comment on the plan', board, true)).toEqual({ started: true, queued: true });
+    expect(store.all().map(({ text }) => text)).toEqual(['Step 1 answered\n\nStep 2 answered', 'Your crew needs you', 'A comment on the plan']);
+    expect(deliveries.waitingAfterTurn('impl')).toBe(3);
+    ready.why = undefined;
+    await advance(RETRY_FIRST_MS);
+    await land('impl');
+    expect(writes[0]?.[1]).toContain('Step 1 answered');
+    expect(writes[0]?.[1]).toContain('Step 2 answered');
+    expect(writes[1]).toEqual(['impl', '\r']);
+    expect(store.all().map(({ text }) => text)).toEqual(['Your crew needs you', 'A comment on the plan']);
+  });
+
+  it('never gathers a notice into one being typed, or typed before a restart', async () => {
+    const store = memoryStore();
+    const kept = store.add('impl', { text: 'Step 1 answered', what: 'A message from the board' });
+    store.typed(kept.id, { path: '/transcript.jsonl', at: 0 });
+    const { deliveries } = setup([row('impl')], 'it is at work', store);
+    await deliveries.tell('impl', 'Step 2 answered', 'A message from the board', true);
+    expect(store.all().map(({ text }) => text)).toEqual(['Step 1 answered', 'Step 2 answered']);
+  });
+
+  it('keeps a tell refused busy in the outbox, and types it once the agent is ready', async () => {
+    const store = memoryStore();
+    const { deliveries, ready, writes, advance, land } = setup([row('lead')], 'it is at work', store);
+    expect(await deliveries.tell('lead', 'Your crew needs you', 'A crew flag', true)).toEqual({ started: true, queued: true });
+    expect(store.all()).toMatchObject([{ text: 'Your crew needs you', what: 'A crew flag' }]);
+    expect(store.all()[0]).not.toHaveProperty('wakes');
+    ready.why = undefined;
+    await advance(RETRY_FIRST_MS);
+    await land('lead');
+    expect(writes).toEqual([
+      ['lead', 'Your crew needs you'],
+      ['lead', '\r'],
+    ]);
+    expect(store.all()).toEqual([]);
+  });
+
+  it('keeps a tell for a paused agent for its next session, waking nothing', async () => {
+    const store = memoryStore();
+    const { deliveries, wakes, advance } = setup([row('lead', PAUSED)], undefined, store);
+    expect(await deliveries.tell('lead', 'Your crew needs you', 'A crew flag', true)).toEqual({ started: true, queued: true });
+    await advance(RETRY_FIRST_MS * 2);
+    expect(wakes).toEqual([]);
+    expect(deliveries.waitingAfterTurn('lead')).toBe(1);
+  });
+
+  it('types a kept tell behind what was kept for the agent before it', async () => {
+    const store = memoryStore();
+    const { deliveries, ready, writes, advance, land } = setup([row('lead')], 'it is at work', store);
+    await deliveries.tell('lead', 'First', 'A crew flag', true);
+    ready.why = undefined;
+    expect(await deliveries.tell('lead', 'Second', 'A message from the board', true)).toEqual({ started: true, queued: true });
+    await advance(RETRY_FIRST_MS);
+    await land('lead');
+    // Its turn on the first ends.
+    deliveries.deliverAfterTurn('lead');
+    await land('lead');
+    expect(writes.map(([, data]) => data)).toEqual(['First', '\r', 'Second', '\r']);
+  });
+
+  it("keeps a tell for an ended agent for its next session, and still refuses one not kept", async () => {
+    const store = memoryStore();
+    const ended = setup([row('a', { ended_at: '2026-10-15T10:00:00Z' })], undefined, store);
+    expect(await ended.deliveries.tell('a', 'Your crew needs you', 'A crew flag', true)).toEqual({ started: true, queued: true });
+    expect(ended.deliveries.waitingWhy('a')).toBe('it waits for its next session');
+    store.rows.length = 0;
+    const busy = setup([row('a')], 'it is at work', store);
+    expect(await busy.deliveries.tell('a', 'Your crew needs you')).toEqual({ started: false, reason: 'it is at work', busy: true });
+    expect(store.rows).toEqual([]);
+  });
+
+  it('keeps a hand-off refused busy, typed once the agent is ready', async () => {
+    const store = memoryStore();
+    const { deliveries, ready, writes, advance, land } = setup([row('from', { name: 'impl' }), row('to')], 'it is at work', store);
+    expect(await deliveries.deliver('from', 'to', 'plan', 'the plan', true)).toEqual({ started: true, queued: true });
+    expect(store.all()).toMatchObject([{ what: 'Hand-off from impl', from: 'from', wakes: true }]);
+    ready.why = undefined;
+    await advance(RETRY_FIRST_MS);
+    await land('to');
+    expect(writes.map(([, data]) => data)).toEqual([expect.stringContaining('the plan'), '\r']);
+    expect(store.all()).toEqual([]);
+  });
+
+  it('keeps a hand-off that wakes a paused agent until its first prompt is typed, and nothing for a refused wake', async () => {
+    const store = memoryStore();
+    const { deliveries, wakes, waking } = setup([row('from', { name: 'impl' }), row('to', PAUSED)], undefined, store);
+    expect(await deliveries.deliver('from', 'to', 'plan', 'the plan', true)).toEqual({ started: true });
+    expect(wakes).toHaveLength(1);
+    expect(store.all()).toMatchObject([{ what: 'Hand-off from impl', wakes: true }]);
+
+    const refused = memoryStore();
+    const other = setup([row('from', { name: 'impl' }), row('to', PAUSED)], undefined, refused);
+    other.waking.answer = () => ({ started: false, reason: 'it is a reviewer whose round is over' });
+    expect(await other.deliveries.deliver('from', 'to', 'plan', 'the plan', true)).toEqual({
+      started: false,
+      reason: "to can't be woken: it is a reviewer whose round is over",
+    });
+    expect(refused.rows).toEqual([]);
+    void waking;
+  });
+
+  it.each([
+    ['another wake is under way', { started: false, reason: 'it is being started', busy: true }],
+    ['its shell is busy, for the user to clear', { started: false, reason: 'its shell is running something', askUser: true }],
+  ] as const)('keeps a hand-off whose wake is refused for now (%s), and wakes it once when it can be', async (_why, refusal) => {
+    const store = memoryStore();
+    const { deliveries, wakes, waking, advance } = setup([row('from', { name: 'impl' }), row('to', PAUSED)], undefined, store);
+    waking.answer = () => refusal;
+    expect(await deliveries.deliver('from', 'to', 'plan', 'the plan', true)).toEqual({ started: true, queued: true });
+    expect(store.all()).toMatchObject([{ what: 'Hand-off from impl', wakes: true }]);
+    expect(deliveries.waitingWhy('to')).toBe(`it can't be woken: ${refusal.reason}`);
+    waking.answer = () => ({ started: true });
+    await advance(RETRY_FIRST_MS);
+    expect(wakes).toHaveLength(2);
+    await advance(RETRY_MOST_MS * 2);
+    expect(wakes).toHaveLength(2);
+    expect(store.all()).toHaveLength(1);
+  });
+
+  it('hands back a kept message whose wake is refused for good, never trying it again', async () => {
+    const store = memoryStore();
+    store.add('a', { text: 'Hand-off', wakes: true, what: 'Hand-off from impl', from: 'impl' });
+    const { deliveries, waking, wakes, advance, undelivered } = setup([row('a', PAUSED)], undefined, store);
+    waking.answer = () => ({ started: false, reason: 'it is a reviewer whose round is over' });
+    await advance(RETRY_FIRST_MS);
+    expect(wakes).toHaveLength(1);
+    expect(undelivered).toEqual(["a Hand-off from impl: Hand-off (it can't be woken: it is a reviewer whose round is over) from impl"]);
+    expect(store.all()).toEqual([]);
+    expect(deliveries.waitingWhy('a')).toBeUndefined();
+    await advance(RETRY_MOST_MS * 2);
+    expect(wakes).toHaveLength(1);
+  });
+});
+
+describe('clock runs and first prompts, kept in the outbox', () => {
+  const ENDED = { ended_at: '2026-10-22T09:00:00Z', harness_session_id: 'conv' };
+
+  it('keeps a scheduled run for an agent not up yet as the daemon stops, and types it for the next daemon, never handing it back', async () => {
+    const store = memoryStore();
+    const { deliveries, undelivered } = setup([row('a')], undefined, store);
+    deliveries.firstPrompt('a', 'Fix the tests', new Promise<boolean>(() => {}));
+    const notTyped = vi.fn();
+    expect(deliveries.runScheduled('a', 'Check Slack', notTyped)).toEqual({ started: true, queued: true });
+    deliveries.handBackQueued();
+    expect(undelivered).toEqual([]);
+    expect(notTyped).not.toHaveBeenCalled();
+    expect(store.all()).toMatchObject([{ text: 'Check Slack', what: 'A scheduled run' }]);
+
+    const next = setup([row('a')], undefined, store);
+    await next.advance(RETRY_FIRST_MS);
+    await next.land('a');
+    expect(next.writes).toEqual([
+      ['a', 'Check Slack'],
+      ['a', '\r'],
+    ]);
+    expect(store.all()).toEqual([]);
+  });
+
+  it.each([
+    ['as it is woken', () => ({ started: false, reason: 'claude is running in its shell: exit it first', askUser: true }) as const],
+    ['once its shell is looked at', async () => ({ started: false, reason: 'claude is running in its shell: exit it first', askUser: true }) as const],
+  ])('keeps a scheduled run whose wake is turned away for a busy shell (%s), and wakes its ended agent with it once it can, after a restart too', async (_when, refusal) => {
+    const store = memoryStore();
+    const { deliveries, waking, wakes, undelivered, advance } = setup([row('a', ENDED)], undefined, store);
+    waking.answer = refusal;
+    const notTyped = vi.fn();
+    expect(deliveries.runScheduled('a', 'Check Slack', notTyped)).toMatchObject({ started: true });
+    await flush();
+    expect(notTyped).not.toHaveBeenCalled();
+    expect(undelivered).toEqual([]);
+    expect(store.all()).toMatchObject([{ text: 'Check Slack', what: 'A scheduled run', wakes: true, wakesEnded: true }]);
+    expect(deliveries.waitingWhy('a')).toBe("it can't be woken: claude is running in its shell: exit it first");
+    waking.answer = () => ({ started: true });
+    await advance(RETRY_FIRST_MS);
+    // An ended agent starts a new conversation for its run, as its clock would have started it.
+    expect(wakes.map(({ prompt, codexSessionId }) => ({ prompt, codexSessionId }))).toEqual([
+      { prompt: 'Check Slack', codexSessionId: undefined },
+      { prompt: 'Check Slack', codexSessionId: undefined },
+    ]);
+
+    // The daemon stopped before it came up: the next one wakes it with the run again.
+    const next = setup([row('a', ENDED)], undefined, store);
+    await next.advance(RETRY_FIRST_MS);
+    expect(next.wakes.map(({ prompt }) => prompt)).toEqual(['Check Slack']);
+  });
+
+  it('keeps a scheduled run under the key its clock gives it, whether its agent is not up yet or its wake is turned away', async () => {
+    const store = memoryStore();
+    const { deliveries, waking } = setup([row('a'), row('b', ENDED)], undefined, store);
+    deliveries.firstPrompt('a', 'Fix the tests', new Promise<boolean>(() => {}));
+    deliveries.runScheduled('a', 'Check Slack', undefined, 'A scheduled run', false, 'clock:c1:k1');
+    waking.answer = () => ({ started: false, reason: 'its shell is running something', askUser: true });
+    deliveries.runScheduled('b', 'Check Slack', undefined, 'A scheduled run', false, 'clock:c1:k2');
+    expect(store.all().map(({ sessionId, key }) => ({ sessionId, key }))).toEqual([
+      { sessionId: 'a', key: 'clock:c1:k1' },
+      { sessionId: 'b', key: 'clock:c1:k2' },
+    ]);
+  });
+
+  it('holds a kept run that would start its ended agent while it is held (its board paused), and drops one that should go', async () => {
+    const store = memoryStore();
+    const { deliveries, waking, wakes, held, undelivered, advance } = setup([row('a', ENDED)], undefined, store);
+    waking.answer = () => ({ started: false, reason: 'its shell is running something', askUser: true });
+    deliveries.runScheduled('a', 'Check Slack', undefined, 'A scheduled run', false, 'clock:c1:k1');
+    held.answer = () => ({ hold: 'board paused' });
+    waking.answer = () => ({ started: true });
+    await advance(RETRY_MOST_MS * 2);
+    expect(wakes).toHaveLength(1);
+    expect(deliveries.waitingWhy('a')).toBe("it can't be woken: board paused");
+    expect(store.all()).toHaveLength(1);
+
+    // Its clock goes meanwhile: the run goes with it, handed back to no one, and nothing starts the agent.
+    held.answer = (_sessionId, key) => (key === 'clock:c1:k1' ? { drop: 'its clock was deleted' } : undefined);
+    await advance(RETRY_MOST_MS * 2);
+    expect(wakes).toHaveLength(1);
+    expect(store.all()).toEqual([]);
+    expect(deliveries.waitingWhy('a')).toBeUndefined();
+    expect(undelivered).toEqual([]);
+  });
+
+  it('tries a held run again at once when what held it may be over, not at the retry its wait has pushed back', async () => {
+    const store = memoryStore();
+    const { deliveries, waking, wakes, held, advance } = setup([row('a', ENDED)], undefined, store);
+    waking.answer = () => ({ started: false, reason: 'its shell is running something', askUser: true });
+    deliveries.runScheduled('a', 'Check Slack', undefined, 'A scheduled run', false, 'clock:c1:k1');
+    held.answer = () => ({ hold: 'board paused' });
+    waking.answer = () => ({ started: true });
+    // Held long enough that its next retry is a minute off.
+    await advance(RETRY_MOST_MS * 2);
+    expect(wakes).toHaveLength(1);
+
+    held.answer = () => undefined;
+    deliveries.retryHeld();
+    expect(deliveries.waitingWhy('a')).toBe('it is being woken for it');
+    await advance(0);
+    expect(wakes).toHaveLength(2);
+    expect(wakes[1]).toMatchObject({ sessionId: 'a' });
+
+    // An agent held for nothing is left to its own retry.
+    deliveries.retryHeld();
+    await advance(0);
+    expect(wakes).toHaveLength(2);
+  });
+
+  it('keeps a message for an ended agent for its next session, never starting it for it, and says so', async () => {
+    const store = memoryStore();
+    const a = row('a', ENDED);
+    const { deliveries, wakes, writes, advance, land } = setup([a], undefined, store);
+    deliveries.queueAfterTurn('a', { text: 'Also lint', typing: () => {}, settled: () => {} });
+    deliveries.deliverAfterTurn('a');
+    await advance(RETRY_MOST_MS * 2);
+    expect(wakes).toEqual([]);
+    expect(deliveries.waitingWhy('a')).toBe('it waits for its next session');
+    // Its next session comes up, started by the user.
+    a.ended_at = null;
+    deliveries.firstPrompt('a', undefined, Promise.resolve(true));
+    await advance(RETRY_FIRST_MS);
+    await land('a');
+    expect(writes.map(([, data]) => submittedText(data))).toEqual(['Also lint', '\r']);
+    expect(store.all()).toEqual([]);
+  });
+
+  it('keeps a first prompt whose typing throws, and types it once it can; with no outbox, hands it back', async () => {
+    const store = memoryStore();
+    const { deliveries, undelivered, failing, writes, advance, land } = setup([row('a')], undefined, store);
+    failing.write = new Error('write EIO');
+    deliveries.firstPrompt('a', 'Fix the tests', Promise.resolve(true));
+    await land('a');
+    expect(undelivered).toEqual([]);
+    expect(store.all()).toMatchObject([{ text: 'Fix the tests', what: 'Its first prompt' }]);
+    expect(deliveries.waitingWhy('a')).toBe('it could not be typed');
+    failing.write = undefined;
+    await advance(RETRY_FIRST_MS);
+    await land('a');
+    expect(writes.map(([, data]) => submittedText(data))).toEqual(['Fix the tests', '\r']);
+    expect(store.all()).toEqual([]);
+
+    const bare = setup([row('a')]);
+    bare.failing.write = new Error('write EIO');
+    bare.deliveries.firstPrompt('a', 'Fix the tests', Promise.resolve(true));
+    await bare.land('a');
+    expect(bare.undelivered).toEqual(['a Its first prompt: Fix the tests (it could not be typed)']);
   });
 });

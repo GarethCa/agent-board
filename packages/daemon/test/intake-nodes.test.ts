@@ -10,7 +10,7 @@ const GRAPH: IntakeGraph = {
   ],
 };
 
-const FLOW = { id: 'intake:f', zoneId: 'z', name: 'Inbox', version: 1, paused: false, graph: GRAPH } as IntakeFlow;
+const FLOW = { id: 'intake:f', boardId: 'fb', name: 'Inbox', version: 1, paused: false, graph: GRAPH } as IntakeFlow;
 
 function item(over: Partial<IntakeItem> = {}): IntakeItem {
   return {

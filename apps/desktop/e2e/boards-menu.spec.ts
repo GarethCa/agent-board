@@ -1,13 +1,13 @@
 // The board menu's Boards section: a row per board, in the user's order, that switches to it, renames it from its ⋯,
 // mutes it and drags to a new place; ⌘1–9 show the nth board, and a double-click on the island's name renames the board
-// shown. What it changes is the daemon's, so it is all still there after a restart. A new board opens on its settings,
-// whose default repo new agents with no zone start in, tagged as the board's; set to None, they ask. Pause board…
+// shown. What it changes is the daemon's, so it is all still there after a restart. New board asks for a name first, and
+// a board's default repo is where new agents with no zone start, tagged as the board's; set to None, they ask. Pause board…
 // asks first, and a paused board's bar resumes it.
 import { rmSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
 import type { Board } from '@agent-board/daemon/protocol';
 import { withDaemon } from './board-helpers.ts';
-import { launch, SHELL_ENV } from './agent-helpers.ts';
+import { launch, SHELL_ENV, windowKey } from './agent-helpers.ts';
 import { test, pickFolderNext, placeWithTool, removeDataDir, stopDaemon, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 
@@ -108,7 +108,7 @@ test('the Boards section switches, renames, mutes and reorders boards, ⌘1–9 
   }
 });
 
-test("Pause board… asks first, pauses the board with its bar and the row's Paused tag, and the bar's Resume runs it again", async () => {
+test("Pause board… asks first, pauses the board with its bar, the row's Paused tag and the top bar's pill; the bar's Resume, ⌘K and the Boards home card pause and resume it too", async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV);
   try {
@@ -124,7 +124,9 @@ test("Pause board… asks first, pauses the board with its bar and the row's Pau
     await expect(confirm).toBeHidden();
 
     const bar = window.getByTestId('paused-bar');
+    const pill = window.getByTestId('board-menu').getByTestId('board-paused-pill');
     await expect(bar).toContainText('Board paused');
+    await expect(pill).toHaveText('Paused');
     await openMenu(window, 'My board');
     await expect(row(window, 'My board')).toHaveAttribute('data-paused', 'true');
     await expect(row(window, 'My board')).toContainText('Paused');
@@ -132,38 +134,65 @@ test("Pause board… asks first, pauses the board with its bar and the row's Pau
 
     await bar.getByRole('button', { name: 'Resume' }).click();
     await expect(bar).toBeHidden();
+    await expect(pill).toHaveCount(0);
     const [saved] = await withDaemon(dataDir, (client) => client.call('boards.list') as Promise<Board[]>);
     expect(saved!.pausedAt).toBeNull();
+
+    // ⌘K's Pause board… asks first too.
+    await window.keyboard.press(windowKey('k'));
+    const switcher = window.getByTestId('spotlight');
+    await switcher.getByRole('combobox').fill('pause');
+    await switcher.getByTestId('spotlight-row').filter({ hasText: 'Pause board…' }).click();
+    await confirm.getByRole('button', { name: 'Pause board' }).click();
+    await expect(pill).toBeVisible();
+
+    // The Boards home's card resumes it, with no confirm. ⌘⇧B opens the home, as the top row may fold its mark away.
+    await window.keyboard.press('ControlOrMeta+Shift+B');
+    await window.getByRole('button', { name: 'Resume My board' }).click();
+    await expect(pill).toHaveCount(0);
+    await expect(bar).toBeHidden();
   } finally {
     await app.close();
     await removeDataDir(dataDir);
   }
 });
 
-test("New board opens its settings; the default repo saved there starts New agent with no zone, tagged the board's, and None clears it", async () => {
+test("New board asks for a name first and Esc makes nothing; the default repo set in its settings starts New agent with no zone, tagged the board's, and None clears it", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
+  const make = window.getByRole('dialog', { name: 'New board' });
   const sheet = window.getByRole('dialog', { name: 'Board settings' });
   const newAgent = window.getByRole('dialog', { name: 'New agent' });
   const chip = window.getByTestId('board-menu').locator('.board-menu-repo');
   try {
-    // New board makes a board, shows it and opens its settings.
+    // New board asks first: with no name there is nothing to make, and Esc makes no board.
     await openMenu(window, 'My board');
     await window.getByRole('button', { name: 'New board…' }).click();
-    // The sheet is modal, so the island behind it is out of reach until it closes: its name is checked after Save.
-    await expect(sheet).toBeVisible();
-    await expect(sheet.getByTestId('board-settings-name')).toHaveValue('New board');
-    await expect(sheet.getByTestId('board-settings-repo')).toHaveText('None');
+    await expect(make).toBeVisible();
+    await expect(make.getByTestId('new-board-repo')).toHaveText('None');
+    await expect(make.getByRole('button', { name: 'Make board' })).toBeDisabled();
+    await window.keyboard.press('Escape');
+    await expect(make).toHaveCount(0);
+    expect(await withDaemon(dataDir, (client) => client.call('boards.list') as Promise<Board[]>)).toHaveLength(1);
 
-    // Named and given a repo there, the island shows the repo as a chip.
-    await sheet.getByTestId('board-settings-name').fill('Checkout');
+    // Named, with no repo and nothing to start, it makes the board and shows it.
+    await openMenu(window, 'My board');
+    await window.getByRole('button', { name: 'New board…' }).click();
+    await make.getByTestId('new-board-name').fill('Checkout');
+    await make.getByRole('button', { name: 'Make board' }).click();
+    await expect(make).toHaveCount(0);
+    await expect(boardButton(window, 'Checkout')).toBeVisible();
+    await expect(chip).toHaveCount(0);
+
+    // Given a repo in its settings, the island shows the repo as a chip.
+    await openMenu(window, 'Checkout');
+    await rowMenu(window, 'Checkout', 'Board settings…');
     await pickFolderNext(app, repo);
     await sheet.getByRole('button', { name: 'Choose…' }).click();
     await expect(sheet.getByTestId('board-settings-folder')).toHaveText('Whole repo');
     await sheet.getByRole('button', { name: 'Save' }).click();
     await expect(sheet).toBeHidden();
-    await expect(boardButton(window, 'Checkout')).toBeVisible();
     await expect(chip).toHaveText('monorepo');
 
     // New agent on bare board starts in the board's repo, tagged so.
@@ -194,5 +223,68 @@ test("New board opens its settings; the default repo saved there starts New agen
     await app.close();
     await removeDataDir(dataDir);
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('New board from a repo makes the board with a zone for the repo and switches to it; the board it left keeps its own', async () => {
+  const { dir, repo, env } = scratch('waiting');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, env);
+  const make = window.getByRole('dialog', { name: 'New board' });
+  try {
+    await openMenu(window, 'My board');
+    await window.getByRole('button', { name: 'New board…' }).click();
+    // The repo picked names the board until a name is typed.
+    await pickFolderNext(app, repo);
+    await make.getByTestId('new-board-repo').click();
+    await window.getByRole('menuitem', { name: /Browse/ }).click();
+    await expect(make.getByTestId('new-board-name')).toHaveValue('monorepo');
+    await make.getByRole('button', { name: 'Make board' }).click();
+    await expect(make).toHaveCount(0);
+    await expect(boardButton(window, 'monorepo')).toBeVisible();
+
+    const { boards, zones } = await withDaemon(dataDir, async (client) => ({
+      boards: (await client.call('boards.list')) as Board[],
+      zones: (await client.call('zone.list')) as { boardId: string; name: string }[],
+    }));
+    const made = boards.find((board) => board.name === 'monorepo')!;
+    expect(boards.at(-1)?.id).toBe(made.id);
+    expect(made.defaultRepo).not.toBeNull();
+    expect(zones.filter((zone) => zone.boardId === made.id)).toHaveLength(1);
+    await expect(window.locator('.react-flow__node-zone')).toHaveCount(1);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("New board from a crew prefab, with no repo, makes a zone for the crew and opens the prefab's prompt box in it", async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, SHELL_ENV);
+  const make = window.getByRole('dialog', { name: 'New board' });
+  const prompt = window.getByTestId('crew-prompt');
+  try {
+    await openMenu(window, 'My board');
+    await window.getByRole('button', { name: 'New board…' }).click();
+    await make.getByTestId('new-board-name').fill('Triage');
+    await make.getByRole('button', { name: 'A crew prefab' }).click();
+    await make.getByTestId('new-board-prefab').selectOption('Implementer + reviewer');
+    await make.getByRole('button', { name: 'Make board' }).click();
+    await expect(make).toHaveCount(0);
+
+    // The prompt box opens in the new board's zone, ready for the crew's prompt: nothing asks for a zone first.
+    // (It is modal, so the board menu behind it is out of reach until it closes.)
+    await expect(prompt.getByRole('heading', { name: 'Implementer + reviewer in Triage' })).toBeVisible();
+    await expect(prompt.getByRole('button', { name: 'Add a zone' })).toHaveCount(0);
+    await expect(prompt.getByRole('textbox', { name: 'Prompt' })).toBeEnabled();
+    const zones = await withDaemon(dataDir, (client) => client.call('zone.list') as Promise<{ boardId: string; name: string }[]>);
+    const boards = await withDaemon(dataDir, (client) => client.call('boards.list') as Promise<Board[]>);
+    expect(zones.filter((zone) => zone.boardId === boards.find((board) => board.name === 'Triage')?.id).map((zone) => zone.name)).toEqual(['Triage']);
+    await prompt.getByRole('button', { name: 'Cancel' }).click();
+    await expect(boardButton(window, 'Triage')).toBeVisible();
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
   }
 });

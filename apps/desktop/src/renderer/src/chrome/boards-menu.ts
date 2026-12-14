@@ -7,6 +7,16 @@ export function boardsInOrder(boards: readonly Board[]): Board[] {
 }
 
 /**
+ * The boards a board-menu search finds, in the order given: those whose name, or whose repo's name as its chip shows it,
+ * holds the search, case ignored. A blank search finds every board.
+ */
+export function boardsMatching(boards: readonly Board[], search: string): Board[] {
+  const wanted = search.trim().toLowerCase();
+  if (wanted === '') return [...boards];
+  return boards.filter((board) => board.name.toLowerCase().includes(wanted) || (board.defaultRepo !== null && repoName(board.defaultRepo).toLowerCase().includes(wanted)));
+}
+
+/**
  * The boards' ids with `dragged` moved to where `target` is, every board named once as reordering asks; undefined when
  * the drop changes nothing.
  */

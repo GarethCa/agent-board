@@ -1,8 +1,11 @@
 // A huddle's own board as the gallery draws it, from data alone: its breadcrumb, then its watches' news beside it.
-import { createElement } from 'react';
+import { createElement, useContext } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { HuddleBoardGallery } from './HuddleGallery';
+import { ClickOpensFromSettings } from './HuddleBoard';
+import { ClickOpensContext } from './tile';
+import { restoreViewSettings, viewSettings } from './view-settings';
 
 // The desk's dots are read from the theme's tokens, which have no page to be read from here.
 vi.stubGlobal('document', { documentElement: {} });
@@ -20,6 +23,17 @@ describe("a huddle's own board, zoomed into", () => {
     const island = html.slice(watches);
     expect(island.match(/data-testid="huddle-watch-icon"/g)).toHaveLength(2);
     expect(island).toContain('aria-label="Watches"');
+  });
+
+  it("follows the double-click setting in a pop-up's or popped-out window's Board tab too, where no board round it says", () => {
+    const before = viewSettings().clickOpens;
+    const Probe = () => useContext(ClickOpensContext);
+    restoreViewSettings({ clickOpens: 'expand' });
+    try {
+      expect(renderToStaticMarkup(createElement(ClickOpensFromSettings, null, createElement(Probe)))).toBe('expand');
+    } finally {
+      restoreViewSettings({ clickOpens: before });
+    }
   });
 
   it("has neither in a pop-up's or an expanded tile's Board tab, whose header already names the huddle and has the eye", () => {

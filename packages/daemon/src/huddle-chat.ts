@@ -4,9 +4,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { invalidParams, oneOf, paramsObject, stringParam } from './params.ts';
 import { isMidTurn, NEW_AGENTS_ON, type Agent, type DaemonMethods, type SpawnAgentParams, type HuddleChatKind, type NewAgentsOn } from './protocol.ts';
+import type { RunStart } from './schedules.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { BOARD_LEAD } from './sender-marker.ts';
 import { builderOf } from './huddles.ts';
+
+/** What the chat's message of its new part says it is. */
+const HAND_OVER = 'A hand-over of its huddle';
 
 /** What switching a chat reads and does of the agent host. */
 export interface HuddleChatAgents {
@@ -14,8 +18,10 @@ export interface HuddleChatAgents {
   list(): Agent[];
   spawn(params: SpawnAgentParams, spawnedBy?: string): Promise<Agent>;
   delete(sessionId: string, why: string, force: boolean, keepWorktree?: boolean): Promise<void>;
-  /** Types `text` to the agent as its next turn, or queues it. */
-  runScheduled(sessionId: string, text: string, notTyped?: (reason: string) => void, label?: string): unknown;
+  /** Types `text` to the agent as its next turn, or queues it; not started, busy, while it can't take one. */
+  runScheduled(sessionId: string, text: string, notTyped?: (reason: string) => void, label?: string): RunStart;
+  /** With `keep`, keeps `text` in the agent's outbox, typed once it is ready for its next message. */
+  tell(sessionId: string, text: string, what: string, keep: true): Promise<RunStart>;
   announce(sessionId: string): void;
 }
 
@@ -110,7 +116,7 @@ export function createHuddleChatHost({ db, agents, log }: HuddleChatHostOptions)
       }
       if (started.worktree !== chat.worktree) log(`${started.name} did not start in ${chat.name}'s worktree: it builds in ${started.worktree}`);
       agents.announce(chat.sessionId);
-      agents.runScheduled(chat.sessionId, toLeadText(started), undefined, 'A hand-over of its huddle');
+      handOver(chat.sessionId, toLeadText(started));
     });
 
   const toImplementer = (chat: Agent, gone: Agent | undefined) =>
@@ -121,15 +127,28 @@ export function createHuddleChatHost({ db, agents, log }: HuddleChatHostOptions)
       if (gone !== undefined && gone.endedAt === null && agents.get(gone.sessionId) !== undefined) {
         await agents.delete(gone.sessionId, `${chat.name} took its branch back`, false, true);
       }
-      agents.runScheduled(chat.sessionId, toImplementerText(gone), undefined, 'A hand-over of its huddle');
+      handOver(chat.sessionId, toImplementerText(gone));
     });
+
+  const fail = (what: string) => (error: unknown) => log(`could not ${what}: ${(error as Error).message}`);
+
+  /** Tells the chat its new part as its next turn; one it can't take now is kept in its outbox for once it can. */
+  const handOver = (chatId: string, text: string) => {
+    const run = agents.runScheduled(chatId, text, undefined, HAND_OVER);
+    if (run.started) return;
+    if (run.busy !== true) {
+      log(`${chatId} not told of its huddle's hand-over: ${run.reason}`);
+      return;
+    }
+    void agents
+      .tell(chatId, text, HAND_OVER, true)
+      .then((kept) => !kept.started && log(`${chatId} not told of its huddle's hand-over: ${kept.reason}`), fail('keep a huddle hand-over'));
+  };
 
   const pending = (chat: Agent, kind: HuddleChatKind | null) => {
     setSwitch.run(kind, chat.sessionId);
     agents.announce(chat.sessionId);
   };
-
-  const fail = (what: string) => (error: unknown) => log(`could not ${what}: ${(error as Error).message}`);
 
   return {
     async set(chatId, kind) {

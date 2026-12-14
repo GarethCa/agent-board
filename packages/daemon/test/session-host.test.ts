@@ -202,6 +202,32 @@ describe('sessions stopped by a restart', () => {
     expect(stoppedByRestart(db)).toEqual([1, 0]);
   });
 
+  it("refuses the shell an agent's pane drops into once it is shutting down, so no terminal outlives the database", async () => {
+    const { sessions, session, fake } = host();
+    const agent = sessions.start({ id: 'agent', harness: 'claude', command: '/bin/claude', args: [], cwd: '/', env: {}, cols: 80, rows: 24, hookTokenSha256: 'h' });
+    // The agent ends on its own just as the shutdown starts: still exiting, so not among the sessions the shutdown kills.
+    fake.exit(agent.id, 0);
+    const shutdown = sessions.killAll({ stoppedByRestart: true });
+    // Once its exit is done, its pane opens a shell in its place, as an ended agent's does.
+    await sessions.kill(agent.id, 'its fallback shell');
+    expect(() => sessions.createShell({ cols: 80, rows: 24, cwd: '/' })).toThrow(/shutting down/);
+    expect(fake.calls.filter((call) => call.startsWith('kill'))).toEqual([`kill ${session.id} SIGHUP`]);
+    fake.exit(session.id, 0);
+    await shutdown;
+    expect(sessions.list().filter((info) => info.endedAt === null)).toEqual([]);
+  });
+
+  it('drops output a terminal sends after it exited: nothing is told of it once the daemon has stopped', async () => {
+    const told: string[] = [];
+    const { sessions, session, fake } = host({ onShellState: (id) => void told.push(`state ${id}`), onOutput: (id) => void told.push(`output ${id}`) });
+    const shutdown = sessions.killAll({ stoppedByRestart: true });
+    fake.exit(session.id, 0);
+    await shutdown;
+    // A command finishing, as the shell's integration reports it, arriving late from the pty.
+    fake.emit(session.id, '\x1b]6973;exit;1\x07');
+    expect(told).toEqual([]);
+  });
+
   it('clears the mark when the session is started again', async () => {
     const { db, session } = host();
     reconcileLostSessions(db);

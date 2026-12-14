@@ -103,6 +103,7 @@ export const KEYS = [
   { id: 'make.note', label: 'Sticky note at the pointer', section: 'make', scope: 'board', status: 'today', keys: [bare('n')] },
   { id: 'make.steps', label: 'Steps card at the pointer: questions and to-dos, in order', section: 'make', scope: 'board', status: 'today', keys: [bare('k')] },
   { id: 'make.queue', label: 'Queue at the pointer: jobs for agents to take', section: 'make', scope: 'board', status: 'today', keys: [bare('q')] },
+  { id: 'make.simulator', label: 'Simulator: the booted one, or the first device', section: 'make', scope: 'board', status: 'today', keys: [bare('i')] },
   { id: 'make.text', label: 'Text: then click', section: 'make', scope: 'board', status: 'today', keys: [bare('t')] },
   { id: 'make.shape', label: 'Shape: then drag', section: 'make', scope: 'board', status: 'today', keys: [bare('s')] },
   { id: 'make.insert', label: 'Find a shape by name', section: 'make', scope: 'board', status: 'today', keys: [bare('/')] },
@@ -226,16 +227,23 @@ export const KEYS = [
   { id: 'window.leave', label: 'Collapse the expanded tile or minimise the window from anywhere in it, its terminal too', section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', key: 'Escape', text: 'esc' }] },
 
   // The dialog, menu or popover with the focus: its own keys, matched where it is drawn.
-  { id: 'dialog.move', label: 'Move between the rows', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '↑' }, { text: '↓' }] },
+  { id: 'dialog.move', label: 'Move between the rows; in the inbox, from the focused row across its sections', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '↑' }, { text: '↓' }] },
   { id: 'dialog.column', label: 'Move between the columns, in the switcher', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '←' }, { text: '→' }] },
-  { id: 'dialog.pick', label: 'Pick the row, or confirm', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '↵' }] },
+  { id: 'dialog.pick', label: 'Pick the row, or confirm; in the inbox, open the focused row', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '↵' }] },
   { id: 'dialog.close', label: 'Close, the focus back where it was', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: 'esc' }] },
   { id: 'dialog.submit', label: 'Start it, in New agent', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ mod: 'command', text: '↵' }] },
   { id: 'dialog.openFromSwitcher', label: 'Open the session, from the switcher', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ mod: 'window', text: '↵' }] },
   { id: 'dialog.openBeside', label: 'Open the row beside what is open, from the switcher; a tile picked on the board opens in its view instead', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ shift: true, text: '↵' }] },
   { id: 'dialog.openView', label: 'Open the tile picked in its view, from the switcher on the board', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ shift: true, text: '↵' }] },
   { id: 'dialog.handOff', label: 'Make the new edge a hand-off, in its chooser', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: 'H' }] },
-  { id: 'dialog.answer', label: 'Answer an ask with option 1–9, in the inbox', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '1–9' }] },
+  { id: 'dialog.answer', label: 'Answer an ask with option 1–9, in the inbox or on its focused row', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '1–9' }] },
+  { id: 'dialog.dismiss', label: 'Dismiss the request on the focused row, or skip its question, in the inbox; in triage, the card\'s', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ key: 'd', text: 'D' }] },
+  { id: 'dialog.triage', label: 'Triage the inbox one card at a time, or resume the triage left', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ key: 't', text: 'T' }] },
+  { id: 'dialog.triageAnswer', label: 'Give the card\'s answer 1, 2 or 3, in triage; ↵ gives its main answer', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ key: '1' }, { key: '2' }, { key: '3' }, { key: 'Enter', text: '↵' }] },
+  { id: 'dialog.triageLater', label: 'Later: the card to the end of its section, in triage', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ key: 'l', text: 'L' }] },
+  { id: 'dialog.triageSkip', label: 'Skip the card, which stays in Needs you, in triage', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ key: 's', text: 'S' }] },
+  { id: 'dialog.triageOpen', label: 'Open the card\'s agent, in triage', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ key: 'o', text: 'O' }] },
+  { id: 'dialog.triageLeave', label: 'Leave triage, keeping its place to resume', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ key: 'Escape', text: 'esc' }] },
 ] as const satisfies readonly KeyBinding[];
 
 export type KeyId = (typeof KEYS)[number]['id'];

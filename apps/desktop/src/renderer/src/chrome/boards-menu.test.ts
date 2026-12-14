@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Board } from '@agent-board/daemon/protocol';
-import { boardDigit, boardsInOrder, iconFits, movedOrder, placeFromFolder, settingsChanges } from './boards-menu';
+import { boardDigit, boardsInOrder, boardsMatching, iconFits, movedOrder, placeFromFolder, settingsChanges } from './boards-menu';
 
 const board = (id: string, position: number, extra: Partial<Board> = {}): Board => ({
+  kind: 'board',
   id,
   name: id,
   icon: null,
@@ -107,5 +108,26 @@ describe('saving board settings', () => {
   it('keeps the name when it is left blank', () => {
     const shown = board('one', 0);
     expect(settingsChanges(shown, { ...draftOf(shown), name: ' ' })).toBeUndefined();
+  });
+});
+
+describe('searching the board menu', () => {
+  const boards = [board('a', 0, { name: 'Work' }), board('b', 1, { name: 'Side projects', defaultRepo: '/Users/me/code/agent-board' }), board('c', 2, { name: 'Home', defaultRepo: 'C:\\code\\Website' })];
+  const ids = (search: string) => boardsMatching(boards, search).map((each) => each.id);
+
+  it('finds every board with no search', () => {
+    expect(ids('')).toEqual(['a', 'b', 'c']);
+    expect(ids('   ')).toEqual(['a', 'b', 'c']);
+  });
+
+  it('finds boards by name, ignoring case and spaces round the search', () => {
+    expect(ids('  WORK ')).toEqual(['a']);
+    expect(ids('o')).toEqual(['a', 'b', 'c']);
+  });
+
+  it("finds a board by its repo's name, not by the folders above it", () => {
+    expect(ids('agent-board')).toEqual(['b']);
+    expect(ids('website')).toEqual(['c']);
+    expect(ids('code')).toEqual([]);
   });
 });

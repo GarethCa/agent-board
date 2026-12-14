@@ -4,6 +4,8 @@ import { MIGRATIONS, migrate } from '../src/migrate.ts';
 
 const HUDDLES = MIGRATIONS.findIndex((migration) => migration.name === 'huddles');
 const BEFORE_HUDDLES = MIGRATIONS.slice(0, HUDDLES);
+/** Up to and with the huddles migration: a later one adds to the graphs it renames in. */
+const THROUGH_HUDDLES = MIGRATIONS.slice(0, HUDDLES + 1);
 
 function open(): DatabaseSync {
   const db = new DatabaseSync(':memory:');
@@ -165,7 +167,7 @@ describe('the huddles migration', () => {
   it("renames the intake outcome that starts a huddle in items, trails and every saved graph, and the built-in Ticket prefab it names; a decider's answer stays", () => {
     const db = open();
     populated(db);
-    migrate(db);
+    migrate(db, THROUGH_HUDDLES);
     expect(all(db, 'SELECT id, outcome FROM intake_items ORDER BY id')).toEqual([
       { id: 'queued', outcome: 'queue' },
       { id: 'started', outcome: 'huddle' },

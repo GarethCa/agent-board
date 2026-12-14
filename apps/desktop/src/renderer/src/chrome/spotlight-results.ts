@@ -41,8 +41,8 @@ export interface SpotlightPullRequest extends PullRequestRef {
   url: string;
 }
 
-/** What an action row does: start an agent, open the Settings window, park a thought, or make a board. */
-export type SpotlightAction = 'newAgent' | 'openSettings' | 'parkThought' | 'newBoard';
+/** What an action row does: start an agent, open the Settings window, park a thought, make a board, or pause or resume the board shown. */
+export type SpotlightAction = 'newAgent' | 'openSettings' | 'parkThought' | 'newBoard' | 'pauseBoard' | 'resumeBoard';
 
 /** A row's subject that the window ⌘K opened in shows: a session or a zone. */
 export type BoardSubject = Exclude<SpotlightSubject, { kind: 'setting' | 'action' | 'crew' | 'filter' | 'board' }>;
@@ -226,6 +226,9 @@ const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; al
   { action: 'openSettings', name: 'Open Settings', sub: 'Settings window', also: 'preferences options' },
   { action: 'parkThought', name: 'Park a thought', sub: 'A line at the back of your queue', also: 'note idea later remember jot', classic: true, key: 'move.parkThought' },
   { action: 'newBoard', name: 'New board…', sub: 'A board of its own for a repo or project', also: 'create add make space project workspace', classic: true },
+  // The board shown's: its sub line names it.
+  { action: 'pauseBoard', name: 'Pause board…', sub: 'its agents rest, its clocks hold', also: 'stop hold rest sleep clocks', classic: true },
+  { action: 'resumeBoard', name: 'Resume board', sub: 'wake the agents its pause rested', also: 'unpause wake start continue', classic: true },
 ];
 
 /**
@@ -371,7 +374,7 @@ export function spotlightGroups(query: string, sources: SpotlightSources): Spotl
     { label: matchedWindows.length > 0 ? WINDOWS_GROUP : undefined, rows: matchedWindows.map(({ row }) => row) },
     { label: BOARDS_GROUP, rows: boardRows(wanted, { boards, board, agents, zones: allZones, shows, withShown: false }) },
     { rows: homeFirst(ranked.map(({ row }) => row)) },
-    { label: ACTIONS_GROUP, rows: actionRows(wanted, canStartAgent, simplified, extended, boards.length > 0) },
+    { label: ACTIONS_GROUP, rows: actionRows(wanted, { canStartAgent, simplified, extended, canMakeBoard: boards.length > 0, shown: boards.find((each) => each.id === board) }) },
     { label: CREWS_GROUP, rows: [...draftRows(wanted, drafts), ...(canStartAgent ? crewRows(wanted, prefabs) : [])] },
     { label: SETTINGS_GROUP, rows: settingRows(wanted, simplified) },
   ];
@@ -459,13 +462,43 @@ export function boardOfSubject(subject: SpotlightSubject, { zones, board, agents
   }
 }
 
+/**
+ * Whether an action is offered here: New agent where one can start, New board with the boards, and Pause or Resume board
+ * as the board shown is (never on a flow board, which has no agents to pause).
+ */
+function offered(action: SpotlightAction, { canStartAgent, canMakeBoard, shown }: ActionsHere): boolean {
+  switch (action) {
+    case 'newAgent':
+      return canStartAgent;
+    case 'newBoard':
+      return canMakeBoard;
+    case 'pauseBoard':
+      return shown !== undefined && shown.kind !== 'flow' && shown.pausedAt === null;
+    case 'resumeBoard':
+      return shown !== undefined && shown.kind !== 'flow' && shown.pausedAt !== null;
+    default:
+      return true;
+  }
+}
+
+interface ActionsHere {
+  canStartAgent: boolean;
+  simplified: boolean;
+  extended: boolean;
+  canMakeBoard: boolean;
+  /** The board shown, which Pause or Resume board acts on; none in a window without the boards. */
+  shown: Board | undefined;
+}
+
 /** The actions whose name or other words hold `wanted`, a match in the name first. */
-function actionRows(wanted: string, canStartAgent: boolean, simplified: boolean, extended: boolean, canMakeBoard: boolean): SpotlightRow[] {
+function actionRows(wanted: string, here: ActionsHere): SpotlightRow[] {
+  const { simplified, extended, shown } = here;
   const found: { score: number; row: SpotlightRow }[] = [];
   for (const { action, name, sub: what, also, classic, key: id } of ACTIONS) {
-    // Its key, while it works: with the extended keys off it is only here.
-    const sub = id !== undefined && isActive(binding(id), extended, simplified) ? `${what} · ${keyText(id)}` : what;
-    if ((action === 'newAgent' && !canStartAgent) || (action === 'newBoard' && !canMakeBoard) || (!simplified && classic !== true)) continue;
+    if (!offered(action, here) || (!simplified && classic !== true)) continue;
+    // Its key, while it works: with the extended keys off it is only here. A board's action names the board.
+    const said = (action === 'pauseBoard' || action === 'resumeBoard') && shown !== undefined ? `${shown.name}: ${what}` : what;
+    const sub = id !== undefined && isActive(binding(id), extended, simplified) ? `${said} · ${keyText(id)}` : said;
     const named = fuzzyMatch(wanted, name, true);
     const other = fuzzyMatch(wanted, also, true);
     const score = Math.max(named?.score ?? 0, (other?.score ?? 0) * FIELD_WEIGHTS.also);

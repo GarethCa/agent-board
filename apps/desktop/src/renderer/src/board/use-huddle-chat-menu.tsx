@@ -1,4 +1,4 @@
-import { useContext, useState, type ReactNode } from 'react';
+import { useContext, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { ModelEntry } from './menu-model';
 import { menuBarAgentEntries } from './menu-model';
@@ -12,8 +12,9 @@ import { HuddleWatchesPopover } from './HuddleWatches';
 
 /**
  * An agent tile's ⋯ menu, wired to the tile's actions: a huddle's chat's (`huddleChatMenu`), with the Watches sheet its
- * Watches… opens for the tile to draw, or a plain agent's own menu as it is (`helpers` undefined), with no sheet. A tile
- * with its own way into the sheet (the opened huddle's eye) passes `withWatches: false`, and its menu has no Watches….
+ * Watches… opens for the tile to draw, or a plain agent's own menu as it is (`helpers` undefined), with no sheet. An
+ * open view's header passes its ⋯ as `watchesAt`, and the sheet hangs from it. `pickedWatches()` says, once, that Watches…
+ * was just picked, for the menu closing after it to leave the focus in the sheet.
  */
 export function useHuddleChatMenu(
   chat: Agent,
@@ -21,10 +22,11 @@ export function useHuddleChatMenu(
   views: readonly ModelEntry[],
   own: ModelEntry[],
   name: string,
-  { withWatches = true, ownHeading }: { withWatches?: boolean; ownHeading?: string | undefined } = {},
-): { entries: ModelEntry[]; watches: ReactNode } {
+  { watchesAt, ownHeading }: { watchesAt?: RefObject<HTMLElement | null>; ownHeading?: string | undefined } = {},
+): { entries: ModelEntry[]; watches: ReactNode; pickedWatches(): boolean } {
   const { openHuddleBoard, openPullRequest, setHuddleChat, setNewAgentsOn, closeHuddle } = useContext(TileActionsContext);
   const [watching, setWatching] = useState(false);
+  const picked = useRef(false);
   const entries = agentMenuEntries({
     place: 'huddle',
     input: {
@@ -35,7 +37,10 @@ export function useHuddleChatMenu(
       ownHeading,
       actions: {
         openBoard: () => openHuddleBoard(chat.sessionId),
-        openWatches: withWatches ? () => setWatching(true) : undefined,
+        openWatches: () => {
+          picked.current = true;
+          setWatching(true);
+        },
         openPullRequest,
         setChatKind: (kind) => setHuddleChat(chat.sessionId, kind),
         setNewAgentsOn: (on) => setNewAgentsOn(chat.sessionId, on),
@@ -43,8 +48,13 @@ export function useHuddleChatMenu(
       },
     },
   });
-  const watches = helpers === undefined || !withWatches ? null : <HuddleWatchesPopover chat={chat} name={name} open={watching} onOpenChange={setWatching} />;
-  return { entries, watches };
+  const watches = helpers === undefined ? null : <HuddleWatchesPopover chat={chat} name={name} open={watching} onOpenChange={setWatching} at={watchesAt} />;
+  const pickedWatches = () => {
+    const was = picked.current;
+    picked.current = false;
+    return was;
+  };
+  return { entries, watches, pickedWatches };
 }
 
 /**

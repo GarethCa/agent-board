@@ -6,8 +6,8 @@
     "MD013": false,
     // Table pipe alignment is cosmetic and editors format it differently.
     "MD060": false,
-    // The centred README header needs a little HTML.
-    "MD033": { "allowed_elements": ["h1", "p", "img", "a", "br"] }
+    // The centred README header needs a little HTML, and its GIFs a still for reduced motion.
+    "MD033": { "allowed_elements": ["h1", "p", "img", "a", "br", "picture", "source"] }
   },
   "globs": ["**/*.md"],
   "ignores": [

@@ -3,10 +3,10 @@ import { MAX_BOARD_NAME, type Board } from '@agent-board/daemon/protocol';
 import { BellOff, Check, GripVertical, LayoutGrid, Layers, Pause, Plus } from 'lucide-react';
 import { keyText } from '../keys/registry';
 import { MoreMenu } from '../board/MoreMenu';
-import { Badge, Button, EditableName, Kbd, Tag, useRenaming } from '../ui';
+import { Badge, Button, EditableName, EmptyState, Kbd, Tag, useRenaming } from '../ui';
 import { boardEntries } from './board-entries';
 import { BoardDot } from './BoardDot';
-import { movedOrder } from './boards-menu';
+import { boardsMatching, movedOrder } from './boards-menu';
 
 /** The drag's type: a board row moved within the list, and nothing dropped from outside it. */
 const BOARD_DRAG = 'application/x-agent-board-board';
@@ -16,6 +16,8 @@ export interface BoardsSectionProps {
   boards: readonly Board[];
   /** The board shown. */
   current: Board | undefined;
+  /** The board menu's search: only the boards it finds are listed, and while it holds anything the rows can't be dragged. */
+  search: string;
   /** How many agents need you on each board, by id. */
   counts: ReadonlyMap<string, number>;
   /** Shows the board; the menu closes. */
@@ -37,13 +39,16 @@ export interface BoardsSectionProps {
 }
 
 /**
- * The board menu's first section: a row per board (its mark, its name and how many agents need you on it, a tick on the
- * board shown), each with a ⋯ menu and dragged to reorder, then New board… and All boards….
+ * The board menu's first section: a row per board the search finds (its mark, its name and how many agents need you on
+ * it, a tick on the board shown), each with a ⋯ menu and dragged to reorder when there is no search, then New board… and
+ * All boards….
  */
-export function BoardsSection({ boards, current, counts, onOpen, onRename, onMute, onPause, onReorder, onSettings, onDelete, onNew, onAllBoards }: BoardsSectionProps) {
+export function BoardsSection({ boards, current, search, counts, onOpen, onRename, onMute, onPause, onReorder, onSettings, onDelete, onNew, onAllBoards }: BoardsSectionProps) {
   const [dragging, setDragging] = useState<string>();
   const [over, setOver] = useState<string>();
   const ids = boards.map((board) => board.id);
+  const shown = boardsMatching(boards, search);
+  const reorderable = search.trim() === '';
   const drop = (target: string) => {
     const order = dragging === undefined ? undefined : movedOrder(ids, dragging, target);
     setDragging(undefined);
@@ -59,12 +64,14 @@ export function BoardsSection({ boards, current, counts, onOpen, onRename, onMut
           All boards <Kbd>{keyText('move.allBoards')}</Kbd>
         </button>
       </div>
+      {shown.length === 0 && <EmptyState framed={false} title="No boards match" />}
       <ul className="board-menu-list" onDragLeave={(event) => event.currentTarget.contains(event.relatedTarget as Node | null) || setOver(undefined)}>
-        {boards.map((board, index) => (
+        {shown.map((board) => (
           <BoardRow
             key={board.id}
             board={board}
-            index={index}
+            index={ids.indexOf(board.id)}
+            reorderable={reorderable}
             current={board.id === current?.id}
             count={counts.get(board.id) ?? 0}
             dragging={dragging === board.id}
@@ -116,6 +123,8 @@ interface BoardRowProps {
   current: boolean;
   count: number;
   dragging: boolean;
+  /** Whether the row can be dragged to reorder: not while a search filters the list. */
+  reorderable: boolean;
   /** A row dragged over this one, which a drop puts here. */
   over: boolean;
   onOpen(): void;
@@ -132,7 +141,7 @@ interface BoardRowProps {
   onDragEnd(): void;
 }
 
-function BoardRow({ board, index, current, count, dragging, over, onOpen, onRename, onMute, onPause, onSettings, only, onDelete, ...drag }: BoardRowProps) {
+function BoardRow({ board, index, current, count, dragging, reorderable, over, onOpen, onRename, onMute, onPause, onSettings, only, onDelete, ...drag }: BoardRowProps) {
   const renaming = useRenaming(board.name, onRename);
   const entries = boardEntries(board, only, { rename: renaming.startSoon, mute: onMute, pause: onPause, settings: onSettings, delete: onDelete });
   const paused = board.pausedAt !== null;
@@ -147,10 +156,10 @@ function BoardRow({ board, index, current, count, dragging, over, onOpen, onRena
       data-paused={paused || undefined}
       data-dragging={dragging || undefined}
       data-over={over || undefined}
-      draggable={!renaming.editing}
+      draggable={reorderable && !renaming.editing}
       {...drag}
     >
-      <GripVertical className="board-menu-grip" aria-hidden />
+      {reorderable && <GripVertical className="board-menu-grip" aria-hidden />}
       {renaming.editing ? (
         <div className="ui-row board-menu-board-open">
           <BoardDot board={board} />

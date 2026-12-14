@@ -236,7 +236,19 @@ export async function sessionItems(window: Page): Promise<Locator> {
 export async function tileAction(tile: Locator, action: string, within?: string): Promise<void> {
   await tile.getByRole('button', { name: 'More', exact: true }).click();
   if (within !== undefined) await openSubmenu(tile.page(), tileGroup(within));
-  await tile.page().getByRole('menuitem', { name: startsWith(action) }).click();
+  await (await menuRow(tile.page(), action)).click();
+}
+
+/**
+ * The open menu's row named `action`: the one whose label is `action` (or `action…`) when there is one, so Wake
+ * never finds Wake fresh too, else the one whose name starts with it.
+ */
+async function menuRow(page: Page, action: string): Promise<Locator> {
+  const rows = page.getByRole('menuitem', { name: startsWith(action) });
+  await rows.first().waitFor();
+  const label = new RegExp(`${startsWith(action).source}…?$`);
+  const exact = rows.filter({ has: page.locator('.ui-menu-text', { hasText: label }) });
+  return (await exact.count()) > 0 ? exact : rows;
 }
 
 /**

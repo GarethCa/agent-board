@@ -20,6 +20,7 @@ import { createIntakeDeciders } from '../src/intake-nodes.ts';
 import { migrate } from '../src/migrate.ts';
 import type { IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeItem } from '../src/protocol.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
+import { insertFlowBoard } from './helpers.ts';
 
 const ITEM: ScriptItem = {
   title: 'TypeError in checkout',
@@ -500,9 +501,7 @@ describe('a change to a script, replayed', () => {
     db = new DatabaseSync(':memory:');
     db.exec('PRAGMA foreign_keys = ON');
     migrate(db);
-    db.exec(
-      "INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))",
-    );
+    insertFlowBoard(db);
     clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
     store = createIntakeStore(db, clock);
   });
@@ -511,7 +510,7 @@ describe('a change to a script, replayed', () => {
 
   it('shows its diff from the script you kept, and what it answers for the last items', async () => {
     const kept = stampScripts(FLOW_GRAPH, null, { kind: 'user' }, true);
-    const flow = store.create('z', 'Errors', kept, { kind: 'user' });
+    const flow = store.create('fb', 'Errors', kept, { kind: 'user' });
     for (const body of ['from @acme/ui', 'from left-pad']) {
       clock.advance(1);
       const added = store.addItem(flow.id, 'hook', {

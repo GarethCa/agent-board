@@ -1119,9 +1119,28 @@ describe('fake claude', () => {
 
     expect(readFileSync(log, 'utf8').trim().split('\n')).toEqual(['notified', 'end']);
   });
+
+  it('orchestrate: leaves the command a "Background: <command>" prompt names running in the background, and ends its turn at once', async () => {
+    const result = await runFake('claude', { scenario: 'orchestrate', args: ['-p', '--settings', settings(), 'Background: sleep 30'] });
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('The command is running in the background.');
+    const names = recorder.events.map((event) => event.hook_event_name);
+    expect(names.slice(names.indexOf('UserPromptSubmit'), names.indexOf('Stop') + 1)).toEqual(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop']);
+    const pre = recorder.events.find((event) => event.hook_event_name === 'PreToolUse')!;
+    expect(pre).toMatchObject({ tool_name: 'Bash', tool_input: { command: 'sleep 30', run_in_background: true } });
+  });
 });
 
 describe('claude MCP servers', () => {
+  it('runs the board scenario’s `agent-board` commands on the test’s own stub, never the installed app’s, which waits for a daemon', async () => {
+    const result = await runFake('claude', { scenario: 'board', args: ['Map the board'] });
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('agent-board stub: identify');
+    expect(result.stdout).toContain('agent-board stub: status set --progress 20 -- Map the board');
+  });
+
   it('starts a --mcp-config server with its own env plus the server’s, and calls its tools', async () => {
     const server = join(import.meta.dirname, 'fixtures', 'mcp', 'echo-server.mjs');
     const config = { mcpServers: { 'agent-board': { type: 'stdio', command: process.execPath, args: [server], env: { SECRET: 'set-by-config' } } } };

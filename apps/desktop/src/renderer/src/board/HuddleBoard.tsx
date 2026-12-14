@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { ChevronLeft, ChevronRight, LayoutDashboard, MessageSquare, Ticket } from 'lucide-react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ComponentType, type MouseEvent, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, Expand, LayoutDashboard, MessageSquare, Ticket } from 'lucide-react';
 import { applyNodeChanges, PanOnScrollMode, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, useStoreApi, type Node, type NodeChange, type NodeProps, type NodeTypes } from '@xyflow/react';
 import type { Agent, BoardItem, HuddleBoardPlace } from '@agent-board/daemon/protocol';
 import { VIEW_KEYS } from '../../../shared/view-saver';
@@ -19,14 +19,20 @@ import { withRotation } from './items/Rotatable';
 import { boardLevelFrom, MEMBER_PREFIX, MEMBER_SIZE, memberNodeId, memberPlaces, savedLevel, shownLevel, stillHeld, huddleMembers, type HeldPlace, type HuddleBoardFocus } from './huddle-board';
 import { HELPER_ICONS, OneButton } from './huddle-parts';
 import { HuddleWatchesMenu, WatchIcons } from './HuddleWatches';
-import { TileActionsContext } from './tile';
-import { stopPropagation } from './tile-parts';
+import { ClickOpensContext, TileActionsContext, type TileActions } from './tile';
+import { stopPropagation, TileButton, TileMenu } from './tile-parts';
+import { memberDoubleClick, memberTileTip } from './click-opens';
+import { EXPANDED_SIZE } from './expanded';
+import { memberEsc, withMemberExpanded, type EscAt } from './huddle-expand';
+import { agentMenuEntries } from './agent-menu';
+import { useAgentMenuContext } from './use-agent-menu';
 import { pulseTile } from './tile-attention';
 import { motionDuration, tokenNumber } from '../theme';
 import { expandedTrace, FIT_NOTED_MS } from './expanded-trace';
 import { clearRooms, coveredView, fitView, UNCOVERED } from './view-follow';
 import { helperIcon, huddleFace, type HelperIcon, type HuddleFace } from './huddle';
 import { FrostBadge } from './FrostMark';
+import { useViewSettings } from './view-settings';
 
 /**
  * The board level the window shows, kept in the view state so a relaunch lands where the user was: a huddle's own
@@ -64,6 +70,30 @@ const isMemberNode = (node: Node): node is MemberNode => node.type === 'member';
 /** Opens an agent on the huddle's board in its session window. */
 const OpenMemberContext = createContext<(agent: Agent) => void>(() => {});
 
+/** The member expanded in place on the huddle's board, if one is: one at a time, and only for as long as it is shown. */
+interface MemberExpand {
+  expanded: string | undefined;
+  expand(nodeId: string): void;
+  collapse(): void;
+  Tile: ExpandedMember;
+}
+const MemberExpandContext = createContext<MemberExpand>({ expanded: undefined, expand: () => {}, collapse: () => {}, Tile: () => null });
+
+/**
+ * A member expanded in place, drawn as the main board draws an expanded tile. Whoever draws this board hands it in:
+ * that tile draws an agent's view, whose Board tab draws this board.
+ */
+export type ExpandedMember = ComponentType<{ id: string; agent: Agent }>;
+
+/** Where an Esc was pressed, for what it does to an expanded member: in its message box, in another field, or elsewhere. */
+function escAt(target: EventTarget | null): EscAt {
+  if (target instanceof HTMLTextAreaElement && target.closest('.expanded-tile .composer') !== null) return { in: 'message-box', text: target.value };
+  return target instanceof HTMLElement && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || target.closest('[data-keys-own]') !== null) ? { in: 'field' } : { in: 'board' };
+}
+
+/** A member's tile on its board, by its node's id, to give it the focus. */
+const memberElement = (root: HTMLElement | null, nodeId: string) => root?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`) ?? null;
+
 // Module-level so React Flow never sees a new object and re-mounts every node.
 const nodeTypes: NodeTypes = {
   member: MemberTile,
@@ -94,6 +124,10 @@ interface HuddleBoardProps {
    * pop-up's. The main board's own level leaves an Esc from inside a pop-up be.
    */
   inPopUp?: boolean;
+  /** A member (by session id) expanded in place as it is first drawn: a still board, as the gallery draws one. */
+  expanded?: string;
+  /** How a member expanded in place is drawn: the board's own expanded tile. */
+  expandedMember: ExpandedMember;
 }
 
 /**
@@ -103,13 +137,24 @@ interface HuddleBoardProps {
  */
 export function HuddleBoard(props: HuddleBoardProps) {
   return (
-    <ReactFlowProvider>
-      <HuddleBoardShown {...props} />
-    </ReactFlowProvider>
+    <ClickOpensFromSettings>
+      <ReactFlowProvider>
+        <HuddleBoardShown {...props} />
+      </ReactFlowProvider>
+    </ClickOpensFromSettings>
   );
 }
 
-function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onError, desk, focus, shownItems, inPopUp = false }: HuddleBoardProps) {
+/**
+ * What a double-click opens, read from the settings for all that is on a huddle's board: a pop-up's or a popped-out
+ * window's Board tab has no board round it to say.
+ */
+export function ClickOpensFromSettings({ children }: { children: ReactNode }) {
+  const { clickOpens } = useViewSettings();
+  return <ClickOpensContext value={clickOpens}>{children}</ClickOpensContext>;
+}
+
+function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onError, desk, focus, shownItems, inPopUp = false, expanded: expandedAtFirst, expandedMember }: HuddleBoardProps) {
   const shows = useNeedsYouShows();
   const { screenToFlowPosition, getInternalNode, setViewport } = useReactFlow();
   const flowStore = useStoreApi();
@@ -181,7 +226,21 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
     [onError],
   );
 
-  const nodes = useMemo<HuddleBoardNode[]>(() => [...memberNodes, ...(items ?? [])], [memberNodes, items]);
+  // One member expanded in place, the others pushed aside to make room, for the view only: none of it is saved, and a
+  // member that leaves the board is no longer expanded.
+  const [expandedId, setExpandedId] = useState<string | undefined>(expandedAtFirst === undefined ? undefined : memberNodeId(expandedAtFirst));
+  const expanded = memberNodes.some((node) => node.id === expandedId) ? expandedId : undefined;
+  const expandedIdRef = useRef(expandedId);
+  expandedIdRef.current = expandedId;
+  // Gone from the board, it is let go: back later, it comes back at its own size.
+  useEffect(() => {
+    if (expandedId !== undefined && memberNodes.length > 0 && expanded === undefined) setExpandedId(undefined);
+  }, [expandedId, expanded, memberNodes.length]);
+  const nodes = useMemo<HuddleBoardNode[]>(() => {
+    const all = [...memberNodes, ...(items ?? [])];
+    if (expanded === undefined) return all;
+    return withMemberExpanded(all, expanded, EXPANDED_SIZE).map((node) => (node.id === expanded ? { ...node, zIndex: 2, draggable: false } : node));
+  }, [memberNodes, items, expanded]);
 
   // What was asked for is shown once it is here, and drawn: the items come later than the members, and the view's own
   // first fit comes once they are drawn.
@@ -272,6 +331,45 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
   // The keys are the level's once it opens: the focus leaves what opened it (a tile's ⋯ under it, whose own Esc
   // would act on that tile) for this board. A still board (the gallery's) leaves the focus to the page around it.
   const root = useRef<HTMLDivElement>(null);
+  const expandMember = useCallback(
+    (nodeId: string) => {
+      setExpandedId(nodeId);
+      // The view fits it, grown where it stands, clear of the side panels as a tile shown from ⌘K is.
+      const node = getInternalNode(nodeId);
+      const { width, height, minZoom, domNode } = flowStore.getState();
+      // A still board (the gallery's) keeps its view.
+      if (node === undefined || shownItems !== undefined) return;
+      const rooms = clearRooms({ width, height }, domNode === null ? UNCOVERED : coveredView(domNode, domNode));
+      expandedTrace.noteView('expandMember', 'huddleBoard');
+      void setViewport(fitView({ ...node.internals.positionAbsolute, ...EXPANDED_SIZE }, rooms, minZoom, 1), { duration: motionDuration(tokenNumber('--motion-base')) });
+    },
+    [getInternalNode, flowStore, setViewport, shownItems],
+  );
+  const collapseMember = useCallback(() => {
+    const open = expandedIdRef.current;
+    setExpandedId(undefined);
+    // The keys stay on the board: the focus on the member's tile, once it is drawn small again.
+    if (open !== undefined) requestAnimationFrame(() => memberElement(root.current, open)?.focus({ preventScroll: true }));
+  }, []);
+  const memberExpand = useMemo<MemberExpand>(() => ({ expanded, expand: expandMember, collapse: collapseMember, Tile: expandedMember }), [expanded, expandMember, collapseMember, expandedMember]);
+  // Esc with a member expanded: out of its message box first if that holds text, the text kept; then it collapses. Only
+  // then does the pop-up close, or the board leave, on the next Esc. A terminal or another field keeps its own Esc.
+  useEscStep(
+    'member',
+    (event) => {
+      if (expanded === undefined || event.shiftKey) return false;
+      const target = event.target instanceof Node ? event.target : null;
+      const here = target === null || target === document.body || root.current?.contains(target) === true || (target instanceof Element && target.closest('.agent-popup')?.contains(root.current) === true);
+      return here && memberEsc(true, escAt(event.target)) !== undefined;
+    },
+    (event) => {
+      if (expanded === undefined) return;
+      if (memberEsc(true, escAt(event.target)) === 'leave-box') {
+        (event.target as HTMLElement).blur();
+        memberElement(root.current, expanded)?.focus({ preventScroll: true });
+      } else collapseMember();
+    },
+  );
   const shown = chat !== undefined;
   const still = shownItems !== undefined;
   useEffect(() => {
@@ -296,7 +394,7 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
       onDragOver={(event) => event.stopPropagation()}
       onDrop={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.stopPropagation()}
-      // Enter opens the member focused, or the one member selected, in its session window, as on the main board.
+      // Enter expands the member focused, or the one member selected, in place, as on the main board.
       onKeyDown={(event: KeyboardEvent) => {
         if (event.key !== 'Enter' || isTyping(event.nativeEvent) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         // A button's own Enter is its press.
@@ -304,9 +402,9 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
         const focused = (event.target as HTMLElement).closest<HTMLElement>('.react-flow__node-member')?.dataset.id;
         const selected = memberNodesRef.current.filter((node) => node.selected === true);
         const node = focused !== undefined ? memberNodesRef.current.find((each) => each.id === focused) : selected.length === 1 ? selected[0] : undefined;
-        if (node === undefined) return;
+        if (node === undefined || node.id === expanded) return;
         event.preventDefault();
-        onOpenAgent(node.data.agent);
+        expandMember(node.id);
       }}
     >
       <div className="island-top-centre huddle-board-bar">
@@ -324,7 +422,7 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
           </span>
         </Island>
         )}
-        {/* In a pop-up's Board tab, its header has the icons and the eye already. */}
+        {/* In a pop-up's Board tab, its header has the icons already, and its ⋯ the Watches…. */}
         {!inPopUp && (face.watches.length > 0 || chat.watch !== undefined) && (
           // Its watches' news, beside the breadcrumb: what the eye and the icons on its tile say.
           <Island className="huddle-board-watches" data-testid="huddle-board-watches" role="group" aria-label="Its watches">
@@ -335,6 +433,7 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
       </div>
       {items !== undefined && (
         <OpenMemberContext value={onOpenAgent}>
+          <MemberExpandContext value={memberExpand}>
           <ItemActionsContext value={itemActions}>
             <ReactFlow<HuddleBoardNode>
               nodes={nodes}
@@ -351,6 +450,8 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
               }
               onNodeDragStop={(_event, _node, dragged) => {
                 for (const node of dragged) {
+                  // Pushed aside for an expanded member, a tile is where it was until it is dragged: then where it is let go
+                  // is its own, and it stays there once the member collapses.
                   const { x, y } = node.position;
                   if (isMemberNode(node)) dropMember(node.data.agent, { x, y });
                   else if (isItemNode(node)) itemActions.update({ id: node.data.item.id, x, y });
@@ -379,6 +480,7 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
               {(minimap || still) && <BoardMinimap nodeColor={minimapColor} label="Minimap of the huddle’s board" />}
             </ReactFlow>
           </ItemActionsContext>
+          </MemberExpandContext>
         </OpenMemberContext>
       )}
       {menuAt !== undefined && (
@@ -401,22 +503,63 @@ function minimapColor(node: Node): string {
   return 'var(--raised)';
 }
 
+const ignore = () => {};
+
+/**
+ * A member's own corner on its tile, shown on hover or focus: Expand, and ⋯ (Open in its window, and the agent's own
+ * rows).
+ */
+function MemberCorner({ agent, nodeId, onExpand }: { agent: Agent; nodeId: string; onExpand(): void }) {
+  const entries = agentMenuEntries({ place: 'huddle-board', input: { ...useAgentMenuContext(agent, nodeId, ignore), agent } });
+  return (
+    <span className="huddle-board-tile-corner nodrag" data-testid="huddle-board-tile-corner">
+      <TileButton className="huddle-board-tile-expand" icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={onExpand} />
+      <TileMenu entries={entries} />
+    </span>
+  );
+}
+
 /**
  * A tile on a huddle's board: its chat, with its huddle, line, a box to message it, its state word and its one button
- * (Open when it asks nothing); or a helper, with its role's icon. A double-click, or Enter, opens its window.
+ * (Open when it asks nothing); or a helper, with its role's icon. Its corner's Expand, or Enter, expands it in place, as
+ * the main board's expanded tile; a double-click does as the "Double-click a tile opens" setting says.
  */
-function MemberTile({ data, selected }: NodeProps<MemberNode>) {
+function MemberTile({ id, data, selected }: NodeProps<MemberNode>) {
   const open = useContext(OpenMemberContext);
-  const { openPullRequest, wakeAgent, readWatches } = useContext(TileActionsContext);
+  const { expanded, expand, collapse, Tile } = useContext(MemberExpandContext);
+  const clickOpens = useContext(ClickOpensContext);
+  const actions = useContext(TileActionsContext);
+  // The board's own actions, but the ones an expanded tile and its menu take for this board: no size or pin is kept here,
+  // and its window opens as a double-click here opens it.
+  const own = useMemo<TileActions>(
+    () => ({ ...actions, openAgent: open, expand, collapse, resizeExpanded: ignore, setPinnedExpanded: ignore }),
+    [actions, open, expand, collapse],
+  );
+  const { openPullRequest, wakeAgent, readWatches } = actions;
+  const { agent } = data;
+  if (id === expanded) {
+    return (
+      <TileActionsContext value={own}>
+        <Tile id={id} agent={agent} />
+      </TileActionsContext>
+    );
+  }
+  const onDoubleClick = () => (memberDoubleClick(clickOpens) === 'expand' ? expand(id) : open(agent));
+  const corner = (
+    <TileActionsContext value={own}>
+      <MemberCorner agent={agent} nodeId={id} onExpand={() => expand(id)} />
+    </TileActionsContext>
+  );
   if (data.kind === 'chat') {
-    const { face, agent, team } = data;
+    const { face, team } = data;
     const prOwner = face.pr === undefined ? undefined : team.find((each) => each.pullRequests.includes(face.pr!));
     return (
-      <div className="huddle-board-tile huddle-board-chat" data-testid="huddle-board-chat" data-selected={selected || undefined} data-ask={face.ask} title="Double-click to open its session window" onDoubleClick={() => open(agent)}>
+      <div className="huddle-board-tile huddle-board-chat" data-testid="huddle-board-chat" data-selected={selected || undefined} data-ask={face.ask} title={memberTileTip(clickOpens)} onDoubleClick={onDoubleClick}>
         <span className="huddle-board-tile-head">
           <MessageSquare aria-hidden className="huddle-board-tile-icon" />
           <b>Huddle chat</b>
         </span>
+        {corner}
         <span className="huddle-board-tile-line">{face.line ?? face.title}</span>
         {/* Typing here messages the huddle's chat; the tile neither drags nor zooms from it, nor opens on a double-click. */}
         <div className="huddle-board-composer nodrag nowheel" onDoubleClick={stopPropagation}>
@@ -453,9 +596,10 @@ function MemberTile({ data, selected }: NodeProps<MemberNode>) {
       data-state={helper.state}
       data-ask={helper.state === 'you' || undefined}
       data-selected={selected || undefined}
-      title={`${helper.title}. Double-click to open its window`}
-      onDoubleClick={() => open(data.agent)}
+      title={`${helper.title}. ${memberTileTip(clickOpens)}`}
+      onDoubleClick={onDoubleClick}
     >
+      {corner}
       <span className="huddle-helper-card-icon" data-state={helper.state} data-frozen={helper.frozen}>
         {HELPER_ICONS[helper.kind]}
         <FrostBadge kind={helper.frozen} />

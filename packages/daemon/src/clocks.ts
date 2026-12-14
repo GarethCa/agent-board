@@ -9,6 +9,7 @@ import { finiteNumberParam, invalidParams, optionalBooleanParam, optionalStringP
 import {
   CLOCK_SIZE,
   MAX_STICKY_TEXT,
+  CLOCK_CONVERSATIONS,
   CLOCK_MODES,
   MAX_CLOCK_WHY,
   clockMode,
@@ -34,8 +35,10 @@ import {
   type FlowCommandPlan,
   MAX_CLOCK_ONLY_IF,
   NOTHING_TO_DO,
+  BOARD_PAUSED,
 } from './protocol.ts';
 import { commandPlan } from './flow-approvals.ts';
+import { clockOfKey, clockRunKey } from './outbox.ts';
 import { commandFailure, createShellRunner, type RunResult } from './flow-conditions.ts';
 import { folderPath } from './repo-zone.ts';
 import { boardCaller, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
@@ -74,8 +77,18 @@ const ONLY_IF_TIMEOUT_MS = 60_000;
 const MAX_ONLY_IF_SAID = 4_000;
 /** Why a run skips once what its only-if script runs has changed since the user set it. */
 const ONLY_IF_CHANGED = 'its only-if script has changed since you set it: set it again';
+/** Why a fire skips while a run of its clock is kept for its agent, not yet typed: the agent gets one run, not one a fire. */
+const KEPT_RUN_WAITS = 'its last run still waits to be typed';
 /** Why a run skips once the clock would run its only-if script in another folder than the one the user set it for. */
 const ONLY_IF_MOVED = 'its only-if script would run in another folder than you set it for: set it again';
+
+/** A call's `conversation` (`carry-on` or `fresh`) as `ClockData.startsFresh`: undefined when not given. */
+function conversationParam(p: Record<string, unknown>): boolean | undefined {
+  const conversation = optionalStringParam(p, 'conversation');
+  if (conversation === undefined) return undefined;
+  if (!(CLOCK_CONVERSATIONS as readonly string[]).includes(conversation)) throw invalidParams(`conversation must be ${CLOCK_CONVERSATIONS.join(' or ')}`);
+  return conversation === 'fresh';
+}
 
 /** A new clock's data: weekdays at nine, on, messaging and leaving its agent idle, with nothing to say yet. */
 export function newClockData(): ClockData {
@@ -102,7 +115,7 @@ function freshAgentName(prompt: string, count: number): string {
 export interface ClockHostOptions {
   db: DatabaseSync;
   clock: Clock;
-  agents: Pick<AgentHost, 'get' | 'list' | 'runScheduled' | 'isWaking' | 'spawn' | 'finalMessage' | 'stop' | 'deliver' | 'announce' | 'flag' | 'clearFlag' | 'pause'>;
+  agents: Pick<AgentHost, 'get' | 'list' | 'runScheduled' | 'isWaking' | 'keepsRun' | 'spawn' | 'finalMessage' | 'stop' | 'deliver' | 'announce' | 'flag' | 'clearFlag' | 'pause'>;
   /** The daemon's own methods: clocks, notes and their changes are made as the board makes them. */
   call: DaemonCall;
   /** Starts a fresh agent with `start` where its tile goes in its clock's zone, as every new agent's goes: one at a time in a zone. */
@@ -148,6 +161,12 @@ export interface ClockHost {
   resumeRuns(): Set<string>;
   /** The agent is being deleted: the clocks joined to it are left unjoined. */
   agentRemoved(sessionId: string): void;
+  /**
+   * Whether a run kept for the ended agent under `key` (`clockRunKey`), which would start it again, waits while its
+   * clock's board is paused (`hold`), or goes, its run skipped, once its clock is deleted, turned off or messages
+   * another agent (`drop`). Undefined for one that may wake it now, and for any other message.
+   */
+  wakeHeld(sessionId: string, key: string | undefined): { hold: string } | { drop: string } | undefined;
   /** Stops firing. */
   close(): void;
 }
@@ -234,6 +253,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
       const agent = agents.get(data.agent);
       if (agent === undefined) return { started: false, reason: 'its agent is gone' };
       const flagBefore = agent.flag?.id ?? null;
+      if (agents.keepsRun(agent.sessionId, firing.id)) return { started: false, reason: KEPT_RUN_WAITS, sessionId: agent.sessionId, agentName: agent.name };
       // Typing it may fail after it started: its run is over then, as no turn of it will end.
       let runId: number | undefined;
       let notTyped: string | undefined;
@@ -246,10 +266,19 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
         }
       };
       // Under the clock's mark, so the agent's chat shows it as the clock's run, not the user's (ADR-0023).
-      const started = agents.runScheduled(agent.sessionId, markClock(clockName(data.prompt), firing.id, data.prompt), (reason) => {
-        if (runId === undefined) notTyped = reason;
-        else untyped(runId, reason);
-      });
+      // A clock that starts it fresh (`startsFresh`) wakes it in a new conversation each run; else it carries on its own.
+      const started = agents.runScheduled(
+        agent.sessionId,
+        markClock(clockName(data.prompt), firing.id, data.prompt),
+        (reason) => {
+          if (runId === undefined) notTyped = reason;
+          else untyped(runId, reason);
+        },
+        undefined,
+        data.startsFresh === true,
+        // Its own key, which tells its run from any other message kept for the agent (`keptFor`).
+        clockRunKey(firing.id),
+      );
       // A message that started a turn, or will once the agent is up (queued), is a run until that turn ends.
       return {
         ...started,
@@ -367,7 +396,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     if (step.raise === null || agent === undefined || agent.endedAt !== null || agent.flag !== null) return;
     const now = new Date(options.clock.now());
     const reason = step.raise === 'held' ? heldFlagReason(agent.name, step.waiting, now) : stuckFlagReason(agent.name, step.skips, now);
-    const flagged = agents.flag(sessionId, reason, null, step.raise === 'held');
+    const flagged = agents.flag(sessionId, reason, null, { forUser: step.raise === 'held' });
     if (flagged.flag !== null) clockFlags.set(firing.id, { ...kept, flagId: flagged.flag.id });
     log(`clock ${firing.id} flagged ${sessionId}: skipped ${step.why}`);
   };
@@ -461,7 +490,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
         const to = data.handoffTo === null ? undefined : agents.get(data.handoffTo);
         if (to === undefined) notes.push('no hand-off: the agent to hand it to is gone');
         else {
-          const handed = await agents.deliver(sessionId, to.sessionId, 'final message', said).catch((error: unknown) => ({ started: false as const, reason: (error as Error).message }));
+          const handed = await agents.deliver(sessionId, to.sessionId, 'final message', said, true).catch((error: unknown) => ({ started: false as const, reason: (error as Error).message }));
           if (!handed.started) notes.push(`not handed to ${to.name}: ${handed.reason}`);
         }
       }
@@ -573,10 +602,17 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     if (flag !== null && flag !== run.flag) schedules.updateRun(run.runId, { flag });
   };
 
+  /**
+   * Whether a message's run waits in the outbox for its agent, its message not yet typed there (for its next session,
+   * or a wake turned away for now): a run still going, which its agent ending meanwhile doesn't fail.
+   */
+  const keptFor = (run: OpenRun, sessionId: string): boolean => !run.fresh && agents.keepsRun(sessionId, run.clockId);
+
   /** A run's agent that failed, or ended or went before its turn did, fails its run. */
   const failIfOver = (sessionId: string, agent: Agent | undefined) => {
     const run = schedules.runOf(sessionId);
     if (run === undefined || finishing.has(sessionId)) return;
+    if (agent !== undefined && keptFor(run, sessionId)) return;
     // The app stopping isn't the agent's doing: `resumeRuns` settles that run.
     if (agent?.state === 'stopped-by-restart') return;
     // Its run is starting it again, its shell looked at first: ended until then. Refused, the run hears it wasn't typed.
@@ -682,7 +718,9 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     const after = optionalStringParam(p, 'after');
     if (after !== undefined && !(CLOCK_MODES as readonly string[]).includes(after)) throw invalidParams(`after must be one of ${CLOCK_MODES.join(', ')}`);
     const stop = optionalBooleanParam(p, 'stop') === true;
-    if ((after === undefined) === !stop) throw invalidParams('give one of after or stop');
+    const startsFresh = conversationParam(p);
+    if (stop && (after !== undefined || startsFresh !== undefined)) throw invalidParams('give stop alone, or after and conversation');
+    if (!stop && after === undefined && startsFresh === undefined) throw invalidParams('give after, conversation or stop');
     const named = optionalStringParam(p, 'clock');
     const own = ownClocks(me.sessionId);
     let clockId: string;
@@ -702,15 +740,20 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     const runId = run?.clockId === clockId ? run.runId : null;
     let patch: Partial<ClockData>;
     if (stop) patch = { enabled: false, stoppedBy: mark };
+    else if (after === undefined) patch = { startsFresh, modeSetBy: mark };
     else if (after === 'close') {
       if (item.zoneId === null) throw invalidParams('your clock is not in a zone, so it has nowhere to start a fresh agent');
       // Its agent stays named: a fresh clock messages no one, and a mode set back to message it joins it again.
       patch = { ...withClockMode('close'), modeSetBy: mark };
-    } else patch = { ...withClockMode(after as ClockMode), agent: me.sessionId, modeSetBy: mark };
+    } else patch = { ...withClockMode(after as ClockMode), agent: me.sessionId, ...(startsFresh === undefined ? {} : { startsFresh }), modeSetBy: mark };
     const clock = await call('item.update', { id: clockId, data: patch });
-    schedules.recordChange(clockId, { runId, at, sessionId: me.sessionId, agentName: me.name, change: stop ? 'stop' : 'mode', value: stop ? null : after!, why });
-    log(`clock ${clockId}: ${me.name} ${stop ? 'turned it off' : `set it to ${after}`}: ${why}`);
-    return { clock, said: selfSaid(clockId, stop ? 'stop' : (after as ClockMode), runId !== null && !run!.fresh) };
+    // How each run wakes it is no mode: the clock's history keeps the changes of mode alone.
+    if (stop || after !== undefined) schedules.recordChange(clockId, { runId, at, sessionId: me.sessionId, agentName: me.name, change: stop ? 'stop' : 'mode', value: stop ? null : after!, why });
+    const conversation = startsFresh === undefined ? '' : startsFresh ? ', starting you fresh each run' : ', carrying on your conversation each run';
+    log(`clock ${clockId}: ${me.name} ${stop ? 'turned it off' : after === undefined ? `set it to ${startsFresh === true ? 'start it fresh' : 'carry on'}` : `set it to ${after}`}: ${why}`);
+    if (!stop && after === undefined) return { clock, said: startsFresh === true ? 'Your clock now starts you in a new conversation each run.' : 'Your clock now carries on your conversation each run.' };
+    const said = selfSaid(clockId, stop ? 'stop' : (after as ClockMode), runId !== null && !run!.fresh);
+    return { clock, said: conversation === '' || after === 'close' ? said : `${said} It wakes you in ${startsFresh === true ? 'a new conversation' : 'the conversation you had'}.` };
   };
 
   return {
@@ -843,8 +886,9 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
           // A template that hibernates its agent hibernates you; any other leaves you idle.
           const after = optionalStringParam(p, 'after') ?? (from.does === 'message' && from.hibernate === true ? 'hibernate' : 'idle');
           if (after !== 'hibernate' && after !== 'idle') throw invalidParams('after must be hibernate or idle: a clock of your own messages you');
+          const startsFresh = conversationParam(p) ?? from.startsFresh;
           // Made by no one, as the clock the user gives an agent is: its fresh agents, should it start them, are no one's crew.
-          const item = await add({ ...from, cron, prompt, ...withClockMode(after), startsAgent: false, agent: me.sessionId }, { beside: me.sessionId });
+          const item = await add({ ...from, cron, prompt, ...withClockMode(after), ...(startsFresh === undefined ? {} : { startsFresh }), startsAgent: false, agent: me.sessionId }, { beside: me.sessionId });
           log(`clock ${item.id}: ${me.name} added it, messaging itself`);
           return item;
         },
@@ -877,8 +921,9 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
         const agent = run.sessionId === null ? undefined : agents.get(run.sessionId);
         if (!run.fresh || (run.sessionId !== null && ownsRun(run, run.sessionId))) {
           // Its agent is the clock's own, never closed: a restart that stopped it ends the run, and Resume all or the next run wakes it.
-          if (agent?.state === 'stopped-by-restart') schedules.updateRun(run.runId, { outcome: 'failed', reason: STOPPED_DURING, finishedAt: now() });
-          else failIfOver(run.sessionId!, agent);
+          // One whose message waits in the outbox still: its run goes on, typed to the agent's next session.
+          if (agent?.state === 'stopped-by-restart' && !keptFor(run, run.sessionId!)) schedules.updateRun(run.runId, { outcome: 'failed', reason: STOPPED_DURING, finishedAt: now() });
+          else if (agent?.state !== 'stopped-by-restart') failIfOver(run.sessionId!, agent);
           continue;
         }
         if (run.result !== null) schedules.updateRun(run.runId, { outcome: 'done', reason: 'the app stopped as it finished', finishedAt: now() });
@@ -899,6 +944,18 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
         void call('item.update', { id: clockId, data: patch })
           .catch((error: unknown) => log(`clock ${clockId}: could not unjoin it: ${(error as Error).message}`));
       }
+    },
+
+    wakeHeld(sessionId, key) {
+      const clockId = key === undefined ? undefined : clockOfKey(key);
+      if (clockId === undefined) return undefined;
+      const data = clockOf(clockId)?.data;
+      const gone =
+        data === undefined ? 'its clock was deleted' : !data.enabled ? 'its clock was turned off' : data.does !== 'message' || data.agent !== sessionId ? 'its clock no longer messages it' : undefined;
+      if (gone === undefined) return schedules.boardPaused(clockId) ? { hold: BOARD_PAUSED } : undefined;
+      const run = schedules.runOf(sessionId);
+      if (run !== undefined && run.clockId === clockId && !run.fresh) schedules.updateRun(run.runId, { outcome: 'skipped', reason: `${gone} before its run was typed`, finishedAt: now() });
+      return { drop: gone };
     },
 
     close: () => {

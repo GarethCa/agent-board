@@ -3,7 +3,7 @@
 // which its opened tile and its board draw; and a helper's ask, which its chat's agent tile shows at rest. Pure, so the
 // rules are unit-tested.
 import { chatBuilds } from '@agent-board/daemon/huddles';
-import type { HumanStatus } from '@agent-board/daemon/human-status';
+import { humanStatus, type HumanStatus } from '@agent-board/daemon/human-status';
 import type { AgentProp, CharacterPose } from '@agent-board/daemon/character';
 import { needsYouKind, needsYouNow, shortIssueId, statusLine, type Agent, type Harness, type NeedsYouShows, type PullRequest } from '@agent-board/daemon/protocol';
 import { agentPill, TILE_STATE_LABELS } from '../states';
@@ -41,7 +41,7 @@ export type HelperState = 'you' | 'working' | 'done' | 'failed' | 'sleep';
 
 export interface HelperIcon {
   sessionId: string;
-  /** Its harness, for its robot's body on the crew row. */
+  /** Its harness, for its robot's body on the card's top edge. */
   harness: Harness;
   kind: HelperKind;
   state: HelperState;
@@ -91,7 +91,7 @@ export function helperIcon(agent: Agent, shows: NeedsYouShows): HelperIcon {
   };
 }
 
-/** A resting huddle's crew row: the robots it draws, the helpers its "+N" holds, and what a screen reader hears. */
+/** A huddle's crew on its card's top edge: the robots it draws, the helpers its "+N" holds, and what a screen reader hears. */
 export interface CrewRow {
   shown: HelperIcon[];
   folded: HelperIcon[];
@@ -101,21 +101,19 @@ export interface CrewRow {
   label: string;
 }
 
-/** The order the crew row draws its helpers in: who needs the user first, the finished last. */
+/** The order the crew draws its helpers in: who needs the user first, the finished last. */
 const CREW_ORDER: readonly HelperState[] = ['you', 'failed', 'working', 'sleep', 'done'];
 
 /** A helper's state in a lower-case word, as its robot's tooltip and the row's label say it: "needs you", "exited". */
 const crewWord = (icon: HelperIcon) => icon.word.toLowerCase();
 
 /**
- * Its helpers as a huddle's footer draws them at rest: sorted by state (each state in the helpers' own order), up to
- * three robots, or two beside the footer's button; past that, one fewer and a "+N" holding the rest. `tight`, when even
- * that leaves the footer's line too long, draws one robot and a "+N".
+ * Its helpers as a huddle's card perches them on its top edge: sorted by state (each state in the helpers' own order),
+ * every one while they fit in `room` places; past that, `room - 1` robots and a "+N" holding the rest.
  */
-export function crewRow(icons: readonly HelperIcon[], { button, tight = false }: { button: boolean; tight?: boolean }): CrewRow {
+export function crewRow(icons: readonly HelperIcon[], room: number): CrewRow {
   const sorted = [...icons].sort((a, b) => CREW_ORDER.indexOf(a.state) - CREW_ORDER.indexOf(b.state));
-  const cap = tight ? 1 : button ? 2 : 3;
-  const shown = sorted.length <= cap ? sorted : sorted.slice(0, tight ? 1 : cap - 1);
+  const shown = sorted.length <= room ? sorted : sorted.slice(0, Math.max(room - 1, 0));
   const folded = sorted.slice(shown.length);
   const count = `${sorted.length} helper${sorted.length === 1 ? '' : 's'}`;
   return {
@@ -126,7 +124,7 @@ export function crewRow(icons: readonly HelperIcon[], { button, tight = false }:
   };
 }
 
-/** A robot's tooltip on the crew row: "Builder · working · Adding the watch settings", the line only when it says more. */
+/** A helper's robot's tooltip: "Builder · working · Adding the watch settings", the line only when it says more. */
 export function crewTip(icon: HelperIcon): string {
   return [icon.name, crewWord(icon), ...(icon.line === icon.word ? [] : [icon.line])].join(' · ');
 }
@@ -140,7 +138,7 @@ const WORKING_LOOKS: Record<HelperKind, { pose: CharacterPose; prop: AgentProp }
 
 const RESTING_POSES: Record<Exclude<HelperState, 'working'>, CharacterPose> = { you: 'waiting', failed: 'failed', sleep: 'hibernated', done: 'done' };
 
-/** A helper's robot on the crew row: its pose, and a prop while it works. */
+/** A helper's robot on the card's top edge: its pose, and a prop while it works. */
 export function crewLook(icon: HelperIcon): { pose: CharacterPose; prop?: AgentProp } {
   return icon.state === 'working' ? WORKING_LOOKS[icon.kind] : { pose: RESTING_POSES[icon.state] };
 }
@@ -179,6 +177,17 @@ export interface HuddleFace {
   button: HuddleButton | undefined;
   /** Who needs the user: the chat first, else the first helper that does; the chat when none does. */
   asker: Agent;
+  /**
+   * Whose line it shows and whose robot its window draws: who asks, else the member that started working last (one with a
+   * line first), else a live helper while its chat sleeps, else the chat.
+   */
+  speaker: Agent;
+  /** Its speaker's state. */
+  speakerState: TileState;
+  /** Its word and line are its crew's, not its chat's: someone works, or a live helper speaks for its sleeping chat. */
+  crewWord: boolean;
+  /** A helper needs the user, or is live (not paused, scheduled or ended): its card reads live, unfrosted, however its chat rests. */
+  helperAwake: boolean;
   /** Its chat or a helper needs the user and has not been seen: the tile's usual needs-you look. */
   needsYouNow: boolean;
   helpers: HelperIcon[];
@@ -212,16 +221,31 @@ export function huddleFace(chat: Agent, helpers: readonly Agent[], shows: NeedsY
   const helperStates = helpers.map((helper) => stateOf(helper, shows));
   const icons = helpers.map((helper) => helperIcon(helper, shows));
   const asking = chatState === 'needs-you' ? chat : helpers.find((_, index) => helperStates[index] === 'needs-you');
-  const working = [chatState, ...helperStates].includes('thinking');
+  // A crew's word names who: "Reviewer working", "2 working", "Reviewer needs you". A chat alone keeps its own words.
+  const crew = helpers.length > 0;
+  const members = [chat, ...helpers];
+  const states = [chatState, ...helperStates];
+  const stateOfMember = (member: Agent) => states[members.indexOf(member)]!;
+  const workers = members.filter((member) => stateOfMember(member) === 'thinking');
+  const working = workers.length > 0;
+  // Of its workers, the last to start that says what it is on (a helper just started has no line yet), else the last.
+  const latest = lastToStart(workers.filter((member) => member.status !== null)) ?? lastToStart(workers);
+  // A helper live but at rest (at its prompt, or waiting on others) while its chat sleeps: the crew isn't all paused.
+  const stirring = crew && !working && asking === undefined && chatState === 'paused' ? lastToStart(helpers.filter((helper) => helperLive(helper, chat, shows))) : undefined;
   const pr = huddlePr([chat, ...helpers]);
   const merged = pr?.state === 'merged';
   const readyToMerge = !working && !merged && pr?.state === 'open' && (pr.checks === 'passing' || pr.checks === 'none') && chatSaysReady(chat);
   const watched = watchLine(chat.watch);
   const ask = huddleAskKind({ needsYou: asking !== undefined, readyToMerge, newReview: watched?.review === true });
   const asker = asking ?? chat;
+  // Merged, Ready to merge or New review, the chat speaks for the huddle.
+  const speaker = asking ?? (crew && ask === 'working' && !merged ? (latest ?? stirring) : undefined) ?? chat;
+  const speakerState = stateOfMember(speaker);
+  // Its crew's word stands for the chat's: someone works, or a live helper speaks for its sleeping chat.
+  const crewWord = crew && ask === 'working' && !merged && (working || speaker !== chat);
   // A new review is the ask itself; quieter news (merge, checks) is the line only while the huddle asks for nothing else.
   const news = watched !== undefined && (ask === 'new-review' || (ask === 'working' && !merged));
-  const flat = ask === 'working' && (merged || (!working && FLAT_STATES.has(chatState)));
+  const flat = ask === 'working' && (merged || (!working && FLAT_STATES.has(speakerState)));
   const button = huddleButton(ask, asker, chatState, merged, shows);
   // Blue only while the tile offers Read: once merged, or while something else asks, its watches keep their own colour.
   // Its middle row is one line: the watches' words show only where the row has room for them beside its helpers, who
@@ -233,14 +257,18 @@ export function huddleFace(chat: Agent, helpers: readonly Agent[], shows: NeedsY
     ticketId: chat.issue === null ? undefined : shortIssueId(chat.issue),
     title: chat.issue?.title ?? chat.name,
     renames: chat.issue === null,
-    line: news ? watched.text : huddleLine(chat, helpers, ask, chatState, helperStates, asker, merged ? pr : undefined, shows),
+    line: news ? watched.text : huddleLine(chat, ask, speaker, speakerState, workers.length, merged ? pr : undefined),
     news,
     ask,
-    word: ask !== 'working' ? ASK_WORDS[ask] : merged ? 'Done' : working ? 'Working' : tileWord(chat, chatState),
-    wordKind: ask !== 'working' ? WORD_KINDS[ask] : working ? 'run' : chatState === 'failed' ? 'failed' : 'rest',
+    word: ask === 'needs-you' && asker !== chat ? `${memberRole(asker, chat)} needs you` : ask !== 'working' ? ASK_WORDS[ask] : merged ? 'Done' : !working ? (speaker === chat ? tileWord(chat, chatState) : `${memberRole(speaker, chat)} ${tileWord(speaker, speakerState).toLowerCase()}`) : !crew ? 'Working' : workers.length > 1 ? `${workers.length} working` : `${memberRole(speaker, chat)} working`,
+    wordKind: ask !== 'working' ? WORD_KINDS[ask] : working ? 'run' : speakerState === 'failed' ? 'failed' : 'rest',
     flat,
     button: ask === 'new-review' ? { kind: 'read', label: 'Read', prominent: true } : (button ?? (news ? { kind: 'read', label: 'Read', prominent: false } : undefined)),
     asker,
+    speaker,
+    speakerState,
+    crewWord,
+    helperAwake: helpers.some((helper, index) => helperStates[index] === 'needs-you' || helperLive(helper, chat, shows)),
     needsYouNow: [chat, ...helpers].some((agent) => needsYouNow(agent, shows)),
     helpers: icons,
     watches,
@@ -272,28 +300,56 @@ export function midRowFits(watches: readonly WatchIcon[], helpers: number, build
   return width <= MID_ROW.width;
 }
 
-/** Its one line: who asks and what; that it merged; else what its chat says is true now, else what a working helper is on. */
-function huddleLine(chat: Agent, helpers: readonly Agent[], ask: HuddleAskKind, chatState: TileState, helperStates: readonly TileState[], asker: Agent, merged: PullRequest | undefined, shows: NeedsYouShows): string | undefined {
-  if (ask === 'needs-you') {
-    const words = tileNow(asker, 'needs-you');
-    if (asker === chat || words === undefined) return words;
-    return asks(asker, shows) ? `Its ${HELPER_ROLES[helperKind(asker)]} asks: ${words}` : `Its ${HELPER_ROLES[helperKind(asker)]}: ${words}`;
-  }
+/**
+ * Its one line: what its asker asks (its word says who); that it merged; else what its speaker (the member that started
+ * working last) is on, by its role when its word only counts them ("Reviewer: re-checking the retry logic"); else what its
+ * chat says is true now.
+ */
+function huddleLine(chat: Agent, ask: HuddleAskKind, speaker: Agent, speakerState: TileState, workers: number, merged: PullRequest | undefined): string | undefined {
+  if (ask === 'needs-you') return tileNow(speaker, 'needs-you');
   if (merged !== undefined) return `Merged as #${merged.number}.`;
-  const own = tileNow(chat, chatState);
-  if (own !== undefined) return own;
-  const index = helperStates.indexOf('thinking');
-  const helper = helpers[index];
-  return helper?.status == null ? undefined : `${helper.name}: ${statusLine(helper.status)}`;
+  // A helper with nothing to say yet never borrows its chat's line.
+  const line = tileNow(speaker, speakerState) ?? (speaker === chat ? undefined : JUST_STARTED);
+  // More than one at work: the speaker is one of them, named.
+  if (workers < 2 || line === undefined) return line;
+  // A line that already starts with who says it ("Builder is adding…") needs no prefix.
+  const role = memberRole(speaker, chat);
+  return line.toLowerCase().startsWith(role.toLowerCase()) ? line : `${role}: ${line}`;
+}
+
+/**
+ * Whether a helper of `chat`'s is live: neither frozen (paused, scheduled, ended) nor Paused by its status, as a reviewer
+ * at its prompt is while the chat it reviews sleeps.
+ */
+export function helperLive(helper: Agent, chat: Agent, shows: NeedsYouShows): boolean {
+  return frozenKind(helper, shows) === undefined && helperStatus(helper, chat, shows) !== 'paused';
+}
+
+/** A helper's status, as the Simplified design reads it: a reviewer's by the chat it reviews. */
+function helperStatus(helper: Agent, chat: Agent, shows: NeedsYouShows): HumanStatus {
+  return humanStatus(helper, shows, helper.reviewOf === chat.sessionId ? chat : null).status;
+}
+
+/** A helper's line before it has said or set anything. */
+const JUST_STARTED = 'Just started.';
+
+/** The one of `agents` that came to its state last (the first on a tie), or undefined for none. */
+function lastToStart(agents: readonly Agent[]): Agent | undefined {
+  return agents.reduce<Agent | undefined>((last, each) => (last === undefined || Date.parse(each.stateSince) > Date.parse(last.stateSince) ? each : last), undefined);
 }
 
 /** A helper by its role on its huddle, in a word, as its huddle names it. */
 const HELPER_ROLES: Record<HelperKind, string> = { design: 'designer', build: 'builder', review: 'reviewer' };
 
+/** A member of a huddle by its role, capitalised: a helper's, else the chat's own (Builder when it builds, else Lead). */
+function memberRole(member: Agent, chat: Agent): string {
+  return capitalised(member === chat ? (chatBuilds(chat) ? 'builder' : 'lead') : HELPER_ROLES[helperKind(member)]);
+}
+
 export interface HuddleAsk {
   /** Who asks: a helper the chat holds, or the chat itself for its watches' news and its merge. */
   asker: Agent;
-  /** Its state in a word: Needs you, Ready to merge, New review, or the chat's own while it only has news. */
+  /** Its state in a word: who needs you ("Reviewer needs you"), Ready to merge, New review, who works ("Reviewer working", "2 working"), or the chat's own while it only has news. */
   word: string;
   /** How its word is drawn: Ready to merge and New review take their own colours. */
   wordKind: HuddleWordKind;
@@ -301,7 +357,7 @@ export interface HuddleAsk {
   dot: boolean;
   /** It lies flat, with no shadow: only while it asks for nothing (its news alone, once merged). */
   flat: boolean;
-  /** Who asks, by its role, and what ("Its reviewer asks: keep the old order after a reload?"), or the news. */
+  /** What its asker asks, as its word says who; what its speaker is on; or the news. */
   line: string | undefined;
   button: HuddleButton | undefined;
   /** Its pull request and the agent whose branch it is, which Merge opens. */
@@ -310,22 +366,35 @@ export interface HuddleAsk {
   needsYouNow: boolean;
   /** Its pull request merged: Done, whatever its chat does now. */
   merged: boolean;
+  /** Whose line it shows and whose robot the tile draws: who asks, else the member that started working last, else a live helper while its chat sleeps, else the chat. */
+  speaker: Agent;
+  /** Its speaker's state, which the tile's pill and robot take. */
+  speakerState: TileState;
+  /** Its word and line are its crew's: someone works ("Reviewer working"), or a live helper speaks for its sleeping chat ("Reviewer idle"). */
+  crew: boolean;
+  /** Its speaker's status when a live helper speaks for its sleeping chat, which the Simplified, Porthole and Shelf tiles take. */
+  status: HumanStatus | undefined;
+  /** A helper needs the user or is live: the tile reads live, unfrosted, however its chat rests. */
+  awake: boolean;
 }
 
 /**
  * What a huddle's chat's tile asks beyond the chat's own state, as its helpers have no tiles: the first helper that
- * needs the user, else its merge, a new review, its watches' news or that it merged. Undefined while the chat itself needs the user (its
- * tile shows its own ask then), or there is nothing more to say.
+ * needs the user, else its merge, a new review, its watches' news, that it merged, or who of its crew works. Undefined
+ * while the chat itself needs the user (its tile shows its own ask then), or there is nothing more to say: a chat with no
+ * helpers, or a crew where no one works and no live helper speaks for a sleeping chat (the chat's own word then).
  */
 export function huddleAsk(chat: Agent, helpers: readonly Agent[], shows: NeedsYouShows): HuddleAsk | undefined {
   if (stateOf(chat, shows) === 'needs-you') return undefined;
   const face = huddleFace(chat, helpers, shows);
   const owner = face.pr === undefined ? undefined : [chat, ...helpers].find((each) => each.pullRequests.includes(face.pr!));
   const pullRequest = owner === undefined ? undefined : { owner, pr: face.pr! };
-  const said = { word: face.word, wordKind: face.wordKind, flat: face.flat, line: face.line, button: face.button, pullRequest, merged: face.merged };
+  const said = { word: face.word, wordKind: face.wordKind, flat: face.flat, line: face.line, button: face.button, pullRequest, merged: face.merged, speaker: face.speaker, speakerState: face.speakerState, crew: face.crewWord, status: undefined, awake: face.helperAwake };
   if (face.ask === 'needs-you' && face.asker !== chat) return { ...said, asker: face.asker, dot: true, needsYouNow: needsYouNow(face.asker, shows) };
-  if (face.ask === 'working' && !face.news && !face.merged) return undefined;
-  return { ...said, asker: chat, dot: false, needsYouNow: false };
+  if (face.ask === 'working' && !face.news && !face.merged && !face.crewWord) return undefined;
+  // A live helper speaking for its sleeping chat lends the tile its status too.
+  const status = face.crewWord && face.wordKind !== 'run' ? helperStatus(face.speaker, chat, shows) : undefined;
+  return { ...said, asker: chat, dot: false, needsYouNow: false, status };
 }
 
 /** Ready to merge, New review or merged: the huddle's own ask that a Simplified, Porthole or Shelf tile shows in Classic's word. */
@@ -339,11 +408,11 @@ export function huddleSaysDone(own: Pick<HuddleAsk, 'wordKind' | 'merged'>): boo
  * one, so the tile asks only with its word and its button. News alone keeps the chat's own status, Needs you included,
  * save that a working chat reads working.
  */
-export function huddleStatus(own: Pick<HuddleAsk, 'wordKind' | 'merged'>, status: HumanStatus): HumanStatus {
+export function huddleStatus(own: Pick<HuddleAsk, 'wordKind' | 'merged'> & Partial<Pick<HuddleAsk, 'status'>>, status: HumanStatus): HumanStatus {
   if (huddleSaysDone(own)) return 'done';
   if (own.wordKind === 'run') return 'working';
   if (own.wordKind === 'failed') return 'problem';
-  return status;
+  return own.status ?? status;
 }
 
 /** Words alone, in lower case: what a name and the line it came from have in common however each is cut. */

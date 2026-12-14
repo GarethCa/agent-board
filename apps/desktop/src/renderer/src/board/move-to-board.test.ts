@@ -3,7 +3,7 @@ import type { Board, MoveToBoardResult } from '@agent-board/daemon/protocol';
 import { galleryAgent } from './TileGallery';
 import type { BoardNode } from './tiles';
 import type { ModelEntry } from './menu-model';
-import { moveConfirmation, movedMessage, moveRequestOf, moveToBoardRow } from './move-to-board';
+import { moveConfirmation, movedMessage, moveRequestOf, moveToBoardRow, undoToast } from './move-to-board';
 
 /** The submenu a row opens, or a failure if it opens none. */
 function submenu(entry: ModelEntry) {
@@ -12,6 +12,7 @@ function submenu(entry: ModelEntry) {
 }
 
 const board = (id: string, name: string, paused = false): Board => ({
+  kind: 'board',
   id,
   name,
   icon: null,
@@ -120,5 +121,27 @@ describe('what a move takes, from the nodes picked', () => {
     const helper = node('agent:h1', 'tile', { label: 'helper', agent: { ...agent, sessionId: 'h1', huddle: 'a1' } });
     expect(moveRequestOf([external, starting, helper])).toBeUndefined();
     expect(moveRequestOf([external, agentTile])).toEqual({ agents: ['a1'], name: 'clocks' });
+  });
+});
+
+describe('the toast after an Undo of a move', () => {
+  const retry = { label: 'Undo', onClick: () => {} };
+
+  it('says it went back', () => {
+    expect(undoToast({ status: 'restored', restored: 2 }, retry)).toEqual({ tone: 'success', message: 'Put back' });
+  });
+
+  it('offers Undo again for a refusal a later try may get past, as a line drawn since', () => {
+    expect(undoToast({ status: 'failed', message: 'a line drawn since the move would join two boards' }, retry)).toMatchObject({
+      tone: 'error',
+      message: 'Could not put it back: a line drawn since the move would join two boards',
+      action: retry,
+    });
+  });
+
+  it('offers no Undo once the move is too old to put back or already was, as another try fails the same way', () => {
+    const toast = undoToast({ status: 'gone', message: 'that move is too old to put back, or already was' }, retry);
+    expect(toast).toMatchObject({ tone: 'error', message: 'Could not put it back: that move is too old to put back, or already was' });
+    expect(toast).not.toHaveProperty('action');
   });
 });

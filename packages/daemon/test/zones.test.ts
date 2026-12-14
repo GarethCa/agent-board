@@ -112,6 +112,33 @@ describe('zones over the socket', () => {
     expect(await client.call('zone.list')).toEqual([moved]);
   });
 
+  it('keeps whether the user sized a zone by hand, through a restart and undo, until it is resized otherwise or its layout changes', async () => {
+    const dataDir = tempDataDir();
+    const first = await startTestDaemon({ dataDir });
+    const client = await connectTestClient(first);
+    const zone = await client.call('zone.add', { path: tempRepo(), ...at });
+    expect(zone.sizedByHand).toBe(false);
+    const layout = { x: zone.x, y: zone.y, width: 900, height: 700 };
+    expect((await client.call('zone.update', { id: zone.id, ...layout, byHand: true })).sizedByHand).toBe(true);
+    // Moved, not resized: it keeps the size the user gave it.
+    expect((await client.call('zone.update', { id: zone.id, ...layout, x: 10 })).sizedByHand).toBe(true);
+    await first.stop();
+
+    const after = await connectTestClient(await startTestDaemon({ dataDir }));
+    const kept = (await after.call('zone.list'))[0]!;
+    expect(kept.sizedByHand).toBe(true);
+    // Undo puts it back as it was.
+    await after.call('zone.remove', { id: zone.id });
+    expect((await after.call('zone.restore', zoneSnapshot(kept))).sizedByHand).toBe(true);
+    // A size the user gave it was for the layout it had then.
+    expect((await after.call('zone.configure', { id: zone.id, layoutMode: 'clusters' })).sizedByHand).toBe(false);
+    await after.call('zone.update', { id: zone.id, ...layout, byHand: true });
+    expect((await after.call('zone.configure', { id: zone.id, spacing: 'compact' })).sizedByHand).toBe(true);
+    // Fitted by the board, it is no longer the user's.
+    expect((await after.call('zone.update', { id: zone.id, ...layout, width: 600, byHand: false })).sizedByHand).toBe(false);
+    await expect(after.call('zone.update', { id: zone.id, ...layout, byHand: 'yes' as never })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
+  });
+
   it("keeps what the user placed in its clusters for each cluster style on its own, through a restart, until it is cleared", async () => {
     const dataDir = tempDataDir();
     const first = await startTestDaemon({ dataDir });

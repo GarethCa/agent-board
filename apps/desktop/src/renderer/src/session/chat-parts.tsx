@@ -19,7 +19,7 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import { continuesOnCredits, type Agent, type Harness, type PermissionDecision, type PermissionPrompt } from '@agent-board/daemon/protocol';
+import { continuesOnCredits, type Agent, type Harness, type PermissionDecision, type PermissionPrompt, type ReviewPage } from '@agent-board/daemon/protocol';
 import { Button, ErrorText } from '../ui';
 import { useAction } from '../use-action';
 import { toolSummary } from '../../../shared/needs-you';
@@ -53,6 +53,8 @@ export interface ChatSetting {
   captainHat?: boolean;
   /** Shows the messages other agents sent again, from the line that says they are hidden. */
   onShowAgents?(): void;
+  /** The agent's review pages, once its chat shows a press of one's button: what each press was on. */
+  reviewPages?: readonly ReviewPage[];
 }
 
 export const ChatSettingContext = createContext<ChatSetting>({ style: 'cards', harness: 'claude', sessionId: '', onOpenLink: () => {}, atWork: false });

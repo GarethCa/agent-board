@@ -16,12 +16,14 @@ import { NeedsYou } from './NeedsYou';
 import type { PaneSide } from '../master/use-master-panel';
 import { BoardSpotlight } from './BoardSpotlight';
 import { BoardSettingsDialog } from './BoardSettingsDialog';
+import { NewBoardDialog } from './NewBoardDialog';
+import { afterMade, type AfterMade, type MadeBoard, type NewBoardStart } from './new-board';
 import { DeleteBoardDialog } from './DeleteBoardDialog';
 import { PauseBoardDialog } from './PauseBoardDialog';
 import { PausedBar } from './PausedBar';
 import { useBoardActions } from './board-entries';
 import { useToast } from '../ui';
-import { errorMessage } from '../../../shared/errors';
+import { BoardsHint, useBoardsHint } from './BoardsHint';
 import type { SpotlightHandle } from './Spotlight';
 import { Onboarding } from '../onboarding/Onboarding';
 import { onboardingState, shouldOpenOnboarding, type OnboardingState } from '../onboarding/first-run';
@@ -41,7 +43,7 @@ export interface BoardChromeProps extends CreateToolbarProps {
   zoomedIn?: boolean;
   /**
    * Whether the board holds nothing at all, for the empty board's welcome: nothing, not just no zones, so the welcome
-   * never sits over a note or a shell.
+   * never sits over a note or a shell, nor peeks out from under the Add zone popover.
    */
   empty: boolean;
   /**
@@ -92,6 +94,8 @@ export interface BoardChromeProps extends CreateToolbarProps {
   allZones: readonly Zone[];
   /** Shows another board. */
   onOpenBoard(board: Board): void;
+  /** A board made from a crew prefab: that prefab's prompt box opens in its first zone, once that board is shown. */
+  onStartCrew?(crew: NonNullable<AfterMade['crew']>): void;
   /** Who needs you on the board shown and on the others: the pill, its "+N elsewhere" and the Boards section's counts. */
   needs: NeedsYouHere;
 }
@@ -102,10 +106,13 @@ export interface BoardChromeProps extends CreateToolbarProps {
  * right. On macOS the traffic lights sit left of the board menu, and the window drags by the thin strip along the top
  * and the board menu's empty space (DecU, U2).
  */
-export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, pane, onMaster, onNeedsYou, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, onOpenAgent, onOpenShell, onError, minimapColor, minimapMarked, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
+export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onStartCrew, loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, pane, onMaster, onNeedsYou, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, onOpenAgent, onOpenShell, onError, minimapColor, minimapMarked, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
   const status = useDaemonStatus();
   const [menu, setMenu] = useState<BoardMenuState>({ open: false });
   const onboarding = useOnboarding(loaded, loadedEmpty, onError);
+  const hint = useBoardsHint(loaded, boards.length);
+  /** Counts the hint's Rename this one presses: the board menu renames in its island at each. */
+  const [renameAsked, setRenameAsked] = useState(0);
   const { connections, tethers } = useViewSettings();
 
   const spotlight = useRef<SpotlightHandle>(null);
@@ -115,14 +122,21 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, loade
   const { resume } = useBoardActions();
   /** Pause board… asks first; Resume board resumes at once. */
   const pauseOrResume = (picked: Board) => (picked.pausedAt === null ? setPausing(picked) : void resume(picked));
+  /** ⌘K's Pause board… or Resume board: what its row said, and nothing if the board has since changed. */
+  const pauseOrResumeAsPicked = (picked: Board, wanted: 'pause' | 'resume') => {
+    if ((picked.pausedAt === null) === (wanted === 'pause')) pauseOrResume(picked);
+  };
   const [home, setHome] = useState(false);
   const toasts = useToast();
-  /** Makes a board, from the board menu or ⌘K: it is shown, its settings open for its name, repo and colour. */
-  const newBoard = () =>
-    void window.agentBoard.boards.create({ name: 'New board' }).then((made) => {
-      onOpenBoard(made);
-      setSettingsOf(made);
-    }, (error: unknown) => void toasts.show({ id: 'board make a board', tone: 'error', message: `Could not make a board: ${errorMessage(error)}` }));
+  /** New board, from the board menu, the Boards home or ⌘K: its dialog makes the board and shows it. */
+  const [makingBoard, setMakingBoard] = useState(false);
+  const newBoard = () => setMakingBoard(true);
+  const boardMade = (made: MadeBoard, start: NewBoardStart) => {
+    setMakingBoard(false);
+    const { problems, crew } = afterMade(made, start);
+    problems.forEach((message, at) => toasts.show({ id: `board made ${at}`, tone: 'error', message }));
+    if (crew !== undefined) onStartCrew?.(crew);
+  };
   const ordered = useMemo(() => boardsInOrder(boards), [boards]);
   const needsYou = needs.byBoard;
   const shows = useNeedsYouShows();
@@ -196,7 +210,12 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, loade
         onDeleteBoard={setDeleting}
         onNewBoard={newBoard}
         onBoardsHome={() => setHome(true)}
+        pulse={hint.shown}
+        renameAsked={renameAsked}
       />
+      {loaded && hint.shown && !onboarding.open && (
+        <BoardsHint onRename={() => setRenameAsked((count) => count + 1)} onShowMe={() => setMenu({ open: true })} onDismiss={hint.dismiss} />
+      )}
       {home && (
         <BoardsHome
           boards={ordered}
@@ -231,8 +250,9 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, loade
           onClose={() => setDeleting(undefined)}
         />
       )}
+      {makingBoard && <NewBoardDialog boards={ordered} onMade={boardMade} onClose={() => setMakingBoard(false)} />}
       {settingsOf !== undefined && <BoardSettingsDialog board={boards.find((each) => each.id === settingsOf.id) ?? settingsOf} onClose={() => setSettingsOf(undefined)} />}
-      {loaded && <BoardSpotlight ref={spotlight} agents={agents} shells={shells} zones={allZones} board={board} boards={ordered} onOpenBoard={onOpenBoard} onNewBoard={newBoard} />}
+      {loaded && <BoardSpotlight ref={spotlight} agents={agents} shells={shells} zones={allZones} board={board} boards={ordered} onOpenBoard={onOpenBoard} onNewBoard={newBoard} onPauseBoard={pauseOrResumeAsPicked} />}
       {loaded && (
         <>
           {!zoomedIn && <CreateToolbar {...toolbar} />}

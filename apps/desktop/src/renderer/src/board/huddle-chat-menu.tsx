@@ -1,5 +1,5 @@
 import { DEFAULT_HUDDLE_CHAT_KIND, DEFAULT_NEW_AGENTS_ON, type Agent, type NewAgentsOn, type PullRequest, type HuddleChatKind, type HuddleWatch } from '@agent-board/daemon/protocol';
-import { CircleX, Eye, GitPullRequest, LayoutDashboard, Network, Users } from 'lucide-react';
+import { CircleX, Eye, GitMerge, GitPullRequest, LayoutDashboard, Network, Users } from 'lucide-react';
 import { withoutRows, type ModelEntry } from './menu-model';
 import { huddlePr } from './huddle';
 
@@ -113,12 +113,12 @@ export async function stopTeam(team: readonly Agent[], stop: (sessionId: string)
   return failed;
 }
 
-/** The huddle's pull request, as the tile shows it, with its checks: the one row that opens it. */
+/** The huddle's pull request, as the tile shows it, with its checks and the merge icon once merged: the one row that opens it. */
 function prRow(team: readonly Agent[], watch: HuddleWatch | undefined, open: (owner: Agent, pr: PullRequest) => void): ModelEntry[] {
   const pr = huddlePr(team);
   const owner = pr === undefined ? undefined : team.find((agent) => agent.pullRequests.includes(pr));
   if (pr === undefined || owner === undefined) return [];
-  return [{ id: 'huddle-pr', label: prLabel(pr, watch), icon: <GitPullRequest />, hint: pr.title, onSelect: () => open(owner, pr) }];
+  return [{ id: 'huddle-pr', label: prLabel(pr, watch), icon: pr.state === 'merged' ? <GitMerge /> : <GitPullRequest />, hint: pr.title, onSelect: () => open(owner, pr) }];
 }
 
 /** "PR #725 · checks 3 of 7": its checks counted from what its watches last read of it, else in a word. */

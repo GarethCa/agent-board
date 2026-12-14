@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { ContextMenu, type MenuEntry } from '../../ui';
 import { agentMenuEntries } from '../agent-menu';
@@ -91,8 +92,22 @@ export function HuddleMoreMenu({
   const own = agentMenuEntries({ place: 'huddle-pop-up', input: { ...useAgentMenuContext(chat, nodeId, rename), agent: chat } });
   const view = useHuddleView(nodeId);
   const switchView = useSwitchHuddleView(nodeId, chat.sessionId);
-  // Its header's eye opens its Watches, so its ⋯ has no Watches… of its own.
-  const huddle = useHuddleChatMenu(chat, helpers, inTile ? viewRows(view, switchView) : [], own, name, { withWatches: false, ownHeading: helperShown ? `${chat.name} (chat)` : undefined });
+  // Its Watches… opens the sheet under this ⋯, in a pop-up or a window of its own as on its tile.
+  const more = useRef<HTMLButtonElement>(null);
+  const huddle = useHuddleChatMenu(chat, helpers, inTile ? viewRows(view, switchView) : [], own, name, { watchesAt: more, ownHeading: helperShown ? `${chat.name} (chat)` : undefined });
   const entries = [...(drops === undefined ? huddle.entries : withoutRows(huddle.entries, drops)), ...(end.length > 0 ? ['separator' as const, ...end] : [])];
-  return <MoreMenu entries={entries} size="sm" aria-label="More" tooltip="More: its pull request, Run gate, Close huddle…" />;
+  return (
+    <>
+      <MoreMenu
+        ref={more}
+        entries={entries}
+        size="sm"
+        aria-label="More"
+        tooltip="More: its pull request, Watches…, Close huddle…"
+        // Picked, its Watches… leaves the focus in the sheet it opened, not on this button; any other close gives it back.
+        onCloseFocus={(event) => huddle.pickedWatches() && event.preventDefault()}
+      />
+      {huddle.watches}
+    </>
+  );
 }

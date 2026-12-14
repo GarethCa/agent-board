@@ -108,10 +108,13 @@ export async function pinRandomLooks(page: Page): Promise<void> {
       .inbox-prompt-countdown::after { content: '12 s'; visibility: visible; position: absolute; left: 0; top: 0; white-space: nowrap; }`,
   });
   await page.evaluate(() => {
-    // Subagents started together start in either order: perched in the order of their labels, as one run had them.
+    // Subagents started together start in either order: perched in the order of their labels, as one run had them,
+    // after a huddle's helpers, which keep their own order.
     for (const perch of document.querySelectorAll("[data-testid='subagent-perch']")) {
       const label = (child: Element) => child.querySelector('svg')?.getAttribute('aria-label') ?? '';
-      for (const child of [...perch.children].sort((a, b) => label(a).localeCompare(label(b)))) perch.append(child);
+      const subagents = [...perch.children].filter((child) => child.classList.contains('subagent'));
+      const overflow = perch.querySelector(':scope > .subagent-overflow');
+      for (const child of subagents.sort((a, b) => label(a).localeCompare(label(b)))) perch.insertBefore(child, overflow);
     }
     // The time a review round came in is the clock's: drawn as a fixed one.
     for (const when of document.querySelectorAll('.review-round-when')) when.textContent = when.textContent!.replace(/\d{1,2}:\d{2} [AP]M/, '9:41 AM');

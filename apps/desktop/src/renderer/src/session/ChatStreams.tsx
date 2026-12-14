@@ -4,6 +4,7 @@ import type { Agent, MessageSender } from '@agent-board/daemon/protocol';
 import { HarnessMark } from '../board/HarnessMark';
 import { Button } from '../ui';
 import { AgentBubble, AgentMessage, HiddenAgents, useSenderTone } from './AgentMessage';
+import { PressMessage } from './PressMessage';
 import { Markdown } from './Markdown';
 import { chatItems, duration, editCounts, toolKind, toolLine, type ChatItem, type SubagentMessage, type ToolCall } from './chat';
 import type { LiveState } from './chat-live';
@@ -52,7 +53,8 @@ function UserMessage({ text }: { text: string }) {
 
 /** A message the user typed, or one another agent sent, drawn apart. */
 export function SaidMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }) {
-  return item.from === undefined ? <UserMessage text={item.text} /> : <AgentMessage text={item.text} from={item.from} />;
+  if (item.from !== undefined) return <AgentMessage text={item.text} from={item.from} />;
+  return item.press === undefined ? <UserMessage text={item.text} /> : <PressMessage press={item.press} />;
 }
 
 function AssistantMessage({ text }: { text: string }) {
@@ -239,7 +241,7 @@ function RailItem({ item, last }: { item: ChatItem; last: boolean }) {
       return item.from === undefined ? (
         <div className="chat-ev chat-ev-user">
           <span className="chat-dot" data-hollow aria-hidden />
-          <UserMessage text={item.text} />
+          {item.press === undefined ? <UserMessage text={item.text} /> : <PressMessage press={item.press} />}
         </div>
       ) : (
         <RailAgentMessage text={item.text} from={item.from} />

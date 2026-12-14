@@ -45,8 +45,8 @@ function took(run: ClockRun): string {
 
 /**
  * A clock's editor: when it fires (a preset or a cron expression, with its next runs), what it does (messages an
- * agent, or starts a fresh one with a harness, role, model and task, closing it when it finishes), where a fresh
- * agent's result goes, whether it is on, and its runs.
+ * agent, carrying on its conversation or starting it fresh each run, or starts a fresh one with a harness, role, model
+ * and task, closing it when it finishes), where a fresh agent's result goes, whether it is on, and its runs.
  */
 export function ClockDialog({ editing, status, agents, onUpdate, onDelete, onClose }: ClockDialogProps) {
   const existing = 'clockId' in editing ? { id: editing.clockId, data: editing.data } : undefined;
@@ -161,6 +161,23 @@ export function ClockDialog({ editing, status, agents, onUpdate, onDelete, onClo
       <Field label={fresh ? 'Its task' : 'Each run sends it'}>
         <Textarea name="prompt" rows={3} value={clock.prompt} onChange={(event) => change({ prompt: event.target.value })} />
       </Field>
+      {!fresh && (
+        <Fieldset legend="Each run">
+          <Segmented
+            aria-label="Each run"
+            options={[
+              { id: 'carry-on', label: 'Carries on its conversation' },
+              { id: 'fresh', label: 'Starts it fresh' },
+            ]}
+            value={clock.startsFresh === true ? 'fresh' : 'carry-on'}
+            onChange={(each) => change({ startsFresh: each === 'fresh' })}
+          />
+          <Hint>
+            <b>Carries on:</b> it wakes in the conversation it had, so it remembers the last run. <b>Starts it fresh:</b> it
+            wakes in a new conversation in the same tile, worktree and branch. The old one stays in its earlier conversations.
+          </Hint>
+        </Fieldset>
+      )}
       {fresh && (
         <>
           <Checkbox label="Close it when it's finished" checked={clock.fresh.closeWhenDone} onChange={(event) => change({ fresh: { ...clock.fresh, closeWhenDone: event.target.checked } })} />

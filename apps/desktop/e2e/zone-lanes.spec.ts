@@ -75,12 +75,11 @@ test('a zone on shelves keeps a lanes area of its own, sized by its corners, and
     await expect(page.getByTestId('shell-tile')).toHaveCount(1);
     const placed = await storedZone(page);
     expect(placed.lanes, 'its lanes fill it, to begin with').toBeNull();
-    await page.evaluate(async (id) => {
-      const [stored] = await window.agentBoard.zones.list();
-      await window.agentBoard.zones.update(id, { x: stored!.x, y: stored!.y, width: 1400, height: 900 });
-      await window.agentBoard.zones.configure(id, { layoutMode: 'shelves' });
-    }, placed.id);
+    await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'shelves' }), placed.id);
     await expect(zone.getByTestId('shelves')).toHaveCount(1);
+    // Sized as by hand, once on shelves, as picking a layout clears that: else it would shrink to fit its one shelf.
+    await page.evaluate(({ id, x, y }) => window.agentBoard.zones.update(id, { x, y, width: 1400, height: 900, byHand: true }), placed);
+    await expect.poll(async () => storedZone(page)).toMatchObject({ width: 1400, height: 900 });
     await page.getByRole('button', { name: 'Fit View' }).click();
     // Clear of the islands at the window's corners.
     await page.getByRole('button', { name: 'Zoom Out' }).click();

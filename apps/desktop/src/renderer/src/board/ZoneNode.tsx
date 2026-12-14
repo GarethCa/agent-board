@@ -1,5 +1,6 @@
 import { memo, useContext, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { usePrefabs } from '../crews/prefab-store';
+import { useSimulators } from './items/use-simulators';
 import { NodeResizeControl, ResizeControlVariant, type ControlPosition, type Node, type NodeProps } from '@xyflow/react';
 import { Broom, ChevronDown, CircleDot, Ellipsis, GitBranch, Link2, ListPlus, Plus, X } from 'lucide-react';
 import { Chip, EditableName, Menu, useRenaming } from '../ui';
@@ -74,6 +75,11 @@ export type ZoneNodeType = Node<
      * smaller.
      */
     fits?: { width: number; height: number };
+    /**
+     * On shelves or in clusters, the size it is fitted to (`withShelves`): what its layout draws and what stays where it
+     * was put, with its padding. Saved bigger and not sized by hand, it shrinks to it (`overgrownZones`).
+     */
+    fit?: { width: number; height: number };
     /**
      * On shelves or in clusters, while it is selected or being resized (`withShelves`): its lanes area as drawn, relative
      * to it, and the least size its lanes need, which its corner handles go no smaller than.
@@ -362,8 +368,11 @@ function ClassicZone({
   });
   // Its New crew lists the library as it is now, and this zone is drawn only when something of its own changes.
   usePrefabs();
+  // And its New simulator lists Xcode's devices as they are now.
+  const simulators = useSimulators();
   const menu = zoneMenu({
     zone,
+    simulators,
     folded: foldedEntries,
     themeFill: themeFillOpacity(),
     rename: renaming.startSoon,

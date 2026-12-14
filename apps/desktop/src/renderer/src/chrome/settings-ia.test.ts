@@ -86,6 +86,8 @@ describe('the Settings window’s groups', () => {
       'agentsRest',
       // Added since: the model a new intake flow drafter runs on.
       'flowDrafter',
+      // Added since: the kinds of stall flagged of an agent that seems stuck, and after how long.
+      'stuckWatch',
     ];
     const ids = SETTINGS_CONTROLS.map((control) => control.id);
     expect(new Set(ids).size).toBe(ids.length);

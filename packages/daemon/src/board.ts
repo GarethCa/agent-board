@@ -1,4 +1,5 @@
 import { pageFor } from './agent-page.ts';
+import { reviewFor, reviewPullRequest } from './review-page.ts';
 import { pinRefParams, recordFor, recordParams, unpinFor } from './agent-records.ts';
 import type { AgentHost } from './agent-types.ts';
 import type { BoardConnection } from './orchestrator-types.ts';
@@ -19,6 +20,7 @@ import {
   type OrchestratorAction,
   isOrchestratorRole,
   startedByHand,
+  type ReviewPress,
 } from './protocol.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import type { SessionHost } from './sessions.ts';
@@ -186,7 +188,7 @@ export type ActivityLogger = (
  */
 export function boardHandlers<Context extends BoardConnection>(
   options: BoardCallerSources & {
-    agents: Pick<AgentHost, 'setStatus' | 'markFinished' | 'get' | 'flag' | 'clearFlag' | 'alert' | 'rest' | 'records' | 'pages' | 'announce' | 'hasCrew'>;
+    agents: Pick<AgentHost, 'setStatus' | 'markFinished' | 'get' | 'flag' | 'clearFlag' | 'alert' | 'rest' | 'records' | 'pages' | 'reviews' | 'announce' | 'hasCrew'>;
     flowEdges: Pick<FlowEdgeHost, 'handOffExplicitly'>;
     logActivity: ActivityLogger;
     /** Throws unless the agent may name `to` in a hand-off with no edge to it (`OrchestratorHost.checkHandoffTarget`). */
@@ -198,6 +200,8 @@ export function boardHandlers<Context extends BoardConnection>(
     handingOff?(from: string): (to: string) => void;
     /** Asks gh for the agent's pull requests now: one it just recorded may be on a branch gh wasn't asked about. */
     refreshPullRequests?(sessionId: string): Promise<void>;
+    /** The agent answers a press of its review page's button (`ReviewPresses.reply`). */
+    reviewReply(sessionId: string, params: Record<string, unknown>): ReviewPress;
   },
 ): RpcHandlers<BoardMethods, Context> {
   const { agents } = options;
@@ -284,6 +288,32 @@ export function boardHandlers<Context extends BoardConnection>(
       agents.announce(me.sessionId);
       return page;
     },
+    'board.setReview': (params, connection) => {
+      const p = paramsObject(params);
+      const who = caller(p, connection);
+      const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
+      if (me === undefined) throw invalidParams('only an agent writes a review page; this is a shell tile');
+      const { pr, agent, clear, ...rest } = p;
+      const review = Object.fromEntries(Object.entries(rest).filter(([key]) => key !== 'token'));
+      if (agent !== undefined && !namesSelf(agent, me.sessionId, who.tileId, me.name)) {
+        throw invalidParams(`only an agent writes its own review page; ${String(agent)} is not you`);
+      }
+      const key = reviewPullRequest(pr, agents.records.of(me.sessionId));
+      if (clear !== undefined && clear !== false) {
+        if (clear !== true) throw invalidParams('clear must be true or false');
+        if (Object.keys(review).length > 0) throw invalidParams(`clear takes only pr; leave out ${Object.keys(review).join(', ')}`);
+        if (!agents.reviews.clear(me.sessionId, key)) throw invalidParams(`you have no review page of ${key} to clear`);
+        return null;
+      }
+      return agents.reviews.put(me.sessionId, key, reviewFor(me.cwd, review));
+    },
+    'board.reviewReply': (params, connection) => {
+      const p = paramsObject(params);
+      const who = caller(p, connection);
+      const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
+      if (me === undefined) throw invalidParams('only an agent answers a press of its review page; this is a shell tile');
+      return options.reviewReply(me.sessionId, p);
+    },
     'board.needsYou': (params, connection) => {
       const p = paramsObject(params);
       const who = caller(p, connection);
@@ -291,9 +321,13 @@ export function boardHandlers<Context extends BoardConnection>(
       if (me === undefined || !isOwnLiveSession(me, who.sessionId)) {
         throw invalidParams("only a live agent flags for a look, from its own session: not a shell, nor an ended agent's shell");
       }
-      if (optionalBooleanParam(p, 'clear') === true) return agents.clearFlag(me.sessionId);
+      const run = optionalStringParam(p, 'run');
+      if (optionalBooleanParam(p, 'clear') === true) {
+        if (run !== undefined) throw invalidParams('clear takes no run: a command goes with a flag');
+        return agents.clearFlag(me.sessionId);
+      }
       const via = optionalStringParam(p, 'via');
-      return agents.flag(me.sessionId, stringParam(p, 'reason'), via === undefined ? null : viaName(me.sessionId, via));
+      return agents.flag(me.sessionId, stringParam(p, 'reason'), via === undefined ? null : viaName(me.sessionId, via), run === undefined ? {} : { run });
     },
     'board.alert': (params, connection) => {
       const p = paramsObject(params);
@@ -357,4 +391,13 @@ export function boardHandlers<Context extends BoardConnection>(
       return outcomes;
     },
   };
+}
+
+/** Whether `ref` names the calling agent: its session id, its tile id, its name, or its `agent:` short ref. */
+function namesSelf(ref: unknown, sessionId: string, tileId: string, name: string): boolean {
+  if (typeof ref !== 'string') return false;
+  const given = ref.trim();
+  if (given === sessionId || given === tileId || given === name) return true;
+  const short = /^agent:([0-9a-f]{4,})$/i.exec(given);
+  return short !== null && sessionId.toLowerCase().startsWith(short[1]!.toLowerCase());
 }

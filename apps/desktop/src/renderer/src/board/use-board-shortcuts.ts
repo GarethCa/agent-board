@@ -41,6 +41,8 @@ interface BoardShortcutsOptions {
   openCheatSheet(): void;
   /** Arranges the board's zones and loose tiles. */
   arrangeBoard(): void;
+  /** Adds a simulator tile, or flies to the one already showing the device. */
+  addSimulator(): void;
   /** Starts typing in the shape with `nodeId`. */
   typeInShape(nodeId: string): void;
 }
@@ -65,9 +67,10 @@ export function useBoardShortcuts({
   openQuickInsert,
   openCheatSheet,
   arrangeBoard,
+  addSimulator,
   typeInShape,
 }: BoardShortcutsOptions) {
-  // N adds a note at the pointer (K a steps card, Q a queue), or in the middle of the board when the pointer is off it. T, S, Z, A and ` arm the
+  // N adds a note at the pointer (K a steps card, Q a queue; I a simulator, or flies to it), or in the middle of the board when the pointer is off it. T, S, Z, A and ` arm the
   // text, shape, zone, agent and shell tools; Escape puts the armed one down. V selects and moves, B box-selects, H pans.
   // / puts any tool down and opens the shape palette at the pointer. ? opens the cheat sheet. ⇧L arranges the board.
   useEffect(() => {
@@ -90,6 +93,7 @@ export function useBoardShortcuts({
       else if (shortcut.kind === 'connections') cycleConnections();
       else if (shortcut.kind === 'cheatSheet') openCheatSheet();
       else if (shortcut.kind === 'arrangeBoard') arrangeBoard();
+      else if (shortcut.kind === 'simulator') addSimulator();
       else if (shortcut.kind === 'insert') {
         setTool(undefined);
         openQuickInsert(pointer.current);
@@ -98,7 +102,7 @@ export function useBoardShortcuts({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [loaded, setTool, renameRequest, createItem, pointer, boardCentre, screenToFlowPosition, pickMode, cycleConnections, openQuickInsert, openCheatSheet, arrangeBoard]);
+  }, [loaded, setTool, renameRequest, createItem, pointer, boardCentre, screenToFlowPosition, pickMode, cycleConnections, openQuickInsert, openCheatSheet, arrangeBoard, addSimulator]);
 
   // Escape, not typing: puts the armed tool down, even with a menu taking the same press; or else, with the board (or
   // nothing) focused, not a menu or dialog (which close on their own Escape) nor the tile ⌘K gave the focus, collapses

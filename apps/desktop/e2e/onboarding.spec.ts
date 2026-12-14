@@ -253,7 +253,7 @@ test('onboarding can be skipped, stays closed on later launches, and Getting sta
     await finish.getByRole('checkbox').uncheck();
     await finish.getByRole('button', { name: 'Just show me the board' }).click();
     await window.getByRole('button', { name: 'Board menu' }).click();
-    await expect(window.getByRole('button', { name: 'Find a zone or agent' }).or(window.getByLabel('Find a zone or agent'))).toBeVisible();
+    await expect(window.getByRole('button', { name: 'Search boards, zones, agents' }).or(window.getByLabel('Search boards, zones, agents'))).toBeVisible();
     await expect(window.getByRole('button', { name: 'Getting started' })).toHaveCount(0);
   } finally {
     run.github.dispose();

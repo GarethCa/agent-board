@@ -20,7 +20,7 @@ export function CalmTile(props: SimpleTileProps) {
   );
 }
 
-function CalmFaceParts({ agent, face, status, ask, look, head, reviewer, prompt, action, times, repo, extras, crew }: SimpleTileParts<CalmFace>) {
+function CalmFaceParts({ agent, face, status, ask, look, head, reviewer, prompt, action, times, repo, extras }: SimpleTileParts<CalmFace>) {
   const { line } = face;
   return (
     <>
@@ -46,7 +46,6 @@ function CalmFaceParts({ agent, face, status, ask, look, head, reviewer, prompt,
         </span>
         {repo}
         {extras}
-        {crew}
         {action}
       </span>
       <span className="calm-tile-technical" data-testid="tile-technical" data-technical-detail="">

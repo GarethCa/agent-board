@@ -138,7 +138,19 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
     const on = inksOn(fill);
     return on.ink === text && on.muted === muted && on.link === accentInk;
   };
-  const fillShare = pick((fill) => apart(fill) && (dark ? ownInks(fill) : clear(fill))) ?? pick(apart) ?? appShare;
+  // A share no ink can read on (a near-black border's paper, mid-grey) is never picked.
+  const inkable = (fill: string) => {
+    try {
+      inksOn(fill);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const fillShare =
+    pick((fill) => apart(fill) && inkable(fill) && (dark ? ownInks(fill) : clear(fill))) ??
+    pick((fill) => apart(fill) && inkable(fill)) ??
+    appShare;
   set('--agent-note-paper', dark ? 'var(--pressed)' : 'var(--border)');
   const fill = fillAt(fillShare);
   if (fillShare !== appShare) set('--agent-note-fill-mix', `${Math.round(fillShare * 100)}%`);
@@ -156,7 +168,8 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   set('--disabled-edge', mix(p.text, p.tile, 0.1));
   set('--disabled-ink', mix(p.muted, p.tile, 0.55));
   set('--check-edge', mix(p.text, p.tile, 0.3));
-  set('--focus-edge', mix(p.accent, p.tile, 0.55));
+  if (p.focus) set('--focus', p.focus);
+  set('--focus-edge', mix(p.focus ?? p.accent, p.tile, 0.55));
 
   // Inverse: a chip in the text's colour
   const inverseRaised = mix(p.tile, p.text, 0.14);
@@ -168,7 +181,8 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
 
   // Agent states
   const waitingSoft = p.softs?.waiting ?? tint(p.warn);
-  const rateLimitedSoft = tint(p.hues.amber);
+  const limited = p.limited ?? p.hues.amber;
+  const rateLimitedSoft = tint(limited);
   const failedSoft = p.softs?.failed ?? tint(p.fail);
   const scheduledSoft = tint(p.hues.cyan);
   const stoppedSoft = mix(p.text, p.tile, 0.07);
@@ -180,8 +194,8 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   set('--state-waiting-ink', readable(p.inks?.waiting ?? p.warn, [waitingSoft, p.tile, warningSoft]));
   set('--state-waiting-soft', waitingSoft);
   set('--state-idle-soft', idleSoft);
-  set('--state-rate-limited', p.hues.amber);
-  set('--state-rate-limited-ink', readable(p.hues.amber, [rateLimitedSoft, p.tile]));
+  set('--state-rate-limited', limited);
+  set('--state-rate-limited-ink', readable(limited, [rateLimitedSoft, p.tile]));
   set('--state-rate-limited-soft', rateLimitedSoft);
   // A Shelf tile: its band at rest a step under the tile, each quiet word on it nudged to read there; filled in the
   // palette's amber where it wants the user and in its failed red where it is a problem, under an ink that reads on each.
@@ -190,7 +204,7 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   set('--shelf-band-ink', readable(p.muted, [shelfBand]));
   set('--shelf-at-work-ink', readable(accentInk, [shelfBand, p.tile]));
   set('--shelf-done-ink', readable(success, [shelfBand, p.tile]));
-  set('--shelf-limit-ink', readable(p.hues.amber, [shelfBand, p.tile]));
+  set('--shelf-limit-ink', readable(limited, [shelfBand, p.tile]));
   const wants = dark ? p.hues.amber : mix(p.hues.amber, WHITE, 0.6);
   set('--shelf-wants', wants);
   set('--shelf-wants-ink', readable(dark ? p.desk : mix(p.hues.amber, BLACK, 0.3), [wants]));
@@ -205,12 +219,19 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   set('--state-stopped-by-restart', mix(p.muted, p.tile, 0.8));
   set('--state-stopped-by-restart-ink', readable(p.muted, [stoppedSoft, p.tile]));
   set('--state-stopped-by-restart-soft', stoppedSoft);
-  // A paused tile's slate: the palette's blue, greyed.
-  const hibernated = mix(p.hues.blue, p.muted, 0.5);
+  // A paused tile's slate: the palette's own, else its blue, greyed.
+  const hibernated = p.paused ?? mix(p.hues.blue, p.muted, 0.5);
   const hibernatedSoft = tint(hibernated);
   set('--state-hibernated', hibernated);
   set('--state-hibernated-ink', readable(hibernated, [hibernatedSoft, p.tile]));
   set('--state-hibernated-soft', hibernatedSoft);
+  // Done is running's tick unless the palette gives it a colour of its own.
+  if (p.done) {
+    const doneSoft = tint(p.done);
+    set('--state-done', p.done);
+    set('--state-done-ink', readable(p.done, [doneSoft, p.tile]));
+    set('--state-done-soft', doneSoft);
+  }
   set('--state-on-command', readable(p.hues.teal, [onCommandSoft, p.tile]));
   set('--state-on-command-soft', onCommandSoft);
   const ask = mix(p.warn, p.tile, dark ? 0.13 : 0.08);
@@ -234,7 +255,8 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   const paperHue = { yellow: p.hues.amber, orange: p.warn, pink: p.hues.pink, violet: p.hues.violet, blue: p.hues.blue, green: p.ok, grey: p.muted };
   const ink = dark ? p.desk : p.text;
   const papers = STICKY_HUES.map((name) => {
-    const paper = name === 'white' ? (dark ? mix(p.text, p.tile, 0.82) : WHITE) : dark ? mix(paperHue[name], p.text, 0.62) : mix(paperHue[name], WHITE, 0.34);
+    const own = name === 'yellow' || name === 'pink' || name === 'blue' || name === 'green' ? p.stickies?.[name] : undefined;
+    const paper = own ?? (name === 'white' ? (dark ? mix(p.text, p.tile, 0.82) : WHITE) : dark ? mix(paperHue[name], p.text, 0.62) : mix(paperHue[name], WHITE, 0.34));
     set(`--sticky-${name}`, paper);
     set(`--sticky-${name}-ink`, readable(ink, [paper]));
     return paper;

@@ -3,6 +3,7 @@
 // outcome does is not the engine's to know: each kind registers a handler, and a kind with none holds the item.
 import type { Clock } from './clock.ts';
 import { intakeItemInput, trailReason, type IntakeStore } from './intake-flows.ts';
+import { IntakeStepFailed, QUICK_AGENT_WHY } from './intake-step-failed.ts';
 import {
   MAX_INTAKE_NODES,
   MAX_INTAKE_WAITING,
@@ -37,7 +38,10 @@ export interface IntakeDecideContext {
  */
 export interface IntakeDecider {
   decide(node: IntakeDeciderNode, item: IntakeItem, context: IntakeDecideContext): IntakeDecision | Promise<IntakeDecision>;
+  /** How long a step at `node` may take, when that is not the walk's own limit: a model's step sets its own. */
+  timeoutMs?(node: IntakeDeciderNode): number;
 }
+
 
 export interface IntakeOutcomeInput {
   flow: IntakeFlow;
@@ -133,10 +137,10 @@ async function guarded<T>(work: (signal: AbortSignal) => T | Promise<T>, clock: 
 async function decideStep(
   node: IntakeDeciderNode,
   options: IntakeWalkOptions,
-): Promise<{ ok: true; decision: IntakeDecision } | { ok: false; reason: string }> {
+): Promise<{ ok: true; decision: IntakeDecision } | { ok: false; reason: string; cost?: number }> {
   const decider = options.deciders[node.kind];
   if (decider === undefined) return { ok: false, reason: `no ${node.kind} step runs here yet` };
-  const limit = options.stepTimeoutMs ?? INTAKE_STEP_TIMEOUT_MS;
+  const limit = decider.timeoutMs?.(node) ?? options.stepTimeoutMs ?? INTAKE_STEP_TIMEOUT_MS;
   try {
     const decision = await guarded((signal) => decider.decide(node, options.item, { flow: options.flow, signal }), options.clock, limit, options.signal);
     if (decision === null || typeof decision !== 'object' || typeof decision.answer !== 'string' || typeof decision.reason !== 'string') {
@@ -146,7 +150,8 @@ async function decideStep(
     if (cost !== undefined && (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0)) return { ok: false, reason: 'it gave a cost that is no amount' };
     return { ok: true, decision };
   } catch (error) {
-    return { ok: false, reason: message(error) };
+    const spent = error instanceof IntakeStepFailed && typeof error.cost === 'number' && Number.isFinite(error.cost) && error.cost >= 0 ? error.cost : undefined;
+    return { ok: false, reason: message(error), ...(spent === undefined ? {} : { cost: spent }) };
   }
 }
 
@@ -170,7 +175,7 @@ export async function walkIntake(options: IntakeWalkOptions): Promise<IntakeWalk
     const ms = clock.now() - started;
     if (!result.ok) {
       const reason = trailReason(`${node.name} could not decide: ${result.reason}`);
-      options.onStep({ node, answer: null, reason, at: started, ms, cost: null }, null);
+      options.onStep({ node, answer: null, reason, at: started, ms, cost: result.cost ?? null }, null);
       return { kind: 'hold', reason };
     }
     const { answer } = result.decision;
@@ -300,7 +305,15 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
     await finish(onFlow, item, end.kind === 'outcome' ? end.node : null, end.kind === 'outcome' ? lastReason(item.id) : end.reason, signal);
   }
 
-  const lastReason = (itemId: string) => store.steps(itemId).at(-1)?.reason ?? '';
+  /**
+   * Why an item ends where its last step sent it: that step's why, but a quick agent's only as its answer. Its why is
+   * the model's words on the item, which the item could steer, so it stays in the trail, quoted where it is shown.
+   */
+  const lastReason = (itemId: string) => {
+    const last = store.steps(itemId).at(-1);
+    if (last?.kind === 'quickAgent' && last.answer !== null) return `${last.name} answered ${last.answer} (${QUICK_AGENT_WHY})`;
+    return last?.reason ?? '';
+  };
 
   /** Runs the flow's items one after another until none waits, the flow pauses or goes, or the engine stops. */
   async function drain(flowId: string, controller: AbortController) {
@@ -329,7 +342,7 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
    */
   function faulted(flowId: string, itemId: string | undefined, error: unknown) {
     try {
-      // A flow deleted with its zone takes its items as a step ends, which is no fault.
+      // A flow deleted with its flow board takes its items as a step ends, which is no fault.
       if (store.flow(flowId) === undefined) return;
       options.log?.(`intake flow ${flowId} stopped running its items: ${message(error)}`);
       const status = itemId === undefined ? undefined : store.item(itemId)?.status;
@@ -393,11 +406,6 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
     /** Stops running a deleted flow's items. Its run leaves the engine as it settles, so `stop` and `idle` still wait for it. */
     forget(flowId: string) {
       runs.get(flowId)?.controller.abort();
-    },
-    /** Lets go of the steps of flows that went with a removed zone. */
-    onEvent(event: DaemonEvent) {
-      if (event.type !== 'zone.removed') return;
-      for (const [flowId, run] of runs) if (store.flow(flowId) === undefined) run.controller.abort();
     },
     /** Runs every flow with items waiting, those the daemon stopped in the middle of first, and lets old items go each hour. */
     start() {

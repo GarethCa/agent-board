@@ -1,4 +1,5 @@
-import { HAND_OFF_HEAD, type AgentMessageKind, type MessageKind, type MessageSender } from './protocol.ts';
+import { HAND_OFF_HEAD, type AgentMessageKind, type MessageKind, type MessageSender, type PressMessage } from './protocol.ts';
+import { readPress } from './press-message.ts';
 import { cutText } from './text-words.ts';
 
 /**
@@ -21,7 +22,17 @@ const MAX_MARK_NAME = 80;
 /** The most characters of its prompt's first line a clock is named by in its mark. */
 const MAX_CLOCK_NAME = 32;
 
-const MARK = /^⟨(send|reply|hand-off|clock|intake) from ([^⟨⟩\n]+) · ((agent|item|flow):[A-Za-z0-9_-]+)⟩ ?/;
+/**
+ * A mark: its kind, sender's name and ref, then, on a message the board delivers from its outbox, that delivery's key
+ * (`· #k7f3`), which tells one delivery from another of the same words. A mark without a key is read as it always was.
+ */
+const MARK = /^⟨(send|reply|hand-off|clock|intake) from ([^⟨⟩\n]+) · ((agent|item|flow):[A-Za-z0-9_-]+)(?: · #([A-Za-z0-9_-]+))?⟩ ?/;
+
+/** A delivery key as a mark carries it: only the characters the mark reads back. */
+const markKey = (key: string | undefined): string => {
+  const kept = key?.replace(/[^A-Za-z0-9_-]/g, '') ?? '';
+  return kept === '' ? '' : ` · #${kept}`;
+};
 
 /** The kind of ref each kind of mark carries: a clock its item's, an intake flow's item its flow's, a message an agent's. */
 const REF_KINDS: Record<MessageKind, string> = { send: 'agent', reply: 'agent', 'hand-off': 'agent', clock: 'item', intake: 'flow', board: '' };
@@ -47,8 +58,8 @@ const markName = (name: string, none = 'an agent') =>
   name.replace(/[\x00-\x1f\x7f-\x9f⟨⟩]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_MARK_NAME).trim() || none;
 
 /** `text` headed with the mark of `kind` from the agent `name`, ref `ref` (`agent:944e1234`). */
-export function markSender(kind: AgentMessageKind, name: string, ref: string, text: string): string {
-  return `⟨${kind} from ${markName(name)} · ${ref}⟩ ${text}`;
+export function markSender(kind: AgentMessageKind, name: string, ref: string, text: string, key?: string): string {
+  return `⟨${kind} from ${markName(name)} · ${ref}${markKey(key)}⟩ ${text}`;
 }
 
 /** What a clock is called where no name is given it: its prompt's first words, as its mark carries them. */
@@ -100,15 +111,21 @@ export function ownLeadingMark(params: unknown, text: string): string {
  * The sender a user message's mark names, and its text without the mark. A hand-off's payload is read from its head
  * (`Hand-off from impl (its plan.md): `) as `payload`; the head, and a send's closing line on who it is from
  * (`[agent-board] From …`), stay in the text until the chat says so itself. A clock's mark names it, and a message led
- * by `[agent-board]` is the board's, without its lead. A message with neither is the user's, as it was. The mark may lie inside a block Claude folded, of all or the start of a long message: an agent's message is
+ * by `[agent-board]` is the board's, without its lead, unless it is a press of a review page's button (`readPress`):
+ * the user's, with `press`. A message with neither is the user's, as it was. The mark may lie inside a block Claude folded, of all or the start of a long message: an agent's message is
  * read whole, with no wrapper left in it, however Claude took it in.
  */
-export function readSender(text: string): { text: string; from?: MessageSender } {
+export function readSender(text: string): { text: string; from?: MessageSender; key?: string; press?: PressMessage } {
   const unwrapped = text.replace(PASTED_BLOCK, '$2');
   const plain = unwrapped === text ? text : unwrapped.trimStart();
   const mark = MARK.exec(plain);
-  if (mark === null) return plain.startsWith(BOARD_LEAD) ? { text: plain.slice(BOARD_LEAD.length), from: BOARD } : { text };
-  const [whole, kind, name, ref, refKind] = mark as unknown as [string, MessageKind, string, string, string];
+  if (mark === null) {
+    // A press of a review page's button is led as the board's notices are, but the user made it: theirs, not the board's.
+    const press = readPress(plain);
+    if (press !== undefined) return { text: plain, press };
+    return plain.startsWith(BOARD_LEAD) ? { text: plain.slice(BOARD_LEAD.length), from: BOARD } : { text };
+  }
+  const [whole, kind, name, ref, refKind, key] = mark as unknown as [string, MessageKind, string, string, string, string | undefined];
   // A clock's ref is its item's, a flow's its flow's, an agent's message an agent's: a mark that mixes them is no one's.
   if (REF_KINDS[kind] !== refKind) return { text };
   const body = plain.slice(whole.length);
@@ -116,7 +133,7 @@ export function readSender(text: string): { text: string; from?: MessageSender }
   // Found by its shape, not the mark's name: a name the mark had to clean (brackets, a long one) is the head's as it was.
   const head = kind === 'hand-off' ? HAND_OFF_HEAD.exec(body) : null;
   if (head !== null) from.payload = head[1];
-  return { text: body, from };
+  return { text: body, from, ...(key === undefined ? {} : { key }) };
 }
 
 /**

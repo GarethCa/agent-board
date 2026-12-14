@@ -6,7 +6,7 @@ vi.mock('../board/items/shapes/recents', () => ({ useRecentShapes: () => ['recta
 
 import type { LibraryPrefab } from '@agent-board/daemon/protocol';
 import type { Submenu } from '../ui';
-import { CreateToolbar, type CreateToolbarProps } from './CreateToolbar';
+import { CreateToolbar, keepEntries, type CreateToolbarProps } from './CreateToolbar';
 import { crewMenu } from '../board/menu-model';
 
 const noop = () => undefined;
@@ -19,6 +19,7 @@ const props: CreateToolbarProps = {
   onSteps: noop,
   onQueue: noop,
   onTodo: noop,
+  onSimulator: noop,
   ghostSize: { width: 256, height: 120 },
   onDropTool: noop,
 };
@@ -54,5 +55,22 @@ describe('New crew, in Simplified’s ▾ beside New agent', () => {
     expect(menu.entries.map((entry) => (entry === 'separator' ? '—' : 'heading' in entry ? `# ${entry.heading}` : entry.label))).toEqual(['# Your prefabs', 'Reviewer', '—', '# Built in', 'Huddle', '—', 'Library…']);
     for (const entry of menu.entries) if (typeof entry === 'object' && 'onSelect' in entry) entry.onSelect();
     expect(picked).toEqual(['Reviewer', 'Huddle', null]);
+  });
+});
+
+describe('More to add', () => {
+  it('lists steps, a queue and a to-do list, then a simulator under a line, with its key I', () => {
+    const added: string[] = [];
+    const entries = keepEntries({
+      onSteps: () => added.push('steps'),
+      onQueue: () => added.push('queue'),
+      onTodo: () => added.push('todo'),
+      onSimulator: () => added.push('simulator'),
+    });
+    expect(entries.map((entry) => (entry === 'separator' ? '—' : 'label' in entry ? entry.label : '?'))).toEqual(['Steps', 'Queue', 'To-do list', '—', 'Simulator']);
+    const simulator = entries.at(-1);
+    expect(simulator).toMatchObject({ hint: 'An iPhone or iPad, live on the board', shortcut: 'I' });
+    if (typeof simulator === 'object' && 'onSelect' in simulator) simulator.onSelect();
+    expect(added).toEqual(['simulator']);
   });
 });

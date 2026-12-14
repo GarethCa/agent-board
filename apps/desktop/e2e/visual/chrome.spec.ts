@@ -594,8 +594,9 @@ test('the board menu with a dozen zones in a short window stays inside it and sc
 
 /**
  * The top-left island names the board shown, with nothing needing you: an amber board with a default repo (its dot's
- * letter dark, the repo as a chip), then a long name, cut short. At 1280 px, and in a 1440 px window, where Classic has
- * room for the mark and the chip. Shot as the top row alone, so the toolbar's place beside the island is in the picture.
+ * letter dark, the repo as a chip), then a long name, cut short. At 1280 px, where Classic keeps the mark but gives up
+ * the chip and Find's hint, and in a 1440 px window, where it has room for both. Shot as the top row alone, so the
+ * toolbar's place beside the island is in the picture.
  */
 for (const { label, theme, design, width, suffix } of [
   { label: 'Classic, light', theme: 'light', design: 'classic', width: VIEWPORT.width, suffix: '' },
@@ -616,7 +617,7 @@ for (const { label, theme, design, width, suffix } of [
       const [board] = await window.evaluate(() => globalThis.window.agentBoard.boards.list());
       const topRow = async (shot: string) => {
         // The board menu's folds go in their order, none skipped.
-        const order = ['hint', 'mark', 'name', 'title', 'caret'];
+        const order = ['repo', 'hint', 'mark', 'name', 'title', 'caret'];
         const folds = ((await window.locator('.board').getAttribute('data-folds')) ?? '').split(' ').filter((token) => order.includes(token));
         expect.soft(folds, `${shot}: ${folds.join(' ')}`).toEqual(order.slice(0, folds.length));
         await window.mouse.move(width - 4, VIEWPORT.height / 2);
@@ -645,7 +646,8 @@ for (const { label, theme, design, width, suffix } of [
 /**
  * The board menu's Boards section, drawn open in the gallery: the board shown ticked, counts of the agents that need
  * you, a muted board's count grey with its bell off, a paused board, a long name cut short, then New board and All
- * boards. Beside it a board's settings sheet with a default repo and folder, each with its ×.
+ * boards. Then the same searched, with only the board it finds and no grip. Beside them a board's settings sheet with a
+ * default repo and folder, each with its ×.
  */
 for (const { theme, suffix } of THEMES) {
   test(`the Boards section in the board menu, and a board's settings sheet, ${theme}`, async () => {
@@ -655,8 +657,13 @@ for (const { theme, suffix } of THEMES) {
     try {
       const gallery = window.getByTestId('boards-gallery');
       await gallery.scrollIntoViewIfNeeded();
-      await expect(gallery.getByTestId('board-row')).toHaveCount(5);
-      await expect(gallery.locator('[data-testid="board-row"][data-current="true"]')).toContainText('Payments');
+      const menu = gallery.getByRole('dialog', { name: 'Board menu', exact: true });
+      await expect(menu.getByTestId('board-row')).toHaveCount(5);
+      const searched = gallery.getByRole('dialog', { name: 'Board menu, searched' });
+      await expect(searched.getByTestId('board-row')).toHaveCount(1);
+      await expect(searched.getByTestId('board-row')).toContainText('Payments');
+      await expect(searched.getByTestId('board-row')).toHaveAttribute('draggable', 'false');
+      await expect(menu.locator('[data-testid="board-row"][data-current="true"]')).toContainText('Payments');
       await expect(gallery.locator('[data-testid="board-row"][data-muted="true"]')).toContainText('Docs');
       await expect(gallery.getByRole('button', { name: 'No default folder' })).toBeVisible();
       await expect(gallery.getByTestId('board-settings-repo').nth(1)).toHaveText('None');
@@ -703,6 +710,68 @@ for (const { theme, suffix } of THEMES) {
       await removeDataDir(dataDir);
     }
   });
+}
+
+/**
+ * New board, drawn open in the gallery: as it opens (no name, no repo, empty, the next colour no board has), and filled
+ * in (a repo picked, its own name typed, starting from a crew prefab).
+ */
+for (const { theme, suffix } of THEMES) {
+  test(`the New board dialog, ${theme}`, async () => {
+    needsBaselines(`new-board${suffix}`);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('new-board-gallery'));
+    try {
+      const gallery = window.getByTestId('new-board-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      const [opened, filled] = [gallery.getByTestId('new-board').first(), gallery.getByTestId('new-board').last()];
+      await expect(opened.getByTestId('new-board-repo')).toHaveText('None');
+      await expect(opened.getByRole('button', { name: 'Make board' })).toBeDisabled();
+      await expect(filled.getByTestId('new-board-name')).toHaveValue('Website');
+      await expect(filled.getByTestId('new-board-prefab')).toHaveValue('Implementer + reviewer');
+      await expect(filled.getByRole('button', { name: 'Make board' })).toBeEnabled();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`new-board${suffix}.png`, SHOT);
+    } finally {
+      await app.close().catch(() => {});
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
+/**
+ * Pause board, drawn in the gallery: its confirm for a busy board (agents that pause now, mid-turn and waiting on you,
+ * clocks that hold) and for a quiet one, then the paused board's bar and the top bar's Paused pill. Under Classic and
+ * Simplified, in both themes.
+ */
+for (const { theme, suffix: themed } of THEMES) {
+  for (const design of ['classic', 'simplified'] as const) {
+    const suffix = `${design === 'simplified' ? '-simplified' : ''}${themed}`;
+    test(`Pause board's confirm, the paused bar and the Paused pill, ${design}, ${theme}`, async () => {
+      needsBaselines(`pause-board${suffix}`);
+      const dataDir = tempDataDir();
+      const { app, window } = await launchGallery(dataDir, theme, undefined, { design }, gallerySection('pause-board-gallery'));
+      try {
+        const gallery = window.getByTestId('pause-board-gallery');
+        await gallery.scrollIntoViewIfNeeded();
+        const [busy, quiet] = [gallery.getByTestId('pause-board').first(), gallery.getByTestId('pause-board').last()];
+        await expect(busy.getByTestId('pause-board-agents')).toContainText('3 agents pause now.');
+        await expect(busy.getByTestId('pause-board-clocks')).toContainText('2 clocks hold.');
+        await expect(quiet.getByTestId('pause-board-agents')).toHaveText('No agent is awake on it.');
+        await expect(gallery.getByTestId('paused-bar')).toContainText('Board paused · 4 resting · 2 clocks held');
+        await expect(gallery.getByTestId('board-paused-pill')).toHaveText('Paused');
+        await pinFonts(window);
+        await ignorePointer(window);
+        await settle(window);
+        await expect.soft(gallery).toHaveScreenshot(`pause-board${suffix}.png`, SHOT);
+      } finally {
+        await app.close().catch(() => {});
+        await removeDataDir(dataDir);
+      }
+    });
+  }
 }
 
 /**

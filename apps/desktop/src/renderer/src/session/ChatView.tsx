@@ -11,6 +11,7 @@ import { stillFollowing } from './chat-follow';
 import { ChatSettingContext, MessageText, useChatSetting, type ChatSetting } from './chat-parts';
 import { useChatStyle, type ChatStyle } from './chat-style';
 import { ChatLiveLine, ChatStream, LiveCard, RailLive } from './ChatStreams';
+import { useReviewPages } from './PressMessage';
 import { TimelineLive, TimelineRail } from './TimelineRail';
 import { sentLabel, sentMessages, settle, useSentMessages, type SentMessage } from './sent-messages';
 import { useLiveAgents } from './use-live-board';
@@ -100,9 +101,12 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
   const captainHat = useSimplified();
   const senderRefs = useMemo(() => [...new Set(items.flatMap((item) => (item.kind === 'user' && item.from ? [item.from.ref] : [])))], [items]);
   const onShowAgents = useCallback(() => setIncludeAgents(sessionId, true), [sessionId]);
+  // What its presses of review page buttons were on: the pages are read only once the chat shows one.
+  const holdsPresses = useMemo(() => items.some((item) => item.kind === 'user' && item.press !== undefined), [items]);
+  const reviewPages = useReviewPages(sessionId, holdsPresses);
   const setting = useMemo<ChatSetting>(
-    () => ({ style, harness, sessionId, onOpenLink, onOpenPlan, runs: runs.mode, toggled, onToggle, atWork, liveCallId: standsAt, captainHat, onShowAgents }),
-    [style, harness, sessionId, onOpenLink, onOpenPlan, runs.mode, toggled, onToggle, atWork, standsAt, captainHat, onShowAgents],
+    () => ({ style, harness, sessionId, onOpenLink, onOpenPlan, runs: runs.mode, toggled, onToggle, atWork, liveCallId: standsAt, captainHat, onShowAgents, reviewPages }),
+    [style, harness, sessionId, onOpenLink, onOpenPlan, runs.mode, toggled, onToggle, atWork, standsAt, captainHat, onShowAgents, reviewPages],
   );
 
   // Follows the conversation while the reader is at its end; leaves them be while they read back.

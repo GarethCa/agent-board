@@ -227,8 +227,10 @@ export function crewCardModel(data: CrewCardData, agents: readonly Agent[], show
     ...(builder !== undefined && pr !== undefined ? { pullRequest: { pr, sessionId: builder.sessionId } } : {}),
     agents: new Set([crew.builder, ...crew.reviewers.map((reviewer) => reviewer.sessionId)].filter((sessionId) => agent(sessionId) !== undefined)).size,
   } satisfies Partial<CrewCardModel>;
-  const inRounds = `done in ${plural(crew.round, 'round')}`;
-  const stoppedIn = `stopped in round ${crew.round}`;
+  // A graph with no loop has no rounds to count: its card draws no round line.
+  const loops = crew.roundLimit > 0;
+  const inRounds = loops ? `done in ${plural(crew.round, 'round')}` : '';
+  const stoppedIn = loops ? `stopped in round ${crew.round}` : '';
 
   if (crew.stopped === 'ready-to-merge') {
     const approving = nowReviewing.length === 1 ? `${memberName(nowReviewing[0]!.member)} approves` : nowReviewing.length === 2 ? 'Both reviewers approve' : `All ${nowReviewing.length} reviewers approve`;
@@ -283,7 +285,7 @@ export function crewCardModel(data: CrewCardData, agents: readonly Agent[], show
   }
 
   // Running. The round's reviewers that didn't start hold it up first: no one is there to ask anything.
-  const paused = `paused in round ${crew.round}`;
+  const paused = loops ? `paused in round ${crew.round}` : '';
   if (data.startFailed) {
     return {
       ...base,
@@ -319,6 +321,6 @@ export function crewCardModel(data: CrewCardData, agents: readonly Agent[], show
       : crew.round > 1
         ? `${reviews} went to ${builderName} (round ${crew.round})`
         : `Started from ${crew.prefab}`;
-  const rounds = `round ${crew.round} of ${crew.roundLimit}`;
-  return { ...base, tone: 'running', label: null, roundText: feeds === undefined ? rounds : `run ${feeds.runs + 1} · ${rounds}`, last: `${at === '' ? '' : `${at} `}${last}` };
+  const roundText = [...(feeds === undefined ? [] : [`run ${feeds.runs + 1}`]), ...(loops ? [`round ${crew.round} of ${crew.roundLimit}`] : [])].join(' · ');
+  return { ...base, tone: 'running', label: null, roundText, last: `${at === '' ? '' : `${at} `}${last}` };
 }

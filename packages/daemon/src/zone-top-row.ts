@@ -118,21 +118,48 @@ export function tilesTop(row: Pick<TopRow, 'bottom'>, spacing: ArrangeSpacing): 
   return row.bottom === null ? grid.origin.y : Math.max(grid.origin.y, row.bottom + grid.gaps.lane);
 }
 
-/** Where a new item of `size` goes in a zone whose row holds `row` (in order): after the ones already there. */
-export function nextTopRowSpot(row: readonly (Size & { id: string })[], size: Size, zoneWidth: number, spacing: ArrangeSpacing): Point {
-  const NEW = '\u0000new';
-  return topRow([...row, { id: NEW, ...size }], zoneWidth, spacing).positions.get(NEW)!;
-}
-
 /** The grid of a zone at `spacing` whose top row is `row`: its first row of tiles moved down under it (`tilesTop`). */
 export function gridUnder(row: Pick<TopRow, 'bottom'>, spacing: ArrangeSpacing): ZoneGrid {
   const grid = zoneGrid(spacing);
   return { ...grid, origin: { x: grid.origin.x, y: tilesTop(row, spacing) } };
 }
 
-/** The grid `zone`'s tiles are slotted on: its own, its first row under its top row as its `items` lie in it. */
+/** Which of a zone's items its top row steps past: for `rowObstacles`, those that stay; every one not in the row by default. */
+export interface ObstacleOptions extends RowOptions {
+  /** Whether an item not in the row stays where it is while the row is laid out; one that moves out of its way is no obstacle. */
+  stays?: (item: BoardItem) => boolean;
+}
+
+/**
+ * What `zone`'s top row steps past (`topRow`'s `obstacles`): its `items` not in the row (`inTopRow`, by `options`) that
+ * stay where they are, as a sticky, shape or text the user put along the top, or an item dragged out of the row or
+ * turned; each as the upright box it takes up.
+ */
+export function rowObstacles(zone: RowZone, items: readonly BoardItem[], { stays = () => true, ...options }: ObstacleOptions = {}): Rect[] {
+  return items.filter((item) => item.zoneId === zone.id && !inTopRow(zone, item, options) && stays(item)).map(({ x, y, width, height, rotation }) => rotatedBounds({ x, y, width, height }, rotation));
+}
+
+/** How `zoneTopRow` lays a zone's row out: at a width other than the zone's, from an origin inside it, with more items after. */
+export interface ZoneRowOptions extends ObstacleOptions {
+  width?: number;
+  /** Where the row's frame starts in the zone (a lanes area's corner): what stays in it is read from there. */
+  origin?: Point;
+  /** Items that go after the zone's own, as a new one. */
+  then?: readonly (Size & { id: string })[];
+}
+
+/**
+ * `zone`'s top row as its `items` lie in it: its row items (`rowItemsOf`), then `then`, laid out (`topRow`) stepping past
+ * what stays where it is (`rowObstacles`), as an arrange lays it out. With nothing in the way, as `topRow` alone.
+ */
+export function zoneTopRow(zone: RowZone & Pick<Zone, 'width' | 'spacing'>, items: readonly BoardItem[], { width = zone.width, origin = { x: 0, y: 0 }, then = [], ...options }: ZoneRowOptions = {}): TopRow {
+  const obstacles = rowObstacles(zone, items, options).map((rect) => ({ ...rect, x: rect.x - origin.x, y: rect.y - origin.y }));
+  return topRow([...rowItemsOf(zone, items, options), ...then], width, zone.spacing, obstacles);
+}
+
+/** The grid `zone`'s tiles are slotted on: its own, its first row under its top row as its `items` lie in it (`zoneTopRow`). */
 export function zoneTileGrid(zone: RowZone & Pick<Zone, 'width' | 'spacing'>, items: readonly BoardItem[]): ZoneGrid {
-  return gridUnder(topRow(rowItemsOf(zone, items), zone.width, zone.spacing), zone.spacing);
+  return gridUnder(zoneTopRow(zone, items), zone.spacing);
 }
 
 /**
@@ -155,14 +182,16 @@ export interface NewRowItem {
 
 /**
  * Where a new clock, queue or to-do list of `size` goes in `zone`: after the ones already in its top row, as its `items`
- * lie in it (`rowItemsOf`), the row put in order first. Undefined in a zone its Spine rule lays out, which places it
- * itself.
+ * lie in it (`rowItemsOf`), the row put in order first, stepping past what stays where it is (`zoneTopRow`). In a Free
+ * zone, what isn't in the row moves down out of its way (`rowItemPlan`) but the items the user dragged; elsewhere it all
+ * stays. Undefined in a zone its Spine rule lays out, which places it itself.
  */
-export function newRowItem(zone: RowZone & Pick<Zone, 'width' | 'spacing' | 'layoutRule'>, items: readonly BoardItem[], size: Size): NewRowItem | undefined {
+export function newRowItem(zone: RowZone & Pick<Zone, 'width' | 'spacing' | 'layoutMode' | 'layoutRule'>, items: readonly BoardItem[], size: Size): NewRowItem | undefined {
   if (zone.layoutRule === 'spine') return undefined;
   const NEW = '\u0000new';
   const inRow = rowItemsOf(zone, items);
-  const row = topRow([...inRow, { id: NEW, ...size }], zone.width, zone.spacing);
+  const stays = shiftsDown(zone) ? (item: BoardItem) => item.data.placedByHand === true : undefined;
+  const row = zoneTopRow(zone, items, { then: [{ id: NEW, ...size }], ...(stays === undefined ? {} : { stays }) });
   const moved = new Map<string, Point>();
   for (const item of inRow) {
     const at = row.positions.get(item.id)!;
@@ -170,6 +199,9 @@ export function newRowItem(zone: RowZone & Pick<Zone, 'width' | 'spacing' | 'lay
   }
   return { at: row.positions.get(NEW)!, moved, row };
 }
+
+/** Whether a new row item moves what else `zone` holds down clear of its row (`rowItemPlan`): a Free zone with no rule. */
+const shiftsDown = (zone: Pick<Zone, 'layoutMode' | 'layoutRule'>): boolean => zone.layoutMode === 'free' && zone.layoutRule === 'off';
 
 /** What a new clock, queue or to-do list in a zone's top row moves: by id, where each goes, and the zone's height after. */
 export interface RowItemPlan {
@@ -194,7 +226,7 @@ export function rowItemPlan(
   const made = newRowItem(zone, items, size);
   if (made === undefined) return undefined;
   const plan = { at: made.at, items: new Map(made.moved), tiles: new Map<string, Point>(), height: zone.height };
-  if (zone.layoutMode !== 'free' || zone.layoutRule !== 'off') return plan;
+  if (!shiftsDown(zone)) return plan;
   const others = items.filter((item) => item.zoneId === zone.id && !inTopRow(zone, item) && item.data.placedByHand !== true);
   const rects = [...others.map((item) => rotatedBounds(item, item.rotation)), ...tiles.map((tile) => sizedFootprint(tile, tile))];
   const shift = rowShift(made.row, zone.spacing, rects);

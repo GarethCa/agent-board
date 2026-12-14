@@ -94,7 +94,10 @@ describe('what is true now', () => {
     expect(now('waiting', { workCategory: { ...inReview, category: 'waiting-on-others', label: 'Legal' }, pullRequests: [] })).toBe('Waits on Legal');
     expect(now('waiting', { workCategory: { ...inReview, category: 'blocked', label: 'No API key' } })).toBe('Blocked · No API key');
     expect(tileNow(base('rate-limited'), 'waiting')).toBe('Waits on its usage limit');
-    expect(tileNow(base('scheduled'), 'waiting')).toBe(`Wakes ${whenLabel(new Date(base('scheduled').schedule!.nextRunAt!), new Date())}`);
+    const wakes = `Wakes ${whenLabel(new Date(base('scheduled').schedule!.nextRunAt!), new Date())}`;
+    expect(tileNow(base('scheduled'), 'waiting')).toBe(`${wakes} · carries on`);
+    const fresh = { ...base('scheduled'), schedule: { ...base('scheduled').schedule!, startsFresh: true } };
+    expect(tileNow(fresh, 'waiting')).toBe(`${wakes} · fresh start`);
     expect(tileNow(base('scheduled', { schedule: null }), 'waiting')).toBe('Waits on its next run');
   });
 

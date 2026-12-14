@@ -1,15 +1,17 @@
 import { isAbsolute, join, relative } from 'node:path';
 import { existsSync } from 'node:fs';
 import { createAgentPageStore } from './agent-page.ts';
+import { createReviewPageStore } from './review-page.ts';
 import { createAgentRecordStore, guessedDocOf, recordHandlers } from './agent-records.ts';
 import { runGit } from './git.ts';
 import { stateAfterExit } from './claude-state.ts';
-import { CONTINUE_LINE, createAgentLifecycle, NO_CONVERSATION_NOTICE } from './agent-lifecycle.ts';
+import { CONTINUE_LINE, createAgentLifecycle, NO_CONVERSATION_NOTICE, onlyUserClears } from './agent-lifecycle.ts';
 import { isClosed } from './board-layout.ts';
 import { systemClock } from './clock.ts';
 import { createComposerWatch } from './codex-screen.ts';
 import { createAgentSpawns, issueColumns } from './agent-spawns.ts';
-import { createDeliveries, type KeptWaiting, type UnsentSent, type WaitingStore } from './deliveries.ts';
+import { createDeliveries, type UnsentSent } from './deliveries.ts';
+import { clockOfKey, createOutbox } from './outbox.ts';
 import { readSender } from './sender-marker.ts';
 import { refOf } from './crew-flags.ts';
 import { draftLine, sendTrail } from './send-log.ts';
@@ -34,6 +36,7 @@ import { answerProblem, ASKING_PERMISSION_HOLD_MS, createPermissionHolds, prompt
 import {
   AGENT_ERROR,
   DEFAULT_REVIEW_CAP,
+  DEFAULT_STUCK_WATCH,
   EFFORTS,
   effortRefusal,
   INTERRUPT_KEY,
@@ -53,6 +56,7 @@ import {
   MAX_STATUS_LENGTH,
   statusLine,
   type Agent,
+  type StuckKind,
   type AgentCharacter,
   type AgentWorkCategory,
   type WorkCategory,
@@ -82,6 +86,7 @@ import { folderPath, repoZoneOf } from './repo-zone.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import type { SessionHost } from './sessions.ts';
 import { createBackgroundCommands } from './background-commands.ts';
+import { createStuckWatch, type Stall } from './stuck-watch.ts';
 import { promptsIn } from './transcript-adapters.ts';
 import {
   createQuietTurns,
@@ -103,6 +108,7 @@ import { stateClock } from './state-since.ts';
 import { createTranscriptReader } from './transcripts.ts';
 import { sameBoardCheck } from './boards.ts';
 import { moveParams, optionalPlaceParam, saveMove, tilePosition, zoneIdParam } from './tile-position.ts';
+import type { RunStart } from './schedules.ts';
 import type { ConversationRow, AgentHostOptions, AdoptSpec, StatusUpdate, AgentHost, RemovedOrchestrator, AgentRow, BranchReviewRow, ZoneRow } from './agent-types.ts';
 export type { AgentHostOptions, AdoptSpec, StatusUpdate, AgentHost, RemovedOrchestrator, AgentRow, BranchReviewRow, ZoneRow };
 import { inGroupFolder } from './zones.ts';
@@ -194,6 +200,21 @@ function characterOf(
     setBy: row.character_set_by,
   };
   return characterLive(character, now) ? character : null;
+}
+
+/**
+ * A flag's command (`AgentFlag.run`) as kept: trimmed, one shell line of at most `MAX_FLAG_LENGTH`, and no control
+ * characters, which would act unseen once the user pastes it into a terminal.
+ */
+function flagCommand(run: string): string {
+  const command = run.trim();
+  if (command === '') throw invalidParams('the command to run must not be blank');
+  if (/[\r\n]/.test(command)) throw invalidParams('the command to run is one shell line: give one command, joined with && if need be');
+  // Control and format characters (C0, C1, bidi and zero-width ones), and the Unicode line breaks: once pasted into a
+  // terminal they act, or hide what the command says, unseen.
+  if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(command)) throw invalidParams('the command to run must hold no control or invisible characters');
+  if (command.length > MAX_FLAG_LENGTH) throw invalidParams(`the command to run is ${command.length} characters; at most ${MAX_FLAG_LENGTH}`);
+  return command;
 }
 
 /** The states of an agent at work in a turn, which only a hook (or an interrupt) ends. */
@@ -343,6 +364,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
   const subagents = createSubagentStore();
   const records = createAgentRecordStore(db);
   const pages = createAgentPageStore(db);
+  const reviews = createReviewPageStore(db, options.broadcast);
   /**
    * The final message of each agent's last finished turn (its Stop's `last_assistant_message`), which a manual edge
    * sends. Unlike its last message (`hookStates`) a new prompt keeps it: it is still the last finished turn's. Kept in
@@ -400,11 +422,13 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     const reason = `${folding.base}${also}`.slice(0, MAX_FLAG_LENGTH);
     // One that carries a flag only the user may answer goes to the user with it.
     const forUser = folding.toLead !== true || folding.replaced?.forUser === true;
-    return { id: folding.id, reason, at: folding.at, via: null, forUser, ...(folding.keepsEnded ? { keepsEnded: true } : {}) };
+    // The command the flag it stands in place of asks the user to run still waits on them.
+    const run = folding.replaced?.run;
+    return { id: folding.id, reason, at: folding.at, via: null, forUser, ...(folding.keepsEnded ? { keepsEnded: true } : {}), ...(run === undefined ? {} : { run }) };
   };
   /** The agent's foldings now: what was never delivered to it, and what sits unsent at its prompt. */
   const foldingsOf = (sessionId: string): Folding[] =>
-    [undelivered.get(sessionId), notSentFlags.get(sessionId)].filter((folding): folding is Folding => folding !== undefined);
+    [undelivered.get(sessionId), notSentFlags.get(sessionId), stuckFlags.get(sessionId)].filter((folding): folding is Folding => folding !== undefined);
   /**
    * Shows `folding` as it is now, if it stands, and in every other folding that stands in place of it, so none keeps
    * an old copy of it.
@@ -589,6 +613,27 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
   let lastAlertId = 0;
   /** Per agent, the flag that says what was typed at its prompt was never sent (`flagNotSent`, a `Folding`). */
   const notSentFlags = new Map<string, Folding>();
+  /**
+   * Per agent, the stuck watch's flag (a `Folding`): a stall of its, until it moves again. It reaches whoever its own
+   * flag would.
+   */
+  const stuckFlags = new Map<string, Folding & { kind: StuckKind }>();
+  /** Flags a stall of the agent's, in place of the stuck flag it had: a flag of its own goes on in its reason. */
+  const raiseStuck = (sessionId: string, kind: StuckKind, reason: string) => {
+    const before = stuckFlags.get(sessionId);
+    const folding = Object.assign(raiseFolding(sessionId, before, reason, false, { toLead: true }), { kind });
+    stuckFlags.set(sessionId, folding);
+    if (before !== undefined) unfold(sessionId, before.id, foldedFlag(folding));
+    announce(sessionId);
+  };
+  /** Takes down the agent's stuck flag: it moved again. */
+  const lowerStuck = (sessionId: string) => {
+    const before = stuckFlags.get(sessionId);
+    if (before === undefined) return;
+    stuckFlags.delete(sessionId);
+    lowerFolding(sessionId, before);
+    announce(sessionId);
+  };
   // What was never delivered before the daemon last closed is flagged again, as it was: once every folding's state is
   // declared, as raising one reads them all (`foldingsOf`).
   const keptUndelivered = Map.groupBy(
@@ -650,6 +695,17 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     }
   >();
   type FirstPrompt = typeof firstPrompts extends Map<string, infer Entry> ? Entry : never;
+  /**
+   * Whether the agent's flag stays until what it says is answered, whatever the user looks at or dismisses: Claude's
+   * trust screen until it is answered, what was never delivered until it is resent or cleared, and what sits unsent at
+   * its prompt until it is sent or cleared.
+   */
+  const flagStays = (sessionId: string): boolean => {
+    const kept = flags.get(sessionId);
+    if (kept === undefined) return false;
+    const entry = firstPrompts.get(sessionId);
+    return (entry?.trust === true && kept.id === entry.flagId) || kept.keepsEnded === true || kept.id === notSentFlags.get(sessionId)?.id;
+  };
   const settleFirstPrompt = (sessionId: string, ready: boolean) => {
     const entry = firstPrompts.get(sessionId);
     if (entry === undefined) return;
@@ -895,40 +951,47 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
         .map((row) => ({ sessionId: row.session_id, harness: row.harness })),
     pidOf: (sessionId) => sessions.list().find((session) => session.id === sessionId && session.endedAt === null)?.pid,
     changed: (sessionId) => announce(sessionId),
+    ended: (sessionId, run) => stuckWatch.runEnded(sessionId, run),
     pollMs: options.backgroundPollMs,
     log: options.log,
     hookShimPath: options.hookShimPath,
   });
-  const insertWaiting = db.prepare(
-    'INSERT INTO waiting_messages (session_id, text, from_session_id, about_session_id, lost, at) VALUES (?, ?, ?, ?, ?, ?)',
-  );
-  const deleteWaiting = db.prepare('DELETE FROM waiting_messages WHERE id = ?');
-  const selectWaiting = db.prepare('SELECT id, session_id, text, from_session_id, about_session_id, lost FROM waiting_messages ORDER BY id');
-  /** Where what waits for an agent's turn to end is kept, so a restart types it once the agent is resumed. */
-  const waitingStore: WaitingStore = {
-    add: (sessionId, { text, from, about, lost }) =>
-      Number(insertWaiting.run(sessionId, text, from ?? null, about ?? null, lost ?? null, new Date().toISOString()).lastInsertRowid),
-    remove: (id) => void deleteWaiting.run(id),
-    all: () =>
-      (
-        selectWaiting.all() as unknown as {
-          id: number;
-          session_id: string;
-          text: string;
-          from_session_id: string | null;
-          about_session_id: string | null;
-          lost: number | null;
-        }[]
-      ).map(
-        (row): KeptWaiting => ({
-          id: row.id,
+  /**
+   * The stuck watch: an agent that stalled mid-turn, a prompt left waiting, or a run that ended unseen, flagged to whoever
+   * its own flag would reach. It only ever tells: it never nudges, answers or restarts the agent.
+   */
+  const stuckWatch = createStuckWatch({
+    clock,
+    settings: () => options.stuckWatch?.() ?? DEFAULT_STUCK_WATCH,
+    agents: () =>
+      (selectAll.all() as unknown as AgentRow[])
+        .filter((row) => row.ended_at === null)
+        .map((row) => ({
           sessionId: row.session_id,
-          text: row.text,
-          ...(row.from_session_id === null ? {} : { from: row.from_session_id }),
-          ...(row.about_session_id === null ? {} : { about: row.about_session_id }),
-          ...(row.lost === null ? {} : { lost: row.lost }),
-        }),
-      ),
+          harness: row.harness,
+          state: row.state,
+          transcriptPath: row.transcript_path,
+          permissions: permissions.prompts(row.session_id),
+          led: led(row) !== null,
+        })),
+    showsIdlePrompt: async (sessionId) => {
+      const lines = await sessions.screenLines(sessionId).catch(() => null);
+      return lines !== null && showsIdlePrompt(lines);
+    },
+    transcriptSize: transcriptSizeSync,
+    raise: (sessionId, stall: Stall) => raiseStuck(sessionId, stall.kind, stall.reason),
+    lower: lowerStuck,
+  });
+  /** Where every message the board delivers to an agent is kept until delivered, so a restart neither loses nor repeats it. */
+  const outbox = createOutbox(db);
+  /**
+   * Agents a fresh start is ending and starting again (`wakeFresh`): ended meanwhile, they are being woken. Nothing else
+   * wakes them, types at them or restarts them until it is done, so it never ends up a wake in their old conversation.
+   */
+  const wakingFresh = new Set<string>();
+  /** Refuses what would start or restart the agent while a fresh start of it is under way. */
+  const refuseWhileFresh = (sessionId: string, name: string) => {
+    if (wakingFresh.has(sessionId)) throw invalidParams(`${name} is being started fresh`, 'it is being started fresh');
   };
   const deliveries = createDeliveries({
     write: (sessionId, data) => sessions.write(sessionId, data),
@@ -936,6 +999,17 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     requireAgent: (sessionId) => requireAgent(sessionId),
     whyNotReady: hookStates.whyNotReady,
     wake: (row, prompt, why, codexSessionId) => lifecycle.wake(row, prompt, why, codexSessionId),
+    wakeFresh: (sessionId, prompt, why) =>
+      host.wakeFresh(sessionId, why, prompt, true).then(
+        (): RunStart => ({ started: true }),
+        (error: unknown): RunStart => ({
+          started: false,
+          reason: error instanceof RpcMethodError && error.reason !== undefined ? error.reason : (error as Error).message,
+          ...(onlyUserClears(error) ? { askUser: true } : {}),
+        }),
+      ),
+    startingFresh: (sessionId) => wakingFresh.has(sessionId),
+    wakeHeld: (sessionId, key) => options.wakeHeld?.(sessionId, key),
     pausing: (sessionId) => lifecycle.pausing(sessionId),
     promptNow(sessionId) {
       const row = getRow(sessionId);
@@ -952,7 +1026,17 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       if (row === undefined || path === null || start === undefined) return undefined;
       return () => readTranscriptFromSync(path, start).flatMap((line) => promptsIn(row.harness, line));
     },
-    waiting: waitingStore,
+    transcriptMark(sessionId) {
+      const path = getRow(sessionId)?.transcript_path ?? null;
+      const at = path === null ? undefined : transcriptSizeSync(path);
+      return path === null || at === undefined ? undefined : { path, at };
+    },
+    promptsSince(sessionId, mark) {
+      const row = getRow(sessionId);
+      if (row === undefined || transcriptSizeSync(mark.path) === undefined) return undefined;
+      return readTranscriptFromSync(mark.path, mark.at).flatMap((line) => promptsIn(row.harness, line));
+    },
+    waiting: outbox,
     notSent: (sessionId, what, why, inTerminal) => flagNotSent(sessionId, what, why, inTerminal),
     log: options.log,
     // Its waits are the terminal's, in real time: never the schedules' clock, which tests drive by hand.
@@ -1092,6 +1176,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
         settleFirstPrompt(sessionId, false);
         notSentFlags.delete(sessionId);
         undelivered.delete(sessionId);
+        stuckFlags.delete(sessionId);
+        stuckWatch.forget(sessionId);
         flags.delete(sessionId);
         alerts.delete(sessionId);
         lastBanners.delete(sessionId);
@@ -1164,8 +1250,14 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
   const flagOf = (row: AgentRow): AgentFlag | null => {
     const kept = flags.get(row.session_id);
     if (kept === undefined || (row.ended_at !== null && kept.keepsEnded !== true)) return null;
-    const { id, reason, at, via, forUser } = kept;
-    return { id, reason, at, via, to: forUser !== true && led(row) !== null ? 'orchestrator' : 'user' };
+    const { id, reason, at, via, forUser, run } = kept;
+    return { id, reason, at, via, to: forUser !== true && led(row) !== null ? 'orchestrator' : 'user', ...(run === undefined ? {} : { run }) };
+  };
+
+  /** Since when the agent's oldest kept message has waited, and why: nothing while none waits. */
+  const messageWaitOf = (sessionId: string): Pick<Agent, 'messageWait'> => {
+    const since = deliveries.waitingSince(sessionId);
+    return since === undefined ? {} : { messageWait: { since: new Date(since).toISOString(), why: deliveries.waitingWhy(sessionId) ?? null } };
   };
 
   const toAgent = (row: AgentRow): Agent => {
@@ -1320,7 +1412,9 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       trustFolder: live && firstPrompts.get(row.session_id)?.trust === true ? row.cwd : null,
       trustedByZone: row.trusted_by_zone === 1,
       queuedUntilUp: live ? deliveries.queuedUntilUp(row.session_id) : 0,
-      messagesWaiting: live ? deliveries.waitingAfterTurn(row.session_id) : 0,
+      // Kept for its next session too, while it is ended or paused: shown, never hidden.
+      messagesWaiting: deliveries.waitingAfterTurn(row.session_id),
+      ...messageWaitOf(row.session_id),
       undelivered: undelivered.get(row.session_id)?.items ?? [],
     };
   };
@@ -1612,6 +1706,30 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       .catch((error: unknown) => options.log(`agent ${sessionId} rested, and its pause failed: ${(error as Error).message}`));
   };
 
+  /** Starts the ended agent again (`lifecycle.resume`): woken, it rests no more; a resume refused leaves it resting. */
+  const resumeNow = async (sessionId: string, why: string, force: boolean, fresh?: { prompt?: string }, quiet?: boolean): Promise<Agent> => {
+    const woken = await lifecycle.resume(sessionId, why, force, fresh, quiet);
+    if (!restedWith.delete(sessionId)) return woken;
+    stopResting(sessionId);
+    return get(sessionId) ?? woken;
+  };
+  /** Pauses the agent now, or refuses as `pause` says (`AgentHost.pause`). */
+  const pauseNow = (sessionId: string, by: string | null, why: string, fold: string | undefined): Promise<Agent> => {
+    const agent = requireAgent(sessionId);
+    const row = getRow(sessionId)!;
+    // One not up yet with no first prompt and nothing queued loses nothing: its wait for its session is all it holds.
+    const notUp = deliveries.whyNotUp(sessionId);
+    const holdsNothing = notUp !== undefined && firstPrompts.get(sessionId)?.prompt === undefined && deliveries.queuedUntilUp(sessionId) === 0;
+    const refusal =
+      pauseRefusal(agent) ??
+      (lifecycle.pausing(sessionId) === undefined ? undefined : 'it is already being paused') ??
+      (deliveries.unsent(sessionId) === undefined ? undefined : 'a message typed at its prompt was never sent') ??
+      (holdsNothing ? undefined : (notUp ?? (deliveries.busy(sessionId) ? 'a message is being sent to it: wait for its turn' : undefined))) ??
+      hookStates.whyNotReady(row, true);
+    if (refusal !== undefined) throw invalidParams(`${agent.name} can't be paused: ${refusal}`, refusal);
+    return lifecycle.hibernate(sessionId, by, why, fold ?? null);
+  };
+
   const host: AgentHost = {
     nextName: spawns.nextName,
 
@@ -1626,6 +1744,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       const row = getRow(sessionId);
       if (row === undefined) throw invalidParams(`no agent being started as ${sessionId}`);
       if (row.ended_at === null || !hookStates.startFailed(sessionId)) throw invalidParams(`${row.name} did not fail to start`);
+      refuseWhileFresh(sessionId, row.name);
       // The same first message as it was started with: its role's template and issue too, not only its task.
       const first = spawns.firstMessage(sessionId) ?? (row.description || undefined);
       // Woken as Wake wakes it, never over a shell its pane dropped into that runs something; a reviewer too.
@@ -1687,13 +1806,16 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     answer: deliveries.answer,
     sendTrail: (sessionId, chars) => sendTrail(options.log, sessionId, chars),
     queueAfterTurn: deliveries.queueAfterTurn,
+    deliveryOf: (key, sessionId) => outbox.state(key, sessionId),
     dropNotices: deliveries.dropNotices,
     deliverAfterTurn: deliveries.deliverAfterTurn,
+    retryHeld: deliveries.retryHeld,
+    keepsRun: (sessionId, clockId) => outbox.all().some((kept) => kept.sessionId === sessionId && clockOfKey(kept.key) === clockId),
     userTyping: deliveries.userTyping,
 
     runScheduled: deliveries.runScheduled,
 
-    isWaking: (sessionId) => lifecycle.isWaking(sessionId),
+    isWaking: (sessionId) => lifecycle.isWaking(sessionId) || wakingFresh.has(sessionId),
 
     deliver: deliveries.deliver,
     tell: deliveries.tell,
@@ -1725,6 +1847,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
 
     async resendUndelivered(sessionId) {
       const agent = requireAgent(sessionId);
+      refuseWhileFresh(sessionId, agent.name);
       const items = dropUndelivered(sessionId);
       if (items.length === 0) throw invalidParams(`${agent.name} has nothing undelivered to resend`);
       announce(sessionId);
@@ -1819,19 +1942,14 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     stop: lifecycle.stop,
 
     pause(sessionId, by, why, fold) {
-      const agent = requireAgent(sessionId);
-      const row = getRow(sessionId)!;
-      // One not up yet with no first prompt and nothing queued loses nothing: its wait for its session is all it holds.
-      const notUp = deliveries.whyNotUp(sessionId);
-      const holdsNothing = notUp !== undefined && firstPrompts.get(sessionId)?.prompt === undefined && deliveries.queuedUntilUp(sessionId) === 0;
-      const refusal =
-        pauseRefusal(agent) ??
-        (lifecycle.pausing(sessionId) === undefined ? undefined : 'it is already being paused') ??
-        (deliveries.unsent(sessionId) === undefined ? undefined : 'a message typed at its prompt was never sent') ??
-        (holdsNothing ? undefined : (notUp ?? (deliveries.busy(sessionId) ? 'a message is being sent to it: wait for its turn' : undefined))) ??
-        hookStates.whyNotReady(row, true);
-      if (refusal !== undefined) throw invalidParams(`${agent.name} can't be paused: ${refusal}`, refusal);
-      return lifecycle.hibernate(sessionId, by, why, fold ?? null);
+      requireAgent(sessionId);
+      // Just after its turn ends, an agent shows none of the commands its hooks named until the process table is read
+      // again, and a pause would end them with its session: one with any is read first. Any other waits only for the read
+      // its turn's end started, if still under way (which finds the commands no hook names, Codex's), else is paused at
+      // once, so a message sent in the same moment is held for its wake, not typed.
+      const read = backgroundCommands.hasRecorded(sessionId) ? backgroundCommands.refresh() : backgroundCommands.underWay();
+      if (read !== undefined) return read.then(() => pauseNow(sessionId, by, why, fold));
+      return pauseNow(sessionId, by, why, fold);
     },
 
     rest(sessionId, line) {
@@ -1859,16 +1977,45 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     pausing: (sessionId) => lifecycle.pausing(sessionId),
 
     async resume(sessionId, why, force, fresh, quiet) {
-      const woken = await lifecycle.resume(sessionId, why, force, fresh, quiet);
-      // Woken, it rests no more; a resume refused leaves it resting.
-      if (!restedWith.delete(sessionId)) return woken;
-      stopResting(sessionId);
-      return get(sessionId) ?? woken;
+      refuseWhileFresh(sessionId, requireAgent(sessionId).name);
+      return resumeNow(sessionId, why, force, fresh, quiet);
+    },
+
+    async wakeFresh(sessionId, why, prompt, live = false) {
+      const agent = requireAgent(sessionId);
+      if (agent.endedAt === null && !live && agent.state !== 'scheduled') throw invalidParams(`${agent.name} is still running`, 'it is still running');
+      refuseWhileFresh(sessionId, agent.name);
+      if (lifecycle.isWaking(sessionId)) throw invalidParams(`${agent.name} is being started`, 'it is being started');
+      // Refused before anything is stopped, as a restart with new launch settings is: a stop the new start then refused
+      // would only end it. What resume refuses of an ended one (its shell) stops nothing, so it is left to resume.
+      const wasLive = agent.endedAt === null;
+      const refusal =
+        agent.reviewOf !== null && (wasLive || (agent.state !== 'stopped-by-restart' && agent.state !== 'hibernated'))
+          ? wasLive
+            ? 'it is a reviewer in its round, which a fresh start would end'
+            : 'it is a reviewer whose round is over'
+          : agent.shellHarness !== null
+            ? `${agent.shellHarness} is running in its shell: exit it first`
+            : lifecycle.launchRefusal(sessionId);
+      if (refusal !== undefined) throw invalidParams(`${agent.name} can't be started fresh: ${refusal}`, refusal);
+      // Ended between its stop and its new start: what watches it ending (its clock's run) hears it is being woken.
+      wakingFresh.add(sessionId);
+      try {
+        if (wasLive) await lifecycle.stop(sessionId, `a fresh start, for ${why}`);
+        // An orchestrator keeps its crew, its clocks and its edges: its new conversation is pointed at its handover.
+        const handover = host.hasCrew(sessionId) ? guessedDocOf(agent.worktree) : null;
+        const first = prompt ?? (agent.description === '' ? undefined : agent.description);
+        const withHandover = handover === null ? first : [first, `Your handover from your last conversation: ${handover}`].filter(Boolean).join('\n\n');
+        return await resumeNow(sessionId, why, false, { prompt: withHandover });
+      } finally {
+        wakingFresh.delete(sessionId);
+      }
     },
 
     async restartWith(sessionId, launchSettings, why, force, fresh, { midTurn = false, keepEnv = [] as string[] } = {}) {
       const row = requireRow(sessionId);
       const agent = requireAgent(sessionId);
+      refuseWhileFresh(sessionId, agent.name);
       // Refused before anything is stored or stopped: a stop the restart then refused would only end it.
       const live = agent.endedAt === null;
       const working = live && isWorking(agent);
@@ -2029,12 +2176,9 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
 
     markSeen(sessionId, opened = false) {
       const row = requireRow(sessionId);
-      // Claude's trust screen stays flagged until it is answered, what was never delivered until it is resent or
-      // cleared, and what sits unsent at its prompt until it is sent or cleared: looking at any answers nothing.
-      const entry = firstPrompts.get(sessionId);
-      const kept = flags.get(sessionId);
-      const stays =
-        kept !== undefined && ((entry?.trust === true && kept.id === entry.flagId) || kept.keepsEnded === true || kept.id === notSentFlags.get(sessionId)?.id);
+      // Looking answers no stall either: the stuck watch's flag goes once the agent moves, or is cleared or dismissed.
+      const stuck = stuckFlags.get(sessionId);
+      const stays = flagStays(sessionId) || (stuck !== undefined && flags.get(sessionId)?.id === stuck.id);
       // Opened, what it said is done is read. A touch or a focus is not: the alert shows in the inbox, not in its session.
       const unalerted = opened && alerts.delete(sessionId);
       const unflagged = stays ? false : flags.delete(sessionId);
@@ -2064,16 +2208,24 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       return announced(sessionId);
     },
 
-    flag(sessionId, reason, via, forUser) {
+    flag(sessionId, reason, via, { forUser, run } = {}) {
       const row = requireRow(sessionId);
       if (row.ended_at !== null) throw invalidParams(`${row.name} has ended`);
       const text = oneLine(reason);
       if (text === '') throw invalidParams('say why you need a look: the reason must not be blank');
       if (text.length > MAX_FLAG_LENGTH) throw invalidParams(`the reason is ${text.length} characters; at most ${MAX_FLAG_LENGTH}`);
+      const command = run === undefined ? undefined : flagCommand(run);
       // Its new flag stands in place of its last, which a folding may still carry: none puts that one back.
       const earlier = underFoldings(sessionId);
       if (earlier !== undefined) unfold(sessionId, earlier.id, undefined);
-      flags.set(sessionId, { id: ++lastFlagId, reason: text, at: new Date().toISOString(), via, ...(forUser === true ? { forUser } : {}) });
+      flags.set(sessionId, {
+        id: ++lastFlagId,
+        reason: text,
+        at: new Date().toISOString(),
+        via,
+        ...(forUser === true ? { forUser } : {}),
+        ...(command === undefined ? {} : { run: command }),
+      });
       return announced(sessionId);
     },
 
@@ -2081,6 +2233,12 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       requireRow(sessionId);
       const shown = flags.get(sessionId);
       if (shown === undefined) return get(sessionId)!;
+      // A stuck flag is told once: cleared, it goes, and the same stall is not flagged again.
+      if (shown.id === stuckFlags.get(sessionId)?.id) {
+        lowerStuck(sessionId);
+        options.onFlagCleared?.(sessionId);
+        return get(sessionId)!;
+      }
       // A folding stays while its condition holds: what goes is the flag it stands in place of, if any. Otherwise the
       // flag goes, and the foldings it stood in place of stand again.
       if (foldingsOf(sessionId).some((folding) => folding.id === shown.id)) {
@@ -2092,6 +2250,18 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       const cleared = announced(sessionId);
       options.onFlagCleared?.(sessionId);
       return cleared;
+    },
+
+    dismissFlag(sessionId, flagId) {
+      const row = requireRow(sessionId);
+      const shown = get(sessionId)!.flag;
+      // A flag gone or replaced since the user saw it is not the one they dismissed.
+      if (shown === null || shown.id !== flagId) return get(sessionId)!;
+      if (flagStays(sessionId)) throw invalidParams(`${row.name}'s flag goes once answered: ${shown.reason}`);
+      // What stays is ruled out above, so the flag shown is the agent's own, and it goes.
+      const dismissed = host.clearFlag(sessionId);
+      options.log(`${row.name} (${sessionId}): its flag "${shown.reason}" was dismissed by you; the agent is not told`);
+      return dismissed;
     },
 
     async setEffort(sessionId, effort) {
@@ -2298,6 +2468,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       }
       // Before its state is saved, so the turn's end already shows what it left running.
       backgroundCommands.onHook(sessionId, payload);
+      stuckWatch.onHook(sessionId, payload);
       const reply = hookStates.onHook(row, payload, signal);
       // Its session is up, its state saved as at its prompt: its first prompt is typed there now. Only on its start:
       // another hook, or a `SessionStart` after a compaction (which can come mid-turn), is of a turn the user began by
@@ -2336,6 +2507,9 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       quietTurns.stopped(session.id);
       settleFirstPrompt(session.id, false);
       backgroundCommands.forget(session.id);
+      stuckWatch.forget(session.id);
+      // A stall ends with its session.
+      stuckFlags.delete(session.id);
       // What it printed last, as it ended, is why its start failed.
       if (hookStates.startFailed(session.id)) startupLines.now(session.id);
       deliveries.ended(session.id, session.stoppedByRestart);
@@ -2372,6 +2546,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     announce,
     records,
     pages,
+    reviews,
 
     waitChanged(sessionId, began) {
       if (began) updateSeen.run(0, sessionId);
@@ -2388,6 +2563,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       deliveries.close();
       transcripts.close();
       backgroundCommands.close();
+      stuckWatch.stop();
       lifecycle.close();
       permissions.close();
       for (const cancel of characterLapses.values()) cancel();
@@ -2493,6 +2669,8 @@ export function agentHandlers<Context>(
     'agent.resume': (params) => {
       const p = paramsObject(params);
       if (p.force !== undefined && typeof p.force !== 'boolean') throw invalidParams('force must be a boolean');
+      if (p.fresh !== undefined && typeof p.fresh !== 'boolean') throw invalidParams('fresh must be a boolean');
+      if (p.fresh === true) return agents.wakeFresh(stringParam(p, 'sessionId'), "the app's Wake fresh");
       return agents.resume(stringParam(p, 'sessionId'), "the app's agent.resume", p.force === true);
     },
     'agent.restartWith': (params) => {
@@ -2552,6 +2730,11 @@ export function agentHandlers<Context>(
     'agent.markSeen': (params) => {
       const object = paramsObject(params);
       return agents.markSeen(stringParam(object, 'sessionId'), optionalBooleanParam(object, 'opened') === true);
+    },
+    'agent.dismissFlag': (params) => {
+      const p = paramsObject(params);
+      if (typeof p.flagId !== 'number' || !Number.isInteger(p.flagId)) throw invalidParams('flagId must be an integer');
+      return agents.dismissFlag(stringParam(p, 'sessionId'), p.flagId);
     },
     'agent.setEffort': (params) => {
       const p = paramsObject(params);

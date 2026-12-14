@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_TILE_SIZE, EXPANDED_TILE_SIZE, overlaps, PERCH_ROOM, SPACING_GAPS, zoneGrid } from '../src/board-layout.ts';
+import { AGENT_TILE_SIZE, EXPANDED_TILE_SIZE, overlaps, PERCH_ROOM, rotatedBounds, SPACING_GAPS, zoneGrid } from '../src/board-layout.ts';
 import { ARRANGE_SPACINGS, placementsOf } from '../src/protocol.ts';
 import type { BoardItem } from '../src/protocol.ts';
-import { gridUnder, inTopRow, newRowItem, oneLineWidth, rowItemPlan, zoneTileGrid, nextTopRowSpot, rowItemsOf, rowShift, tilesTop, topRow, topRowGap } from '../src/zone-top-row.ts';
+import { gridUnder, inTopRow, newRowItem, oneLineWidth, rowItemPlan, rowObstacles, zoneTileGrid, zoneTopRow, rowItemsOf, rowShift, tilesTop, topRow, topRowGap } from '../src/zone-top-row.ts';
 
 /** The gap between a Normal zone's top-row items. */
 const TOP_ROW_GAP = topRowGap('normal');
@@ -223,27 +223,6 @@ describe('tilesTop', () => {
   });
 });
 
-describe('nextTopRowSpot', () => {
-  it('puts a new item after the ones already in the row', () => {
-    const { padding } = SPACING_GAPS.normal;
-    const row = [
-      { id: 'a', ...CLOCK },
-      { id: 'b', ...QUEUE },
-    ];
-    expect(nextTopRowSpot(row, TODO, 2000, 'normal')).toEqual({ x: padding + CLOCK.width + QUEUE.width + 2 * TOP_ROW_GAP, y: padding });
-  });
-
-  it('starts the row with the first one', () => {
-    const { padding } = SPACING_GAPS.roomy;
-    expect(nextTopRowSpot([], CLOCK, 2000, 'roomy')).toEqual({ x: padding, y: padding });
-  });
-
-  it('wraps a new one that would pass the zone\'s right edge', () => {
-    const { padding } = SPACING_GAPS.normal;
-    expect(nextTopRowSpot([{ id: 'a', ...CLOCK }], CLOCK, 2 * padding + CLOCK.width + 50, 'normal')).toEqual({ x: padding, y: padding + CLOCK.height + TOP_ROW_GAP });
-  });
-});
-
 const item = (over: Partial<BoardItem>): BoardItem => ({
   id: 'i',
   kind: 'clock',
@@ -323,7 +302,61 @@ describe('gridUnder', () => {
   });
 });
 
+/** A sticky the user put along a zone's top edge, where its row's second item would go. */
+const STICKY = { x: 300, y: 10, width: 200, height: 200 };
+const sticky = (over: Partial<BoardItem> = {}) => item({ id: 'sticky', kind: 'sticky', ...STICKY, ...over });
+/** Whether nothing in `row`, as `items` size it, lands on `rect`. */
+const clearOf = (row: { positions: Map<string, { x: number; y: number }> }, items: readonly BoardItem[], rect: { x: number; y: number; width: number; height: number }) =>
+  [...row.positions].every(([id, at]) => {
+    const each = items.find((one) => one.id === id)!;
+    return !overlaps({ ...at, width: each.width, height: each.height }, rect);
+  });
+
+describe('rowObstacles', () => {
+  it("is the zone's items not in its row, at the upright box a turned one takes up", () => {
+    const items = [item({ id: 'c' }), sticky(), item({ id: 'turned', x: 600, rotation: 90 }), item({ id: 'away', kind: 'sticky', zoneId: 'y' })];
+    expect(rowObstacles(ZONE, items)).toEqual([STICKY, rotatedBounds({ x: 600, y: 0, ...CLOCK }, 90)]);
+  });
+
+  it('leaves out one dragged out of the row for a Tidy, which takes it back, and those that do not stay', () => {
+    const dragged = item({ id: 'd', data: { placedByHand: true } });
+    expect(rowObstacles(ZONE, [dragged])).toHaveLength(1);
+    expect(rowObstacles(ZONE, [dragged], { tidy: true })).toEqual([]);
+    expect(rowObstacles(ZONE, [sticky()], { stays: () => false })).toEqual([]);
+  });
+});
+
+describe('zoneTopRow', () => {
+  const zone = { ...ZONE, width: 1200, spacing: 'normal' as const };
+  const items = [item({ id: 'c' }), item({ id: 'q', kind: 'queue', ...QUEUE, createdAt: '2026-12-01T10:01:00.000Z' })];
+
+  it('steps past a sticky the user put along the top, as an arrange lays the row out', () => {
+    const row = zoneTopRow(zone, [...items, sticky()]);
+    expect(row).toEqual(topRow([{ id: 'c', ...CLOCK }, { id: 'q', ...QUEUE }], 1200, 'normal', [STICKY]));
+    expect(clearOf(row, items, STICKY)).toBe(true);
+  });
+
+  it('lays out as topRow alone with nothing in the way', () => {
+    expect(zoneTopRow(zone, items)).toEqual(topRow([{ id: 'c', ...CLOCK }, { id: 'q', ...QUEUE }], 1200, 'normal'));
+  });
+
+  it('reads what stays from its origin, at the width given', () => {
+    const origin = { x: 100, y: 50 };
+    const row = zoneTopRow(zone, [...items, sticky({ x: STICKY.x + origin.x, y: STICKY.y + origin.y })], { width: 900, origin });
+    expect(row).toEqual(topRow([{ id: 'c', ...CLOCK }, { id: 'q', ...QUEUE }], 900, 'normal', [STICKY]));
+  });
+});
+
 describe('zoneTileGrid', () => {
+  it('slots the tiles under the row as it steps past a sticky along the top', () => {
+    const zone = { ...ZONE, width: 700, spacing: 'normal' as const };
+    const items = [item({ id: 'c' }), item({ id: 'q', kind: 'queue', ...QUEUE, createdAt: '2026-12-01T10:01:00.000Z' }), sticky()];
+    // At 700 wide the queue, stepped past the sticky, wraps to a second line: the tiles start under that.
+    const row = topRow([{ id: 'c', ...CLOCK }, { id: 'q', ...QUEUE }], 700, 'normal', [STICKY]);
+    expect(row.bottom).toBeGreaterThan(topRow([{ id: 'c', ...CLOCK }, { id: 'q', ...QUEUE }], 700, 'normal').bottom!);
+    expect(zoneTileGrid(zone, items)).toEqual(gridUnder(row, 'normal'));
+  });
+
   it("slots a zone's new tiles under its top row, laid out as its row items go", () => {
     const items = [item({ id: 'q', kind: 'queue', ...QUEUE }), item({ id: 'c', x: 900, y: 600 }), item({ id: 'away', zoneId: 'y', height: 900 })];
     const zone = { ...ZONE, width: 1200, spacing: 'normal' as const };
@@ -354,7 +387,7 @@ describe('rowShift', () => {
 });
 
 describe('newRowItem', () => {
-  const zone = { ...ZONE, width: 1200, spacing: 'normal' as const, layoutRule: 'off' as const };
+  const zone = { ...ZONE, width: 1200, spacing: 'normal' as const, layoutMode: 'free' as const, layoutRule: 'off' as const };
   const { padding } = SPACING_GAPS.normal;
 
   it("puts a new one after the zone's row as its items lie in it, and moves the row's items back into it", () => {
@@ -364,13 +397,27 @@ describe('newRowItem', () => {
       item({ id: 'dragged', data: { placedByHand: true }, x: 900, y: 600 }),
     ];
     const made = newRowItem(zone, items, CLOCK)!;
-    expect(made.at).toEqual(nextTopRowSpot([{ id: 'q', ...QUEUE }], CLOCK, 1200, 'normal'));
+    expect(made.at).toEqual({ x: padding + QUEUE.width + TOP_ROW_GAP, y: padding });
     expect(made.moved).toEqual(new Map([['q', { x: padding, y: padding }]]));
     expect(made.row.bottom).toBe(padding + Math.max(QUEUE.height, CLOCK.height));
   });
 
   it('moves nothing already in its place', () => {
     expect(newRowItem(zone, [item({ id: 'q', kind: 'queue', ...QUEUE, x: padding, y: padding })], CLOCK)!.moved.size).toBe(0);
+  });
+
+  it("steps past a sticky the user put along the top, and leaves the row's items where an arrange stepped them past it", () => {
+    const items = [item({ id: 'c' }), sticky()];
+    const laid = topRow([{ id: 'c', ...CLOCK }], 1200, 'normal', [STICKY]).positions.get('c')!;
+    const arranged = [item({ id: 'c', ...laid }), sticky()];
+    for (const layoutMode of ['shelves', 'clusters'] as const) {
+      const made = newRowItem({ ...zone, layoutMode }, arranged, QUEUE)!;
+      expect(made.moved.size).toBe(0);
+      expect(overlaps({ ...made.at, ...QUEUE }, STICKY)).toBe(false);
+      expect(made.at.x).toBeGreaterThanOrEqual(STICKY.x + STICKY.width);
+    }
+    // In a Lanes zone of a Free one too.
+    expect(newRowItem({ ...zone, layoutRule: 'lanes' }, items, QUEUE)!.at.x).toBeGreaterThanOrEqual(STICKY.x + STICKY.width);
   });
 
   it('puts one in a Lanes zone in its row too, and none in a Spine zone, which lays itself out', () => {
@@ -400,6 +447,18 @@ describe('rowItemPlan', () => {
     expect(rowItemPlan({ ...zone, layoutMode: 'shelves' }, [], [tile], CLOCK)!.tiles.size).toBe(0);
     expect(rowItemPlan({ ...zone, layoutRule: 'lanes' }, [], [tile], CLOCK)!.tiles.size).toBe(0);
     expect(rowItemPlan({ ...zone, layoutRule: 'spine' }, [], [tile], CLOCK)).toBeUndefined();
+  });
+
+  it('steps past a sticky the user dragged along the top of a Free zone, which stays, and moves one never dragged down', () => {
+    const dragged = sticky({ data: { placedByHand: true } });
+    const items = [item({ id: 'c', x: 600, y: 400 }), dragged];
+    const plan = rowItemPlan(zone, items, [], QUEUE)!;
+    expect(plan.items.get('sticky')).toBeUndefined();
+    expect(overlaps({ ...plan.at, ...QUEUE }, STICKY)).toBe(false);
+    expect(overlaps({ ...plan.items.get('c')!, ...CLOCK }, STICKY)).toBe(false);
+    const moved = rowItemPlan(zone, [item({ id: 'c', x: 600, y: 400 }), sticky()], [], QUEUE)!;
+    expect(moved.items.get('sticky')!.y).toBeGreaterThan(STICKY.y);
+    expect(moved.at).toEqual({ x: padding + CLOCK.width + TOP_ROW_GAP, y: padding });
   });
 
   it('moves a clock its zone places in the sidebar down with the rest, not into the row', () => {

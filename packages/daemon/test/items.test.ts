@@ -323,3 +323,24 @@ describe('stage boards', () => {
     await expect(client.call('item.update', { id: second.id, zoneId: zone.id })).rejects.toThrow(/already has a stage board/);
   });
 });
+
+describe('simulator tiles', () => {
+  const tile = (data: Record<string, unknown>): CreateItemParams => ({ kind: 'simulator', zoneId: null, x: 0, y: 0, width: 260, height: 520, data });
+  const device = { udid: '5A1C-0001', deviceName: 'iPhone 17 Pro' };
+
+  it('keeps which device it shows: its udid and name', async () => {
+    const client = await connectTestClient(await startTestDaemon());
+    expect((await client.call('item.create', tile(device))).data).toEqual(device);
+  });
+
+  it('keeps a tile with no device yet, its udid and name empty', async () => {
+    const client = await connectTestClient(await startTestDaemon());
+    expect((await client.call('item.create', tile({ udid: '', deviceName: '' }))).data).toEqual({ udid: '', deviceName: '' });
+  });
+
+  it('refuses a udid or device name that is not a string', async () => {
+    const client = await connectTestClient(await startTestDaemon());
+    await expect(client.call('item.create', tile({ ...device, udid: 7 }))).rejects.toThrow(/simulator tile's udid/);
+    await expect(client.call('item.create', tile({ udid: device.udid }))).rejects.toThrow(/simulator tile's deviceName/);
+  });
+});

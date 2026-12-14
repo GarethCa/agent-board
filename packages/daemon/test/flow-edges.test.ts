@@ -6,6 +6,7 @@ import { createFakeGitHub, createFakeTracker, FAKE_GITHUB_STATE, type FakeGitHub
 import type { DaemonClient } from '../src/client.ts';
 import type { DaemonOptions } from '../src/daemon.ts';
 import {
+  DEFAULT_STUCK_WATCH,
   RPC_ERROR,
   type Agent,
   type AgentState,
@@ -833,7 +834,7 @@ describe('held payloads', () => {
 
   it('keeps a copy by default, and delivers the plan as it was when A handed off', async () => {
     const { client, recorder, a, b, edge, held } = await heldPlan();
-    expect(await client.call('settings.get')).toEqual({ heldPayloads: 'copy', claudePath: '', codexPath: '', compactWindow: 0, clickableLinks: true, agentsRest: true, clickableLinksFromEnvironment: null, needsYouShows: 'explicit', newAgentsOn: 'huddle', notifications: true, notifyInFront: false, alertBanners: true, arrangeSpacing: 'roomy', clusterLayout: 'islands', keepWebLogins: true, placeDocTiles: false, defaultEffort: null, roleEfforts: {}, boardToolsOnly: [], crewUsageHold: 90, flowDrafterModel: 'sonnet' });
+    expect(await client.call('settings.get')).toEqual({ heldPayloads: 'copy', claudePath: '', codexPath: '', compactWindow: 0, clickableLinks: true, agentsRest: true, clickableLinksFromEnvironment: null, needsYouShows: 'explicit', newAgentsOn: 'huddle', notifications: true, notifyInFront: false, alertBanners: true, arrangeSpacing: 'roomy', clusterLayout: 'islands', keepWebLogins: true, placeDocTiles: false, defaultEffort: null, roleEfforts: {}, boardToolsOnly: [], crewUsageHold: 90, flowDrafterModel: 'sonnet', stuckWatch: DEFAULT_STUCK_WATCH });
     expect(held.held).toMatchObject({ name: 'plan.md', copy: true });
     const before = recorder.events.length;
     writeFileSync(join(a.worktree, 'plan.md'), 'Second plan\n');

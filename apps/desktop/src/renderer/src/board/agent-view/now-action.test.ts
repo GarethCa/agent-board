@@ -18,6 +18,7 @@ const schedule: AgentSchedule = {
   nextRunAt: '2026-01-02T00:00:00.000Z',
   lastRun: null,
   hibernates: true,
+  startsFresh: false,
 };
 const clocked = { ...paused, schedule };
 

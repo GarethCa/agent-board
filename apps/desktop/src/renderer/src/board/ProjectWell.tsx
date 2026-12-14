@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, type CSSProperties, type MouseEvent } from 'react';
+import { useSimulators } from './items/use-simulators';
 import { NodeResizer, type NodeProps } from '@xyflow/react';
 import { ClustersView, ShelvesView } from './ShelvesView';
 import { ClustersTidyChip } from './ClustersTidyChip';
@@ -64,6 +65,7 @@ export function ProjectWell({ data, data: { zone, shelves, clusters, lanesArea, 
   const readOnOpen = () => {
     window.agentBoard.flowEdges.settings().then((settings) => setNewZones(settings.arrangeSpacing), () => {});
   };
+  const simulators = useSimulators();
   const input: ProjectMenuInput = {
     zone,
     noAgents: clone === null ? undefined : whyNoAgents(zone),
@@ -73,6 +75,7 @@ export function ProjectWell({ data, data: { zone, shelves, clusters, lanesArea, 
     themeFill: 0,
     rename: renaming.startSoon,
     stageBoard,
+    simulators,
     actions: { ...binding, newAgent, newShell, pickTracker, bind, cancelClone, addIssue },
   };
   // The menu bar's Project menu, while it is selected.

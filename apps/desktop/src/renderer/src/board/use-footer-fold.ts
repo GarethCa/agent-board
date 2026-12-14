@@ -7,10 +7,7 @@ import { FOOTER_LINES, footerFold, type FooterItem } from './tile-footer';
  * with `data-folded-chip` (always drawn, so it can be measured; hidden while nothing it holds is folded). The first `badges`
  * children are badges and `ranking` their indexes in the order they fold (see `foldRanking`); any later child that can
  * fold carries `data-fold-rank` (see `EXTRA_FOLD_RANK`, the lower folding first); a button shown only on hover
- * (`data-on-hover`) gives way before any of them, quietly (see `footerFold`); a huddle's crew row (`data-crew`) ranks above
- * every badge, and draws tight (`data-tight`: one robot and a "+N") only when the line is still too long with them all
- * folded; when even that is too long, the footer is `data-squeezed`, and keeps to its line with its state word cut short
- * (see `footerFold`). The rest stay. `plusShown` is whether pull requests past the second are in the chip already, and the
+ * (`data-on-hover`) gives way before any of them, quietly (see `footerFold`). The rest stay. `plusShown` is whether pull requests past the second are in the chip already, and the
  * "+N" shows only once a child ranked `plusFrom` or above has folded (a huddle's band: its pull request). It
  * measures with every child showing at its natural width, then hides the folded ones with `data-folded`, before the
  * browser paints, so nothing flickers. It measures again whenever `key` (what the footer says) or the footer's width
@@ -37,25 +34,16 @@ export function useFooterFold({ key, badges, ranking, plusShown, plusFrom = 0 }:
     // Each child at its natural width, none shrunk: a footer that doesn't wrap squeezes its state word to fit, which
     // would hide that the line is too long.
     element.setAttribute('data-fold-measuring', '');
-    element.removeAttribute('data-squeezed');
-    const crew = children.find((child) => child.hasAttribute('data-crew'));
-    crew?.removeAttribute('data-tight');
     const items: FooterItem[] = children.map((child, index) => {
       const width = widthOf(child);
       if (child.hasAttribute('data-folded-chip')) return { kind: 'plus', width };
-      if (child === crew) {
-        child.setAttribute('data-tight', '');
-        const tightWidth = widthOf(child);
-        child.removeAttribute('data-tight');
-        return { kind: 'crew', width, tightWidth };
-      }
       if (child.hasAttribute('data-on-hover')) return { kind: 'hover', width };
       const rank = rankOf(child, index);
       return rank === undefined ? { kind: 'fixed', width } : { kind: 'badge', width, rank };
     });
     element.removeAttribute('data-fold-measuring');
     const style = getComputedStyle(element);
-    const { hoverHidden, folded: count, crewTight, squeezed } = footerFold({ items, available: contentWidth(element.clientWidth, style), gap: parseFloat(style.columnGap) || 0, maxLines: FOOTER_LINES, plusShown, plusFrom });
+    const { hoverHidden, folded: count } = footerFold({ items, available: contentWidth(element.clientWidth, style), gap: parseFloat(style.columnGap) || 0, maxLines: FOOTER_LINES, plusShown, plusFrom });
     const foldable = children.flatMap((child, index) => {
       const rank = rankOf(child, index);
       return rank === undefined ? [] : [{ child, rank }];
@@ -63,8 +51,6 @@ export function useFooterFold({ key, badges, ranking, plusShown, plusFrom = 0 }:
     const gone = foldable.sort((a, b) => a.rank - b.rank).slice(0, count);
     for (const { child } of gone) child.setAttribute('data-folded', '');
     if (hoverHidden) for (const child of children) if (child.hasAttribute('data-on-hover')) child.setAttribute('data-folded', '');
-    if (crewTight) crew?.setAttribute('data-tight', '');
-    if (squeezed) element.setAttribute('data-squeezed', '');
     if (!plusShown && !gone.some(({ rank }) => rank >= plusFrom)) element.querySelector('[data-folded-chip]')?.setAttribute('data-folded', '');
     setFolded(count);
   }, []);

@@ -255,7 +255,7 @@ export function createReviewHost(options: ReviewHostOptions): ReviewHost {
       'review.send': async (params) => {
         const round = get(stringParam(paramsObject(params), 'id'));
         if (round.doc === null) throw invalidParams(`round ${round.round} has no review to send`);
-        const sent = await agents.deliver(round.reviewer ?? '', round.implementer, `review, round ${round.round}`, round.doc);
+        const sent = await agents.deliver(round.reviewer ?? '', round.implementer, `review, round ${round.round}`, round.doc, true);
         if (!sent.started) throw invalidParams(`not sent: ${sent.reason}`);
         setSent.run(round.id);
         return announce(round.id);

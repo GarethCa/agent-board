@@ -191,6 +191,23 @@ describe('an agent resting', () => {
     });
     writeFileSync(join(agent.worktree, 'done'), '');
   }, 20_000);
+
+  it('is left running, and so is its command, when it rests in a later turn while a command it started earlier still runs', async () => {
+    const setup = await restDaemon();
+    const gate = 'for i in $(seq 1 300); do [ -e done ] && exit 0; sleep 0.1; done; touch timed-out';
+    const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: `Background: ${gate}`, ...SIZE });
+    await untilAgent(setup, agent.sessionId, (seen) => seen.state === 'on-command');
+
+    // Its next turn begins and ends before the process table is read again: the command is no longer one of this turn's.
+    const before = setup.recorder.events.length;
+    await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Rest: waiting for the gate' });
+    await hookAfter(setup, agent.sessionId, 'Stop', before);
+    await untilAgent(setup, agent.sessionId, (seen) => seen.status?.summary === 'waiting for the gate', before);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await listed(setup, agent.sessionId)).toMatchObject({ endedAt: null, hibernated: null, state: 'on-command' });
+    expect((await listed(setup, agent.sessionId)).commands).toEqual([expect.objectContaining({ command: gate })]);
+    writeFileSync(join(agent.worktree, 'done'), '');
+  }, 20_000);
 });
 
 describe('a lead watching its crew', () => {

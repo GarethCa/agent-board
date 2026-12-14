@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fakeHarnessEnv, type FakeScenario, type HarnessName, type HookRecorder, type HookEvent } from '../src/index.ts';
 
 export interface RunFakeOptions {
@@ -27,14 +27,22 @@ export interface StartedFake {
   done: Promise<RunFakeResult>;
 }
 
-/** Starts a fake harness by name through PATH, exactly as a daemon would spawn the real one, with stdin left open. */
+/**
+ * Holds the stub `agent-board` a fake's shell commands run here. These tests start no daemon, and the installed app's
+ * command line, found on the user's PATH otherwise, waits for one far past a test's timeout.
+ */
+const stubBinDir = join(import.meta.dirname, 'fixtures', 'bin');
+
+/**
+ * Starts a fake harness by name through PATH, exactly as a daemon would spawn the real one, with stdin left open.
+ * The stub `agent-board` goes in front of any PATH given in `env`, so a fake started here never reaches a real one.
+ */
 export function startFake(harness: HarnessName, options: Omit<RunFakeOptions, 'input'>): StartedFake {
   const home = options.home ?? tempDir('fake-home-');
   const cwd = options.cwd ?? tempDir('fake-cwd-');
-  const child = spawn(harness, options.args ?? [], {
-    cwd,
-    env: { ...fakeHarnessEnv({ scenario: options.scenario, home }), ...options.env },
-  });
+  const env = { ...fakeHarnessEnv({ scenario: options.scenario, home }), ...options.env };
+  env.PATH = [stubBinDir, env.PATH].filter(Boolean).join(delimiter);
+  const child = spawn(harness, options.args ?? [], { cwd, env });
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));

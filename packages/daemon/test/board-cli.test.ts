@@ -9,7 +9,7 @@ import { runAgentBoardCli } from '../src/cli.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import { daemonPaths, defaultDataDir } from '../src/paths.ts';
 import { AGENT_NOTE_SIZE, MAX_PURPOSE_LENGTH, newShapeData, type AgentUpdatedEvent, type DaemonEvent } from '../src/protocol.ts';
-import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, git, recordEvents, retryNone, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
 
@@ -341,11 +341,13 @@ describe('who is calling', () => {
   });
 
   it('says when no daemon answers', async () => {
+    retryNone();
     const result = await run({ AGENT_BOARD_DATA_DIR: tempDataDir() }, 'tree');
     expect(result).toMatchObject({ code: 1, err: expect.stringContaining("agent-board isn't running") });
   });
 
   it("refuses the app's own daemon under a test, however it was found", async () => {
+    retryNone();
     const live = daemonPaths(defaultDataDir({ HOME: userInfo().homedir })).socket;
     // Neither a socket nor a data dir, in the real home (the run's own is a temp one): the CLI would fall back to the
     // app's own daemon, the live board.
@@ -608,10 +610,11 @@ describe('laying out the board from the command line', () => {
     await usage(['arrange', '--place', 'notes=away'], '--place: notes must be one of cluster, sidebar, top, stay');
     await usage(['arrange', '--once'], '--once is for --place');
     await usage(['arrange', '--place', 'notes'], '--place takes kind=placement pairs');
-    await usage(['zone', 'add', '--name', 'x'], 'give --group');
+    await usage(['zone', 'add'], 'give the group --name');
     await usage(['zone', 'add', '--group'], 'give the group --name');
     await usage(['zone', 'add', '--group', '--name', 'x', '--size', 'big'], '--size is width,height');
     await usage(['zone', 'rename', 'zone:1'], 'give the group ref and its new name');
+    await usage(['zone', 'remove', 'zone:1', '--timeout', '5m'], '--timeout is for --ask');
     await usage(['zone', 'resize', 'zone:1'], 'give its new --size');
     await usage(['zone', 'resize', 'zone:1', '--name', 'x'], '--name is not an option of `zone resize`');
     await usage(['zone', 'bind', 'zone:1'], 'the zone commands are');
@@ -663,7 +666,8 @@ describe('laying out the board from the command line', () => {
 
   it("places a zone's items where --place says, kept as the zone's unless --once, and the map says where each kind went", async () => {
     const { env, client, shell } = await board();
-    await run(env, 'zone', 'add', '--group', '--name', 'Done', '--at', '0,2000', '--size', '900,500');
+    // --group is what it makes anyway: it may be left out.
+    await run(env, 'zone', 'add', '--name', 'Done', '--at', '0,2000', '--size', '900,500');
     const group = (await client.call('zone.list')).find((zone) => zone.name === 'Done')!;
     await run(env, 'move', ref('shell', shell.id), '--to', 'Done');
     const todo = await client.call('item.create', { kind: 'todo', zoneId: group.id, x: 600, y: 300, width: 300, height: 196, data: { owner: { kind: 'user' }, lines: [] } });
@@ -700,7 +704,12 @@ describe('laying out the board from the command line', () => {
     expect(await run(env, 'note', 'remove', ref('item', note.id))).toMatchObject({ code: 0 });
     expect(await run(env, 'zone', 'remove', ref('zone', group.id))).toMatchObject({ code: 0, out: expect.stringContaining('loose on the board') });
     expect((await client.call('shell.list')).find((each) => each.id === shell.id)).toMatchObject({ zoneId: null });
-    expect(await run(env, 'zone', 'remove', 'zone:web')).toMatchObject({ code: 1, err: expect.stringContaining('only groups') });
+    // A zone bound to a repo too: resized, then removed, its repo folder left where it was.
+    const web = (await client.call('zone.list')).find((zone) => zone.name === 'web')!;
+    expect(await run(env, 'zone', 'resize', 'zone:web', '--size', `${web.width + 40},${web.height + 40}`)).toMatchObject({ code: 0 });
+    expect((await client.call('zone.list')).find((zone) => zone.id === web.id)).toMatchObject({ width: web.width + 40, height: web.height + 40, repoRoot: web.repoRoot });
+    expect(await run(env, 'zone', 'remove', 'zone:web')).toMatchObject({ code: 0, out: expect.stringContaining('loose on the board') });
+    expect(existsSync(web.repoRoot!)).toBe(true);
     expect((await run(env, 'activity')).out).toMatch(/you {2}remove-zone Shipped work.*you {2}add-zone Done/s);
   });
 });

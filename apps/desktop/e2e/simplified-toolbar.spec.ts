@@ -113,7 +113,8 @@ test('the Simplified toolbar: Select, Box select and Hand sit together, Draw rea
     for (const [width, shown] of [[1050, true], [960, true], [959, false], [840, false]] as const) {
       await window.setViewportSize({ width, height: 800 });
       await expect(captain).toBeVisible({ visible: shown });
-      expect(await room(), `the islands' room at ${width}px`).toBeGreaterThanOrEqual(8);
+      // The row refolds as the resize lands (a ResizeObserver, before the next paint), so read it once it has.
+      await expect.poll(room, { message: `the islands' room at ${width}px` }).toBeGreaterThanOrEqual(8);
     }
   } finally {
     await app.close();

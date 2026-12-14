@@ -1,11 +1,13 @@
 import { memo, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
 import { MAX_BOARD_NAME, type Agent, type Board, type NeedsYouShows, type Shell, type Zone } from '@agent-board/daemon/protocol';
-import { BellOff, FolderGit2, LayoutGrid, Pause, Plus, Search } from 'lucide-react';
+import { BellOff, FolderGit2, LayoutGrid, Pause, Play, Plus, Search } from 'lucide-react';
 import { keyText } from '../keys/registry';
 import { MoreMenu } from '../board/MoreMenu';
 import { FullScreen } from '../board/items/FullScreen';
 import { Badge, Button, ContextMenu, EditableName, Input, Tag, useRenaming } from '../ui';
+import { useNowForSince } from '../inbox/use-now';
 import { boardEntries, useBoardActions } from './board-entries';
+import { pausedAgo } from './board-pause';
 import { BoardDot } from './BoardDot';
 import { boardPreview, boardsMatching, boardTally, homeKey, keepUnchanged, listsByBoard, type HomeFocus, needsYouLine, type BoardLists, type BoardTally } from './boards-home';
 import { movedOrder, repoName } from './boards-menu';
@@ -226,10 +228,9 @@ function BoardCard({ board, current, count, own, shows, dragging, over, onOpen, 
       <BoardDot board={board} />
       {renaming.editing ? name : <span className="boards-home-name-wrap">{name}</span>}
       <span className="boards-home-count">
+        {/* A paused board's Resume sits here, drawn over the card as a button can't be inside its button. */}
         {paused ? (
-          <Tag className="boards-home-paused">
-            <Pause aria-hidden /> Paused
-          </Tag>
+          <span className="boards-home-resume-room" />
         ) : (
           <>
             {board.muted && <BellOff className="boards-home-muted" aria-label="Muted" />}
@@ -253,7 +254,7 @@ function BoardCard({ board, current, count, own, shows, dragging, over, onOpen, 
             <span className="boards-home-repo-name">{repoName(board.defaultRepo)}</span>
           </span>
         )}
-        <span className="boards-home-tally">{board.muted ? `Muted · ${tallyText(tally)}` : tallyText(tally)}</span>
+        <span className="boards-home-tally">{board.pausedAt !== null ? <PausedAgo pausedAt={board.pausedAt} muted={board.muted} /> : board.muted ? `Muted · ${tallyText(tally)}` : tallyText(tally)}</span>
       </span>
     </>
   );
@@ -283,10 +284,21 @@ function BoardCard({ board, current, count, own, shows, dragging, over, onOpen, 
           {body}
         </button>
       )}
+      {paused && (
+        <Button size="xs" variant="secondary" className="boards-home-resume" icon={<Play />} aria-label={`Resume ${board.name}`} onClick={onPause}>
+          Resume
+        </Button>
+      )}
       <MoreMenu entries={entries} size="xs" aria-label={`More for ${board.name}`} className="boards-home-more" />
       {menuAt !== undefined && <ContextMenu at={menuAt} entries={entries} label={`${board.name} menu`} onClose={() => setMenuAt(undefined)} />}
     </li>
   );
+}
+
+/** A paused card's line under its name: when it was paused, kept current, after "Muted" while it is muted. */
+function PausedAgo({ pausedAt, muted }: { pausedAt: string; muted: boolean }) {
+  const now = useNowForSince(pausedAt);
+  return muted ? `Muted · ${pausedAgo(pausedAt, now)}` : pausedAgo(pausedAt, now);
 }
 
 /** A card's line under its name: its zones and agents running, or that it is empty. */
@@ -331,7 +343,10 @@ const BoardMap = memo(function BoardMap({ own, shows, marks, paused, resting, em
       {empty && !paused && <span className="boards-home-map-empty">Empty board</span>}
       {paused && (
         <span className="boards-home-veil">
-          <Pause aria-hidden /> Paused · {resting} resting
+          <span className="boards-home-veil-pill">
+            <Pause aria-hidden />
+            {resting > 0 ? `Paused · ${resting} resting` : 'Paused'}
+          </span>
         </span>
       )}
     </span>

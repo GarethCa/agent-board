@@ -12,9 +12,9 @@ import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
 import { createIntakeDeciders, withAgentInstructionCheck, withInstructionCheck } from '../src/intake-nodes.ts';
 import { migrate } from '../src/migrate.ts';
 import { daemonPaths } from '../src/paths.ts';
-import { INTAKE_REPLAY_ITEMS, MAX_INTAKE_DRAFTS_PER_ZONE, MAX_INTAKE_FLOWS_PER_ZONE, type DaemonEvent, type HookEvent, type IntakeGraph } from '../src/protocol.ts';
+import { INTAKE_REPLAY_ITEMS, MAX_INTAKE_DRAFTS_PER_BOARD, MAX_INTAKE_FLOWS_PER_BOARD, type DaemonEvent, type HookEvent, type IntakeGraph } from '../src/protocol.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, insertFlowBoard, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -121,7 +121,7 @@ describe('dry runs', () => {
     db = new DatabaseSync(':memory:');
     db.exec('PRAGMA foreign_keys = ON');
     migrate(db);
-    db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))");
+    insertFlowBoard(db);
     clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
     store = createIntakeStore(db, clock);
   });
@@ -134,27 +134,28 @@ describe('dry runs', () => {
   const ended = (flowId: string, title: string, status: 'routed' | 'held' | 'dropped' = 'held') => {
     clock.advance(1);
     const item = store.addItem(flowId, 'hook', { title, ...ITEM });
+    store.startItem(item.id, store.mustFlow(flowId).version, 'hook');
     store.endItem(item.id, status, status === 'dropped' ? 'drop' : 'hold', 'ended');
     return item;
   };
 
   it('walks an item to where it would end, writing nothing to its trail', async () => {
-    const flow = store.create('z', 'Inbox', GRAPH, { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
     const item = store.item(ended(flow.id, 'Buy now spam', 'dropped').id)!;
     const run = await dryRunner().run(flow, item);
-    expect(run.steps).toEqual([{ nodeId: 'spam', name: 'Is it spam?', kind: 'rule', answer: 'yes', reason: expect.any(String), ms: expect.any(Number) }]);
+    expect(run.steps).toEqual([{ nodeId: 'spam', name: 'Is it spam?', kind: 'rule', answer: 'yes', reason: expect.any(String), ms: expect.any(Number), cost: null }]);
     expect(run.end).toEqual({ kind: 'outcome', nodeId: 'drop', name: 'Drop', outcome: 'drop' });
     expect(store.steps(item.id)).toEqual([]);
   });
 
   it('holds an item that comes in by a source the flow does not have', async () => {
-    const flow = store.create('z', 'Inbox', GRAPH, { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
     const item = { ...store.item(ended(flow.id, 'x').id)!, sourceId: 'gone' };
     expect((await dryRunner().run(flow, item)).end).toEqual({ kind: 'hold', reason: 'the flow has no source gone' });
   });
 
   it('replays the last items that ended, newest first, and lists those the change sends elsewhere', async () => {
-    const flow = store.create('z', 'Inbox', GRAPH, { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
     const spam = ended(flow.id, 'Win spam', 'dropped');
     ended(flow.id, 'Login fails');
     // One still waiting is not replayed: it has not ended.
@@ -173,8 +174,84 @@ describe('dry runs', () => {
     });
   });
 
+  it('replays a quick agent step with the answer it gave when the item came in, and never asks the model again', async () => {
+    const graph: IntakeGraph = {
+      sources: [{ ...GRAPH.sources[0]!, next: 'ask' }],
+      nodes: [{ id: 'ask', kind: 'quickAgent', name: 'Spam?', config: { question: 'Is it spam?' }, next: { yes: 'drop', no: 'hold' } }, ...GRAPH.nodes.slice(1)],
+    };
+    const flow = store.create('fb', 'Inbox', graph, { kind: 'user' });
+    const answered = ended(flow.id, 'Win a prize', 'dropped');
+    store.addStep(answered.id, { nodeId: 'ask', name: 'Spam?', kind: 'quickAgent', answer: 'yes', reason: 'asked: it is', at: clock.now(), ms: 900, cost: 0.001 });
+    const neverAsked = ended(flow.id, 'Came in before the step');
+    let asked = 0;
+    const quickAgent = { decide: () => ({ answer: 'no', reason: `asked ${++asked}` }) };
+    const dry = createIntakeDryRunner({ ...createIntakeDeciders({ history: store, now: () => clock.now() }), quickAgent }, clock);
+    const holdAll: IntakeGraph = { ...graph, sources: [{ ...graph.sources[0]!, next: 'hold' }] };
+    const replay = await replayChange(store, dry, flow, holdAll);
+    expect(asked).toBe(0);
+    expect(replay.changed.map((each) => [each.title, each.before])).toEqual([
+      ['Came in before the step', { kind: 'hold', reason: 'Spam? could not decide: it was not asked about this item, and a replay does not ask the model again' }],
+      ['Win a prize', { kind: 'outcome', nodeId: 'drop', name: 'Drop', outcome: 'drop' }],
+    ]);
+    // A test-fire asks it for real.
+    expect((await dry.run(flow, store.item(neverAsked.id)!)).end).toMatchObject({ nodeId: 'hold' });
+    expect(asked).toBe(1);
+  });
+
+  it('flags each item a change to a quick agent’s question would replay, never giving the old answer to a new question', async () => {
+    const ask = (config: Record<string, unknown>): IntakeGraph['nodes'][number] => ({ id: 'ask', kind: 'quickAgent', name: 'Spam?', config, next: { yes: 'drop', no: 'hold' } });
+    const graph: IntakeGraph = { sources: [{ ...GRAPH.sources[0]!, next: 'ask' }], nodes: [ask({ question: 'Is it spam?' }), ...GRAPH.nodes.slice(1)] };
+    const flow = store.create('fb', 'Inbox', graph, { kind: 'user' });
+    const answered = ended(flow.id, 'Win a prize', 'dropped');
+    store.addStep(answered.id, { nodeId: 'ask', name: 'Spam?', kind: 'quickAgent', answer: 'yes', reason: 'asked: it is', at: clock.now(), ms: 900, cost: 0.001 });
+    const timedOut = ended(flow.id, 'Slow one');
+    store.addStep(timedOut.id, { nodeId: 'ask', name: 'Spam?', kind: 'quickAgent', answer: null, reason: 'it took longer than 60 s', at: clock.now(), ms: 65_000, cost: null });
+    const quickAgent = { decide: () => ({ answer: 'no', reason: 'asked' }) };
+    const dry = createIntakeDryRunner({ ...createIntakeDeciders({ history: store, now: () => clock.now() }), quickAgent }, clock);
+    const withAsk = (config: Record<string, unknown>): IntakeGraph => ({ ...graph, nodes: [ask(config), ...graph.nodes.slice(1)] });
+
+    const reworded = await replayChange(store, dry, flow, withAsk({ question: 'Is it a sales pitch?' }));
+    const changedQuestion = { kind: 'hold', reason: 'Spam? could not decide: its question, answers or model changed, and a replay does not ask the model again' };
+    expect(reworded.changed.map((each) => [each.title, each.before, each.after])).toEqual([
+      // The one that timed out gave no answer then, so it held then too.
+      ['Slow one', { kind: 'hold', reason: 'Spam? could not decide: it gave no answer when the item came in, and a replay does not ask the model again' }, changedQuestion],
+      ['Win a prize', { kind: 'outcome', nodeId: 'drop', name: 'Drop', outcome: 'drop' }, changedQuestion],
+    ]);
+    // A new cap or time limit asks the same question: the old answers stand.
+    expect((await replayChange(store, dry, flow, withAsk({ question: 'Is it spam?', maxCost: 0.05, timeoutSeconds: 30 }))).changed).toEqual([]);
+    expect((await replayChange(store, dry, flow, withAsk({ question: 'Is it spam?', model: 'sonnet' }))).changed).toHaveLength(2);
+  });
+
+  it('replays a quick agent against the question the item was asked on, not one the user changed it to since', async () => {
+    const ask = (question: string): IntakeGraph['nodes'][number] => ({ id: 'ask', kind: 'quickAgent', name: 'Spam?', config: { question }, next: { yes: 'drop', no: 'hold' } });
+    const graph: IntakeGraph = { sources: [{ ...GRAPH.sources[0]!, next: 'ask' }], nodes: [ask('Is it spam?'), ...GRAPH.nodes.slice(1)] };
+    const flow = store.create('fb', 'Inbox', graph, { kind: 'user' });
+    const answered = ended(flow.id, 'Win a prize', 'dropped');
+    store.addStep(answered.id, { nodeId: 'ask', name: 'Spam?', kind: 'quickAgent', answer: 'yes', reason: 'asked: it is', at: clock.now(), ms: 900, cost: 0.001 });
+    // The user asks something else; then an agent proposes a change that only moves a line.
+    const reworded = store.save(flow.id, flow.version, flow.name, { ...graph, nodes: [ask('Is it a sales pitch?'), ...graph.nodes.slice(1)] }, { kind: 'user' });
+    const proposal: IntakeGraph = { ...reworded.graph, nodes: reworded.graph.nodes.map((node) => (node.id === 'ask' ? { ...node, next: { yes: 'hold', no: 'hold' } } : node)) };
+    let asked = 0;
+    const dry = createIntakeDryRunner({ ...createIntakeDeciders({ history: store, now: () => clock.now() }), quickAgent: { decide: () => ({ answer: 'no', reason: `asked ${++asked}` }) } }, clock);
+    const past = { steps: store.steps(answered.id), askedOn: store.graphAt(flow.id, 1) };
+    const changedQuestion = { kind: 'hold', reason: 'Spam? could not decide: its question, answers or model changed, and a replay does not ask the model again' };
+    expect((await dry.run({ ...reworded, graph: proposal }, store.item(answered.id)!, past)).end).toEqual(changedQuestion);
+    // Before and after both hold, so the proposal shows no change it can't vouch for, and the model is never asked.
+    expect((await replayChange(store, dry, reworded, proposal)).changed).toEqual([]);
+    expect(asked).toBe(0);
+
+    // Once the version the item ran on is gone, a replay can't tell what it was asked, and holds it.
+    let latest = reworded;
+    for (let n = 0; n < 100; n++) latest = store.save(flow.id, latest.version, latest.name, latest.graph, { kind: 'user' });
+    expect(store.graphAt(flow.id, 1)).toBeUndefined();
+    expect((await dry.run(latest, store.item(answered.id)!, { steps: store.steps(answered.id), askedOn: undefined })).end).toEqual({
+      kind: 'hold',
+      reason: 'Spam? could not decide: the flow version the item came in on is no longer kept to say what it was asked, and a replay does not ask the model again',
+    });
+  });
+
   it(`replays at most the last ${INTAKE_REPLAY_ITEMS} items`, async () => {
-    const flow = store.create('z', 'Inbox', GRAPH, { kind: 'user' });
+    const flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
     const first = ended(flow.id, 'Oldest spam', 'dropped');
     for (let n = 0; n < INTAKE_REPLAY_ITEMS; n++) ended(flow.id, `Item ${n}`, n % 2 === 0 ? 'routed' : 'held');
     const replay = await replayChange(store, dryRunner(), flow, HOLD_ALL);
@@ -182,19 +259,19 @@ describe('dry runs', () => {
     expect(replay.changed.map((each) => each.itemId)).not.toContain(first.id);
   });
 
-  it(`holds at most ${MAX_INTAKE_DRAFTS_PER_ZONE} drafts a zone, and none of them takes the room of the user’s own flows`, () => {
+  it(`holds at most ${MAX_INTAKE_DRAFTS_PER_BOARD} drafts a flow board, and none of them takes the room of the user’s own flows`, () => {
     const agent = { kind: 'agent', sessionId: 's', name: 'Drafter' } as const;
-    const draft = () => store.create('z', 'Draft', GRAPH, agent, { assumptions: [], drafter: { tileId: 's', name: 'Drafter' }, closesDrafter: false });
-    const drafts = Array.from({ length: MAX_INTAKE_DRAFTS_PER_ZONE }, draft);
+    const draft = () => store.create('fb', 'Draft', GRAPH, agent, { assumptions: [], drafter: { tileId: 's', name: 'Drafter' }, closesDrafter: false });
+    const drafts = Array.from({ length: MAX_INTAKE_DRAFTS_PER_BOARD }, draft);
     expect(draft).toThrow(/ask the user to keep or discard some/);
-    for (let n = 0; n < MAX_INTAKE_FLOWS_PER_ZONE; n++) store.create('z', `Flow ${n}`, GRAPH, { kind: 'user' });
-    expect(() => store.create('z', 'One more', GRAPH, { kind: 'user' })).toThrow(`at most ${MAX_INTAKE_FLOWS_PER_ZONE}`);
-    // A draft kept takes a flow's room, so a full zone keeps none until the user deletes one.
-    expect(() => store.keep(drafts[0]!.id, { kind: 'user' })).toThrow(`at most ${MAX_INTAKE_FLOWS_PER_ZONE}`);
+    for (let n = 0; n < MAX_INTAKE_FLOWS_PER_BOARD; n++) store.create('fb', `Flow ${n}`, GRAPH, { kind: 'user' });
+    expect(() => store.create('fb', 'One more', GRAPH, { kind: 'user' })).toThrow(`at most ${MAX_INTAKE_FLOWS_PER_BOARD}`);
+    // A draft kept takes a flow's room, so a full board keeps none until the user deletes one.
+    expect(() => store.keep(drafts[0]!.id, { kind: 'user' })).toThrow(`at most ${MAX_INTAKE_FLOWS_PER_BOARD}`);
   });
 
   it('keeps a draft from taking items, and a kept draft takes them', () => {
-    const draft = store.create('z', 'Inbox', GRAPH, { kind: 'agent', sessionId: 's', name: 'Drafter' }, {
+    const draft = store.create('fb', 'Inbox', GRAPH, { kind: 'agent', sessionId: 's', name: 'Drafter' }, {
       assumptions: [{ text: 'Spam ends in spam', about: 'spam' }],
       drafter: { tileId: 's', name: 'Drafter' },
       closesDrafter: false,
@@ -217,7 +294,8 @@ async function intakeDaemon() {
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
   const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
-  return { daemon, dataDir, client, recorder, zone };
+  const flows = await client.call('boards.create', { name: 'Intake', kind: 'flow' });
+  return { daemon, dataDir, client, recorder, zone, flows };
 }
 
 type Setup = Awaited<ReturnType<typeof intakeDaemon>>;
@@ -270,7 +348,7 @@ describe('intake drafts on the board', () => {
     expect(proposal).toBeNull();
     // An agent's draft checks for instruction-like text first, as the user's new flows do.
     expect(flow).toMatchObject({
-      zoneId: setup.zone.id,
+      boardId: setup.flows.id,
       name: 'Inbox',
       version: 1,
       graph: withInstructionCheck(GRAPH),
@@ -326,12 +404,15 @@ describe('intake drafts on the board', () => {
 
   it('starts a Sonnet drafter for a description, which closes once the user discards its draft', async () => {
     const setup = await intakeDaemon();
-    const asked = await setup.client.call('intake.describe', { description: 'Print your board identity', zoneId: setup.zone.id });
+    const asked = await setup.client.call('intake.describe', { description: 'Print your board identity', boardId: setup.flows.id, drafterZoneId: setup.zone.id });
     expect(asked).toMatchObject({ started: true, name: 'Flow drafter' });
     const tile = (await setup.client.call('agent.list')).find((each) => each.sessionId === asked.sessionId)!;
     expect(tile).toMatchObject({ zoneId: setup.zone.id, model: 'sonnet' });
     const { token, connection } = await speakAs(setup, asked.sessionId);
-    expect(prompts(setup, asked.sessionId)[0]).toBe(flowDraftingPrompt('Print your board identity', setup.zone.id, true));
+    expect(prompts(setup, asked.sessionId)[0]).toBe(flowDraftingPrompt('Print your board identity', setup.flows, true));
+    expect(prompts(setup, asked.sessionId)[0]).toContain(`agent-board intake ls --board ${setup.flows.id}\``);
+    expect(prompts(setup, asked.sessionId)[0]).toContain(`intake draft <file> --board ${setup.flows.id} `);
+    expect(prompts(setup, asked.sessionId)[0]).not.toContain('${');
 
     const { flow } = await connection.call('board.draftIntake', { token, name: 'Inbox', graph: GRAPH });
     expect(flow.draft?.closesDrafter).toBe(true);
@@ -344,11 +425,21 @@ describe('intake drafts on the board', () => {
     expect((await setup.client.call('intake.list', {})).flows).toEqual([]);
   });
 
+  it('closes a drafter started only to draft as its flow board is deleted, the draft with it', async () => {
+    const setup = await intakeDaemon();
+    const asked = await setup.client.call('intake.describe', { description: 'Print your board identity', boardId: setup.flows.id, drafterZoneId: setup.zone.id });
+    const { token, connection } = await speakAs(setup, asked.sessionId);
+    await connection.call('board.draftIntake', { token, name: 'Inbox', graph: GRAPH });
+    await setup.client.call('boards.delete', { id: setup.flows.id });
+    await setup.recorder.waitFor((e): e is DaemonEvent => e.type === 'agent.removed' && e.sessionId === asked.sessionId);
+    expect((await setup.client.call('intake.list', {})).flows).toEqual([]);
+  });
+
   it('starts a new drafter on the model Settings name for flow drafters', async () => {
     const setup = await intakeDaemon();
     expect((await setup.client.call('settings.get')).flowDrafterModel).toBe('sonnet');
     await setup.client.call('settings.set', { flowDrafterModel: 'opus' });
-    const asked = await setup.client.call('intake.describe', { description: 'Sort bug reports', zoneId: setup.zone.id });
+    const asked = await setup.client.call('intake.describe', { description: 'Sort bug reports', boardId: setup.flows.id, drafterZoneId: setup.zone.id });
     expect((await setup.client.call('agent.list')).find((each) => each.sessionId === asked.sessionId)).toMatchObject({ model: 'opus' });
     await expect(setup.client.call('settings.set', { flowDrafterModel: 'gpt' as never })).rejects.toThrow(/flowDrafterModel/);
   });
@@ -356,7 +447,7 @@ describe('intake drafts on the board', () => {
   it('asks an agent on the board to draft, which carries on once its draft is kept', async () => {
     const setup = await intakeDaemon();
     const { agent, token, connection } = await agentOnBoard(setup);
-    expect(await setup.client.call('intake.describe', { description: 'Sort bug reports', zoneId: setup.zone.id, drafter: agent.sessionId })).toEqual({
+    expect(await setup.client.call('intake.describe', { description: 'Sort bug reports', boardId: setup.flows.id, drafter: agent.sessionId })).toEqual({
       sessionId: agent.sessionId,
       name: agent.name,
       started: false,
@@ -371,15 +462,31 @@ describe('intake drafts on the board', () => {
 
   it('refuses a description with nothing in it and a drafter not on the board', async () => {
     const setup = await intakeDaemon();
-    await expect(setup.client.call('intake.describe', { description: '  ', zoneId: setup.zone.id })).rejects.toThrow(/say what the flow/);
-    await expect(setup.client.call('intake.describe', { description: 'A flow', zoneId: setup.zone.id, drafter: 'nobody' })).rejects.toThrow(/not on the board/);
+    await expect(setup.client.call('intake.describe', { description: '  ', boardId: setup.flows.id })).rejects.toThrow(/say what the flow/);
+    await expect(setup.client.call('intake.describe', { description: 'A flow', boardId: setup.flows.id, drafter: 'nobody' })).rejects.toThrow(/not on the board/);
+    // Flows are on flow boards: a zone is refused, naming the board, and a new drafter needs a zone to work in.
+    await expect(setup.client.call('intake.describe', { description: 'A flow', zoneId: setup.zone.id } as never)).rejects.toThrow(/name the board \(boardId\)/);
+    await expect(setup.client.call('intake.describe', { description: 'A flow', boardId: setup.flows.id })).rejects.toThrow(/drafterZoneId/);
     expect(await setup.client.call('agent.list')).toEqual([]);
+  });
+
+  it('drafts on the only flow board, else the one named, and refuses a board of zones', async () => {
+    const setup = await intakeDaemon();
+    const { token, connection } = await agentOnBoard(setup);
+    const myBoard = (await setup.client.call('boards.list')).find((board) => board.kind === 'board')!;
+    await expect(connection.call('board.draftIntake', { token, boardId: myBoard.id, name: 'Inbox', graph: GRAPH })).rejects.toThrow(/board of zones, which holds no flows/);
+    const ops = await setup.client.call('boards.create', { name: 'Ops', kind: 'flow' });
+    await expect(connection.call('board.draftIntake', { token, name: 'Inbox', graph: GRAPH })).rejects.toThrow(/name the flow board \(boardId\): there are 2/);
+    const { flow } = await connection.call('board.draftIntake', { token, boardId: ops.id, name: 'Inbox', graph: GRAPH });
+    expect(flow.boardId).toBe(ops.id);
+    await setup.client.call('boards.delete', { id: setup.flows.id });
+    expect((await connection.call('board.draftIntake', { token, name: 'Triage', graph: GRAPH })).flow.boardId).toBe(ops.id);
   });
 
   it('turns an agent’s change to a live flow into a proposal, replayed, that only the user applies', async () => {
     const setup = await intakeDaemon();
     const { agent, token, connection } = await agentOnBoard(setup);
-    const live = await setup.client.call('intake.save', { zoneId: setup.zone.id, name: 'Inbox', graph: GRAPH });
+    const live = await setup.client.call('intake.save', { boardId: setup.flows.id, name: 'Inbox', graph: GRAPH });
     const [spam] = endedItems(setup, live.id, ['Win spam', 'Login fails']);
 
     const { flow, proposal } = await connection.call('board.draftIntake', { token, flowId: live.id, graph: HOLD_ALL, why: 'Hold spam for a look' });
@@ -401,9 +508,9 @@ describe('intake drafts on the board', () => {
     expect((await setup.client.call('intake.proposals', {})).proposals).toEqual([]);
     await expect(setup.client.call('intake.apply', { id: proposal!.id })).rejects.toThrow(/applied or dismissed/);
 
-    // A proposal says why in its why: it has no assumptions, and stays in its flow's zone.
+    // A proposal says why in its why: it has no assumptions, and stays on its flow's board.
     await expect(connection.call('board.draftIntake', { token, flowId: live.id, graph: HOLD_ALL, assumptions: ['x'] })).rejects.toThrow(/proposal carries no assumptions/);
-    await expect(connection.call('board.draftIntake', { token, flowId: live.id, graph: HOLD_ALL, zoneId: setup.zone.id })).rejects.toThrow(/zone/);
+    await expect(connection.call('board.draftIntake', { token, flowId: live.id, graph: HOLD_ALL, boardId: setup.flows.id })).rejects.toThrow(/stays on its flow's board/);
     // A change that routes the source around the instruction check gets it back in front.
     const around = { sources: [{ ...applied.graph.sources[0]!, next: 'spam' }], nodes: applied.graph.nodes };
     const guarded = (await connection.call('board.draftIntake', { token, flowId: live.id, graph: around })).proposal!;
@@ -485,7 +592,7 @@ describe('intake drafts on the board', () => {
 
   it('test-fires an item or a sample through a flow, doing nothing', async () => {
     const setup = await intakeDaemon();
-    const live = await setup.client.call('intake.save', { zoneId: setup.zone.id, name: 'Inbox', graph: GRAPH });
+    const live = await setup.client.call('intake.save', { boardId: setup.flows.id, name: 'Inbox', graph: GRAPH });
     const [spam] = endedItems(setup, live.id, ['Win spam']);
     const fired = await setup.client.call('intake.testFire', { flowId: live.id, itemId: spam });
     expect(fired).toMatchObject({ flowId: live.id, version: 1, item: { title: 'Win spam', sourceId: 'hook' }, end: { kind: 'outcome', outcome: 'drop' } });
@@ -518,7 +625,12 @@ describe('`agent-board intake` and the intake tools', () => {
     expect(drafted).toMatchObject({ code: 0, out: expect.stringMatching(/^Drafted for the user: Inbox \(intake:\S+\), v1: it runs nothing until the user keeps it\./) });
     expect(drafted.out).toContain('  - [hold] You OK the rest');
     const [flow] = (await setup.client.call('intake.list', {})).flows;
-    expect(await run('ls')).toMatchObject({ out: expect.stringContaining('“Inbox”  draft · v1 · 1 source, 5 steps  zone web') });
+    expect(await run('ls')).toMatchObject({ out: expect.stringContaining('“Inbox”  draft · v1 · 1 source, 5 steps  on Intake') });
+    expect(await run('ls', '--board', 'intake')).toMatchObject({ code: 0, out: expect.stringContaining('“Inbox”') });
+    // A zone holds no flows now: the error names the flow boards there are.
+    expect(await run('ls', '--zone', 'web')).toMatchObject({ code: 1, err: expect.stringContaining(`one of Intake (${setup.flows.id})`) });
+    expect(await run('draft', file, '--zone', 'web')).toMatchObject({ code: 1, err: expect.stringContaining('name the board (boardId)') });
+    expect(await run('ls', '--board', 'nowhere')).toMatchObject({ code: 1, err: expect.stringContaining('no board is called "nowhere"') });
     const shown = await run('show', 'inbox');
     expect(shown.out).toContain('  rule spam “Is it spam?”  yes → drop, no → hold');
     expect(shown.out).toContain('What it assumed:\n  - Spam ends in spam\n  - [hold] You OK the rest');

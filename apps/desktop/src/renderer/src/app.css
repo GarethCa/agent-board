@@ -989,8 +989,9 @@ kbd {
   opacity: 0.75;
 }
 
-/* A lone tile is its own group: no box, no label; its tile says what it is. */
-.zone-cluster[data-solo] {
+/* A lone tile is its own group: no box, no label; its tile says what it is, and shows its own orange when it needs you. */
+.zone-cluster[data-solo],
+.zone-cluster[data-solo][data-needs-you] {
   border: none;
   background: none;
 }
@@ -2285,39 +2286,16 @@ kbd {
   flex: none;
 }
 
+/* Its word gives way the same way when it is long ("Reviewer needs you"), never running under the button, but only
+   once its time has gone: the mark's hover says both whole. */
+.hybrid-tile-agent[data-huddle][data-tile-state='needs-you'] :is(.hybrid-tile-word, .hybrid-tile-when) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .hybrid-tile-agent[data-huddle][data-tile-state='needs-you'] .hybrid-tile-when {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Still too long with every badge folded and its robots tight (useFooterFold's data-squeezed): it keeps to one row as
-   well, its time and then its state word (or its state pill's label) giving way to an ellipsis, so its button never
-   drops a row onto its said line. */
-.hybrid-tile-footer[data-squeezed] {
-  flex-wrap: nowrap;
-}
-
-.hybrid-tile-footer[data-squeezed] > :not(.hybrid-tile-mark),
-.hybrid-tile-footer[data-squeezed] .hybrid-tile-mark > :not(.hybrid-tile-word, .hybrid-tile-when, .ui-pill) {
-  flex: none;
-}
-
-.hybrid-tile-footer[data-squeezed] :is(.hybrid-tile-word, .hybrid-tile-when) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* The time goes first: the word shortens only once the time has gone, so "Needs you" stays whole while it fits. */
-.hybrid-tile-footer[data-squeezed] .hybrid-tile-when {
   flex-shrink: 1000;
-}
-
-/* A pill is `flex: none` (ui.css); its label ellipsizes once the pill may shrink. */
-.hybrid-tile-footer[data-squeezed] .hybrid-tile-mark > .ui-pill {
-  flex: 0 1 auto;
-  min-width: 0;
 }
 
 /* Ready to merge and New review stand up in their own colours. */
@@ -2403,21 +2381,7 @@ kbd {
   height: var(--icon-xs);
 }
 
-/* Its helpers as icons on the left, its pull request on the right. */
-.huddle-foot {
-  display: flex;
-  flex: none;
-  gap: var(--space-2);
-  align-items: center;
-  justify-content: space-between;
-  min-height: var(--size-tag);
-}
-
-.huddle-watch {
-  flex: none;
-}
-
-/* Its watches that are on, beside its pull request: grey while nothing is new, blue with news, green or orange. They
+/* Its watches that are on, in its header after its issue: grey while nothing is new, blue with news, green or orange. They
    never give way: who builds and the watches' words drop first (the face's model), and a helper with no room goes
    last, whole. */
 .huddle-watches {
@@ -2909,6 +2873,7 @@ kbd {
 }
 
 .huddle-board-tile {
+  position: relative;
   box-sizing: border-box;
   width: 100%;
   height: 100%;
@@ -2918,6 +2883,47 @@ kbd {
 
 .huddle-board-tile[data-selected] {
   border-color: var(--accent);
+}
+
+/* A member's own corner on a huddle's board, Expand and ⋯, over its top right on hover or focus, as an agent tile's. */
+.huddle-board-tile-corner {
+  position: absolute;
+  inset-block-start: var(--space-1-5);
+  inset-inline-end: var(--space-1-5);
+  display: flex;
+  gap: var(--space-0-5);
+  padding: var(--space-0-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  box-shadow: var(--shadow-raised);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.huddle-board-tile:is(:hover, :focus-within) .huddle-board-tile-corner,
+.react-flow__node:focus-visible .huddle-board-tile-corner,
+.huddle-board-tile-corner:has([data-state='open']) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.huddle-board-tile-corner .huddle-board-tile-expand {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* A member expanded on its huddle's board is ringed in the accent: at a small zoom, it is the one open. */
+.expanded-tile[data-on-huddle-board] {
+  box-shadow: 0 0 0 var(--focus-ring-width) var(--accent), var(--shadow-expanded);
+}
+
+@media (hover: none) {
+  .huddle-board-tile-corner {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .react-flow__node.dragging .huddle-board-tile {
@@ -3508,23 +3514,12 @@ kbd {
   overflow: visible;
 }
 
-/* A resting huddle's crew row: its helpers' robots at the end of its footer, before its button. It scales with the
-   card, so zoomed out its robots are only small. */
+/* A huddle's crew, perched on its card's top edge before its chat's subagents: its helpers' robots, each a button that
+   opens its helper. It scales with the card, so zoomed out its robots are only small. */
 .huddle-crew {
-  display: inline-flex;
-  flex: none;
-  gap: var(--space-px);
+  display: flex;
+  gap: var(--space-0-5);
   align-items: flex-end;
-  padding-left: var(--space-1);
-}
-
-/* Beside a tile's status, the row sits by its button or corner, not midway. */
-:is(.calm-tile-foot, .porthole-meta, .shelf-tile-band) > .huddle-crew {
-  margin-inline-start: auto;
-}
-
-.huddle-crew + :is(.porthole-corner, .shelf-tile-corner) {
-  margin-inline-start: 0;
 }
 
 .huddle-crew-robot {
@@ -3583,13 +3578,6 @@ kbd {
    and tags in the selector lift it over the footer's own rule that lets a badge give way. */
 [data-fold-measuring] > :is(*, .ui-chip, .ui-tag) {
   flex-shrink: 0;
-}
-
-/* A footer too crowded for the row even with its badges folded: one robot and a "+N" holding the rest. */
-.huddle-crew[data-tight] > [data-crew-rest],
-.huddle-crew[data-tight] > [data-crew-more='full'],
-.huddle-crew:not([data-tight]) > [data-crew-more='tight'] {
-  display: none;
 }
 
 .subagent-overflow {
@@ -3895,6 +3883,28 @@ kbd {
 .shelves-gallery-terminal {
   flex: 1;
   background: var(--window-bg);
+}
+/* The review blocks' gallery: each block in a column the width of a review page's tab. */
+.review-blocks-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-6);
+  padding: var(--space-6);
+}
+.review-blocks-gallery-column {
+  display: grid;
+  gap: var(--space-4);
+  width: 380px;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-window);
+  background: var(--raised);
+}
+.review-blocks-gallery-column > h2 {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
 }
 
 .character-gallery {
@@ -6505,6 +6515,19 @@ kbd {
   overflow-wrap: anywhere;
 }
 
+/* A press of a review page's button: the user's own bubble, a small line saying where it came from over what was pressed. */
+.chat-press {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  white-space: normal;
+}
+
+.chat-press-from {
+  font-size: var(--font-size-xs);
+  opacity: 0.72;
+}
+
 /* A message another agent sent: its character beside a bubble tinted in its colour (the Captain's teal, or its harness's). */
 .chat-agent,
 .chat-ev[data-sender] {
@@ -8619,6 +8642,32 @@ button.chat-chip[aria-expanded='true'] {
   font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The detail's two parts: who the clock acts on shortens first, and when it runs keeps its words. */
+.clock-detail {
+  display: flex;
+  min-width: 0;
+}
+
+.clock-who {
+  overflow: hidden;
+  flex: 0 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+/* Never shrinks: the name takes all of it. A tail longer than three quarters of the line, a stuck clock's, ends in an ellipsis, and the name keeps the rest. */
+.clock-when {
+  overflow: hidden;
+  flex: none;
+  max-width: 75%;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.clock-who:empty {
+  display: none;
 }
 
 .clock[data-running='true'] .clock-detail,
@@ -11707,6 +11756,8 @@ h4) {
 
 .add-zone-use-copy {
   flex: none;
+  /* Inset as a row's own text is, not jammed against the popover's edge. */
+  padding-right: var(--space-2);
   font-size: var(--font-size-sm);
   white-space: nowrap;
 }
@@ -13278,6 +13329,8 @@ h4) {
   display: flex;
   flex: 1;
   min-height: 0;
+  /* Its own ink: a view's titles take it, not the faint one of what holds the view. */
+  color: var(--text);
   background: var(--raised);
   font-size: var(--font-size-sm-plus);
   line-height: var(--leading-body);
@@ -16299,6 +16352,362 @@ button.agent-shelves-row:hover {
 .page-block[data-tone='teal'] .page-bar > i {
   background: var(--shape-ink-teal);
 }
+/* A review page's own blocks (review/blocks/): laid out as the page's are, coloured from their words, never a tone. */
+.review-block-verdict {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2-25) var(--space-2-5);
+  border-radius: var(--radius-lg);
+  background: var(--hover);
+  color: var(--text-soft);
+  font-weight: var(--weight-bold);
+}
+.review-block-verdict-icon {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+.review-block-verdict-counts {
+  margin-left: auto;
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+}
+/* A review's tones, the same on a verdict, a round's verdict and what a press came to. */
+.review-block-verdict[data-tone='success'],
+.review-block-round-verdict[data-tone='success'],
+.review-block-button-state[data-tone='success'] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.review-block-verdict[data-tone='waiting'],
+.review-block-round-verdict[data-tone='waiting'],
+.review-block-button-state[data-tone='waiting'] {
+  border-color: transparent;
+  background: var(--state-waiting-soft);
+  color: var(--state-waiting-ink);
+}
+.review-block-severity {
+  flex: none;
+  padding: 0 var(--space-1-25);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-3xs);
+  font-weight: var(--weight-heavy);
+  letter-spacing: var(--tracking-caps);
+  line-height: var(--leading-roomy);
+  text-transform: uppercase;
+}
+.review-block-severity[data-tone='failed'] {
+  border-color: var(--state-failed);
+  background: var(--state-failed);
+  color: var(--raised);
+}
+.review-block-severity[data-tone='waiting'] {
+  border-color: var(--state-waiting-ink);
+  background: var(--state-waiting-ink);
+  color: var(--raised);
+}
+.review-block-severity[data-tone='muted'] {
+  border-color: var(--border);
+  color: var(--muted);
+}
+.review-block-markdown {
+  color: var(--text-soft);
+}
+.review-block-findings,
+.review-block-files,
+.review-block-rounds,
+.review-block-draft-comments {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.review-block-findings {
+  gap: var(--space-2);
+}
+.review-block-finding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--space-1-5);
+  padding: var(--space-2-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.review-block-finding > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.review-block-finding-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-75);
+  margin: 0;
+}
+.review-block-finding-title {
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+.review-block-chip {
+  padding: 0 var(--space-1-75);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+.review-block-chip:hover {
+  background: var(--accent-soft);
+}
+.review-block-finding-why {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+  line-height: var(--leading-roomy);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-block-finding-code,
+.review-block-code-lines {
+  margin: 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  line-height: var(--leading-roomy);
+  white-space: pre;
+}
+.review-block-finding-code {
+  justify-self: stretch;
+  padding: var(--space-1-5) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--hover);
+}
+.review-block-code,
+.review-block-draft {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.review-block-code-head,
+.review-block-draft-head {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  background: var(--hover);
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+}
+.review-block-code-head {
+  font-family: var(--font-mono);
+}
+.review-block-code-line {
+  display: block;
+  padding: 0 var(--space-2);
+}
+.review-block-code-line[data-sign='added'] {
+  background: var(--success-soft);
+}
+.review-block-code-line[data-sign='removed'] {
+  background: var(--state-failed-soft);
+}
+.review-block-code-number {
+  display: inline-block;
+  min-width: 3ch;
+  color: var(--muted);
+  text-align: right;
+}
+.review-block-code-sign {
+  display: inline-block;
+  width: 3ch;
+  color: var(--muted);
+  text-align: center;
+}
+/* Copying the lines copies the code alone, not the gutter or the words a screen reader hears for a sign. */
+.review-block-code-number,
+.review-block-code-sign,
+.review-block-code-said {
+  user-select: none;
+}
+.review-block-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-0-5) var(--space-2);
+  padding: var(--space-1-5) var(--space-0-5);
+  border-bottom: 1px solid var(--separator);
+}
+.review-block-file:last-child {
+  border-bottom: 0;
+}
+.review-block-file-path,
+.review-block-file-size {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+.review-block-file-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-block-file-note {
+  grid-column: 1 / -1;
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+}
+.review-block-added {
+  color: var(--success);
+}
+.review-block-removed {
+  color: var(--state-failed-ink);
+}
+.review-block-quote {
+  margin: 0;
+  padding: var(--space-2-25) var(--space-2-5);
+  border-radius: var(--radius-lg);
+  background: var(--hover);
+}
+.review-block-quote-by {
+  margin-bottom: var(--space-0-5);
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-semibold);
+}
+.review-block-quote-text {
+  margin: 0;
+  color: var(--text-soft);
+  font-style: italic;
+  line-height: var(--leading-roomy);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-block-draft-head strong {
+  color: var(--text);
+}
+.review-block-draft-body {
+  margin: 0;
+  padding: var(--space-2) var(--space-2-5);
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+  line-height: var(--leading-roomy);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-block-draft-comments {
+  gap: var(--space-1);
+  padding: var(--space-1-5) var(--space-2-5);
+  border-top: 1px dashed var(--separator);
+}
+.review-block-draft-comments > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.review-block-draft-where {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+.review-block-draft-comment {
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-block-rounds {
+  gap: var(--space-1);
+}
+.review-block-round {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+}
+.review-block-round-name {
+  min-width: 3ch;
+  color: var(--muted);
+}
+.review-block-round[data-latest] .review-block-round-name {
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+.review-block-round-verdict {
+  padding: 0 var(--space-1-75);
+  border-radius: var(--radius-pill);
+  background: var(--hover);
+  color: var(--text-soft);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-semibold);
+}
+.review-block-round-findings {
+  color: var(--text-soft);
+}
+.review-block-rounds-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+/* The agent's buttons, and what a press has come to in their place. */
+.review-block-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+.review-block-button,
+.review-block-button-state {
+  padding: var(--space-1) var(--space-2-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+}
+.review-block-button {
+  border-color: var(--border);
+  background: var(--raised);
+  color: var(--text);
+  cursor: pointer;
+}
+.review-block-button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.review-block-button[data-primary] {
+  border-color: var(--primary-edge);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: var(--weight-bold);
+}
+.review-block-button[data-primary]:hover {
+  background: var(--primary-hover);
+}
+.review-block-button-state[data-state='sent'] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.review-block-button-state[data-state='queued'] {
+  background: var(--hover);
+  color: var(--muted);
+}
+.review-block-button[data-state='off'] {
+  border-style: dashed;
+  background: none;
+  color: var(--disabled-ink);
+  cursor: default;
+}
+.review-block-button-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.review-block-button-icon {
+  width: 1em;
+  height: 1em;
+}
+.review-block-button-why {
+  font-weight: var(--weight-medium);
+}
 /* Narrow, a row's name takes two lines, not cut before the part that says which it is. */
 .agent-shelves[data-icons-only] :is(.agent-shelves-row-name, .ui-row-name) {
   display: -webkit-box;
@@ -16791,6 +17200,98 @@ button.agent-shelves-row:hover {
   margin-left: auto;
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
+}
+
+/* The Classic list's sections by what a request takes: an icon, the name and count, and how long the oldest waits. */
+.inbox-effort + .inbox-effort {
+  margin-top: var(--space-1);
+  border-top: 1px solid var(--separator);
+}
+
+.inbox-effort .inbox-group-head {
+  color: var(--text);
+}
+
+.inbox-effort-icon {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--muted);
+}
+
+.inbox-effort .inbox-group-count {
+  min-width: var(--space-4);
+  margin-left: 0;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: var(--tag);
+  color: var(--neutral-ink);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-bold);
+  text-align: center;
+}
+
+.inbox-effort-wait {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.inbox-effort-wait[data-long='true'] {
+  color: var(--state-waiting-ink);
+  font-weight: var(--weight-semibold);
+}
+
+/* A row takes the focus for its keys; its Dismiss shows on hover, or while the row has the focus. */
+.inbox-effort .inbox-item:focus {
+  outline: none;
+}
+
+.inbox-effort .inbox-item:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+/* Shown only on hover or focus, and taking no room till then, so the agent's name keeps its width. */
+.inbox-item-dismiss {
+  display: none;
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.inbox-item:hover .inbox-item-dismiss,
+.inbox-item:focus-within .inbox-item-dismiss {
+  display: inline-flex;
+}
+
+.inbox-item-dismiss + .inbox-item-open {
+  margin-left: 0;
+}
+
+/* The command a request asks the user to run outside the app, with Copy. */
+.inbox-item-command {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  margin: 0;
+  background: var(--raised);
+  font-family: var(--font-mono);
+}
+
+.inbox-item-command code {
+  min-width: 0;
+  overflow: hidden;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.inbox-item-copy {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
 }
 
 /* Other boards: last, folded at first, a line for each other board anyone waits on. */
@@ -17991,6 +18492,32 @@ button.steps-link-open:focus-visible {
 .gallery-todo-cell figcaption {
   color: var(--muted);
   font-size: var(--font-size-2xs);
+}
+
+/* The simulator gallery (#gallery-simulator): each state of a simulator tile, open and folded. */
+.gallery-simulator {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  align-items: flex-start;
+  padding: var(--space-6);
+}
+
+.gallery-simulator-cell {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.gallery-simulator-cell figcaption {
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+}
+
+/* Its hover corner, drawn shown for the gallery's shot. */
+.gallery-simulator .simulator-corner[data-shown] {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* The quick ask: the chip on an asking tile, and the ask it opens beside the tile, in the waiting orange. */
@@ -19654,6 +20181,60 @@ button.crew-card-row-body:focus-visible {
   background: var(--raised);
 }
 
+.gallery-needs-you-sections {
+  display: flex;
+  gap: var(--space-5);
+  align-items: flex-start;
+  width: fit-content;
+  padding: var(--space-6);
+}
+
+.gallery-needs-you-sections-cell {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.gallery-needs-you-sections-cell figcaption {
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+}
+
+.gallery-needs-you-sections-inbox {
+  width: 380px;
+}
+
+.gallery-triage {
+  display: grid;
+  grid-template-columns: repeat(3, var(--size-inbox));
+  gap: var(--space-5);
+  align-items: start;
+  width: fit-content;
+  padding: var(--space-6);
+}
+
+.gallery-triage-cell {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.gallery-triage-cell figcaption {
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+}
+
+.gallery-triage-panel {
+  display: flex;
+  min-width: 0;
+  min-height: 360px;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+}
+
 .gallery-needs-you-steps {
   display: flex;
   flex-wrap: wrap;
@@ -19773,6 +20354,334 @@ button.tile-folded-row:is(:hover, :focus-visible) {
   width: 100%;
   height: 100%;
 }
+
+/* A simulator tile: an Xcode simulator's live screen in a tile, with its head and foot. */
+.simulator-node {
+  width: 100%;
+  height: 100%;
+}
+
+.simulator-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow-tile);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-snug);
+}
+
+/* While it boots or its screen connects, the tile is dashed, as a starting tile is. */
+.simulator-card[data-state='starting'] {
+  border: 1.5px dashed var(--control-edge);
+  background: color-mix(in srgb, var(--raised) 75%, var(--surface));
+  box-shadow: none;
+}
+
+.simulator-head {
+  position: relative;
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2-5) var(--space-3) var(--space-2);
+}
+
+.simulator-head-icon {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  color: var(--accent-ink);
+}
+
+.simulator-card:is([data-state='not-booted'], [data-state='no-xcode'], [data-state='starting'], [data-state='loading']) .simulator-head-icon {
+  color: var(--muted);
+}
+
+.simulator-name {
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-lg);
+  font-weight: var(--weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.simulator-status {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1-25);
+  align-items: center;
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-bold);
+  color: var(--muted);
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+/* The hover corner takes the status's place, so the status fades as it comes. */
+.simulator-card:is(:hover, :focus-within) .simulator-status,
+.react-flow__node:focus-visible .simulator-status,
+.simulator-card:has(.simulator-corner [data-state='open']) .simulator-status {
+  opacity: 0;
+}
+
+.simulator-status[data-tone='live'] {
+  color: var(--success);
+}
+
+.simulator-status[data-tone='problem'] {
+  color: var(--warning-ink);
+}
+
+.simulator-status i {
+  width: var(--size-dot-md);
+  height: var(--size-dot-md);
+  border-radius: var(--radius-pill);
+  background: var(--state-running);
+}
+
+/* Its hover corner, over the head's end: Expand and ⋯. Only its opacity changes, so nothing moves. */
+.simulator-corner {
+  position: absolute;
+  inset-block-start: var(--space-1-5);
+  inset-inline-end: var(--space-1-5);
+  display: flex;
+  gap: var(--space-0-5);
+  padding: var(--space-0-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  box-shadow: var(--shadow-raised);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.simulator-card:is(:hover, :focus-within) .simulator-corner,
+.react-flow__node:focus-visible .simulator-corner,
+.simulator-corner:has([data-state='open']) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.simulator-corner .simulator-expand {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+@media (hover: none) {
+  .simulator-corner {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.simulator-well {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  margin: 0 var(--space-2-5);
+  padding: var(--space-3) 0;
+  border-radius: var(--radius-lg);
+  background: var(--sunken);
+  box-sizing: border-box;
+}
+
+/* Starting: the phone, then its steps in one column whose ticks stay put as the steps change. */
+.simulator-starting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: center;
+  width: 100%;
+  padding-inline: var(--space-5);
+  box-sizing: border-box;
+}
+
+.simulator-starting .simulator-steps {
+  align-self: stretch;
+}
+
+/* The screen scales to fit the well, its shape kept. */
+.simulator-screen {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-xl);
+  object-fit: contain;
+  user-select: none;
+}
+
+.simulator-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-75);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-sm-plus);
+  color: var(--muted);
+}
+
+.simulator-steps li {
+  display: flex;
+  gap: var(--space-1-5);
+  align-items: center;
+}
+
+.simulator-steps li[data-done] {
+  color: var(--text);
+}
+
+.simulator-steps svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.simulator-steps li[data-done] svg {
+  color: var(--success);
+}
+
+.simulator-step-spin {
+  animation: ui-spin var(--motion-spin) var(--ease-linear) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .simulator-step-spin {
+    animation: none;
+  }
+}
+
+.simulator-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 var(--space-4-5);
+  text-align: center;
+}
+
+.simulator-empty > b {
+  font-size: var(--font-size-md-plus);
+  font-weight: var(--weight-heavy);
+}
+
+.simulator-empty-icon {
+  width: var(--size-simulator-empty-icon);
+  height: var(--size-simulator-empty-icon);
+  color: var(--muted);
+  stroke-width: 1.5;
+}
+
+.simulator-empty-note {
+  font-size: var(--font-size-sm-plus);
+  line-height: var(--leading-roomy);
+  color: var(--muted);
+}
+
+.simulator-empty .ui-select-wrap,
+.simulator-empty .simulator-boot {
+  width: 100%;
+}
+
+.simulator-foot {
+  flex: none;
+  padding: var(--space-2) var(--space-3) var(--space-2-5);
+  font-size: var(--font-size-sm);
+  color: var(--muted);
+}
+
+/* Folded: a pill with the phone and its name. */
+.simulator-pill {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  box-shadow: var(--shadow-tile);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-sm);
+}
+
+.simulator-pill-face {
+  display: flex;
+  flex: 1;
+  gap: var(--space-1-5);
+  align-items: center;
+  min-width: 0;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: inherit;
+}
+
+.simulator-pill-face svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--accent-ink);
+}
+
+.simulator-pill:is([data-state='not-booted'], [data-state='no-xcode']) .simulator-pill-face svg {
+  color: var(--muted);
+}
+
+/* Its ⤢: unfolds it, as a to-do list's pill does. */
+.simulator-pill-open {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-inline-end: var(--space-2);
+  align-self: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.simulator-pill-open svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.simulator-pill-face b {
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Full screen: the screen as large as the window lets it be. */
+.simulator-full .simulator-well {
+  margin: 0;
+  height: 100%;
+}
+
 
 .todo-card {
   display: flex;
@@ -20989,4 +21898,346 @@ textarea.todo-board-card-text {
 /* ⌘K's list drawn whole, its compact columns too, rather than scrolled to its first rows. */
 .long-text-spotlight .spotlight-list {
   max-height: none;
+}
+
+/* Needs you's Triage button, and the line that resumes a run left. */
+.inbox-triage {
+  align-self: center;
+  margin-left: auto;
+}
+
+.inbox-triage .ui-kbd,
+.nyt-run .ui-button .ui-kbd,
+.nyt-resume .ui-kbd {
+  margin-left: var(--space-1);
+}
+
+.nyt-resume {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  align-items: center;
+  margin: var(--space-2) var(--space-2) 0;
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--font-size-xs);
+}
+
+.nyt-resume > svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.nyt-resume-go {
+  margin-left: auto;
+}
+
+/* The label stays on one line; what follows it gives way first. */
+.nyt-resume strong,
+.nyt-carry strong {
+  flex: none;
+  white-space: nowrap;
+}
+
+.nyt-resume > span,
+.nyt-carry > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A triage run: one card at a time, in the panel in place of the list. */
+.nyt-run {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  outline: none;
+}
+
+.nyt-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2-5) var(--space-4);
+  border-bottom: 1px solid var(--separator);
+}
+
+.nyt-head-line {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.nyt-head h2 {
+  margin: 0;
+  font-size: var(--font-size-xl);
+  font-weight: var(--weight-bold);
+}
+
+.nyt-count {
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.nyt-leave {
+  align-self: center;
+  margin-left: auto;
+}
+
+.nyt-progress {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.nyt-progress-group {
+  display: flex;
+  min-width: 0;
+  flex-basis: 0;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.nyt-progress-bar {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.nyt-step {
+  flex: 1;
+  height: var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: var(--tag);
+}
+
+.nyt-step[data-step='done'] {
+  background: var(--success);
+}
+
+.nyt-step[data-step='now'] {
+  background: var(--state-waiting);
+}
+
+.nyt-step[data-step='later'] {
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+}
+
+.nyt-step[data-step='skipped'] {
+  background: var(--border);
+}
+
+.nyt-step[data-step='dismissed'] {
+  background: var(--muted);
+}
+
+.nyt-progress-label {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nyt-progress-group[data-state='now'] .nyt-progress-label {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.nyt-carry {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  align-items: center;
+  margin: var(--space-3) var(--space-3) 0;
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: var(--font-size-xs);
+}
+
+.nyt-carry svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.nyt-carry span {
+  color: var(--muted);
+}
+
+.nyt-card {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  margin: var(--space-3);
+  padding: var(--space-3-5);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+}
+
+.nyt-card-top,
+.nyt-card-who {
+  display: flex;
+  min-width: 0;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.nyt-card-section,
+.nyt-card-wait {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-semibold);
+}
+
+.nyt-card-wait {
+  margin-left: auto;
+  color: var(--state-waiting-ink);
+}
+
+.nyt-card-wait svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.nyt-card-name {
+  overflow: hidden;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nyt-card-where {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nyt-card-open {
+  flex: none;
+  margin-left: auto;
+}
+
+.nyt-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.nyt-card-body .inbox-item-actions,
+.nyt-card-body .plan-decision-actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.nyt-card-body .plan-decision-comments {
+  width: 100%;
+  min-width: 0;
+}
+
+.nyt-foot {
+  display: flex;
+  flex: none;
+  gap: var(--space-3);
+  align-items: flex-start;
+  margin-top: auto;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--separator);
+}
+
+.nyt-pick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  align-items: flex-start;
+}
+
+.nyt-pick-hint {
+  padding-left: var(--space-2);
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  white-space: nowrap;
+}
+
+.nyt-pick-dismiss {
+  align-items: flex-end;
+  margin-left: auto;
+}
+
+.nyt-pick-dismiss .nyt-pick-hint {
+  padding-right: var(--space-2);
+  padding-left: 0;
+}
+
+.nyt-clear {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-6) var(--space-4) var(--space-4);
+  text-align: center;
+}
+
+.nyt-clear-mark {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  color: var(--success);
+}
+
+.nyt-clear h2 {
+  margin: 0;
+  font-size: var(--font-size-xl);
+  font-weight: var(--weight-bold);
+}
+
+.nyt-clear-line {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+}
+
+.nyt-clear-counts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  align-items: center;
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  color: var(--success);
+  font-size: var(--font-size-xs);
+  list-style: none;
+}
+
+.nyt-clear-counts li {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  white-space: nowrap;
+}
+
+.nyt-clear-counts svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.nyt-clear-count {
+  color: var(--muted);
 }

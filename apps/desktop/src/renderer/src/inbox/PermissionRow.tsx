@@ -9,6 +9,7 @@ import { PermissionButtons, lowerFirst, usePermissionDecision } from './permissi
 import { DialogQuickAsk } from '../board/DialogQuickAsk';
 import { dialogStatus, isDialogPrompt } from '../board/quick-ask';
 import { PlanPromptRow } from './PlanPromptRow';
+import { AnswerKey } from './answer-key';
 
 /** A tool input longer than this, or on several lines, is clamped to one line with a Show all toggle. */
 const CLAMP_AT = 60;
@@ -106,11 +107,13 @@ function ClassicPermissionRow({ agent, prompt, now }: PermissionRowProps) {
               {secondsLeft(prompt, now)} s
             </span>
           )}
-          <Button size="sm" variant="danger" disabled={busy} aria-label={`Deny ${prompt.toolName} for ${agent.name}`} onClick={() => decide('deny')}>
+          <Button size="sm" variant="danger" disabled={busy} aria-label={`Deny ${prompt.toolName} for ${agent.name}`} data-answer="2" onClick={() => decide('deny')}>
             Deny
+            <AnswerKey n={2} />
           </Button>
-          <Button size="sm" variant="primary" disabled={busy} aria-label={`Allow ${prompt.toolName} for ${agent.name}`} onClick={() => decide('allow')}>
+          <Button size="sm" variant="primary" disabled={busy} aria-label={`Allow ${prompt.toolName} for ${agent.name}`} data-answer="1" onClick={() => decide('allow')}>
             Allow
+            <AnswerKey n={1} />
           </Button>
         </div>
       ) : (

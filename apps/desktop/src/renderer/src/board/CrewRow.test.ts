@@ -1,13 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { crewOpens, CrewRowView } from './CrewRow';
 import { crewRow, type HelperIcon } from './huddle';
-
-const css = readFileSync(join(import.meta.dirname, '..', 'app.css'), 'utf8');
 
 const icon = (name: string, state: HelperIcon['state'], kind: HelperIcon['kind'] = 'build'): HelperIcon => ({
   sessionId: `s-${name}`,
@@ -22,7 +18,7 @@ const icon = (name: string, state: HelperIcon['state'], kind: HelperIcon['kind']
 });
 const crew = [icon('Builder', 'working'), icon('Reviewer', 'you', 'review'), icon('Designer', 'done', 'design'), icon('Docs', 'sleep'), icon('Tester', 'working'), icon('Fixer', 'failed')];
 
-type Props = { 'data-testid'?: string; 'data-crew-more'?: string; onClick?: (event: { stopPropagation(): void }) => void; onDoubleClick?: (event: { stopPropagation(): void }) => void; children?: ReactNode };
+type Props = { 'data-testid'?: string; onClick?: (event: { stopPropagation(): void }) => void; onDoubleClick?: (event: { stopPropagation(): void }) => void; children?: ReactNode };
 
 /** Every element of the row's tree with the test id, in order. */
 function found(node: ReactNode, testId: string): ReactElement<Props>[] {
@@ -31,15 +27,15 @@ function found(node: ReactNode, testId: string): ReactElement<Props>[] {
   return [...own, ...Children.toArray(node.props.children).flatMap((child) => found(child, testId))];
 }
 
-const view = (icons: HelperIcon[], button = false) => {
+const view = (icons: HelperIcon[], room = 3) => {
   const onRobot = vi.fn();
   const onMore = vi.fn();
-  const tree = CrewRowView({ row: crewRow(icons, { button }), tight: crewRow(icons, { button, tight: true }), style: 'off', onRobot, onMore });
+  const tree = CrewRowView({ row: crewRow(icons, room), style: 'off', height: 22, onRobot, onMore });
   return { tree, onRobot, onMore };
 };
 const event = () => ({ stopPropagation: vi.fn() });
 
-describe("a huddle's crew row", () => {
+describe("a huddle's crew on its card's top edge", () => {
   it('opens the pop-up on a robot’s helper, and never the tile under it', () => {
     const { tree, onRobot, onMore } = view(crew.slice(0, 3));
     const robots = found(tree, 'huddle-crew-robot');
@@ -58,7 +54,7 @@ describe("a huddle's crew row", () => {
   it('opens the huddle’s Board tab from its "+N", and never the tile under it', () => {
     const { tree, onRobot, onMore } = view(crew);
     const more = found(tree, 'huddle-crew-more');
-    expect(more.map((each) => each.props['data-crew-more'])).toEqual(['full', 'tight']);
+    expect(more).toHaveLength(1);
     const click = event();
     more[0]!.props.onClick!(click);
     expect(onMore).toHaveBeenCalledOnce();
@@ -76,11 +72,10 @@ describe("a huddle's crew row", () => {
     expect(html).toContain('title="Reviewer · needs you · on it"');
     expect(html).toContain('>+4<');
     expect(html).toContain('title="Builder · working · on it\nTester · working · on it\nDocs · idle · on it\nDesigner · done · on it"');
-    // The tight "+N" holds every helper but the first; the one that needs you is shown, so neither "+N" is orange.
-    expect(html).toContain('>+5<');
+    // The one that needs you is shown, so the "+N" is not orange.
     expect(html).not.toContain('data-ask');
-    const asking = renderToStaticMarkup(createElement(() => view([...crew.slice(0, 4), icon('Late', 'you')], true).tree));
-    expect(asking).toMatch(/data-crew-more="full" data-ask="true"/);
+    const asking = renderToStaticMarkup(createElement(() => view([...crew.slice(0, 4), icon('Late', 'you')], 2).tree));
+    expect(asking).toMatch(/data-testid="huddle-crew-more" data-ask="true"/);
   });
 
   it('draws no "+N" while every helper has a robot, and with characters off each kind’s icon in its state’s ring', () => {
@@ -104,14 +99,5 @@ describe("a huddle's crew row", () => {
     const html = renderToStaticMarkup(createElement(() => view([{ ...icon('Builder', 'failed'), frozen: 'exited' }]).tree));
     expect(html).toContain('data-frozen="exited"');
     expect(html).toContain('class="huddle-helper-frost" data-testid="huddle-helper-frost" data-kind="exited"');
-  });
-
-  it('measures the footer with nothing shrunk, its chips and tags too, so a footer that doesn’t wrap still draws the row tight', () => {
-    // The footer lets a chip or tag give way with a two-class rule; the measuring rule must weigh as much and come after it.
-    const giveWay = css.indexOf('.hybrid-tile-footer > :is(.ui-chip, .ui-tag) {');
-    const measuring = css.indexOf('[data-fold-measuring] > :is(*, .ui-chip, .ui-tag) {');
-    expect(giveWay).toBeGreaterThan(-1);
-    expect(measuring).toBeGreaterThan(giveWay);
-    expect(css.slice(measuring)).toMatch(/^[^{]*\{\s*flex-shrink: 0;/);
   });
 });

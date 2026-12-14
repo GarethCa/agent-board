@@ -1,13 +1,14 @@
 // When the top row's islands give way (chrome.css). First by the width the islands have, which is the window's, less what
 // the Captain's pane takes beside the board, so a board narrowed by the pane folds as a window that narrow would: the
 // Captain button's word, then the button, then the creation toolbar's words. Then, measured, while the toolbar can't sit
-// clear of the islands either side: the board menu's island first, Find's key hint and the app's mark with the repo
-// chip, while the toolbar can't keep the board's middle; then, the toolbar moving off the middle towards the wider gap
-// where that is enough, a long board name cut short, the name, then its caret; then Classic's drawing tools (into one
-// Draw menu), Draw's word, the Find button, the New agent and Shell words, and the Needs-you pill's words. The row is
-// measured with the right island at its widest (the `widest` fold), so the folds don't change as something comes to
-// need you. Where even that leaves the toolbar no room, as in the narrowest window with the traffic lights pushing the
-// left island in, it takes a row of its own under the islands, so it covers none.
+// clear of the islands either side, moved off the board's middle towards the wider gap where that is enough: the board
+// menu's island first, the repo chip, Find's key hint, the app's mark, a long board name cut short, the name, then its
+// caret; then Classic's drawing tools (into one Draw menu), Draw's word, the Find button, the New agent and Shell words,
+// and the Needs-you pill's words. The row is measured as it is, so the mark and the hint stay wherever the toolbar can
+// still fit; where the same folds would fit with the right island at its widest (the `widest` fold) too, the toolbar
+// takes its place from that, so it stays put as something comes to need you. Where no fold leaves the toolbar room, as
+// in the narrowest window with the traffic lights pushing the left island in, it takes a row of its own under the
+// islands, so it covers none.
 import { useLayoutEffect, type RefObject } from 'react';
 
 /** The widths, in px, below which a fold applies; each one is a token of `data-folds` on the board. */
@@ -17,7 +18,7 @@ const CHROME_FOLDS = [1240, 1100, 960] as const;
 export const DRAW_FOLD = 'draw';
 
 /** The board menu island's own folds, in order: tokens of `data-folds` too. */
-const MENU_FOLDS = ['hint', 'mark', 'name', 'title', 'caret'] as const;
+const MENU_FOLDS = ['repo', 'hint', 'mark', 'name', 'title', 'caret'] as const;
 
 /**
  * The folds the row takes, in order, while its toolbar doesn't fit between the islands. The board menu's go first; of
@@ -25,9 +26,6 @@ const MENU_FOLDS = ['hint', 'mark', 'name', 'title', 'caret'] as const;
  * fold follows at once.
  */
 const FIT_FOLDS = [...MENU_FOLDS, DRAW_FOLD, 'draw-word', 'find', 'words', 'needs-word'] as const;
-
-/** How many of `FIT_FOLDS` go, the toolbar kept in the board's middle, before it may move off it instead: Find's hint and the mark. */
-const CENTRED_FOLDS = MENU_FOLDS.indexOf('mark') + 1;
 
 /** The fold that puts the toolbar on its own row under the islands, where no other fold lets it fit between them. */
 const ROW_FOLD = 'row';
@@ -90,20 +88,29 @@ export interface Folds {
 }
 
 /**
- * The folds for the row: `byWidth`, then as few of `FIT_FOLDS` as let the toolbar fit between the islands, in the
- * board's middle while only Find's hint and the mark have gone, after that moved the least way clear of them. If none does, the toolbar takes its own row under the islands, which has the board's width:
- * then the islands take as few of their folds as keep them clear of each other, and the toolbar as few of its own as
- * let it fit inside the board. `measure` sets the folds given and measures the row they give, or answers `undefined`
- * where the row has no islands, which folds by width alone.
+ * The folds for the row: `byWidth`, then as few of `FIT_FOLDS` as let the toolbar fit between the islands, moved the
+ * least way clear of them. Where `widest` (the row with the same folds and the right island at its widest) leaves the
+ * toolbar room too, it moves as far as that row asks, so it keeps its place whatever the right island shows. If no fold
+ * lets it fit, the toolbar takes its own row under the islands, which has the board's width: then the islands take as
+ * few of their folds as keep them clear of each other, and the toolbar as few of its own as let it fit inside the
+ * board. `measure` sets the folds given and measures the row they give, or answers `undefined` where the row has no
+ * islands, which folds by width alone.
  */
-export function pickFolds(byWidth: string, measure: (folds: string) => (TopRow & OwnRow) | undefined, gap = TOP_ROW_GAP): Folds {
+export function pickFolds(
+  byWidth: string,
+  measure: (folds: string) => (TopRow & OwnRow) | undefined,
+  gap = TOP_ROW_GAP,
+  widest?: (folds: string) => TopRow | undefined,
+): Folds {
   const withFolds = (...taken: (readonly string[])[]): string => [byWidth, ...taken.flat()].filter(Boolean).join(' ');
   for (let taken = 0; taken <= FIT_FOLDS.length; taken += 1) {
     const folds = withFolds(FIT_FOLDS.slice(0, taken));
     const row = measure(folds);
     if (row === undefined) return { folds, shift: 0 };
     const shift = toolbarShift(row, gap);
-    if (shift !== undefined && (shift === 0 || taken >= CENTRED_FOLDS)) return { folds, shift };
+    if (shift === undefined) continue;
+    const widestRow = widest?.(folds);
+    return { folds, shift: (widestRow === undefined ? undefined : toolbarShift(widestRow, gap)) ?? shift };
   }
   /** The fewest of `options` that `fits`, else all of them. */
   const fewest = (options: readonly string[], fits: (taken: readonly string[]) => boolean): readonly string[] => {
@@ -140,16 +147,16 @@ function rowGap(): number {
   return parseFloat(getComputedStyle(root).getPropertyValue('--island-inset')) || TOP_ROW_GAP;
 }
 
-/** The fold the row is measured in, never left set: the right island at its widest (chrome.css). */
+/** The fold the toolbar's place is measured in, never left set: the right island at its widest (chrome.css). */
 const WIDEST_FOLD = 'widest';
 
 /** Sets the board's folds (`pickFolds`) and how far its toolbar moves, keeping the design's least gap either side. */
-function fold(board: HTMLElement, flow: HTMLElement | null): void {
+export function fold(board: HTMLElement, flow: HTMLElement | null): void {
   const flowWidth = flow?.clientWidth ?? board.clientWidth;
   const byWidth = chromeFolds(islandsWidth(window.innerWidth, board.clientWidth, flowWidth));
   const islands = islandsOf(board);
-  const { folds, shift } = pickFolds(byWidth, (folds) => {
-    board.dataset.folds = [folds, WIDEST_FOLD].filter(Boolean).join(' ');
+  const measure = (...folds: string[]) => {
+    board.dataset.folds = folds.filter(Boolean).join(' ');
     if (islands === undefined) return undefined;
     const start = board.getBoundingClientRect().left;
     return {
@@ -160,7 +167,8 @@ function fold(board: HTMLElement, flow: HTMLElement | null): void {
       start,
       end: start + flowWidth,
     };
-  }, rowGap());
+  };
+  const { folds, shift } = pickFolds(byWidth, (folds) => measure(folds), rowGap(), (folds) => measure(folds, WIDEST_FOLD));
   board.dataset.folds = folds;
   if (shift === 0) board.style.removeProperty('--toolbar-shift');
   else board.style.setProperty('--toolbar-shift', `${shift}px`);

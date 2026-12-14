@@ -353,8 +353,8 @@ function Progress({ value }: { value: number }) {
   );
 }
 
-/** A block's head: its icon and title, as the agent gave them. */
-function BlockHead({ block }: { block: PageBlock }) {
+/** A block's head: its icon and title, as the agent gave them. A review page's blocks share it. */
+export function BlockHead({ block }: { block: { title: string | null; icon: PageIcon | null } }) {
   if (block.title === null) return null;
   return (
     <p className="page-block-head">
@@ -364,11 +364,14 @@ function BlockHead({ block }: { block: PageBlock }) {
   );
 }
 
-/** One of the agent's blocks, in the board's own design, with the robot mark: the agent put it here. */
-function Block({ block, actions, agent }: { block: PageBlock; actions: ShelfActions; agent: Agent }) {
+/**
+ * One of the agent's blocks, in the board's own design, with the robot mark: the agent put it here. A review page draws
+ * the page's blocks with it too, without the mark, as the whole review is the agent's.
+ */
+export function Block({ block, actions, agent, mark = true }: { block: PageBlock; actions: ShelfActions; agent: Agent; mark?: boolean }) {
   return (
     <section className="page-block" data-kind={block.kind} {...toneOf(block.tone)} aria-label={block.title ?? block.kind}>
-      <AgentMark />
+      {mark && <AgentMark />}
       <BlockBody block={block} actions={actions} agent={agent} />
     </section>
   );

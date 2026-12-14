@@ -88,7 +88,7 @@ describe('layoutClusters as islands', () => {
     expect(layout.arranged).toBe(false);
   });
 
-  it("gives a unit's tiles held in another's tile no slot, a huddle's helpers its card holds, yet counts them in its unit", () => {
+  it("draws a unit whose other members are held in its tile as one tile, a huddle's helpers its card holds, yet counts them in its unit", () => {
     const ticket = { id: 'ACME-7', title: 'Huddle' } as Agent['issue'];
     const agents = [
       agent('chat-7', { issue: ticket, state: 'waiting', createdAt: at(1) }),
@@ -96,12 +96,28 @@ describe('layoutClusters as islands', () => {
     ];
     const layout = layoutClusters({ ...input(agents), held: new Set(['rev-7']) });
     const [huddle] = layout.clusters;
-    // One slot round the one tile drawn, outlined and labelled as a unit, with its held helper's ask.
-    expect(huddle).toMatchObject({ solo: false, members: ['chat-7', 'rev-7'], slots: [{ u: 0, v: 0 }], needsYou: true });
-    expect(huddle!.tiles).toEqual([{ key: 'agent:chat-7', x: huddle!.x + ISLAND_OUTSET, y: huddle!.y + ISLAND_TOP }]);
-    expect(huddle).toMatchObject({ width: SOLO, height: ISLAND_TOP + 136 + ISLAND_OUTSET });
+    // Solo, as a lone tile is: no outline or label, so no frame round it; still its held helper's ask and stage.
+    expect(huddle).toMatchObject({ solo: true, members: ['chat-7', 'rev-7'], slots: [{ u: 0, v: 0 }], needsYou: true });
+    expect(huddle!.tiles).toEqual([{ key: 'agent:chat-7', x: huddle!.x + ISLAND_OUTSET, y: huddle!.y + 24 }]);
+    expect(huddle).toMatchObject({ width: SOLO, height: 24 + 136 });
     // A unit with no tile drawn here at all takes no place.
     expect(layoutClusters({ ...input(agents), held: new Set(['chat-7', 'rev-7']) }).clusters).toEqual([]);
+  });
+
+  it.each(['islands', 'grid'] as const)('lines up a huddle holding its helpers with the lone tiles beside it, in %s', (style) => {
+    const agents = [
+      agent('chat-8', { issue: { id: 'ACME-8', title: 'Huddle' } as Agent['issue'], createdAt: at(1) }),
+      agent('rev-8', { reviewOf: 'chat-8', createdAt: at(2) }),
+      agent('lone-9', { createdAt: at(3) }),
+      agent('lone-10', { createdAt: at(4) }),
+    ];
+    const layout = layoutClusters({ ...input(agents), style, held: new Set(['rev-8']), width: 4000 });
+    const tiles = layout.clusters.map((cluster) => cluster.tiles[0]!);
+    expect(layout.clusters.map((cluster) => cluster.solo)).toEqual([true, true, true]);
+    // One row, every card at the same height, at one pitch.
+    expect(new Set(tiles.map((tile) => tile.y)).size).toBe(1);
+    const xs = tiles.map((tile) => tile.x).sort((a, b) => a - b);
+    expect(xs[1]! - xs[0]!).toBe(xs[2]! - xs[1]!);
   });
 
   it('packs islands tight from the top left within the zone, a short one leaving room under it for the next', () => {

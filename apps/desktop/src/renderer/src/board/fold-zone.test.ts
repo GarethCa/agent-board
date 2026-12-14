@@ -31,6 +31,7 @@ const zone = (id: string, folded: boolean): Zone => ({
   lanes: null,
   handPlaced: [], free: [], placements: {}, clusterPlaces: { islands: { at: {}, slots: {}, order: {} }, grid: { at: {}, slots: {}, order: {} } },
   folded,
+  sizedByHand: false,
   tracker: null,
   clone: null,
   managedClone: false,

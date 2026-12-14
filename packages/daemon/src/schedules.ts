@@ -99,6 +99,8 @@ export interface ScheduleHost {
   changesOf(runId: number): ClockChange[];
   /** Whether any clock is planned: the daemon stays up for them. */
   hasEnabled(): boolean;
+  /** Whether the clock's board is paused: one in a huddle is on its huddle's board. */
+  boardPaused(clockId: string): boolean;
   /** Stops firing. */
   close(): void;
 }
@@ -430,6 +432,7 @@ export function createScheduleHost(options: ScheduleHostOptions): ScheduleHost {
         nextRunAt: nextRunAt(row.id),
         lastRun: last === undefined ? null : { dueAt: last.due_at, firedAt: last.fired_at, outcome: last.outcome, reason: last.reason },
         hibernates: data.hibernate === true,
+        startsFresh: data.startsFresh === true,
       };
     },
 
@@ -455,6 +458,8 @@ export function createScheduleHost(options: ScheduleHostOptions): ScheduleHost {
     changesOf: (runId) => selectRunChanges.all(runId) as unknown as ClockChange[],
 
     hasEnabled: () => due.size > 0,
+
+    boardPaused: (clockId) => selectBoardPaused.get(clockId) !== undefined,
 
     close() {
       closed = true;
