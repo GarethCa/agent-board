@@ -177,11 +177,11 @@ describe("a frame's own parts of the header", () => {
     expect(draw(undefined, {}, { headTabIndex: -1 })).toMatch(/<header class="session-window-head agent-popup-head expanded-tile-head"[^>]*tabindex="-1"/);
   });
 
-  it('drags the OS window from the header of a window of its own only, says where its Stop acts, and lets its shell tabs drag out of any frame', () => {
+  it('drags the OS window from the header of a window of its own only and says where its Stop acts', () => {
     const own: AgentViewFrame = { buttons: null, menuEnd: [], drops: [], notice: undefined, onAttachState: () => {} };
-    expect(framePlace(undefined)).toEqual({ dragsWindow: false, placement: 'board', dragsShells: false });
-    expect(framePlace(own)).toEqual({ dragsWindow: true, placement: 'own-window', dragsShells: true });
-    expect(framePlace({ ...own, onBoard: true })).toEqual({ dragsWindow: false, placement: 'board', dragsShells: true });
+    expect(framePlace(undefined)).toEqual({ dragsWindow: false, placement: 'board' });
+    expect(framePlace(own)).toEqual({ dragsWindow: true, placement: 'own-window' });
+    expect(framePlace({ ...own, onBoard: true })).toEqual({ dragsWindow: false, placement: 'board' });
   });
 });
 

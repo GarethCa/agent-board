@@ -63,7 +63,7 @@ describe('the channels main handles', () => {
     ['connectors', registerConnectorIpc, ['connector:create', 'connector:delete', 'connector:list', 'connector:update']],
     ['external', registerExternalIpc, ['external:dismiss', 'external:hooksStatus', 'external:list', 'external:move', 'external:resume', 'external:resumePlan', 'external:setHooksEnabled']],
     ['flow edges', registerFlowEdgeIpc, ['flow-edge:approve', 'flow-edge:commands', 'flow-edge:create', 'flow-edge:delete', 'flow-edge:drop', 'flow-edge:lastPayload', 'flow-edge:list', 'flow-edge:preview', 'flow-edge:send', 'flow-edge:setSettings', 'flow-edge:settings', 'flow-edge:update']],
-    ['intake flows', registerIntakeIpc, ['intake:answers', 'intake:discard', 'intake:get', 'intake:items', 'intake:keep', 'intake:list', 'intake:log', 'intake:replay', 'intake:save', 'intake:sendNow']],
+    ['intake flows', registerIntakeIpc, ['intake:answers', 'intake:arrange', 'intake:discard', 'intake:get', 'intake:items', 'intake:keep', 'intake:list', 'intake:log', 'intake:loose', 'intake:replay', 'intake:save', 'intake:sendNow', 'intake:setLoose']],
     ['asks', registerAskIpc, ['ask:answer', 'ask:send', 'ask:toCard', 'doc:comment', 'doc:read', 'doc:save', 'plan:decide', 'plan:edit', 'plan:list', 'steps:answer', 'steps:send', 'steps:tick']],
     ['unsaved plan edits', registerUnsavedPlanEditIpc, ['plan:markUnsavedEdit', 'plan:unsavedEdits']],
     ['gates', registerGateIpc, ['gate:list', 'gate:log', 'gate:merge', 'gate:run', 'gate:sendFailure', 'gate:status', 'gate:stop']],
@@ -143,12 +143,15 @@ describe('what a pass-through sends the daemon', () => {
     expect(await invoke('intake:items', 'flw_1', 'held', 200)).toEqual({ method: 'intake.items', params: { flowId: 'flw_1', status: 'held', limit: 200 } });
   });
 
-  it("replays a step's change, lists its last answers, and sends an item on from a limit", async () => {
+  it("replays a step's change, lists its last answers, sends an item on from a limit, places steps and keeps loose ones", async () => {
     registered(registerIntakeIpc);
     const graph = { sources: [], nodes: [] };
     expect(await invoke('intake:replay', 'flw_1', graph, 'rule')).toEqual({ method: 'intake.replay', params: { flowId: 'flw_1', graph, nodeId: 'rule' } });
     expect(await invoke('intake:answers', 'flw_1', 'ask', 10)).toEqual({ method: 'intake.answers', params: { flowId: 'flw_1', nodeId: 'ask', limit: 10 } });
     expect(await invoke('intake:sendNow', 'itm_1')).toEqual({ method: 'intake.sendNow', params: { itemId: 'itm_1' } });
+    expect(await invoke('intake:arrange', 'flw_1', { a: { x: 1, y: 2 } })).toEqual({ method: 'intake.arrange', params: { id: 'flw_1', places: { a: { x: 1, y: 2 } } } });
+    expect(await invoke('intake:loose', 'brd_1')).toEqual({ method: 'intake.loose', params: { boardId: 'brd_1' } });
+    expect(await invoke('intake:setLoose', 'brd_1', graph, {})).toEqual({ method: 'intake.setLoose', params: { boardId: 'brd_1', graph, places: {} } });
   });
 
   it('passes the flow edge settings through the settings methods', async () => {

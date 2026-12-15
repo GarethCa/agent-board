@@ -3,7 +3,7 @@
 // and theirs shown; a refused one stays with why. One save at a time, and undo and redo read the history only once the
 // saves before them are done.
 import type { IntakeFlow, IntakeGraph } from '@agent-board/daemon/protocol';
-import { forgetFlow, historyMoved, historyStep, NO_HISTORY, recorded, saveProblem, type EditHistory, type FlowChange, type SaveProblem } from './flow-board-edit';
+import { forgetFlow, historyMoved, historyStep, NO_HISTORY, recorded, saveProblem, type Aside, type EditHistory, type HistoryEntry, type SaveProblem } from './flow-board-edit';
 
 /** A change to a flow that wasn't saved: the graph it would have, why it was refused, and the version it was made to. */
 export interface UnsavedEdit {
@@ -15,6 +15,8 @@ export interface UnsavedEdit {
 /** What the edits reach outside: the daemon's save, the flows as listed, and the user. */
 export interface FlowEditsPorts {
   save(change: { id: string; baseVersion: number; name: string; graph: IntakeGraph }): Promise<IntakeFlow>;
+  /** Makes a new flow of `graph`. */
+  create(graph: IntakeGraph): Promise<IntakeFlow>;
   /** Flow `flowId` as the board lists it; undefined once it is deleted. */
   listed(flowId: string): IntakeFlow | undefined;
   fail(message: string): void;
@@ -31,7 +33,9 @@ export class FlowEdits {
   private queue: Promise<void> = Promise.resolve();
   // When each saved change and each unsaved edit was made, so undo takes back whichever is newest.
   private clock = 0;
-  private readonly changedAt = new WeakMap<FlowChange, number>();
+  private readonly changedAt = new WeakMap<HistoryEntry, number>();
+  // Flows this window made that the list may not have yet.
+  private readonly mine = new Set<string>();
   private readonly unsavedAt = new Map<string, number>();
   private readonly ports: FlowEditsPorts;
 
@@ -39,22 +43,71 @@ export class FlowEdits {
     this.ports = ports;
   }
 
-  /** Makes a change to flow `flowId`'s graph (its unsaved one, if it has one) and saves it; `make` returns null for none. */
-  change(flowId: string, make: (graph: IntakeGraph) => IntakeGraph | null): Promise<void> {
+  /**
+   * Makes a change to flow `flowId`'s graph (its unsaved one, if it has one) and saves it; `make` returns null for none.
+   * A change that does more than its graph returns that too, as an aside, done once the graph is saved. Such a change is
+   * made whole or not at all: refused, it isn't kept unsaved, and an aside that fails takes the graph back.
+   */
+  change(flowId: string, make: (graph: IntakeGraph) => IntakeGraph | { graph: IntakeGraph; aside: Aside } | null): Promise<void> {
     return this.queued(async () => {
       const flow = this.current(flowId);
       if (flow === undefined) return;
       const pending = this.unsaved.get(flowId);
-      const graph = make(pending?.graph ?? flow.graph);
-      if (graph === null) return;
+      const made = make(pending?.graph ?? flow.graph);
+      if (made === null) return;
+      const { graph, aside } = 'aside' in made ? made : { graph: made, aside: undefined };
       // A new change, saved or not, leaves nothing to redo: redo would save over it.
       if (this.history.redo.length > 0) this.setHistory({ undo: this.history.undo, redo: [] });
-      const after = await this.write(flow, graph, pending?.baseVersion ?? flow.version);
+      const after = await this.write(flow, graph, pending?.baseVersion ?? flow.version, aside === undefined);
       if (after === undefined) return;
-      const change = { flowId, before: flow.graph, after: graph };
-      this.changedAt.set(change, ++this.clock);
-      this.setHistory(recorded(this.history, change));
+      const whole = aside !== undefined && (await this.done(aside.redo));
+      if (aside !== undefined && !whole) {
+        const back = await this.write(after, flow.graph, after.version, false);
+        if (back !== undefined) {
+          // The refused change it was made on top of is shown again, as it was.
+          if (pending !== undefined) this.setUnsaved(flowId, { ...pending, baseVersion: back.version });
+          return;
+        }
+      }
+      this.record({ flowId, before: flow.graph, after: graph, ...(whole ? { aside } : {}) });
     });
+  }
+
+  /** Makes a new flow of a graph, with what else that does; the flow, or undefined when it wasn't made. Undo empties it. */
+  async create(make: () => { graph: IntakeGraph; aside(flowId: string): Aside } | null): Promise<IntakeFlow | undefined> {
+    let flow: IntakeFlow | undefined;
+    await this.queued(async () => {
+      const made = make();
+      if (made === null) return;
+      try {
+        flow = await this.ports.create(made.graph);
+      } catch (error) {
+        this.ports.fail(`The flow wasn't made: ${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
+      this.made(flow);
+      const aside = made.aside(flow.id);
+      const whole = await this.done(aside.redo);
+      this.record({ flowId: flow.id, before: { sources: [], nodes: [] }, after: flow.graph, ...(whole ? { aside } : {}) });
+    });
+    return flow;
+  }
+
+  /** Does a change to no graph, where steps sit or the loose steps, and keeps it to undo; whether it went. One that fails is told. */
+  async aside(flowId: string | null, aside: Aside): Promise<boolean> {
+    let went = false;
+    await this.queued(async () => {
+      if (this.history.redo.length > 0) this.setHistory({ undo: this.history.undo, redo: [] });
+      went = await this.done(aside.redo);
+      if (went) this.record({ flowId, aside });
+    });
+    return went;
+  }
+
+  /** A flow this window just made: changed before the list has it. */
+  made(flow: IntakeFlow): void {
+    this.mine.add(flow.id);
+    this.saved.set(flow.id, flow);
   }
 
   /** Takes back the newest change: a change that wasn't saved is dropped, a saved one is undone as a new version. */
@@ -87,16 +140,43 @@ export class FlowEdits {
     return this.queue;
   }
 
+  private record(change: HistoryEntry) {
+    this.changedAt.set(change, ++this.clock);
+    this.setHistory(recorded(this.history, change));
+  }
+
+  /** Runs `step`; whether it went, telling the user why not when it didn't. */
+  private async done(step: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await step();
+      return true;
+    } catch (error) {
+      this.ports.fail(`The change wasn't saved: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+  }
+
   private current(flowId: string): IntakeFlow | undefined {
     const listed = this.ports.listed(flowId);
     const mine = this.saved.get(flowId);
-    if (listed === undefined) return undefined;
+    if (listed === undefined) return this.mine.has(flowId) ? mine : undefined;
+    this.mine.delete(flowId);
     return mine !== undefined && mine.version > listed.version ? mine : listed;
   }
 
-  private async move(way: 'undo' | 'redo') {
+  private async move(way: 'undo' | 'redo'): Promise<void> {
     const step = historyStep(this.history, way);
     if (step === undefined) return;
+    if (step.flowId !== null && this.current(step.flowId) === undefined) {
+      // Its flow was deleted: the next change is what is left to take that way.
+      this.setHistory(forgetFlow(this.history, step.flowId));
+      return this.move(way);
+    }
+    if (step.graph === null || step.flowId === null) {
+      if (step.aside !== null && !(await this.done(step.aside[way]))) return;
+      this.moved(way);
+      return;
+    }
     const flow = this.current(step.flowId);
     // Made to the version this window last saved: a flow saved by anyone since is refused, not overwritten.
     const mine = this.saved.get(step.flowId);
@@ -104,16 +184,41 @@ export class FlowEdits {
       this.setHistory(forgetFlow(this.history, step.flowId));
       return;
     }
-    const after = await this.write(flow, step.graph, mine.version);
-    if (after === undefined) return;
+    const { aside } = step;
+    if (aside === null) {
+      if ((await this.write(flow, step.graph, mine.version)) !== undefined) this.moved(way);
+      return;
+    }
+    // Both halves or neither, and a joined step in both its flow and the loose steps between them, never in neither.
+    if (way === 'undo') {
+      if (!(await this.done(aside.undo))) return;
+      if ((await this.write(flow, step.graph, mine.version, false)) === undefined) {
+        await this.done(aside.redo);
+        return;
+      }
+    } else {
+      const after = await this.write(flow, step.graph, mine.version, false);
+      if (after === undefined) return;
+      if (!(await this.done(aside.redo))) {
+        await this.write(after, flow.graph, after.version, false);
+        return;
+      }
+    }
+    this.moved(way);
+  }
+
+  private moved(way: 'undo' | 'redo') {
     // A change redone is made again now.
     const redone = way === 'redo' ? this.history.redo.at(-1) : undefined;
     if (redone !== undefined) this.changedAt.set(redone, ++this.clock);
     this.setHistory(historyMoved(this.history, way));
   }
 
-  /** Saves `graph` as `flow`'s next version, made to `baseVersion`; the flow saved, or undefined when it was refused. */
-  private async write(flow: IntakeFlow, graph: IntakeGraph, baseVersion: number): Promise<IntakeFlow | undefined> {
+  /**
+   * Saves `graph` as `flow`'s next version, made to `baseVersion`; the flow saved, or undefined when it was refused. A
+   * refused one stays shown with why, unless not to `keep` it: then it is only told.
+   */
+  private async write(flow: IntakeFlow, graph: IntakeGraph, baseVersion: number, keep = true): Promise<IntakeFlow | undefined> {
     try {
       const after = await this.ports.save({ id: flow.id, baseVersion, name: flow.name, graph });
       this.saved.set(flow.id, after);
@@ -129,8 +234,8 @@ export class FlowEdits {
         this.ports.fail(`${flow.name}: ${problem.text}`);
         return undefined;
       }
-      this.setUnsaved(flow.id, { graph, problem, baseVersion });
-      if (problem.stepId === null) this.ports.fail(`${flow.name} wasn't saved: ${problem.text}`);
+      if (keep) this.setUnsaved(flow.id, { graph, problem, baseVersion });
+      if (problem.stepId === null || !keep) this.ports.fail(`${flow.name} wasn't saved: ${problem.text}`);
       return undefined;
     }
   }

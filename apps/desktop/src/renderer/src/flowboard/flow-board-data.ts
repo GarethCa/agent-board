@@ -1,6 +1,7 @@
 // A flow board's flows and the items waiting at Your OK, read from the daemon and kept current by its intake events.
 import { useEffect, useState } from 'react';
-import type { IntakeFlow, IntakeItemSummary, IntakeUpdatedEvent } from '@agent-board/daemon/protocol';
+import type { IntakeFlow, IntakeItemSummary, IntakeLoose, IntakeUpdatedEvent } from '@agent-board/daemon/protocol';
+import { ipcErrorMessage } from '../../../shared/errors';
 
 /** A flow saved, paused, moved or deleted (`flow` null): an `intake.updated` that tells a flow, not its live state. */
 export type FlowChange = Extract<IntakeUpdatedEvent, { flow: IntakeFlow | null }>;
@@ -122,6 +123,41 @@ export function useFlowBoard(boardId: string): FlowBoardData {
       live = false;
       offFlows();
       offItems();
+    };
+  }, [boardId]);
+  return data;
+}
+
+export interface LooseStepsData {
+  /** Null until read: not the same as none, as a change saves them whole. */
+  loose: Pick<IntakeLoose, 'graph' | 'places'> | null;
+  /** Why they could not be read, if they could not. */
+  looseProblem: string | null;
+}
+const UNREAD: LooseStepsData = { loose: null, looseProblem: null };
+
+/**
+ * Flow board `boardId`'s loose steps, read once and then kept current by the daemon's events: each tells them whole, so
+ * one that comes while the read is out wins over the read.
+ */
+export function useLooseSteps(boardId: string): LooseStepsData {
+  const [data, setData] = useState(UNREAD);
+  useEffect(() => {
+    let live = true;
+    let heard = false;
+    setData(UNREAD);
+    const off = window.agentBoard.intake.onLoose((event) => {
+      if (event.loose.boardId !== boardId) return;
+      heard = true;
+      setData({ loose: event.loose, looseProblem: null });
+    });
+    window.agentBoard.intake.loose(boardId).then(
+      (read) => live && !heard && setData({ loose: read, looseProblem: null }),
+      (error: unknown) => live && !heard && setData({ loose: null, looseProblem: ipcErrorMessage(error) }),
+    );
+    return () => {
+      live = false;
+      off();
     };
   }, [boardId]);
   return data;

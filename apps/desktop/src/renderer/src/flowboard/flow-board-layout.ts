@@ -2,7 +2,7 @@
 // columns by how far they are from a source, and where its items end on the right, joined by elbow lines. A source or
 // step the flow has a place for is drawn there; one without is laid out in its column, clear of everything drawn so
 // far. Pure, so the rules are unit-tested; FlowBoard draws them.
-import type { EdgePoint, IntakeDeciderKind, IntakeDeciderNode, IntakeFlow, IntakeLimitNode, IntakeOutcomeKind, IntakeOutcomeNode, IntakeSource } from '@agent-board/daemon/protocol';
+import type { EdgePoint, IntakeDeciderKind, IntakeDeciderNode, IntakeFlow, IntakeLimitNode, IntakeLoose, IntakeOutcomeKind, IntakeOutcomeNode, IntakeSource } from '@agent-board/daemon/protocol';
 import { lineShape, samplePath, type LineEnds } from '../board/connectors/geometry';
 import { routeLine } from '../board/connectors/route';
 import { ruleLines } from './flow-board-words';
@@ -60,7 +60,9 @@ export interface FlowLane {
 
 export interface FlowBoardLayout {
   lanes: FlowLane[];
-  /** Round every lane; null with none. */
+  /** The board's loose steps: in no lane, with no lines, each where it was placed. */
+  loose: FlowBoardNode[];
+  /** Round every lane and loose step; null with none. */
   bounds: Rect | null;
 }
 
@@ -106,6 +108,9 @@ const LANE_HEAD = 36;
 /** Between one lane and the next. */
 const LANE_GAP = 40;
 
+/** The flow id a loose step is drawn with: it is in none. */
+export const LOOSE_FLOW = '';
+
 interface Unplaced {
   id: string;
   build: (at: Rect, placed: boolean) => FlowBoardNode;
@@ -117,7 +122,7 @@ interface Unplaced {
  * The board's lanes, one per flow in the order given (oldest first), each in the flow's colour or else `boardColor`.
  * A lane with no step placed goes below every lane before it; one with any is round its steps wherever they are.
  */
-export function flowBoardLayout(flows: readonly IntakeFlow[], boardColor: string): FlowBoardLayout {
+export function flowBoardLayout(flows: readonly IntakeFlow[], boardColor: string, loose?: Pick<IntakeLoose, 'graph' | 'places'>): FlowBoardLayout {
   const taken: Rect[] = [];
   let bottom = 0;
   const lanes: FlowLane[] = [];
@@ -127,7 +132,28 @@ export function flowBoardLayout(flows: readonly IntakeFlow[], boardColor: string
     taken.push(lane);
     bottom = Math.max(bottom, lane.y + lane.height + LANE_GAP);
   }
-  return { lanes, bounds: lanes.length === 0 ? null : union(lanes) };
+  const looseNodes = loose === undefined ? [] : layOutLoose(loose, bottom);
+  return { lanes, loose: looseNodes, bounds: union([...lanes, ...looseNodes]) };
+}
+
+/**
+ * The loose steps, each at its place; one with none (a place the app hasn't saved yet) in a row below every lane. They
+ * are laid out after the lanes and never move them: a lane's steps keep their places as loose ones come and go.
+ */
+function layOutLoose(loose: Pick<IntakeLoose, 'graph' | 'places'>, below: number): FlowBoardNode[] {
+  const steps = stepsOf({ id: LOOSE_FLOW, graph: loose.graph, places: loose.places } as IntakeFlow);
+  const nodes: FlowBoardNode[] = [];
+  let x = LANE_PAD;
+  for (const step of steps) {
+    const place = loose.places[step.id];
+    if (place !== undefined) {
+      nodes.push(step.build({ x: place.x, y: place.y, ...step.size }, true));
+      continue;
+    }
+    nodes.push(step.build({ x, y: below + LANE_PAD, ...step.size }, false));
+    x += step.size.width + ROW_GAP;
+  }
+  return nodes;
 }
 
 function layOutFlow(flow: IntakeFlow, boardColor: string, taken: readonly Rect[], below: number): FlowLane {

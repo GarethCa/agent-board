@@ -6422,6 +6422,17 @@ export interface IntakeFlow {
   draft: IntakeDraft | null;
 }
 
+/**
+ * A flow board's loose steps: sources and steps the user placed on it that are joined to nothing yet, so in no flow.
+ * Each line out names no step (''). They never run or take items; joined to a step, one moves into that step's flow.
+ */
+export interface IntakeLoose {
+  boardId: string;
+  graph: IntakeGraph;
+  /** Where each sits on the board, by id. */
+  places: Record<string, IntakePlace>;
+}
+
 /** One thing a drafter chose that the user didn't say, numbered by its place, and the step or source it is about, by id. */
 export interface IntakeAssumption {
   text: string;
@@ -7815,6 +7826,13 @@ export interface DaemonMethods {
    * Neither saves a version. `intake.updated` tells every client. The user's alone.
    */
   'intake.arrange': { params: { id: string; color?: string | null; places?: Record<string, IntakePlace> }; result: IntakeFlow };
+  /** A flow board's loose steps: placed, joined to nothing, in no flow. */
+  'intake.loose': { params: { boardId: string }; result: IntakeLoose };
+  /**
+   * Sets a flow board's loose steps and their places, which replace the old ones whole. Every line out names no step
+   * (''). `intake.loose` tells every client. The user's alone.
+   */
+  'intake.setLoose': { params: { boardId: string; graph: IntakeGraph; places: Record<string, IntakePlace> }; result: IntakeLoose };
   /** Deletes a flow, with its versions, items, trails and log. The user's alone. */
   'intake.delete': { params: { id: string }; result: null };
   /** Pauses a flow (items wait, `MAX_INTAKE_WAITING` at most) or resumes it (they run, oldest first). The user's alone. */
@@ -9131,6 +9149,12 @@ export type IntakeUpdatedEvent =
   | { type: 'intake.updated'; flowId: string; flow: IntakeFlow | null; live?: undefined }
   | { type: 'intake.updated'; flowId: string; live: IntakeLiveChange; flow?: undefined };
 
+/** Sent to every client when a flow board's loose steps change. */
+export interface IntakeLooseEvent {
+  type: 'intake.loose';
+  loose: IntakeLoose;
+}
+
 /** Sent to every client when an item comes into a flow, starts its steps, or ends. */
 export interface IntakeItemEvent {
   type: 'intake.item';
@@ -9350,6 +9374,7 @@ export type DaemonEvent =
   | PrefabDraftRemovedEvent
   | IntakeUpdatedEvent
   | IntakeItemEvent
+  | IntakeLooseEvent
   | IntakeProposalEvent
   | OverlapsFreedEvent
   | CaptureRequestedEvent;

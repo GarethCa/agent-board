@@ -62,13 +62,10 @@ export interface AgentViewFrame {
   tile?: AgentViewTile | undefined;
 }
 
-/**
- * Whether a frame's header drags its OS window, where the header's Stop acts (on the board, or in a window of its own),
- * and whether its shell tabs drag out: onto a pane's edge to split it, the board or another window. A pop-up's don't.
- */
-export function framePlace(frame: AgentViewFrame | undefined): { dragsWindow: boolean; placement: 'board' | 'own-window'; dragsShells: boolean } {
+/** Whether a frame's header drags its OS window, and where the header's Stop acts: on the board, or in a window of its own. */
+export function framePlace(frame: AgentViewFrame | undefined): { dragsWindow: boolean; placement: 'board' | 'own-window' } {
   const own = frame !== undefined && frame.tile === undefined && frame.onBoard !== true;
-  return { dragsWindow: own, placement: own ? 'own-window' : 'board', dragsShells: frame !== undefined };
+  return { dragsWindow: own, placement: own ? 'own-window' : 'board' };
 }
 
 /**
@@ -266,7 +263,6 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
       views={kit.views}
       open={row.open}
       panelId={panelId}
-      dragShells={place.dragsShells}
       ownLabel={split.live === undefined ? solo.ownLabel : undefined}
       paneRow={paneRow}
       menuOf={menuOf}

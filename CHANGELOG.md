@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.11.1 (2026-12-15)
+
+- Flow board steps drag anywhere, add with no flow, and loose steps stay unwired
+- Shell tabs drag out of the pop-up and its popped-out window, and both take a tab from another window
+
 ## v0.11.0 (2026-12-15)
 
 **Rolling back:** this release changes the database in a way older versions can't read (`0129_intake_limits`). It backs the database up first. To go back to an older version afterwards, restore that backup: see [Rolling back](https://github.com/GarethCa/agent-board/blob/main/docs/rolling-back.md).

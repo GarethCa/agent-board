@@ -1,5 +1,5 @@
 import type { DaemonLink } from '@agent-board/daemon/client';
-import type { DaemonMethods, IntakeGraph, IntakeItemStatus } from '@agent-board/daemon/protocol';
+import type { DaemonMethods, IntakeGraph, IntakeItemStatus, IntakePlace } from '@agent-board/daemon/protocol';
 import { INTAKE_IPC } from '../preload/api';
 import { forwardEvents } from './broadcast';
 import { passthrough, passthroughVoid } from './passthrough';
@@ -8,6 +8,7 @@ import { passthrough, passthroughVoid } from './passthrough';
 export function registerIntakeIpc(daemon: DaemonLink): void {
   forwardEvents(daemon, ['intake.updated'], INTAKE_IPC.changed);
   forwardEvents(daemon, ['intake.item'], INTAKE_IPC.itemChanged);
+  forwardEvents(daemon, ['intake.loose'], INTAKE_IPC.looseChanged);
 
   passthrough(daemon, INTAKE_IPC.list, 'intake.list', (boardId: string) => ({ boardId }));
   passthrough(daemon, INTAKE_IPC.get, 'intake.get', (id: string) => ({ id }));
@@ -24,5 +25,9 @@ export function registerIntakeIpc(daemon: DaemonLink): void {
   // A replay does nothing and writes nothing: the sheet shows what a change would do before it is saved.
   passthrough(daemon, INTAKE_IPC.replay, 'intake.replay', (flowId: string, graph: IntakeGraph, nodeId?: string) => ({ flowId, graph, ...(nodeId === undefined ? {} : { nodeId }) }));
   passthrough(daemon, INTAKE_IPC.answers, 'intake.answers', (flowId: string, nodeId: string, limit?: number) => ({ flowId, nodeId, ...(limit === undefined ? {} : { limit }) }));
+  // Places and loose steps are no version: the daemon checks them and keeps them beside the flows.
+  passthrough(daemon, INTAKE_IPC.arrange, 'intake.arrange', (id: string, places: Record<string, IntakePlace>) => ({ id, places }));
+  passthrough(daemon, INTAKE_IPC.loose, 'intake.loose', (boardId: string) => ({ boardId }));
+  passthrough(daemon, INTAKE_IPC.setLoose, 'intake.setLoose', (boardId: string, graph: IntakeGraph, places: Record<string, IntakePlace>) => ({ boardId, graph, places }));
   passthrough(daemon, INTAKE_IPC.sendNow, 'intake.sendNow', (itemId: string) => ({ itemId }));
 }

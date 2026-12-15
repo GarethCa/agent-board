@@ -49,7 +49,7 @@ import {
   type Node,
   type NodeProps,
 } from '@xyflow/react';
-import type { Board, IntakeFlow, IntakeGraph, IntakeLogLine, IntakeSourceKind } from '@agent-board/daemon/protocol';
+import type { Board, IntakeFlow, IntakeGraph, IntakeLogLine, IntakePlace, IntakeSourceKind } from '@agent-board/daemon/protocol';
 import { BoardBackdrop } from '../board/BoardBackdrop';
 import { fitPadding, fitViewport } from '../crews/prefab-board';
 import { historyStep, inOverlay } from '../keys';
@@ -58,10 +58,11 @@ import { isTyping } from '../keys/typing';
 import { Button, EmptyState, IconButton, Island, IslandSeparator, Popover, SectionLabel, Tag } from '../ui';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { motionDuration, tokenNumber } from '../theme';
-import { heldLine, heldNumber, heldTally, useFlowBoard, type FlowBoardData, type HeldItems, type HeldTally } from './flow-board-data';
+import { heldLine, heldNumber, heldTally, useFlowBoard, useLooseSteps, type FlowBoardData, type HeldItems, type HeldTally } from './flow-board-data';
 import { destinationOf, type Destination, type FlowWorld } from './flow-board-destinations';
-import { addStep, ADD_NAMES, answersOf, joinSteps, removeLine, removeStep, type AddKind } from './flow-board-edit';
-import { flowBoardLayout, type FlowBoardLine, type FlowBoardNode, type FlowLane, type Rect } from './flow-board-layout';
+import { addStep, ADD_NAMES, answersOf, joinSteps, removeLine, removeStep, type AddKind, type LooseSteps } from './flow-board-edit';
+import { flowBoardLayout, LOOSE_FLOW, type FlowBoardLayout, type FlowBoardLine, type FlowBoardNode, type FlowLane, type Rect } from './flow-board-layout';
+import { drawnPlaces, withMove } from './flow-places';
 import { functionLine, limitLines, quickAgentAnswers, quickAgentChips, ruleLines, SOURCE_NAMES, sourceLine } from './flow-board-words';
 import { opensSheet, StepSheet } from './sheets/StepSheet';
 import type { SheetReads } from './sheets/sheet-parts';
@@ -81,13 +82,18 @@ export interface FlowBoardProps {
 /** A flow board's flows, read from the daemon and kept current, and the user's edits to them saved there. */
 export function FlowBoard(props: FlowBoardProps) {
   const data = useFlowBoard(props.board.id);
-  const edit = useFlowEditing(props.board.id, data.flows);
-  return <FlowBoardView {...props} {...data} edit={edit} />;
+  const looseData = useLooseSteps(props.board.id);
+  const edit = useFlowEditing(props.board.id, data.flows, looseData.loose);
+  return <FlowBoardView {...props} {...data} {...looseData} edit={edit} />;
 }
 
 interface FlowBoardViewProps extends FlowBoardProps, FlowBoardData {
   /** How the user edits the flows; read-only without. */
   edit?: FlowEditor;
+  /** The board's steps in no flow yet, null until read; none without. */
+  loose?: LooseSteps | null;
+  /** Why they could not be read, if they could not. */
+  looseProblem?: string | null;
   /** The gallery's: a step whose sheet is open from the start, and what its sheet reads in place of the daemon. */
   opened?: OpenedStep;
   sheetReads?: SheetReads;
@@ -110,6 +116,13 @@ export function FlowBoardView(props: FlowBoardViewProps) {
 }
 
 const SOURCE_ICONS: Record<IntakeSourceKind, LucideIcon> = { webhook: Webhook, github: GitPullRequest, linear: Ticket, slack: MessageSquare, incidentio: Siren, prChangesRequested: MessageSquareDiff, prNewPush: GitCommitHorizontal };
+const NO_HELD = heldTally(new Map());
+const NO_LOOSE: LooseSteps = { graph: { sources: [], nodes: [] }, places: {} };
+/** A loose step's colour: quiet, as it runs nothing. */
+const LOOSE_COLOR = 'var(--text-soft)';
+/** How far apart steps added one after another in no flow land, so none hides the one before. */
+const ADD_STAGGER = 24;
+
 /** The mark on an end that lands somewhere else in the app. */
 const END_ICONS = { queue: ListChecks, huddle: Users, agent: Bot } as const;
 
@@ -160,6 +173,8 @@ interface StepData extends Record<string, unknown> {
   onGo(boardId: string): void;
   /** While the board is edited: whether it is picked, why its last change wasn't saved, and its lines' answers. */
   editing: { picked: boolean; problem: string | undefined } | null;
+  /** In no flow: drawn quiet, as it runs nothing until it is joined into one. */
+  unwired?: boolean;
 }
 interface LaneData extends Record<string, unknown> {
   lane: FlowLane;
@@ -188,27 +203,54 @@ type DraftNode = Node<DraftData, 'draft'>;
 type LineEdge = Edge<LineData, 'line'>;
 type FlowBoardNodes = StepNode | LaneNode | DraftNode;
 
+/** Where each dragged step is drawn, by its node's id, until the layout is no longer `until` (null: its save isn't answered). */
+const NONE_DRAGGED: ReadonlyMap<string, { at: IntakePlace; until: FlowBoardLayout | null }> = new Map();
+
 /** What the user has picked to delete: a step, or a line by the step it leaves and the answers it carries. */
 type Picked = { flowId: string; step: string } | { flowId: string; from: string; answers: string[] };
 
-function FlowBoardShown({ board, desk, world, onOpenBoard, flows, held, problem, edit, opened: openedFirst, sheetReads, sheetNow }: FlowBoardViewProps) {
+function FlowBoardShown({ board, desk, world, onOpenBoard, flows, held, problem, edit, loose: looseRead = NO_LOOSE, looseProblem = null, opened: openedFirst, sheetReads, sheetNow }: FlowBoardViewProps) {
   // A change that wasn't saved is drawn in place of its flow's graph, with why on the step it is about.
   const shown = useMemo(() => flows?.map((flow) => withUnsaved(flow, edit?.unsaved.get(flow.id)?.graph)) ?? [], [flows, edit?.unsaved]);
-  const layout = useMemo(() => flowBoardLayout(shown, board.color), [shown, board.color]);
+  const loose = looseRead ?? NO_LOOSE;
+  const saved = useMemo(() => flowBoardLayout(shown, board.color, loose), [shown, board.color, loose]);
+  const places = useMemo(() => drawnPlaces(saved), [saved]);
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
+  // Steps dragged, each drawn where it is with its lines and lane while it is dragged and its place saved, then until the
+  // layout next changes: the saved place may come just after the save is answered.
+  const [dragged, setDragged] = useState(NONE_DRAGGED);
+  const dragging = useMemo(() => new Map([...dragged].filter(([, { until }]) => until === null || until === saved)), [dragged, saved]);
+  const layout = useMemo(() => {
+    const at = stepsIn(saved);
+    let moved = { flows: shown, loose };
+    for (const [id, { at: place }] of dragging) {
+      const step = at.get(id);
+      if (step !== undefined) moved = withMove(moved.flows, moved.loose, places, step, place);
+    }
+    return moved.flows === shown ? saved : flowBoardLayout(moved.flows, board.color, moved.loose);
+  }, [saved, dragging, shown, loose, places, board.color]);
   const shows = useNeedsYouShows();
   const fullWorld = useMemo<FlowWorld>(() => ({ ...world, boardId: board.id, shows }), [world, board.id, shows]);
   // A step opened from the start is picked too, as a click on it would.
   const [picked, setPicked] = useState<Picked | null>(openedFirst === undefined ? null : { flowId: openedFirst.flowId, step: openedFirst.stepId });
-  const [target, setTarget] = useState<string | null>(null);
+  // The flow the toolbar adds to: the first until one is picked, none once the canvas or a loose step is.
+  const [target, setTarget] = useState<string | null | undefined>(undefined);
   const [opened, setOpened] = useState<OpenedStep | null>(openedFirst ?? null);
   const openedFlow = opened === null ? undefined : shown.find((flow) => flow.id === opened.flowId);
   const closeSheet = useCallback(() => setOpened(null), []);
-  const into = layout.lanes.find((lane) => lane.flowId === target) ?? layout.lanes[0];
-  const { nodes, edges } = useMemo(
-    () => drawn(layout.lanes, held, fullWorld, onOpenBoard, edit === undefined ? null : { edit, flows: shown, picked, target: into?.flowId }),
+  const into = target === undefined ? layout.lanes[0] : layout.lanes.find((lane) => lane.flowId === target);
+  const drawnNodes = useMemo(
+    () => drawn(layout, held, fullWorld, onOpenBoard, edit === undefined ? null : { edit, flows: shown, picked, target: into?.flowId }),
     [layout, held, fullWorld, onOpenBoard, edit, shown, picked, into?.flowId],
   );
-  const steps = useMemo(() => new Map(layout.lanes.flatMap((lane) => lane.nodes.map((node) => [nodeId(node), node] as const))), [layout]);
+  const { edges } = drawnNodes;
+  // A node drawn again loses its ends, and its lines with them, until it is measured: while one is dragged, each is as it was.
+  const nodes = useMemo(
+    () => (dragging.size === 0 ? drawnNodes.nodes : drawnNodes.nodes.map((node) => (node.type === 'step' ? { ...node, measured: { width: node.width, height: node.height } } : node))),
+    [drawnNodes, dragging],
+  );
+  const steps = useMemo(() => stepsIn(layout), [layout]);
   const waiting = heldTally(held);
   const { setViewport, zoomIn, zoomOut } = useReactFlow();
   const flow = useStoreApi();
@@ -225,22 +267,26 @@ function FlowBoardShown({ board, desk, world, onOpenBoard, flows, held, problem,
     },
     [flow, setViewport],
   );
-  // Fit once, when the canvas has a size and the flows are read.
+  // Fit once, when the canvas has a size and the flows and loose steps are read.
+  const read = flows !== null && (looseRead !== null || looseProblem !== null);
   const fitted = useRef(false);
   useEffect(() => {
-    if (fitted.current || paneWidth === 0 || flows === null) return;
+    if (fitted.current || paneWidth === 0 || !read) return;
     fitted.current = true;
     fit(layout.bounds);
-  }, [paneWidth, flows, layout.bounds, fit]);
+  }, [paneWidth, read, layout.bounds, fit]);
 
   /** Takes the picked step or line out of its flow: a line that is a source's or a limit's only one is moved, not deleted. */
   const removable = picked !== null && ('step' in picked || picked.answers.length > 0);
   const remove = useCallback(() => {
     if (edit === undefined || picked === null) return;
-    if ('step' in picked) edit.change(picked.flowId, (graph) => removeStep(graph, picked.step));
+    if ('step' in picked && picked.flowId === LOOSE_FLOW) {
+      const step = steps.get(`${LOOSE_FLOW}:${picked.step}`);
+      if (step !== undefined) edit.removeLoose(step);
+    } else if ('step' in picked) edit.change(picked.flowId, (graph) => removeStep(graph, picked.step));
     else if (picked.answers.length > 0) edit.change(picked.flowId, (graph) => picked.answers.reduce<IntakeGraph | null>((was, answer) => was && removeLine(was, picked.from, answer), graph));
     setPicked(null);
-  }, [edit, picked]);
+  }, [edit, picked, steps]);
 
   // Undo, redo and delete are this board's while it is shown, not the board's beneath it.
   const keys = useRef({ edit, remove, removable });
@@ -277,7 +323,9 @@ function FlowBoardShown({ board, desk, world, onOpenBoard, flows, held, problem,
     (connection: Connection) => {
       const from = steps.get(connection.source);
       const to = steps.get(connection.target);
-      return from !== undefined && to !== undefined && from.flowId === to.flowId && from.id !== to.id ? { from, to } : null;
+      if (from === undefined || to === undefined || (from.flowId === to.flowId && from.id === to.id)) return null;
+      // Steps join within their flow, or a loose one into the other's; two flows never join.
+      return from.flowId === to.flowId || from.flowId === LOOSE_FLOW || to.flowId === LOOSE_FLOW ? { from, to } : null;
     },
     [steps],
   );
@@ -285,13 +333,46 @@ function FlowBoardShown({ board, desk, world, onOpenBoard, flows, held, problem,
     (connection: Connection) => {
       const joined = ends(connection);
       if (edit === undefined || joined === null) return;
-      edit.change(joined.from.flowId, (graph) => joinSteps(graph, joined.from.id, joined.to.id, connection.sourceHandle ?? null));
+      const { from, to } = joined;
+      const answer = connection.sourceHandle ?? null;
+      if (from.flowId !== LOOSE_FLOW && from.flowId === to.flowId) {
+        edit.change(from.flowId, (graph) => joinSteps(graph, from.id, to.id, answer));
+        return;
+      }
+      // Two loose steps make a flow of their own, which the toolbar then adds to.
+      void edit.join([from, to], answer, places).then((made) => made !== undefined && setTarget(made.id));
     },
-    [edit, ends],
+    [edit, ends, places],
   );
   const add = (kind: AddKind) => {
-    if (edit === undefined || into === undefined) return;
-    edit.change(into.flowId, (graph) => addStep(graph, kind).graph);
+    if (edit === undefined) return;
+    if (into !== undefined) {
+      edit.change(into.flowId, (graph) => addStep(graph, kind).graph);
+      return;
+    }
+    // In no flow: where the user is looking, each a little past the one before.
+    const { width, height, transform } = flow.getState();
+    const [x, y, scale] = transform;
+    const stagger = (layout.loose.length % 5) * ADD_STAGGER;
+    edit.addLoose(kind, { x: Math.round((width / 2 - x) / scale) + stagger, y: Math.round((height / 2 - y) / scale) + stagger });
+  };
+  const drawAt = (id: string, at: IntakePlace) => setDragged((now) => new Map(now).set(id, { at, until: null }));
+  /** Saves where a dragged step was left; one that wasn't saved goes back. */
+  const placed = (id: string, at: IntakePlace) => {
+    const step = stepsIn(saved).get(id);
+    if (edit === undefined || step === undefined) return;
+    const place = { x: Math.round(at.x), y: Math.round(at.y) };
+    drawAt(id, place);
+    void edit.move(step, place, places).then((went) =>
+      setDragged((now) => {
+        // Dragged again since: that drag's save settles it.
+        if (now.get(id)?.at !== place) return now;
+        const after = new Map(now);
+        if (went) after.set(id, { at: place, until: savedRef.current });
+        else after.delete(id);
+        return after;
+      }),
+    );
   };
 
   return (
@@ -317,7 +398,12 @@ function FlowBoardShown({ board, desk, world, onOpenBoard, flows, held, problem,
         edges={edges}
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
-        nodesDraggable={false}
+        nodesDraggable={edit !== undefined}
+        onNodesChange={(changes) => {
+          // The drop's own change is left to onNodeDragStop, which saves it.
+          for (const change of changes) if (change.type === 'position' && change.position !== undefined && change.dragging === true) drawAt(change.id, change.position);
+        }}
+        onNodeDragStop={(_event, node) => node.type === 'step' && placed(node.id, node.position)}
         nodesConnectable={edit !== undefined}
         elementsSelectable={false}
         nodesFocusable={false}
@@ -328,10 +414,11 @@ function FlowBoardShown({ board, desk, world, onOpenBoard, flows, held, problem,
         onNodeClick={(_event, node) => {
           if (edit === undefined || node.type === 'draft') return;
           const flowId = node.type === 'lane' ? (node.data as LaneData).lane.flowId : (node.data as StepData).node.flowId;
-          setTarget(flowId);
+          setTarget(flowId === LOOSE_FLOW ? null : flowId);
           setPicked(node.type === 'step' ? { flowId, step: (node.data as StepData).node.id } : null);
           const step = node.type === 'step' ? (node.data as StepData).node : undefined;
-          setOpened(step !== undefined && opensSheet(step) ? { flowId, stepId: step.id } : null);
+          // A loose step is set up once it is in a flow: its sheet saves to one.
+          setOpened(step !== undefined && flowId !== LOOSE_FLOW && opensSheet(step) ? { flowId, stepId: step.id } : null);
         }}
         onEdgeClick={(_event, edge) => {
           const line = edge.data?.line;
@@ -341,6 +428,7 @@ function FlowBoardShown({ board, desk, world, onOpenBoard, flows, held, problem,
           setPicked({ flowId: from.flowId, from: line.from, answers: line.answers });
         }}
         onPaneClick={() => {
+          setTarget(null);
           setPicked(null);
           setOpened(null);
         }}
@@ -391,9 +479,9 @@ function FlowBoardShown({ board, desk, world, onOpenBoard, flows, held, problem,
                 type="button"
                 className="flow-board-add"
                 data-kind={kind}
-                disabled={into === undefined}
+                disabled={!read || (into === undefined && looseRead === null)}
                 onClick={() => add(kind)}
-                title={into === undefined ? 'Add a flow first' : `Add ${ADD_NAMES[kind]} to ${into.name}`}
+                title={into === undefined && looseProblem !== null ? `Could not read the steps in no flow: ${looseProblem}` : into === undefined ? `Add ${ADD_NAMES[kind]} in no flow, until you join it to one` : `Add ${ADD_NAMES[kind]} to ${into.name}`}
               >
                 <Icon aria-hidden />
                 {ADD_NAMES[kind]}
@@ -412,10 +500,15 @@ function FlowBoardShown({ board, desk, world, onOpenBoard, flows, held, problem,
           </Island>
         )}
       </div>
-      {flows !== null && layout.lanes.length === 0 && (
+      {looseProblem !== null && layout.lanes.length > 0 && (
+        <Island className="flow-board-loose-problem" role="alert">
+          Could not read the steps in no flow: {looseProblem}
+        </Island>
+      )}
+      {read && layout.lanes.length === 0 && layout.loose.length === 0 && (
         <div className="flow-board-empty">
-          <EmptyState title={problem === null ? 'No flows yet' : 'Could not read the flows'}>
-            {problem ?? (edit === undefined ? 'A flow sorts what comes in from outside before any agent starts. Ask an agent for one: each shows here as a lane.' : 'A flow sorts what comes in from outside before any agent starts. Add one from the toolbar, or ask an agent for one: each shows here as a lane.')}
+          <EmptyState title={problem !== null ? 'Could not read the flows' : looseProblem !== null ? 'Could not read the steps in no flow' : 'No flows yet'}>
+            {problem ?? looseProblem ?? (edit === undefined ? 'A flow sorts what comes in from outside before any agent starts. Ask an agent for one: each shows here as a lane.' : 'A flow sorts what comes in from outside before any agent starts. Add one from the toolbar, or ask an agent for one: each shows here as a lane.')}
           </EmptyState>
         </div>
       )}
@@ -446,6 +539,9 @@ function FlowBoardShown({ board, desk, world, onOpenBoard, flows, held, problem,
 /** `flow` with `graph`, a change to it that wasn't saved, in place of its own. */
 const withUnsaved = (flow: IntakeFlow, graph: IntakeGraph | undefined): IntakeFlow => (graph === undefined ? flow : { ...flow, graph });
 
+/** Every step of `layout`, loose ones too, by its node's id. */
+const stepsIn = (layout: FlowBoardLayout) => new Map([...layout.lanes.flatMap((lane) => lane.nodes), ...layout.loose].map((node) => [nodeId(node), node] as const));
+
 /** A lane's colour, as the variable its band, chips and lines read. */
 const laneStyle = (color: string) => ({ '--lane-color': color }) as CSSProperties;
 
@@ -462,9 +558,14 @@ interface Editing {
  * The lanes as React Flow's nodes and edges: each lane's band beneath its steps, then its lines; while edited, a
  * draft's card beside its lane.
  */
-function drawn(lanes: readonly FlowLane[], held: HeldItems, world: FlowWorld, onGo: (boardId: string) => void, editing: Editing | null): { nodes: FlowBoardNodes[]; edges: LineEdge[] } {
+function drawn({ lanes, loose }: FlowBoardLayout, held: HeldItems, world: FlowWorld, onGo: (boardId: string) => void, editing: Editing | null): { nodes: FlowBoardNodes[]; edges: LineEdge[] } {
   const nodes: FlowBoardNodes[] = [];
   const edges: LineEdge[] = [];
+  const loosePicked = editing?.picked?.flowId === LOOSE_FLOW ? editing.picked : null;
+  for (const node of loose) {
+    const stepEditing = editing === null ? null : { picked: loosePicked !== null && 'step' in loosePicked && loosePicked.step === node.id, problem: undefined };
+    nodes.push({ id: nodeId(node), type: 'step', position: { x: node.x, y: node.y }, width: node.width, height: node.height, data: { node, color: LOOSE_COLOR, held: NO_HELD, destination: undefined, onGo, editing: stepEditing, unwired: true } });
+  }
   for (const lane of lanes) {
     const flow = editing?.flows.find((each) => each.id === lane.flowId);
     const problem = editing?.edit.unsaved.get(lane.flowId)?.problem;
@@ -472,6 +573,7 @@ function drawn(lanes: readonly FlowLane[], held: HeldItems, world: FlowWorld, on
     nodes.push({
       id: `lane:${lane.flowId}`,
       type: 'lane',
+      draggable: false,
       position: { x: lane.x, y: lane.y },
       width: lane.width,
       height: lane.height,
@@ -489,6 +591,7 @@ function drawn(lanes: readonly FlowLane[], held: HeldItems, world: FlowWorld, on
       nodes.push({
         id: `draft:${lane.flowId}`,
         type: 'draft',
+        draggable: false,
         position: { x: lane.x + lane.width + DRAFT_GAP, y: lane.y },
         width: DRAFT_WIDTH,
         data: { flow, onKeep: () => edit.keep(flow.id), onDiscard: () => edit.discard(flow.id) },
@@ -647,10 +750,15 @@ function Ends({ node, editing }: { node: FlowBoardNode; editing: boolean }) {
 }
 
 function Step({ data }: NodeProps<StepNode>) {
-  const { node, color, editing } = data;
+  const { node, color, editing, unwired } = data;
   return (
     <>
-      <div className="flow-board-step" data-kind={node.kind} style={laneStyle(color)} data-picked={editing?.picked || undefined} data-problem={editing?.problem !== undefined || undefined} data-testid="flow-board-step">
+      <div
+        className="flow-board-step"
+        data-kind={node.kind}
+        style={laneStyle(color)}
+        data-unwired={unwired || undefined}
+        title={unwired ? 'In no flow: it runs nothing until you join it to a step' : undefined} data-picked={editing?.picked || undefined} data-problem={editing?.problem !== undefined || undefined} data-testid="flow-board-step">
         <StepBody data={data} />
       </div>
       <Ends node={node} editing={editing !== null} />

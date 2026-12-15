@@ -13,6 +13,7 @@ import { useBoardCommands } from './commands';
 import { AgentView, type PopUpBoard } from './agent-view/AgentView';
 import { PopupWideContext } from './agent-view/AgentViewHeader';
 import type { PopUpSplitting } from './agent-view/use-agent-view-row';
+import { dropKey, dropOver } from '../session/shell-moves';
 
 /**
  * An agent's pop-up: its session over the dimmed board, which stays where it was under it, opened by a double-click on
@@ -45,6 +46,7 @@ export function AgentPopup({
 }) {
   const root = useRef<HTMLElement>(null);
   const board = useBoardCommands();
+  const dropsHere = dropOver.use() === dropKey({ kind: 'agent', id: agent.sessionId });
   const leave = () => leaveToTile(root.current, onClose, board.selectNode);
   // Esc from its header, or ⌘Esc from anywhere in it, as a session window's; its terminal keeps its own Esc.
   useLeaveKeys(root, onClose, board.selectNode);
@@ -83,6 +85,9 @@ export function AgentPopup({
           className="agent-popup nokey"
           data-testid="agent-popup"
           data-session-id={agent.sessionId}
+          // A shell tab dropped on it from another window, header too, joins its agent's tabs, as on a popped-out window.
+          data-tab-drop={dropKey({ kind: 'agent', id: agent.sessionId })}
+          data-drop-over={dropsHere || undefined}
           role="dialog"
           aria-modal="true"
           aria-label={`${agent.name}, pop-up`}

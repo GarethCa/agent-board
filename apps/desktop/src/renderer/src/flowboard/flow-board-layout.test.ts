@@ -218,6 +218,31 @@ describe('flowBoardLayout', () => {
   });
 
   it('has nothing to draw for a board with no flows', () => {
-    expect(flowBoardLayout([], '#3b5bdb')).toEqual({ lanes: [], bounds: null });
+    expect(flowBoardLayout([], '#3b5bdb')).toEqual({ lanes: [], loose: [], bounds: null });
+  });
+
+  it('draws loose steps where they were placed, in no lane and with no lines, and one with no place below every lane', () => {
+    const loose: IntakeGraph = {
+      sources: [{ id: 'in', kind: 'webhook', name: 'Webhook', next: '', config: {} }],
+      nodes: [
+        { id: 'sort', kind: 'rule', name: 'Rule', config: {}, next: { otherwise: '' } },
+        { id: 'end', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
+      ],
+    };
+    const layout = flowBoardLayout([flow('a', triage)], '#3b5bdb', { graph: loose, places: { in: { x: -500, y: -400 }, sort: { x: 900, y: 40 } } });
+    const nodes = byId(layout.loose);
+    expect(nodes.get('in')).toMatchObject({ flowId: '', kind: 'source', x: -500, y: -400, placed: true });
+    expect(nodes.get('sort')).toMatchObject({ flowId: '', kind: 'rule', x: 900, y: 40, placed: true });
+    const lane = layout.lanes[0]!;
+    expect(nodes.get('end')).toMatchObject({ placed: false });
+    expect(nodes.get('end')!.y).toBeGreaterThan(lane.y + lane.height);
+    expect(lane.nodes.map((node) => node.id)).not.toContain('in');
+    expect(layout.bounds).toMatchObject({ x: -500, y: -400 });
+  });
+
+  it('gives the lanes the same places with loose steps or without', () => {
+    const without = flowBoardLayout([flow('a', triage)], '#3b5bdb');
+    const withLoose = flowBoardLayout([flow('a', triage)], '#3b5bdb', { graph: { sources: [], nodes: [{ id: 'x', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} }] }, places: { x: { x: 40, y: 80 } } });
+    expect(withLoose.lanes).toEqual(without.lanes);
   });
 });
