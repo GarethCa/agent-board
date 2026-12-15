@@ -16,11 +16,43 @@ export interface RowTab {
 const KIND_ORDER: Record<RowTabKind, number> = { view: 0, agent: 1, shell: 2 };
 
 /**
- * What the row's tabs drag as, out of it: only its shells, and only where they are let out (an expanded tile's row);
- * undefined, so every tab just moves along the row, anywhere else.
+ * What the row's tabs drag as, out of it: only its shells, onto the board, a tile or another window. Every other tab
+ * just moves along the row.
  */
-export const shellDragOf = <Drag>(dragShells: boolean, shellKeys: readonly string[], dragOf: ((key: string) => Drag | undefined) | undefined) =>
-  dragShells && dragOf !== undefined ? (key: string) => (shellKeys.includes(key) ? dragOf(key) : undefined) : undefined;
+export const shellDragOf = <Drag>(shellKeys: readonly string[], dragOf: ((key: string) => Drag | undefined) | undefined) =>
+  dragOf !== undefined ? (key: string) => (shellKeys.includes(key) ? dragOf(key) : undefined) : undefined;
+
+/**
+ * Where a drop at `index` among the row's tabs showing (as its strip counts them, the dragged tab still in place) lands
+ * among its shells, which come last in `order` (the whole row, folded tabs included): the place in the whole row of the
+ * tab showing there, or after the last showing, less the tabs before the shells, held to the shells. Dropped among the
+ * agents and views, it goes before the first shell.
+ */
+export function rowShellIndex(order: readonly string[], showing: readonly string[], shellCount: number, index: number): number {
+  const at = showing[index];
+  const last = showing.at(-1);
+  const place = at !== undefined ? order.indexOf(at) : last !== undefined ? order.indexOf(last) + 1 : order.length;
+  return Math.max(0, Math.min(place - (order.length - shellCount), shellCount));
+}
+
+/**
+ * Where a tab dropped on a pop-up's row lands in its body, dropped at `index` among the pane tabs the row carries
+ * (`rowKeys`, counted with a tab dragged along the row still in place): before the pane tab there, or after the last
+ * one, in the body's one pane. Split into panes, the row carries none, and it lands at the end of the pane the agent's
+ * own (`own`) is in.
+ */
+export function rowDropPlacement(
+  panes: readonly { id: string; surfaces: readonly { key: string }[] }[],
+  rowKeys: readonly string[],
+  index: number,
+  own: string,
+): { pane: string; index?: number } {
+  const [only] = panes;
+  if (panes.length !== 1 || only === undefined) return { pane: (panes.find((pane) => pane.surfaces.some((surface) => surface.key === own)) ?? only)?.id ?? '' };
+  const at = rowKeys[index];
+  const found = at === undefined ? -1 : only.surfaces.findIndex((surface) => surface.key === at);
+  return { pane: only.id, index: found === -1 ? only.surfaces.length : found };
+}
 
 /** The row with nothing dragged: the view, then the agents, then the shells, each as listed. */
 const plainOrder = <T extends RowTab>(tabs: readonly T[]): T[] => [...tabs].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);

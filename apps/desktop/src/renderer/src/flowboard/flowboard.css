@@ -369,6 +369,17 @@
   pointer-events: auto;
 }
 
+/* Why the steps in no flow aren't shown, under the toolbar, while the flows are. */
+.flow-board-loose-problem {
+  position: absolute;
+  top: calc(var(--island-inset) + var(--island-height) + var(--space-3));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: var(--space-1-5) var(--space-3);
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+}
+
 /* The legend, bottom left: one mark for each kind of thing a lane holds. */
 .flow-board-legend {
   gap: var(--space-3);
@@ -488,6 +499,17 @@
 }
 
 .flow-board-step[data-picked] {
+  box-shadow: var(--shadow-picked);
+}
+
+/* A step in no flow: quiet, not an error. It runs nothing until it is joined into one. */
+.flow-board-step[data-unwired] {
+  border-style: dashed;
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.flow-board-step[data-unwired][data-picked] {
   box-shadow: var(--shadow-picked);
 }
 

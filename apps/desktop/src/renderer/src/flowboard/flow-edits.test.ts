@@ -13,6 +13,8 @@ function fakeDaemon() {
   // Saves wait here while held, so a test can press keys while one is in flight.
   let held: (() => void)[] | null = null;
   let refusal: string | null = null;
+  // Flows saved that the board doesn't list yet.
+  const unlisted = new Set<string>();
   const edits = new FlowEdits({
     save: async (change) => {
       if (held !== null) await new Promise<void>((resolve) => held!.push(resolve));
@@ -24,7 +26,14 @@ function fakeDaemon() {
       flows.set(change.id, after);
       return after;
     },
-    listed: (flowId) => flows.get(flowId),
+    create: async (graph) => {
+      if (refusal !== null) throw new Error(refusal);
+      const made = flowAt('f9', 1, graph);
+      flows.set('f9', made);
+      unlisted.add('f9');
+      return made;
+    },
+    listed: (flowId) => (unlisted.has(flowId) ? undefined : flows.get(flowId)),
     fail: (message) => failures.push(message),
     changed: () => {},
   });
@@ -33,6 +42,7 @@ function fakeDaemon() {
     flows,
     saves,
     failures,
+    unlisted,
     /** Someone else saves flow `id`. */
     theirs(id: string, graph: IntakeGraph) {
       flows.set(id, flowAt(id, flows.get(id)!.version + 1, graph));
@@ -189,5 +199,108 @@ describe('FlowEdits', () => {
     expect(daemon.edits.history.redo).toEqual([]);
     expect(daemon.flows.get('f1')!.version).toBe(3);
     expect(daemon.edits.unsaved.get('f1')!.problem.stepId).toBe('limit');
+  });
+
+  it('undoes and redoes a move as the newest change, with the saves before it, and a failed one is told, not kept', async () => {
+    const daemon = fakeDaemon();
+    const done: string[] = [];
+    const aside = (name: string) => ({ undo: async () => done.push(`undo ${name}`), redo: async () => done.push(`redo ${name}`) });
+    await daemon.edits.change('f1', withRule);
+    await daemon.edits.aside('f1', aside('move'));
+    expect(done).toEqual(['redo move']);
+    await daemon.edits.undo();
+    expect(done).toEqual(['redo move', 'undo move']);
+    expect(daemon.flows.get('f1')!.version).toBe(2);
+    await daemon.edits.undo();
+    expect(daemon.flows.get('f1')).toMatchObject({ version: 3, graph: EMPTY });
+    await daemon.edits.redo();
+    await daemon.edits.redo();
+    expect(done.at(-1)).toBe('redo move');
+    await daemon.edits.aside(null, { undo: async () => undefined, redo: async () => Promise.reject(new Error('no board')) });
+    expect(daemon.failures).toEqual(["The change wasn't saved: no board"]);
+    expect(daemon.edits.history.undo).toHaveLength(2);
+  });
+
+  it('does what a change did besides its graph once the graph is saved, and takes both back together', async () => {
+    const daemon = fakeDaemon();
+    const done: string[] = [];
+    await daemon.edits.change('f1', (graph) => ({ graph: withRule(graph), aside: { undo: async () => done.push('undo'), redo: async () => done.push('redo') } }));
+    expect(done).toEqual(['redo']);
+    await daemon.edits.undo();
+    expect(done).toEqual(['redo', 'undo']);
+    expect(daemon.flows.get('f1')!.graph).toEqual(EMPTY);
+    // Refused, the rest isn't done, and the graph isn't kept for a later change to save without it.
+    daemon.refuse('step rule needs a name');
+    await daemon.edits.change('f1', (graph) => ({ graph: withRule(graph), aside: { undo: async () => done.push('undo'), redo: async () => done.push('redo') } }));
+    expect(done).toEqual(['redo', 'undo']);
+    expect(daemon.edits.unsaved.size).toBe(0);
+    daemon.refuse(null);
+    await daemon.edits.change('f1', withLimit);
+    expect(daemon.flows.get('f1')!.graph.nodes.map((node) => node.kind)).toEqual(['outcome', 'limit']);
+  });
+
+  it('takes the graph back when the rest of a change fails, and records nothing', async () => {
+    const daemon = fakeDaemon();
+    await daemon.edits.change('f1', (graph) => ({ graph: withRule(graph), aside: { undo: async () => undefined, redo: async () => Promise.reject(new Error('no board')) } }));
+    expect(daemon.flows.get('f1')).toMatchObject({ version: 3, graph: EMPTY });
+    expect(daemon.edits.history.undo).toEqual([]);
+    expect(daemon.failures).toEqual(["The change wasn't saved: no board"]);
+  });
+
+  it('leaves a change as it was when the rest of its undo or redo fails', async () => {
+    const daemon = fakeDaemon();
+    let broken = false;
+    const step = async () => {
+      if (broken) throw new Error('no board');
+    };
+    await daemon.edits.change('f1', (graph) => ({ graph: withRule(graph), aside: { undo: step, redo: step } }));
+    const ruled = daemon.flows.get('f1')!.graph;
+    broken = true;
+    await daemon.edits.undo();
+    expect(daemon.flows.get('f1')).toMatchObject({ version: 2, graph: ruled });
+    expect(daemon.edits.history.undo).toHaveLength(1);
+    broken = false;
+    await daemon.edits.undo();
+    broken = true;
+    await daemon.edits.redo();
+    expect(daemon.flows.get('f1')!.graph).toEqual(EMPTY);
+    expect(daemon.edits.history.redo).toHaveLength(1);
+  });
+
+  it("goes past a deleted flow's moves to the change before them", async () => {
+    const daemon = fakeDaemon();
+    await daemon.edits.change('f2', withRule);
+    await daemon.edits.aside('f1', { undo: async () => Promise.reject(new Error('no intake flow f1')), redo: async () => undefined });
+    daemon.flows.delete('f1');
+    await daemon.edits.undo();
+    expect(daemon.flows.get('f2')!.graph).toEqual(EMPTY);
+    expect(daemon.failures).toEqual([]);
+  });
+
+  it('makes a flow of a graph in one save, and none when it is refused', async () => {
+    const daemon = fakeDaemon();
+    const done: string[] = [];
+    const make = () => ({ graph: withRule(EMPTY), aside: (id: string) => ({ undo: async () => done.push(`undo ${id}`), redo: async () => done.push(`redo ${id}`) }) });
+    daemon.refuse('step rule must go to an outcome');
+    expect(await daemon.edits.create(make)).toBeUndefined();
+    expect(daemon.flows.size).toBe(2);
+    expect(done).toEqual([]);
+    daemon.refuse(null);
+    expect((await daemon.edits.create(make))?.id).toBe('f9');
+    await daemon.edits.undo();
+    expect(daemon.flows.get('f9')!.graph).toEqual(EMPTY);
+    expect(done).toEqual(['redo f9', 'undo f9']);
+  });
+
+  it('changes a flow it made before the list has it', async () => {
+    const daemon = fakeDaemon();
+    const made = flowAt('f3', 1, EMPTY);
+    daemon.flows.set('f3', made);
+    daemon.unlisted.add('f3');
+    await daemon.edits.change('f3', withRule);
+    expect(daemon.saves).toEqual([]);
+    daemon.edits.made(made);
+    await daemon.edits.change('f3', withRule);
+    expect(daemon.saves.at(-1)).toMatchObject({ id: 'f3', baseVersion: 1 });
   });
 });

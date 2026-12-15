@@ -9,7 +9,7 @@ import { useNeedsYouShows } from '../../needs-you-setting';
 import { agentPill } from '../../states';
 import { EditableName, Menu, useRenaming, type MenuEntry } from '../../ui';
 import { BOARD_TAB, type PopUpRowTab, type PopUpView } from '../agent-popup';
-import { foldRow, loneShell, shellDragOf } from '../popup-tab-row';
+import { foldRow, loneShell, rowShellIndex, shellDragOf } from '../popup-tab-row';
 import { useCharacterStyle } from '../characters';
 import { useNowForSince } from '../../inbox/use-now';
 import { HarnessMark } from '../HarnessMark';
@@ -66,10 +66,7 @@ export function AgentViewTabs({
   onMove,
   onOpenWindow,
   panelId = PANEL_ID,
-  dragShells = false,
 }: {
-  /** Whether its shell tabs drag out of the row, onto the board, a tile or another window: an expanded tile's do. */
-  dragShells?: boolean;
   row: readonly PopUpRowTab[];
   /** The id of the panel its tabs control: one per expanded tile, as several can be on the board at once. */
   panelId?: string;
@@ -165,6 +162,7 @@ export function AgentViewTabs({
   const { folded, asking: moreAsks } = useFold(box, tabs, active);
   const showing = tabs.filter((tab) => !folded.includes(tab.id));
   const order = tabs.map((tab) => tab.id);
+  const showingIds = showing.map((tab) => tab.id);
   // A drop among the tabs showing, at the place of the tab there in the whole row, or after the last one showing.
   const placeOf = (index: number) => {
     const at = showing[index];
@@ -197,10 +195,15 @@ export function AgentViewTabs({
         onClose={onClose}
         panelId={() => panelId}
         dragOf={shellDragOf(
-          dragShells,
           shells.map((shell) => shell.id),
           paneRow?.dragOf,
         )}
+        // A shell tab, dropped from another window or the board, or along the row, lands among the shells in the body.
+        drop={
+          paneRow === undefined
+            ? undefined
+            : { accepts: paneRow.accepts, onDrop: (drag, index) => paneRow.drop(drag, rowShellIndex(order, showingIds, shells.length, index)) }
+        }
         // Shells stay after the agents: only the views and agents move.
         reorder={(key, index) => rowKeys.has(key) && onMove(key, Math.min(placeOf(index), row.length))}
         onContextMenu={(key, at) => {

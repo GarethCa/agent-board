@@ -44,6 +44,7 @@ import {
   type IntakeLimitState,
   type IntakeLogKind,
   type IntakeLogLine,
+  type IntakeLoose,
   type IntakeMade,
   type IntakeMadeKind,
   type IntakeNode,
@@ -62,6 +63,8 @@ type IntakeMethods = Pick<
   | 'intake.get'
   | 'intake.save'
   | 'intake.arrange'
+  | 'intake.loose'
+  | 'intake.setLoose'
   | 'intake.delete'
   | 'intake.pause'
   | 'intake.items'
@@ -221,6 +224,40 @@ export function parseIntakeGraph(raw: unknown): IntakeGraph {
   };
   for (const node of nodes) walk(node, []);
   return { sources, nodes };
+}
+
+/** Where a loose step's lines out go while it is checked: an outcome no step is, taken out again after. */
+const LOOSE_END = 'loose-end';
+
+/**
+ * A flow board's loose steps, checked as a flow's are but joined to nothing: every line out names no step (''), and
+ * none goes to another. Read with the lines `parseIntakeGraph` checks, each to an end taken out again.
+ */
+function parseLooseGraph(raw: unknown): IntakeGraph {
+  if (!isObject(raw) || !Array.isArray(raw.sources) || !Array.isArray(raw.nodes)) return parseIntakeGraph(raw);
+  const ids = new Set([...raw.sources, ...raw.nodes].map((each: unknown) => (isObject(each) ? each.id : undefined)));
+  let end = LOOSE_END;
+  for (let n = 2; ids.has(end); n++) end = `${LOOSE_END}-${n}`;
+  const unwired = (to: unknown, what: string) => {
+    if (to !== '') throw invalidParams(`${what} is loose: its lines out go nowhere ('') until it is joined into a flow`);
+    return end;
+  };
+  const sources = raw.sources.map((each: unknown, index) => (isObject(each) ? { ...each, next: unwired(each.next, `source ${String(each.id ?? index + 1)}`) } : each));
+  const nodes = raw.nodes.map((each: unknown, index) => {
+    if (!isObject(each) || each.kind === 'outcome') return each;
+    const what = `step ${String(each.id ?? index + 1)}`;
+    if (each.kind === 'limit') return { ...each, next: unwired(each.next, what) };
+    if (!isObject(each.next)) return each;
+    return { ...each, next: Object.fromEntries(Object.entries(each.next).map(([answer, to]) => [answer, unwired(to, what)])) };
+  });
+  const parsed = parseIntakeGraph({ sources, nodes: [...nodes, { id: end, kind: 'outcome', name: 'End', outcome: 'drop', config: {} }] });
+  const looseLines = (next: Record<string, string>) => Object.fromEntries(Object.keys(next).map((answer) => [answer, '']));
+  return {
+    sources: parsed.sources.map((source) => ({ ...source, next: '' })),
+    nodes: parsed.nodes
+      .filter((node) => node.id !== end)
+      .map((node): IntakeNode => (node.kind === 'outcome' ? node : node.kind === 'limit' ? { ...node, next: '' } : { ...node, next: looseLines(node.next) })),
+  };
 }
 
 /**
@@ -441,6 +478,8 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
   );
   const insertFlow = db.prepare('INSERT INTO intake_flows (id, board_id, name, version, paused, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)');
   const setLook = db.prepare('UPDATE intake_flows SET color = ?, places = ? WHERE id = ?');
+  const selectLoose = db.prepare('SELECT graph, places FROM intake_loose WHERE board_id = ?');
+  const upsertLoose = db.prepare('INSERT INTO intake_loose (board_id, graph, places) VALUES (?, ?, ?) ON CONFLICT (board_id) DO UPDATE SET graph = excluded.graph, places = excluded.places');
   const insertVersion = db.prepare('INSERT INTO intake_flow_versions (flow_id, version, graph, saved_at, saved_by) VALUES (?, ?, ?, ?, ?)');
   const bumpFlow = db.prepare('UPDATE intake_flows SET name = ?, version = ?, updated_at = ? WHERE id = ? AND version = ?');
   const pruneVersions = db.prepare(
@@ -664,6 +703,19 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
     },
     mustFlow: (id: string): IntakeFlow => flowOf(mustFlow(id)),
     mustFlowBoard,
+    /** Flow board `boardId`'s loose steps: none until it is given some. */
+    loose(boardId: string): IntakeLoose {
+      mustFlowBoard(boardId);
+      const row = selectLoose.get(boardId) as { graph: string; places: string } | undefined;
+      if (row === undefined) return { boardId, graph: { sources: [], nodes: [] }, places: {} };
+      return { boardId, graph: JSON.parse(row.graph) as IntakeGraph, places: JSON.parse(row.places) as Record<string, IntakePlace> };
+    },
+    /** Sets flow board `boardId`'s loose steps and their places, checked already: neither is a version, so nothing is logged. */
+    setLoose(boardId: string, graph: IntakeGraph, places: Record<string, IntakePlace>): IntakeLoose {
+      mustFlowBoard(boardId);
+      upsertLoose.run(boardId, JSON.stringify(graph), JSON.stringify(places));
+      return { boardId, graph, places };
+    },
     flowAt(id: string, version: number): IntakeFlow {
       const row = selectVersion.get(id, version) as FlowRow | undefined;
       if (row === undefined) throw invalidParams(`intake flow ${id} has no version ${version} kept`);
@@ -1139,6 +1191,14 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
       if (color !== undefined && color !== null && (typeof color !== 'string' || !COLOR.test(color))) throw invalidParams('color must be #rrggbb, or null');
       const places = fields.places === undefined ? undefined : placesParam(fields.places, flow.graph);
       return updated(store.arrange(flow.id, { color: color as string | null | undefined, places }));
+    },
+    'intake.loose': (params) => store.loose(stringParam(paramsObject(params), 'boardId')),
+    'intake.setLoose': (params) => {
+      const fields = paramsObject(params);
+      const graph = parseLooseGraph(fields.graph);
+      const loose = store.setLoose(stringParam(fields, 'boardId'), graph, placesParam(fields.places ?? {}, graph));
+      broadcast({ type: 'intake.loose', loose });
+      return loose;
     },
     'intake.delete': (params) => {
       const id = stringParam(paramsObject(params), 'id');

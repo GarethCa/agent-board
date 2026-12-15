@@ -301,6 +301,38 @@ describe('the intake store and its methods', () => {
     expect(await call('intake.arrange', { id: made.id, places: saved.places })).toMatchObject({ places: { hook: { x: 1, y: 1 } } });
   });
 
+  /** A loose source, rule, limit and end, each joined to nothing. */
+  const LOOSE: IntakeGraph = {
+    sources: [{ id: 'hook', kind: 'webhook', name: 'Webhook', next: '', config: {} }],
+    nodes: [
+      { id: 'rule', kind: 'rule', name: 'Rule', config: { answers: [], otherwise: 'otherwise' }, next: { otherwise: '' } },
+      { id: 'limit', kind: 'limit', name: 'Limit', config: { atATime: 1 }, next: '' },
+      { id: 'queue', kind: 'outcome', name: 'Queue', outcome: 'queue', config: {} },
+    ],
+  };
+
+  it("keeps a flow board's loose steps and their places, in no flow, and tells every client", async () => {
+    expect(await call('intake.loose', { boardId: 'fb' })).toEqual({ boardId: 'fb', graph: { sources: [], nodes: [] }, places: {} });
+    const set = await call('intake.setLoose', { boardId: 'fb', graph: LOOSE, places: { hook: { x: 5, y: 6 }, gone: { x: 0, y: 0 } } });
+    expect(set).toEqual({ boardId: 'fb', graph: { ...LOOSE, nodes: [{ ...LOOSE.nodes[0], next: { otherwise: '' } }, { ...LOOSE.nodes[1], config: { atATime: 1, freesWhen: 'finished' } }, LOOSE.nodes[2]] }, places: { hook: { x: 5, y: 6 } } });
+    expect(events.at(-1)).toEqual({ type: 'intake.loose', loose: set });
+    expect(await call('intake.loose', { boardId: 'fb' })).toEqual(set);
+    // They are no flow: nothing lists, runs or takes items for them.
+    expect(await call('intake.list', { boardId: 'fb' })).toEqual({ flows: [] });
+    expect(woken).toEqual([]);
+  });
+
+  it('refuses a loose step with a line to a step, or a bad one, saving nothing', async () => {
+    const wired = clone(LOOSE);
+    wired.sources[0]!.next = 'rule';
+    await expect(call('intake.setLoose', { boardId: 'fb', graph: wired, places: {} })).rejects.toThrow("source hook is loose: its lines out go nowhere ('')");
+    const unnamed = clone(LOOSE);
+    unnamed.nodes[0]!.name = ' ';
+    await expect(call('intake.setLoose', { boardId: 'fb', graph: unnamed, places: {} })).rejects.toThrow('needs a name');
+    await expect(call('intake.setLoose', { boardId: 'nowhere', graph: LOOSE, places: {} })).rejects.toThrow('no board nowhere');
+    expect(await call('intake.loose', { boardId: 'fb' })).toMatchObject({ graph: { sources: [], nodes: [] } });
+  });
+
   it('keeps the last 100 versions, and an older one an item still runs on', async () => {
     const made = await call('intake.save', { boardId: 'fb', name: 'Inbox', graph: GRAPH });
     const item = store.addItem(made.id, 'hook', ITEM);

@@ -26,7 +26,7 @@ import type { RunsChoice, RunsMode } from './chat';
 import { useChatTheme } from './chat-theme';
 import { ChatControls } from './ChatControls';
 import { viewKeyOf } from '../board/agent-popup';
-import { rowPaneTabs } from '../board/popup-tab-row';
+import { rowDropPlacement, rowPaneTabs } from '../board/popup-tab-row';
 import { useChatRunsShow } from '../board/view-settings';
 import { ShellPanes } from './ShellPanes';
 import { ownPaneShown, stripPane, stripShown } from './strip-shown';
@@ -484,6 +484,10 @@ export interface PaneRow {
   split(): void;
   /** What one of its tabs drags as, onto the board, a tile or another window: undefined for one that stays put. */
   dragOf(key: string): TabDrag | undefined;
+  /** Whether a tab or pane dragged, from this window or another, would land in the body, dropped on the row. */
+  accepts(drag: TabDrag): boolean;
+  /** Lands a dragged tab or pane dropped on the row at `index` among its tabs (as `rowDropPlacement` counts it). */
+  drop(drag: TabDrag, index: number): void;
   /** Does what one of the window's own keys asks of the focused pane, pressed in the header or row: false for any other key. */
   key(event: KeyboardEvent): boolean;
 }
@@ -518,6 +522,12 @@ function usePaneRow(onRow: ((row: PaneRow) => void) | undefined, panes: WindowPa
         const now = latest.current.panes;
         const surface = now?.panes.flatMap((pane) => pane.surfaces).find((each) => each.key === key);
         return now === undefined || surface === undefined ? undefined : now.dragOf(surface);
+      },
+      accepts: (drag) => latest.current.panes?.accepts(drag) === true,
+      drop: (drag, index) => {
+        const { panes: now, tabs: drawn } = latest.current;
+        if (now === undefined) return;
+        now.drop(drag, rowDropPlacement(now.panes, drawn.map((tab) => tab.id), index, OWN_SURFACE));
       },
       key: (event) => {
         const now = latest.current.panes;

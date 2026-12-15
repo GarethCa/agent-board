@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IntakeDeciderNode, IntakeFlow, IntakeGraph } from '@agent-board/daemon/protocol';
-import { addStep, answersOf, forgetFlow, freshId, historyMoved, historyStep, joinSteps, newFlowName, NO_HISTORY, recorded, removeLine, removeStep, saveProblem } from './flow-board-edit';
+import { addLoose, addStep, answersOf, forgetFlow, freshId, historyMoved, historyStep, joinLoose, joinSteps, newFlowName, NO_HISTORY, recorded, removeLine, removeStep, saveProblem, takeLoose } from './flow-board-edit';
 
 /** Issues go through a rule: bugs to a queue, the rest dropped. */
 const ISSUES: IntakeGraph = {
@@ -88,6 +88,46 @@ describe('joinSteps', () => {
   });
 });
 
+describe('loose steps', () => {
+  const NONE = { graph: EMPTY, places: {} };
+
+  it('adds a loose step where it is asked, its lines out going nowhere', () => {
+    const { loose, id } = addLoose(NONE, 'rule', { x: 40, y: 80 });
+    expect(id).toBe('rule');
+    expect(loose.graph.nodes).toEqual([{ id: 'rule', kind: 'rule', name: 'Rule', config: { answers: [], otherwise: 'otherwise' }, next: { otherwise: '' } }]);
+    expect(loose.places).toEqual({ rule: { x: 40, y: 80 } });
+    const more = addLoose(addLoose(loose, 'source', { x: 0, y: 0 }).loose, 'limit', { x: 0, y: 0 }).loose;
+    expect(more.graph.sources).toEqual([{ id: 'source', kind: 'webhook', name: 'Source', next: '', config: {} }]);
+    expect(more.graph.nodes[1]).toEqual({ id: 'limit', kind: 'limit', name: 'Limit', config: { atATime: 1 }, next: '' });
+    // An end has no lines; a second of a kind gets an id of its own.
+    expect(addLoose(addLoose(NONE, 'hold', { x: 0, y: 0 }).loose, 'hold', { x: 9, y: 9 }).id).toBe('your-ok-2');
+  });
+
+  it('takes a loose step out, with its place', () => {
+    const { loose } = addLoose(addLoose(NONE, 'source', { x: 1, y: 2 }).loose, 'drop', { x: 3, y: 4 });
+    const taken = takeLoose(loose, 'source');
+    expect(taken.step).toEqual(loose.graph.sources[0]);
+    expect(taken.loose).toEqual({ graph: { sources: [], nodes: loose.graph.nodes }, places: { drop: { x: 3, y: 4 } } });
+    expect(takeLoose(loose, 'nothing').step).toBeUndefined();
+  });
+
+  it("joins a loose step into a flow under an id of its own, its lines out to the flow's Drop", () => {
+    const rule = addLoose(NONE, 'rule', { x: 0, y: 0 }).loose.graph.nodes[0]!;
+    const joined = joinLoose(ISSUES, rule);
+    expect(joined.id).toBe('rule');
+    expect(step(joined.graph, 'rule')).toEqual({ ...rule, next: { otherwise: 'drop' } });
+    const named = joinLoose(ISSUES, { ...rule, id: 'kind' });
+    expect(named.id).toBe('kind-2');
+    // A flow with no Drop gets one; a source goes in with the sources.
+    const source = addLoose(NONE, 'source', { x: 0, y: 0 }).loose.graph.sources[0]!;
+    const fresh = joinLoose(EMPTY, source);
+    expect(fresh.graph.sources).toEqual([{ ...source, next: 'drop' }]);
+    expect(fresh.graph.nodes).toEqual([{ id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} }]);
+    // An end needs no Drop.
+    expect(joinLoose(EMPTY, { id: 'ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} }).graph.nodes.map((node) => node.id)).toEqual(['ok']);
+  });
+});
+
 describe('removeLine', () => {
   it("takes out a decider's line", () => {
     expect(step(removeLine(ISSUES, 'kind', 'bug')!, 'kind')).toMatchObject({ next: { other: 'drop' } });
@@ -153,10 +193,10 @@ describe('the edit history', () => {
 
   it('undoes the newest change by saving its before, and redoes it by saving its after', () => {
     const history = recorded(recorded(NO_HISTORY, first), second);
-    expect(historyStep(history, 'undo')).toEqual({ flowId: 'f2', graph: ISSUES });
+    expect(historyStep(history, 'undo')).toEqual({ flowId: 'f2', graph: ISSUES, aside: null });
     const undone = historyMoved(history, 'undo');
     expect(undone).toEqual({ undo: [first], redo: [second] });
-    expect(historyStep(undone, 'redo')).toEqual({ flowId: 'f2', graph: EMPTY });
+    expect(historyStep(undone, 'redo')).toEqual({ flowId: 'f2', graph: EMPTY, aside: null });
     expect(historyMoved(undone, 'redo')).toEqual(history);
   });
 
@@ -169,6 +209,17 @@ describe('the edit history', () => {
   it('drops what there was to redo once a new change is saved', () => {
     const undone = historyMoved(recorded(NO_HISTORY, first), 'undo');
     expect(recorded(undone, second)).toEqual({ undo: [second], redo: [] });
+  });
+
+  it('undoes and redoes what a change did besides a graph, after the graph, and a change to no graph on its own', () => {
+    const aside = { undo: async () => 'undone', redo: async () => 'redone' };
+    const moved = { flowId: null, aside };
+    const history = recorded(recorded(NO_HISTORY, { ...first, aside }), moved);
+    expect(historyStep(history, 'undo')).toEqual({ flowId: null, graph: null, aside });
+    expect(historyStep(historyMoved(history, 'undo'), 'redo')).toEqual({ flowId: null, graph: null, aside });
+    expect(historyStep(historyMoved(history, 'undo'), 'undo')).toEqual({ flowId: 'f1', graph: EMPTY, aside });
+    // Loose steps are in no flow: forgetting a flow keeps them.
+    expect(forgetFlow(history, 'f1')).toEqual({ undo: [moved], redo: [] });
   });
 
   it("forgets a flow's changes", () => {

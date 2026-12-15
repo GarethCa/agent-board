@@ -228,8 +228,12 @@ const api: AgentBoardApi = {
     replay: (flowId, graph, nodeId) => invoke(INTAKE_IPC.replay, flowId, graph, nodeId),
     answers: (flowId, nodeId, limit) => invoke(INTAKE_IPC.answers, flowId, nodeId, limit),
     sendNow: (itemId) => invoke(INTAKE_IPC.sendNow, itemId),
+    arrange: (id, places) => invoke(INTAKE_IPC.arrange, id, places),
+    loose: (boardId) => invoke(INTAKE_IPC.loose, boardId),
+    setLoose: (boardId, graph, places) => invoke(INTAKE_IPC.setLoose, boardId, graph, places),
     onChanged: (listener) => subscribe(INTAKE_IPC.changed, listener),
     onItem: (listener) => subscribe(INTAKE_IPC.itemChanged, listener),
+    onLoose: (listener) => subscribe(INTAKE_IPC.looseChanged, listener),
   },
   reviews: {
     list: () => invoke(REVIEW_IPC.list),

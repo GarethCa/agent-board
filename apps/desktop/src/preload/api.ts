@@ -65,6 +65,9 @@ import type {
   IntakeReplay,
   IntakeStepAnswer,
   IntakeItemEvent,
+  IntakeLoose,
+  IntakeLooseEvent,
+  IntakePlace,
   IntakeItemStatus,
   IntakeItemSummary,
   IntakeUpdatedEvent,
@@ -548,10 +551,15 @@ export const INTAKE_IPC = {
   replay: 'intake:replay',
   answers: 'intake:answers',
   sendNow: 'intake:sendNow',
+  arrange: 'intake:arrange',
+  loose: 'intake:loose',
+  setLoose: 'intake:setLoose',
   /** main → renderer: `(IntakeUpdatedEvent)` when a flow is saved, paused, resumed or deleted. */
   changed: 'intake:changed',
   /** main → renderer: `(IntakeItemEvent)` when an item comes into a flow, starts its steps, or ends. */
   itemChanged: 'intake:itemChanged',
+  /** main → renderer: `(IntakeLooseEvent)` when a flow board's loose steps change. */
+  looseChanged: 'intake:looseChanged',
 } as const;
 
 export interface IntakeApi {
@@ -581,10 +589,18 @@ export interface IntakeApi {
   answers(flowId: string, nodeId: string, limit?: number): Promise<{ answers: IntakeStepAnswer[] }>;
   /** Lets an item waiting at a limit through it now, once, though the limit is full. */
   sendNow(itemId: string): Promise<null>;
+  /** Sets where a flow's sources and steps sit, replacing its places whole; saves no version. */
+  arrange(id: string, places: Record<string, IntakePlace>): Promise<IntakeFlow>;
+  /** A flow board's loose steps: placed, joined to nothing, in no flow. */
+  loose(boardId: string): Promise<IntakeLoose>;
+  /** Sets a flow board's loose steps and their places, replacing them whole. */
+  setLoose(boardId: string, graph: IntakeGraph, places: Record<string, IntakePlace>): Promise<IntakeLoose>;
   /** Calls `listener` whenever a flow is saved, paused, resumed or deleted. Returns the unsubscribe function. */
   onChanged(listener: (event: IntakeUpdatedEvent) => void): () => void;
   /** Calls `listener` whenever an item comes into a flow, starts its steps, or ends. Returns the unsubscribe function. */
   onItem(listener: (event: IntakeItemEvent) => void): () => void;
+  /** Calls `listener` whenever a flow board's loose steps change. Returns the unsubscribe function. */
+  onLoose(listener: (event: IntakeLooseEvent) => void): () => void;
 }
 
 /** The flow edge IPC channels between the preload and main. */

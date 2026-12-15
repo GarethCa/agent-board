@@ -6185,11 +6185,20 @@ kbd {
   rotate: -3deg;
 }
 
-/* The window, or the tile, a dragged tab, pane or shell tile would join the tabs of if let go now. */
+/* The window, pop-up or tile a dragged tab, pane or shell tile would join the tabs of if let go now. */
 .session-window-body[data-drop-over],
+.agent-popup[data-drop-over],
 .hybrid-tile[data-drop-over] {
   outline: 3px solid var(--shell-drop-halo);
   outline-offset: -3px;
+}
+
+/*
+ * A pop-up lit for its agent draws its own, round the whole of it, header too: its agent's body would be a second ring
+ * inside it. Another agent's body in it (a huddle's helper, a split's other side) keeps its own, the pop-up then unlit.
+ */
+.agent-popup[data-drop-over] .session-window-body[data-drop-over] {
+  outline: none;
 }
 
 .hybrid-tile[data-job-drop] {

@@ -1,7 +1,7 @@
 // What the user's edits do to a flow's graph: add a step, join two with a line, take a line or a step out; the undo
 // and redo of saved changes; and where a refused save points. Pure, so the rules are unit-tested; FlowBoard saves each
 // edit as a new version of its flow.
-import type { IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeNode, IntakeOutcomeKind } from '@agent-board/daemon/protocol';
+import type { IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeLoose, IntakeNode, IntakeOutcomeKind, IntakePlace, IntakeSource } from '@agent-board/daemon/protocol';
 import { quickAgentAnswers, ruleLines } from './flow-board-words';
 
 /** What the toolbar adds to a flow. */
@@ -39,32 +39,93 @@ function withDrop(graph: IntakeGraph): { graph: IntakeGraph; drop: string } {
   return { graph: { ...graph, nodes: [...graph.nodes, { id, kind: 'outcome', name: ADD_NAMES.drop, outcome: 'drop', config: {} }] }, drop: id };
 }
 
+/** A new step of `kind` called `id`, each of its lines out (if it has any) to `to`. */
+function newStep(kind: AddKind, id: string, to: string): IntakeSource | IntakeNode {
+  const name = ADD_NAMES[kind];
+  switch (kind) {
+    case 'queue':
+    case 'agent':
+    case 'hold':
+    case 'drop':
+      return { id, kind: 'outcome', name, outcome: kind, config: {} };
+    case 'source':
+      return { id, kind: 'webhook', name, next: to, config: {} };
+    case 'limit':
+      return { id, kind: 'limit', name, config: { atATime: 1 }, next: to };
+    case 'rule':
+    case 'router':
+      return { id, kind, name, config: { answers: [], otherwise: 'otherwise' }, next: { otherwise: to } };
+    case 'quickAgent': {
+      const step: IntakeDeciderNode = { id, kind, name, config: {}, next: {} };
+      step.next = Object.fromEntries(quickAgentAnswers(step).map((answer) => [answer, to]));
+      return step;
+    }
+  }
+}
+
+/** A source's one line out is a string, as a limit's is; a step's are a record, and an end has none. */
+const isSource = (step: IntakeSource | IntakeNode): step is IntakeSource => step.kind !== 'limit' && 'next' in step && typeof step.next === 'string';
+
+/** `graph` with `step` in it: with its sources if it is one, else with its steps. */
+const withStep = (graph: IntakeGraph, step: IntakeSource | IntakeNode): IntakeGraph =>
+  isSource(step) ? { ...graph, sources: [...graph.sources, step] } : { ...graph, nodes: [...graph.nodes, step as IntakeNode] };
+
+/** Whether a step of `kind` has lines out. */
+const hasLines = (kind: AddKind) => kind !== 'queue' && kind !== 'agent' && kind !== 'hold' && kind !== 'drop';
+
 /**
  * `graph` with a new step of `kind`, and its id. A step with lines out starts with each of them to the flow's Drop
  * (made if it has none), so the flow still saves; the user joins them where they should go.
  */
 export function addStep(before: IntakeGraph, kind: AddKind): { graph: IntakeGraph; id: string } {
-  const name = ADD_NAMES[kind];
-  if (kind === 'queue' || kind === 'agent' || kind === 'hold' || kind === 'drop') {
+  if (!hasLines(kind)) {
     const id = freshId(before, ID_BASES[kind]);
-    return { graph: { ...before, nodes: [...before.nodes, { id, kind: 'outcome', name, outcome: kind, config: {} }] }, id };
+    return { graph: withStep(before, newStep(kind, id, '')), id };
   }
   const { graph, drop } = withDrop(before);
   const id = freshId(graph, ID_BASES[kind]);
-  switch (kind) {
-    case 'source':
-      return { graph: { ...graph, sources: [...graph.sources, { id, kind: 'webhook', name, next: drop, config: {} }] }, id };
-    case 'limit':
-      return { graph: { ...graph, nodes: [...graph.nodes, { id, kind: 'limit', name, config: { atATime: 1 }, next: drop }] }, id };
-    case 'rule':
-    case 'router':
-      return { graph: { ...graph, nodes: [...graph.nodes, { id, kind, name, config: { answers: [], otherwise: 'otherwise' }, next: { otherwise: drop } }] }, id };
-    case 'quickAgent': {
-      const step: IntakeDeciderNode = { id, kind, name, config: {}, next: {} };
-      step.next = Object.fromEntries(quickAgentAnswers(step).map((answer) => [answer, drop]));
-      return { graph: { ...graph, nodes: [...graph.nodes, step] }, id };
-    }
-  }
+  return { graph: withStep(graph, newStep(kind, id, drop)), id };
+}
+
+/** A flow board's loose steps and where each sits: in no flow, their lines out going nowhere (''). */
+export type LooseSteps = Pick<IntakeLoose, 'graph' | 'places'>;
+
+/** `loose` with a new step of `kind` at `at`, and its id. */
+export function addLoose(loose: LooseSteps, kind: AddKind, at: IntakePlace): { loose: LooseSteps; id: string } {
+  const id = freshId(loose.graph, ID_BASES[kind]);
+  return { loose: { graph: withStep(loose.graph, newStep(kind, id, '')), places: { ...loose.places, [id]: at } }, id };
+}
+
+/** `loose` with `step`, taken out of it before, at `at`: under its own id, else one near it if that is taken since. */
+export function insertLoose(loose: LooseSteps, step: IntakeSource | IntakeNode, at: IntakePlace): { loose: LooseSteps; id: string } {
+  const id = freshId(loose.graph, step.id);
+  return { loose: { graph: withStep(loose.graph, { ...step, id }), places: { ...loose.places, [id]: at } }, id };
+}
+
+/** `loose` without step `id` and its place, and the step taken; undefined when it has no such step. */
+export function takeLoose(loose: LooseSteps, id: string): { loose: LooseSteps; step: IntakeSource | IntakeNode | undefined } {
+  const step = loose.graph.sources.find((source) => source.id === id) ?? loose.graph.nodes.find((node) => node.id === id);
+  const places = Object.fromEntries(Object.entries(loose.places).filter(([each]) => each !== id));
+  return { loose: { graph: { sources: loose.graph.sources.filter((source) => source.id !== id), nodes: loose.graph.nodes.filter((node) => node.id !== id) }, places }, step };
+}
+
+/**
+ * `graph` with loose step `step` joined into it, under an id none of its steps has, and that id. Each of its lines out,
+ * which went nowhere, goes to the flow's Drop (made if it has none), as a new step's do.
+ */
+export function joinLoose(before: IntakeGraph, step: IntakeSource | IntakeNode): { graph: IntakeGraph; id: string } {
+  const out = isSource(step) || step.kind === 'limit' ? [step.next] : step.kind === 'outcome' ? [] : Object.values(step.next);
+  const { graph, drop } = out.includes('') ? withDrop(before) : { graph: before, drop: '' };
+  const id = freshId(graph, step.id);
+  const to = (next: string) => (next === '' ? drop : next);
+  const joined: IntakeSource | IntakeNode = isSource(step)
+    ? { ...step, id, next: to(step.next) }
+    : step.kind === 'outcome'
+      ? { ...step, id }
+      : step.kind === 'limit'
+        ? { ...step, id, next: to(step.next) }
+        : { ...step, id, next: Object.fromEntries(Object.entries(step.next).map(([answer, next]) => [answer, to(next)])) };
+  return { graph: withStep(graph, joined), id };
 }
 
 /** A decider's answers, each a line out it may have: its rows and otherwise, or an agent's answers, then any other line it has. */
@@ -135,35 +196,55 @@ export function saveProblem(message: string, graph: IntakeGraph): SaveProblem {
   return { text: message, conflict: false, stepId: known ? id : null };
 }
 
-/** One saved change to a flow: its graph before and after. */
+/**
+ * What a change did besides a flow's graph: where steps sit, or the loose steps. Neither has versions: each way sets
+ * them whole.
+ */
+export interface Aside {
+  undo(): Promise<unknown>;
+  redo(): Promise<unknown>;
+}
+
+/** One saved change to a flow: its graph before and after, and what else it did. */
 export interface FlowChange {
   flowId: string;
   before: IntakeGraph;
   after: IntakeGraph;
+  aside?: Aside;
 }
+
+/** A change to no graph: steps moved (in flow `flowId`), or loose steps (null) added, moved or taken out. */
+export interface AsideChange {
+  flowId: string | null;
+  aside: Aside;
+}
+
+export type HistoryEntry = FlowChange | AsideChange;
 
 /** The saved changes undo takes back, newest last, and those redo puts back. */
 export interface EditHistory {
-  undo: FlowChange[];
-  redo: FlowChange[];
+  undo: HistoryEntry[];
+  redo: HistoryEntry[];
 }
 
 export const NO_HISTORY: EditHistory = { undo: [], redo: [] };
 const MAX_HISTORY = 50;
 
 /** `history` with `change` saved: the newest to undo, and nothing left to redo. */
-export function recorded(history: EditHistory, change: FlowChange): EditHistory {
+export function recorded(history: EditHistory, change: HistoryEntry): EditHistory {
   return { undo: [...history.undo, change].slice(-MAX_HISTORY), redo: [] };
 }
 
 /**
- * What `way` saves, as a new version: undo the newest change's before, redo the last undone change's after. Undefined
- * when there is nothing to take that way.
+ * What `way` does: undo saves the newest change's before as a new version, redo the last undone change's after, then
+ * each does the rest of it that way. Undefined when there is nothing to take that way.
  */
-export function historyStep(history: EditHistory, way: 'undo' | 'redo'): { flowId: string; graph: IntakeGraph } | undefined {
+export function historyStep(history: EditHistory, way: 'undo' | 'redo'): { flowId: string | null; graph: IntakeGraph | null; aside: Aside | null } | undefined {
   const change = (way === 'undo' ? history.undo : history.redo).at(-1);
   if (change === undefined) return undefined;
-  return { flowId: change.flowId, graph: way === 'undo' ? change.before : change.after };
+  const aside = change.aside ?? null;
+  if (!('before' in change)) return { flowId: change.flowId, graph: null, aside };
+  return { flowId: change.flowId, graph: way === 'undo' ? change.before : change.after, aside };
 }
 
 /** `history` once `way`'s step is saved: its change moved to the other stack. */
@@ -177,7 +258,7 @@ export function historyMoved(history: EditHistory, way: 'undo' | 'redo'): EditHi
 
 /** `history` without the changes to flow `flowId`: once it was saved by someone else, or deleted, they would undo theirs. */
 export function forgetFlow(history: EditHistory, flowId: string): EditHistory {
-  const other = (change: FlowChange) => change.flowId !== flowId;
+  const other = (change: HistoryEntry) => change.flowId !== flowId;
   return { undo: history.undo.filter(other), redo: history.redo.filter(other) };
 }
 

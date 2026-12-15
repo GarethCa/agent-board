@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterClose, closedView, foldRow, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, loneShell, rowPaneTabs, shellDragOf, soloRow, steppedTab, viewRow, withKeptOrder, rowBesideShelves, keptBeside } from './popup-tab-row';
+import { afterClose, closedView, foldRow, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, loneShell, rowPaneTabs, rowDropPlacement, rowShellIndex, shellDragOf, soloRow, steppedTab, viewRow, withKeptOrder, rowBesideShelves, keptBeside } from './popup-tab-row';
 
 const tab = (key: string, kind: 'view' | 'agent' | 'shell' = 'agent') => ({ key, kind });
 const keys = (tabs: readonly { key: string }[]) => tabs.map(({ key }) => key);
@@ -29,16 +29,70 @@ describe('rowOrder', () => {
 describe('shellDragOf', () => {
   const dragOf = (key: string) => `drag of ${key}`;
 
-  it('lets only the shells drag out of the row where shells are let out', () => {
-    const of = shellDragOf(true, ['zsh'], dragOf)!;
+  it('lets only the shells drag out of the row, the pop-up\'s too', () => {
+    const of = shellDragOf(['zsh'], dragOf)!;
     expect(of('zsh')).toBe('drag of zsh');
     expect(of('builder')).toBeUndefined();
     expect(of('board')).toBeUndefined();
   });
 
-  it("lets nothing drag out of a pop-up's row, or of a row with nothing to drag", () => {
-    expect(shellDragOf(false, ['zsh'], dragOf)).toBeUndefined();
-    expect(shellDragOf(true, ['zsh'], undefined)).toBeUndefined();
+  it('lets nothing drag out of a row with nothing to drag', () => {
+    expect(shellDragOf(['zsh'], undefined)).toBeUndefined();
+  });
+});
+
+describe('rowShellIndex', () => {
+  const order = ['view', 'agent:a', 'agent:b', 'shell:1', 'shell:2'];
+
+  it('counts out the view and agents before the shells', () => {
+    expect(rowShellIndex(order, order, 2, 3)).toBe(0);
+    expect(rowShellIndex(order, order, 2, 4)).toBe(1);
+    expect(rowShellIndex(order, order, 2, 5)).toBe(2);
+  });
+
+  it('puts a drop among the agents or the view before the first shell', () => {
+    expect(rowShellIndex(order, order, 2, 0)).toBe(0);
+    expect(rowShellIndex(order, order, 2, 2)).toBe(0);
+  });
+
+  it('counts a folded tab in the whole row though it is not showing', () => {
+    const showing = ['view', 'agent:a', 'shell:1', 'shell:2'];
+    expect(rowShellIndex(order, showing, 2, 2)).toBe(0);
+    expect(rowShellIndex(order, showing, 2, 3)).toBe(1);
+    expect(rowShellIndex(order, showing, 2, 4)).toBe(2);
+  });
+
+  it('puts a drop after the last tab showing after it, a folded shell after that one too', () => {
+    expect(rowShellIndex(order, ['view', 'agent:a', 'agent:b', 'shell:1'], 2, 4)).toBe(1);
+  });
+
+  it('lands a shell moved past its neighbour along the row after it, in the body', () => {
+    // shell:1 dragged to the end: the strip counts it still in place, and the panes' placing makes up for it.
+    const index = rowShellIndex(order, order, 2, 5);
+    expect(rowDropPlacement([{ id: 'p', surfaces: [{ key: 'own' }, { key: 'shell:1' }, { key: 'shell:2' }] }], ['shell:1', 'shell:2'], index, 'own')).toEqual({ pane: 'p', index: 3 });
+  });
+});
+
+describe('rowDropPlacement', () => {
+  const surfaces = (...keys: string[]) => keys.map((key) => ({ key }));
+  const one = [{ id: 'main', surfaces: surfaces('own', 'shell:a', 'shell:b') }];
+
+  it('lands a tab dropped before a pane tab of the row before it in the pane', () => {
+    expect(rowDropPlacement(one, ['shell:a', 'shell:b'], 0, 'own')).toEqual({ pane: 'main', index: 1 });
+    expect(rowDropPlacement(one, ['shell:a', 'shell:b'], 1, 'own')).toEqual({ pane: 'main', index: 2 });
+  });
+
+  it('lands one dropped after the last pane tab at the end of the pane', () => {
+    expect(rowDropPlacement(one, ['shell:a', 'shell:b'], 2, 'own')).toEqual({ pane: 'main', index: 3 });
+    expect(rowDropPlacement([{ id: 'main', surfaces: surfaces('own') }], [], 0, 'own')).toEqual({ pane: 'main', index: 1 });
+  });
+
+  it("lands one dropped on a split body's row in the agent's own pane", () => {
+    const split = [
+      { id: 'left', surfaces: surfaces('shell:a') },
+      { id: 'right', surfaces: surfaces('own', 'shell:b') },
+    ];
+    expect(rowDropPlacement(split, [], 0, 'own')).toEqual({ pane: 'right' });
   });
 });
 

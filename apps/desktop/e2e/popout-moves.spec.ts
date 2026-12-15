@@ -1,6 +1,6 @@
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, launch, sessionWindow, SHELL_ENV, showTerminalView, spawnAgent, TURN_MS, windowKey } from './agent-helpers.ts';
+import { agents, clickPopOut, launch, sessionWindow, SHELL_ENV, showTerminalView, spawnAgent, TURN_MS, windowKey } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test, newShellInZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { serveWebPages } from './web-server.ts';
@@ -129,9 +129,37 @@ async function undoIn(page: Page, redo = false): Promise<void> {
   await page.keyboard.press(redo ? redoKey : undoKey);
 }
 
-// Shell tabs drag between windows from the board's session window and from shell and tab windows. An agent's pop-out
-// is its pop-up, whose tab row reorders its own tabs but has no drag to another window and takes none: dragging a
-// shell tab out of a pop-out, or onto one, is a follow-up.
+/** Holds the drag over the point of `page` until the window there would take it, as it does once it has heard of the drag. */
+async function holdOver(page: Page, point: { x: number; y: number }, json: string): Promise<void> {
+  await expect.poll(() => dragEventAt(page, 'dragover', point, json)).toBe(true);
+}
+
+/** Presses ⌘Z (⇧⌘Z to redo) in `page` with its keyboard taken off the terminal it is in, as clicking beside it would. */
+async function undoOffTerminal(page: Page, redo = false): Promise<void> {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await undoIn(page, redo);
+}
+
+/** A point of bare board in view on the board's window. */
+const bareBoard = (page: Page) =>
+  page.evaluate(() => {
+    for (let y = 120; y < window.innerHeight - 120; y += 20) {
+      for (let x = window.innerWidth - 260; x > 160; x -= 20) {
+        if (document.elementFromPoint(x, y)?.classList.contains('react-flow__pane') === true) return { x, y };
+      }
+    }
+    throw new Error('no bare board in view');
+  });
+
+/** Drops the drag `json`, begun in `from`, at `point` of the board's window, once it would take it there. */
+async function dropOnBoard(from: Page, board: Page, point: { x: number; y: number }, json: string): Promise<void> {
+  await holdOver(board, point, json);
+  await dragEventAt(board, 'drop', point, json);
+  await endDrag(from, 'move');
+}
+
+// Shell tabs drag between windows from the board's session window, an agent's pop-up and its popped-out window (the
+// same pop-up, in a window of its own), and shell and tab windows.
 test('a shell tab drags out of the board\'s session window to a window of its own, and ⌘Z on the board puts it back, the shell never restarting', async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
@@ -170,6 +198,115 @@ test('a shell tab drags out of the board\'s session window to a window of its ow
     await expect(tabsOf(implWindow)).toHaveCount(2);
     await expect(shellTiles(window)).toHaveCount(0);
     expect(await ownerOf(window, pane)).toEqual({ kind: 'agent', id: impl!.sessionId });
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a shell tab drags out of an agent's pop-up and its popped-out window to a window of its own, onto another window and the board, each undone with ⌘Z, the shell never restarting", async () => {
+  const { dir, repo, env } = scratch('waiting');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: 'popup' });
+  try {
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await spawnAgent(window, 'monorepo', 'Wire the fallback');
+    await expect(window.getByTestId('agent-tile')).toHaveCount(1, { timeout: TURN_MS });
+    await spawnAgent(window, 'monorepo', 'Review the fallback');
+    await expect(window.getByTestId('agent-tile')).toHaveCount(2, { timeout: TURN_MS });
+    const [impl, review] = await agents(window);
+    const popup = window.getByTestId('agent-popup');
+
+    // A shell tab in the implementer's pop-up, with output of its own.
+    await agentTile(window, impl!.sessionId).dblclick();
+    await expect(popup).toHaveAttribute('data-session-id', impl!.sessionId);
+    await popup.getByTestId('agent-popup-plus').click();
+    await window.getByRole('menuitem', { name: /^New shell in this worktree/ }).click();
+    await expect(tabsOf(popup)).toHaveCount(2);
+    await shownTab(popup).getByTestId('session-terminal').click();
+    await window.keyboard.type('echo moved-$((6 * 7))');
+    await window.keyboard.press('Enter');
+    await expect(shownTab(popup).locator('.xterm-rows')).toContainText('moved-42');
+    const pane = JSON.stringify((await shells(window)).find((shell) => shell.owner?.id === impl!.sessionId)!.layout).match(/"sessionId":"([^"]+)"/)![1]!;
+
+    // Out of the pop-up and every window: a window of its own, the same shell running; ⌘Z puts it back in the pop-up.
+    const tilePopped = await dragOut(app, tabNamed(popup, 'Shell'));
+    await expect(sessionWindow(tilePopped).locator('.xterm-rows')).toContainText('moved-42');
+    await expect(tabsOf(popup)).toHaveCount(0);
+    expect(await ownerOf(window, pane)).toBeNull();
+    await Promise.all([tilePopped.waitForEvent('close'), undoOffTerminal(window)]);
+    await expect(tabsOf(popup)).toHaveCount(2);
+    expect(await ownerOf(window, pane)).toEqual({ kind: 'agent', id: impl!.sessionId });
+
+    // Out of the pop-up onto the board round it: a shell tile, and ⌘Z puts it back.
+    const box = (await window.getByTestId('agent-popup-scrim').boundingBox())!;
+    await dropOnBoard(window, window, { x: box.x + 8, y: box.y + box.height / 2 }, await startDrag(tabNamed(popup, 'Shell')));
+    await expect(shellTiles(window)).toHaveCount(1);
+    expect(await ownerOf(window, pane)).toBeNull();
+    await undoOffTerminal(window);
+    await expect(shellTiles(window)).toHaveCount(0);
+    await expect(tabsOf(popup)).toHaveCount(2);
+
+    // Popped out, from its window onto the reviewer's pop-up on the board. Its end says no window took it, with
+    // the pointer off every window: the reviewer's pop-up did, and nothing pops out.
+    const [implPage] = await Promise.all([app.waitForEvent('window', (page) => page.url().includes('popOut=')), clickPopOut(popup)]);
+    const implPopped = sessionWindow(implPage);
+    await expect(tabsOf(implPopped)).toHaveCount(2);
+    // The board's pop-up, if it stays over the board, goes back to its tile first.
+    if (await popup.isVisible()) await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
+    await expect(popup).toHaveCount(0);
+    await agentTile(window, review!.sessionId).dblclick();
+    await expect(popup).toHaveAttribute('data-session-id', review!.sessionId);
+    await pointerAt(app, OFF_EVERY_WINDOW);
+    // Any window that opens from here on: none should, the drop taken.
+    const poppedOut = app.waitForEvent('window', { timeout: 2000 }).then(() => true, () => false);
+    // Alone, it has no row: the drop lands on its header, the pop-up taking a tab for its agent anywhere on it.
+    const json = await startDrag(tabNamed(implPopped, 'Shell'));
+    const header = await middleOf(popup.getByTestId('agent-popup-switch'));
+    await holdOver(window, header, json);
+    // Held over it, the pop-up shows it would take it, as a tile does.
+    await expect(popup).toHaveAttribute('data-drop-over', 'true');
+    await dragEventAt(window, 'drop', header, json);
+    await endDrag(implPage, 'none');
+    await expect(tabsOf(popup)).toHaveCount(2);
+    await expect(tabsOf(implPopped)).toHaveCount(0);
+    expect(await ownerOf(window, pane)).toEqual({ kind: 'agent', id: review!.sessionId });
+    expect(await running(window, pane)).toBe(true);
+    expect(await poppedOut).toBe(false);
+
+    // ⌘Z in the popped-out window takes it back there, through the board's history; ⇧⌘Z does it again.
+    await undoOffTerminal(implPage);
+    await expect(tabsOf(implPopped)).toHaveCount(2);
+    await expect(tabsOf(popup)).toHaveCount(0);
+    await undoOffTerminal(implPage, true);
+    await expect(tabsOf(popup)).toHaveCount(2);
+
+    // From the reviewer's pop-up onto the body of the popped-out window, which takes it; ⌘Z on the board undoes it.
+    await showTerminalView(implPage);
+    await dragAcross(tabNamed(popup, 'Shell'), implPopped.getByTestId('session-terminal').first(), implPopped.getByTestId('window-pane-drop'), { attribute: 'data-zone', value: 'center' });
+    await expect(tabsOf(implPopped)).toHaveCount(2);
+    await expect(tabsOf(popup)).toHaveCount(0);
+    expect(await ownerOf(window, pane)).toEqual({ kind: 'agent', id: impl!.sessionId });
+    await tabNamed(implPopped, 'Shell').getByRole('tab').click();
+    await expect(shownTab(implPopped).locator('.xterm-rows')).toContainText('moved-42');
+    await undoOffTerminal(window);
+    await expect(tabsOf(popup)).toHaveCount(2);
+    await undoOffTerminal(window, true);
+    await expect(tabsOf(implPopped)).toHaveCount(2);
+
+    // From the popped-out window onto bare board: a shell tile there, and ⌘Z in the popped-out window takes it back.
+    await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
+    await expect(popup).toHaveCount(0);
+    await dropOnBoard(implPage, window, await bareBoard(window), await startDrag(tabNamed(implPopped, 'Shell')));
+    await expect(shellTiles(window)).toHaveCount(1);
+    await expect(tabsOf(implPopped)).toHaveCount(0);
+    expect(await ownerOf(window, pane)).toBeNull();
+    await undoOffTerminal(implPage);
+    await expect(shellTiles(window)).toHaveCount(0);
+    await expect(tabsOf(implPopped)).toHaveCount(2);
+    expect(await running(window, pane)).toBe(true);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
