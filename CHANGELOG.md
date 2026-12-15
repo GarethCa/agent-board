@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.11.0 (2026-12-15)
+
+**Rolling back:** this release changes the database in a way older versions can't read (`0129_intake_limits`). It backs the database up first. To go back to an older version afterwards, restore that backup: see [Rolling back](https://github.com/GarethCa/agent-board/blob/main/docs/rolling-back.md).
+
+- Agent notes and shapes fit their text again after a late font or theme, fixing the agent-notes flake
+- A Needs-you row's Open stays put when Dismiss shows; a test keeps wide rows' Dismiss label
+- Fit view leaves room for the toolbar, so a tall zone's header shows below it
+- A narrow Needs-you row's Dismiss folds to its icon, so the agent's name keeps its room
+- A failed start's error shows whole lines, never one cut through
+- Flow replay says how many items it couldn't replay, not just "no change"
+- Clusters zone fit checks the room beside it at its fitted height, not its saved one
+- Flow live state: no old error after a source edit, and timeouts on any step name
+- Open a flow step in its side sheet: set a limit, a router, a rule or an agent rule
+- Edit flows on the flow board: add steps, join them, and every change saves a version
+- Flow live state from the daemon: line counts, item places and stuck steps with why
+- A backstop of 3 an hour for a flow's huddles that no limit an hour or a day paces
+- Catch crew news never told, and clocks off until a day
+- Fix main's visual shots and keep a fitted clusters zone off the zone beside it
+- A huddle's check at once reads its pull request fresh again
+- ⌘K finds an agent by what was said in its chat
+- Limit steps let only so many items through at a time, an hour or a day, in place of the fixed hourly cap
+- A zone in clusters fits both ways, at a width worked out from its clusters
+- Flow board draws router steps and agent ends, and main typechecks and lints again
+- Pull request flow sources: changes requested on our PRs, new pushes on PRs we reviewed
+- Plainer wording: queue's Go through is Review, restart's Carry on is Continue, and four more
+- Open a flow board: the board menu makes one, and it draws its flows as lanes on one whiteboard
+- ⌘K fuzzy matching, smarter ordering and more fields, plus a pitch for search by what an agent said
+- Router step sends each item by its fields; a gone destination leaves it stuck until saved
+
 ## v0.10.0 (2026-12-14)
 
 **Rolling back:** this release changes the database in a way older versions can't read (`0123_flow_boards`, `0124_outbox`). It backs the database up first. To go back to an older version afterwards, restore that backup: see [Rolling back](https://github.com/GarethCa/agent-board/blob/main/docs/rolling-back.md).

@@ -245,6 +245,48 @@ for (const { theme, suffix } of THEMES) {
   });
 }
 
+// Open stays where it is when a row's Dismiss shows, and a wide row's Dismiss keeps its word: only a narrow one folds.
+test('A Needs-you row keeps Open in place on focus, and a wide row shows Dismiss with its label', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launchGallery(dataDir, 'dark', undefined, {}, '#gallery-needs-you-sections');
+  try {
+    const list = window.getByTestId('needs-you-sections-focused');
+    await expect(list).toBeVisible();
+    const row = list.getByTestId('inbox-item').first();
+    const openLeft = async () => (await row.locator('.inbox-item-open').boundingBox())?.x;
+    const dismiss = row.locator('.inbox-item-dismiss');
+    const label = row.locator('.inbox-item-dismiss-label');
+    const toRest = async () => {
+      await window.mouse.move(0, 0);
+      await row.evaluate((el) => { (el.ownerDocument.activeElement as HTMLElement | null)?.blur(); });
+      await expect(dismiss).toBeHidden();
+    };
+
+    // The row head, Dismiss's size container, sized just under and just over the 440 px where Dismiss folds.
+    const head = row.locator('.inbox-item-head');
+    const headWidth = async () => (await head.boundingBox())?.width ?? 0;
+    const listWidth = (await list.boundingBox())?.width ?? 0;
+    const inset = listWidth - (await headWidth());
+    for (const { width, labelled } of [{ width: 400, labelled: false }, { width: 460, labelled: true }]) {
+      await list.evaluate((el, w) => { el.style.boxSizing = 'border-box'; el.style.width = `${w}px`; }, width + inset);
+      await toRest();
+      expect(Math.round(await headWidth()), 'the row head').toBe(width);
+      const atRest = await openLeft();
+      for (const [how, show] of [['hover', () => row.hover()], ['focus', () => row.focus()]] as const) {
+        await show();
+        await expect(dismiss).toBeVisible();
+        expect(await openLeft(), `Open on ${how} at ${width}px`).toBe(atRest);
+        if (labelled) await expect(label).toBeVisible();
+        else await expect(label).toBeHidden();
+        await toRest();
+      }
+    }
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
 // A triage run's states: a card, a card dismissed with its toast, the carry line between sections, an outside card,
 // the list's Resume line once left, and All clear.
 for (const { theme, suffix } of THEMES) {
@@ -315,6 +357,90 @@ for (const { theme, suffix } of THEMES) {
       }
     });
   }
+}
+
+// A flow board's flows as lanes, in both designs: a source, a rule, a router, a function, a limit and an agent's assessment, ends
+// that are found live (a queue's depth, a zone's agents, an agent, a deleted zone, a gone agent), a paused lane, and a
+// flow board with no flows yet.
+for (const { theme, suffix } of THEMES) {
+  for (const design of ['classic', 'simplified'] as const) {
+    const shot = `flow-board${design === 'simplified' ? '-simplified' : ''}${suffix}`;
+    test(`a flow board's flows as lanes: the flow board gallery, ${design}, ${theme}`, async () => {
+      needsBaselines(shot);
+      const dataDir = tempDataDir();
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('flow-board-gallery'));
+      try {
+        const gallery = window.getByTestId('flow-board-gallery');
+        await gallery.scrollIntoViewIfNeeded();
+        await expect(gallery).toBeVisible();
+        await expect(gallery.getByTestId('flow-board-lane')).toHaveCount(4);
+        await pinFonts(window);
+        await ignorePointer(window);
+        await settle(window);
+        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+      } finally {
+        await app.close();
+        await removeDataDir(dataDir);
+      }
+    });
+  }
+}
+
+// A flow board being edited: its toolbar, a change that wasn't saved shown on the step it is about, and a draft an agent
+// made, with what it assumed and Keep and Discard.
+for (const { theme, suffix } of THEMES) {
+  const shot = `flow-board-edit${suffix}`;
+  test(`a flow board being edited, with a draft to keep: the flow board edit gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('flow-board-edit-gallery'));
+    try {
+      const gallery = window.getByTestId('flow-board-edit-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      await expect(gallery.getByTestId('flow-board-lane')).toHaveCount(2);
+      await expect(gallery.getByTestId('flow-board-draft')).toBeVisible();
+      await expect(gallery.getByRole('alert')).toHaveCount(1);
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
+// A flow step opened in its sheet, one shot for each kind: a limit with who runs and who waits, a router's rows, a
+// rule's tests with its replay, and an agent rule's question with its last answers.
+const SHEET_SHOTS = [
+  { kind: 'limit', shown: 'Payments webhook timing out' },
+  { kind: 'router', shown: 'Destinations' },
+  { kind: 'rule', shown: 'Against the last 50 items' },
+  { kind: 'agent-rule', shown: 'Dark mode for the dashboard' },
+];
+for (const { theme, suffix } of THEMES) {
+  test(`a flow step's sheet, for each kind of step: the flow board sheets gallery, ${theme}`, async () => {
+    needsBaselines(...SHEET_SHOTS.map(({ kind }) => `flow-board-sheet-${kind}${suffix}`));
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('flow-board-sheets-gallery'));
+    try {
+      const states = window.getByTestId('flow-board-sheets-gallery').getByTestId('flow-board-sheet-state');
+      await expect(states).toHaveCount(SHEET_SHOTS.length);
+      await pinFonts(window);
+      await ignorePointer(window);
+      for (const [index, { kind, shown }] of SHEET_SHOTS.entries()) {
+        const state = states.nth(index);
+        await state.scrollIntoViewIfNeeded();
+        await expect(state.getByTestId('flow-sheet')).toContainText(shown);
+        await settle(window);
+        await expect.soft(state).toHaveScreenshot(`flow-board-sheet-${kind}${suffix}.png`, SHOT);
+      }
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 // The crew library and a crew's prompt box, in both designs.

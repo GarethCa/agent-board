@@ -170,6 +170,8 @@ export interface TodoHost {
   /** The items an agent's connection sees: only the to-do lists it reads (`readsItem`). */
   visible(items: BoardItem[], connection: BoardConnection): BoardItem[];
   handlers<Context extends BoardConnection>(): RpcHandlers<TodoMethods, Context>;
+  /** Adds `texts` to the agent's own list, as its `board.remind` does: the daemon's own reminders, made for it. */
+  remindFor(sessionId: string, texts: string[]): Promise<void>;
 }
 
 export function createTodoHost(options: TodoHostOptions): TodoHost {
@@ -229,6 +231,12 @@ export function createTodoHost(options: TodoHostOptions): TodoHost {
   };
 
   return {
+    async remindFor(sessionId, texts) {
+      const me = options.agents.get(sessionId);
+      if (me === undefined) throw new Error(`no agent ${sessionId}`);
+      await remind(me, texts);
+    },
+
     visible(items, connection) {
       const me = connectionAgent(options, connection);
       if (me === undefined) return items;

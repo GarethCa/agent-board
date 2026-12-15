@@ -11,17 +11,31 @@ export function isWorking(agent: Pick<Agent, 'state' | 'ask' | 'removeAsk' | 'pl
   return agent.endedAt === null && (isMidTurn(agent) || CARRYING_ON_STATES.has(agent.state));
 }
 
+/** The states a `STATUS:` marker line may give. */
+export const MARKER_STATES = ['done', 'blocked', 'needs-input', 'failed'] as const;
+export type MarkerState = (typeof MARKER_STATES)[number];
+
 /**
- * The summary of a message's `STATUS: <state> | <summary>` marker line: the agent's own statement of where it stands.
- * Null without one: the message itself is not a status (a tile shows the agent's task, and the message on its hover card).
+ * A message's last `STATUS: <state> | <summary>` marker line: the agent's own statement of where it stands. `state` is
+ * null when the word before the bar is none of `MARKER_STATES`. Null without a marker, or with an empty summary.
  */
-export function summaryOfMessage(message: string | null | undefined): string | null {
+export function markerOfMessage(message: string | null | undefined): { state: MarkerState | null; summary: string } | null {
   if (message === null || message === undefined) return null;
   const marker = message.split('\n').map((line) => line.trim()).findLast((line) => /^STATUS:/i.test(line))?.replace(/^STATUS:\s*/i, '');
   if (marker === undefined || !marker.includes('|')) return null;
   const line = oneLine(marker.slice(marker.indexOf('|') + 1).trim());
   if (line === '') return null;
-  return line.length > MAX_STATUS_LENGTH ? `${line.slice(0, MAX_STATUS_LENGTH - 1)}…` : line;
+  const word = marker.slice(0, marker.indexOf('|')).trim().toLowerCase();
+  const state = MARKER_STATES.find((each) => each === word) ?? null;
+  return { state, summary: line.length > MAX_STATUS_LENGTH ? `${line.slice(0, MAX_STATUS_LENGTH - 1)}…` : line };
+}
+
+/**
+ * The summary of a message's `STATUS: <state> | <summary>` marker line. Null without one: the message itself is not a
+ * status (a tile shows the agent's task, and the message on its hover card).
+ */
+export function summaryOfMessage(message: string | null | undefined): string | null {
+  return markerOfMessage(message)?.summary ?? null;
 }
 
 /**

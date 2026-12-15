@@ -166,14 +166,14 @@ export function ClockDialog({ editing, status, agents, onUpdate, onDelete, onClo
           <Segmented
             aria-label="Each run"
             options={[
-              { id: 'carry-on', label: 'Carries on its conversation' },
-              { id: 'fresh', label: 'Starts it fresh' },
+              { id: 'carry-on', label: 'Same conversation' },
+              { id: 'fresh', label: 'New conversation' },
             ]}
             value={clock.startsFresh === true ? 'fresh' : 'carry-on'}
             onChange={(each) => change({ startsFresh: each === 'fresh' })}
           />
           <Hint>
-            <b>Carries on:</b> it wakes in the conversation it had, so it remembers the last run. <b>Starts it fresh:</b> it
+            <b>Same conversation:</b> it wakes in the conversation it had, so it remembers the last run. <b>New conversation:</b> it
             wakes in a new conversation in the same tile, worktree and branch. The old one stays in its earlier conversations.
           </Hint>
         </Fieldset>

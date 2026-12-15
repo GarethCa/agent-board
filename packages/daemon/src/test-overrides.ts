@@ -1,4 +1,5 @@
 import { delimiter } from 'node:path';
+import type { SimulatorsOptions } from './simulators.ts';
 
 /**
  * The environment variables that point the daemon at fakes, or speed it up, for tests. A packaged app's daemon ignores
@@ -36,6 +37,25 @@ interface TestOverrides {
   submitConfirmMs?: number;
   /** `$AGENT_BOARD_RESUME_AFTER_RESTART=0`: the start leaves what a restart stopped stopped, for the restart banner's tests. */
   noResumeAfterRestart?: boolean;
+  /**
+   * Simulators from fakes: `$AGENT_BOARD_XCRUN` and `$AGENT_BOARD_XCODE_SELECT` to run, `$AGENT_BOARD_SERVE_SIM` the
+   * stream host's middleware module, `$AGENT_BOARD_SERVE_SIM_ENV` (a JSON object of strings) what its child adds to its
+   * environment, and `$AGENT_BOARD_SIMULATOR_SCREENSHOTS` where screenshots go. None set, no override.
+   */
+  simulators?: Pick<SimulatorsOptions, 'xcrun' | 'xcodeSelect' | 'middlewareUrl' | 'hostEnv' | 'screenshotFolder'>;
+}
+
+/** `text` as an object of strings, its other values left out; nothing when it isn't a JSON object. */
+function stringsOf(text: string | undefined): Record<string, string> | undefined {
+  if (!text) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
+  return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
 }
 
 /** The overrides `env` sets, or none when `honour` is false. An empty value, or a number that isn't one, is no override. */
@@ -57,5 +77,17 @@ export function readTestOverrides(honour: boolean, env: NodeJS.ProcessEnv = proc
     startLimitMs: ms('AGENT_BOARD_START_LIMIT_MS'),
     submitConfirmMs: ms('AGENT_BOARD_SUBMIT_CONFIRM_MS'),
     noResumeAfterRestart: env.AGENT_BOARD_RESUME_AFTER_RESTART === '0' || undefined,
+    simulators: simulatorOverrides(value, stringsOf(env.AGENT_BOARD_SERVE_SIM_ENV)),
   };
+}
+
+function simulatorOverrides(value: (name: string) => string | undefined, hostEnv: Record<string, string> | undefined): TestOverrides['simulators'] {
+  const set = Object.entries({
+    xcrun: value('AGENT_BOARD_XCRUN'),
+    xcodeSelect: value('AGENT_BOARD_XCODE_SELECT'),
+    middlewareUrl: value('AGENT_BOARD_SERVE_SIM'),
+    hostEnv,
+    screenshotFolder: value('AGENT_BOARD_SIMULATOR_SCREENSHOTS'),
+  }).filter(([, each]) => each !== undefined);
+  return set.length === 0 ? undefined : Object.fromEntries(set);
 }

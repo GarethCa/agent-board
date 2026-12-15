@@ -40,7 +40,7 @@ function flow(name: string, sources: IntakeSource[], steps: number, paused = fal
   };
 }
 
-const counts = (held: number) => ({ since: minutesAgo(15 * 60 + 30), in: 41, routed: 17, held, dropped: 20, waiting: 23 });
+const counts = (held: number) => ({ since: minutesAgo(15 * 60 + 30), in: 41, routed: 17, held, dropped: 20, waiting: 23, stuck: 0 });
 
 /** The facts a flow tile in `state` draws from, as the design draws each. */
 export function flowTileFixture(state: FlowTileState): FlowTileFacts {

@@ -113,6 +113,7 @@ import { ExpandedMember } from './ExpandedTile';
 import { moveRequestOf } from './move-to-board';
 import { boardRowAt, MoveToBoardContext, useMoveToBoard } from './use-move-to-board';
 import { PrefabBoard, type PrefabBoardStart } from '../crews/PrefabBoard';
+import { FlowBoard } from '../flowboard/FlowBoard';
 import { SaveAsPrefab } from '../crews/SaveAsPrefab';
 import { libraryBoard, newPrefab } from '../crews/prefab-board';
 import { draftedMessage, openDraft } from '../crews/prefab-drafts';
@@ -158,7 +159,7 @@ import { foldedSessionIds, foldedToast, roomOf, unfoldedToast, unfoldMoves, with
 import { letGoFoldedTerminals } from '../session/TerminalPane';
 import { letGoFoldedChats } from '../session/KeptChatView';
 import { clusterMoved, clusterPlacesOf, clusterTileDrops, foldedStack, laidOutTile, pinnedLead, withClusterDraft, withShelves, type ClusterDraft, type LanesDraft } from './shelves';
-import { useClusterStyle } from './cluster-style';
+import { useClusterStyle, useClusterStyleLoaded } from './cluster-style';
 import { unpinned } from '@agent-board/daemon/cluster-layout';
 import { lanesInside } from '@agent-board/daemon/shelf-layout';
 import { newStageBoardPlace, stageBoardDropPlace, stageBoardDrops, stageBoardResizes, withStageBoards } from './stage-boards';
@@ -945,6 +946,7 @@ function BoardView() {
   const [lanesDraft, setLanesDraft] = useState<LanesDraft | null>(null);
   // How every zone in clusters draws them, and a cluster as it is dragged by its label: it and its tiles move as it goes.
   const clusterStyle = useClusterStyle();
+  const clusterStyleLoaded = useClusterStyleLoaded();
   const [clusterDraft, setClusterDraft] = useState<ClusterDraft | null>(null);
   const stageLater = useStageLater(shown);
   const shelfLinks = useMemo(() => flow.edges.map((edge) => ({ from: tileNodeId('agent', edge.from), to: tileNodeId('agent', edge.to) })), [flow.edges]);
@@ -2286,9 +2288,10 @@ function BoardView() {
     setMode(picked);
   }, []);
 
-  // Zoomed into a huddle's board (by the menu or restored on relaunch) or a prefab's, nothing of the main board's under
-  // it stays picked, armed or open, for a key (Backspace, Esc) to act on out of sight.
-  const zoomedIn = boardLevel.level !== null || prefabLevel !== undefined;
+  // Zoomed into a huddle's board (by the menu or restored on relaunch) or a prefab's, or on a flow board, which draws its
+  // flows over the canvas, nothing of the main board's under it stays picked, armed or open, for a key (Backspace, Esc)
+  // to act on out of sight.
+  const zoomedIn = boardLevel.level !== null || prefabLevel !== undefined || currentBoard.board?.kind === 'flow';
   const foldShelves = shelves.fold;
   const setFlowSelected = flow.setSelected;
   useEffect(() => {
@@ -2442,14 +2445,15 @@ function BoardView() {
     [report, setNodes, laidOut, history],
   );
 
-  // A zone on shelves or in clusters saved bigger than it draws (an older board's, or one grown round places its layout
-  // doesn't use) shrinks to fit, unless the user sized it by hand. Only once its expanded tiles and huddle views are
-  // back, so it fits what it really draws.
+  // A zone on shelves or in clusters saved at another size than it draws (an older board's, one grown round places its
+  // layout doesn't use, or one a cluster has joined or left) is fitted to it, unless the user sized it by hand. Only once
+  // its expanded tiles and huddle views are back, and the clusters style is known, so it fits what it really draws, never
+  // a grid fitted first as islands.
   const fitsSent = useRef(new Map<string, string>());
   useEffect(() => {
-    if (!loaded || !expandedRestored) return;
+    if (!loaded || !expandedRestored || !clusterStyleLoaded) return;
     for (const { id, layout } of fitsToSave(shelved, fitsSent.current)) saveZoneLayout(id, layout, { record: false });
-  }, [loaded, expandedRestored, shelved, saveZoneLayout]);
+  }, [loaded, expandedRestored, clusterStyleLoaded, shelved, saveZoneLayout]);
 
   const saveLayout = useCallback(
     (id: string, resized: ZoneLayout) => {
@@ -4046,6 +4050,11 @@ function BoardView() {
   const takenJobs = useTakenJobs();
   /** Every zone, on any board: for what lists every board's agents too (the master's panel, session windows). */
   const zones = useMemo(() => nodes.filter(isZone).map((node) => node.data.zone), [nodes]);
+  /** Where a flow board's ends land, on any board: what it reads a queue's depth and a huddle zone's agents from. */
+  const flowWorld = useMemo(
+    () => ({ boards: currentBoard.boards, zones, items: nodes.filter(isItemNode).map((node) => node.data.item), agents }),
+    [currentBoard.boards, zones, nodes, agents],
+  );
   /** Who needs you here and on the other boards: the Needs-you pill, its inbox and the Boards section count by it. */
   const needsYouHere = useNeedsYouHere(agents, zones, currentBoard.board, currentBoard.boards);
   // An agent opened from another board opens once its board is shown, after the camera has moved there.
@@ -4475,6 +4484,9 @@ function BoardView() {
                                   setCrewFlow({ kind: 'prompt', prefab, suggested });
                                 }}
                               />
+                            )}
+                            {currentBoard.board?.kind === 'flow' && (
+                              <FlowBoard key={currentBoard.board.id} board={currentBoard.board} desk={desk} world={flowWorld} onOpenBoard={(id) => void currentBoard.open(id)} />
                             )}
                             {handOffChoice !== undefined && (
                               <HandOffChooser

@@ -5,7 +5,7 @@
 // zone's own (`Zone.clusterPlaces`), read here and made by the drops below. Pure and deterministic, so the same board
 // always draws the same way, whatever order it is listed in.
 import { AGENT_TILE_SIZE, CHIP_SIZE, PERCH_ROOM, tileSizeKey, zoneGrid, type Point, type Size } from './board-layout.ts';
-import { NO_CLUSTER_PLACES, type ClusterPlace, type ClusterPlaces, type ClusterSlot, type ClusterStyle } from './protocol.ts';
+import { DEFAULT_ZONE_SIZE, NO_CLUSTER_PLACES, type ClusterPlace, type ClusterPlaces, type ClusterSlot, type ClusterStyle } from './protocol.ts';
 import { CARD_GAP, DONE_FOLD_HEIGHT, endedOf, headRow, shelfOrder, stacksOf, tileStep, type ShelfInput, type ShelfLayout, type ShelfStack } from './shelf-layout.ts';
 
 /** What a cluster's label says the user did to it: moved it, pinned it, laid its tiles out, or put them in an order. */
@@ -405,6 +405,53 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
     gap,
   };
 }
+
+/** How much wider than tall a zone in clusters is laid out, about: a screen's shape, a few units across. */
+const LANDSCAPE = 5 / 2;
+
+/**
+ * The width a zone in clusters wraps them at when the user hasn't sized it by hand: worked out from its clusters, never
+ * from its saved width, so its fit goes both ways (wider as a unit needs room, narrower as one goes) and never creeps
+ * towards one column. The width at which its live clusters, with the gaps round them, would fill a landscape block
+ * (`LANDSCAPE`). It is worked out from how much room they take, not from where they fall, so a unit added (or one grown)
+ * never narrows that block, whatever order the clusters then take. Never narrower than a new zone (`DEFAULT_ZONE_SIZE`),
+ * its head row, its widest cluster, or a cluster the user placed, which stays where it was put; and wide enough that what
+ * it draws fills a new zone's width before a cluster wraps to a second row. That widening can give way to a narrower
+ * block as a unit joins (units of 2, 1 and 2 wrap at 720, then 1216, then 976), but what it draws then never narrows by a
+ * whole cluster. `input.width` is not read.
+ */
+export function clusterWidth(input: ClusterInput): number {
+  const { padding } = zoneGrid(input.spacing).gaps;
+  const row = layoutClusters({ ...input, width: Number.MAX_SAFE_INTEGER });
+  const live = row.clusters.filter((cluster) => cluster.stage !== 'done' || cluster.needsYou);
+  const kept = live.filter((cluster) => keepsPlace(input.places ?? NO_CLUSTER_PLACES, cluster.key));
+  const room = live.reduce((sum, cluster) => sum + (cluster.width + row.gap) * (cluster.height + row.gap), 0);
+  let width = Math.ceil(
+    Math.max(
+      DEFAULT_ZONE_SIZE.width,
+      headRow(input).right + padding,
+      ...live.map((cluster) => cluster.width + 2 * padding),
+      ...kept.map((cluster) => cluster.x + cluster.width + padding),
+      Math.sqrt(room * LANDSCAPE) - row.gap + 2 * padding,
+    ),
+  );
+  // Its live clusters drawn short of a new zone's width with one wrapped below the top row, the zone fitted to them (never
+  // narrower than a new zone) would leave a strip beside them: widened to bring the next up beside the top row, until
+  // they fill a new zone's width or all fit in one row. Done's are left out, so showing it never changes the width.
+  for (;;) {
+    const laid = layoutClusters({ ...input, width });
+    const drawn = laid.clusters.filter((cluster) => cluster.placed && (cluster.stage !== 'done' || cluster.needsYou));
+    const right = Math.max(0, ...drawn.map((cluster) => cluster.x + cluster.width)) + padding;
+    const top = Math.min(...drawn.map((cluster) => cluster.y));
+    const next = drawn.find((cluster) => cluster.y > top);
+    const wider = next === undefined ? width : Math.ceil(right + laid.gap + next.width);
+    if (right >= DEFAULT_ZONE_SIZE.width || wider <= width) return width;
+    width = wider;
+  }
+}
+
+/** Whether the user kept `key`'s cluster at a place of its own: an island moved, or a grid's block pinned. */
+const keepsPlace = (places: ClusterPlaces, key: string) => places.at[key] !== undefined;
 
 /** A drawn cluster's box, relative to where clusters start. */
 const boxOf = (layout: ClusterLayout, cluster: ShelfCluster): Box => ({ x: cluster.x - layout.start.x, y: cluster.y - layout.start.y, width: cluster.width, height: cluster.height });

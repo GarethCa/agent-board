@@ -35,6 +35,7 @@ Every channel answers only the app's own windows, with no check in the handler: 
 | `inbox/` | The needs-you inbox. |
 | `master/`, `crews/`, `orchestrators/` | The master's tile, crew cards, orchestrator views. |
 | `gate/`, `review/`, `plan/`, `doc/` | The merge gate, reviews, plans, documents. |
+| `flowboard/` | A flow board shown: its flows as lanes (`FlowBoard.tsx`), their layout (`flow-board-layout.ts`), what each card says, where each end lands, and the flows read over intake IPC (`flow-board-data.ts`). |
 | `onboarding/`, `keys/`, `windows/`, `demo/` | First run, keyboard shortcuts, extra windows, the demo board. |
 
 Most `*Gallery.tsx` files are a component's states for the visual specs.
@@ -57,6 +58,7 @@ Every source file over 300 lines, by folder. `main/`, `preload/` and `shared/` a
 | `ui/` | `ComponentGallery.tsx` (every control in every state), `Menu.tsx` |
 | `inbox/` | `GroupedInbox.tsx`, `Inbox.tsx` |
 | `crews/` | `PrefabEditor.tsx`, `prefab-flow.ts` (a crew prefab as its flow editor draws it) |
+| `flowboard/` | `FlowBoard.tsx` (a flow board's lanes, steps, lines, legend and zoom) |
 | the rest | `master/MasterPanel.tsx`, `gate/GateControls.tsx`, `plan/PlanTab.tsx`, `onboarding/ConnectStep.tsx`, `windows/SessionWindows.tsx`, `keys/registry.ts` (every key the app answers to) |
 
 ## Keys

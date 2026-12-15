@@ -18,6 +18,7 @@ function item(over: Partial<IntakeItem> = {}): IntakeItem {
     flowId: FLOW.id,
     sourceId: 'slack',
     title: 'Login page crashes',
+    waitingAt: null,
     body: 'The app crashes after I sign in.',
     from: 'Sam',
     link: 'https://example.com/1',

@@ -20,6 +20,7 @@ import { ArrangeSpacingSetting } from './ArrangeSpacingSetting';
 import { ClusterLayoutSetting } from './ClusterLayoutSetting';
 import { DockSetting } from './DockSetting';
 import { DocTilesSetting } from './DocTilesSetting';
+import { ChatSearchSetting } from './ChatSearchSetting';
 import { AgentNoteLookSetting, ChatRunsShowSetting, ClickOpensSetting, ConnectionsSetting, TethersSetting, HuddlesOpenAsSetting, TileShowsSetting } from './BoardViewSettings';
 import { ChatStyleSetting } from './ChatStyleSetting';
 import { ChatThemeSetting } from './ChatThemeSetting';
@@ -133,6 +134,8 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
       );
     case 'general.keyboard':
       return <KeyboardSetting />;
+    case 'general.search':
+      return <ChatSearchSetting onError={onError} />;
     case 'board.opening':
       return (
         <>

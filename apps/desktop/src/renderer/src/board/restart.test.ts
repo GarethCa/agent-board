@@ -105,7 +105,7 @@ describe('agents the daemon brought back after a restart', () => {
     expect(restartMessage(stoppedByRestart(one, []), true, one)).toBe('1 came back after the restart · 1 was cut off mid-turn');
   });
 
-  it('offers Carry on to the ones cut off mid-turn only: not one idle, nor one on a permission prompt, nor one not brought back', () => {
+  it('offers Continue to the ones cut off mid-turn only: not one idle, nor one on a permission prompt, nor one not brought back', () => {
     const agents = [back('idle'), back('cut', true), back('asking', true, true), agent('stopped', 'stopped-by-restart', true), { ...back('ended', true), endedAt: '2026-11-20' }];
 
     expect(cutOffBack(agents).map((each) => each.sessionId)).toEqual(['cut']);
@@ -120,11 +120,11 @@ describe('agents the daemon brought back after a restart', () => {
     expect(dismissedStill(['b'], restartIds(stoppedByRestart(all, []), cutOffBack(all)))).toEqual([]);
   });
 
-  it('carries on with Carry on only the cut-off ones it is given, waking none still stopped, and settles with those told', async () => {
+  it('carries on with Continue only the cut-off ones it is given, waking none still stopped, and settles with those told', async () => {
     const told: string[] = [];
     const tell = async (sessionId: string) => {
       told.push(sessionId);
-      // The user is typing at this one: it keeps its Carry on.
+      // The user is typing at this one: it keeps its Continue.
       return sessionId !== 'typing';
     };
     const agents = [back('cut', true), back('typing', true), agent('old', 'stopped-by-restart', true)];

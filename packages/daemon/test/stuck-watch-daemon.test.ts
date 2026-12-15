@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { DEFAULT_STUCK_WATCH, type Agent, type AgentUpdatedEvent, type DaemonEvent } from '../src/protocol.ts';
+import { CREW_FLAG_GATHER_MS } from '../src/crew-flags.ts';
 import { STUCK_SWEEP_MS } from '../src/stuck-watch.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
@@ -70,7 +71,8 @@ describe('the stuck watch, on a running daemon', () => {
     await pass(setup.clock, 2 * MIN);
     const flagged = await untilAgent(setup, member.sessionId, (seen) => seen.flag !== null);
     expect(flagged.flag).toMatchObject({ to: 'orchestrator', reason: expect.stringMatching(/^Not moving for 2\d min: it shows as working/) });
-    // It reaches the lead as a crew member's own flag does.
+    // It reaches the lead as a crew member's own flag does, once the burst it may start is gathered.
+    await pass(setup.clock, CREW_FLAG_GATHER_MS);
     await setup.recorder.waitForText(lead.sessionId, 'needs you: Not moving for');
     await pass(setup.clock, 20 * MIN);
     expect((await listed(setup, member.sessionId)).flag?.id).toBe(flagged.flag!.id);

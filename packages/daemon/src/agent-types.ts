@@ -229,6 +229,8 @@ export interface AgentHost {
   delete(sessionId: string, why: string, force: boolean, keepWorktree?: boolean, keepBranch?: boolean): Promise<void>;
   /** Its conversation from its transcript (`TranscriptReader.read`), for the chat view. */
   transcript(sessionId: string, since: number, generation?: number): Promise<TranscriptChunk>;
+  /** Its harness and the transcripts its conversations are in, the earlier ones a fresh restart left first; undefined for no agent. */
+  conversationFiles(sessionId: string): { harness: Harness; paths: string[] } | undefined;
   /** A Claude subagent's conversation (`TranscriptReader.readSubagent`), started by its call `toolUseId`. */
   subagentTranscript(sessionId: string, toolUseId: string, agentId?: string): Promise<TranscriptChunk>;
   /** Links the agent to an issue in its repo zone's tracker (`repoZoneOf`), or unlinks it with null. */
@@ -411,7 +413,7 @@ export interface AgentHost {
   restartWith(sessionId: string, launchSettings: unknown, why: string, force: boolean, fresh?: { prompt?: string }, options?: { midTurn?: boolean; keepEnv?: string[] }): Promise<Agent>;
   /**
    * Types the continue line (`CONTINUE_LINE`) at the prompt of a live agent whose turn a restart cut off
-   * (`cutOffMidTurn`), once it is ready for its next message, as `tell` does: the user's Carry on. Refuses one that
+   * (`cutOffMidTurn`), once it is ready for its next message, as `tell` does: the user's Continue. Refuses one that
    * wasn't cut off, has ended, or isn't ready, saying why.
    */
   carryOn(sessionId: string): Promise<Agent>;

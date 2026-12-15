@@ -9,6 +9,7 @@ import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { runBoardCommand } from '../src/board-cli.ts';
 import { changeOneNode, createIntakeDryRunner, flowDraftingPrompt, replayChange } from '../src/intake-drafts.ts';
 import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
+import { replaySummary } from '../src/intake-ops.ts';
 import { createIntakeDeciders, withAgentInstructionCheck, withInstructionCheck } from '../src/intake-nodes.ts';
 import { migrate } from '../src/migrate.ts';
 import { daemonPaths } from '../src/paths.ts';
@@ -174,6 +175,16 @@ describe('dry runs', () => {
     });
   });
 
+  it("counts each answer one step gives on the change, when asked for that step", async () => {
+    const flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
+    ended(flow.id, 'Win spam', 'dropped');
+    ended(flow.id, 'Login fails');
+    ended(flow.id, 'Cheap spam', 'dropped');
+    expect((await replayChange(store, dryRunner(), flow, GRAPH, 'spam')).answers).toEqual({ yes: 2, no: 1 });
+    expect((await replayChange(store, dryRunner(), flow, HOLD_ALL, 'spam')).answers).toEqual({ no: 3 });
+    expect((await replayChange(store, dryRunner(), flow, HOLD_ALL)).answers).toBeUndefined();
+  });
+
   it('replays a quick agent step with the answer it gave when the item came in, and never asks the model again', async () => {
     const graph: IntakeGraph = {
       sources: [{ ...GRAPH.sources[0]!, next: 'ask' }],
@@ -189,10 +200,10 @@ describe('dry runs', () => {
     const holdAll: IntakeGraph = { ...graph, sources: [{ ...graph.sources[0]!, next: 'hold' }] };
     const replay = await replayChange(store, dry, flow, holdAll);
     expect(asked).toBe(0);
-    expect(replay.changed.map((each) => [each.title, each.before])).toEqual([
-      ['Came in before the step', { kind: 'hold', reason: 'Spam? could not decide: it was not asked about this item, and a replay does not ask the model again' }],
-      ['Win a prize', { kind: 'outcome', nodeId: 'drop', name: 'Drop', outcome: 'drop' }],
-    ]);
+    // The one never asked can't say where it goes now, so it is counted apart, not as one that ends elsewhere.
+    expect(replay.changed.map((each) => [each.title, each.before])).toEqual([['Win a prize', { kind: 'outcome', nodeId: 'drop', name: 'Drop', outcome: 'drop' }]]);
+    expect(replay.unreplayed).toBe(1);
+    expect(replaySummary(replay)).toBe("on the last 2 items: 1 of the 1 it could replay would end elsewhere; 1 couldn't be replayed");
     // A test-fire asks it for real.
     expect((await dry.run(flow, store.item(neverAsked.id)!)).end).toMatchObject({ nodeId: 'hold' });
     expect(asked).toBe(1);
@@ -210,16 +221,12 @@ describe('dry runs', () => {
     const dry = createIntakeDryRunner({ ...createIntakeDeciders({ history: store, now: () => clock.now() }), quickAgent }, clock);
     const withAsk = (config: Record<string, unknown>): IntakeGraph => ({ ...graph, nodes: [ask(config), ...graph.nodes.slice(1)] });
 
-    const reworded = await replayChange(store, dry, flow, withAsk({ question: 'Is it a sales pitch?' }));
-    const changedQuestion = { kind: 'hold', reason: 'Spam? could not decide: its question, answers or model changed, and a replay does not ask the model again' };
-    expect(reworded.changed.map((each) => [each.title, each.before, each.after])).toEqual([
-      // The one that timed out gave no answer then, so it held then too.
-      ['Slow one', { kind: 'hold', reason: 'Spam? could not decide: it gave no answer when the item came in, and a replay does not ask the model again' }, changedQuestion],
-      ['Win a prize', { kind: 'outcome', nodeId: 'drop', name: 'Drop', outcome: 'drop' }, changedQuestion],
-    ]);
+    // Neither can be replayed on the new question (and the one that timed out gave no answer then either): counted
+    // apart, never shown as ending elsewhere.
+    expect(await replayChange(store, dry, flow, withAsk({ question: 'Is it a sales pitch?' }))).toMatchObject({ items: 2, changed: [], unreplayed: 2 });
     // A new cap or time limit asks the same question: the old answers stand.
-    expect((await replayChange(store, dry, flow, withAsk({ question: 'Is it spam?', maxCost: 0.05, timeoutSeconds: 30 }))).changed).toEqual([]);
-    expect((await replayChange(store, dry, flow, withAsk({ question: 'Is it spam?', model: 'sonnet' }))).changed).toHaveLength(2);
+    expect(await replayChange(store, dry, flow, withAsk({ question: 'Is it spam?', maxCost: 0.05, timeoutSeconds: 30 }))).toMatchObject({ changed: [], unreplayed: 1 });
+    expect(await replayChange(store, dry, flow, withAsk({ question: 'Is it spam?', model: 'sonnet' }))).toMatchObject({ changed: [], unreplayed: 2 });
   });
 
   it('replays a quick agent against the question the item was asked on, not one the user changed it to since', async () => {
@@ -230,15 +237,19 @@ describe('dry runs', () => {
     store.addStep(answered.id, { nodeId: 'ask', name: 'Spam?', kind: 'quickAgent', answer: 'yes', reason: 'asked: it is', at: clock.now(), ms: 900, cost: 0.001 });
     // The user asks something else; then an agent proposes a change that only moves a line.
     const reworded = store.save(flow.id, flow.version, flow.name, { ...graph, nodes: [ask('Is it a sales pitch?'), ...graph.nodes.slice(1)] }, { kind: 'user' });
-    const proposal: IntakeGraph = { ...reworded.graph, nodes: reworded.graph.nodes.map((node) => (node.id === 'ask' ? { ...node, next: { yes: 'hold', no: 'hold' } } : node)) };
+    const proposal: IntakeGraph = { ...reworded.graph, nodes: reworded.graph.nodes.map((node) => (node.id === 'ask' && node.kind !== 'limit' ? { ...node, next: { yes: 'hold', no: 'hold' } } : node)) };
     let asked = 0;
     const dry = createIntakeDryRunner({ ...createIntakeDeciders({ history: store, now: () => clock.now() }), quickAgent: { decide: () => ({ answer: 'no', reason: `asked ${++asked}` }) } }, clock);
     const past = { steps: store.steps(answered.id), askedOn: store.graphAt(flow.id, 1) };
     const changedQuestion = { kind: 'hold', reason: 'Spam? could not decide: its question, answers or model changed, and a replay does not ask the model again' };
     expect((await dry.run({ ...reworded, graph: proposal }, store.item(answered.id)!, past)).end).toEqual(changedQuestion);
-    // Before and after both hold, so the proposal shows no change it can't vouch for, and the model is never asked.
-    expect((await replayChange(store, dry, reworded, proposal)).changed).toEqual([]);
+    // Before and after both hold, so the proposal shows no change it can't vouch for, and the model is never asked:
+    // the item is counted as one it couldn't replay, not one that would end the same.
+    const replay = await replayChange(store, dry, reworded, proposal);
+    expect(replay).toMatchObject({ items: 1, changed: [], unreplayed: 1 });
     expect(asked).toBe(0);
+    // A replay that could tell about each item says nothing of it.
+    expect(await replayChange(store, dryRunner(), flow, HOLD_ALL)).not.toHaveProperty('unreplayed');
 
     // Once the version the item ran on is gone, a replay can't tell what it was asked, and holds it.
     let latest = reworded;
@@ -248,6 +259,17 @@ describe('dry runs', () => {
       kind: 'hold',
       reason: 'Spam? could not decide: the flow version the item came in on is no longer kept to say what it was asked, and a replay does not ask the model again',
     });
+  });
+
+  it.each<[{ items: number; changed: number; unreplayed?: number }, string]>([
+    [{ items: 12, changed: 0 }, 'on the last 12 items: none would end elsewhere'],
+    [{ items: 12, changed: 2 }, 'on the last 12 items: 2 would end elsewhere'],
+    [{ items: 12, changed: 0, unreplayed: 3 }, "on the last 12 items: none of the 9 it could replay would end elsewhere; 3 couldn't be replayed"],
+    [{ items: 12, changed: 2, unreplayed: 3 }, "on the last 12 items: 2 of the 9 it could replay would end elsewhere; 3 couldn't be replayed"],
+    [{ items: 3, changed: 0, unreplayed: 3 }, 'on the last 3 items: none could be replayed'],
+  ])('sums up a replay of %o in a line', ({ items, changed, unreplayed }, line) => {
+    const change = { itemId: 'i', title: 't', before: { kind: 'hold', reason: 'a' }, after: { kind: 'hold', reason: 'b' } } as const;
+    expect(replaySummary({ items, changed: Array.from({ length: changed }, () => change), ...(unreplayed === undefined ? {} : { unreplayed }) })).toBe(line);
   });
 
   it(`replays at most the last ${INTAKE_REPLAY_ITEMS} items`, async () => {
@@ -392,6 +414,21 @@ describe('intake drafts on the board', () => {
     expect((await setup.client.call('intake.log', { flowId: flow.id })).lines.map((line) => line.kind)).toEqual(expect.arrayContaining(['drafted', 'kept']));
   });
 
+  it('puts All agents in front of the huddles of an agent’s new flow, as of the user’s', async () => {
+    const setup = await intakeDaemon();
+    const { token, connection } = await agentOnBoard(setup);
+    const graph = changeOneNode(GRAPH, { node: { ...GRAPH.nodes[2], kind: 'outcome', outcome: 'huddle' } });
+    const { flow } = await connection.call('board.draftIntake', { token, name: 'Bugs', graph });
+    expect(flow.graph.nodes.find((node) => node.id === 'spam')).toMatchObject({ next: { no: 'all-agents-hold' } });
+    expect(flow.graph.nodes.find((node) => node.id === 'all-agents-hold')).toEqual({
+      id: 'all-agents-hold',
+      kind: 'limit',
+      name: 'All agents',
+      config: { atATime: 6, perHour: 3, freesWhen: 'finished' },
+      next: 'hold',
+    });
+  });
+
   it('refuses a graph the flow store refuses, and assumptions about nothing in it', async () => {
     const setup = await intakeDaemon();
     const { token, connection } = await agentOnBoard(setup);
@@ -481,6 +518,16 @@ describe('intake drafts on the board', () => {
     expect(flow.boardId).toBe(ops.id);
     await setup.client.call('boards.delete', { id: setup.flows.id });
     expect((await connection.call('board.draftIntake', { token, name: 'Triage', graph: GRAPH })).flow.boardId).toBe(ops.id);
+  });
+
+  it('replays a change the user is making on the flow’s last items, changing nothing', async () => {
+    const setup = await intakeDaemon();
+    const live = await setup.client.call('intake.save', { boardId: setup.flows.id, name: 'Inbox', graph: GRAPH });
+    const [spam] = endedItems(setup, live.id, ['Win spam', 'Login fails']);
+    const replay = await setup.client.call('intake.replay', { flowId: live.id, graph: HOLD_ALL, nodeId: 'spam' });
+    expect(replay).toMatchObject({ items: 2, answers: { no: 2 }, changed: [{ itemId: spam, before: { outcome: 'drop' }, after: { outcome: 'hold' } }] });
+    expect(await setup.client.call('intake.get', { id: live.id })).toMatchObject({ version: 1 });
+    await expect(setup.client.call('intake.replay', { flowId: live.id, graph: { sources: 'none' } as never })).rejects.toThrow('sources');
   });
 
   it('turns an agent’s change to a live flow into a proposal, replayed, that only the user applies', async () => {

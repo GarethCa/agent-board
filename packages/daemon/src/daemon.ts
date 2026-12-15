@@ -109,9 +109,13 @@ import { createPrefabDrafts } from './prefab-drafts.ts';
 import { createIntakeDrafts, createIntakeDryRunner } from './intake-drafts.ts';
 import { createIntakeEngine } from './intake-engine.ts';
 import { createIntakeDeciders } from './intake-nodes.ts';
+import { createIntakeLimitEvents } from './intake-limits.ts';
+import { createIntakeLive } from './intake-live.ts';
 import { createIntakeOutcomes } from './intake-outcomes.ts';
 import { createIntakeStore, intakeHandlers } from './intake-flows.ts';
 import { createIntakePolls } from './intake-poll.ts';
+import { agentFlowItem, boardPullRequests, flowWakesFor } from './intake-pr-watches.ts';
+import { createPullRequestFacts } from './pull-request-facts.ts';
 import { createIntakeWebhooks } from './intake-webhook.ts';
 import { createPrefabLibrary } from './prefab-library.ts';
 import { createRoleTemplates } from './role-templates.ts';
@@ -125,6 +129,8 @@ import { createSimulators, type SimulatorsOptions } from './simulators.ts';
 import { createClockHost } from './clocks.ts';
 import { createClockTemplateHost } from './clock-templates.ts';
 import { boardToolsOnly, createSettings, defaultEffort } from './settings.ts';
+import { createChatIndex } from './chat-index.ts';
+import { createChatSearch } from './chat-search.ts';
 import { keepingPlace } from './start-place.ts';
 import { createUsageHost } from './usage.ts';
 import { createShellHost } from './shells.ts';
@@ -277,7 +283,7 @@ export interface DaemonOptions {
   /** How long a stored image is spared by the sweep of unused ones: `DEFAULT_SWEEP_GRACE_MS` by default. */
   imageSweepGraceMs?: number;
   /** Where simulators come from: Xcode's own `xcrun` and serve-sim by default. Tests give fakes. */
-  simulators?: Pick<SimulatorsOptions, 'xcrun' | 'xcodeSelect' | 'platform' | 'middlewareUrl' | 'hostEnv' | 'inputReadyMs'>;
+  simulators?: Pick<SimulatorsOptions, 'xcrun' | 'xcodeSelect' | 'platform' | 'middlewareUrl' | 'hostEnv' | 'inputReadyMs' | 'screenshotFolder'>;
   /** The time agents' schedules fire by: the system clock by default. Tests drive a fake one. */
   clock?: Clock;
   /**
@@ -650,6 +656,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       broadcast,
       log,
       templates: clockTemplates,
+      // `todos` is made below, before a clock's day can come.
+      remind: (sessionId, text) => todos.remindFor(sessionId, [text]),
     });
     const schedules = clocks.schedules;
     // Gates and scripts an edge's conditions run, all stopped when the daemon shuts down.
@@ -657,6 +665,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // Keeping only paths from now on drops the copies held now.
     const settings = createSettings(db, (now, was) => {
       if (now.heldPayloads === 'path' && was.heldPayloads !== 'path') flowEdges.dropCopies();
+      if (now.searchChats !== was.searchChats) chatSearch.setEnabled(now.searchChats);
       broadcast({ type: 'settings.updated', settings: now });
     }, options.agentEnv ?? process.env);
     // Where `claude` and `codex` are, as absolute paths: what agents launch and onboarding checks. Looked for now, in the
@@ -705,8 +714,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const prefabs = createPrefabLibrary(db);
     const prefabDrafts = createPrefabDrafts(db);
     // Intake flows (ADR-0029): rules, the built-in functions and quick agents (one read-only Claude call an item)
-    // decide; a huddle or queue outcome starts work through the daemon's own calls, held by the hourly cap on huddles
-    // and by the crews' usage hold.
+    // decide; limit steps let only so many items through at a time, an hour or a day; a huddle or queue outcome starts
+    // work through the daemon's own calls, held by the crews' usage hold.
     const intakeClock = options.clock ?? systemClock;
     const intakeStore = createIntakeStore(db, intakeClock);
     // Shared with the dry runs of a test-fire and a proposed change's replay, which decide as the flow would.
@@ -722,6 +731,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const intakeDrafts = createIntakeDrafts(db);
     // Runs an item through a flow with nothing done, for a test-fire or a change's replay.
     const intakeDry = createIntakeDryRunner(intakeDeciders, intakeClock);
+    // A flow board's flows live: lines' counts, where items are, stuck steps; once read, only their changes are told.
+    const intakeLive = createIntakeLive({
+      store: intakeStore,
+      clock: intakeClock,
+      broadcast: (event) => broadcast(event),
+      failingSources: (flowId, atLeast) => intakePolls.failing(flowId, atLeast),
+      log,
+    });
+    listeners.push((event) => intakeLive.event(event));
     const intake = createIntakeEngine({
       store: intakeStore,
       clock: intakeClock,
@@ -739,8 +757,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         },
       }),
       broadcast: (event) => broadcast(event),
+      moved: (flowId) => intakeLive.moved(flowId),
       log,
     });
+    // A limit's slots free as the agents and jobs its items went to finish, close or end a turn: its next item goes on.
+    const intakeLimits = createIntakeLimitEvents({ store: intakeStore, wake: (flowId) => intake.wake(flowId), log });
+    listeners.push((event) => intakeLimits.event(event));
     // A flow's webhook sources: each an address on the hook listener, its secret in the keychain.
     const intakeWebhooks = createIntakeWebhooks({
       db,
@@ -752,7 +774,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       dry: intakeDry,
       log,
     });
-    // A flow's GitHub and Linear sources: each asks for new issues every minute, from a cursor kept in the database.
+    // A pull request is read once a minute however many watches read it: a flow's sources and a huddle's watches alike.
+    const pullRequestFacts = createPullRequestFacts({
+      clock: options.clock ?? systemClock,
+      read: (ref) => pullRequestWatchFacts(ref, { gh }),
+      login: () => ghLogin({ gh }),
+    });
+    // A flow's GitHub, Linear and pull request sources: each asks for what's new every minute, from a cursor kept in the database.
     const intakePolls = createIntakePolls({
       db,
       store: intakeStore,
@@ -761,6 +789,20 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       put: intake.put,
       github: { gh },
       linear: { apiUrl: overrides.linearApiUrl },
+      pullRequests: {
+        pullRequests: () =>
+          boardPullRequests(
+            agents.list().map((agent) => ({ sessionId: agent.sessionId, name: agent.name, ended: agent.endedAt !== null })),
+            {
+              own: pullRequests.get,
+              pushed: pullRequests.pushed,
+              recorded: pullRequests.recorded,
+              flowItem: (sessionId) => agentFlowItem(intakeStore, sessionId),
+            },
+          ),
+        facts: pullRequestFacts.get,
+        viewer: pullRequestFacts.viewer,
+      },
       log,
     });
     late.intakeWebhook = (address, request, response) => {
@@ -857,8 +899,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         late.queueHost?.turnEnded(sessionId);
         huddleChats.handedOff(sessionId);
       },
-      onTurnEnded: (sessionId) => boardPause.mayPause(sessionId),
+      onTurnEnded: (sessionId) => {
+        intakeLimits.turnEnded(sessionId);
+        boardPause.mayPause(sessionId);
+        chatSearch.turnEnded(sessionId);
+      },
       onTurnCut: (sessionId, why) => {
+        intakeLimits.turnEnded(sessionId);
         clocks.turnCut(sessionId, why);
         reviewPresses.turnEnded(sessionId);
         boardPause.mayPause(sessionId);
@@ -893,6 +940,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       broadcast,
       log,
     });
+    const chatIndex = createChatIndex({ path: paths.searchDatabase, log });
+    // What ⌘K finds of what was said: the agents on the boards, read in the background, the latest active first.
+    const chatSearch = createChatSearch({
+      index: chatIndex,
+      enabled: () => settings.get().searchChats,
+      sessions: () => agents.list().map((agent) => ({ sessionId: agent.sessionId, activeAt: agent.stateSince })),
+      files: (sessionId) => agents.conversationFiles(sessionId),
+    });
 
     // Who builds a huddle, its chat or a builder the chat leads, switched at a hand-off.
     const huddleChats = createHuddleChatHost({ db, agents, log });
@@ -901,8 +956,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       db,
       clock: options.clock ?? systemClock,
       pullRequestOf: (chatId) => huddlePullRequest([chatId, ...helpersOf(agents.list(), chatId).map((helper) => helper.sessionId)]),
-      read: (ref) => pullRequestWatchFacts(ref, { gh }),
-      viewer: () => ghLogin({ gh }),
+      read: pullRequestFacts.get,
+      viewer: pullRequestFacts.viewer,
+      flowWakes: (ref, at) => flowWakesFor(intakeStore.list(), ref, at, intakePolls.pullRequestCursor),
       tell: (chatId, text) => agents.runScheduled(chatId, text, undefined, 'News of its pull request'),
       changed: (chatId) => agents.announce(chatId),
       log,
@@ -1120,7 +1176,17 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       // Told at its prompt; one that turns busy as it is typed is kept in its outbox for after that turn.
       tell: (sessionId, text) => agents.tell(sessionId, text, 'A crew flag', true),
       drivenByCrew: (sessionId) => crews.drives(sessionId),
+      // An orchestrator left at rest with its crew's news untyped: the user is asked to look, unless it flagged already.
+      raise: (sessionId, reason) => {
+        if (agents.get(sessionId)?.flag !== null) return;
+        try {
+          agents.flag(sessionId, reason, null, { forUser: true });
+        } catch (error) {
+          log(`could not raise ${sessionId} for its crew's untold news: ${(error as Error).message}`);
+        }
+      },
       seed: agents.list(),
+      clock: options.clock ?? systemClock,
       log,
     });
     late.heardFinished = (by, heard) => crewFlags.heardFinished(by, heard);
@@ -1174,6 +1240,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       close: (sessionId, why) => closer.closeAgent(sessionId, { why, unsaved: 'refuse' }).then(() => {}),
       place: (sessionId, size) => topRowSpotFor(call, sessionId, size, () => spotBesideAgent(call, sessionId, size)),
       placementTurn,
+      jobChanged: (job, removed) => intakeLimits.jobChanged(job, removed),
     });
     late.queueHost = queueHost;
     // A running crew's card: the crew loop's own record of it, as a board item.
@@ -1287,7 +1354,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         }
       },
     });
-    const simulators = createSimulators({ ...options.simulators, broadcast, log });
+    const simulators = createSimulators({ ...(options.simulators ?? overrides.simulators), broadcast, log });
     const handlers: RpcHandlers<DaemonMethods, SessionSubscriber & BoardConnection> = {
       'daemon.afterRestart': () => afterRestart,
       'daemon.health': (): DaemonHealth => ({
@@ -1369,6 +1436,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ...viewStateHandlers<SessionSubscriber>(db),
       ...boards.handlers<SessionSubscriber>(),
       ...settings.handlers<SessionSubscriber>(),
+      'chats.search': (params) => chatSearch.search(params.query),
+      'chats.clearIndex': async () => {
+        await chatSearch.clearIndex();
+        return { ok: true as const };
+      },
       ...roleTemplates.handlers<SessionSubscriber>(),
       ...agentHandlers(agents),
       ...huddleWatchHandlers<SessionSubscriber>(huddleWatches, (sessionId) => agents.get(sessionId)),
@@ -1438,6 +1510,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ...intakeHandlers<SessionSubscriber & BoardConnection>({ store: intakeStore, runner: intake, broadcast: (event) => broadcast(event) }),
       ...intakeWebhooks.handlers,
       ...intakePolls.handlers,
+      ...intakeLive.handlers,
       // A flow's drafter starts, is asked and closes as a crew's does: through the orchestrator's methods, for the user.
       ...intakeDrafts.handlers<SessionSubscriber & BoardConnection>({
         sessions,
@@ -1569,6 +1642,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     void zoneRules.start().catch((error: unknown) => log(`could not lay out the zones by their rules: ${(error as Error).message}`));
     // A deleted agent's jobs go back: one paused or stopped by a restart kept them, and has no exit to come.
     listeners.push((event) => {
+      if (event.type === 'agent.removed') chatSearch.removed(event.sessionId);
+    });
+    void chatSearch.catchUpAll().catch((error: unknown) => log(`could not index the agents' conversations: ${(error as Error).message}`));
+    listeners.push((event) => {
       if (event.type === 'agent.removed') void queueHost.releaseGone(event.sessionId).catch((error: unknown) => log(`could not put back the jobs ${event.sessionId} held: ${(error as Error).message}`));
     });
     void itemOwners.sweep().catch((error: unknown) => log(`could not take the notes of agents gone off the board: ${(error as Error).message}`));
@@ -1634,10 +1711,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       for (const card of cards) await call('item.delete', { id: card.id }).catch(() => null);
     }
     documents.start();
-    // Items the daemon stopped in the middle of go on, and the waiting ones start.
+    // Items the daemon stopped in the middle of go on, and the waiting ones start, with the slots of jobs and agents gone free.
+    intakeStore.freeLost();
     intake.start();
     void intakeWebhooks.prune();
     intakePolls.start();
+    intakeLive.start();
     // Plans left with the command line, and what their agents were not told yet of them, from before a restart.
     asks.resume();
 
@@ -1724,6 +1803,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         await Promise.race([intakePolls.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
         // An item in the middle of a step goes on from there at the next start. Bounded, as an outcome may hang.
         await Promise.race([intake.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
+        // After the flows: a step they take as they stop reads nothing once the database is closed.
+        intakeLive.stop();
         usage.close();
         // The stream host is a child of the daemon's: stopped by its PID, not left to find its stdin closed. Bounded,
         // as a child stuck in a native call may not exit even on SIGKILL; its stdin closing ends it once it can.
@@ -1743,6 +1824,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         removeAsks.close();
         documents.close();
         agents.close();
+        chatIndex.close();
         db!.close();
         releaseLock();
         resolveClosed({ reason });

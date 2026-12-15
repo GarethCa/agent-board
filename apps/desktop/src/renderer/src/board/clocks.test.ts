@@ -127,6 +127,15 @@ describe('clockCard', () => {
     expect(clockCard(data({ agent: null }), status({ nextRunAt: null }), nameOf, NOW)).toMatchObject({ detail: 'not set: join it to an agent', soon: 'not set' });
     expect(clockCard(data({ agent: 'gone' }), status(), nameOf, NOW)).toMatchObject({ detail: '→ an agent no longer here · next 09:00' });
     expect(clockCard(data({ enabled: false }), status({ nextRunAt: null }), nameOf, NOW)).toMatchObject({ detail: '→ Nightly deps check · off', soon: 'off' });
+   });
+
+  it('says the day an off clock is off until, and that it is past that day once it has come', () => {
+    const offUntil = (date: string) => data({ enabled: false, offUntil: { date, remindedAt: null } });
+    expect(clockCard(offUntil('2026-10-12'), status({ nextRunAt: null }), nameOf, NOW)).toMatchObject({ detail: '→ Nightly deps check · off until Mon 12 Oct', soon: 'off' });
+    expect(clockCard(offUntil('2027-01-04'), status({ nextRunAt: null }), nameOf, NOW).when).toBe(' · off until Mon 4 Jan 2027');
+    expect(clockCard(offUntil('2026-10-10'), status({ nextRunAt: null }), nameOf, NOW).when).toBe(' · off, past its day Sat 10 Oct');
+    expect(clockData({ enabled: false, offUntil: { date: '2026-10-12', remindedAt: null } }).offUntil).toEqual({ date: '2026-10-12', remindedAt: null });
+    expect(clockData({ offUntil: { date: 'Monday' } }).offUntil).toBeUndefined();
   });
 
   it('says a run further off than a day by its day', () => {

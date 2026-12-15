@@ -1790,6 +1790,13 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       return transcripts.read(sessionId, row.harness, row.transcript_path, since, generation);
     },
 
+    conversationFiles(sessionId) {
+      const row = getRow(sessionId);
+      if (row === undefined) return undefined;
+      const earlier = (selectConversations.all(sessionId) as unknown as ConversationRow[]).flatMap((each) => each.transcript_path ?? []);
+      return { harness: row.harness, paths: row.transcript_path === null ? earlier : [...earlier, row.transcript_path] };
+    },
+
     subagentTranscript(sessionId, toolUseId, agentId) {
       const row = requireRow(sessionId);
       return transcripts.readSubagent(row.harness, row.transcript_path, toolUseId, agentId);

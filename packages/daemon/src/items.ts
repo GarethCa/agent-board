@@ -14,6 +14,7 @@ import {
   BOARD_ITEM_KINDS,
   CLOCK_ACTIONS,
   CLOCK_RESULTS,
+  isDay,
   COLOR_SLOTS,
   FILL_SLOTS,
   HARNESSES,
@@ -254,6 +255,7 @@ const KIND_DATA: Record<BoardItemKind, (data: Record<string, unknown>) => void> 
     for (const key of ['modeSetBy', 'stoppedBy']) {
       if (data[key] != null && !isClockMark(data[key])) throw invalidParams(`a clock's ${key} must be { sessionId, name, why, at } or null`);
     }
+    if (data.offUntil != null && !isOffUntil(data.offUntil)) throw invalidParams("a clock's offUntil must be { date: YYYY-MM-DD, remindedAt } or null");
     checkOneOf(owner, data, 'result', CLOCK_RESULTS);
     if (typeof data.prompt !== 'string') throw invalidParams("a clock's prompt must be a string");
     if (data.prompt.length > MAX_STICKY_TEXT) throw invalidParams(`a clock's prompt is over ${MAX_STICKY_TEXT} characters`);
@@ -634,6 +636,11 @@ function isClockMark(value: unknown): boolean {
   return isObject(value) && ['sessionId', 'name', 'why', 'at'].every((key) => typeof value[key] === 'string');
 }
 
+/** A clock's off-until day, and when its reminder went out. */
+function isOffUntil(value: unknown): boolean {
+  return isObject(value) && isDay(value.date) && (value.remindedAt === null || typeof value.remindedAt === 'string');
+}
+
 /** A clock's only-if script: a command, not blank and not too long, and the sha-256 of what it ran when set. */
 function isOnlyIf(value: unknown): boolean {
   if (!isObject(value) || typeof value.command !== 'string' || (value.cwd !== undefined && typeof value.cwd !== 'string') || typeof value.fingerprint !== 'string') return false;
@@ -642,10 +649,12 @@ function isOnlyIf(value: unknown): boolean {
 
 /**
  * The marks of an agent's change to its own clock go once the user changes it back: a new mode clears `modeSetBy`, and
- * turning it on again clears `stoppedBy`, unless the change sets them itself (as `clock.self` and undo do).
+ * turning it on again clears `stoppedBy` and `offUntil`, unless the change sets them itself (as `clock.self` and undo do).
  */
 function clearClockMarks(was: Record<string, unknown>, data: Record<string, unknown>, patch: Record<string, unknown>) {
   const mode = (each: Record<string, unknown>) => clockMode(each as Pick<ClockData, 'does' | 'hibernate'>);
   if (!('modeSetBy' in patch) && was.modeSetBy != null && mode(was) !== mode(data)) data.modeSetBy = null;
-  if (!('stoppedBy' in patch) && was.stoppedBy != null && was.enabled === false && data.enabled === true) data.stoppedBy = null;
+  const turnedOn = was.enabled === false && data.enabled === true;
+  if (!('stoppedBy' in patch) && was.stoppedBy != null && turnedOn) data.stoppedBy = null;
+  if (!('offUntil' in patch) && was.offUntil != null && turnedOn) data.offUntil = null;
 }

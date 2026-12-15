@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CREW_FLAG_GATHER_MS, createCrewFlags } from '../src/crew-flags.ts';
+import { CREW_FLAG_GATHER_MS, LEAD_UNTOLD_MS, QUIET_CREW_MS, createCrewFlags } from '../src/crew-flags.ts';
 import type { Agent, AgentFlag, AgentState } from '../src/protocol.ts';
 import type { RunStart } from '../src/schedules.ts';
 import { flagLeadOf } from '../src/huddles.ts';
@@ -20,18 +20,29 @@ function agentOf(
     summary?: string;
     /** Its lead's name, null for none its flags reach (the Captain, or one ended): its lead's id by default. */
     ledBy?: string | null;
+    /** Its last turn's final message, and when that turn ended. */
+    lastMessage?: string | null;
+    turnEndedAt?: string | null;
+    /** When its session ended, for an agent closed or gone; a paused one has it set by itself. */
+    endedAt?: string | null;
   },
 ): Agent {
-  const { state = 'idle', flag = null, spawnedBy = null, huddle = null, name = sessionId, finished = null, summary } = fields;
+  const { state = 'idle', flag = null, spawnedBy = null, huddle = null, name = sessionId, finished = null, summary, lastMessage = null, turnEndedAt = null } = fields;
   const ledBy = fields.ledBy === undefined ? flagLeadOf({ spawnedBy, huddle }) : fields.ledBy;
   return {
     sessionId,
     name,
     state,
-    endedAt: null,
+    // A paused agent's session has ended, and it keeps its pause.
+    endedAt: state === 'hibernated' ? '2026-11-12T00:00:00.000Z' : (fields.endedAt ?? null),
+    hibernated: state === 'hibernated' ? { at: '2026-11-12T00:00:00.000Z', by: null, byId: null } : null,
     spawnedBy,
     huddle,
     workFinishedAt: finished,
+    lastMessage,
+    finishedAt: turnEndedAt,
+    ask: null,
+    plan: null,
     ledBy,
     status: summary === undefined ? null : { summary },
     flag: flag === null ? null : { ...flag, at: '2026-11-12T00:00:00.000Z', via: null, to: 'orchestrator' },
@@ -40,6 +51,7 @@ function agentOf(
 
 /** Crew flags over a board of agents the test changes, with the lead's every `tell` recorded and answered by `answer`. */
 function board(leadState: AgentState, driven: ReadonlySet<string> = new Set(), seed: readonly Agent[] = []) {
+  const raised: [string, string][] = [];
   const clock = createFakeClock(new Date(2026, 10, 12, 21, 0));
   const agents = new Map<string, Agent>([[LEAD, agentOf(LEAD, { state: leadState, name: 'lead' })]]);
   const told: string[] = [];
@@ -52,18 +64,36 @@ function board(leadState: AgentState, driven: ReadonlySet<string> = new Set(), s
       return answer();
     },
     drivenByCrew: (sessionId) => driven.has(sessionId),
+    raise: (sessionId, reason) => raised.push([sessionId, reason]),
     seed,
     clock,
     log: () => {},
   });
+  /** Whether the agent's lead is paused: its crew then has no `ledBy`, as the daemon gives one only to a live lead. */
+  const leadPaused = (agent: Agent) => agent.ledBy !== null && agents.get(agent.ledBy)?.state === 'hibernated';
   const set = (agent: Agent) => {
-    agents.set(agent.sessionId, agent);
-    flags.observe(agent);
+    const seen = leadPaused(agent) ? { ...agent, ledBy: null } : agent;
+    agents.set(seen.sessionId, seen);
+    flags.observe(seen);
   };
   let nextId = 1;
   return {
     clock,
     told,
+    raised,
+    /** A crew member of the lead ending a turn at `state` on `message`, which may carry a STATUS marker. */
+    endTurn: (sessionId: string, message: string, fields: { state?: AgentState; at?: string; flag?: Pick<AgentFlag, 'id' | 'reason'> | null; finished?: string | null } = {}) =>
+      set(
+        agentOf(sessionId, {
+          spawnedBy: LEAD,
+          state: fields.state ?? 'idle',
+          name: `crew ${sessionId}`,
+          lastMessage: message,
+          turnEndedAt: fields.at ?? FINISHED_AT,
+          flag: fields.flag ?? null,
+          finished: fields.finished ?? null,
+        }),
+      ),
     answerWith: (next: () => Promise<RunStart>) => (answer = next),
     /** A crew member of the lead raising a flag. */
     flag: (sessionId: string, reason: string) => set(agentOf(sessionId, { spawnedBy: LEAD, flag: { id: nextId++, reason }, name: `crew ${sessionId}` })),
@@ -83,8 +113,16 @@ function board(leadState: AgentState, driven: ReadonlySet<string> = new Set(), s
     heard: (sessionId: string, by: string) => flags.heardFinished(by, [agents.get(sessionId)!]),
     set,
     close: () => flags.close(),
-    /** The lead moving to `state`. */
-    lead: (state: AgentState) => set(agentOf(LEAD, { state, name: 'lead' })),
+    /** The lead moving to `state`: its crew loses its `ledBy` while it is paused, and is announced again as it comes back. */
+    lead: (state: AgentState) => {
+      const wasPaused = agents.get(LEAD)?.state === 'hibernated';
+      set(agentOf(LEAD, { state, name: 'lead' }));
+      if (wasPaused === (state === 'hibernated')) return;
+      for (const agent of [...agents.values()]) {
+        if (agent.sessionId === LEAD || flagLeadOf(agent) !== LEAD) continue;
+        set({ ...agent, ledBy: state === 'hibernated' ? null : LEAD });
+      }
+    },
   };
 }
 
@@ -374,6 +412,204 @@ describe('crew flags', () => {
       b.finish('crew-1', 'Done', 'handing-off');
       b.finish('crew-1', 'Done');
       expect(b.turnOf('crew-1')).toBe(before);
+    });
+  });
+
+  describe('caught news', () => {
+    const later = '2026-11-12T22:00:00.000Z';
+    const tellNow = async (b: ReturnType<typeof board>) => {
+      b.clock.advance(CREW_FLAG_GATHER_MS);
+      await settle();
+    };
+
+    it.each([
+      ['done', 'finished: PR #12 is open'],
+      ['needs-input', 'needs you: PR #12 is open'],
+      ['blocked', 'needs you: PR #12 is open'],
+      ['failed', 'needs you: PR #12 is open'],
+    ])("take a turn's last STATUS %s line, with no board call, as the call it names", async (state, says) => {
+      const b = board('idle');
+      b.endTurn('crew-1', `All set.\nSTATUS: ${state} | PR #12 is open`);
+      await tellNow(b);
+      expect(b.told).toEqual([expect.stringContaining(`crew crew-1 (agent:crew-1) ${says}`)]);
+      expect(b.told[0]).toContain("STATUS line");
+    });
+
+    it('catch nothing from a message without a marker, or one naming no state it knows', async () => {
+      const b = board('idle');
+      b.endTurn('crew-1', 'All set, PR #12 is open.');
+      b.endTurn('crew-2', 'STATUS: shipped | PR #13 is open');
+      await tellNow(b);
+      expect(b.told).toEqual([]);
+    });
+
+    it('tell a turn once, however often it is seen, and not one the daemon started with', async () => {
+      const seeded = agentOf('crew-2', { spawnedBy: LEAD, lastMessage: 'STATUS: done | old news', turnEndedAt: FINISHED_AT });
+      const b = board('idle', new Set(), [seeded]);
+      b.endTurn('crew-1', 'STATUS: done | PR #12 is open');
+      await tellNow(b);
+      b.endTurn('crew-1', 'STATUS: done | PR #12 is open');
+      b.set(seeded);
+      await tellNow(b);
+      expect(b.told).toHaveLength(1);
+      expect(b.told[0]).not.toContain('old news');
+
+      // Its next turn's marker is news again.
+      b.prompt('crew-1');
+      b.endTurn('crew-1', 'STATUS: done | PR #12 is merged', { at: later });
+      await tellNow(b);
+      expect(b.told).toHaveLength(2);
+      expect(b.told[1]).toContain('finished: PR #12 is merged');
+    });
+
+    it('leave a turn that flagged, finished or sent its orchestrator a message to what it told', async () => {
+      const b = board('idle');
+      b.endTurn('crew-1', 'STATUS: needs-input | Postgres or SQLite?', { flag: { id: 1, reason: 'Postgres or SQLite?' } });
+      b.endTurn('crew-2', 'STATUS: done | PR #12 is open', { finished: FINISHED_AT });
+      b.prompt('crew-3');
+      b.sent('crew-3', LEAD);
+      b.endTurn('crew-3', 'STATUS: done | PR #13 is open');
+      await tellNow(b);
+      expect(b.told).toHaveLength(1);
+      expect(b.told[0]).toContain('crew-1) needs you: Postgres or SQLite?');
+      expect(b.told[0]).toContain('crew-2) finished.');
+      expect(b.told[0]).not.toContain('crew-3');
+      expect(b.told[0]).not.toContain('STATUS line');
+    });
+
+    it("leave an agent with no orchestrator, or a running crew's member, alone", async () => {
+      const b = board('idle', new Set(['crew-2']));
+      b.set(agentOf('crew-1', { spawnedBy: LEAD, ledBy: null, lastMessage: 'STATUS: done | x', turnEndedAt: FINISHED_AT }));
+      b.endTurn('crew-2', 'STATUS: done | y');
+      await tellNow(b);
+      b.clock.advance(QUIET_CREW_MS);
+      await tellNow(b);
+      expect(b.told).toEqual([]);
+    });
+
+    it('keep a marker for a busy orchestrator, and tell it once it is back at its prompt', async () => {
+      const b = board('running');
+      b.endTurn('crew-1', 'STATUS: done | PR #12 is open', { state: 'hibernated' });
+      await tellNow(b);
+      expect(b.told).toEqual([]);
+      b.lead('idle');
+      await tellNow(b);
+      expect(b.told).toEqual([expect.stringContaining('finished: PR #12 is open')]);
+    });
+
+    it('tell a crew member quiet at rest once a spell, and again in its next', async () => {
+      const b = board('idle');
+      b.endTurn('crew-1', 'Still waiting on the build.');
+      b.clock.advance(QUIET_CREW_MS - 1);
+      await tellNow(b);
+      expect(b.told).toEqual([]);
+      // Pausing it is the same rest.
+      b.endTurn('crew-1', 'Still waiting on the build.', { state: 'hibernated' });
+      b.clock.advance(1);
+      await tellNow(b);
+      expect(b.told).toEqual([expect.stringContaining('crew crew-1 (agent:crew-1) idle 20 min, last said: Still waiting on the build.')]);
+
+      b.clock.advance(3 * QUIET_CREW_MS);
+      await tellNow(b);
+      expect(b.told).toHaveLength(1);
+
+      b.prompt('crew-1');
+      b.endTurn('crew-1', 'Build is green.', { at: later });
+      b.clock.advance(QUIET_CREW_MS);
+      await tellNow(b);
+      expect(b.told).toHaveLength(2);
+      expect(b.told[1]).toContain('last said: Build is green.');
+    });
+
+    it('not tell the quiet of a spell its orchestrator already heard of, or one it started the daemon in', async () => {
+      const seeded = agentOf('crew-4', { spawnedBy: LEAD, lastMessage: 'Waiting.', turnEndedAt: FINISHED_AT });
+      const b = board('idle', new Set(), [seeded]);
+      b.set(seeded);
+      b.endTurn('crew-1', 'STATUS: done | PR #12 is open');
+      b.finish('crew-2', 'PR #13 is open');
+      b.flag('crew-3', 'PR #14 needs a look');
+      await tellNow(b);
+      expect(b.told).toHaveLength(1);
+      b.clock.advance(QUIET_CREW_MS);
+      await tellNow(b);
+      expect(b.told).toHaveLength(1);
+    });
+
+    it('raise an orchestrator left at its prompt with its crew\'s news untyped, once', async () => {
+      const b = board('idle');
+      b.answerWith(() => Promise.resolve({ started: false, reason: 'you were typing in its terminal', busy: true }));
+      b.endTurn('crew-1', 'STATUS: done | PR #12 is open');
+      await tellNow(b);
+      expect(b.raised).toEqual([]);
+      b.clock.advance(LEAD_UNTOLD_MS);
+      await settle();
+      expect(b.raised).toEqual([[LEAD, expect.stringContaining('crew crew-1')]]);
+      b.lead('idle');
+      await settle();
+      b.clock.advance(LEAD_UNTOLD_MS);
+      await settle();
+      expect(b.raised).toHaveLength(1);
+    });
+
+    it("tell a paused crew member's marker once, however often it is updated while paused", async () => {
+      const b = board('idle');
+      b.endTurn('crew-1', 'STATUS: blocked | waiting on review');
+      await tellNow(b);
+      expect(b.told).toEqual([expect.stringContaining('needs you: waiting on review')]);
+      for (let update = 0; update < 5; update += 1) {
+        b.endTurn('crew-1', 'STATUS: blocked | waiting on review', { state: 'hibernated' });
+        await tellNow(b);
+      }
+      expect(b.told).toHaveLength(1);
+    });
+
+    it('not tell the marker of a crew member that messaged its orchestrator in its turn and was then paused', async () => {
+      const b = board('idle');
+      b.prompt('crew-1');
+      b.sent('crew-1', LEAD);
+      b.endTurn('crew-1', 'STATUS: blocked | waiting on review');
+      for (let update = 0; update < 3; update += 1) {
+        b.endTurn('crew-1', 'STATUS: blocked | waiting on review', { state: 'hibernated' });
+        await tellNow(b);
+      }
+      expect(b.told).toEqual([]);
+    });
+
+    it('forget a crew member closed for good, and judge its next session afresh', async () => {
+      const b = board('idle');
+      b.endTurn('crew-1', 'STATUS: blocked | waiting on review');
+      await tellNow(b);
+      b.set(agentOf('crew-1', { spawnedBy: LEAD, state: 'idle', endedAt: later, lastMessage: 'STATUS: blocked | waiting on review', turnEndedAt: FINISHED_AT }));
+      await tellNow(b);
+      expect(b.told).toHaveLength(1);
+    });
+
+    it("keep a crew member's marker and quiet while its orchestrator is paused, raise nothing, and tell both once it is back", async () => {
+      const b = board('idle');
+      b.lead('hibernated');
+      b.endTurn('crew-1', 'STATUS: blocked | waiting on review');
+      b.endTurn('crew-2', 'Still waiting on the build.');
+      b.clock.advance(QUIET_CREW_MS + LEAD_UNTOLD_MS);
+      await tellNow(b);
+      expect(b.told).toEqual([]);
+      expect(b.raised).toEqual([]);
+
+      b.lead('idle');
+      await tellNow(b);
+      expect(b.told).toHaveLength(1);
+      expect(b.told[0]).toContain('crew-1) needs you: waiting on review');
+      expect(b.told[0]).toContain('crew-2) idle');
+      b.clock.advance(2 * QUIET_CREW_MS);
+      await tellNow(b);
+      expect(b.told).toHaveLength(1);
+    });
+
+    it('not raise an orchestrator at work, whose news waits for its turn to end', async () => {
+      const b = board('running');
+      b.endTurn('crew-1', 'STATUS: done | PR #12 is open');
+      b.clock.advance(2 * LEAD_UNTOLD_MS);
+      await settle();
+      expect(b.raised).toEqual([]);
     });
   });
 });

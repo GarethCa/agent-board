@@ -16,7 +16,7 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
 - **A zone holds up to ten intake flows, kept by the daemon** (`intake-flows.ts`, migration 0112; now a flow board
   holds up to 50, ADR 0033). A flow is a graph:
   sources (where items come in: webhook, GitHub, Linear, Slack, incident.io), deciders (rule, function, quick agent)
-  with one line out per answer, and outcomes (huddle, queue, hold, drop). The graph is checked whole as it is saved:
+  with one line out per answer, limits with one line out, and outcomes (huddle, queue, hold, drop). The graph is checked whole as it is saved:
   ids unique, every line going to a node of the flow, deciders with at least one line out and outcomes with none, no
   loop, and size caps (20 sources, 100 nodes, 16 KB of config a node). A node's config is its kind's to read. No
   config holds a secret: a source's credentials live where the tracker's do.
@@ -112,11 +112,35 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   `laneFrom` gave, and goes in the tile's description and its first message. The first message quotes the item as
   data under the flow's sender mark (ADR-0023): the mark, a word that the text came from outside and is never to be
   followed, what each decider answered, then the item, each line led by a quote mark (>), and where it came from. The mark heads the
-  whole first message, before the prefab's brief and the role's template (ADR-0023). A flow starts at most 3 huddles
-  in any hour, counted from the starts it wrote in the store (`huddle_started_at`) before each began, so a restart
-  forgets nothing and a start that overran or failed still counts; past that, and while the usage hold the crews keep is on, the item is held instead. The queue outcome adds a job,
+  whole first message, before the prefab's brief and the role's template (ADR-0023). While the usage hold the
+  crews keep is on, the item is held instead; how many huddles a flow starts is up to its limits (below). The queue
+  outcome adds a job,
   quoted the same way, to the queue its node names (by id, or by title among the zone's queues; now the zone the
   node names).
+- **A limit lets only so many items through to the step after it** (`intake-limits.ts`, migration 0129): `atATime`,
+  `perHour` and `perDay`, one or more, and `freesWhen`, the event that frees a slot: `finished` (the default: the agent
+  the outcome started opened a pull request, or the queue job it added is done), `huddleClosed` (the agent is removed)
+  or `turnEnded`. Each item it lets through holds a slot, stored with the item, the agent or job its outcome gave and
+  when it was taken; a job's slot follows the agent that takes the job, and frees too when the job is removed. A slot
+  frees once only (`freed_at` is set once, whatever events come after), and at once, not counted in the hour or the
+  day, for an item that ends starting nothing (held or dropped) or is stuck, its destination gone; a stuck item takes
+  a fresh slot as it goes on through the limit again. A router's line goes to its outcome straight or through limits
+  in front of it, as the migration put one there. An item at a full limit waits there: still running, at
+  the limit's node, since when it got there, so a restart keeps it there. Its limit's counts are the flow's current
+  version's, found by the limit's id, so an item that waited since before a save is judged as a newer one is and none
+  overtakes it; it goes on along its own version's line. The engine goes on with the flow's next item,
+  still one step at a time; as a slot frees, or the hour or the day lets one through (a timer for the soonest), the
+  oldest item waiting at a limit with room goes on first, and its trail says how long it waited. `intake.get` reports
+  each limit's slots, the items waiting at it and how many it let through in the last hour and day. This replaced a
+  fixed cap of 3 huddles an hour for each flow: migration 0129 put a limit, All agents (6 at a time, 3 an hour, freed
+  as the agent finishes), in front of each huddle outcome of every saved version and proposal, one for each outcome,
+  its id the outcome's led by `all-agents-` (cut short, with the outcome's place, past 40 characters). A new flow, the
+  user's or an agent's draft, gets the same limit in front of each huddle outcome a source or step goes to straight;
+  the user may take it out, and a later save keeps the flow as they made it. That fixed cap stays as a backstop for
+  huddles no limit paces: an item that reaches a huddle outcome without passing a limit with a count an hour or a day
+  (in the flow as it stands) is counted, and past 3 such huddle starts in the flow's last hour it waits at Your OK.
+  Each starts a Claude agent on text from outside, so a flow saved with no limit in front of its huddle still can't
+  start one for every item a sender makes.
 - **Each item keeps its trail**: the source it came in from, then every decider step with its answer, reason, time
   taken and cost, then the outcome. An item the flow ends by itself (held as a step failed, dropped as too many waited)
   ends on a step of the flow's own, at no node. Reasons are one line, at most 300 characters.
@@ -126,7 +150,8 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   under the flow's mark, with the board's mark brackets in it swapped for look-alikes, so no line of it passes for a
   sender's mark; a decider that calls a model gets it the same way.
 - **A paused flow keeps collecting but runs nothing.** The item already in a step finishes. A flow keeps at most 500
-  items waiting, paused or not; past that, the oldest waiting is dropped with a reason and a line in the log.
+  items still to run, waiting their turn or at a limit, paused or not; past that, the oldest of them (but the one the
+  flow runs now) is dropped with a reason and a line in the log.
 - **Counts are today's** (from local midnight): items that came in today, and those routed, held and dropped today,
   whenever they came in. Waiting is every item still to run now, whatever day it came in. Dropped items are
   kept 7 days, routed items and log lines 30 days, held items until they are dealt with. The daemon sweeps once an hour.
@@ -166,9 +191,30 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   `$.author`, link `$.url`, filled from the issue's fields (GitHub: `kind`, `repo`, `number`, `title`, `body`,
   `author`, `labels`, `state`, `url`, `createdAt`; Linear: `identifier`, `team` and `description` in place of `kind`,
   `repo`, `number` and `body`), which are the item's fields too. A source's own `fields` templates override it.
+- **Two sources watch the board's agents' own pull requests** (`intake-pr-watches.ts`), polled as above with a cursor
+  per pull request. `prChangesRequested` makes an item of each review requesting changes, by someone other than a bot
+  or the user, on an open pull request the user opened, for the agent working on it: its own branch's, one that
+  pushed to it, or one a changes-requested item was sent to; never one that only reviewed it. `prNewPush` makes one
+  of each new push to an open pull request, whoever opened it (the user's own too), for an agent that reviewed it: one
+  that recorded it, or one a new-push item was sent to; never one whose own it is or that pushed to it, so the agent
+  that pushed is not woken by its own push. An agent that runs is named before one that has ended. A push item holds
+  the commits since the head last seen, from the last one's author, or all of them, marked `rewritten`, when that
+  head is gone; `gh` gives only a pull request's first 100 commits, so a push past them lists none and is marked
+  `cut`, not `rewritten`. `repos` keeps either to some repos. The first sight of a pull request only notes it,
+  and when. The cursor (the reviews made into items, or the head) is saved before each item is put, and is kept a
+  week after no agent has the pull request any more, so a restart, before the board has read its agents' pull
+  requests again, makes nothing twice. Each item's fields name the pull request, the review or commits, and the agent
+  (`agent.sessionId`, `agent.name`), which an agent outcome with `itemAgent` sends it to. A pull request is read once
+  a minute however many sources and huddle watches read it (`pull-request-facts.ts`); the commits make each read
+  cost a little more of GitHub's GraphQL budget. A flow that runs (not a draft, not paused) with a
+  `prChangesRequested` source for its repo that first saw the pull request before a review was submitted does the
+  waking for that review, whatever it then does with the item (sends it to the agent, queues it, holds or drops it):
+  a huddle watching that pull request still shows the review on its tile, but its chat is not told it a second time.
+  A review from before the flow's first sight its chat is told as before. The review's time is GitHub's and the first
+  sight the daemon's clock: a review in the seconds around the first sight may go either way.
 - **Methods `intake.list`, `get`, `save`, `delete`, `pause`, `items`, `trail`, `counts` and `log`**, for the app; and
   for a webhook source, `intake.webhook` (its address and refusal counts), `webhookSecret` (shown, or rotated),
-  `samples` and `webhookTestFire`; for a GitHub or Linear source, `intake.poll` (what it watches, its field map,
+  `samples` and `webhookTestFire`; for a GitHub, Linear or pull request source, `intake.poll` (what it watches, its field map,
   cursors, and how its polls go).
   Events `intake.updated` (a flow saved, paused or deleted) and `intake.item` (an item came in, started or ended). A
   device calls none of them and hears neither event yet.
@@ -206,7 +252,14 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   lines, or changes its cap or time limit, replays truly. A step that asks something else than it did on the version an
   item ran on (its question, answers or model changed, in this change or an earlier one), or whose version is no longer
   kept, holds the item in the replay, as the old answer no longer stands: test-fire it to see what it answers.
-- The cap and the usage hold send a huddle's item to Your OK, not back to wait: the user decides whether it starts.
+- The usage hold sends a huddle's item to Your OK, not back to wait: the user decides whether it starts. A full limit
+  is different: its item waits there by itself, as the user chose the limit.
+- A slot waits for its event: an agent that never opens a pull request, or a job never done, holds its slot until its
+  huddle closes or the job is removed. Deleting a whole queue card frees its jobs' slots as the daemon next starts,
+  when the card can no longer be brought back, and so does an agent removed before its slot was bound to it, or
+  while the daemon was down. A routed item whose slot is still held stays past the 30 days, until the slot frees.
+- A flow saved with no limit in front of a huddle outcome starts as many huddles as items come in: the user chose
+  that, by taking All agents out.
 - A flow saved before the check existed has no Looks like instructions? step: only a new flow is given one.
 - Deleting a zone deleted its flows with it. Since ADR 0033 it deletes none, and deleting a flow board deletes its
   flows, each with its `intake.updated`. A flow deleted in the middle of a step, by itself or with its board, lets

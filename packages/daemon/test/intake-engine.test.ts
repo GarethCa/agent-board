@@ -2,8 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createIntakeEngine, walkIntake, type IntakeDeciders, type IntakeEngineOptions, type IntakeOutcomes } from '../src/intake-engine.ts';
 import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
+import { createIntakeLimitEvents } from '../src/intake-limits.ts';
 import { migrate } from '../src/migrate.ts';
-import type { DaemonEvent, IntakeFlow, IntakeGraph } from '../src/protocol.ts';
+import type { Agent, DaemonEvent, IntakeFlow, IntakeGraph, IntakeLimitConfig } from '../src/protocol.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
 import { insertFlowBoard } from './helpers.ts';
 
@@ -39,7 +40,7 @@ describe('walkIntake', () => {
     const steps: [string, string | null, string | null][] = [];
     const end = await walkIntake({
       flow,
-      item: { ...item({ kind: 'bug', urgent: 'yes' }), id: 'intake-item:dry', flowId: flow.id, sourceId: 'hook', status: 'running', version: 1, outcome: null, reason: null, receivedAt: '', endedAt: null },
+      item: { ...item({ kind: 'bug', urgent: 'yes' }), id: 'intake-item:dry', flowId: flow.id, sourceId: 'hook', status: 'running', version: 1, outcome: null, reason: null, receivedAt: '', endedAt: null, waitingAt: null },
       from: 'kind',
       deciders: { rule: answering, function: answering },
       clock,
@@ -345,5 +346,297 @@ describe('the intake engine', () => {
     await engine.idle();
     clock.advance(7 * 24 * 60 * 60 * 1000 + 60 * 60 * 1000);
     expect(store.item(junk.id)).toBeUndefined();
+  });
+});
+
+describe('limit steps', () => {
+  let db: DatabaseSync;
+  let clock: FakeClock;
+  let store: IntakeStore;
+  let flow: IntakeFlow;
+  let engine: ReturnType<typeof createIntakeEngine>;
+  let limits: ReturnType<typeof createIntakeLimitEvents>;
+  /** The agents the huddle outcome started, in order. */
+  let started: string[];
+
+  /** Bugs go through the limit to a huddle; junk drops, past it. */
+  const graphWith = (config: IntakeLimitConfig, outcome: 'huddle' | 'queue' = 'huddle'): IntakeGraph => ({
+    sources: [{ id: 'hook', kind: 'webhook', name: 'Webhook', next: 'kind', config: {} }],
+    nodes: [
+      { id: 'kind', kind: 'rule', name: 'What is it?', config: {}, next: { bug: 'limit', junk: 'drop' } },
+      { id: 'limit', kind: 'limit', name: 'All agents', config, next: 'huddle' },
+      { id: 'huddle', kind: 'outcome', name: 'Start a huddle', outcome, config: {} },
+      { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
+    ],
+  });
+  // A huddle starts an agent, unless the item asks to be held there.
+  const outcomes: IntakeOutcomes = {
+    huddle: ({ item: { title } }) => {
+      if (title.startsWith('hold')) return { status: 'held', reason: 'held at the huddle' };
+      started.push(title);
+      return { status: 'routed', reason: 'started a huddle', agent: `session-${title}` };
+    },
+    queue: ({ item: { title } }) => {
+      started.push(title);
+      return { status: 'routed', reason: 'added to a queue', job: `job-${title}` };
+    },
+  };
+  const start = () => {
+    engine = createIntakeEngine({ store, clock, deciders: { rule: answering }, outcomes, broadcast: () => {} });
+    limits = createIntakeLimitEvents({ store, wake: (flowId) => engine.wake(flowId) });
+    engine.start();
+  };
+  const setUp = (config: IntakeLimitConfig, outcome: 'huddle' | 'queue' = 'huddle') => {
+    flow = store.create('fb', 'Inbox', graphWith(config, outcome), { kind: 'user' });
+    start();
+  };
+  const put = async (title: string, kind = 'bug') => {
+    const added = engine.put(flow.id, 'hook', item({ kind }, title));
+    await engine.idle();
+    return added.id;
+  };
+  /** Lets the wakes a freed slot queues run, then the flow's items. */
+  const settle = async () => {
+    await flush();
+    await engine.idle();
+  };
+  const withPullRequest = (sessionId: string) =>
+    ({ type: 'agent.updated', agent: { sessionId, pullRequests: [{ number: 1 }], pushedPullRequests: [], recordedPullRequests: [] } as unknown as Agent }) as DaemonEvent;
+  const report = () => store.limits(flow.id, flow.graph)[0];
+
+  beforeEach(() => {
+    db = new DatabaseSync(':memory:');
+    db.exec('PRAGMA foreign_keys = ON');
+    migrate(db);
+    insertFlowBoard(db);
+    clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
+    store = createIntakeStore(db, clock);
+    started = [];
+  });
+
+  afterEach(async () => {
+    await engine?.stop();
+    db.close();
+  });
+
+  it('keeps an item waiting at a full limit while the flow’s next item goes on, and lets it go as a slot frees', async () => {
+    setUp({ atATime: 2 });
+    await put('one');
+    await put('two');
+    const third = await put('three');
+    const junk = await put('junk', 'junk');
+    expect(started).toEqual(['one', 'two']);
+    expect(store.item(third)).toMatchObject({ status: 'running', waitingAt: { nodeId: 'limit', since: '2026-11-29T09:00:00.000Z' } });
+    expect(store.item(junk)).toMatchObject({ status: 'dropped' });
+    expect(report()).toMatchObject({ slots: [{ title: 'one', agent: 'session-one' }, { title: 'two', agent: 'session-two' }], waiting: [{ title: 'three' }], lastHour: 2 });
+
+    clock.advance(5 * 60_000);
+    limits.event(withPullRequest('session-one'));
+    await settle();
+    expect(started).toEqual(['one', 'two', 'three']);
+    expect(store.item(third)).toMatchObject({ status: 'routed', waitingAt: null });
+    expect(store.steps(third).find((step) => step.kind === 'limit')).toMatchObject({ nodeId: 'limit', reason: 'waited 5 min for a slot', ms: 5 * 60_000 });
+    expect(store.steps(junk).some((step) => step.kind === 'limit')).toBe(false);
+    expect(report()).toMatchObject({ slots: [{ title: 'two' }, { title: 'three' }], waiting: [], lastHour: 3 });
+  });
+
+  it('lets one waiting item through a full limit when the user sends it on, and only that one', async () => {
+    setUp({ atATime: 1 });
+    await put('one');
+    const second = await put('two');
+    const third = await put('three');
+    clock.advance(5 * 60_000);
+    engine.sendOn(flow.id, third);
+    await settle();
+    expect(started).toEqual(['one', 'three']);
+    expect(store.item(second)).toMatchObject({ status: 'running', waitingAt: { nodeId: 'limit' } });
+    expect(store.steps(third).find((step) => step.kind === 'limit')).toMatchObject({ reason: 'you sent it on after it waited 5 min', ms: 5 * 60_000 });
+    // It takes a slot as any item through does: the limit is over its count until slots free.
+    expect(report()).toMatchObject({ slots: [{ title: 'one' }, { title: 'three' }], waiting: [{ title: 'two' }] });
+    limits.event(withPullRequest('session-one'));
+    await settle();
+    expect(started).toEqual(['one', 'three']);
+  });
+
+  it('lets the oldest waiting item go on first', async () => {
+    setUp({ atATime: 1 });
+    await put('one');
+    await put('two');
+    clock.advance(60_000);
+    await put('three');
+    limits.event(withPullRequest('session-one'));
+    await settle();
+    expect(started).toEqual(['one', 'two']);
+    limits.event(withPullRequest('session-two'));
+    await settle();
+    expect(started).toEqual(['one', 'two', 'three']);
+  });
+
+  it('judges an item waiting since before a save by the limit as it stands now, so a newer item never overtakes it', async () => {
+    setUp({ atATime: 1 });
+    await put('one');
+    const second = await put('two');
+    expect(started).toEqual(['one']);
+    flow = store.save(flow.id, 1, 'Inbox', graphWith({ atATime: 2 }), { kind: 'user' });
+    const third = await put('three');
+    expect(started).toEqual(['one', 'two']);
+    expect(store.item(second)).toMatchObject({ status: 'routed', version: 1 });
+    expect(store.item(third)).toMatchObject({ status: 'running', waitingAt: { nodeId: 'limit' } });
+    // Lowered under the slots held, it lets none through until they free below it.
+    flow = store.save(flow.id, 2, 'Inbox', graphWith({ atATime: 1 }), { kind: 'user' });
+    limits.event(withPullRequest('session-one'));
+    await settle();
+    expect(started).toEqual(['one', 'two']);
+    limits.event(withPullRequest('session-two'));
+    await settle();
+    expect(started).toEqual(['one', 'two', 'three']);
+  });
+
+  it('counts the items waiting at a limit in the 500 a flow keeps, dropping the oldest and freeing nothing it held', async () => {
+    setUp({ atATime: 1 });
+    await put('one');
+    const parked = await put('item 0');
+    for (let n = 1; n < 499; n++) engine.put(flow.id, 'hook', item({ kind: 'bug' }, `item ${n}`));
+    await engine.idle();
+    expect(store.waitingCount(flow.id)).toBe(499);
+    expect(store.item(parked)).toMatchObject({ status: 'running', waitingAt: { nodeId: 'limit' } });
+    store.setPaused(flow.id, true, { kind: 'user' });
+    engine.put(flow.id, 'hook', item({ kind: 'bug' }, 'item 499'));
+    engine.put(flow.id, 'hook', item({ kind: 'bug' }, 'item 500'));
+    expect(store.waitingCount(flow.id)).toBe(500);
+    expect(store.item(parked)).toMatchObject({ status: 'dropped', reason: '500 items were already waiting, and this was the oldest', waitingAt: null });
+    expect(report()).toMatchObject({ slots: [{ title: 'one' }] });
+  });
+
+  it('lets only so many through in any hour, and in any day, each item waiting until its window lets one through', async () => {
+    setUp({ perHour: 2, perDay: 3 });
+    await put('one');
+    clock.advance(10 * 60_000);
+    await put('two');
+    const third = await put('three');
+    expect(started).toEqual(['one', 'two']);
+    // An hour after the first, the hour has room again, and the waiting item goes on by itself.
+    clock.advance(49 * 60_000);
+    await settle();
+    expect(started).toEqual(['one', 'two']);
+    clock.advance(60_000);
+    await settle();
+    expect(started).toEqual(['one', 'two', 'three']);
+    expect(store.steps(third).find((step) => step.kind === 'limit')).toMatchObject({ reason: 'waited 50 min for a slot' });
+    // The day is full now: a fourth waits a day from the first, however many hours go by.
+    const fourth = await put('four');
+    clock.advance(5 * 60 * 60_000);
+    await settle();
+    expect(store.item(fourth)!.status).toBe('running');
+    clock.advanceTo(new Date('2026-11-30T09:00:00Z'));
+    await settle();
+    expect(started).toEqual(['one', 'two', 'three', 'four']);
+    expect(store.steps(fourth).find((step) => step.kind === 'limit')).toMatchObject({ reason: 'waited 23 h for a slot' });
+  });
+
+  it('keeps an item waiting through a restart, from when it began to wait', async () => {
+    setUp({ atATime: 1 });
+    await put('one');
+    const second = await put('two');
+    await engine.stop();
+    clock.advance(10 * 60_000);
+    store = createIntakeStore(db, clock);
+    start();
+    await engine.idle();
+    expect(started).toEqual(['one']);
+    expect(store.item(second)).toMatchObject({ status: 'running', waitingAt: { nodeId: 'limit', since: '2026-11-29T09:00:00.000Z' } });
+    limits.event(withPullRequest('session-one'));
+    await settle();
+    expect(started).toEqual(['one', 'two']);
+    expect(store.steps(second).find((step) => step.kind === 'limit')).toMatchObject({ reason: 'waited 10 min for a slot' });
+  });
+
+  it('frees a slot once, however many of its events come', async () => {
+    setUp({ atATime: 1 });
+    await put('one');
+    await put('two');
+    await put('three');
+    limits.event(withPullRequest('session-one'));
+    limits.event(withPullRequest('session-one'));
+    limits.event({ type: 'agent.removed', sessionId: 'session-one', boardId: 'b' });
+    limits.turnEnded('session-one');
+    await settle();
+    expect(started).toEqual(['one', 'two']);
+    expect(report()).toMatchObject({ slots: [{ title: 'two' }], waiting: [{ title: 'three' }] });
+  });
+
+  it('frees the slot of an item that starts nothing at once, and does not count it in the hour', async () => {
+    setUp({ atATime: 1, perHour: 2 });
+    await put('hold me');
+    await put('one');
+    expect(started).toEqual(['one']);
+    expect(report()).toMatchObject({ slots: [{ title: 'one' }], lastHour: 1 });
+  });
+
+  it('frees a slot as its event says: the huddle closing, or the turn ending', async () => {
+    setUp({ atATime: 1, freesWhen: 'turnEnded' });
+    await put('one');
+    await put('two');
+    limits.event(withPullRequest('session-one'));
+    await settle();
+    expect(started).toEqual(['one']);
+    limits.turnEnded('session-one');
+    await settle();
+    expect(started).toEqual(['one', 'two']);
+
+    flow = store.create('fb', 'Closing', graphWith({ atATime: 1, freesWhen: 'huddleClosed' }), { kind: 'user' });
+    await put('three');
+    await put('four');
+    limits.turnEnded('session-three');
+    limits.event(withPullRequest('session-three'));
+    await settle();
+    expect(started).toEqual(['one', 'two', 'three']);
+    limits.event({ type: 'agent.removed', sessionId: 'session-three', boardId: 'b' });
+    await settle();
+    expect(started).toEqual(['one', 'two', 'three', 'four']);
+  });
+
+  it('frees a slot whatever it waits for once its agent is removed, as nothing else can free it', async () => {
+    setUp({ atATime: 1, freesWhen: 'finished' });
+    await put('one');
+    await put('two');
+    limits.event({ type: 'agent.removed', sessionId: 'session-one', boardId: 'b' });
+    await settle();
+    expect(started).toEqual(['one', 'two']);
+  });
+
+  it('holds a queue job’s slot until the job is done, or as its event says, through the agent that takes it', async () => {
+    const taken = (id: string, sessionId: string | null) => ({ id, state: sessionId === null ? ('queued' as const) : ('taken' as const), takenBy: sessionId === null ? null : { kind: 'agent' as const, sessionId, name: 'Taker' } });
+    setUp({ atATime: 1 }, 'queue');
+    await put('one');
+    await put('two');
+    expect(report()).toMatchObject({ slots: [{ title: 'one', agent: null, job: 'job-one' }] });
+    limits.jobChanged(taken('job-one', 'session-taker'));
+    limits.event(withPullRequest('session-taker'));
+    limits.turnEnded('session-taker');
+    // Its taker closing puts the job back, for another to take: the slot stays held.
+    limits.event({ type: 'agent.removed', sessionId: 'session-taker', boardId: 'b' });
+    await settle();
+    expect(started).toEqual(['one']);
+    expect(report()).toMatchObject({ slots: [{ title: 'one', agent: null, job: 'job-one' }] });
+    limits.jobChanged({ ...taken('job-one', null), state: 'done' });
+    await settle();
+    expect(started).toEqual(['one', 'two']);
+
+    flow = store.create('fb', 'Turns', graphWith({ atATime: 1, freesWhen: 'turnEnded' }, 'queue'), { kind: 'user' });
+    await put('three');
+    await put('four');
+    limits.jobChanged(taken('job-three', 'session-taker'));
+    limits.turnEnded('session-taker');
+    await settle();
+    expect(started).toEqual(['one', 'two', 'three', 'four']);
+
+    // A job removed frees its slot, whatever the limit waits for.
+    flow = store.create('fb', 'Removed', graphWith({ atATime: 1, freesWhen: 'huddleClosed' }, 'queue'), { kind: 'user' });
+    await put('five');
+    await put('six');
+    limits.jobChanged(taken('job-five', null), true);
+    await settle();
+    expect(started).toEqual(['one', 'two', 'three', 'four', 'five', 'six']);
   });
 });

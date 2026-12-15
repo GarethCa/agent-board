@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CLUSTER_PADDING, droppedCluster, droppedTile, gridShape, islandShape, ISLAND_LABEL_ROOM, ISLAND_OUTSET, layoutClusters, unpinned, type ClusterInput, type ClusterLayout } from '../src/cluster-layout.ts';
-import { NO_CLUSTER_PLACES, type Agent, type ClusterPlaces } from '../src/protocol.ts';
+import { CLUSTER_PADDING, clusterWidth, droppedCluster, droppedTile, gridShape, islandShape, ISLAND_LABEL_ROOM, ISLAND_OUTSET, layoutClusters, unpinned, type ClusterInput, type ClusterLayout } from '../src/cluster-layout.ts';
+import { DEFAULT_ZONE_SIZE, NO_CLUSTER_PLACES, type Agent, type ClusterPlaces } from '../src/protocol.ts';
 import { CARD_GAP } from '../src/shelf-layout.ts';
 import { agent, at, closed, crew, input } from './shelf-fixtures.ts';
 
@@ -408,5 +408,103 @@ describe("clusters under the zone's top row", () => {
 
   it('draws as before with no row', () => {
     expect(clusters(crew(), { rowBottom: null })).toEqual(clusters(crew()));
+  });
+});
+
+describe('clusterWidth', () => {
+  /** `n` lone agents, each its own unit of work. */
+  const lone = (n: number) => Array.from({ length: n }, (_, at) => agent(`a${at}`));
+  const solo = (n: number, style: 'islands' | 'grid') => input(lone(n), { width: 0, style } as Partial<ClusterInput>) as ClusterInput;
+  /** The clusters laid out at the width worked out from them, and how many share the top row. */
+  const fitted = (n: number, style: 'islands' | 'grid') => {
+    const width = clusterWidth(solo(n, style));
+    const layout = layoutClusters({ ...solo(n, style), width });
+    const across = layout.clusters.filter((cluster) => cluster.y === layout.clusters[0]!.y).length;
+    return { width, layout, across };
+  };
+
+  for (const style of ['islands', 'grid'] as const) {
+    it(`never narrows as units are added one by one, so the zone never creeps towards one column (${style})`, () => {
+      let before = fitted(1, style);
+      for (let n = 2; n <= 16; n += 1) {
+        const now = fitted(n, style);
+        expect(now.width).toBeGreaterThanOrEqual(before.width);
+        expect(now.across).toBeGreaterThanOrEqual(before.across);
+        before = now;
+      }
+      expect(before.across).toBeGreaterThanOrEqual(4);
+    });
+
+    it(`wraps its clusters within that width, short of room for another unit, so a fit to them leaves no strip (${style})`, () => {
+      for (let n = 1; n <= 16; n += 1) {
+        const { width, layout } = fitted(n, style);
+        const widest = Math.max(...layout.clusters.map((cluster) => cluster.width));
+        expect(layout.size.width).toBeLessThanOrEqual(width);
+        if (n > 4) expect(width - layout.size.width).toBeLessThan(widest + layout.gap);
+      }
+    });
+
+    it(`fills a new zone's width before it wraps a cluster to a second row, so the zone it is fitted to leaves no strip (${style})`, () => {
+      for (let n = 1; n <= 16; n += 1) {
+        const { layout } = fitted(n, style);
+        const rows = new Set(layout.clusters.map((cluster) => cluster.y)).size;
+        if (rows > 1) expect(layout.size.width, `${n} units`).toBeGreaterThanOrEqual(DEFAULT_ZONE_SIZE.width);
+      }
+    });
+
+    it(`never draws a whole unit narrower as units of mixed sizes and states join, in whatever order they sort (${style})`, () => {
+      const states = ['running', 'idle', 'needs-permission', 'running', 'waiting', 'idle', 'running'] as const;
+      /** A unit of `size`: an implementer and its reviewers. */
+      const unit = (u: number, size: number, state: Agent['state']): Agent[] => [
+        agent(`i${u}`, { role: 'implementer', issue: { id: `X-${u}`, title: `Unit ${u}` } as Agent['issue'], state, createdAt: at(7 - u) }),
+        ...Array.from({ length: size - 1 }, (_, r) => agent(`r${u}-${r}`, { role: 'reviewer', reviewOf: `i${u}`, state: 'idle', createdAt: at(7 - u) })),
+      ];
+      // The second: units of 2, 1 and 2, all running, newest first. The width it wraps at steps back on the third
+      // (the widening that filled a new zone's width for two gives way to the width from their room), but what it
+      // draws does not.
+      const joins = [
+        { sizes: [3, 2, 2, 3, 1, 1, 1], state: (u: number) => states[u % states.length]! },
+        { sizes: [2, 1, 2], state: () => 'running' as const },
+      ];
+      for (const { sizes, state } of joins) {
+        let before: number | undefined;
+        for (let n = 1; n <= sizes.length; n += 1) {
+          const crewOf = input(sizes.slice(0, n).flatMap((size, u) => unit(u, size, state(u))), { width: 0, style } as Partial<ClusterInput>) as ClusterInput;
+          const layout = layoutClusters({ ...crewOf, width: clusterWidth(crewOf) });
+          const widest = Math.max(...layout.clusters.map((cluster) => cluster.width));
+          // What it draws may wrap a little sooner as the order changes, but never by a whole unit.
+          if (before !== undefined) expect(before - layout.size.width, `${sizes.slice(0, n)}`).toBeLessThan(widest + layout.gap);
+          before = layout.size.width;
+        }
+      }
+    });
+
+    it(`grows back and shrinks again as a unit comes and goes, the same every way round (${style})`, () => {
+      expect(clusterWidth(solo(8, style))).toBe(fitted(8, style).width);
+      expect(clusterWidth(solo(7, style))).toBeLessThanOrEqual(clusterWidth(solo(8, style)));
+      expect(clusterWidth(solo(9, style))).toBeGreaterThanOrEqual(clusterWidth(solo(8, style)));
+    });
+
+    it(`is laid out landscape, a few units across rather than one long row (${style})`, () => {
+      const { layout } = fitted(9, style);
+      expect(layout.size.width).toBeGreaterThan(layout.size.height);
+      expect(fitted(9, style).across).toBeLessThan(9);
+    });
+  }
+
+  it('keeps an island the user placed where it was put, however far right', () => {
+    const agents = lone(3);
+    const kept = placed({ at: { 'agent:a2': { x: 1400, y: 0, byHand: true } } });
+    const width = clusterWidth({ ...solo(3, 'islands'), agents, places: kept });
+    const layout = layoutClusters({ ...solo(3, 'islands'), agents, places: kept, width });
+    // Inside the zone's padding, where it was put.
+    expect(find(layout, 'agent:a2').x).toBe(20 + 1400);
+    expect(width).toBeGreaterThanOrEqual(layout.size.width);
+  });
+
+  it('is never narrower than a new zone, nor than its head row', () => {
+    expect(clusterWidth(solo(1, 'islands'))).toBe(DEFAULT_ZONE_SIZE.width);
+    const heads = Array.from({ length: 5 }, (_, at) => `shell:${at}`);
+    expect(clusterWidth({ ...solo(1, 'islands'), heads })).toBeGreaterThanOrEqual(5 * 256);
   });
 });

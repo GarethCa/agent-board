@@ -5151,6 +5151,8 @@ kbd {
 }
 
 .inbox-item-head {
+  /* A size container, for a focused row's Dismiss to fold to its icon when the list is narrow. */
+  container-type: inline-size;
   display: flex;
   gap: var(--space-2);
   align-items: center;
@@ -14617,6 +14619,19 @@ tr[data-status='running'] .gate-step-icon {
   }
 }
 
+/* A chat message ⌘K found, flashed as ⌘↵ shows it. */
+@media (prefers-reduced-motion: no-preference) {
+  .chat-view [data-chat-jumped] {
+    animation: chat-jumped var(--motion-chat-jump) var(--ease-out);
+  }
+}
+
+@keyframes chat-jumped {
+  from {
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
+  }
+}
+
 @keyframes tile-pulse {
   0%,
   100% {
@@ -17267,8 +17282,24 @@ button.agent-shelves-row:hover {
   display: inline-flex;
 }
 
-.inbox-item-dismiss + .inbox-item-open {
+/* Only while Dismiss shows does it take Open's push to the end, so Open stays put on hover and focus. */
+.inbox-item:hover .inbox-item-dismiss + .inbox-item-open,
+.inbox-item:focus-within .inbox-item-dismiss + .inbox-item-open {
   margin-left: 0;
+}
+
+/* A narrow row keeps Dismiss's icon, so the agent's name keeps its room; the word stays in its tooltip. */
+@container (max-width: 440px) {
+  .inbox-item-dismiss-label {
+    display: none;
+  }
+
+  /* The xs icon button's square, as Copy's beside it; the button's own size rule is weightier than one class. */
+  .ui-button.inbox-item-dismiss {
+    justify-content: center;
+    width: var(--control-xs);
+    padding: 0;
+  }
 }
 
 /* The command a request asks the user to run outside the app, with Copy. */
@@ -20605,6 +20636,71 @@ button.tile-folded-row:is(:hover, :focus-visible) {
   color: var(--muted);
 }
 
+/* Focused: the tile has the keyboard, so an accent ring, as a focused field has. */
+.simulator-card[data-focused] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-halo), var(--shadow-tile);
+}
+
+/* The well and, while focused, the phone's controls under it: one area, so focus can move between them. */
+.simulator-phone {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  outline: none;
+}
+
+.simulator-phone .simulator-screen {
+  outline: none;
+  cursor: pointer;
+}
+
+.simulator-card[data-focused] .simulator-screen,
+.simulator-full-body[data-focused] .simulator-screen {
+  cursor: default;
+}
+
+/* Home, Rotate, Screenshot and Keyboard, in a row under the screen. */
+.simulator-controls {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  justify-content: center;
+  padding-block-start: var(--space-2);
+}
+
+.simulator-controls .simulator-keyboard[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* Device Hub has the phone's input: typing may not reach it. Said, never repaired. */
+.simulator-hub {
+  display: flex;
+  flex: none;
+  gap: var(--space-1-5);
+  align-items: flex-start;
+  margin: var(--space-2) var(--space-2-5) 0;
+  padding: var(--space-1-5) var(--space-2);
+  border: 1px solid var(--warning-edge);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-snug);
+}
+
+.simulator-hub svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.simulator-card[data-focused] .simulator-foot {
+  color: var(--accent-ink);
+}
+
 /* Folded: a pill with the phone and its name. */
 .simulator-pill {
   display: flex;
@@ -20677,9 +20773,18 @@ button.tile-folded-row:is(:hover, :focus-visible) {
 }
 
 /* Full screen: the screen as large as the window lets it be. */
+.simulator-full-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
 .simulator-full .simulator-well {
   margin: 0;
-  height: 100%;
+}
+
+.simulator-full .simulator-foot {
+  text-align: center;
 }
 
 

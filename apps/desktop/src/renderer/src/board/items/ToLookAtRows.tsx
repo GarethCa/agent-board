@@ -1,5 +1,5 @@
 // The user's queues in the Captain's For you (and beside the Simplified design's Needs-you list): "To look at · 4",
-// with Go through ▸ bringing the queue's tile into view, selected, going through its things one at a time. The queues' own Needs-you rows stay where they are; the count includes them, as
+// with Review ▸ bringing the queue's tile into view, selected, going through its things one at a time. The queues' own Needs-you rows stay where they are; the count includes them, as
 // the queue's card does.
 import { Inbox } from 'lucide-react';
 import type { Agent, BoardItem } from '@agent-board/daemon/protocol';
@@ -34,7 +34,7 @@ export function ToLookAtRows({ items, agents }: { items: readonly BoardItem[]; a
               goThrough(item.id);
               commands.showItem(item.id);
             }}>
-            Go through ▸
+            Review ▸
           </Button>
         </li>
       ))}

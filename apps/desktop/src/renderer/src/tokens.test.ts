@@ -165,6 +165,8 @@ const readsIn = (source: string) =>
  * those a library sets on its own elements, such as how much room Radix leaves a popover.
  */
 const LOCAL = [
+  // A flow board's lane: its flow's colour, which its band, steps, lines and chip are drawn in, set on each from the flow.
+  '--lane-color',
   // How heavy the frost behind a pop-up is: the pop-up sets its level from the setting, and its rule derives the halves.
   '--popup-frost',
   '--popup-frost-light',

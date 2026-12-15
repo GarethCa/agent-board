@@ -262,7 +262,8 @@ describe('withShelves in clusters', () => {
     const helper = (id: string, fields: Partial<Agent> = {}) => agent(id, { huddle: 'chat', role: 'reviewer', reviewOf: 'chat', ...fields });
     const huddle = [chat, helper('rev'), helper('design')];
     // The helpers it holds have no tiles of their own: only the chat's is on the board, with a note about one helper.
-    const board = (): BoardNode[] => [zoneNode({ ...zone('z', 'clusters'), width: 1400, height: 900 } as Zone), tile('agent:chat', 40, 40), note('n1', 'rev')];
+    // Sized by hand, so its clusters wrap at its width, not one worked out from them.
+    const board = (): BoardNode[] => [zoneNode({ ...zone('z', 'clusters'), width: 1400, height: 900, sizedByHand: true } as Zone), tile('agent:chat', 40, 40), note('n1', 'rev')];
     const draw = (nodes: BoardNode[], crew: Agent[] = huddle) => withShelves(nodes, { agents: crew, links: [], shows: 'explicit', choice: none });
     const viewOf = (nodes: readonly BoardNode[]) => (byId(nodes, 'z') as ZoneNodeType).data.clusters!;
     const unitOf = (nodes: readonly BoardNode[]) => viewOf(nodes).clusters.find((cluster) => cluster.members.includes('chat'))!;
@@ -381,7 +382,8 @@ describe('withShelves in clusters', () => {
 describe('clusters the user arranges', () => {
   const pair = [agent('lead', {}), agent('builder', { spawnedBy: 'lead', role: 'implementer' }), agent('rev', { spawnedBy: 'lead', role: 'reviewer', reviewOf: 'builder' })];
   const arranged = (places?: Zone['clusterPlaces']): BoardNode[] => [
-    zoneNode({ ...zone('z', 'clusters'), width: 1400, height: 900, ...(places === undefined ? {} : { clusterPlaces: places }) } as Zone),
+    // Sized by hand, so its clusters wrap at its width, not one worked out from them.
+    zoneNode({ ...zone('z', 'clusters'), width: 1400, height: 900, sizedByHand: true, ...(places === undefined ? {} : { clusterPlaces: places }) } as Zone),
     tile('agent:lead', 600, 300),
     tile('agent:builder', 40, 40),
     tile('agent:rev', 300, 40),
@@ -441,6 +443,88 @@ describe('clusters the user arranges', () => {
     expect(clusterTileMoved(zoneDrawn, 'agent:rev', { x: 5000, y: 40 })).toBe('outside');
     // Back where it was, nothing changes.
     expect(clusterTileMoved(zoneDrawn, 'agent:rev', byId(drawn, 'agent:rev').position)).toBeNull();
+  });
+
+  it('keeps a cluster let go past the right edge of a zone fitted to its clusters, and grows the zone to hold it', () => {
+    const fitted = (places?: Zone['clusterPlaces']): BoardNode[] => [
+      zoneNode({ ...zone('z', 'clusters'), width: 720, height: 480, ...(places === undefined ? {} : { clusterPlaces: places }) } as Zone),
+      ...arranged().filter((node) => node.id !== 'z'),
+    ];
+    const drawn = draw(fitted());
+    const { size, start } = viewOf(drawn);
+    const was = unit(drawn);
+    // Its left edge let go at the zone's right edge: kept there, not pushed back inside.
+    const kept = clusterMoved(byId(drawn, 'z') as ZoneNodeType, was.key, { x: size.width - was.x, y: 0 })!;
+    expect(kept.at[was.key]).toMatchObject({ x: size.width - start.x, byHand: true });
+    const grown = draw(fitted({ islands: kept, grid: { at: {}, slots: {}, order: {} } }));
+    expect(unit(grown).x).toBe(size.width);
+    expect(viewOf(grown).size.width).toBeGreaterThanOrEqual(size.width + was.width);
+  });
+
+  it('keeps a cluster let go past the right edge of a fitted zone with a zone beside it at the edge of the room left, where it is drawn', () => {
+    // The zone beside it starts 200 past its right edge: 880 of room, less the gap between zones.
+    const beside = (places?: Zone['clusterPlaces']): BoardNode[] => [
+      zoneNode({ ...zone('z', 'clusters'), width: 720, height: 480, ...(places === undefined ? {} : { clusterPlaces: places }) } as Zone),
+      zoneNode({ ...zone('next', 'free'), x: 920, y: 0, width: 640, height: 480 }),
+      ...arranged().filter((node) => node.id !== 'z'),
+    ];
+    const room = 920 - 40;
+    const drawn = draw(beside());
+    const { size, start, reach } = viewOf(drawn);
+    expect(start.x + reach + start.x).toBeLessThanOrEqual(room);
+    const was = unit(drawn);
+    // Let go well past the room, over the zone beside it: kept at the room's edge.
+    const kept = clusterMoved(byId(drawn, 'z') as ZoneNodeType, was.key, { x: size.width + 400, y: 0 })!;
+    expect(kept.at[was.key]).toMatchObject({ x: reach - was.width, byHand: true });
+    const relaid = draw(beside({ islands: kept, grid: { at: {}, slots: {}, order: {} } }));
+    // Drawn where it was kept, not moved under the others, and the zone stays clear of the one beside it.
+    expect(unit(relaid)).toMatchObject({ x: start.x + reach - was.width, y: unit(drawn).y });
+    expect(viewOf(relaid).size.width).toBeLessThanOrEqual(room);
+  });
+
+  it('checks the room beside a fitted zone at the height it is fitted to, not the height it was saved at', () => {
+    const beside = (height: number, nextY: number): BoardNode[] => [
+      zoneNode({ ...zone('z', 'clusters'), width: 720, height } as Zone),
+      zoneNode({ ...zone('next', 'free'), x: 920, y: nextY, width: 640, height: 480 }),
+      ...arranged().filter((node) => node.id !== 'z'),
+    ];
+    const room = 920 - 40;
+    const alone = viewOf(draw(beside(480, 5000)));
+    const fitted = (byId(draw(beside(480, 5000)), 'z') as ZoneNodeType).data.fit!.height;
+    expect(alone.start.x + alone.reach + alone.start.x).toBeGreaterThan(room);
+    // Saved far taller than it fits: the zone below its fitted outline leaves its room as it is, and a cluster let go
+    // well past it is kept at that reach, past the room the saved height would leave.
+    const tall = draw(beside(fitted + 2000, fitted + 200));
+    const { reach, size } = viewOf(tall);
+    expect(reach).toBe(alone.reach);
+    const was = unit(tall);
+    const kept = clusterMoved(byId(tall, 'z') as ZoneNodeType, was.key, { x: size.width + 1000, y: 0 })!;
+    expect(kept.at[was.key]).toMatchObject({ x: reach - was.width, byHand: true });
+    expect(viewOf(tall).start.x + reach).toBeGreaterThan(room);
+    // A second quick drop, worked out from what the first placed (laid out again at that room), goes on past it: never
+    // pulled back inside the room the saved height would leave.
+    const again = clusterMoved(byId(tall, 'z') as ZoneNodeType, was.key, { x: 1000, y: 0 }, kept)!;
+    expect(again.at[was.key]!.x).toBeGreaterThan(reach - was.width);
+    // Saved shorter than it fits: the zone its fitted outline reaches stops it, and a cluster let go past it too.
+    const shortDrawn = draw(beside(fitted - 100, fitted - 50));
+    const short = viewOf(shortDrawn);
+    expect(short.start.x + short.reach + short.start.x).toBeLessThanOrEqual(room);
+    const held = clusterMoved(byId(shortDrawn, 'z') as ZoneNodeType, unit(shortDrawn).key, { x: short.size.width + 1000, y: 0 })!;
+    expect(short.start.x + held.at[unit(shortDrawn).key]!.x + unit(shortDrawn).width + short.start.x).toBeLessThanOrEqual(room);
+  });
+
+  it('settles the room beside a fitted zone when a narrower room lays it out taller and that reaches a second zone', () => {
+    const solos = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => agent(id, {}));
+    // Saved short, it clears both zones; fitted wide (about 408 high) it reaches the first, whose room (960) wraps it
+    // taller (about 616), which reaches the second, nearer one.
+    const nodes: BoardNode[] = [
+      zoneNode({ ...zone('z', 'clusters'), width: 600, height: 300 } as Zone),
+      zoneNode({ ...zone('first', 'free'), x: 1000, y: 350, width: 640, height: 480 }),
+      zoneNode({ ...zone('second', 'free'), x: 850, y: 500, width: 640, height: 480 }),
+      ...solos.map((solo, i) => tile(`agent:${solo.sessionId}`, 40 + i * 10, 40)),
+    ];
+    const view = viewOf(draw(nodes, { agents: solos }));
+    expect(view.start.x + view.reach + view.start.x).toBeLessThanOrEqual(850 - 40);
   });
 
   it('keeps both of two quick drops: a second one is worked out from what the first placed, not the zone as drawn', () => {

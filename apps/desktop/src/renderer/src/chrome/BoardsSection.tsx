@@ -1,12 +1,13 @@
 import { useState, type DragEvent } from 'react';
 import { MAX_BOARD_NAME, type Board } from '@agent-board/daemon/protocol';
-import { BellOff, Check, GripVertical, LayoutGrid, Layers, Pause, Plus } from 'lucide-react';
+import { BellOff, Check, GripVertical, LayoutGrid, Layers, Pause, Plus, Workflow } from 'lucide-react';
 import { keyText } from '../keys/registry';
 import { MoreMenu } from '../board/MoreMenu';
 import { Badge, Button, EditableName, EmptyState, Kbd, Tag, useRenaming } from '../ui';
 import { boardEntries } from './board-entries';
 import { BoardDot } from './BoardDot';
 import { boardsMatching, movedOrder } from './boards-menu';
+import { heldLine, type FlowBoardSummary, type HeldTally } from '../flowboard/flow-board-data';
 
 /** The drag's type: a board row moved within the list, and nothing dropped from outside it. */
 const BOARD_DRAG = 'application/x-agent-board-board';
@@ -20,6 +21,8 @@ export interface BoardsSectionProps {
   search: string;
   /** How many agents need you on each board, by id. */
   counts: ReadonlyMap<string, number>;
+  /** Each flow board's flows and what waits at its Your OK, by id. */
+  flowBoards?: ReadonlyMap<string, FlowBoardSummary>;
   /** Shows the board; the menu closes. */
   onOpen(board: Board): void;
   onRename(board: Board, name: string): Promise<unknown>;
@@ -34,16 +37,21 @@ export interface BoardsSectionProps {
   onDelete(board: Board): void;
   /** Makes a board and opens it. */
   onNew(): void;
+  /** Makes a flow board and opens it. */
+  onNewFlow(): void;
   /** Opens the Boards home, with every board; the menu closes. */
   onAllBoards(): void;
 }
 
 /**
  * The board menu's first section: a row per board the search finds (its mark, its name and how many agents need you on
- * it, a tick on the board shown), each with a ⋯ menu and dragged to reorder when there is no search, then New board… and
- * All boards….
+ * it, a tick on the board shown), each with a ⋯ menu and dragged to reorder when there is no search, then New board…, New
+ * flow board… and All boards…. A flow board's row says so, and how many items wait at its Your OK.
  */
-export function BoardsSection({ boards, current, search, counts, onOpen, onRename, onMute, onPause, onReorder, onSettings, onDelete, onNew, onAllBoards }: BoardsSectionProps) {
+/** Nothing at Your OK: a board that isn't a flow board, or one not read yet. */
+const NONE_HELD: HeldTally = { count: 0, more: false };
+
+export function BoardsSection({ boards, current, search, counts, flowBoards, onOpen, onRename, onMute, onPause, onReorder, onSettings, onDelete, onNew, onNewFlow, onAllBoards }: BoardsSectionProps) {
   const [dragging, setDragging] = useState<string>();
   const [over, setOver] = useState<string>();
   const ids = boards.map((board) => board.id);
@@ -74,6 +82,7 @@ export function BoardsSection({ boards, current, search, counts, onOpen, onRenam
             reorderable={reorderable}
             current={board.id === current?.id}
             count={counts.get(board.id) ?? 0}
+            held={flowBoards?.get(board.id)?.held ?? NONE_HELD}
             dragging={dragging === board.id}
             over={over === board.id && dragging !== board.id}
             onOpen={() => onOpen(board)}
@@ -109,6 +118,9 @@ export function BoardsSection({ boards, current, search, counts, onOpen, onRenam
         <Button size="sm" variant="ghost" icon={<Plus />} onClick={onNew}>
           New board…
         </Button>
+        <Button size="sm" variant="ghost" icon={<Workflow />} onClick={onNewFlow} data-testid="new-flow-board">
+          New flow board…
+        </Button>
         <Button size="sm" variant="ghost" icon={<LayoutGrid />} onClick={onAllBoards}>
           All boards…
         </Button>
@@ -122,6 +134,8 @@ interface BoardRowProps {
   index: number;
   current: boolean;
   count: number;
+  /** For a flow board: how many items wait at its Your OK. */
+  held: HeldTally;
   dragging: boolean;
   /** Whether the row can be dragged to reorder: not while a search filters the list. */
   reorderable: boolean;
@@ -141,7 +155,7 @@ interface BoardRowProps {
   onDragEnd(): void;
 }
 
-function BoardRow({ board, index, current, count, dragging, reorderable, over, onOpen, onRename, onMute, onPause, onSettings, only, onDelete, ...drag }: BoardRowProps) {
+function BoardRow({ board, index, current, count, held, dragging, reorderable, over, onOpen, onRename, onMute, onPause, onSettings, only, onDelete, ...drag }: BoardRowProps) {
   const renaming = useRenaming(board.name, onRename);
   const entries = boardEntries(board, only, { rename: renaming.startSoon, mute: onMute, pause: onPause, settings: onSettings, delete: onDelete });
   const paused = board.pausedAt !== null;
@@ -176,6 +190,12 @@ function BoardRow({ board, index, current, count, dragging, reorderable, over, o
           <BoardDot board={board} />
           <span className="ui-row-name">{name}</span>
           <span className="ui-row-end">
+            {board.kind === 'flow' && (
+              <>
+                {held.count > 0 && <span className="board-menu-held">{heldLine(held)}</span>}
+                <Tag className="board-menu-flow">Flow board</Tag>
+              </>
+            )}
             {paused ? (
               <Tag className="board-menu-paused">
                 <Pause aria-hidden /> Paused

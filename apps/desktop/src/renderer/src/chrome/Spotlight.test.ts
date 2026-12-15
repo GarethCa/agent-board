@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { Surface } from '@agent-board/daemon/window-layout';
-import { enterAsks, opensBeside, shiftOpensTile, type SpotlightPlace } from './Spotlight';
-import type { SpotlightSubject } from './spotlight-results';
+import { enterAsks, opensBeside, pickedKey, shiftOpensTile, type SpotlightPlace } from './Spotlight';
+import type { SpotlightRow, SpotlightSubject } from './spotlight-results';
 
 const agent: SpotlightSubject = { kind: 'agent', agent: { sessionId: 'a' } as Agent };
 const pr: SpotlightSubject = { kind: 'pr', pr: { repo: 'acme/app', number: 7 } } as SpotlightSubject;
@@ -67,5 +67,21 @@ describe('what ↵ on a row asks for, by the keys held', () => {
     expect(enterAsks(agent, inView, held())).toEqual({ open: false, beside: false });
     expect(enterAsks(agent, inView, held({ shiftKey: true }))).toEqual({ open: false, beside: true });
     expect(enterAsks(zone, inView, held({ shiftKey: true }))).toEqual({ open: false, beside: false });
+  });
+});
+
+describe('what a pick counts under, for picks to rise among matches as good', () => {
+  const row = (key: string, subject: SpotlightSubject): SpotlightRow => ({ key, subject, name: 'Docs', sub: '', marks: [] });
+
+  it('counts a session under its row in the list, picked from that row or from its window\'s', () => {
+    expect(pickedKey(row('agent:a', agent), undefined)).toBe('agent:a');
+    expect(pickedKey(row('window:a', agent), undefined)).toBe('agent:a');
+    expect(pickedKey(row('window:sh', { kind: 'shell', shell: { id: 'sh' } } as SpotlightSubject), undefined)).toBe('shell:sh');
+    expect(pickedKey(row('setting:tidying', { kind: 'setting', pane: 'board.tidying' }), undefined)).toBe('setting:tidying');
+  });
+
+  it('counts nothing for the view already shown, which picking only closes', () => {
+    expect(pickedKey(row('window:a', agent), 'agent:a')).toBeUndefined();
+    expect(pickedKey(row('agent:a', agent), 'agent:a')).toBeUndefined();
   });
 });

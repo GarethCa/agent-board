@@ -428,7 +428,8 @@ export function createIntakeDeciders(options: { history: IntakeHistory; now: () 
     decide: (node, item, { flow, signal }) =>
       scriptOf(node) === undefined ? decideBuiltin(node, item, flow, options.history, options.now()) : decideScript(node, item, flow, { signal }),
   };
-  return { rule, function: fn, ...(options.quickAgent === undefined ? {} : { quickAgent: createQuickAgentDecider(options.quickAgent) }) };
+  // A router reads its rows as a rule does: first match first, else its otherwise row.
+  return { rule, router: rule, function: fn, ...(options.quickAgent === undefined ? {} : { quickAgent: createQuickAgentDecider(options.quickAgent) }) };
 }
 
 /** What the instruction check's hold says, tagged, as the user sees it at Your OK. */
@@ -442,7 +443,7 @@ const hasInstructionCheck = (graph: IntakeGraph) => graph.nodes.some(isInstructi
 /** Whether every item from `source` meets Looks like instructions? first, and a hit is held for the user. */
 function checkedFirst(graph: IntakeGraph, source: IntakeSource): boolean {
   const first = graph.nodes.find((node) => node.id === source.next);
-  if (first === undefined || first.kind === 'outcome' || !isInstructionCheck(first)) return false;
+  if (first === undefined || first.kind === 'outcome' || first.kind === 'limit' || !isInstructionCheck(first)) return false;
   const yes = graph.nodes.find((node) => node.id === first.next.yes);
   return yes?.kind === 'outcome' && yes.outcome === 'hold';
 }

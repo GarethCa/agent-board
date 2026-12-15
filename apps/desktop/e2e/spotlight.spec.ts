@@ -150,6 +150,9 @@ test('⌘K on the board finds an agent by part of its name and flies to its tile
     // Shown, not opened.
     await expect(sessionWindow(window)).toHaveCount(0);
     await expect(window.getByTestId('expanded-tile')).toHaveCount(0);
+    // The pick is counted under the agent's session, to lift it among matches as good next time.
+    const picks = await window.evaluate(() => JSON.parse(localStorage.getItem('spotlight-picks') ?? '[]') as [string, { count: number }][]);
+    expect(picks.map(([key, { count }]) => [key.split(':')[0], count])).toEqual([['agent', 1]]);
 
     // With reduced motion it jumps there instead, in one step.
     await window.emulateMedia({ reducedMotion: 'reduce' });
@@ -169,6 +172,61 @@ test('⌘K on the board finds an agent by part of its name and flies to its tile
     await window.keyboard.type('tidy');
     await window.keyboard.press(windowKey('Enter'));
     await expect(sessionWindow(window).getByRole('heading')).toHaveText('Tidy the docs');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('⌘K finds agents by what was said in their chats: ⇥ steps through an agent’s messages, and ⌘↵ opens its chat at the one shown', async () => {
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, env);
+  await listFinishedTurns(window);
+  try {
+    await twoAgents(app, window, repo);
+    const rows = spotlight(window).getByTestId('spotlight-row');
+    // Each said it would run the test suite, then ran it: two messages each, found once their turns end and are read.
+    await expect(async () => {
+      if ((await spotlight(window).count()) === 0) await window.keyboard.press(windowKey('k'));
+      await field(window).fill('');
+      await field(window).fill('suite');
+      await expect(rows).toHaveCount(2, { timeout: 1_000 });
+    }).toPass({ timeout: TURN_MS });
+    // Neither name says it: each row is its chat, with the words around the latest message and how long ago it was said.
+    const first = rows.first();
+    const label = first.getByTestId('spotlight-snippet').locator('[data-field="chat"]');
+    await expect(label).toHaveText(/^chat · /);
+    await expect(rows.nth(1).getByTestId('spotlight-snippet').locator('[data-field="chat"]')).toHaveCount(1);
+    const count = first.getByTestId('spotlight-hit-count');
+    await expect(count).toHaveText('1/2 ⇥');
+    await expect(spotlight(window)).toContainText('next hit');
+
+    // ⇥ shows the next message found, ⇧⇥ the one before.
+    const said = first.getByTestId('spotlight-snippet');
+    const latest = await said.textContent();
+    await window.keyboard.press('Tab');
+    await expect(count).toHaveText('2/2 ⇥');
+    await expect(said).not.toHaveText(latest!);
+    await window.keyboard.press('Shift+Tab');
+    await expect(count).toHaveText('1/2 ⇥');
+    await window.keyboard.press('Tab');
+    await expect(count).toHaveText('2/2 ⇥');
+    await expect(field(window)).toBeFocused();
+    // The older of the two: what it said before it ran the tests, not the call that ran them.
+    await expect(said).toContainText('test suite first');
+
+    // ⌘↵ opens that agent's window on its chat, at the message shown, flashed.
+    const name = (await first.locator('.spotlight-name').textContent())!;
+    await window.keyboard.press(windowKey('Enter'));
+    await expect(spotlight(window)).toHaveCount(0);
+    await expect(sessionWindow(window).getByRole('heading')).toHaveText(name);
+    const chat = sessionWindow(window).getByTestId('chat-view');
+    await expect(chat).toBeVisible();
+    await expect(chat.locator('[data-chat-jumped]')).toHaveCount(1);
+    // That message itself, though the later call holds the word too.
+    await expect(chat.locator('[data-chat-jumped]')).toContainText('run the test suite first');
   } finally {
     await app.close();
     await removeDataDir(dataDir);

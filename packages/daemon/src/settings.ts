@@ -44,6 +44,7 @@ const DEFAULT_SETTINGS: DaemonSettings = {
   clusterLayout: 'islands',
   keepWebLogins: true,
   placeDocTiles: false,
+  searchChats: true,
   defaultEffort: null,
   roleEfforts: {},
   boardToolsOnly: [],
@@ -54,7 +55,7 @@ const DEFAULT_SETTINGS: DaemonSettings = {
 };
 
 /** The settings that are switches. */
-const SWITCHES = ['clickableLinks', 'agentsRest', 'notifications', 'notifyInFront', 'alertBanners', 'keepWebLogins', 'placeDocTiles'] as const;
+const SWITCHES = ['clickableLinks', 'agentsRest', 'notifications', 'notifyInFront', 'alertBanners', 'keepWebLogins', 'placeDocTiles', 'searchChats'] as const;
 
 export interface SettingsHost {
   get(): DaemonSettings;

@@ -197,6 +197,31 @@ describe('a GitHub source', () => {
     expect(store.logLines(flow.id, 1)[0]!.detail).toBe('GitHub issues reads again');
   });
 
+  it('says since when a source keeps failing to read, until it reads again', async () => {
+    const path = 'repos/acme/app/issues?state=all&sort=created&direction=desc&per_page=100&page=1';
+    const refuse: Record<string, string> = { [path]: 'gh: Bad credentials (HTTP 401)' };
+    const gh = replayGhApi(JSON.parse(readFileSync(RECORDED_GH_NEW_ISSUES, 'utf8')) as Record<string, unknown>, refuse);
+    const flow = store.create('fb', 'Inbox', graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
+    const { polls } = await poller({ gh });
+    // Its first read only finds where to start, which asks for the newest issue alone.
+    await polls.tick();
+    minutes(10);
+    for (let read = 0; read < 3; read++) {
+      await polls.tick();
+      minutes(10);
+    }
+    expect(polls.failing(flow.id, 3)).toEqual([{ sourceId: 'gh', error: expect.stringMatching(/401/), failures: 3, since: Date.parse('2026-12-02T09:10:00Z') }]);
+    expect(polls.failing(flow.id, 4)).toEqual([]);
+
+    // A source failing from before its start was kept is taken as failing since its last read.
+    db.exec('UPDATE intake_poll_cursors SET failing_since = NULL');
+    expect(polls.failing(flow.id, 3)[0]!.since).toBe(Date.parse('2026-12-02T09:30:00Z'));
+
+    delete refuse[path];
+    await polls.tick();
+    expect(polls.failing(flow.id, 1)).toEqual([]);
+  });
+
   it('says why a source it cannot read is wrong, without asking GitHub, and reads it as soon as it is put right', async () => {
     const flow = store.create('fb', 'Inbox', graphOf(github({ repos: ['not a repo'] })), { kind: 'user' });
     const { polls, gh } = await poller();
@@ -209,6 +234,27 @@ describe('a GitHub source', () => {
     await polls.tick();
     expect(gh.calls).toHaveLength(1);
     expect(polls.handlers['intake.poll']({ flowId: flow.id, sourceId: 'gh' }, undefined)).toMatchObject({ error: null, cursors: [{ scope: 'acme/app', after: '#40' }] });
+  });
+
+  it('drops the old error once its config changes, so its first read after is not taken for a config it cannot use', async () => {
+    const flow = store.create('fb', 'Inbox', graphOf(github({ repos: ['not a repo'] })), { kind: 'user' });
+    const recorded = replayGhApi(RECORDED_GH_NEW_ISSUES);
+    const during: unknown[] = [];
+    const { polls } = await poller({
+      gh: {
+        ...recorded,
+        run: (...args: Parameters<typeof recorded.run>) => {
+          during.push(polls.failing(flow.id, 3));
+          return recorded.run(...args);
+        },
+      },
+    });
+    await polls.tick();
+    expect(polls.failing(flow.id, 3)).toMatchObject([{ sourceId: 'gh', failures: 0 }]);
+
+    store.save(flow.id, flow.version, flow.name, graphOf(github({ repos: ['acme/app'] })), { kind: 'user' });
+    await polls.tick();
+    expect(during).toEqual([[]]);
   });
 });
 
@@ -323,11 +369,14 @@ describe('a Linear source', () => {
     minutes(1);
     await polls.tick();
     expect(pollOf(polls, flow.id).nextAt).toBe('2026-12-02T09:02:00.000Z');
+    // It cannot read at all, so it fails from its first read, counting no failures.
+    expect(polls.failing(flow.id, 3)).toEqual([{ sourceId: 'lin', error: expect.stringMatching(/no Linear API key/), failures: 0, since: Date.parse('2026-12-02T09:00:00Z') }]);
     await credentials.set('linear', 'lin_api_test');
     minutes(1);
     await polls.tick();
     expect(linearCalls()).toBe(1);
     expect(pollOf(polls, flow.id).error).toBeNull();
+    expect(polls.failing(flow.id, 1)).toEqual([]);
   });
 });
 

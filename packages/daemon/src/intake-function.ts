@@ -385,7 +385,7 @@ export function stampScripts(
 
 /** A decider's answers, in a form two can be compared by. */
 const answersOf = (node: IntakeGraph['nodes'][number]) =>
-  'next' in node ? Object.keys(node.next).sort().join('\n') : '';
+  node.kind === 'outcome' || node.kind === 'limit' ? '' : Object.keys(node.next).sort().join('\n');
 
 /**
  * The ids of `before`'s script steps that the user wrote and `graph` overwrites: changes the script of, takes out
@@ -464,7 +464,7 @@ export async function tryScripts(
   const now = new Map(flow.graph.nodes.map((node) => [node.id, node]));
   const proposed: IntakeFlow = { ...flow, graph };
   const changes: IntakeScriptChange[] = [];
-  for (const node of graph.nodes.filter((each) => each.kind !== 'outcome')) {
+  for (const node of graph.nodes.filter((each) => each.kind !== 'outcome' && each.kind !== 'limit')) {
     const script = scriptOf(node);
     if (script === undefined) continue;
     const was = now.get(node.id);

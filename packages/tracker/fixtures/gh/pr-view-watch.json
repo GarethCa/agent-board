@@ -1,6 +1,12 @@
 {
- "_about": "gh pr view 648 --repo acme/app --json number,url,state,isDraft,mergeable,mergeStateStatus,reviewDecision,reviews,comments,statusCheckRollup, as gh 2.x answers it, at each stage of one pull request. The signed-in user is octocat.",
+ "_about": "gh pr view 648 --repo acme/app --json number,url,state,isDraft,mergeable,mergeStateStatus,reviewDecision,reviews,comments,statusCheckRollup,author,headRefOid,commits, as gh 2.x answers it, at each stage of one pull request. The signed-in user is octocat.",
  "review-requested": {
+  "author": {
+   "id": "MDQ6VXNlcjU4MzIzMQ==",
+   "is_bot": false,
+   "login": "octocat",
+   "name": "The Octocat"
+  },
   "comments": [
    {
     "author": {
@@ -19,6 +25,24 @@
     "viewerDidAuthor": false
    }
   ],
+  "commits": [
+   {
+    "authoredDate": "2026-11-14T10:00:00Z",
+    "authors": [
+     {
+      "email": "octocat@example.com",
+      "id": "MDQ6VXNlcjU4MzIzMQ==",
+      "login": "octocat",
+      "name": "The Octocat"
+     }
+    ],
+    "committedDate": "2026-11-14T10:00:00Z",
+    "messageBody": "",
+    "messageHeadline": "Cap the retry backoff",
+    "oid": "5f0c1e2a9b8d7c6e5f4a3b2c1d0e9f8a7b6c5d4e"
+   }
+  ],
+  "headRefOid": "5f0c1e2a9b8d7c6e5f4a3b2c1d0e9f8a7b6c5d4e",
   "isDraft": false,
   "mergeStateStatus": "BLOCKED",
   "mergeable": "MERGEABLE",
@@ -83,6 +107,12 @@
   "url": "https://github.com/acme/app/pull/648"
  },
  "changes-requested": {
+  "author": {
+   "id": "MDQ6VXNlcjU4MzIzMQ==",
+   "is_bot": false,
+   "login": "octocat",
+   "name": "The Octocat"
+  },
   "comments": [
    {
     "author": {
@@ -116,6 +146,24 @@
     "viewerDidAuthor": false
    }
   ],
+  "commits": [
+   {
+    "authoredDate": "2026-11-14T10:00:00Z",
+    "authors": [
+     {
+      "email": "octocat@example.com",
+      "id": "MDQ6VXNlcjU4MzIzMQ==",
+      "login": "octocat",
+      "name": "The Octocat"
+     }
+    ],
+    "committedDate": "2026-11-14T10:00:00Z",
+    "messageBody": "",
+    "messageHeadline": "Cap the retry backoff",
+    "oid": "5f0c1e2a9b8d7c6e5f4a3b2c1d0e9f8a7b6c5d4e"
+   }
+  ],
+  "headRefOid": "5f0c1e2a9b8d7c6e5f4a3b2c1d0e9f8a7b6c5d4e",
   "isDraft": false,
   "mergeStateStatus": "BLOCKED",
   "mergeable": "MERGEABLE",
@@ -210,6 +258,12 @@
   "url": "https://github.com/acme/app/pull/648"
  },
  "approved": {
+  "author": {
+   "id": "MDQ6VXNlcjU4MzIzMQ==",
+   "is_bot": false,
+   "login": "octocat",
+   "name": "The Octocat"
+  },
   "comments": [
    {
     "author": {
@@ -243,6 +297,39 @@
     "viewerDidAuthor": false
    }
   ],
+  "commits": [
+   {
+    "authoredDate": "2026-11-14T10:00:00Z",
+    "authors": [
+     {
+      "email": "octocat@example.com",
+      "id": "MDQ6VXNlcjU4MzIzMQ==",
+      "login": "octocat",
+      "name": "The Octocat"
+     }
+    ],
+    "committedDate": "2026-11-14T10:00:00Z",
+    "messageBody": "",
+    "messageHeadline": "Cap the retry backoff",
+    "oid": "5f0c1e2a9b8d7c6e5f4a3b2c1d0e9f8a7b6c5d4e"
+   },
+   {
+    "authoredDate": "2026-11-14T11:30:00Z",
+    "authors": [
+     {
+      "email": "octocat@example.com",
+      "id": "MDQ6VXNlcjU4MzIzMQ==",
+      "login": "octocat",
+      "name": "The Octocat"
+     }
+    ],
+    "committedDate": "2026-11-14T11:30:00Z",
+    "messageBody": "",
+    "messageHeadline": "Name the cap in the settings",
+    "oid": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b"
+   }
+  ],
+  "headRefOid": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b",
   "isDraft": false,
   "mergeStateStatus": "CLEAN",
   "mergeable": "MERGEABLE",
@@ -362,6 +449,12 @@
   "url": "https://github.com/acme/app/pull/648"
  },
  "conflicting": {
+  "author": {
+   "id": "MDQ6VXNlcjU4MzIzMQ==",
+   "is_bot": false,
+   "login": "octocat",
+   "name": "The Octocat"
+  },
   "comments": [
    {
     "author": {
@@ -395,6 +488,39 @@
     "viewerDidAuthor": false
    }
   ],
+  "commits": [
+   {
+    "authoredDate": "2026-11-14T10:00:00Z",
+    "authors": [
+     {
+      "email": "octocat@example.com",
+      "id": "MDQ6VXNlcjU4MzIzMQ==",
+      "login": "octocat",
+      "name": "The Octocat"
+     }
+    ],
+    "committedDate": "2026-11-14T10:00:00Z",
+    "messageBody": "",
+    "messageHeadline": "Cap the retry backoff",
+    "oid": "5f0c1e2a9b8d7c6e5f4a3b2c1d0e9f8a7b6c5d4e"
+   },
+   {
+    "authoredDate": "2026-11-14T11:30:00Z",
+    "authors": [
+     {
+      "email": "octocat@example.com",
+      "id": "MDQ6VXNlcjU4MzIzMQ==",
+      "login": "octocat",
+      "name": "The Octocat"
+     }
+    ],
+    "committedDate": "2026-11-14T11:30:00Z",
+    "messageBody": "",
+    "messageHeadline": "Name the cap in the settings",
+    "oid": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b"
+   }
+  ],
+  "headRefOid": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b",
   "isDraft": false,
   "mergeStateStatus": "DIRTY",
   "mergeable": "CONFLICTING",
@@ -514,6 +640,12 @@
   "url": "https://github.com/acme/app/pull/648"
  },
  "merged": {
+  "author": {
+   "id": "MDQ6VXNlcjU4MzIzMQ==",
+   "is_bot": false,
+   "login": "octocat",
+   "name": "The Octocat"
+  },
   "comments": [
    {
     "author": {
@@ -547,6 +679,39 @@
     "viewerDidAuthor": false
    }
   ],
+  "commits": [
+   {
+    "authoredDate": "2026-11-14T10:00:00Z",
+    "authors": [
+     {
+      "email": "octocat@example.com",
+      "id": "MDQ6VXNlcjU4MzIzMQ==",
+      "login": "octocat",
+      "name": "The Octocat"
+     }
+    ],
+    "committedDate": "2026-11-14T10:00:00Z",
+    "messageBody": "",
+    "messageHeadline": "Cap the retry backoff",
+    "oid": "5f0c1e2a9b8d7c6e5f4a3b2c1d0e9f8a7b6c5d4e"
+   },
+   {
+    "authoredDate": "2026-11-14T11:30:00Z",
+    "authors": [
+     {
+      "email": "octocat@example.com",
+      "id": "MDQ6VXNlcjU4MzIzMQ==",
+      "login": "octocat",
+      "name": "The Octocat"
+     }
+    ],
+    "committedDate": "2026-11-14T11:30:00Z",
+    "messageBody": "",
+    "messageHeadline": "Name the cap in the settings",
+    "oid": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b"
+   }
+  ],
+  "headRefOid": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b",
   "isDraft": false,
   "mergeStateStatus": "UNKNOWN",
   "mergeable": "UNKNOWN",

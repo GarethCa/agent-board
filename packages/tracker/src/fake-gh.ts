@@ -340,8 +340,15 @@ function issueJson(issue: FakeGitHubIssue) {
 
 /** Whether the pull request holds a commit `sha` names (7 characters or more of it), as GitHub's search finds one. */
 function holdsCommit(pr: FakeGitHubPullRequest, sha: string): boolean {
-  const commits = [...(pr.commits ?? []), ...(pr.headRefOid === undefined ? [] : [pr.headRefOid])];
-  return sha.length >= 7 && commits.some((commit) => commit.startsWith(sha.toLowerCase()));
+  return sha.length >= 7 && commitsOf(pr).some((commit) => commit.oid.startsWith(sha.toLowerCase()));
+}
+
+/** The commits it holds, oldest first, its head last. */
+function commitsOf(pr: FakeGitHubPullRequest): { oid: string; headline: string; at: string; by: string }[] {
+  type Commit = { oid: string; headline?: string; at?: string; by?: string };
+  const commits: Commit[] = (pr.commits ?? []).map((commit) => (typeof commit === 'string' ? { oid: commit } : commit));
+  const head: Commit[] = pr.headRefOid === undefined || commits.at(-1)?.oid === pr.headRefOid ? [] : [{ oid: pr.headRefOid }];
+  return [...commits, ...head].map(({ oid, headline = '', at = '', by = '' }) => ({ oid, headline, at, by }));
 }
 
 /** A pull request as `gh pr view --json` and `gh pr list --json` give it. */
@@ -353,6 +360,13 @@ function pullRequestJson(pr: FakeGitHubPullRequest) {
     labels: [],
     url: `https://github.com/${pr.repo}/pull/${pr.number}`,
     author: { login: author },
+    // gh gives the first 100 commits.
+    commits: commitsOf(pr).slice(0, 100).map((commit) => ({
+      oid: commit.oid,
+      messageHeadline: commit.headline,
+      committedDate: commit.at,
+      authors: commit.by === '' ? [] : [{ login: commit.by }],
+    })),
     baseRefName: pr.baseRefName ?? 'main',
     mergeable: pr.mergeable ?? 'MERGEABLE',
     mergeStateStatus: pr.mergeStateStatus ?? 'CLEAN',

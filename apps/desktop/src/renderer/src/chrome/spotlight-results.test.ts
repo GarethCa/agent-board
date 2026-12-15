@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Agent, Board, BoardItem, OpenPullRequest, Shell, Zone } from '@agent-board/daemon/protocol';
-import { boardOfSubject, BOARDS_GROUP, fuzzyMatch, pullRequestsNote, RECENT_LIMIT, SETTINGS_LIMIT, CREWS_GROUP, FILTERS_GROUP, newAgentLeads, parseFilters, sideBySide, spotlightGroups, spotlightStep, type SpotlightRow } from './spotlight-results';
+import type { Agent, Board, BoardItem, ChatSearchHit, ChatSearchResult, OpenPullRequest, Shell, Zone } from '@agent-board/daemon/protocol';
+import { boardOfSubject, BOARDS_GROUP, foldedKeeping, fuzzyMatch, pullRequestsNote, RECENT_LIMIT, SETTINGS_LIMIT, CREWS_GROUP, FILTERS_GROUP, newAgentLeads, parseFilters, sideBySide, spotlightGroups, spotlightStep, stillFound, type SpotlightPick, type SpotlightRow } from './spotlight-results';
 import type { ReviewedPullRequest } from '../review/reviews';
 
 const zone = (id: string, name: string): Zone => ({ id, name, color: '#3b5bdb' }) as Zone;
@@ -176,13 +176,20 @@ describe('ranking a match by the field it is in', () => {
     desc: agent('B', { purpose: 'overview window' }),
     branch: agent('C', { branch: 'overview-x' }),
     prTitle: agent('D', { pullRequests: [pr(9, 'overview later')] }),
+    role: agent('R', { role: 'custom', roleName: 'overview designer' }),
     status: agent('E', { status: { summary: 'overview next' } as Agent['status'] }),
     said: agent('F', { lastMessage: 'overview done' }),
   };
 
-  it('ranks the name, then the issue, description, branch, PR title, status line and what it said', () => {
-    const shuffled = [holding.said, holding.prTitle, holding.branch, holding.name, holding.status, holding.desc, holding.issue];
-    expect(names(only('overview', shuffled))).toEqual(['Overview', 'A', 'B', 'C', 'D', 'E', 'F']);
+  it('ranks the name, then the issue, description, branch, PR title, role, status line and what it said', () => {
+    const shuffled = [holding.said, holding.prTitle, holding.role, holding.branch, holding.name, holding.status, holding.desc, holding.issue];
+    expect(names(only('overview', shuffled))).toEqual(['Overview', 'A', 'B', 'C', 'D', 'R', 'E', 'F']);
+  });
+
+  it('finds an agent by its role, a custom one by its name, with the role as the snippet', () => {
+    const rows = only('reviewer', [agent('Tidy'), agent('Check 12', { role: 'follow-up-reviewer' })]);
+    expect(rows.map((row) => [row.name, row.snippet])).toEqual([['Check 12', { label: 'role', text: 'Follow-up reviewer', marks: [10, 11, 12, 13, 14, 15, 16, 17] }]]);
+    expect(names(only('designer', [agent('Tidy', { role: 'custom', roleName: 'designer' })]))).toEqual(['Tidy']);
   });
 
   it('ranks a PR number with the issue, above the description', () => {
@@ -367,6 +374,15 @@ describe('spotlightGroups and windows', () => {
     expect(names(byBranch[0]!.rows)).toEqual(['Docs']);
   });
 
+  it('finds a window by each word of its name, in any order; one found only by a typo stays in the list below', () => {
+    const titled = [{ kind: 'session' as const, id: 's-rev', title: 'ENG-1265 review', placement: 'docked' as const }];
+    const groups = (query: string) => spotlightGroups(query, { ...sources, agents: [agent('ENG-1265 review', { sessionId: 's-rev' }), agent('Reveiw notes')], windows: titled });
+    const found = (query: string) => groups(query).find((group) => group.label === 'Windows')?.rows ?? [];
+    expect(found('rvw 1265').map((row) => row.marks)).toEqual([[4, 5, 6, 7, 9, 11, 14]]);
+    expect(found('reveiw')).toEqual([]);
+    expect(names(groups('reveiw').flatMap((group) => group.rows))).toEqual(['Reveiw notes', 'ENG-1265 review']);
+  });
+
   it('lists the window of the session the view shows last, so ↵ lands on another', () => {
     const [group] = spotlightGroups('', { ...sources, current: 's-docs' });
     expect(names(group!.rows)).toEqual(['API', 'Docs']);
@@ -450,6 +466,133 @@ describe('spotlightGroups and actions', () => {
   });
 });
 
+describe('fuzzy finding once something is typed', () => {
+  it('matches each word on its own, in any order, initials and missing letters too', () => {
+    const rows = only('rvw 1265', [agent('Docs pass'), agent('ENG-1265 review'), agent('Review 1270')]);
+    expect(names(rows)).toEqual(['ENG-1265 review']);
+    expect(rows[0]!.marks).toEqual([4, 5, 6, 7, 9, 11, 14]);
+  });
+
+  it('finds a name with a typo in it, below names whose letters are all there', () => {
+    expect(names(only('simualtor', [agent('Simulator tile'), agent('Settings')]))).toEqual(['Simulator tile']);
+    expect(names(only('rveiew', [agent('Review 1270'), agent('Rev overview')]))).toEqual(['Rev overview', 'Review 1270']);
+  });
+
+  it('takes no one-letter word into account beside a longer one, as nearly every row has that letter somewhere', () => {
+    expect(only('a docs', [agent('Docs pass')])[0]!.marks).toEqual([0, 1, 2, 3]);
+  });
+
+  it('shows the snippet of the field the words matched best in when they matched in different fields', () => {
+    const [row] = only('login billing', [agent('Alpha', { branch: 'feat/login', purpose: 'Fix billing' })]);
+    expect(row!.snippet).toEqual({ label: 'desc', text: 'Fix billing', marks: [4, 5, 6, 7, 8, 9, 10] });
+  });
+
+  it('marks the name the same in a filtered list as in the whole list, when a field matched better', () => {
+    const revise = agent('Revise', { purpose: 'rvs', zoneId: 'z2' });
+    expect(only('rvs', [revise])[0]!.marks).toEqual([0, 2, 4]);
+    expect(only('zone:website rvs', [revise])[0]!.marks).toEqual([0, 2, 4]);
+  });
+
+  it('finds a name by the start of each of its words', () => {
+    expect(names(only('sim tile', [agent('Settings'), agent('Simulator tile'), agent('Tile simplifier')]))).toEqual(['Simulator tile', 'Tile simplifier']);
+  });
+});
+
+describe('ranking matches as good as each other', () => {
+  const now = Date.parse('2026-12-14T09:00:00.000Z');
+  const day = 24 * 60 * 60 * 1000;
+  const ranked = (query: string, agents: Agent[], picks: ReadonlyMap<string, SpotlightPick>) => names(spotlightGroups(query, { agents, shells: [], zones, shows: 'turns', picks, now })[0]?.rows ?? []);
+
+  it('puts the one picked in ⌘K most recently first, then the one picked most often', () => {
+    const agents = [agent('Docs pass'), agent('Docs tidy'), agent('Docs fix')];
+    expect(ranked('docs', agents, new Map())).toEqual(['Docs fix', 'Docs pass', 'Docs tidy']);
+    const picks = new Map([['agent:s-Docs tidy', { count: 1, last: now - 60_000 }], ['agent:s-Docs pass', { count: 1, last: now - 3 * day }]]);
+    expect(ranked('docs', agents, picks)).toEqual(['Docs tidy', 'Docs pass', 'Docs fix']);
+    const often = new Map([['agent:s-Docs pass', { count: 9, last: now - 30 * day }], ['agent:s-Docs fix', { count: 1, last: now - 30 * day }]]);
+    expect(ranked('docs', agents, often)).toEqual(['Docs pass', 'Docs fix', 'Docs tidy']);
+  });
+
+  it('puts an agent that needs you before one that doesn’t', () => {
+    const asking = agent('Docs tidy', { state: 'waiting', ask: { question: 'Approve the push?' } as Agent['ask'] });
+    expect(ranked('docs', [agent('Docs pass'), asking], new Map())).toEqual(['Docs tidy', 'Docs pass']);
+  });
+
+  it('never lifts a match outside the name above the same match in a name, however often it was picked', () => {
+    const byIssue = agent('Tidy', { issue: { id: 'ENG-1265', title: 'Overview' } as Agent['issue'], state: 'waiting', ask: { question: 'Go?' } as Agent['ask'] });
+    const picks = new Map([['agent:s-Tidy', { count: 50, last: now }]]);
+    expect(ranked('eng', [byIssue, agent('Engine')], picks)).toEqual(['Engine', 'Tidy']);
+  });
+
+  it('never lifts scattered letters above a run of them, however often picked', () => {
+    const scattered = agent('Grand estate', { state: 'waiting', ask: { question: 'Go?' } as Agent['ask'] });
+    const picks = new Map([['agent:s-Grand estate', { count: 50, last: now }]]);
+    expect(ranked('gate', [scattered, agent('A long way into the text to navigate')], picks)).toEqual(['A long way into the text to navigate', 'Grand estate']);
+  });
+
+  it('lifts the actions picked often', () => {
+    const sources = { agents: [], shells: [], zones, shows: 'turns' as const, canStartAgent: true, simplified: true, boards: [{ id: 'b1', name: 'Main' } as Board], board: 'b1', now };
+    const actions = (picks: ReadonlyMap<string, SpotlightPick>) => names(spotlightGroups('new', { ...sources, picks }).find((group) => group.label === 'Actions')?.rows ?? []);
+    expect(actions(new Map())).toEqual(['New agent', 'New board…']);
+    expect(actions(new Map([['action:newBoard', { count: 4, last: now - 10 * day }]]))).toEqual(['New board…', 'New agent']);
+  });
+});
+
+describe('a board of many agents', () => {
+  // Agents write curly quotes, dashes and ellipses, so the lines aren't plain ASCII.
+  const said = 'Looked at the flaky retry in the gate — it’s the kernel panic on the simulator; the review is next, then the docs pass… '.repeat(4);
+  const many = Array.from({ length: 300 }, (_, n) =>
+    agent(`ENG-${1000 + n} ${n % 7 === 0 ? 'review' : 'build'}`, {
+      lastMessage: said,
+      status: { summary: said } as Agent['status'],
+      purpose: 'Making the switcher find things by what they are for',
+      issue: { id: `ENG-${1000 + n}`, title: 'An issue' } as Agent['issue'],
+      role: 'implementer',
+    }),
+  );
+
+  // About 10 ms at worst on a laptop: the bound leaves room for a busy machine, and still catches a search gone slow.
+  it('ranks 300 agents with long lines well inside the time between one key and the next', () => {
+    for (const query of ['r', 'rvw 1265', 'simualtor', 'kernel panic', 'zzzzzz', 'qqqqq wwwww eeeee']) {
+      spotlightGroups(query, { agents: many, shells: [], zones, shows: 'turns' });
+      const started = performance.now();
+      spotlightGroups(query, { agents: many, shells: [], zones, shows: 'turns' });
+      expect(performance.now() - started, query).toBeLessThan(50);
+    }
+  });
+
+  it('ranks agents whose lines hold curly quotes and dashes as fast as ones in plain ASCII', () => {
+    const ascii = said.replace(/[^\x20-\x7e]/g, '-');
+    const plain = many.map((each) => ({ ...each, lastMessage: ascii, status: { summary: ascii } as Agent['status'] }));
+    const fastest = (agents: Agent[]) => {
+      let best = Infinity;
+      for (let run = 0; run < 5; run += 1) {
+        const started = performance.now();
+        for (const query of ['r', 'zzzzzz', 'qqqqq wwwww eeeee']) spotlightGroups(query, { agents, shells: [], zones, shows: 'turns' });
+        best = Math.min(best, performance.now() - started);
+      }
+      return best;
+    };
+    fastest(plain);
+    fastest(many);
+    // Folding them letter by letter at every key made them 4 to 14 times slower.
+    expect(fastest(many)).toBeLessThan(fastest(plain) * 1.5 + 3);
+  });
+});
+
+describe('foldedKeeping', () => {
+  it('folds a text to lower case without accents, keeping only what is not plain ASCII, to its limit in letters', () => {
+    const fold = foldedKeeping(20);
+    expect(fold('Café — Tile')).toBe('cafe — tile');
+    expect(fold('Plain Tile')).toBe('plain tile');
+    expect(fold.kept()).toBe(11);
+    // A long last message doesn't pile up: what is kept stays within the limit.
+    for (const text of ['Ünïcode line one', 'Ünïcode line two', 'Ünïcode line three']) expect(fold(text)).toBe(text.toLowerCase().replace(/[üï]/g, (ch) => ({ ü: 'u', ï: 'i' })[ch]!));
+    expect(fold.kept()).toBeLessThanOrEqual(20);
+    expect(fold('A message far longer than the limit, with a curly ’ quote')).toBe('a message far longer than the limit, with a curly ’ quote');
+    expect(fold.kept()).toBeLessThanOrEqual(20);
+  });
+});
+
 describe('fuzzyMatch', () => {
   it('matches letters in order, ignoring case, and scores a whole run above scattered letters', () => {
     const run = fuzzyMatch('rev', 'Review 202');
@@ -461,6 +604,58 @@ describe('fuzzyMatch', () => {
 
   it('scores a match at a word’s start above one inside a word', () => {
     expect(fuzzyMatch('view', 'the view')!.score).toBeGreaterThan(fuzzyMatch('view', 'review')!.score);
+  });
+
+  it('ranks the whole text, then its start, a word’s start, initials, a run inside a word, then scattered letters', () => {
+    const scores = ['gate', 'gate fixer', 'the gate', 'go ahead to everyone', 'navigate', 'grand estate'].map((text) => fuzzyMatch('gate', text)!.score);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    expect(new Set(scores).size).toBe(scores.length);
+  });
+
+  it('marks the first letter of each word for initials', () => {
+    expect(fuzzyMatch('ntr', 'Native test runs')?.positions).toEqual([0, 7, 12]);
+  });
+
+  it('takes no initials from prose or a list of other words, where any three letters start some words in order', () => {
+    expect(fuzzyMatch('tid', 'crew prefab team template make new import export duplicate delete', true)).toBeUndefined();
+    const prefabs = spotlightGroups('tid', { agents: [], shells: [], zones: [], shows: 'turns' }).find((group) => group.label === 'Settings')?.rows ?? [];
+    expect(prefabs.map((row) => row.name)).not.toContain('Prefabs');
+  });
+
+  it('forgives one typo in a whole word of four letters or more, below any letters in order, and marks the letters in place', () => {
+    for (const typo of ['simualtor', 'simulater', 'simullator', 'simlator']) expect(fuzzyMatch(typo, 'Simulator tile')?.positions.at(-1), typo).toBe(8);
+    expect(fuzzyMatch('simualtor', 'Simulator tile')?.positions).toEqual([0, 1, 2, 3, 6, 7, 8]);
+    expect(fuzzyMatch('simulater', 'Simulator tile')?.positions).toEqual([0, 1, 2, 3, 4, 5, 6, 8]);
+    expect(fuzzyMatch('simlator', 'Simulator tile')?.positions).toEqual([0, 1, 2, 4, 5, 6, 7, 8]);
+    expect(fuzzyMatch('tset', 'the test')?.positions).toEqual([4, 7]);
+    expect(fuzzyMatch('simualtor', 'Simulator tile')!.score).toBeLessThan(fuzzyMatch('smltr', 'Simulator tile')!.score);
+    expect(fuzzyMatch('teh', 'the gate')).toBeUndefined();
+    expect(fuzzyMatch('simualtor', 'Simulator tile', true)).toBeDefined();
+    expect(fuzzyMatch('tset', 'a test run', true)).toBeUndefined();
+  });
+
+  it('forgives no typo in the start of a word, which most words share a letter or two with', () => {
+    expect(fuzzyMatch('revis', 'Reviews', true)).toBeUndefined();
+  });
+
+  it('forgives no typo in a word\'s first letter, nor a letter changed or dropped in a word of four, which too many short words share', () => {
+    for (const [typo, text] of [['tile', 'Tale'], ['tile', 'File picker'], ['tile', 'Time machine'], ['test', 'Best'], ['test', 'Rest api'], ['test', 'Text tool'], ['docs', 'Dock tidy'], ['docs', 'Dogs'], ['build', 'Guild'], ['tile', 'Tie break'], ['fast', 'Fat client'], ['card', 'Car park']]) expect(fuzzyMatch(typo!, text!), `${typo} in ${text}`).toBeUndefined();
+    expect(fuzzyMatch('tset', 'the test')).toBeDefined();
+    expect(fuzzyMatch('simlator', 'Simulator tile', true)).toBeDefined();
+  });
+
+  it('forgives no typo in a number, so an issue or PR number finds only its own', () => {
+    expect(fuzzyMatch('12345', 'PR #12354', true)).toBeUndefined();
+    expect(fuzzyMatch('1265', 'ENG-1266')).toBeUndefined();
+    const agents = Array.from({ length: 12 }, (_, at) => agent(`Agent ${at}`, { sessionId: `s-${at}`, issue: issue(`ENG-${1260 + at}`, 'Work') }));
+    expect(names(only('1265', agents))).toEqual(['Agent 5']);
+  });
+
+  it('ignores accents, as Settings\' search does, and marks the letter that has one', () => {
+    expect(fuzzyMatch('cafe', 'Café tile')?.positions).toEqual([0, 1, 2, 3]);
+    expect(fuzzyMatch('café', 'Cafe tile')?.positions).toEqual([0, 1, 2, 3]);
+    expect(fuzzyMatch('ops', 'İstanbul ops')?.positions).toEqual([9, 10, 11]);
+    expect(fuzzyMatch('istanbul', 'İstanbul ops')?.positions).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
   });
 
   it('misses letters out of order', () => {
@@ -850,5 +1045,60 @@ describe('boardOfSubject', () => {
     expect(on({ kind: 'item', item: {} as BoardItem, huddle: chat.sessionId }, [chat])).toBe('b2');
     expect(on({ kind: 'setting', pane: 'x' })).toBeUndefined();
     expect(boardOfSubject({ kind: 'agent', agent: chat }, { zones: zonesOn })).toBeUndefined();
+  });
+});
+
+describe('agents found by what was said in their conversations', () => {
+  const NOW = Date.parse('2026-10-01T12:00:00.000Z');
+  const AT = '2026-10-01T10:00:00.000Z';
+  const hit = (text: string, word: string, at: string | null = AT, who = 'agent'): ChatSearchHit => {
+    const from = text.indexOf(word);
+    return { who, at, text, marks: Array.from({ length: word.length }, (_, n) => from + n) };
+  };
+  const found = (...sessions: [string, ...ChatSearchHit[]][]): ChatSearchResult => ({
+    sessions: sessions.map(([sessionId, ...hits]) => ({ sessionId, hits })),
+  });
+  const rowsFor = (query: string, agents: Agent[], chats: ChatSearchResult) => spotlightGroups(query, { agents, shells: [], zones, shows: 'turns', chats, now: NOW }).flatMap((group) => group.rows);
+
+  it('lists them after every match of a name or field, in the order the search found them', () => {
+    const named = agent('Flaky gate');
+    const described = agent('Docs', { purpose: 'Looks at the flaky tests' });
+    const quiet = agent('Quiet');
+    const older = agent('Older');
+    const rows = rowsFor('flaky', [older, quiet, described, named], found(['s-Quiet', hit('the flaky retry again', 'flaky')], ['s-Older', hit('a flaky one', 'flaky')]));
+    expect(names(rows)).toEqual(['Flaky gate', 'Docs', 'Quiet', 'Older']);
+    expect(rows[2]!.snippet).toEqual({ label: 'chat', text: 'the flaky retry again', marks: [4, 5, 6, 7, 8], ago: '2 h', messageAt: AT });
+  });
+
+  it('lists an agent matched otherwise once, without its conversation', () => {
+    const named = agent('Flaky gate');
+    const rows = rowsFor('flaky', [named], found(['s-Flaky gate', hit('flaky', 'flaky')]));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.hits).toBeUndefined();
+    expect(rows[0]!.snippet).toBeUndefined();
+  });
+
+  it('keeps every message of an agent, the first as its snippet, for ⇥ to step through', () => {
+    const rows = rowsFor('retry', [agent('Gate')], found(['s-Gate', hit('a retry here', 'retry', AT, 'you'), hit('one more retry', 'retry', null)]));
+    expect(rows[0]!.hits).toEqual([
+      { label: 'chat', text: 'a retry here', marks: [2, 3, 4, 5, 6], who: 'you', ago: '2 h', messageAt: AT },
+      { label: 'chat', text: 'one more retry', marks: [9, 10, 11, 12, 13] },
+    ]);
+    expect(rows[0]!.snippet).toEqual(rows[0]!.hits![0]);
+  });
+
+  it('leaves out a match in an agent that is not listed here', () => {
+    expect(rowsFor('retry', [agent('Gate')], found(['s-Gone', hit('a retry', 'retry')]))).toEqual([]);
+  });
+
+  it('keeps, while the next search runs, what the last found that holds the words still, unmarked', () => {
+    const last = found(['s-Gate', hit('the flaky retry', 'flaky'), hit('a flaky gate', 'flaky')], ['s-Docs', hit('flaky docs', 'flaky')]);
+    expect(stillFound(last, 'flaky ret')).toEqual(found(['s-Gate', { ...hit('the flaky retry', 'flaky'), marks: [] }]));
+    expect(stillFound(last, 'FLAKY')).toEqual({ sessions: last.sessions.map((session) => ({ ...session, hits: session.hits.map((each) => ({ ...each, marks: [] })) })) });
+  });
+
+  it('lists them under a typo match of another agent, however weak', () => {
+    const rows = rowsFor('retyr', [agent('Retry'), agent('Gate')], found(['s-Gate', hit('retyr', 'retyr')]));
+    expect(names(rows)).toEqual(['Retry', 'Gate']);
   });
 });

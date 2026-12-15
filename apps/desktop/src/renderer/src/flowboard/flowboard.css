@@ -1,0 +1,957 @@
+/*
+ * A flow board: its flows as lanes on one whiteboard, over the board while it is shown. Each lane's colour is
+ * `--lane-color`, set on its band, its steps, its lines and its chip; everything else is the theme's.
+ */
+.flow-board {
+  position: absolute;
+  inset: 0;
+  z-index: var(--layer-level);
+  display: flex;
+  background: var(--surface);
+}
+
+.flow-board-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.flow-board-defs marker path {
+  fill: var(--muted);
+}
+
+/* The bar along the top: the board's kind, what waits at Your OK, a chip per lane; while edited, its toolbar. */
+.flow-board-bar {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.flow-board-head {
+  box-sizing: border-box;
+  height: 100%;
+  gap: var(--space-1-5);
+  padding: 0 var(--space-1-5) 0 var(--space-1);
+}
+
+.flow-board-tag svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.flow-board-held {
+  color: var(--warning-ink);
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.flow-board-held[data-quiet] {
+  color: var(--muted);
+  font-weight: var(--weight-regular);
+}
+
+.flow-board-lane-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-0-5) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.flow-board-lane-chip:hover {
+  border-color: var(--lane-color);
+}
+
+.flow-board-lane-dot {
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--lane-color);
+}
+
+.flow-board-lane-paused {
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+/* A lane: a soft band in its flow's colour, its name along the top. */
+.flow-board-lane {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--lane-color) 35%, transparent);
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--lane-color) 6%, transparent);
+}
+
+.flow-board-lane[data-paused] {
+  border-style: dashed;
+}
+
+.flow-board-lane-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  color: color-mix(in srgb, var(--lane-color) 70%, var(--text));
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-semibold);
+}
+
+/* A step. Sources and ends are pills; rules, functions, limits and an agent's assessment are cards. */
+.flow-board-step {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--raised);
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-snug);
+  box-shadow: var(--shadow-tile);
+  cursor: default;
+}
+
+.flow-board-step svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.flow-board-step:is([data-kind='source'], [data-kind='hold'], [data-kind='drop'], [data-kind='queue'], [data-kind='huddle'], [data-kind='agent']) {
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2) 0 var(--space-1-5);
+  border-radius: var(--radius-pill);
+}
+
+.flow-board-step:is([data-kind='rule'], [data-kind='router'], [data-kind='function'], [data-kind='limit'], [data-kind='quickAgent']) {
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-card);
+}
+
+.flow-board-step[data-kind='source'] {
+  border: 2px solid var(--lane-color);
+}
+
+.flow-board-step[data-kind='quickAgent'] {
+  border-color: color-mix(in srgb, var(--shape-ink-violet) 35%, var(--border));
+  background: color-mix(in srgb, var(--shape-fill-violet) 60%, var(--raised));
+}
+
+.flow-board-step[data-kind='hold'] {
+  border-color: var(--state-waiting);
+  background: var(--state-waiting-soft);
+}
+
+.flow-board-step[data-kind='drop'] {
+  justify-content: center;
+  padding: 0 var(--space-2);
+  border-style: dashed;
+  background: var(--sunken);
+  color: var(--muted);
+  box-shadow: none;
+}
+
+.flow-board-pill-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--space-8);
+  height: var(--space-8);
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  color: var(--text-soft);
+}
+
+.flow-board-step[data-kind='source'] .flow-board-pill-mark {
+  background: color-mix(in srgb, var(--lane-color) 15%, transparent);
+  color: color-mix(in srgb, var(--lane-color) 75%, var(--text));
+}
+
+.flow-board-step[data-kind='hold'] .flow-board-pill-mark {
+  border: 1px solid var(--state-waiting);
+  background: var(--raised);
+  color: var(--state-waiting-ink);
+}
+
+.flow-board-pill-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.flow-board-pill-name,
+.flow-board-card-name {
+  overflow: hidden;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-board-pill-line {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-board-pill-line[data-problem] {
+  color: var(--danger);
+}
+
+.flow-board-step[data-kind='hold'] .flow-board-pill-name {
+  color: var(--state-waiting-ink);
+}
+
+.flow-board-held-count {
+  flex: none;
+  min-width: var(--space-5);
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--state-waiting);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--state-waiting-ink);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-bold);
+  text-align: center;
+}
+
+.flow-board-go {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-0-5);
+  padding: var(--space-0-5) var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--accent-strong);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.flow-board-go:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.flow-board-step .flow-board-go svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.flow-board-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.flow-board-card-kind {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+.flow-board-step[data-kind='quickAgent'] .flow-board-card-head {
+  color: var(--shape-ink-violet);
+}
+
+.flow-board-card-line {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-soft);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.flow-board-question {
+  font-style: italic;
+}
+
+.flow-board-rule-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.flow-board-rule-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.flow-board-rule-line code {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-board-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.flow-board-chip {
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--shape-ink-violet) 12%, transparent);
+  color: var(--shape-ink-violet);
+  font-size: var(--font-size-2xs);
+}
+
+.flow-board-answer {
+  flex: none;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+}
+
+.flow-board-handle {
+  visibility: hidden;
+}
+
+/* A line between two steps: its lane's colour, with the answer it carries on a chip. */
+.flow-board-line {
+  stroke: color-mix(in srgb, var(--lane-color) 70%, var(--muted));
+  stroke-width: var(--flow-edge-width);
+}
+
+.flow-board-line-answer {
+  position: absolute;
+  padding: 0 var(--space-1-5);
+  border: 1px solid color-mix(in srgb, var(--lane-color) 40%, var(--border));
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  pointer-events: none;
+}
+
+.flow-board-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.flow-board-empty > * {
+  pointer-events: auto;
+}
+
+/* The legend, bottom left: one mark for each kind of thing a lane holds. */
+.flow-board-legend {
+  gap: var(--space-3);
+  padding: var(--space-1-5) var(--space-3);
+}
+
+.flow-board-legend-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.flow-board-legend-mark {
+  display: grid;
+  place-items: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+}
+
+.flow-board-legend-mark svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.flow-board-legend-row:is([data-kind='source'], [data-kind='hold'], [data-kind='drop'], [data-kind='queue'], [data-kind='agent']) .flow-board-legend-mark {
+  border-radius: var(--radius-pill);
+}
+
+.flow-board-legend-row[data-kind='hold'] .flow-board-legend-mark {
+  border-color: var(--state-waiting);
+  background: var(--state-waiting-soft);
+  color: var(--state-waiting-ink);
+}
+
+.flow-board-legend-row[data-kind='quickAgent'] .flow-board-legend-mark {
+  background: var(--shape-fill-violet);
+  color: var(--shape-ink-violet);
+}
+
+.flow-board-legend-row[data-kind='drop'] .flow-board-legend-mark {
+  border-style: dashed;
+  background: var(--sunken);
+}
+
+.flow-board-zoom-level {
+  min-width: var(--space-10);
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* Editing: the toolbar beside the head adds a flow or a step to the flow picked last. */
+.flow-board-tools {
+  box-sizing: border-box;
+  height: 100%;
+  gap: var(--space-0-5);
+  padding: 0 var(--space-1-5);
+}
+
+.flow-board-add {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 100%;
+  max-height: var(--space-8);
+  padding: 0 var(--space-1-5);
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.flow-board-add:hover:not(:disabled) {
+  background: var(--sunken);
+  color: var(--text);
+}
+
+.flow-board-add:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.flow-board-add svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.flow-board-add[data-kind='quickAgent'] svg {
+  color: var(--shape-ink-violet);
+}
+
+/* While edited, a step's ends show as it is hovered, to draw a line from one to the next. */
+.flow-board[data-editing] .flow-board-handle {
+  visibility: visible;
+  width: var(--space-2);
+  height: var(--space-2);
+  border: 1px solid var(--raised);
+  background: color-mix(in srgb, var(--lane-color, var(--accent)) 70%, var(--muted));
+  opacity: 0;
+}
+
+.flow-board[data-editing] .react-flow__node:hover .flow-board-handle,
+.flow-board[data-editing] .flow-board-handle.connectingfrom,
+.flow-board[data-editing] .flow-board-handle.connectingto {
+  opacity: 1;
+}
+
+.flow-board-step[data-picked] {
+  box-shadow: var(--shadow-picked);
+}
+
+.flow-board-line-picked {
+  stroke-width: calc(var(--flow-edge-width) * 2);
+}
+
+/* A change that wasn't saved: the step it is about outlined, and why beneath it. */
+.flow-board-step[data-problem] {
+  border-color: var(--danger);
+}
+
+.flow-board-step-problem,
+.flow-board-lane-problem {
+  color: var(--danger);
+  font-size: var(--font-size-xs);
+  line-height: var(--leading-snug);
+}
+
+.flow-board-step-problem {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  box-sizing: border-box;
+  /* One line, to stay inside the gap to the next row and the lane's edge: the whole of it on hover. */
+  overflow: hidden;
+  margin-top: var(--space-0-5);
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  z-index: var(--layer-level);
+}
+
+.flow-board-lane-problem {
+  display: block;
+}
+
+.flow-board-lane-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.flow-board-lane[data-target] {
+  border-color: color-mix(in srgb, var(--lane-color) 70%, transparent);
+}
+
+.flow-board-lane[data-draft] {
+  border-style: dashed;
+  border-width: 2px;
+}
+
+.flow-board-version-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  min-width: calc(var(--space-30) * 2);
+}
+
+.flow-board-version-list ol {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-sm);
+}
+
+.flow-board-version-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.flow-board-version-list time,
+.flow-board-version-quiet {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+/* A draft an agent made: its card beside its lane, to keep or discard. */
+.flow-board-draft {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--shape-ink-violet) 35%, var(--border));
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  box-shadow: var(--shadow-raised);
+}
+
+.flow-board-draft-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--shape-ink-violet);
+  font-weight: var(--weight-semibold);
+}
+
+.flow-board-draft-head svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.flow-board-draft-line {
+  margin: 0;
+  color: var(--text-soft);
+}
+
+.flow-board-draft-assumptions {
+  margin: 0;
+  padding-left: var(--space-4);
+  color: var(--text-soft);
+}
+
+.flow-board-draft-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1-5);
+}
+
+/* A step opened: its sheet at the board's right, under the top islands. */
+.flow-sheet {
+  position: absolute;
+  top: calc(var(--island-inset) * 2 + var(--island-height));
+  right: var(--island-inset);
+  z-index: var(--layer-chrome);
+  display: flex;
+  flex-direction: column;
+  width: var(--size-flow-sheet);
+  max-height: calc(100% - var(--island-inset) * 3 - var(--island-height));
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  box-shadow: var(--shadow-raised);
+}
+
+.flow-sheet-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.flow-sheet-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--space-7-5);
+  height: var(--space-7-5);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--text-soft);
+}
+
+.flow-sheet-mark svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.flow-sheet[data-kind='quickAgent'] .flow-sheet-mark {
+  background: var(--shape-fill-violet);
+  color: var(--shape-ink-violet);
+}
+
+.flow-sheet-title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.flow-sheet-kind {
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+.flow-sheet[data-kind='quickAgent'] .flow-sheet-kind {
+  color: var(--shape-ink-violet);
+}
+
+.flow-sheet-name {
+  overflow: hidden;
+  font-size: var(--font-size-lg);
+  font-weight: var(--weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-sheet-flow {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+.flow-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  padding: var(--space-3-5) var(--space-4);
+  overflow-y: auto;
+}
+
+.flow-sheet-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.flow-sheet-label {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.flow-sheet-label-end {
+  font-weight: var(--weight-regular);
+}
+
+.flow-sheet-quiet {
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+.flow-sheet-mono input {
+  font-family: var(--font-mono);
+}
+
+/* A limit's caps, each with its stepper. */
+.flow-sheet-cap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.flow-sheet-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.flow-sheet-cap-value {
+  min-width: var(--space-8);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.flow-sheet-cap-value[data-off] {
+  color: var(--muted);
+  font-weight: var(--weight-regular);
+}
+
+.flow-sheet-radios {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.flow-sheet-radio {
+  display: inline-flex;
+  flex-direction: column;
+}
+
+.flow-sheet-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-7);
+}
+
+.flow-sheet-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-sheet-code {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+
+/* A rule's tests: field, test and value in a row. */
+.flow-sheet-when,
+.flow-sheet-test,
+.flow-sheet-route {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.flow-sheet-field {
+  flex: none;
+  width: calc(var(--space-30) - var(--space-6));
+}
+
+/* A select sits in its wrap, which a row would squeeze: each keeps the width its longest choice needs. */
+.flow-sheet-when > .ui-select-wrap {
+  flex: none;
+  width: var(--space-20);
+}
+
+.flow-sheet-test > .ui-select-wrap {
+  flex: none;
+  width: calc(var(--space-30) - var(--space-2-5));
+}
+
+.flow-sheet-route > .ui-select-wrap {
+  flex: none;
+  width: calc(var(--space-30) + var(--space-6));
+}
+
+.flow-sheet-value,
+.flow-sheet-route-value {
+  flex: 1;
+  min-width: 0;
+}
+
+.flow-sheet-route-gap {
+  flex: none;
+  width: var(--space-7);
+}
+
+.flow-sheet-actions {
+  display: flex;
+  gap: var(--space-1-5);
+}
+
+.flow-sheet-bar {
+  display: flex;
+  gap: var(--space-0-5);
+  height: var(--space-2);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+}
+
+.flow-sheet-bar-part {
+  flex-basis: 0;
+  background: var(--success);
+}
+
+.flow-sheet-bar-part[data-part='1'] {
+  background: var(--muted);
+}
+
+.flow-sheet-bar-part[data-part='2'] {
+  background: var(--shape-ink-violet);
+}
+
+.flow-sheet-bar-part[data-part='3'] {
+  background: var(--state-waiting);
+}
+
+.flow-sheet-tally {
+  display: flex;
+  gap: var(--space-3);
+  font-size: var(--font-size-xs);
+}
+
+.flow-sheet-tally-part strong {
+  color: var(--success);
+}
+
+.flow-sheet-tally-part[data-part='1'] strong {
+  color: var(--muted);
+}
+
+.flow-sheet-tally-part[data-part='2'] strong {
+  color: var(--shape-ink-violet);
+}
+
+.flow-sheet-tally-part[data-part='3'] strong {
+  color: var(--state-waiting-ink);
+}
+
+.flow-sheet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.flow-sheet-chip {
+  padding: var(--space-0-5) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  font-size: var(--font-size-xs);
+}
+
+.flow-sheet-chip[data-agent] {
+  border-color: transparent;
+  background: var(--shape-fill-violet);
+  color: var(--shape-ink-violet);
+}
+
+.flow-sheet-question textarea,
+textarea.flow-sheet-question {
+  font-style: italic;
+}
+
+.flow-sheet-caps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-2);
+}
+
+.flow-sheet-answer {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-0-5) var(--space-2);
+  padding: var(--space-1-5) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.flow-sheet-answer:last-child {
+  border-bottom: none;
+}
+
+.flow-sheet-reason {
+  grid-column: 1 / -1;
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+}
+
+.flow-sheet-foot {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}

@@ -485,6 +485,7 @@
   "board --shadow-spotlight": "0 2px 4px rgb(60 45 20 / 8%), 0 24px 60px -18px rgb(60 45 20 / 45%)",
   "board --scrim-spotlight": "rgb(40 32 20 / 18%)",
   "board --spotlight-fill": "#ffffffeb",
+  "board --spotlight-chat": "#8a3ffc",
   "board --shadow-pulse": "0 0 0 2px #0f62fe, 0 0 0 8px color-mix(in srgb, #0f62fe 22%, transparent)",
   "board --shadow-expanded": "0 1px 0 rgb(40 32 16 / 12%), 0 4px 0 -1px rgb(40 32 16 / 8%), 0 10px 0 -4px rgb(40 32 16 / 5%)",
   "board --shadow-window": "0 0 0 1px rgb(43 42 39 / 22%), 0 30px 60px -18px rgb(0 0 0 / 50%), 0 12px 24px -12px rgb(0 0 0 / 25%)",

@@ -2,8 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createIntakeStore, intakeHandlers, intakeItemInput, parseIntakeGraph, type IntakeRunner, type IntakeStore } from '../src/intake-flows.ts';
 import { withInstructionCheck } from '../src/intake-nodes.ts';
-import { migrate } from '../src/migrate.ts';
-import type { DaemonEvent, IntakeGraph } from '../src/protocol.ts';
+import { MIGRATIONS, migrate } from '../src/migrate.ts';
+import type { DaemonEvent, IntakeGraph, IntakeLimitConfig } from '../src/protocol.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
 import { insertFlowBoard } from './helpers.ts';
 import { pinTimeZone } from './pin-time-zone.ts';
@@ -61,6 +61,43 @@ describe('parseIntakeGraph', () => {
     expect(() => parseIntakeGraph(graph)).toThrow('the flow loops: spam → again → spam');
   });
 
+  /** GRAPH with a limit, `config`, between its rule and Your OK. */
+  const limited = (config: unknown): IntakeGraph & Record<string, unknown> => {
+    const graph = clone(GRAPH);
+    (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
+    graph.nodes.push({ id: 'slots', kind: 'limit', name: 'Two at a time', config: config as IntakeLimitConfig, next: 'hold' });
+    return graph as IntakeGraph & Record<string, unknown>;
+  };
+
+  it('keeps a limit, freeing its slots as the agent finishes unless it says otherwise', () => {
+    expect(parseIntakeGraph(limited({ atATime: 2 })).nodes[3]).toEqual({ id: 'slots', kind: 'limit', name: 'Two at a time', config: { atATime: 2, freesWhen: 'finished' }, next: 'hold' });
+    expect(parseIntakeGraph(limited({ perHour: 3, perDay: 1000, freesWhen: 'turnEnded' })).nodes[3]!.config).toEqual({ perHour: 3, perDay: 1000, freesWhen: 'turnEnded' });
+    expect(parseIntakeGraph(limited({ atATime: 1, stuckMinutes: 90 })).nodes[3]!.config).toMatchObject({ atATime: 1, stuckMinutes: 90 });
+  });
+
+  it.each<[string, unknown, RegExp]>([
+    ['no count', { freesWhen: 'finished' }, /needs atATime, perHour or perDay/],
+    ['no config', null, /needs atATime, perHour or perDay/],
+    ['a key it does not take', { atATime: 1, every: 2 }, /config has "every": a limit takes/],
+    ['a count of none', { atATime: 0 }, /atATime must be a whole number from 1 to 1000/],
+    ['a count past its most', { perDay: 1001 }, /perDay must be a whole number from 1 to 1000/],
+    ['a part count', { perHour: 1.5 }, /perHour must be a whole number/],
+    ['an unknown event', { atATime: 1, freesWhen: 'merged' }, /freesWhen must be one of/],
+    ['a stuck time of none', { atATime: 1, stuckMinutes: 0 }, /stuckMinutes must be a whole number from 1 to 1440/],
+    ['a stuck time past a day', { atATime: 1, stuckMinutes: 1441 }, /stuckMinutes must be a whole number from 1 to 1440/],
+  ])('refuses a limit with %s', (_, config, error) => {
+    expect(() => parseIntakeGraph(limited(config))).toThrow(error);
+  });
+
+  it('refuses a limit going to no step, or with lines of answers', () => {
+    const nowhere = limited({ atATime: 1 });
+    (nowhere.nodes[3] as { next: string }).next = 'nowhere';
+    expect(() => parseIntakeGraph(nowhere)).toThrow(/no step of the flow/);
+    const answers = limited({ atATime: 1 });
+    (answers.nodes[3] as unknown as { next: object }).next = { yes: 'hold' };
+    expect(() => parseIntakeGraph(answers)).toThrow(/step slots/);
+  });
+
   it('refuses more nodes than a flow holds', () => {
     const graph = clone(GRAPH);
     for (let n = 0; n < 98; n++) graph.nodes.push({ id: `end${n}`, kind: 'outcome', name: 'End', outcome: 'drop', config: {} });
@@ -92,6 +129,7 @@ describe('the intake store and its methods', () => {
   let events: DaemonEvent[];
   let woken: string[];
   let forgotten: string[];
+  let sent: [string, string][];
   let handlers: ReturnType<typeof intakeHandlers<undefined>>;
   const call = async <M extends keyof typeof handlers>(method: M, params: unknown) =>
     (await (handlers[method] as (params: unknown, context: undefined) => unknown)(params, undefined)) as ReturnType<(typeof handlers)[M]>;
@@ -107,11 +145,57 @@ describe('the intake store and its methods', () => {
     events = [];
     woken = [];
     forgotten = [];
-    const runner: IntakeRunner = { wake: (id) => woken.push(id), forget: (id) => forgotten.push(id) };
+    sent = [];
+    const runner: IntakeRunner = { wake: (id) => woken.push(id), forget: (id) => forgotten.push(id), sendOn: (flowId, itemId) => sent.push([flowId, itemId]) };
     handlers = intakeHandlers<undefined>({ store, runner, broadcast: (event) => events.push(event) });
   });
 
   afterEach(() => db.close());
+
+  it('puts All agents in front of each huddle a new flow goes to straight, and keeps it out once the user takes it out', async () => {
+    const bare = 'b'.repeat(40);
+    const graph: IntakeGraph = {
+      sources: [
+        { id: 'hook', kind: 'webhook', name: 'Webhook', next: 'kind', config: {} },
+        { id: 'urgent', kind: 'webhook', name: 'Urgent', next: 'fix', config: {} },
+      ],
+      nodes: [
+        { id: 'kind', kind: 'rule', name: 'Which?', config: {}, next: { bug: 'fix', big: bare, small: 'mine' } },
+        { id: 'fix', kind: 'outcome', name: 'Fix it', outcome: 'huddle', config: {} },
+        { id: bare, kind: 'outcome', name: 'Big', outcome: 'huddle', config: {} },
+        { id: 'mine', kind: 'limit', name: 'Mine', config: { atATime: 1, freesWhen: 'finished' }, next: 'small' },
+        { id: 'small', kind: 'outcome', name: 'Small', outcome: 'huddle', config: {} },
+        { id: 'all-agents-fix', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
+      ],
+    };
+    const made = await call('intake.save', { boardId: 'fb', name: 'Bugs', graph });
+    const all = { kind: 'limit', name: 'All agents', config: { atATime: 6, perHour: 3, freesWhen: 'finished' } };
+    // Each source meets the instruction check first, whose no goes on to where the source went: to the limit now.
+    const check = made.graph.sources.find((source) => source.id === 'urgent')!.next;
+    expect(made.graph.nodes.find((node) => node.id === check)).toMatchObject({ next: { no: 'all-agents-fix-2' } });
+    expect(made.graph.nodes.find((node) => node.id === 'kind')).toMatchObject({ next: { bug: 'all-agents-fix-2', big: `all-agents-${'b'.repeat(25)}`, small: 'mine' } });
+    expect(made.graph.nodes.filter((node) => node.kind === 'limit')).toEqual([
+      graph.nodes[3],
+      { id: 'all-agents-fix-2', ...all, next: 'fix' },
+      { id: `all-agents-${'b'.repeat(25)}`, ...all, next: bare },
+    ]);
+    // The user may take it out: a save keeps the flow as they made it.
+    const saved = await call('intake.save', { id: made.id, baseVersion: 1, name: 'Bugs', graph: withInstructionCheck(graph) });
+    expect(saved.graph.nodes.filter((node) => node.kind === 'limit')).toEqual([graph.nodes[3]]);
+  });
+
+  it('keeps a numbered All agents id within 40 characters where the whole one is taken', async () => {
+    const huddle = 'c'.repeat(29);
+    const graph: IntakeGraph = {
+      sources: [{ id: 'hook', kind: 'webhook', name: 'Webhook', next: huddle, config: {} }],
+      nodes: [
+        { id: huddle, kind: 'outcome', name: 'Fix it', outcome: 'huddle', config: {} },
+        { id: `all-agents-${huddle}`, kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
+      ],
+    };
+    const made = await call('intake.save', { boardId: 'fb', name: 'Bugs', graph });
+    expect(made.graph.nodes.filter((node) => node.kind === 'limit').map((node) => node.id)).toEqual([`all-agents-${'c'.repeat(27)}-2`]);
+  });
 
   it('saves a flow on a flow board, reads it back, changes it and deletes it, each change logged with who made it', async () => {
     const made = await call('intake.save', { boardId: 'fb', name: 'Support inbox', graph: GRAPH });
@@ -127,7 +211,7 @@ describe('the intake store and its methods', () => {
       savedBy: { kind: 'user' },
     });
     expect(made.id).toMatch(/^intake:/);
-    expect(await call('intake.get', { id: made.id })).toEqual(made);
+    expect(await call('intake.get', { id: made.id })).toEqual({ ...made, limits: [] });
     expect((await call('intake.list', { boardId: 'fb' })).flows).toEqual([made]);
     await expect(call('intake.list', { boardId: 'other' })).rejects.toThrow('there is no board other');
     const plain = (db.prepare("SELECT id FROM boards WHERE kind = 'board'").get() as { id: string }).id;
@@ -159,7 +243,7 @@ describe('the intake store and its methods', () => {
   it('refuses a change made to a version that is no longer the latest', async () => {
     const made = await call('intake.save', { boardId: 'fb', name: 'Inbox', graph: GRAPH });
     await call('intake.save', { id: made.id, baseVersion: 1, name: 'Inbox', graph: GRAPH });
-    await expect(call('intake.save', { id: made.id, baseVersion: 1, name: 'Mine', graph: GRAPH })).rejects.toThrow('read it again');
+    await expect(call('intake.save', { id: made.id, baseVersion: 1, name: 'Mine', graph: GRAPH })).rejects.toThrow(/is at version 2, not 1/);
     await expect(call('intake.save', { id: made.id, name: 'Mine', graph: GRAPH })).rejects.toThrow('baseVersion');
     expect(store.mustFlow(made.id).name).toBe('Inbox');
   });
@@ -211,7 +295,7 @@ describe('the intake store and its methods', () => {
     await call('intake.arrange', { id: made.id, places: { hook: { x: 1, y: 1 }, drop: { x: 2, y: 2 } } });
     const graph = clone(made.graph);
     graph.nodes = graph.nodes.filter((node) => node.id !== 'drop');
-    for (const node of graph.nodes) if (node.kind !== 'outcome') for (const [answer, to] of Object.entries(node.next)) if (to === 'drop') node.next[answer] = 'hold';
+    for (const node of graph.nodes) if (node.kind !== 'outcome' && node.kind !== 'limit') for (const [answer, to] of Object.entries(node.next)) if (to === 'drop') node.next[answer] = 'hold';
     const saved = await call('intake.save', { id: made.id, baseVersion: 1, name: 'Inbox', graph });
     expect(saved.places).toEqual({ hook: { x: 1, y: 1 } });
     expect(await call('intake.arrange', { id: made.id, places: saved.places })).toMatchObject({ places: { hook: { x: 1, y: 1 } } });
@@ -225,6 +309,104 @@ describe('the intake store and its methods', () => {
     const kept = db.prepare('SELECT version FROM intake_flow_versions ORDER BY version').all() as { version: number }[];
     expect(kept[0]).toEqual({ version: 1 });
     expect(kept.slice(1).map((row) => row.version)).toEqual(Array.from({ length: 100 }, (_, n) => n + 22));
+  });
+
+  it("reports each limit's slots, the items waiting at it and what it let through in the last hour and day", async () => {
+    const graph = clone(GRAPH);
+    (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
+    graph.nodes.push({ id: 'slots', kind: 'limit', name: 'One at a time', config: { atATime: 1, perHour: 5 }, next: 'hold' });
+    const flow = store.create('fb', 'Inbox', graph, { kind: 'user' });
+    const node = flow.graph.nodes.find((each) => each.id === 'slots')!;
+    if (node.kind !== 'limit') throw new Error('no limit');
+    const step = { nodeId: 'slots', name: 'One at a time', kind: 'limit' as const, answer: null, reason: 'a slot was free', at: clock.now(), ms: 0, cost: null };
+    const end = { nodeId: 'hold', name: 'Your OK', kind: 'outcome' as const, answer: 'hold', reason: 'it waits for you', at: clock.now(), ms: 0, cost: null };
+    const yesterday = store.addItem(flow.id, 'hook', { ...ITEM, title: 'Yesterday' });
+    store.startItem(yesterday.id, 1, 'slots');
+    store.passLimit(yesterday.id, flow.id, node, step);
+    store.endWithStep(yesterday.id, end, 'routed', 'huddle', 'started a huddle', { agent: 'session-a' });
+    store.freeAgent('session-a', 'finished');
+    clock.advance(20 * 60 * 60 * 1000);
+    const going = store.addItem(flow.id, 'hook', { ...ITEM, title: 'Going' });
+    store.startItem(going.id, 1, 'slots');
+    store.passLimit(going.id, flow.id, node, step);
+    store.endWithStep(going.id, end, 'routed', 'huddle', 'started a huddle', { agent: 'session-b' });
+    clock.advance(1000);
+    const waits = store.addItem(flow.id, 'hook', { ...ITEM, title: 'Waits' });
+    store.startItem(waits.id, 1, 'slots');
+    store.waitAtLimit(waits.id);
+    expect(store.item(waits.id)).toMatchObject({ status: 'running', waitingAt: { nodeId: 'slots', since: '2026-11-30T05:00:01.000Z' } });
+    expect((await call('intake.get', { id: flow.id })).limits).toEqual([
+      {
+        nodeId: 'slots',
+        name: 'One at a time',
+        config: { atATime: 1, perHour: 5 },
+        slots: [{ itemId: going.id, title: 'Going', agent: 'session-b', job: null, since: '2026-11-30T05:00:00.000Z' }],
+        waiting: [{ itemId: waits.id, title: 'Waits', since: '2026-11-30T05:00:01.000Z' }],
+        lastHour: 1,
+        lastDay: 2,
+      },
+    ]);
+  });
+
+  it('sends an item waiting at a limit on, and refuses one that is not, or on a paused flow', async () => {
+    const graph = clone(GRAPH);
+    (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
+    graph.nodes.push({ id: 'slots', kind: 'limit', name: 'One at a time', config: { atATime: 1 }, next: 'hold' });
+    const flow = store.create('fb', 'Inbox', graph, { kind: 'user' });
+    const waits = store.addItem(flow.id, 'hook', { ...ITEM, title: 'Waits' });
+    store.startItem(waits.id, 1, 'slots');
+    store.waitAtLimit(waits.id);
+    const later = store.addItem(flow.id, 'hook', { ...ITEM, title: 'Later' });
+
+    expect(await call('intake.sendNow', { itemId: waits.id })).toBeNull();
+    expect(sent).toEqual([[flow.id, waits.id]]);
+    await expect(call('intake.sendNow', { itemId: later.id })).rejects.toThrow('Later is not waiting at a limit');
+    await expect(call('intake.sendNow', { itemId: 'gone' })).rejects.toThrow('there is no intake item gone');
+    store.setPaused(flow.id, true, { kind: 'user' });
+    await expect(call('intake.sendNow', { itemId: waits.id })).rejects.toThrow('Inbox is paused: resume it to send an item on');
+    expect(sent).toHaveLength(1);
+  });
+
+  it("lists a step's last answers, newest first, with each item's title", async () => {
+    const made = await call('intake.save', { boardId: 'fb', name: 'Inbox', graph: GRAPH });
+    const answer = (title: string, said: string, cost: number | null) => {
+      const item = store.addItem(made.id, 'hook', { ...ITEM, title });
+      store.addStep(item.id, { nodeId: 'spam', name: 'Is it spam?', kind: 'rule', answer: said, reason: `it is ${said}`, at: clock.now(), ms: 3000, cost });
+      clock.advance(1000);
+      return item.id;
+    };
+    const first = answer('First', 'no', null);
+    const second = answer('Second', 'yes', 0.004);
+    expect((await call('intake.answers', { flowId: made.id, nodeId: 'spam' })).answers).toEqual([
+      { itemId: second, title: 'Second', seq: 1, nodeId: 'spam', name: 'Is it spam?', kind: 'rule', answer: 'yes', reason: 'it is yes', at: '2026-11-29T09:00:01.000Z', ms: 3000, cost: 0.004 },
+      { itemId: first, title: 'First', seq: 1, nodeId: 'spam', name: 'Is it spam?', kind: 'rule', answer: 'no', reason: 'it is no', at: '2026-11-29T09:00:00.000Z', ms: 3000, cost: null },
+    ]);
+    expect((await call('intake.answers', { flowId: made.id, nodeId: 'spam', limit: 1 })).answers.map((each) => each.title)).toEqual(['Second']);
+    expect((await call('intake.answers', { flowId: made.id, nodeId: 'hold' })).answers).toEqual([]);
+  });
+
+  it('frees the slots of queue jobs and agents that are gone, and no other', () => {
+    db.exec(
+      `INSERT INTO sessions (id, harness, hook_token_sha256) VALUES ('session-a', 'claude', 'x');
+       INSERT INTO agents (session_id, name, description, branch, worktree, state, repo_root, codex_bypass_hook_trust, board_id) VALUES ('session-a', 'A', '', 'main', '/repo', 'idle', '/repo', 0, 'fb');`,
+    );
+    const graph = clone(GRAPH);
+    (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
+    graph.nodes.push({ id: 'slots', kind: 'limit', name: 'Slots', config: { atATime: 5 }, next: 'hold' });
+    const flow = store.create('fb', 'Inbox', graph, { kind: 'user' });
+    const node = flow.graph.nodes.find((each) => each.id === 'slots')!;
+    if (node.kind !== 'limit') throw new Error('no limit');
+    const through = (title: string, by: { agent?: string; job?: string }) => {
+      const item = store.addItem(flow.id, 'hook', { ...ITEM, title });
+      store.startItem(item.id, 1, 'slots');
+      store.passLimit(item.id, flow.id, node, { nodeId: 'slots', name: 'Slots', kind: 'limit', answer: null, reason: 'a slot was free', at: clock.now(), ms: 0, cost: null });
+      store.endWithStep(item.id, { nodeId: 'hold', name: 'Your OK', kind: 'outcome', answer: 'queue', reason: 'added', at: clock.now(), ms: 0, cost: null }, 'routed', 'queue', 'added', by);
+    };
+    through('Job gone', { job: 'job-gone' });
+    through('Agent', { agent: 'session-a' });
+    through('Agent gone', { agent: 'session-gone' });
+    store.freeLost();
+    expect(store.limits(flow.id, flow.graph)[0]!.slots.map((slot) => slot.title)).toEqual(['Agent']);
   });
 
   it('pauses and resumes a flow, waking it to run as it resumes', async () => {
@@ -265,7 +447,7 @@ describe('the intake store and its methods', () => {
     const ends = ['routed', 'routed', 'held', 'dropped'] as const;
     for (const status of ends) store.endItem(store.addItem(flow.id, 'hook', ITEM).id, status, 'drop', 'why');
     store.addItem(flow.id, 'hook', ITEM);
-    expect(store.counts(flow.id)).toEqual({ since: '2026-11-29T00:00:00.000Z', in: 5, routed: 2, held: 1, dropped: 1, waiting: 1 });
+    expect(store.counts(flow.id)).toEqual({ since: '2026-11-29T00:00:00.000Z', in: 5, routed: 2, held: 1, dropped: 1, waiting: 1, stuck: 0 });
   });
 
   it('counts what came in today, what ended today wherever it came in, and all that still waits', () => {
@@ -280,7 +462,7 @@ describe('the intake store and its methods', () => {
     clock.advance(3 * 60 * 60 * 1000);
     for (const [id, status] of late) store.endItem(id, status, 'drop', 'ended today');
     store.addItem(flow.id, 'hook', ITEM);
-    expect(store.counts(flow.id)).toEqual({ since: '2026-11-29T00:00:00.000Z', in: 1, routed: 1, held: 1, dropped: 1, waiting: 3 });
+    expect(store.counts(flow.id)).toEqual({ since: '2026-11-29T00:00:00.000Z', in: 1, routed: 1, held: 1, dropped: 1, waiting: 3, stuck: 0 });
   });
 
   it('writes a step with its move, and an ending with its step, or neither', () => {
@@ -323,6 +505,26 @@ describe('the intake store and its methods', () => {
     expect(store.logLines(flow.id, 10)).toHaveLength(0);
   });
 
+  it('keeps a routed item past 30 days while its agent still holds a slot of a limit, and lets it go once that frees', () => {
+    const graph = clone(GRAPH);
+    (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
+    graph.nodes.push({ id: 'slots', kind: 'limit', name: 'Slots', config: { atATime: 5, freesWhen: 'huddleClosed' }, next: 'hold' });
+    const flow = store.create('fb', 'Inbox', graph, { kind: 'user' });
+    const node = flow.graph.nodes.find((each) => each.id === 'slots')!;
+    if (node.kind !== 'limit') throw new Error('no limit');
+    const item = store.addItem(flow.id, 'hook', ITEM);
+    store.startItem(item.id, 1, 'slots');
+    store.passLimit(item.id, flow.id, node, { nodeId: 'slots', name: 'Slots', kind: 'limit', answer: null, reason: 'a slot was free', at: clock.now(), ms: 0, cost: null });
+    store.endWithStep(item.id, { nodeId: 'hold', name: 'Your OK', kind: 'outcome', answer: null, reason: 'started', at: clock.now(), ms: 0, cost: null }, 'routed', 'huddle', 'started', { agent: 'session-long' });
+    clock.advance(31 * 24 * 60 * 60 * 1000);
+    store.sweep();
+    expect(store.item(item.id)).toBeDefined();
+    expect(store.limits(flow.id, flow.graph)[0]!.slots).toHaveLength(1);
+    store.freeAgent('session-long', 'huddleClosed');
+    store.sweep();
+    expect(store.item(item.id)).toBeUndefined();
+  });
+
   it('stays as a zone goes, and goes with its flow board, items, trail and log too', () => {
     const flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
     const item = store.addItem(flow.id, 'hook', ITEM);
@@ -333,5 +535,75 @@ describe('the intake store and its methods', () => {
     for (const table of ['intake_flows', 'intake_flow_versions', 'intake_items', 'intake_trail', 'intake_log']) {
       expect(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
     }
+  });
+});
+
+describe('the limit steps migration', () => {
+  const LIMITS = MIGRATIONS.findIndex((migration) => migration.name === 'intake_limits');
+
+  /** A flow that starts a huddle from its source and from a rule, and drops the rest. */
+  const HUDDLES = {
+    sources: [
+      { id: 'hook', kind: 'webhook', name: 'Webhook', next: 'triage', config: {} },
+      { id: 'urgent', kind: 'webhook', name: 'Urgent', next: 'fix', config: {} },
+    ],
+    nodes: [
+      { id: 'triage', kind: 'rule', name: 'Bug?', config: {}, next: { yes: 'fix', no: 'drop' } },
+      { id: 'fix', kind: 'outcome', name: 'Fix it', outcome: 'huddle', config: { prefab: 'Huddle' } },
+      { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
+    ],
+  };
+
+  it('puts All agents, 6 at a time and 3 an hour, in front of every huddle outcome of each version and proposal, and leaves other flows be', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec('PRAGMA foreign_keys = ON');
+    migrate(db, MIGRATIONS.slice(0, LIMITS));
+    insertFlowBoard(db);
+    db.exec("INSERT INTO intake_flows (id, board_id, name, version, created_at, updated_at) VALUES ('flow', 'fb', 'Bugs', 2, 1, 1), ('plain', 'fb', 'Spam', 1, 1, 1)");
+    const version = db.prepare("INSERT INTO intake_flow_versions (flow_id, version, graph, saved_at, saved_by) VALUES (?, ?, ?, 1, '{\"kind\":\"user\"}')");
+    version.run('flow', 1, JSON.stringify(HUDDLES));
+    version.run('flow', 2, JSON.stringify(HUDDLES));
+    version.run('plain', 1, JSON.stringify(GRAPH));
+    db.prepare("INSERT INTO intake_proposals (id, flow_id, base_version, name, graph, why, by, replay, created_at) VALUES ('change', 'flow', 2, 'Bugs', ?, 'tidy', '{\"kind\":\"user\"}', '{}', 1)").run(JSON.stringify(HUDDLES));
+    migrate(db);
+    const graphs = (db.prepare("SELECT graph FROM intake_flow_versions WHERE flow_id = 'flow' UNION ALL SELECT graph FROM intake_proposals").all() as { graph: string }[]).map((row) => parseIntakeGraph(JSON.parse(row.graph)));
+    expect(graphs).toHaveLength(3);
+    for (const graph of graphs) {
+      expect(graph.sources.map((source) => source.next)).toEqual(['triage', 'all-agents-fix']);
+      expect(graph.nodes).toEqual([
+        { id: 'triage', kind: 'rule', name: 'Bug?', config: {}, next: { yes: 'all-agents-fix', no: 'drop' } },
+        HUDDLES.nodes[1],
+        HUDDLES.nodes[2],
+        { id: 'all-agents-fix', kind: 'limit', name: 'All agents', config: { atATime: 6, perHour: 3, freesWhen: 'finished' }, next: 'fix' },
+      ]);
+    }
+    expect(JSON.parse((db.prepare("SELECT graph FROM intake_flow_versions WHERE flow_id = 'plain'").get() as { graph: string }).graph)).toEqual(GRAPH);
+    db.close();
+  });
+
+  it('gives each limit its own id where the outcome ids are too long to lead with all-agents- whole', () => {
+    const long = 'fix-the-bug-in-the-intake-flow-';
+    const graph: IntakeGraph = {
+      sources: [{ id: 'hook', kind: 'webhook', name: 'Webhook', next: 'triage', config: {} }],
+      nodes: [
+        { id: 'triage', kind: 'rule', name: 'Which?', config: {}, next: { a: `${long}a`, b: `${long}b` } },
+        { id: `${long}a`, kind: 'outcome', name: 'A', outcome: 'huddle', config: {} },
+        { id: `${long}b`, kind: 'outcome', name: 'B', outcome: 'huddle', config: {} },
+      ],
+    };
+    const db = new DatabaseSync(':memory:');
+    db.exec('PRAGMA foreign_keys = ON');
+    migrate(db, MIGRATIONS.slice(0, LIMITS));
+    insertFlowBoard(db);
+    db.exec("INSERT INTO intake_flows (id, board_id, name, version, created_at, updated_at) VALUES ('flow', 'fb', 'Bugs', 1, 1, 1)");
+    db.prepare("INSERT INTO intake_flow_versions (flow_id, version, graph, saved_at, saved_by) VALUES ('flow', 1, ?, 1, '{\"kind\":\"user\"}')").run(JSON.stringify(graph));
+    migrate(db);
+    const after = parseIntakeGraph(JSON.parse((db.prepare('SELECT graph FROM intake_flow_versions').get() as { graph: string }).graph));
+    expect(after.nodes[0]).toMatchObject({ next: { a: 'all-agents-fix-the-bug-in-the-intake-1', b: 'all-agents-fix-the-bug-in-the-intake-2' } });
+    expect(after.nodes.slice(3).map((node) => [node.id, node.kind === 'limit' && node.next])).toEqual([
+      ['all-agents-fix-the-bug-in-the-intake-1', `${long}a`],
+      ['all-agents-fix-the-bug-in-the-intake-2', `${long}b`],
+    ]);
+    db.close();
   });
 });

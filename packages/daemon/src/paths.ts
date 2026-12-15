@@ -8,6 +8,8 @@ export interface DaemonPaths {
   dataDir: string;
   /** The SQLite database (ADR-0005). */
   database: string;
+  /** The word index of agents' conversations ⌘K searches (`chat-index.ts`): built from the transcripts, so it can go. */
+  searchDatabase: string;
   /**
    * Where clients connect: `daemon.sock` in the data dir, or a named pipe on Windows. Unix socket paths are capped
    * (104 bytes on macOS, 108 on Linux), so a long data dir gets a short socket path under the temp dir instead.
@@ -27,6 +29,7 @@ export function daemonPaths(dataDir: string): DaemonPaths {
   return {
     dataDir,
     database: join(dataDir, 'agent-board.db'),
+    searchDatabase: join(dataDir, 'search.db'),
     socket: socketPath(dataDir, id),
     lock: join(dataDir, 'daemon.lock'),
     log: join(dataDir, 'daemon.log'),

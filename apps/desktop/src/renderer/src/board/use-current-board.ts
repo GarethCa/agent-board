@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { Board } from '@agent-board/daemon/protocol';
-import { useReactFlow, type Viewport } from '@xyflow/react';
+import { useReactFlow, useStoreApi, type Viewport } from '@xyflow/react';
 import { viewSaver, type ViewSaver } from '../../../shared/view-saver';
 import type { AgentBoardApi } from '../../../preload/api';
 import { motionDuration, tokenNumber } from '../theme';
 import { cameraKey, currentBoardOf, LAST_BOARD_KEY, viewportFrom } from './current-board';
+import { fitBelowChrome } from './view-follow';
 
 /** How long the camera waits after the view stops before it is saved. */
 const SAVE_CAMERA_DELAY_MS = 300;
@@ -108,7 +109,9 @@ const ORIGIN: Viewport = { x: 0, y: 0, zoom: 1 };
  * React Flow opens on the camera itself.
  */
 export function useBoardSwitch({ boardId, camera, loaded, hasNodes }: { boardId?: string; camera?: Viewport; loaded: boolean; hasNodes: boolean }): void {
-  const { setViewport, fitView } = useReactFlow();
+  const flow = useReactFlow();
+  const { setViewport } = flow;
+  const store = useStoreApi();
   const shown = useRef<string>(undefined);
   useEffect(() => {
     if (!loaded || boardId === undefined) return;
@@ -117,9 +120,9 @@ export function useBoardSwitch({ boardId, camera, loaded, hasNodes }: { boardId?
     if (was === undefined || was === boardId) return;
     if (camera !== undefined) void setViewport(camera);
     // Fitted a frame on, once React Flow has the board's nodes.
-    else if (hasNodes) requestAnimationFrame(() => void fitView({ maxZoom: 1 }));
+    else if (hasNodes) requestAnimationFrame(() => void fitBelowChrome(flow, store.getState(), { maxZoom: 1 }));
     else void setViewport(ORIGIN);
     const duration = motionDuration(tokenNumber('--motion-fast'));
     if (duration > 0) document.querySelector('.board .react-flow__viewport')?.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: 'ease-out' });
-  }, [boardId, camera, loaded, hasNodes, setViewport, fitView]);
+  }, [boardId, camera, loaded, hasNodes, setViewport, flow, store]);
 }

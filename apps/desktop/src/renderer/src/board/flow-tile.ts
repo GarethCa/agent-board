@@ -101,7 +101,7 @@ export function flowTile(facts: FlowTileFacts, now: number): FlowTileFace {
   const sources = facts.flow.graph.sources;
   const downIds = sources.filter((source) => facts.down[source.id] !== undefined).map((source) => source.id);
   const state = stateOf(facts, downIds);
-  const counts = facts.counts ?? { in: 0, routed: 0, held: 0, dropped: 0, waiting: 0 };
+  const counts = facts.counts ?? { in: 0, routed: 0, held: 0, dropped: 0, waiting: 0, stuck: 0 };
   const { chips, more } = chipsOf(facts);
   const ago = facts.lastItemAt === null ? null : agoOf(facts.lastItemAt, now);
   const todayLine = `${counts.in} in today, ${counts.routed} routed, ${counts.dropped} dropped.`;

@@ -696,7 +696,7 @@ describe('resuming an agent', () => {
     expect(launches.map((spec) => spec.task)).toEqual([CONTINUE_LINE, CONTINUE_LINE]);
   });
 
-  it('types nothing to one cut off mid-turn as a quiet resume brings it back, and keeps its cut-off turn for Carry on', async () => {
+  it('types nothing to one cut off mid-turn as a quiet resume brings it back, and keeps its cut-off turn for Continue', async () => {
     const { lifecycle, addAgent, launches, getRow, transcript } = setup();
     addAgent('a', { state: 'failed', stoppedByRestart: true, transcriptPath: transcript() });
     lifecycle.exited('a', true, 'running');

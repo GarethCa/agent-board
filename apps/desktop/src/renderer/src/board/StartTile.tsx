@@ -112,15 +112,68 @@ export function StartSteps({ lines, title }: { lines: readonly StepLine[]; title
   );
 }
 
+/**
+ * How many lines of a failed start's error its box holds whole: one at least. The box's height is whole pixels
+ * (`clientHeight`), so a line a pixel short of it still counts.
+ */
+export function wholeLinesIn(height: number, line: number): number {
+  return Math.max(1, Math.floor((height + 1) / line));
+}
+
+/** The parts of a failed start's error `watchWholeLines` reads: its box, its line height and where it sits. */
+type ErrorBox = Pick<HTMLElement, 'style' | 'clientHeight' | 'parentElement' | 'closest'>;
+
+/**
+ * Clamps a failed start's error, which gives way to a long name above it, to the whole lines its box is left (the
+ * stylesheet's two at most), so no line shows cut through. It fits again whenever the tile, the error's own box or a
+ * row beside it changes size, so it grows back to two lines when a name or warning above gets shorter. Returns the stop.
+ */
+export function watchWholeLines(
+  element: ErrorBox,
+  lineHeight: () => number = () => parseFloat(getComputedStyle(element as HTMLElement).lineHeight),
+  observe: (fit: () => void) => Pick<ResizeObserver, 'observe' | 'disconnect'> = (fit) => new ResizeObserver(fit),
+): () => void {
+  const box = element.parentElement;
+  const tile = element.closest<HTMLElement>('.hybrid-tile') ?? box;
+  if (tile === null) return () => {};
+  const fit = () => {
+    // Back to the stylesheet's clamp, so what is measured is the room the tile leaves it.
+    element.style.removeProperty('-webkit-line-clamp');
+    element.style.removeProperty('max-height');
+    const line = lineHeight();
+    if (!(line > 0) || element.clientHeight === 0) return;
+    const lines = wholeLinesIn(element.clientHeight, line);
+    element.style.setProperty('-webkit-line-clamp', String(lines));
+    element.style.maxHeight = `${lines * line}px`;
+  };
+  fit();
+  const observer = observe(fit);
+  // Its box and the rows beside it too: a shorter name or warning above, or its steps dropping the ones done, leave it
+  // room without the tile changing size.
+  for (const part of new Set([tile, ...(box === null ? [] : [box, ...box.children])])) observer.observe(part);
+  return () => observer.disconnect();
+}
+
+/** A ref that keeps a failed start's error to whole lines (`watchWholeLines`) while it is mounted. */
+function useWholeLines(): RefCallback<HTMLElement> {
+  const stop = useRef<(() => void) | undefined>(undefined);
+  return useCallback((element: HTMLElement | null) => {
+    stop.current?.();
+    stop.current = element === null ? undefined : watchWholeLines(element);
+  }, []);
+}
+
 /** Under a start's steps: the last line its terminal showed while it starts, or why it failed. */
 export function StartOutput({ output, failed }: { output: string | null; failed: boolean }) {
+  const fitted = useWholeLines();
   if (output === null) return null;
   return failed ? (
-    <span className="hybrid-tile-start-error" data-testid="start-error" role="alert" title={output}>
+    // Keyed apart from the output line, so its fitted clamp never stays on that span.
+    <span key="error" ref={fitted} className="hybrid-tile-start-error" data-testid="start-error" role="alert" title={output}>
       {output}
     </span>
   ) : (
-    <span className="hybrid-tile-start-output" data-testid="start-output" title={output}>
+    <span key="output" className="hybrid-tile-start-output" data-testid="start-output" title={output}>
       {output}
     </span>
   );

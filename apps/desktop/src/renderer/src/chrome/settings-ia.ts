@@ -33,6 +33,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
       { id: 'design', name: 'Design' },
       { id: 'appearance', name: 'Appearance' },
       { id: 'keyboard', name: 'Keyboard' },
+      { id: 'search', name: 'Search' },
     ],
   },
   {
@@ -112,6 +113,7 @@ export const SETTINGS_CONTROLS: readonly SettingsControl[] = [
   { id: 'popupFrost', label: 'Frost behind a pop-up', home: 'general.appearance', also: 'blur dim frosted glass popup pop-up scrim backdrop transparency slider opacity background' },
   { id: 'popupFill', label: 'Pop-up fills a wide screen', home: 'general.appearance', also: 'ultrawide ultra-wide wide screen width cap 1600 popup pop-up fill full width' },
   { id: 'extendedShortcuts', label: 'Extended keyboard shortcuts', home: 'general.keyboard', also: 'keys hotkeys' },
+  { id: 'searchChats', label: 'Search conversations', home: 'general.search', also: 'cmd-k ⌘K find chat transcript said messages index clear privacy' },
   { id: 'clickOpens', label: 'Double-clicking a tile opens', home: 'board.opening', also: 'double-click pop-up popup overlay expand session window maximise maximised maximize full' },
   { id: 'connections', label: 'Show connections', home: 'board.connections', also: 'edges rails lines' },
   { id: 'tethers', label: 'Show tethers', home: 'board.connections', also: 'lines rails captain schedule clock orchestrator crew clutter' },

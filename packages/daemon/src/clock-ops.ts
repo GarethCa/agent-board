@@ -8,6 +8,7 @@ import {
   CLOCK_RESULTS,
   HARNESSES,
   clockMode,
+  isDay,
   withClockMode,
   type BoardItem,
   type ClockConversation,
@@ -190,12 +191,18 @@ export interface OwnScheduleOptions {
   /** How each run wakes the caller: `carry-on` or `fresh`. */
   conversation?: string;
   stop?: boolean;
+  /** With `stop`: the day it stays off until, `YYYY-MM-DD`. */
+  until?: string;
   why: string;
 }
 
 /** Checks `schedule set`'s and `schedule stop`'s options before anything connects. */
 export function checkOwnSchedule(options: OwnScheduleOptions): void {
   if (options.why.trim() === '') throw new BoardError('say why with --why "…": the user sees it on the clock', 'say why with `why`: the user sees it on the clock');
+  if (options.until !== undefined) {
+    if (options.stop !== true) throw new BoardError('--until is for `schedule stop`', '`until` is for `stop: true`');
+    if (!isDay(options.until)) throw new BoardError('--until must be a day as YYYY-MM-DD', '`until` must be a day as YYYY-MM-DD');
+  }
   if (options.stop === true) {
     if (options.after !== undefined || options.conversation !== undefined) throw new BoardError('--after and --conversation are for `schedule set`, not `schedule stop`', 'give `after` or `conversation`, or `stop: true`, not both');
     return;
@@ -218,7 +225,7 @@ export async function setOwnSchedule(session: BoardSession, options: OwnSchedule
   }
   const change =
     options.stop === true
-      ? { stop: true }
+      ? { stop: true, ...(options.until === undefined ? {} : { until: options.until }) }
       : { ...(options.after === undefined ? {} : { after: options.after as ClockMode }), ...(options.conversation === undefined ? {} : { conversation: options.conversation as ClockConversation }) };
   const set = await session.client.call('clock.self', { token: session.token, ...(clock === undefined ? {} : { clock }), ...change, why: options.why.trim() });
   return { text: set.said, json: set };

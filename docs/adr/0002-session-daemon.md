@@ -94,7 +94,7 @@ show only that offer, until the restart. `agent-board restart-daemon --data-dir 
 build for the app's updater: it stops the old daemon with force, so its sessions are stopped by restart, starts its
 own, and waits while that daemon's start brings back each agent and shell pane the stop ended (`daemon.afterRestart`).
 It says what it restarted and what came back, and names the agents it cut off mid-turn, which wait at their prompt for
-the user's Carry on. It fails when another build's daemon answers in its place, which may bring back nothing. It starts the daemon from the home folder, with the caller's environment less every `AGENT_BOARD_*`, pnpm's script
+the user's Continue. It fails when another build's daemon answers in its place, which may bring back nothing. It starts the daemon from the home folder, with the caller's environment less every `AGENT_BOARD_*`, pnpm's script
 variables, the Claude Code session it may run in, and `node_modules/.bin` on PATH, which a daemon would otherwise hand
 all its sessions. It refuses to run inside a session of the daemon it restarts (that daemon an ancestor of it), as
 stopping the daemon would end it first, and when it can't tell (no `ps`, or Windows). `pnpm update:app` runs
@@ -135,8 +135,8 @@ restart and still marked. A daemon that shuts down while its start is running re
 resume in hand, and leaves the untried their marks for the next start. This relaunches what was running and never prompts
 anyone, so it is not the app acting on the agents' behalf beyond what the harness does: a relaunched harness sits at
 its prompt as it was left. The board's restart banner says how many came back, how many were cut off mid-turn and how
-many stayed stopped; its Carry on (`agent.carryOn`) types the fixed line to the cut-off ones only, once each is up,
-and wakes nothing; it is the user's ask, as Wake all's line is. One it couldn't tell keeps its Carry on, and Wake all is
+many stayed stopped; its Continue (`agent.carryOn`) types the fixed line to the cut-off ones only, once each is up,
+and wakes nothing; it is the user's ask, as Wake all's line is. One it couldn't tell keeps its Continue, and Wake all is
 offered for what stayed stopped once none is left to tell. One cut off on a permission prompt is counted as neither by
 the start nor by the banner. The banner waits while the start is still bringing agents back
 (`Agent.comingBackAfterRestart`), so a Wake all pressed then can't race the start's own resume. `wake` (an orchestrator's, or the CLI's) takes an agent stopped by a restart as well as a

@@ -33,8 +33,8 @@ test('a clock that starts its agent fresh wakes it in a new conversation each ru
     await dialog.getByLabel('Each run sends it').fill('Check last night’s build');
     const each = dialog.getByRole('group', { name: 'Each run' });
     // It carries on its conversation unless told otherwise.
-    await expect(each.getByRole('button', { name: 'Carries on its conversation' })).toHaveAttribute('aria-pressed', 'true');
-    await each.getByRole('button', { name: 'Starts it fresh' }).click();
+    await expect(each.getByRole('button', { name: 'Same conversation' })).toHaveAttribute('aria-pressed', 'true');
+    await each.getByRole('button', { name: 'New conversation' }).click();
     await dialog.getByRole('button', { name: 'Save' }).click();
     await expect(dialog).toBeHidden();
     await expect(tile(page)).toHaveAttribute('data-state', 'scheduled');

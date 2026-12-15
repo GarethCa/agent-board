@@ -30,6 +30,24 @@ describe("the daemon's test overrides", () => {
     expect(overrides).toMatchObject({ pullRequestPollMs: 50, startLimitMs: undefined, harnessDirs: ['/a', '/b'], noLoginShell: true });
   });
 
+  it('point simulators at a fake xcrun, xcode-select and stream host, with the env its child needs', () => {
+    const overrides = readTestOverrides(true, {
+      AGENT_BOARD_XCRUN: '/tmp/xcrun',
+      AGENT_BOARD_XCODE_SELECT: '/tmp/xcode-select',
+      AGENT_BOARD_SERVE_SIM: 'file:///tmp/fake-serve-sim.ts',
+      AGENT_BOARD_SERVE_SIM_ENV: '{"FAKE_DIR":"/tmp/fake","N":3}',
+      AGENT_BOARD_SIMULATOR_SCREENSHOTS: '/tmp/shots',
+    });
+    expect(overrides.simulators).toEqual({
+      xcrun: '/tmp/xcrun',
+      xcodeSelect: '/tmp/xcode-select',
+      middlewareUrl: 'file:///tmp/fake-serve-sim.ts',
+      hostEnv: { FAKE_DIR: '/tmp/fake' },
+      screenshotFolder: '/tmp/shots',
+    });
+    expect(readTestOverrides(true, { AGENT_BOARD_SERVE_SIM_ENV: 'not json' }).simulators).toBeUndefined();
+  });
+
   it("are ignored by a packaged app's daemon, so its Linear key goes only to Linear", () => {
     expect(readTestOverrides(false, ENV)).toEqual({});
   });

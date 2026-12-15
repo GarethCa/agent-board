@@ -49,9 +49,10 @@ interface Baseline {
 
 /**
  * News for the chat, with the review's or comment's text, which the tile leaves out. The text is only that of the repo's
- * own people: `outsider` marks a review or comment by anyone else, whose words the chat is not given.
+ * own people: `outsider` marks a review or comment by anyone else, whose words the chat is not given. `changesRequested`
+ * marks a review that requests changes, which a flow's item may tell the chat in its place.
  */
-type ChatNews = HuddleWatchNews & { body: string; outsider?: boolean };
+type ChatNews = HuddleWatchNews & { body: string; outsider?: boolean; changesRequested?: true };
 
 /** What is kept between checks, as JSON in `agents.watch_state`. */
 interface WatchState {
@@ -237,7 +238,8 @@ export function watchNews(
     if (known.has(reviewKey(review)) || !people(review) || says === undefined) continue;
     const kind: HuddleWatchKind = review.state === 'APPROVED' && approvalsOn && review.trusted ? 'approvals' : 'reviews';
     const text = review.trusted ? `${review.login} ${says}` : `New review from @${review.login}`;
-    news.push({ kind, text, at: review.at || now, by: review.login, ...said(review, review.body) });
+    const requests = review.state === 'CHANGES_REQUESTED' ? { changesRequested: true as const } : {};
+    news.push({ kind, text, at: review.at || now, by: review.login, ...said(review, review.body), ...requests });
   }
   const decision = DECISION_SAYS[facts.reviewDecision ?? ''];
   if (news.length === 0 && decision !== undefined && facts.reviewDecision !== before.seen.approvals.decision) {
@@ -301,10 +303,18 @@ export interface HuddleWatchHostOptions {
   clock: Clock;
   /** The huddle's pull request now: its chat's or a helper's, the newest open one first; null for none yet. */
   pullRequestOf(chatId: string): WatchedPullRequest | null;
-  /** Reads what the pull request shows its watches now. */
-  read(ref: PullRequestRef): Promise<PullRequestWatchFacts>;
+  /**
+   * Reads what the pull request shows its watches: `fresh` when it must be read now (a check at once), else a read
+   * shared with others' in the last minute will do (a timed check).
+   */
+  read(ref: PullRequestRef, options: { fresh: boolean }): Promise<PullRequestWatchFacts>;
   /** The login of the user `gh` is signed in as. */
   viewer(): Promise<string>;
+  /**
+   * Whether a flow makes an item of a review that requests changes on the pull request, submitted `at`: then the chat
+   * is not told it a second time, whatever the flow does with the item, and the tile still shows it.
+   */
+  flowWakes?(ref: PullRequestRef, at: string): boolean;
   /** Gives the chat `text` as its next message, as a clock does: relaunching it if it ended, skipping it while busy. */
   tell(chatId: string, text: string): RunStart;
   /** What the chat's tile shows changed. */
@@ -380,7 +390,7 @@ export function createHuddleWatchHost(options: HuddleWatchHostOptions): HuddleWa
       chatId,
       clock.setTimer(() => {
         timers.delete(chatId);
-        void checkNow(chatId);
+        void queueCheck(chatId, false);
       }, minutes * 60_000),
     );
   };
@@ -393,7 +403,7 @@ export function createHuddleWatchHost(options: HuddleWatchHostOptions): HuddleWa
     return state;
   };
 
-  const check = async (chatId: string): Promise<void> => {
+  const check = async (chatId: string, fresh: boolean): Promise<void> => {
     const row = rowOf(chatId);
     if (row === undefined || row.huddle_chat !== 1) return cancel(chatId);
     const settings = settingsOf(row.watches);
@@ -410,7 +420,7 @@ export function createHuddleWatchHost(options: HuddleWatchHostOptions): HuddleWa
         viewer = undefined;
         throw error;
       });
-      [facts, login] = await Promise.all([options.read(pullRequest), viewer]);
+      [facts, login] = await Promise.all([options.read(pullRequest, { fresh }), viewer]);
     } catch (error) {
       if (stopped) return;
       const problem = (error as Error).message;
@@ -434,13 +444,16 @@ export function createHuddleWatchHost(options: HuddleWatchHostOptions): HuddleWa
     state = stateOf(now.watch_state);
     const at = new Date(clock.now()).toISOString();
     const { baseline, news } = watchNews(state.baseline, facts, latest, login, at);
+    // A flow's item wakes the agent for a review that requests changes on a pull request the signed-in user opened.
+    const ours = facts.author.toLowerCase() === login.toLowerCase();
+    const flowWakes = (each: ChatNews) => each.changesRequested === true && ours && options.flowWakes?.(pullRequest, each.at) === true;
     // Its URL as the board knows it, not as gh's answer gives it.
     const known: WatchedPullRequest = { ...pullRequest, state: facts.state };
     state = {
       pullRequest: known,
       baseline,
       news: [...state.news, ...news.filter((each) => latest[each.kind].tile).map(({ kind, text, at, by }) => ({ kind, text, at, by }))].slice(-MAX_NEWS),
-      untold: [...state.untold, ...news.filter((each) => latest[each.kind].chat)].slice(-MAX_NEWS),
+      untold: [...state.untold, ...news.filter((each) => latest[each.kind].chat && !flowWakes(each))].slice(-MAX_NEWS),
       checkedAt: at,
       problem: null,
       failures: 0,
@@ -451,10 +464,11 @@ export function createHuddleWatchHost(options: HuddleWatchHostOptions): HuddleWa
     schedule(chatId, latest);
   };
 
-  const checkNow = (chatId: string): Promise<void> => {
+  // A timed check may take a read shared in the last minute; any other check is at once, after a change, so reads fresh.
+  const queueCheck = (chatId: string, fresh: boolean): Promise<void> => {
     if (stopped) return Promise.resolve();
     const next = (checks.get(chatId) ?? Promise.resolve())
-      .then(() => check(chatId))
+      .then(() => check(chatId, fresh))
       .catch((error: unknown) => options.log(`huddle watches: check of ${chatId} failed: ${(error as Error).message}`));
     checks.set(chatId, next);
     void next.then(() => {
@@ -462,6 +476,7 @@ export function createHuddleWatchHost(options: HuddleWatchHostOptions): HuddleWa
     });
     return next;
   };
+  const checkNow = (chatId: string): Promise<void> => queueCheck(chatId, true);
 
   return {
     chatOf,

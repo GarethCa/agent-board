@@ -576,7 +576,7 @@ export function createIntakeWebhooks(options: IntakeWebhooksOptions) {
         throw invalidParams((error as Error).message);
       }
       const now = iso(clock.now());
-      const item: IntakeItem = { ...input, id: `intake-sample:${randomUUID()}`, flowId: flow.id, sourceId: source.id, status: 'waiting', version: null, outcome: null, reason: null, receivedAt: now, endedAt: null };
+      const item: IntakeItem = { ...input, id: `intake-sample:${randomUUID()}`, flowId: flow.id, sourceId: source.id, status: 'waiting', version: null, outcome: null, reason: null, receivedAt: now, endedAt: null, waitingAt: null };
       const result: IntakeTestFire = { flowId: flow.id, version: flow.version, item: { title: item.title, from: item.from, sourceId: item.sourceId }, ...(await options.dry.run(flow, item)) };
       return result;
     },

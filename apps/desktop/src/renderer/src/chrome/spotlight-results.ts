@@ -1,7 +1,7 @@
 // What the ⌘K switcher lists: grouped before anything is typed, one ranked fuzzy list after. Pure, so the
 // grouping and the ranking are unit-tested.
-import { plural } from '@agent-board/daemon/text-words';
-import { needsYouNow, permissionPrompt, planPending, pullRequestKey, pullRequestOfUrl, questionPrompt, REQUEST_WORDS, type Agent, type Board, type BoardItem, type LibraryPrefab, type NeedsYouShows, type OpenPullRequest, type PullRequestRef, type Shell, type Zone } from '@agent-board/daemon/protocol';
+import { ago, plural } from '@agent-board/daemon/text-words';
+import { needsYouNow, permissionPrompt, planPending, pullRequestKey, pullRequestOfUrl, questionPrompt, REQUEST_WORDS, type Agent, type Board, type BoardItem, type ChatSearchHit, type ChatSearchResult, type LibraryPrefab, type NeedsYouShows, type OpenPullRequest, type PullRequestRef, type Shell, type Zone } from '@agent-board/daemon/protocol';
 import type { Placement, SessionWindows } from '../windows/session-windows';
 import { extendedShortcuts } from '../keys/extended-shortcuts';
 import { binding, isActive, keyText, type KeyId } from '../keys/registry';
@@ -10,6 +10,7 @@ import { needsYouAcrossBoards } from '../../../shared/needs-you-boards';
 import { SETTINGS_GROUPS } from './settings-ia';
 import { controlsIn, drawnSections, searchable } from './settings-search';
 import { itemKindTitle } from '../board/items/kind-labels';
+import { roleText } from '../board/AgentSetup';
 import type { ReviewedPullRequest } from '../review/reviews';
 import type { DocSurface, DocumentSurface } from '@agent-board/daemon/window-layout';
 import { docSection } from '../session/sidebar-records';
@@ -54,7 +55,7 @@ export type FilterPrefix = 'zone:' | 'pr:' | 'issue:' | 'b:';
 export type SpotlightBoard = Pick<Board, 'id' | 'name' | 'color'>;
 
 /** The field a row's snippet came from, as its label reads. */
-export type SnippetLabel = 'issue' | 'PR' | 'desc' | 'branch' | 'zone' | 'status' | 'said';
+export type SnippetLabel = 'issue' | 'PR' | 'desc' | 'branch' | 'zone' | 'role' | 'status' | 'said' | 'chat';
 
 /** The words of a field other than the name that a row matched by, labelled with the field. */
 export interface SpotlightSnippet {
@@ -62,6 +63,11 @@ export interface SpotlightSnippet {
   text: string;
   /** Which letters of `text` the query matched. */
   marks: readonly number[];
+  /** A conversation's message: who wrote it, unless the agent itself, and how long ago (`you · 2 h`), shown with its label. */
+  who?: string;
+  ago?: string;
+  /** A conversation's message: when it was written, which names it in the chat. */
+  messageAt?: string;
 }
 
 export interface SpotlightRow {
@@ -76,6 +82,11 @@ export interface SpotlightRow {
   purpose?: boolean;
   /** Set when it matched best by another field than its name: shown in place of `sub`, labelled. */
   snippet?: SpotlightSnippet;
+  /**
+   * Set on an agent found only by what was said in its conversation: its matching messages, the latest first, for ⇥
+   * to step through. `snippet` is the first.
+   */
+  hits?: readonly SpotlightSnippet[];
   /** Set on a row of the Windows group: where its session window is (its sub line says so too). */
   window?: Placement;
   /** Set on a row of another board than the one shown: picking it switches to that board first. */
@@ -194,7 +205,39 @@ export interface SpotlightSources {
   reviewed?: ReadonlyMap<string, ReviewedPullRequest>;
   /** Whether the Windows group is listed: always under the Simplified design (the default), and under Classic with the windows the dock leaves out. */
   windowsListed?: boolean;
+  /** The rows picked in ⌘K before, by their key: they rise above others matched as well (`LIFT`). None if unset. */
+  picks?: ReadonlyMap<string, SpotlightPick>;
+  /** The time now, in milliseconds since the epoch, which a pick's age is counted to; the clock's if unset. */
+  now?: number;
+  /**
+   * The agents whose conversations match what is typed (`chats.search`), the latest match first: each not matched
+   * otherwise is listed after every other match, with its messages. None if unset.
+   */
+  chats?: ChatSearchResult;
 }
+
+/** A row picked in ⌘K before: how many times, and when last, in milliseconds since the epoch. */
+export interface SpotlightPick {
+  count: number;
+  last: number;
+}
+
+/**
+ * How much more a row's match counts, as a share of it, so the row leads others matched as well: when it needs you
+ * (`needs`), when it was picked in ⌘K lately (`recent`, halving each `halfLife`), and how often (`often` a pick, up to
+ * `oftenMost`). All of them together stay under the gap between a match in the name and the same match in the best
+ * field, and between one tier of `SCORES` and the next, so they only ever reorder matches as good as each other.
+ */
+const LIFT = { needs: 0.03, recent: 0.025, halfLife: 24 * 60 * 60 * 1000, often: 0.005, oftenMost: 0.015 } as const;
+
+/** The share `LIFT` adds to a row's match: `pick` is the row's own, if it was picked. */
+function liftOf(pick: SpotlightPick | undefined, now: number, needs: boolean): number {
+  const picked = pick === undefined ? 0 : LIFT.recent * 0.5 ** (Math.max(0, now - pick.last) / LIFT.halfLife) + Math.min(LIFT.oftenMost, pick.count * LIFT.often);
+  return 1 + picked + (needs ? LIFT.needs : 0);
+}
+
+/** A score lifted by a row's picks and whether it needs you (`LIFT`), by the row's key. */
+type Rise = (key: string, needs?: boolean) => number;
 
 /** How many sessions Recent lists before anything is typed: the rest are a few letters away. */
 export const RECENT_LIMIT = 6;
@@ -236,7 +279,8 @@ const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; al
  * recently active, then the zones, leaving out an empty group. Once something is: the sessions and zones that match,
  * best first. Each field's score is weighted (`FIELD_WEIGHTS`): the name, then the issue or pull request number, what
  * the agent is for, the branch, the pull request's title, the zone, the status line and the last thing it said; a row
- * that matched outside its name carries a labelled snippet of the field. Then, under Settings, the few settings
+ * that matched outside its name carries a labelled snippet of the field. Among rows matched as well, one that needs
+ * you, or was picked in ⌘K lately or often (`picks`), comes first. Then, under Settings, the few settings
  * sections and controls that match best. A `zone:`, `pr:` or `issue:` prefix gives one list, narrowed to it and
  * ranked on the rest of the query; a lone colon, or a colon and the start of a prefix, gives the Filters group.
  *
@@ -253,7 +297,8 @@ const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; al
  * sessions, and New board… is among the actions; `b:` lists only the boards, the one shown too.
  */
 export function spotlightGroups(query: string, sources: SpotlightSources): SpotlightGroup[] {
-  const { agents, shells, shows, windows = [], current, canStartAgent = false, prefabs = [], drafts = [], simplified = false, windowsListed = simplified, extended = extendedShortcuts(), huddleItems = [], openPullRequests = [], pastedPullRequest, reviewed, boards = [], board } = sources;
+  const { agents, shells, shows, windows = [], current, canStartAgent = false, prefabs = [], drafts = [], simplified = false, windowsListed = simplified, extended = extendedShortcuts(), huddleItems = [], openPullRequests = [], pastedPullRequest, reviewed, boards = [], board, picks, now = Date.now(), chats } = sources;
+  const rise: Rise = (key, needs = false) => liftOf(picks?.get(key), now, needs);
   const zones = board === undefined ? sources.zones : sources.zones.filter((zone) => zone.boardId === board);
   const allZones = sources.zones;
   const zoneName = (zoneId: string | null) => (zoneId === null ? 'Loose' : (allZones.find((zone) => zone.id === zoneId)?.name ?? 'Loose'));
@@ -332,19 +377,20 @@ export function spotlightGroups(query: string, sources: SpotlightSources): Spotl
   if (filters.length > 0) return [{ rows: onBoard }];
 
   // The windows that match lead, in their own group, whatever else matches better: they are what is on screen. A
-  // session whose window matched is listed there only; one that matched by its branch or issue stays in the list.
-  const matchedWindows = windowRows((name) => fuzzyMatch(wanted, name)?.positions);
+  // session whose window matched is listed there only; one that matched by its branch or issue, or only by a typo,
+  // stays in the list, ranked with the rest, as a near miss is no reason to lead.
+  const matchedWindows = windowRows((name) => rowMatch(wanted, name, [], false)?.marks);
   const inWindows = new Set(matchedWindows.map(({ id }) => id));
   const ranked: { score: number; row: SpotlightRow }[] = [];
-  const consider = (name: string, fields: readonly Field[], row: (marks: readonly number[]) => SpotlightRow) => {
-    const best = bestMatch(wanted, name, fields);
+  const consider = (name: string, fields: readonly Field[], row: (marks: readonly number[]) => SpotlightRow, needs = false) => {
+    const best = rowMatch(wanted, name, fields);
     if (best === undefined) return;
-    const base = row(fuzzyMatch(wanted, name)?.positions ?? []);
-    ranked.push({ score: best.score, row: best.snippet === undefined ? base : { ...base, snippet: best.snippet } });
+    const base = row(best.marks);
+    ranked.push({ score: best.score * rise(base.key, needs), row: best.snippet === undefined ? base : { ...base, snippet: best.snippet } });
   };
   for (const agent of agents) {
     if (inWindows.has(agent.sessionId)) continue;
-    consider(agent.name, agentFields(agent, zoneName), (marks) => agentRow(agent, placeOf, marks, shows, reviewed));
+    consider(agent.name, agentFields(agent, zoneName), (marks) => agentRow(agent, placeOf, marks, shows, reviewed), needsYouNow(agent, shows));
   }
   for (const shell of tiles) {
     if (inWindows.has(shell.id)) continue;
@@ -370,15 +416,60 @@ export function spotlightGroups(query: string, sources: SpotlightSources): Spotl
     consider(words, [], (marks) => ({ key: `item:${item.id}`, subject: { kind: 'item', item, huddle }, name: words, sub: joined(itemKindTitle(item.kind), where), marks }));
   }
   ranked.sort((a, b) => b.score - a.score || a.row.name.localeCompare(b.row.name));
+  // What was said ranks below every match of a name or a field: a word an agent once used is the weakest reason to list it.
+  const listedAgents = new Set([...inWindows, ...ranked.flatMap(({ row }) => (row.subject.kind === 'agent' ? [row.subject.agent.sessionId] : []))]);
+  const said = chatRows(chats, agents, listedAgents, now, (agent) => agentRow(agent, placeOf, [], shows, reviewed));
   const groups: SpotlightGroup[] = [
     { label: matchedWindows.length > 0 ? WINDOWS_GROUP : undefined, rows: matchedWindows.map(({ row }) => row) },
     { label: BOARDS_GROUP, rows: boardRows(wanted, { boards, board, agents, zones: allZones, shows, withShown: false }) },
-    { rows: homeFirst(ranked.map(({ row }) => row)) },
-    { label: ACTIONS_GROUP, rows: actionRows(wanted, { canStartAgent, simplified, extended, canMakeBoard: boards.length > 0, shown: boards.find((each) => each.id === board) }) },
-    { label: CREWS_GROUP, rows: [...draftRows(wanted, drafts), ...(canStartAgent ? crewRows(wanted, prefabs) : [])] },
-    { label: SETTINGS_GROUP, rows: settingRows(wanted, simplified) },
+    { rows: [...homeFirst(ranked.map(({ row }) => row)), ...homeFirst(said)] },
+    { label: ACTIONS_GROUP, rows: actionRows(wanted, rise, { canStartAgent, simplified, extended, canMakeBoard: boards.length > 0, shown: boards.find((each) => each.id === board) }) },
+    { label: CREWS_GROUP, rows: [...draftRows(wanted, drafts, rise), ...(canStartAgent ? crewRows(wanted, prefabs, rise) : [])] },
+    { label: SETTINGS_GROUP, rows: settingRows(wanted, simplified, rise) },
   ];
   return groups.filter((group) => group.rows.length > 0);
+}
+
+/**
+ * A row for each agent whose conversation matched and that isn't `listed` already, in the order the search found them
+ * (the latest match first), its first message as its snippet: `chat · 2 h`.
+ */
+function chatRows(chats: ChatSearchResult | undefined, agents: readonly Agent[], listed: ReadonlySet<string>, now: number, row: (agent: Agent) => SpotlightRow): SpotlightRow[] {
+  return (chats?.sessions ?? []).flatMap(({ sessionId, hits }) => {
+    const agent = agents.find((each) => each.sessionId === sessionId);
+    if (agent === undefined || listed.has(sessionId) || hits.length === 0) return [];
+    const snippets = hits.map((hit) => chatSnippet(hit, now));
+    return [{ ...row(agent), snippet: snippets[0], hits: snippets }];
+  });
+}
+
+/**
+ * What an earlier chat search found that holds every word of `words` too, its marks dropped as they were another
+ * query's: shown while the search for `words` runs.
+ */
+export function stillFound(result: ChatSearchResult, words: string): ChatSearchResult {
+  const wanted = words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const holds = (text: string) => {
+    const lower = text.toLowerCase();
+    return wanted.every((word) => lower.includes(word));
+  };
+  return {
+    sessions: result.sessions.flatMap((session) => {
+      const hits = session.hits.filter((hit) => holds(hit.text)).map((hit) => ({ ...hit, marks: [] }));
+      return hits.length === 0 ? [] : [{ ...session, hits }];
+    }),
+  };
+}
+
+/** A conversation's message as a row's snippet. */
+function chatSnippet(hit: ChatSearchHit, now: number): SpotlightSnippet {
+  return {
+    label: 'chat',
+    text: hit.text,
+    marks: hit.marks,
+    ...(hit.who === 'agent' ? {} : { who: hit.who }),
+    ...(hit.at === null ? {} : { ago: ago(hit.at, now, 'short'), messageAt: hit.at }),
+  };
 }
 
 /**
@@ -388,13 +479,13 @@ export function spotlightGroups(query: string, sources: SpotlightSources): Spotl
 export const newAgentLeads = (groups: readonly SpotlightGroup[]): boolean => !groups.some((group) => group.label === CREWS_GROUP && group.rows.some((row) => row.marks.length > 0));
 
 /** The prefabs whose name, or what it is for, holds `wanted`, and the library: `crew` alone finds them all. */
-function crewRows(wanted: string, prefabs: NonNullable<SpotlightSources['prefabs']>): SpotlightRow[] {
+function crewRows(wanted: string, prefabs: NonNullable<SpotlightSources['prefabs']>, rise: Rise): SpotlightRow[] {
   const found: { score: number; row: SpotlightRow }[] = [];
   const consider = (key: string, prefab: string | null, name: string, sub: string, also: string, describe = false) => {
     const named = fuzzyMatch(wanted, name, true);
     const other = fuzzyMatch(wanted, also, true);
     const score = Math.max(named?.score ?? 0, (other?.score ?? 0) * FIELD_WEIGHTS.also);
-    if (score > 0) found.push({ score, row: { key, subject: describe ? { kind: 'crew', prefab, describe } : { kind: 'crew', prefab }, name, sub, marks: named?.positions ?? [] } });
+    if (score > 0) found.push({ score: score * rise(key), row: { key, subject: describe ? { kind: 'crew', prefab, describe } : { kind: 'crew', prefab }, name, sub, marks: named?.positions ?? [] } });
   };
   for (const { name, purpose } of prefabs) consider(`crew:${name}`, name, name, purpose, `crew prefab ${purpose}`);
   consider('crew-library', null, 'Crew library', 'Every crew prefab, to start, edit or make one', 'prefab team');
@@ -403,13 +494,13 @@ function crewRows(wanted: string, prefabs: NonNullable<SpotlightSources['prefabs
 }
 
 /** The drafts whose name holds `wanted`, or all of them for `draft`: picking one opens it on its board, to review. */
-function draftRows(wanted: string, drafts: NonNullable<SpotlightSources['drafts']>): SpotlightRow[] {
+function draftRows(wanted: string, drafts: NonNullable<SpotlightSources['drafts']>, rise: Rise): SpotlightRow[] {
   const found: { score: number; row: SpotlightRow }[] = [];
   for (const { id, name, drafter } of drafts) {
     const named = fuzzyMatch(wanted, name, true);
     const other = fuzzyMatch(wanted, `crew prefab draft ${drafter}`, true);
     const score = Math.max(named?.score ?? 0, (other?.score ?? 0) * FIELD_WEIGHTS.also);
-    if (score > 0) found.push({ score, row: { key: `crew-draft:${id}`, subject: { kind: 'crew', prefab: null, draft: id }, name, sub: `Draft by ${drafter}, to review`, marks: named?.positions ?? [] } });
+    if (score > 0) found.push({ score: score * rise(`crew-draft:${id}`), row: { key: `crew-draft:${id}`, subject: { kind: 'crew', prefab: null, draft: id }, name, sub: `Draft by ${drafter}, to review`, marks: named?.positions ?? [] } });
   }
   return found.sort((a, b) => b.score - a.score).map(({ row }) => row);
 }
@@ -491,7 +582,7 @@ interface ActionsHere {
 }
 
 /** The actions whose name or other words hold `wanted`, a match in the name first. */
-function actionRows(wanted: string, here: ActionsHere): SpotlightRow[] {
+function actionRows(wanted: string, rise: Rise, here: ActionsHere): SpotlightRow[] {
   const { simplified, extended, shown } = here;
   const found: { score: number; row: SpotlightRow }[] = [];
   for (const { action, name, sub: what, also, classic, key: id } of ACTIONS) {
@@ -502,7 +593,7 @@ function actionRows(wanted: string, here: ActionsHere): SpotlightRow[] {
     const named = fuzzyMatch(wanted, name, true);
     const other = fuzzyMatch(wanted, also, true);
     const score = Math.max(named?.score ?? 0, (other?.score ?? 0) * FIELD_WEIGHTS.also);
-    if (score > 0) found.push({ score, row: { key: `action:${action}`, subject: { kind: 'action', action }, name, sub, marks: named?.positions ?? [] } });
+    if (score > 0) found.push({ score: score * rise(`action:${action}`), row: { key: `action:${action}`, subject: { kind: 'action', action }, name, sub, marks: named?.positions ?? [] } });
   }
   return found.sort((a, b) => b.score - a.score).map(({ row }) => row);
 }
@@ -513,14 +604,14 @@ function actionRows(wanted: string, here: ActionsHere): SpotlightRow[] {
  * aside. Unlike the window, which lists every section found, these are ranked, a match in the name first, and cut to
  * `SETTINGS_LIMIT`. Each opens its section.
  */
-function settingRows(wanted: string, simplified: boolean): SpotlightRow[] {
+function settingRows(wanted: string, simplified: boolean, rise: Rise): SpotlightRow[] {
   const needle = searchable(wanted);
   const found: { score: number; row: SpotlightRow }[] = [];
   const consider = (key: string, pane: string, name: string, sub: string, also?: string) => {
     const named = fuzzyMatch(needle, searchable(name), true);
     const other = also === undefined ? undefined : fuzzyMatch(needle, searchable(also), true);
     const score = Math.max(named?.score ?? 0, (other?.score ?? 0) * FIELD_WEIGHTS.also);
-    if (score > 0) found.push({ score, row: { key: `setting:${key}`, subject: { kind: 'setting', pane }, name, sub, marks: named?.positions ?? [] } });
+    if (score > 0) found.push({ score: score * rise(`setting:${key}`), row: { key: `setting:${key}`, subject: { kind: 'setting', pane }, name, sub, marks: named?.positions ?? [] } });
   };
   for (const group of SETTINGS_GROUPS) {
     for (const section of drawnSections(group, simplified)) {
@@ -556,7 +647,7 @@ interface Field {
 }
 
 /** How much a match in each field counts against one in the name. */
-const FIELD_WEIGHTS = { issue: 0.9, pr: 0.9, purpose: 0.85, branch: 0.8, prTitle: 0.75, zone: 0.7, status: 0.6, said: 0.5, also: 0.7 } as const;
+const FIELD_WEIGHTS = { issue: 0.9, pr: 0.9, purpose: 0.85, branch: 0.8, prTitle: 0.75, zone: 0.7, role: 0.65, status: 0.6, said: 0.5, also: 0.7 } as const;
 
 /** How far into a snippet its first matched letter may sit before the start is cut to an ellipsis. */
 const SNIPPET_LEAD = 24;
@@ -566,6 +657,9 @@ const pullRequestOf = (agent: Agent) => agent.pullRequests?.[0] ?? agent.pushedP
 
 /** Prose on one line, as a snippet shows it and its marks count. */
 const flat = (text: string | null | undefined) => text?.replace(/\s+/g, ' ').trim();
+
+/** An agent's role as the app shows it (`Follow-up reviewer`, a custom role's own name); undefined for none, or a custom one unnamed. */
+const roleOf = (agent: Agent) => (agent.role && (agent.role !== 'custom' || agent.roleName) ? roleText(agent.role, agent.roleName ?? null) : undefined);
 
 /** The fields an agent is found by besides its name, in the order they rank (`FIELD_WEIGHTS`). */
 function agentFields(agent: Agent, zoneName: (zoneId: string | null) => string): Field[] {
@@ -580,25 +674,71 @@ function agentFields(agent: Agent, zoneName: (zoneId: string | null) => string):
     { text: agent.branch, weight: FIELD_WEIGHTS.branch, label: 'branch' },
     { text: prText, weight: FIELD_WEIGHTS.prTitle, label: 'PR', runOnly: true, match: pr === undefined ? undefined : { text: flat(pr.title)!, offset: `#${pr.number} `.length } },
     { text: zoneName(agent.zoneId), weight: FIELD_WEIGHTS.zone, label: 'zone' },
+    { text: roleOf(agent), weight: FIELD_WEIGHTS.role, label: 'role', runOnly: true },
     // Prose holds most letters somewhere: only a whole run of them counts.
     { text: flat(agent.status?.summary), weight: FIELD_WEIGHTS.status, label: 'status', runOnly: true },
     { text: flat(agent.ask?.question ?? agent.lastMessage), weight: FIELD_WEIGHTS.said, label: 'said', runOnly: true },
   ];
 }
 
+/** How a row matched: its score, the letters of its name matched, and the labelled snippet of a field when one did. */
+interface RowMatch {
+  score: number;
+  marks: number[];
+  snippet?: SpotlightSnippet;
+}
+
 /**
- * How well `wanted` matches a row: its best score over the name (weight 1) and `fields`, and, when a field other than
- * the name scored best, the labelled snippet of it. Undefined if nothing matches.
+ * How much a match word by word counts against the same letters matched as one run, as a phrase typed whole fits
+ * better; a little more when the words are in the name in the order typed.
  */
-function bestMatch(wanted: string, name: string, fields: readonly Field[]): { score: number; snippet?: SpotlightSnippet } | undefined {
-  let best: { score: number; snippet?: SpotlightSnippet } = { score: fuzzyMatch(wanted, name)?.score ?? 0 };
+const WORDS_WEIGHT = { inOrder: 0.92, anyOrder: 0.9 } as const;
+
+/**
+ * How well `wanted` matches a row by its name (weight 1) and `fields`: the better of the whole of it matched in one
+ * place, and each of its words matched on its own, in any order, in the name or a field. The name's letters are marked
+ * even when a field scored better; a row whose best match was outside the name carries the labelled snippet of that
+ * field, or, word by word, of the field its words scored most in, with each of them marked. A one-letter word beside a
+ * longer one is left out, as nearly every row has that letter somewhere. Without `typos`, none is forgiven. Undefined
+ * if nothing matches.
+ */
+function rowMatch(wanted: string, name: string, fields: readonly Field[], typos = true): RowMatch | undefined {
+  const whole = placeMatch(wanted, name, fields, typos);
+  const typed = wanted.split(/\s+/).filter((word) => word !== '');
+  if (typed.length < 2) return whole;
+  const words = typed.some((word) => word.length > 1) ? typed.filter((word) => word.length > 1) : typed;
+  let score = 0;
+  const marks: number[] = [];
+  const snippets = new Map<string, { score: number; snippet: SpotlightSnippet }>();
+  let inOrder = true;
+  for (const word of words) {
+    const found = placeMatch(word, name, fields, typos);
+    if (found === undefined) return whole;
+    score += found.score;
+    inOrder &&= found.marks.length > 0 && (marks.length === 0 || found.marks[0]! > marks.at(-1)!);
+    marks.push(...found.marks);
+    if (found.snippet === undefined) continue;
+    const key = `${found.snippet.label}\n${found.snippet.text}`;
+    const before = snippets.get(key);
+    snippets.set(key, before === undefined ? { score: found.score, snippet: found.snippet } : { score: before.score + found.score, snippet: { ...before.snippet, marks: [...before.snippet.marks, ...found.snippet.marks] } });
+  }
+  const snippet = [...snippets.values()].sort((a, b) => b.score - a.score)[0]?.snippet;
+  const split: RowMatch = { score: (score / words.length) * WORDS_WEIGHT[inOrder ? 'inOrder' : 'anyOrder'], marks: [...new Set(marks)].sort((a, b) => a - b), ...(snippet === undefined ? {} : { snippet: { ...snippet, marks: [...new Set(snippet.marks)].sort((a, b) => a - b) } }) };
+  return whole !== undefined && whole.score >= split.score ? whole : split;
+}
+
+/** `wanted` matched in one place: the name, or the field it scores best in, weighted, with that field's snippet. */
+function placeMatch(wanted: string, name: string, fields: readonly Field[], typos: boolean): RowMatch | undefined {
+  const named = fuzzyMatch(wanted, name, false, typos);
+  const marks = named?.positions ?? [];
+  let best: RowMatch = { score: named?.score ?? 0, marks };
   for (const field of fields) {
     if (!field.text) continue;
     const part = field.match ?? { text: field.text, offset: 0 };
-    const found = fuzzyMatch(wanted, part.text, field.runOnly);
+    const found = fuzzyMatch(wanted, part.text, field.runOnly, typos);
     const score = (found?.score ?? 0) * field.weight;
     if (found === undefined || score <= best.score) continue;
-    best = { score, snippet: snippetOf(field.label, field.text, found.positions.map((at) => at + part.offset)) };
+    best = { score, marks, snippet: snippetOf(field.label, field.text, found.positions.map((at) => at + part.offset)) };
   }
   return best.score === 0 ? undefined : best;
 }
@@ -667,10 +807,10 @@ function filteredRows(
       return true;
     });
     if (!keeps) continue;
-    const best = rest === '' ? { score: 1 } : bestMatch(rest, agent.name, agentFields(agent, zoneName));
+    const best: RowMatch | undefined = rest === '' ? { score: 1, marks: [] } : rowMatch(rest, agent.name, agentFields(agent, zoneName));
     if (best === undefined) continue;
     const snippet = best.snippet ?? kept;
-    const row = agentRow(agent, placeOf, rest === '' ? [] : (fuzzyMatch(rest, agent.name)?.positions ?? []), shows, reviewed);
+    const row = agentRow(agent, placeOf, best.marks, shows, reviewed);
     found.push({ score: best.score, at: agent.finishedAt ?? agent.createdAt, row: snippet === undefined ? row : { ...row, snippet } });
   }
   if (filters.every(({ prefix }) => prefix === 'zone:')) {
@@ -729,14 +869,14 @@ function pullRequestGroups(value: string, rest: string, onBoard: readonly Spotli
   const wanted = value.replace(/^#/, '');
   const ranked = open.flatMap((pr) => {
     if (wanted !== '' && fuzzyMatch(wanted, String(pr.number), true) === undefined && fuzzyMatch(wanted, pr.title, true) === undefined) return [];
-    const best = rest === '' ? { score: 1 } : bestMatch(rest, pr.title, [{ text: pr.branch, weight: FIELD_WEIGHTS.branch, label: 'branch' }, { text: pr.author, weight: FIELD_WEIGHTS.also, label: 'desc' }]);
+    const best: RowMatch | undefined = rest === '' ? { score: 1, marks: [] } : rowMatch(rest, pr.title, [{ text: pr.branch, weight: FIELD_WEIGHTS.branch, label: 'branch' }, { text: pr.author, weight: FIELD_WEIGHTS.also, label: 'desc' }]);
     if (best === undefined) return [];
     const row: SpotlightRow = {
       key: `pr:${pullRequestKey(pr)}`,
       subject: { kind: 'pr', pr: { repo: pr.repo, number: pr.number, url: pr.url } },
       name: pr.title,
       sub: joined(`${pr.repo}#${pr.number}`, pr.author, pr.draft ? 'draft' : ''),
-      marks: rest === '' ? [] : (fuzzyMatch(rest, pr.title)?.positions ?? []),
+      marks: best.marks,
     };
     return [{ pr, score: best.score, row }];
   }).sort((a, b) => b.score - a.score);
@@ -820,13 +960,29 @@ const joined = (...parts: string[]) => parts.filter((part) => part !== '').join(
 const startsWord = (text: string, index: number) => index === 0 || !/[\p{L}\p{N}]/u.test(text[index - 1]!);
 
 /**
- * Whether `query`'s letters appear in `text` in order, ignoring case, and how well: a whole run of them scores above
- * scattered letters, and a run starting a word above one inside a word. Undefined if they don't, or with `runOnly`, if
- * they are not one run.
+ * How a match scores, best first: the whole text, then a run of the letters at its start or a word's (`start`, less the
+ * further in), the first letters of words (`initials`), a run inside a word (`run`), letters scattered in order (at
+ * most `scattered`), and a word with one typo (at most `typo`). Each tier stays above the next, whatever its position,
+ * and with `LIFT` too.
  */
-export function fuzzyMatch(query: string, text: string, runOnly = false): { score: number; positions: number[] } | undefined {
-  const needle = query.toLowerCase();
-  const hay = text.toLowerCase();
+const SCORES = { exact: 160, start: 140, initials: 120, run: 105, scattered: { most: 90, least: 50 }, typo: 40 } as const;
+
+/** How far into the text a match starts before that stops counting against it, so a tier stays above the next. */
+const LEAD_LIMIT = 30;
+
+/** The shortest word a typo is forgiven in, and in prose (`runOnly`), where short words differ by a letter more often. */
+const TYPO_MIN = { name: 4, prose: 5 } as const;
+
+/**
+ * Whether `query`'s letters appear in `text`, ignoring case and accents, and how well (`SCORES`): as a whole run of
+ * letters, the first letters of words in order, scattered in order, or, with `typos` and for a word of `TYPO_MIN`
+ * letters or more, a whole word of `text` one typo away (`oneTypo`). Undefined if none, or with `runOnly`
+ * (for prose, where most letters are somewhere, and a few start some words in order), if only initials or scattered
+ * letters match.
+ */
+export function fuzzyMatch(query: string, text: string, runOnly = false, typos = true): { score: number; positions: number[] } | undefined {
+  const needle = folded(query);
+  const hay = folded(text);
   if (needle === '') return undefined;
   // A run: the first that starts a word, else the first.
   let best = -1;
@@ -837,21 +993,126 @@ export function fuzzyMatch(query: string, text: string, runOnly = false): { scor
       break;
     }
   }
+  const lead = (at: number) => Math.min(at, LEAD_LIMIT) * 0.1;
   if (best !== -1) {
-    const score = 100 + (startsWord(hay, best) ? 30 : 0) + (hay === needle ? 20 : 0) - Math.min(best, 50) * 0.1;
-    return { score, positions: Array.from({ length: needle.length }, (_, offset) => best + offset) };
+    const positions = Array.from({ length: needle.length }, (_, offset) => best + offset);
+    if (hay === needle) return { score: SCORES.exact, positions };
+    return { score: startsWord(hay, best) ? SCORES.start - lead(best) : SCORES.run - lead(best), positions };
   }
-  if (runOnly) return undefined;
-  // Scattered: the earliest place for each letter, after the last.
+  if (!runOnly) {
+    const initials = inOrder(needle, hay, (at) => startsWord(hay, at));
+    if (initials !== undefined) return { score: SCORES.initials - lead(initials[0]!), positions: initials };
+    const positions = inOrder(needle, hay, () => true);
+    if (positions !== undefined) {
+      const gaps = positions.at(-1)! - positions[0]! - (positions.length - 1);
+      const starts = positions.filter((at) => startsWord(hay, at)).length;
+      return { score: Math.min(SCORES.scattered.most, Math.max(SCORES.scattered.least, 75 - gaps * 2 + starts * 3 - lead(positions[0]!))), positions };
+    }
+  }
+  return typos ? typoMatch(needle, hay, runOnly ? TYPO_MIN.prose : TYPO_MIN.name) : undefined;
+}
+
+/** What isn't plain ASCII, the only part of a text that can have an accent or lower to more than one letter. */
+// eslint-disable-next-line no-control-regex -- plain ASCII is what is left alone
+const NOT_ASCII = /[^\x00-\x7f]/g;
+
+/** `unit` with its accent off: its first letter apart. */
+const unaccented = (unit: string): string => unit.normalize('NFD')[0] ?? unit;
+
+/** A text folded as `fuzzyMatch` reads it (`foldedKeeping`), with what it keeps a million letters at most. */
+const folded = foldedKeeping(1_000_000);
+
+// eslint-disable-next-line no-control-regex -- plain ASCII has no accents to take off
+const PLAIN = /^[\x00-\x7f]*$/;
+
+/**
+ * Folds a text to lower case with its accents off, a letter for a letter so positions in it are positions in the text.
+ * Only what isn't ASCII is looked at letter by letter, as agents' lines nearly all hold a curly quote or a dash, and
+ * each such text is folded once and kept, not again at every key. What is kept is `limit` letters at most, as an
+ * agent's last message can be any length: a longer text isn't kept, and the rest are dropped when it is reached.
+ * `kept()` is how many letters are kept now.
+ */
+export function foldedKeeping(limit: number): ((text: string) => string) & { kept: () => number } {
+  const folds = new Map<string, string>();
+  let kept = 0;
+  const fold = (text: string): string => {
+    if (PLAIN.test(text)) return text.toLowerCase();
+    const known = folds.get(text);
+    if (known !== undefined) return known;
+    const made = foldedNow(text);
+    if (text.length > limit) return made;
+    if (kept + text.length > limit) {
+      folds.clear();
+      kept = 0;
+    }
+    folds.set(text, made);
+    kept += text.length;
+    return made;
+  };
+  return Object.assign(fold, { kept: () => kept });
+}
+
+/** `folded`, worked out. */
+function foldedNow(text: string): string {
+  const lower = text.toLowerCase();
+  // A capital such as İ lowers to two letters: lower each on its own, keeping one.
+  if (lower.length !== text.length) return text.replace(NOT_ASCII, (unit) => unaccented(unit.toLowerCase())).toLowerCase();
+  return lower.replace(NOT_ASCII, unaccented);
+}
+
+/** The earliest places of `needle`'s letters in `hay`, in order, each where `fits`; undefined if one has none. */
+function inOrder(needle: string, hay: string, fits: (at: number) => boolean): number[] | undefined {
   const positions: number[] = [];
   let from = 0;
   for (const letter of needle) {
-    const at = hay.indexOf(letter, from);
+    let at = hay.indexOf(letter, from);
+    while (at !== -1 && !fits(at)) at = hay.indexOf(letter, at + 1);
     if (at === -1) return undefined;
     positions.push(at);
     from = at + 1;
   }
-  const gaps = positions.at(-1)! - positions[0]! - (positions.length - 1);
-  const starts = positions.filter((at) => startsWord(hay, at)).length;
-  return { score: Math.min(99, Math.max(1, 60 - gaps * 2 + starts * 3 - positions[0]! * 0.1)), positions };
+  return positions;
+}
+
+/**
+ * The first word of `hay` a typo away from `needle`, with the letters of it in place as the positions, so a near miss
+ * reads as one. Never in a number, where one digit off is another issue or pull request.
+ */
+function typoMatch(needle: string, hay: string, shortest: number): { score: number; positions: number[] } | undefined {
+  if (needle.length < shortest || /[^\p{L}]/u.test(needle)) return undefined;
+  const isLetter = (at: number) => /[\p{L}\p{N}]/u.test(hay[at] ?? '');
+  for (let at = 0; at < hay.length; at += 1) {
+    if (!isLetter(at) || !startsWord(hay, at)) continue;
+    let end = at;
+    while (isLetter(end)) end += 1;
+    // A whole word only: the start of one shares a letter or two with too much else.
+    const word = hay.slice(at, end);
+    const kept = /\p{N}/u.test(word) ? undefined : oneTypo(needle, word);
+    if (kept !== undefined) return { score: SCORES.typo - Math.min(at, LEAD_LIMIT) * 0.1, positions: kept.map((offset) => at + offset) };
+    at = end;
+  }
+  return undefined;
+}
+
+/**
+ * The shortest word a letter changed or dropped is forgiven in: at four, "test" would find Best and Text, "tile" Tale
+ * and Tie.
+ */
+const CHANGED_MIN = 5;
+
+/**
+ * The places in `b` of the letters it shares in place with `a`, if they differ by one typo after the same first
+ * letter: a letter added, missing or changed (these two in a word of `CHANGED_MIN` letters or more), or two side by side
+ * swapped.
+ */
+function oneTypo(a: string, b: string): number[] | undefined {
+  if (Math.abs(a.length - b.length) > 1 || a === b) return undefined;
+  let same = 0;
+  while (same < a.length && a[same] === b[same]) same += 1;
+  if (same === 0) return undefined;
+  const except = (...out: number[]) => Array.from(b, (_, at) => at).filter((at) => !out.includes(at));
+  if (a.length > b.length) return a.length >= CHANGED_MIN && a.slice(same + 1) === b.slice(same) ? except() : undefined;
+  if (a.length < b.length) return a.slice(same) === b.slice(same + 1) ? except(same) : undefined;
+  if (b.length >= CHANGED_MIN && a.slice(same + 1) === b.slice(same + 1)) return except(same);
+  return a[same] === b[same + 1] && a[same + 1] === b[same] && a.slice(same + 2) === b.slice(same + 2) ? except(same, same + 1) : undefined;
 }

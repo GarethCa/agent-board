@@ -417,7 +417,7 @@ for (const { theme, suffix } of [
   { theme: 'dark', suffix: '-dark' },
 ] as const) {
   test(`the ⌘K switcher over the board, before and after typing, ${theme}`, async () => {
-    needsBaselines(`spotlight-empty${suffix}`, `spotlight-typed${suffix}`);
+    needsBaselines(`spotlight-empty${suffix}`, `spotlight-typed${suffix}`, `spotlight-chat${suffix}`);
     const { dir, repo, env } = scratch('waiting');
     const dataDir = tempDataDir();
     const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
@@ -432,7 +432,8 @@ for (const { theme, suffix } of [
       await browseForZone(window);
       await spawnAgent(window, 'monorepo', 'Pick a database');
       await expect(tile(window)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
-      await spawnAgent(window, 'monorepo', 'Tidy the tokens');
+      // Its task says more than its name: its chat holds a word neither its name nor its question does.
+      await spawnAgent(window, 'monorepo', 'Tidy the tokens, then pick a colour for each', { name: 'Tidy the tokens' });
       await expect(tile(window)).toHaveCount(2);
       await expect(tile(window).nth(1)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
       // Seen, so it moves from Needs you to Recent.
@@ -456,6 +457,18 @@ for (const { theme, suffix } of [
       restorePointer = await ignorePointer(window);
       await settle(window);
       await expect.soft(window.locator('body')).toHaveScreenshot(`spotlight-typed${suffix}.png`, SHOT);
+      await restorePointer();
+
+      // The agent whose name has the word, and under it the one whose chat said it, with the words around it.
+      await window.keyboard.press(windowKey('a'));
+      await window.keyboard.type('pick');
+      await expect(switcher.getByTestId('spotlight-row')).toHaveCount(2, { timeout: TURN_MS });
+      await expect(switcher.getByTestId('spotlight-row').nth(1)).toContainText('Tidy the tokens');
+      await expect(switcher.getByTestId('spotlight-row').nth(1).locator('[data-field="chat"]')).toHaveText(/^chat · you · /);
+      await pinRandomText(window);
+      restorePointer = await ignorePointer(window);
+      await settle(window);
+      await expect.soft(window.locator('body')).toHaveScreenshot(`spotlight-chat${suffix}.png`, SHOT);
       await restorePointer();
     } finally {
       await app.close().catch(() => {});
@@ -645,8 +658,8 @@ for (const { label, theme, design, width, suffix } of [
 
 /**
  * The board menu's Boards section, drawn open in the gallery: the board shown ticked, counts of the agents that need
- * you, a muted board's count grey with its bell off, a paused board, a long name cut short, then New board and All
- * boards. Then the same searched, with only the board it finds and no grip. Beside them a board's settings sheet with a
+ * you, a muted board's count grey with its bell off, a paused board, a long name cut short, a flow board with what waits at its Your OK,
+ * then New board, New flow board and All boards. Then the same searched, with only the board it finds and no grip. Beside them a board's settings sheet with a
  * default repo and folder, each with its ×.
  */
 for (const { theme, suffix } of THEMES) {
@@ -658,7 +671,7 @@ for (const { theme, suffix } of THEMES) {
       const gallery = window.getByTestId('boards-gallery');
       await gallery.scrollIntoViewIfNeeded();
       const menu = gallery.getByRole('dialog', { name: 'Board menu', exact: true });
-      await expect(menu.getByTestId('board-row')).toHaveCount(5);
+      await expect(menu.getByTestId('board-row')).toHaveCount(6);
       const searched = gallery.getByRole('dialog', { name: 'Board menu, searched' });
       await expect(searched.getByTestId('board-row')).toHaveCount(1);
       await expect(searched.getByTestId('board-row')).toContainText('Payments');
@@ -776,8 +789,8 @@ for (const { theme, suffix: themed } of THEMES) {
 
 /**
  * The Boards home, drawn open in the gallery: a card per board with its map, the board shown ringed, a count of the
- * agents that need you, a muted board's count grey with its bell off, a paused board veiled, an empty board, and the
- * line in the head with how many need you on how many boards. Under Classic in both themes, and under Simplified.
+ * agents that need you, a muted board's count grey with its bell off, a paused board veiled, an empty board, a flow board with what waits at
+ * its Your OK, and the line in the head with how many need you on how many boards. Under Classic in both themes, and under Simplified.
  */
 for (const { label, theme, design, suffix } of [
   ...THEMES.map((each) => ({ ...each, label: each.theme, design: 'classic' as const })),
@@ -790,7 +803,7 @@ for (const { label, theme, design, suffix } of [
     try {
       const gallery = window.getByTestId('boards-home-gallery');
       await gallery.scrollIntoViewIfNeeded();
-      await expect(gallery.getByTestId('boards-home-card')).toHaveCount(5);
+      await expect(gallery.getByTestId('boards-home-card')).toHaveCount(6);
       await expect(gallery.locator('[data-testid="boards-home-card"][data-current="true"]')).toContainText('Payments');
       await expect(gallery.locator('[data-testid="boards-home-card"][data-muted="true"]')).toContainText('Docs');
       await expect(gallery.locator('[data-testid="boards-home-card"][data-paused="true"]')).toContainText('Paused');

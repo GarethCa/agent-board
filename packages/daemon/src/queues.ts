@@ -85,6 +85,8 @@ export interface QueueHostOptions extends BoardCallerSources {
   /** Runs a new queue's place and make in its zone's turn, shared with clocks, to-do lists and new agents. */
   placementTurn: PlacementTurn;
   now?: () => Date;
+  /** Told of each change to a job (taken, dropped back, done, edited) as it is saved, and of a job removed (`removed`). */
+  jobChanged?(job: QueueJob, removed?: boolean): void;
 }
 
 /**
@@ -442,6 +444,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
     sql.updateJob.run(row.text, row.link, row.position, row.taken_by, row.taken_at, row.drops, row.done_by, row.done_at, row.result, row.hidden_until, at, row.id);
     const saved: QueueJob = { ...toJob(sql.job.get(row.id) as unknown as JobRow), changedBy: by, lastChange: action as QueueJobChange };
     remember(item.id, saved.id, action, saved, by, at);
+    options.jobChanged?.(saved);
     return saved;
   };
 
@@ -550,6 +553,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
           notHeldByOther(row, 'removes');
           sql.deleteJob.run(row.id);
           remember(item.id, row.id, 'remove', null, by, now());
+          options.jobChanged?.(toJob(row), true);
           return null;
         }
         case 'take': {
@@ -684,6 +688,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
         if (row === undefined || row.taken_by !== taker || row.done_at !== null) return;
         sql.untake.run(row.id);
         sql.dropLastTake.run(item.id, row.id);
+        options.jobChanged?.(toJob({ ...row, taken_by: null, taken_at: null }));
       });
     let answered: Answered;
     try {

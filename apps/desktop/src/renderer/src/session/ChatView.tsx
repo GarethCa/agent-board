@@ -16,6 +16,7 @@ import { TimelineLive, TimelineRail } from './TimelineRail';
 import { sentLabel, sentMessages, settle, useSentMessages, type SentMessage } from './sent-messages';
 import { useLiveAgents } from './use-live-board';
 import { useTranscript } from './use-transcript';
+import { chatJumpDone, findJumpTarget, jumpNeedles, useChatJump } from './chat-jump';
 
 export interface ChatViewProps {
   agent: Agent;
@@ -144,6 +145,21 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
       children.disconnect();
     };
   }, [log]);
+  // A message ⌘K found, asked for with ⌘↵: shown in the middle and flashed, and the chat stops following its end. Looked
+  // for again as the transcript is read, until it is found or the ask goes stale.
+  const jump = useChatJump(active ? sessionId : undefined);
+  useEffect(() => {
+    if (!log || jump === undefined) return;
+    const target = findJumpTarget(log, jump.messageAt, jumpNeedles(jump.text, jump.marks));
+    if (target === undefined) return;
+    chatJumpDone();
+    atBottom.current = false;
+    target.scrollIntoView?.({ block: 'center' });
+    target.removeAttribute('data-chat-jumped');
+    // Read between the two, for the flash to start again on a second jump to the same message.
+    void (target as HTMLElement).offsetWidth;
+    target.setAttribute('data-chat-jumped', '');
+  }, [log, jump, items]);
 
   if (transcript?.status === 'unsupported') {
     return (

@@ -20,10 +20,10 @@ export function pressedOn(press: Press, pages: readonly ReviewPage[] | undefined
 }
 
 /** A press of a button on the agent's review page: the user's own message, drawn as what they pressed, never its words. */
-export function PressMessage({ press }: { press: Press }) {
+export function PressMessage({ press, at }: { press: Press; at?: string }) {
   const { reviewPages } = useChatSetting();
   return (
-    <div className="chat-user chat-press" data-testid="chat-user" data-press={press.id}>
+    <div className="chat-user chat-press" data-testid="chat-user" data-press={press.id} data-at={at}>
       <span className="chat-press-from">You · from its review</span>
       <span>
         Pressed <strong>{press.label}</strong> on {pressedOn(press, reviewPages)}

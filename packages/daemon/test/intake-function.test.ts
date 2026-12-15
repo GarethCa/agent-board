@@ -436,14 +436,14 @@ describe('who wrote a script', () => {
     const rewired = {
       ...edited,
       nodes: edited.nodes.map((node) =>
-        node.id === 'ours' ? { ...node, next: { maybe: 'ticket', [NOT_SURE]: 'hold' } } : node,
+        node.id === 'ours' && node.kind !== 'limit' ? { ...node, next: { maybe: 'ticket', [NOT_SURE]: 'hold' } } : node,
       ),
     };
     expect(overwritesYours(rewired, edited)).toEqual(['ours']);
     const moved = {
       ...edited,
       nodes: edited.nodes.map((node) =>
-        node.id === 'ours' ? { ...node, next: { yes: 'hold', no: 'drop', [NOT_SURE]: 'hold' } } : node,
+        node.id === 'ours' && node.kind !== 'limit' ? { ...node, next: { yes: 'hold', no: 'drop', [NOT_SURE]: 'hold' } } : node,
       ),
     };
     expect(overwritesYours(moved, edited)).toEqual([]);

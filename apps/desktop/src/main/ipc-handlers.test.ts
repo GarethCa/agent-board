@@ -22,6 +22,7 @@ const { registerBoardIpc } = await import('./boards');
 const { registerConnectorIpc } = await import('./connectors');
 const { registerExternalIpc } = await import('./external');
 const { registerFlowEdgeIpc } = await import('./flow-edges');
+const { registerIntakeIpc } = await import('./intake');
 const { registerItemIpc } = await import('./items');
 const { registerOrchestratorIpc } = await import('./orchestrators');
 const { registerPullRequestIpc } = await import('./pull-requests');
@@ -57,11 +58,12 @@ describe('the channels main handles', () => {
   beforeEach(() => handlers.clear());
 
   it.each([
-    ['agents', (d: DaemonLink) => registerAgentIpc(d, '/data'), ['agent:answer', 'agent:answerQuestion', 'agent:askSelection', 'agent:captureSelection', 'agent:carryOn', 'agent:clearUndelivered', 'agent:clearUnsent', 'agent:continueOnCredits', 'agent:decidePermission', 'agent:decideRemove', 'agent:delete', 'agent:dismissFlag', 'agent:dismissStart', 'agent:interrupt', 'agent:link', 'agent:list', 'agent:markSeen', 'agent:move', 'agent:nextName', 'agent:pasteImage', 'agent:pause', 'agent:placeOnHuddle', 'agent:readDoc', 'agent:readWatches', 'agent:releasePermission', 'agent:resendUndelivered', 'agent:restart', 'agent:restartWith', 'agent:resume', 'agent:retryStart', 'agent:sendAnswers', 'agent:sendUnsent', 'agent:setEffort', 'agent:setMuted', 'agent:setName', 'agent:setPinnedExpanded', 'agent:setRecordDeleted', 'agent:setRole', 'agent:setSchedule', 'agent:setWatches', 'agent:spawn', 'agent:start', 'agent:startMaster', 'agent:starts', 'agent:stop', 'agent:subagentTranscript', 'agent:transcript', 'agent:trustFolder', 'agent:typeFirstPrompt', 'agent:updateStart', 'agent:wakeFresh']],
+    ['agents', (d: DaemonLink) => registerAgentIpc(d, '/data'), ['agent:answer', 'agent:answerQuestion', 'agent:askSelection', 'agent:captureSelection', 'agent:carryOn', 'agent:clearChatIndex', 'agent:clearUndelivered', 'agent:clearUnsent', 'agent:continueOnCredits', 'agent:decidePermission', 'agent:decideRemove', 'agent:delete', 'agent:dismissFlag', 'agent:dismissStart', 'agent:interrupt', 'agent:link', 'agent:list', 'agent:markSeen', 'agent:move', 'agent:nextName', 'agent:pasteImage', 'agent:pause', 'agent:placeOnHuddle', 'agent:readDoc', 'agent:readWatches', 'agent:releasePermission', 'agent:resendUndelivered', 'agent:restart', 'agent:restartWith', 'agent:resume', 'agent:retryStart', 'agent:searchChats', 'agent:sendAnswers', 'agent:sendUnsent', 'agent:setEffort', 'agent:setMuted', 'agent:setName', 'agent:setPinnedExpanded', 'agent:setRecordDeleted', 'agent:setRole', 'agent:setSchedule', 'agent:setWatches', 'agent:spawn', 'agent:start', 'agent:startMaster', 'agent:starts', 'agent:stop', 'agent:subagentTranscript', 'agent:transcript', 'agent:trustFolder', 'agent:typeFirstPrompt', 'agent:updateStart', 'agent:wakeFresh']],
     ['boards', registerBoardIpc, ['board:create', 'board:delete', 'board:list', 'board:moveItems', 'board:open', 'board:pausePreview', 'board:reorder', 'board:setMuted', 'board:setPaused', 'board:undoDelete', 'board:undoMove', 'board:update']],
     ['connectors', registerConnectorIpc, ['connector:create', 'connector:delete', 'connector:list', 'connector:update']],
     ['external', registerExternalIpc, ['external:dismiss', 'external:hooksStatus', 'external:list', 'external:move', 'external:resume', 'external:resumePlan', 'external:setHooksEnabled']],
     ['flow edges', registerFlowEdgeIpc, ['flow-edge:approve', 'flow-edge:commands', 'flow-edge:create', 'flow-edge:delete', 'flow-edge:drop', 'flow-edge:lastPayload', 'flow-edge:list', 'flow-edge:preview', 'flow-edge:send', 'flow-edge:setSettings', 'flow-edge:settings', 'flow-edge:update']],
+    ['intake flows', registerIntakeIpc, ['intake:answers', 'intake:discard', 'intake:get', 'intake:items', 'intake:keep', 'intake:list', 'intake:log', 'intake:replay', 'intake:save', 'intake:sendNow']],
     ['asks', registerAskIpc, ['ask:answer', 'ask:send', 'ask:toCard', 'doc:comment', 'doc:read', 'doc:save', 'plan:decide', 'plan:edit', 'plan:list', 'steps:answer', 'steps:send', 'steps:tick']],
     ['unsaved plan edits', registerUnsavedPlanEditIpc, ['plan:markUnsavedEdit', 'plan:unsavedEdits']],
     ['gates', registerGateIpc, ['gate:list', 'gate:log', 'gate:merge', 'gate:run', 'gate:sendFailure', 'gate:status', 'gate:stop']],
@@ -131,6 +133,22 @@ describe('what a pass-through sends the daemon', () => {
     expect(await invoke('zone:putBackDone', 'z1', 'issue:A-1')).toEqual({ method: 'zone.putBackDone', params: { id: 'z1', key: 'issue:A-1' } });
     expect(await invoke('zone:moveToDone', 'z1', 's1')).toEqual({ method: 'zone.moveToDone', params: { id: 'z1', sessionId: 's1' } });
     expect(await invoke('zone:followRule', 'z1', [], true)).toEqual({ method: 'zone.followRule', params: { id: 'z1', tiles: [], reflow: true } });
+  });
+
+  it("reads a flow board's flows and their items", async () => {
+    registered(registerIntakeIpc);
+    expect(await invoke('intake:list', 'brd_1')).toEqual({ method: 'intake.list', params: { boardId: 'brd_1' } });
+    expect(await invoke('intake:get', 'flw_1')).toEqual({ method: 'intake.get', params: { id: 'flw_1' } });
+    expect(await invoke('intake:items', 'flw_1', 'held')).toEqual({ method: 'intake.items', params: { flowId: 'flw_1', status: 'held' } });
+    expect(await invoke('intake:items', 'flw_1', 'held', 200)).toEqual({ method: 'intake.items', params: { flowId: 'flw_1', status: 'held', limit: 200 } });
+  });
+
+  it("replays a step's change, lists its last answers, and sends an item on from a limit", async () => {
+    registered(registerIntakeIpc);
+    const graph = { sources: [], nodes: [] };
+    expect(await invoke('intake:replay', 'flw_1', graph, 'rule')).toEqual({ method: 'intake.replay', params: { flowId: 'flw_1', graph, nodeId: 'rule' } });
+    expect(await invoke('intake:answers', 'flw_1', 'ask', 10)).toEqual({ method: 'intake.answers', params: { flowId: 'flw_1', nodeId: 'ask', limit: 10 } });
+    expect(await invoke('intake:sendNow', 'itm_1')).toEqual({ method: 'intake.sendNow', params: { itemId: 'itm_1' } });
   });
 
   it('passes the flow edge settings through the settings methods', async () => {

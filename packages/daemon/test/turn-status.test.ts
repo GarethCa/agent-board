@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { isWorking, statusAfterTurn, summaryOfMessage } from '../src/turn-status.ts';
+import { isWorking, markerOfMessage, statusAfterTurn, summaryOfMessage } from '../src/turn-status.ts';
 
 const own = { summary: 'Map the board', progress: 20, updatedAt: '2026-10-16T10:00:00.000Z', setBy: null };
 const at = '2026-10-16T11:00:00.000Z';
+
+describe('markerOfMessage', () => {
+  it("reads the last marker line's state and summary, whatever the state's case", () => {
+    expect(markerOfMessage('STATUS: blocked | old\nFixed it.\nSTATUS: Needs-Input | Postgres or SQLite?')).toEqual({ state: 'needs-input', summary: 'Postgres or SQLite?' });
+  });
+
+  it('gives no state for a word it does not know, and nothing for no marker', () => {
+    expect(markerOfMessage('STATUS: shipped | PR 12')).toEqual({ state: null, summary: 'PR 12' });
+    expect(markerOfMessage('All done.')).toBeNull();
+    expect(markerOfMessage('STATUS: done |   ')).toBeNull();
+  });
+});
 
 describe('summaryOfMessage', () => {
   it('is the summary of a STATUS marker, and nothing else of the message', () => {

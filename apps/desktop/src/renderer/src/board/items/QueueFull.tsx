@@ -30,7 +30,7 @@ export interface QueueFullProps extends JobActions {
   agentOf?(who: StepsWho): Agent | undefined;
   onOpenAgent?(agent: Agent): void;
   openLink(url: string): void;
-  /** The user's queue: Go through, in the tile. */
+  /** The user's queue: Review, one at a time in the tile. */
   onStart?(): void;
   /** A work queue's drain, and the sheet that turns it on. */
   drain?: { on: boolean; most: number };
@@ -200,7 +200,7 @@ export function QueueFull(props: QueueFullProps) {
           onStart !== undefined &&
           lookCount(openCount, needs) > 0 && (
             <Button size="sm" variant="ghost" icon={<Play />} onClick={onStart}>
-              Go through
+              Review
             </Button>
           )
         ) : (

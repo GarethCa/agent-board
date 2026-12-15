@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react';
 import * as RadixDialog from '@radix-ui/react-dialog';
-import { pullRequestOfUrl, type Agent, type Board, type BoardItem, type OpenPullRequest, type Shell, type Zone } from '@agent-board/daemon/protocol';
+import { pullRequestOfUrl, type Agent, type Board, type BoardItem, type ChatSearchResult, type OpenPullRequest, type Shell, type Zone } from '@agent-board/daemon/protocol';
 import { BookOpen, CircleDot, FileText, GitPullRequest, Globe, Link, MessageCircleDashed, MessageSquareText, Pause, Play, Plus, Search, Settings, LibraryBig, ListFilter, Shapes, StickyNote, type LucideIcon } from 'lucide-react';
 import { CrewFaces } from '../crews/icons';
 import { BoardDot } from './BoardDot';
@@ -34,6 +34,7 @@ import {
   sideBySide,
   spotlightGroups,
   spotlightStep,
+  stillFound,
   type BoardSubject,
   type SpotlightAction,
   type SpotlightGroup,
@@ -41,6 +42,8 @@ import {
   type SpotlightStep,
   type SpotlightSubject,
 } from './spotlight-results';
+import { recordPick, usePicks } from './spotlight-picks';
+import { requestChatJump } from '../session/chat-jump';
 
 /**
  * Where ⌘K was pressed, as the window it opens in reads it: what ↵ does there, and the session that view shows already.
@@ -129,6 +132,17 @@ export const windowTargetOf = (subject: SpotlightSubject): WindowTarget | undefi
     : subject.kind === 'shell'
       ? { kind: 'shell', id: subject.shell.id, title: shellTitle(subject.shell) }
       : undefined;
+
+/**
+ * What picking `row` counts under in the picks that lift a row among matches as good (`recordPick`): its session's
+ * row key, for its window's row too, so the session rises wherever it is listed. Undefined for the view already shown
+ * (`current`), which picking only closes.
+ */
+export function pickedKey(row: SpotlightRow, current: string | undefined): string | undefined {
+  const target = windowTargetOf(row.subject);
+  const key = (target && rowKeyOf(target)) ?? row.key;
+  return key === current ? undefined : key;
+}
 
 /** Whether ⇧↵ opens a tile's view: an agent's or a shell's, picked on the board. */
 export const shiftOpensTile = (subject: SpotlightSubject, place: SpotlightPlace<unknown> | undefined): boolean =>
@@ -243,11 +257,17 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
   const note = pullRequestsNote(query, searchFailed);
   const rounds = useReviews();
   const reviewed = useMemo(() => reviewedPullRequests(rounds, agents), [rounds, agents]);
+  const picks = usePicks();
+  const chats = useChatsFound(opened !== undefined, query);
   const groups = useMemo(
     () =>
-      spotlightGroups(query, { agents, shells: shells ?? [], zones, shows, windows: listedWindows, current, canStartAgent, prefabs, drafts, simplified, windowsListed: simplified || dock !== 'all', huddleItems, openPullRequests, pastedPullRequest, reviewed, boards, board: board?.id }),
-    [query, agents, shells, zones, shows, listedWindows, current, canStartAgent, prefabs, drafts, simplified, dock, huddleItems, openPullRequests, pastedPullRequest, reviewed, boards, board],
+      spotlightGroups(query, { agents, shells: shells ?? [], zones, shows, windows: listedWindows, current, canStartAgent, prefabs, drafts, simplified, windowsListed: simplified || dock !== 'all', huddleItems, openPullRequests, pastedPullRequest, reviewed, boards, board: board?.id, picks, chats }),
+    [query, agents, shells, zones, shows, listedWindows, current, canStartAgent, prefabs, drafts, simplified, dock, huddleItems, openPullRequests, pastedPullRequest, reviewed, boards, board, picks, chats],
   );
+  // Which of a chat row's messages shows, stepped through with ⇥: the first until then, and again once the query changes.
+  const [hitShown, setHitShown] = useState<{ key: string; query: string; at: number }>();
+  const shownHit = (row: SpotlightRow) => (row.hits !== undefined && hitShown?.key === row.key && hitShown.query === query ? hitShown.at : 0);
+  const withHit = (row: SpotlightRow): SpotlightRow => (row.hits === undefined ? row : { ...row, snippet: row.hits[shownHit(row) % row.hits.length] });
   const rows = groups.flatMap((group) => group.rows);
   const place = opened?.place;
   const newName = query.trim();
@@ -286,9 +306,9 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
       setActiveKey(undefined);
       return;
     }
-    const target = windowTargetOf(subject);
-    const sessionKey = (target && rowKeyOf(target)) ?? row.key;
-    if (sessionKey === opened.place.current) return dismiss(opened);
+    const key = pickedKey(row, opened.place.current);
+    if (key === undefined) return dismiss(opened);
+    recordPick(key);
     setOpened(undefined);
     // The Settings window comes forward with the focus; if it can't, it says so and the focus goes back here.
     if (subject.kind === 'action' && subject.action === 'newAgent') return onNewAgent(opened.place.context, '');
@@ -331,6 +351,11 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
     } else if (event.key === 'Tab' && !event.shiftKey && active?.subject.kind === 'filter') {
       event.preventDefault();
       pick(active, false);
+    } else if (event.key === 'Tab' && active?.hits !== undefined && active.hits.length > 1) {
+      // ⇥ steps through the row's messages in place, ⇧⇥ back.
+      event.preventDefault();
+      const count = active.hits.length;
+      setHitShown({ key: active.key, query, at: (shownHit(active) + (event.shiftKey ? count - 1 : 1)) % count });
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (keys.length === 0) return;
@@ -341,6 +366,9 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
       event.preventDefault();
       if (active !== undefined) {
         const { open, beside } = enterAsks(active.subject, opened?.place, event);
+        // ⌘↵ or ⇧↵ on a message found in an agent's conversation opens its view at that message; ↵ shows the agent as ever.
+        const hit = withHit(active).snippet;
+        if (active.hits !== undefined && hit?.messageAt !== undefined && active.subject.kind === 'agent' && (open || beside)) requestChatJump(active.subject.agent.sessionId, { ...hit, messageAt: hit.messageAt });
         pick(active, open, beside);
       }
       else if (activeKeyNow === NEW_AGENT_KEY) startNew();
@@ -438,7 +466,7 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
                     </div>
                   )}
                   {shown.rows.map((row) => (
-                    <SpotlightResult key={row.key} id={`${listId}-${row.key}`} row={row} active={row.key === activeKeyNow} compact={compact} onHover={() => setActiveKey(row.key)} onPick={() => pick(row, false)} />
+                    <SpotlightResult key={row.key} id={`${listId}-${row.key}`} row={withHit(row)} active={row.key === activeKeyNow} compact={compact} onHover={() => setActiveKey(row.key)} onPick={() => pick(row, false)} />
                   ))}
                 </Fragment>
               );
@@ -488,6 +516,11 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
             {beside && (
               <span>
                 <Kbd>{keyText('dialog.openBeside')}</Kbd> beside
+              </span>
+            )}
+            {active?.hits !== undefined && active.hits.length > 1 && (
+              <span>
+                <Kbd>⇥</Kbd> next hit
               </span>
             )}
             {showing && !opensCrew && !filtering && (
@@ -556,6 +589,38 @@ function usePullRequestsFound(
     };
   }, [linkRepo, linkNumber]);
   return { openPullRequests, searchFailed, pastedPullRequest: pasted };
+}
+
+/** How long typing rests before the conversations are searched. */
+const CHATS_SEARCH_WAIT = 120;
+
+/**
+ * The agents whose conversations match what is typed: searched once typing rests, and only for words of three letters or
+ * more with no filter, while it is open. The daemon's index answers; with the setting off it finds nothing. A failed
+ * search finds nothing either: the rest of the list still shows.
+ */
+function useChatsFound(open: boolean, query: string): ChatSearchResult | undefined {
+  const { filters, rest } = parseFilters(query);
+  const words = open && filters.length === 0 && rest.trim().length >= 3 ? rest.trim() : undefined;
+  const [found, setFound] = useState<{ words: string; result: ChatSearchResult }>();
+  useEffect(() => {
+    if (words === undefined) return;
+    let live = true;
+    const wait = setTimeout(() => {
+      window.agentBoard.agents.searchChats(words).then(
+        (result) => live && setFound({ words, result }),
+        () => live && setFound({ words, result: { sessions: [] } }),
+      );
+    }, CHATS_SEARCH_WAIT);
+    return () => {
+      live = false;
+      clearTimeout(wait);
+    };
+  }, [words]);
+  if (words === undefined || found === undefined) return undefined;
+  // While the next search runs, what the last found that still holds these words, unmarked: rows that came and went
+  // on every key would jump the list about.
+  return found.words === words ? found.result : stillFound(found.result, words);
 }
 
 /** Whether the two columns sit one above the other, as a narrow window lays them out. */
@@ -633,7 +698,7 @@ export function SpotlightResult({ id, row, active, compact = false, onHover, onP
         ) : (
           <span className="spotlight-sub" data-testid="spotlight-snippet" title={row.snippet.text}>
             <span className="spotlight-field-label" data-field={row.snippet.label}>
-              {row.snippet.label}
+              {[row.snippet.label, row.snippet.who, row.snippet.ago].filter((part) => part !== undefined).join(' · ')}
             </span>
             <Marked text={row.snippet.text} marks={row.snippet.marks} />
           </span>
@@ -643,6 +708,11 @@ export function SpotlightResult({ id, row, active, compact = false, onHover, onP
         // A board's colour is its data, not a theme token.
         <span className="spotlight-board-chip" data-testid="spotlight-board-chip" style={{ '--board-color': row.board.color } as CSSProperties} title={`On ${row.board.name}`}>
           {row.board.name}
+        </span>
+      )}
+      {row.hits !== undefined && row.hits.length > 1 && row.snippet !== undefined && (
+        <span className="spotlight-hit-count" data-testid="spotlight-hit-count" title="⇥ for the next message">
+          {row.hits.indexOf(row.snippet) + 1}/{row.hits.length} ⇥
         </span>
       )}
       {compact ? null : subject.kind === 'agent' ? (

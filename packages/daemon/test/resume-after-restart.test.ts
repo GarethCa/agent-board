@@ -121,7 +121,7 @@ describe("the daemon's start after a restart", () => {
     });
   });
 
-  it('tells one still loading its conversation to carry on once it is up, when Carry on is pressed as the banner shows', async () => {
+  it('tells one still loading its conversation to carry on once it is up, when Continue is pressed as the banner shows', async () => {
     const [dataDir, home] = [tempDataDir(), tempDataDir()];
     const first = await startTestDaemon(daemonOptions(dataDir, home, 'output'));
     const client = await connectTestClient(first);
@@ -258,7 +258,7 @@ describe('resumeAfterRestart', () => {
     expect(markedIds()).toEqual(['b']);
   });
 
-  it('leaves out of the cut-off ones one cut off on a permission prompt, as the banner offers it no Carry on', async () => {
+  it('leaves out of the cut-off ones one cut off on a permission prompt, as the banner offers it no Continue', async () => {
     const { agents, pass } = setup(['a', 'b']);
     agents.set('a', { ...agents.get('a')!, cutOffMidTurn: true, cutOffAsking: true });
     agents.set('b', { ...agents.get('b')!, cutOffMidTurn: true });

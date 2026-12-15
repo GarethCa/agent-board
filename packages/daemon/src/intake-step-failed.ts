@@ -13,3 +13,7 @@ export class IntakeStepFailed extends Error {
     this.cost = cost;
   }
 }
+
+/** How a step that ran out of time says so, after its time limit ("it took longer than 60 s"): the flow board finds a step timing out by it. */
+export const RAN_OUT_OF_TIME = 'it took longer than';
+export const ranOutOfTime = (limit: string) => `${RAN_OUT_OF_TIME} ${limit}`;

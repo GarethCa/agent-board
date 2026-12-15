@@ -291,7 +291,7 @@ export function QueueCardView(props: QueueCardViewProps) {
             )}
             {looking && onStart !== undefined && (
               <Button size="sm" variant="primary" className="nodrag" data-testid="queue-start" onClick={onStart}>
-                Go through ▸
+                Review ▸
               </Button>
             )}
             <button type="button" className="listcard-open nodrag" onClick={onOpen}>
@@ -536,7 +536,7 @@ export function QueuePeek(props: QueuePeekProps) {
         <span className="listcard-peek-hint">
           {audience === 'user' && onStart !== undefined && jobs.some((job) => job.state !== 'done') ? (
             <Button size="sm" variant="primary" className="queue-peek-start" data-testid="queue-peek-start" onClick={onStart}>
-              Go through ▸
+              Review ▸
             </Button>
           ) : null}
           / searches · ↑↓ move · ⌥↑↓ reorder · E edits · D done · ⌫ removes

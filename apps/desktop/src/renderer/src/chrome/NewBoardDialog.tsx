@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { Check, ChevronDown, FolderOpen, LayoutGrid, X } from 'lucide-react';
-import { MAX_BOARD_NAME, ZONE_COLOR_NAMES, ZONE_COLORS, type Board, type LibraryPrefab } from '@agent-board/daemon/protocol';
+import { MAX_BOARD_NAME, ZONE_COLOR_NAMES, ZONE_COLORS, type Board, type BoardKind, type LibraryPrefab } from '@agent-board/daemon/protocol';
 import { tildify } from '@agent-board/daemon/text-words';
 import { errorMessage } from '../../../shared/errors';
 import { usePrefabs } from '../crews/prefab-store';
@@ -15,6 +15,8 @@ import { draftProblem, makeBoard, newBoardDraft, withName, withPlace, type MadeB
 export interface NewBoardDialogProps {
   /** Every board: the colour suggested is one they don't have. */
   boards: readonly Board[];
+  /** A board, or a flow board, which has no repo and starts empty. */
+  kind?: BoardKind;
   /** The board is made and shown: what it started with, for a prefab's prompt box. */
   onMade(made: MadeBoard, start: NewBoardStart): void;
   onClose(): void;
@@ -28,10 +30,13 @@ export interface NewBoardDialogProps {
 /**
  * New board: its name, a default repo or folder (optional: with none, new agents on it ask where to start), and what it
  * starts with, empty or a crew prefab. Its icon and colour are suggested, to keep or change here or in its settings.
- * Make board makes it, with a zone for its repo, and shows it; Cancel or Esc makes nothing.
+ * Make board makes it, with a zone for its repo, and shows it; Cancel or Esc makes nothing. A flow board asks only its
+ * name, icon and colour: it holds intake flows, made on it, and nothing else.
  */
-export function NewBoardDialog({ boards, onMade, onClose, inline = false, draft: initial, prefabs: given }: NewBoardDialogProps) {
-  const [draft, setDraft] = useState<NewBoardDraft>(() => initial ?? newBoardDraft(boards));
+export function NewBoardDialog({ boards, kind = 'board', onMade, onClose, inline = false, draft: initial, prefabs: given }: NewBoardDialogProps) {
+  const [draft, setDraft] = useState<NewBoardDraft>(() => initial ?? newBoardDraft(boards, kind));
+  const flow = draft.kind === 'flow';
+  const noun = flow ? 'flow board' : 'board';
   const [problem, setProblem] = useState<string>();
   const [making, setMaking] = useState(false);
   const library = usePrefabs();
@@ -60,9 +65,9 @@ export function NewBoardDialog({ boards, onMade, onClose, inline = false, draft:
     if (blocked !== undefined) return setProblem(blocked);
     setMaking(true);
     try {
-      onMade(await makeBoard(window.agentBoard, draft), draft.start);
+      onMade(await makeBoard(window.agentBoard, draft), flow ? { kind: 'empty' } : draft.start);
     } catch (error) {
-      setProblem(`Could not make the board: ${errorMessage(error)}`);
+      setProblem(`Could not make the ${noun}: ${errorMessage(error)}`);
       setMaking(false);
     }
   };
@@ -73,17 +78,17 @@ export function NewBoardDialog({ boards, onMade, onClose, inline = false, draft:
   };
   const iconOk = iconFits(draft.icon);
   const name = draft.name.trim();
-  const shown = { name: name || 'New board', icon: draft.icon.trim() || null, color: draft.color };
+  const shown = { name: name || `New ${noun}`, icon: draft.icon.trim() || null, color: draft.color };
   const picked = draft.place?.path;
   return (
     <Dialog
       title={
         <span className="board-settings-title">
           <BoardDot board={shown} />
-          New board
+          New {noun}
         </span>
       }
-      aria-label="New board"
+      aria-label={`New ${noun}`}
       inline={inline}
       data-testid="new-board"
       onClose={close}
@@ -97,58 +102,64 @@ export function NewBoardDialog({ boards, onMade, onClose, inline = false, draft:
             Cancel
           </Button>
           <Button variant="primary" type="submit" loading={making} disabled={draftProblem(draft) !== undefined}>
-            Make board
+            Make {noun}
           </Button>
         </>
       }
     >
       <Field label="Name">
-        <Input autoFocus value={draft.name} maxLength={MAX_BOARD_NAME} placeholder="Website" onChange={(event) => setDraft((current) => withName(current, event.target.value))} data-testid="new-board-name" />
+        <Input autoFocus value={draft.name} maxLength={MAX_BOARD_NAME} placeholder={flow ? 'Intake' : 'Website'} onChange={(event) => setDraft((current) => withName(current, event.target.value))} data-testid="new-board-name" />
       </Field>
-      <div className="ui-field new-board-place" role="group" aria-label="Default repo or project">
-        <span className="ui-field-name">
-          Default repo or project <span className="new-board-optional">(optional)</span>
-        </span>
-        <div className="new-board-place-row">
-          <PlaceMenu picked={picked} onPick={(path) => void pick(path)} onBrowse={() => void browse()}>
-            <Button variant="secondary" className="repo-field-button" icon={<FolderOpen />} trailingIcon={<ChevronDown />} data-testid="new-board-repo" aria-label={`Default repo: ${picked === undefined ? 'none' : tildify(picked, home)}`}>
-              <span className="repo-field-name" data-none={picked === undefined || undefined}>
-                {picked === undefined ? 'None' : tildify(picked, home)}
-              </span>
-            </Button>
-          </PlaceMenu>
-          {picked !== undefined && <IconButton size="xs" icon={<X />} aria-label="No default repo" onClick={() => setDraft((current) => withPlace(current, null))} />}
+      {flow ? (
+        <Hint>It sorts what comes in from outside, item by item, before any agent starts: each flow on it is a lane, from its sources through its steps to where its items end.</Hint>
+      ) : (
+        <>
+        <div className="ui-field new-board-place" role="group" aria-label="Default repo or project">
+          <span className="ui-field-name">
+            Default repo or project <span className="new-board-optional">(optional)</span>
+          </span>
+          <div className="new-board-place-row">
+            <PlaceMenu picked={picked} onPick={(path) => void pick(path)} onBrowse={() => void browse()}>
+              <Button variant="secondary" className="repo-field-button" icon={<FolderOpen />} trailingIcon={<ChevronDown />} data-testid="new-board-repo" aria-label={`Default repo: ${picked === undefined ? 'none' : tildify(picked, home)}`}>
+                <span className="repo-field-name" data-none={picked === undefined || undefined}>
+                  {picked === undefined ? 'None' : tildify(picked, home)}
+                </span>
+              </Button>
+            </PlaceMenu>
+            {picked !== undefined && <IconButton size="xs" icon={<X />} aria-label="No default repo" onClick={() => setDraft((current) => withPlace(current, null))} />}
+          </div>
+          <Hint>New agents on this board start here. With none, they ask for a repo or folder.</Hint>
         </div>
-        <Hint>New agents on this board start here. With none, they ask for a repo or folder.</Hint>
-      </div>
-      <Fieldset legend="Start with">
-        <Segmented
-          aria-label="Start with"
-          className="new-board-start"
-          value={draft.start.kind}
-          options={[
-            { id: 'empty', label: 'Empty' },
-            { id: 'prefab', label: 'A crew prefab' },
-          ]}
-          onChange={(kind) => set({ start: kind === 'empty' ? { kind } : { kind, prefab: draft.start.kind === 'prefab' ? draft.start.prefab : (prefabs[0]?.name ?? '') } })}
-        />
-        {draft.start.kind === 'empty' ? (
-          <Hint>{picked === undefined ? 'Nothing on it yet.' : 'One zone for the repo.'}</Hint>
-        ) : prefabs.length === 0 ? (
-          <Hint>You have no crew prefabs yet. Make one from the crew library.</Hint>
-        ) : (
-          <>
-            <Select aria-label="Crew prefab" icon={<LayoutGrid />} value={draft.start.prefab} onChange={(event) => set({ start: { kind: 'prefab', prefab: event.target.value } })} data-testid="new-board-prefab">
-              {prefabs.map((prefab) => (
-                <option key={prefab.name} value={prefab.name}>
-                  {prefab.icon} {prefab.name}
-                </option>
-              ))}
-            </Select>
-            <Hint>{picked === undefined ? 'A zone with no folder, with the crew’s prompt box open in it.' : 'A zone for the repo, with the crew’s prompt box open in it.'}</Hint>
-          </>
-        )}
-      </Fieldset>
+        <Fieldset legend="Start with">
+          <Segmented
+            aria-label="Start with"
+            className="new-board-start"
+            value={draft.start.kind}
+            options={[
+              { id: 'empty', label: 'Empty' },
+              { id: 'prefab', label: 'A crew prefab' },
+            ]}
+            onChange={(kind) => set({ start: kind === 'empty' ? { kind } : { kind, prefab: draft.start.kind === 'prefab' ? draft.start.prefab : (prefabs[0]?.name ?? '') } })}
+          />
+          {draft.start.kind === 'empty' ? (
+            <Hint>{picked === undefined ? 'Nothing on it yet.' : 'One zone for the repo.'}</Hint>
+          ) : prefabs.length === 0 ? (
+            <Hint>You have no crew prefabs yet. Make one from the crew library.</Hint>
+          ) : (
+            <>
+              <Select aria-label="Crew prefab" icon={<LayoutGrid />} value={draft.start.prefab} onChange={(event) => set({ start: { kind: 'prefab', prefab: event.target.value } })} data-testid="new-board-prefab">
+                {prefabs.map((prefab) => (
+                  <option key={prefab.name} value={prefab.name}>
+                    {prefab.icon} {prefab.name}
+                  </option>
+                ))}
+              </Select>
+              <Hint>{picked === undefined ? 'A zone with no folder, with the crew’s prompt box open in it.' : 'A zone for the repo, with the crew’s prompt box open in it.'}</Hint>
+            </>
+          )}
+        </Fieldset>
+        </>
+      )}
       <Fieldset legend="Icon and colour">
         <div className="new-board-look">
           <Input className="board-settings-icon" aria-label="Icon" value={draft.icon} aria-invalid={!iconOk || undefined} placeholder={[...(name || 'N')][0]?.toUpperCase()} onChange={(event) => set({ icon: event.target.value })} />

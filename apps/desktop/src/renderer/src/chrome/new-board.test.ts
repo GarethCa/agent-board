@@ -26,7 +26,11 @@ describe('the draft', () => {
   const start = newBoardDraft([]);
 
   it('starts empty and unnamed, in the suggested colour', () => {
-    expect(start).toMatchObject({ name: '', named: false, icon: '', place: null, start: { kind: 'empty' }, color: color(0) });
+    expect(start).toMatchObject({ kind: 'board', name: '', named: false, icon: '', place: null, start: { kind: 'empty' }, color: color(0) });
+  });
+
+  it('starts a flow board the same way, as a flow board', () => {
+    expect(newBoardDraft([], 'flow')).toMatchObject({ kind: 'flow', name: '', place: null, start: { kind: 'empty' } });
   });
 
   it('takes its name from the repo picked until a name is typed', () => {
@@ -65,6 +69,11 @@ describe('createParams', () => {
   it('sends the repo and the folder in it, and the icon typed', () => {
     const draft = withPlace({ ...newBoardDraft([]), icon: ' 🌐 ' }, { path: '/code/mono/apps/web', repoRoot: '/code/mono' });
     expect(createParams(draft)).toEqual({ name: 'web', color: color(0), icon: '🌐', defaultRepo: '/code/mono', defaultFolder: 'apps/web' });
+  });
+
+  it('sends a flow board as one, with no repo or folder', () => {
+    const draft = withPlace({ ...newBoardDraft([], 'flow'), name: 'Intake', named: true }, { path: '/code/x', repoRoot: '/code/x' });
+    expect(createParams(draft)).toEqual({ name: 'Intake', color: color(0), kind: 'flow' });
   });
 });
 
@@ -131,6 +140,13 @@ describe('makeBoard', () => {
     const made = await makeBoard(api, { ...withName(newBoardDraft([]), 'Triage'), start: { kind: 'prefab', prefab: 'Implementer + reviewer' } });
     expect(calls).toEqual(['create Triage', `unbound Triage on b2 at ${NEW_BOARD_ZONE_AT.x},${NEW_BOARD_ZONE_AT.y}`, 'open b2']);
     expect(made.zone).toMatchObject({ id: 'z2', name: 'Triage' });
+  });
+
+  it('makes a flow board and shows it with no zone, whatever the draft started from', async () => {
+    const { api, calls } = fakeApi();
+    const made = await makeBoard(api, { ...withName(newBoardDraft([], 'flow'), 'Intake'), start: { kind: 'prefab', prefab: 'Implementer + reviewer' } });
+    expect(calls).toEqual(['create Intake', 'open b2']);
+    expect(made.zone).toBeUndefined();
   });
 
   it('keeps the board made when showing it fails, saying why, so it is not made twice', async () => {
