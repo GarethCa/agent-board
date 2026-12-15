@@ -1,23 +1,55 @@
 // A fake of serve-sim's middleware (`serve-sim/middleware`), for the simulator tests: the stream host imports it in
-// place of the real one. It answers a device's `config` and `stream.mjpeg` from `screen.json` in FAKE_SERVE_SIM_DIR,
+// place of the real one. It answers a device's `config` and `stream.mjpeg` (one grey frame of the screen's size) from `screen.json` in FAKE_SERVE_SIM_DIR,
 // takes the input WebSocket, and logs every request and every input frame there. No simulator, no native addon.
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
+import { deflateSync } from 'node:zlib';
 
 const dir = process.env.FAKE_SERVE_SIM_DIR ?? '';
 const log = (file: string, entry: unknown) => appendFileSync(join(dir, file), `${JSON.stringify(entry)}\n`);
 
 /** The screen size a device's `config` reports: 0×0 until the test writes one, as for a device still starting. */
-function screenOf(udid: string): { width: number; height: number } {
+function screenOf(udid: string): { width: number; height: number; orientation?: string } {
   try {
     const screens = JSON.parse(readFileSync(join(dir, 'screen.json'), 'utf8')) as Record<string, { width: number; height: number }>;
     return screens[udid] ?? { width: 0, height: 0 };
   } catch {
     return { width: 0, height: 0 };
   }
+}
+
+/** A grey PNG `width` × `height`: one frame of the stream, so a window showing it gets the screen's size. */
+function picture(width: number, height: number): Buffer {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of bytes) c = (crcTable[(c ^ byte) & 0xff] ?? 0) ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([length, body, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth
+  header[9] = 0; // greyscale
+  const row = Buffer.alloc(width + 1, 0x80);
+  row[0] = 0; // no filter
+  const rows = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
 
 const deviceOf = (url: string | undefined) => /^\/helper\/([^/]+)\/([^/?]+)/.exec(url ?? '') ?? undefined;
@@ -32,14 +64,15 @@ export function simMiddleware(options: { basePath?: string; proxyHelpers?: boole
     const screen = screenOf(match[1] ?? '');
     if (match[2] === 'config') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ...screen, orientation: 'portrait' }));
+      res.end(JSON.stringify({ orientation: 'portrait', ...screen }));
     } else if (match[2] === 'stream.mjpeg') {
       if (screen.width === 0) {
         res.writeHead(503);
         res.end();
       } else {
         res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace; boundary=frame' });
-        res.end('--frame\r\nContent-Type: image/jpeg\r\n\r\n\r\n');
+        const frame = picture(screen.width, screen.height);
+        res.end(Buffer.concat([Buffer.from(`--frame\r\nContent-Type: image/png\r\nContent-Length: ${frame.length}\r\n\r\n`), frame, Buffer.from('\r\n--frame--\r\n')]));
       }
     } else {
       next?.();

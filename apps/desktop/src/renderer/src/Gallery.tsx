@@ -5,6 +5,7 @@ import { PortholeTileGallery } from './board/PortholeTileGallery';
 import { ShelfTileGallery } from './board/ShelfTileGallery';
 import { QueueGallery } from './board/items/QueueGallery';
 import { PrefabBoardGallery } from './crews/PrefabBoardGallery';
+import { FlowBoardEditGallery, FlowBoardGallery, FlowBoardSheetsGallery } from './flowboard/FlowBoardGallery';
 import { CrewGallery, PrefabGallery, NewHuddleGallery } from './crews/PrefabGallery';
 import { StatusMarkGallery } from './board/StatusMarkGallery';
 import { CrowdedOrchestratorGallery, TileGallery } from './board/TileGallery';
@@ -21,7 +22,7 @@ import { ComponentGallery, ReadoutGallery } from './ui/ComponentGallery';
  * The dev gallery at `#gallery`: every primitive in every state, every tile state, every character pose, under the
  * Simplified design every status mark and an agent's calm tile in each status, every look of a steps card,
  * a queue's looks, the quick ask on a tile, a crew prefab's flow editor, the crew library and a crew's prompt box, and last
- * (so it moves nothing above) a crowded orchestrator's tile and the component gallery's readouts, then the board menu's Boards section and the Boards home. A queue handed on has its own page.
+ * (so it moves nothing above) a crowded orchestrator's tile and the component gallery's readouts, then the board menu's Boards section and the Boards home, a flow board's lanes, and the same being edited. A queue handed on has its own page.
  *
  * `#gallery?section=<test id>` shows that section alone, the others hidden, so its shots hold whatever another section
  * does. Without it the page is whole, for people.
@@ -64,6 +65,9 @@ export function Gallery() {
       {simplified ? <CalmFlowTileGallery /> : <FlowTileGallery />}
       <BoardsHomeGallery />
       <HuddleBoardExpandedGallery />
+      <FlowBoardGallery />
+      <FlowBoardEditGallery />
+      <FlowBoardSheetsGallery />
       <GalleryFoot />
     </div>
   );

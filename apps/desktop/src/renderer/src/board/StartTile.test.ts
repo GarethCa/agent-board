@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { TooltipProvider } from '../ui';
-import { agentStartLines, spareOverflows, StartTile, stepLine } from './StartTile';
+import { agentStartLines, spareOverflows, StartTile, stepLine, watchWholeLines, wholeLinesIn } from './StartTile';
 import { START } from './TileGallery';
 
 const agent = (fields: Partial<Agent>) =>
@@ -61,5 +61,78 @@ describe("a start's spare steps", () => {
   it('stay when the tile has no footer, above the page or below it', () => {
     expect(spareOverflows({ footer: undefined, inside: -322, above: -300 })).toBe(false);
     expect(spareOverflows({ footer: undefined, inside: 1607, above: 1700 })).toBe(false);
+  });
+});
+
+describe("a failed start's error", () => {
+  // Its line: 12px at a leading of 1.35, 16.2px.
+  it('shows the whole lines its box holds, never part of one', () => {
+    // A tile short of room squeezes it to a line and a half: one line shows, clamped, and none is cut through.
+    expect(wholeLinesIn(24, 16.2)).toBe(1);
+  });
+
+  it('keeps a line its box rounds down by a pixel, and one line at least', () => {
+    // clientHeight is whole pixels: two lines, 32.4px, read as 32.
+    expect(wholeLinesIn(32, 16.2)).toBe(2);
+    expect(wholeLinesIn(3, 16.2)).toBe(1);
+  });
+});
+
+describe("watching a failed start's error", () => {
+  /** An error in a tile: its height is what its box gives it, capped by the max-height the watch sets. */
+  function errorIn(room: { height: number }) {
+    const props = new Map<string, string>();
+    const style = {
+      removeProperty: (name: string) => void props.delete(name),
+      setProperty: (name: string, value: string) => void props.set(name, value),
+      set maxHeight(value: string) {
+        props.set('max-height', value);
+      },
+    };
+    const tile = { name: 'tile' } as unknown as HTMLElement;
+    const steps = { name: 'steps' } as unknown as Element;
+    const box = { name: 'said', children: [steps] } as unknown as HTMLElement;
+    const element = {
+      style,
+      parentElement: box,
+      closest: () => tile,
+      get clientHeight() {
+        const cap = props.get('max-height');
+        return Math.round(Math.min(room.height, cap === undefined ? Infinity : parseFloat(cap)));
+      },
+    };
+    (box.children as unknown as Element[]).push(element as unknown as Element);
+    return { element: element as unknown as HTMLElement, props, tile, box, steps };
+  }
+
+  function fakeObserver() {
+    const watched: Element[] = [];
+    let fit = () => {};
+    const make = (callback: () => void) => {
+      fit = callback;
+      return { observe: (target: Element) => void watched.push(target), disconnect: () => {} };
+    };
+    // It reports a resize only for what it watches.
+    return { make, watched, resize: (target: Element) => watched.includes(target) && fit() };
+  }
+
+  it('watches the tile, its own box and the rows beside it', () => {
+    const { element, tile, box, steps } = errorIn({ height: 24 });
+    const fake = fakeObserver();
+    watchWholeLines(element, () => 16.2, fake.make);
+    expect(fake.watched).toEqual([tile, box, steps, element]);
+  });
+
+  it('grows back to two lines when its box gets the room, the tile the same size', () => {
+    const room = { height: 24 };
+    const { element, props, box } = errorIn(room);
+    const fake = fakeObserver();
+    watchWholeLines(element, () => 16.2, fake.make);
+    expect(props.get('-webkit-line-clamp')).toBe('1');
+    // The name above it wraps to one line: its box grows, and reports it.
+    room.height = 32.4;
+    fake.resize(box);
+    expect(props.get('-webkit-line-clamp')).toBe('2');
+    expect(props.get('max-height')).toBe('32.4px');
   });
 });

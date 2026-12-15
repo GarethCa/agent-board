@@ -917,6 +917,7 @@ export const BOARD_MCP_TOOLS: Tool[] = [
         after: { type: 'string', enum: [...CLOCK_MODES], description: 'What it does with you after each run.' },
         conversation: { type: 'string', enum: [...CLOCK_CONVERSATIONS], description: CONVERSATION_SELF },
         stop: { type: 'boolean', description: 'Turn it off instead.' },
+        until: { type: 'string', description: 'With stop: the day (YYYY-MM-DD) it stays off until. That day the user gets a to-do on your list to turn it on again or move the day.' },
         why: { type: 'string', description: 'Why, in a line: the user sees it on the clock.' },
         schedule: { type: 'string', description: 'The clock, by ref, if you have more than one.' },
       },
@@ -2536,7 +2537,7 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     const after = stringArg(args, 'after', true);
     const conversation = stringArg(args, 'conversation', true);
     if ((after === undefined && conversation === undefined) === (args.stop !== true)) throw new BoardError('give after or conversation, or stop: true');
-    return (await setOwnSchedule(session, { ref: stringArg(args, 'schedule', true), after, conversation, stop: args.stop === true ? true : undefined, why: stringArg(args, 'why') })).text;
+    return (await setOwnSchedule(session, { ref: stringArg(args, 'schedule', true), after, conversation, stop: args.stop === true ? true : undefined, until: stringArg(args, 'until', true), why: stringArg(args, 'why') })).text;
   },
   steps_new: async (session, args) => (await newSteps(session, { title: stringArg(args, 'title', true), text: stringArg(args, 'steps') })).text,
   steps_read: async (session, args) => {

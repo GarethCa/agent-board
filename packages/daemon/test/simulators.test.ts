@@ -1,5 +1,7 @@
 // Xcode's simulators through the daemon: listed, booted and shut down with (a fake) simctl, their screens streamed by
 // the stream host while a connection wants one, and input held until the screen has a size.
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { connectTestClient, recordEvents, startTestDaemon } from './helpers.ts';
 import {
@@ -8,14 +10,15 @@ import {
   fakeSimctlState,
   IPAD,
   IPHONE,
+  tempDir,
   type FakeServeSim,
   type FakeSimctl,
 } from './simulator-fakes.ts';
 import { SIMULATOR_ERROR, type DaemonEvent, type SimulatorsUpdatedEvent } from '../src/protocol.ts';
-import { encodeInput, parseSimctlList } from '../src/simulators.ts';
+import { encodeInput, parseSimctlList, screenshotsIn } from '../src/simulators.ts';
 import type { DaemonClient } from '../src/client.ts';
 
-async function startSimulators(options: { simctl?: FakeSimctl; inputReadyMs?: number; platform?: NodeJS.Platform } = {}) {
+async function startSimulators(options: { simctl?: FakeSimctl; inputReadyMs?: number; platform?: NodeJS.Platform; screenshotFolder?: string } = {}) {
   const simctl = options.simctl ?? createFakeSimctl();
   const serveSim = createFakeServeSim();
   const daemon = await startTestDaemon({
@@ -26,6 +29,7 @@ async function startSimulators(options: { simctl?: FakeSimctl; inputReadyMs?: nu
       middlewareUrl: serveSim.middlewareUrl,
       hostEnv: serveSim.env,
       inputReadyMs: options.inputReadyMs,
+      screenshotFolder: options.screenshotFolder,
     },
   });
   const client = await connectTestClient(daemon);
@@ -326,6 +330,31 @@ describe('simulators.stream', () => {
   });
 });
 
+describe('simulators.screenshot', () => {
+  it('saves a PNG of a booted simulator’s screen with simctl, named for the device and the time, and says where', async () => {
+    const folder = tempDir('ab-shots-');
+    const { client, simctl } = await startSimulators({ screenshotFolder: folder });
+    const { path } = await client.call('simulators.screenshot', { udid: IPHONE });
+    expect(dirname(path)).toBe(folder);
+    expect(path).toMatch(/\/Simulator Screenshot - iPhone 17 Pro - \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\.png$/);
+    expect(readFileSync(path).subarray(1, 4).toString()).toBe('PNG');
+    expect(simctl.calls()).toContainEqual(['xcrun', 'simctl', 'io', IPHONE, 'screenshot', path]);
+  });
+
+  it('never writes over a screenshot taken the same second', async () => {
+    const folder = tempDir('ab-shots-');
+    const { client } = await startSimulators({ screenshotFolder: folder });
+    const [one, two] = await Promise.all([client.call('simulators.screenshot', { udid: IPHONE }), client.call('simulators.screenshot', { udid: IPHONE })]);
+    expect(one.path).not.toBe(two.path);
+    expect([existsSync(one.path), existsSync(two.path)]).toEqual([true, true]);
+  });
+
+  it('refuses a device that isn’t booted', async () => {
+    const { client } = await startSimulators({ screenshotFolder: tempDir('ab-shots-') });
+    await expect(client.call('simulators.screenshot', { udid: IPAD })).rejects.toMatchObject({ code: SIMULATOR_ERROR.notBooted });
+  });
+});
+
 describe('simulators.input', () => {
   it('holds input until the screen has a width, then sends it in order, from Node with no Origin', async () => {
     const { client, serveSim } = await startSimulators();
@@ -360,6 +389,23 @@ describe('simulators.input', () => {
     expect(serveSim.requests().filter((entry) => 'upgrade' in entry)).toEqual([{ upgrade: `/helper/${IPHONE}/ws`, origin: null }]);
   });
 
+  it('turns the phone a quarter clockwise from the orientation its stream host last gave it, each turn from the last', async () => {
+    const { client, serveSim } = await startSimulators();
+    serveSim.setScreen(IPHONE, 1206, 2622, 'landscape_right');
+    await client.call('simulators.stream', { udid: IPHONE, holder: 'tile-1' });
+    await client.call('simulators.input', { udid: IPHONE, input: { kind: 'turn' } });
+    await client.call('simulators.input', { udid: IPHONE, input: { kind: 'turn' } });
+    await client.call('simulators.input', { udid: IPHONE, input: { kind: 'rotate', orientation: 'landscape_left' } });
+    await client.call('simulators.input', { udid: IPHONE, input: { kind: 'turn' } });
+    await expect.poll(() => serveSim.frames()).toHaveLength(4);
+    expect(serveSim.frames().map((frame) => frame.body)).toEqual([
+      { orientation: 'portrait_upside_down' },
+      { orientation: 'landscape_left' },
+      { orientation: 'landscape_left' },
+      { orientation: 'portrait' },
+    ]);
+  });
+
   it('fails input whose screen never gets a size', async () => {
     const { client } = await startSimulators({ inputReadyMs: 300 });
     await client.call('simulators.stream', { udid: IPHONE, holder: 'tile-1' });
@@ -367,6 +413,7 @@ describe('simulators.input', () => {
       code: SIMULATOR_ERROR.failed,
       message: expect.stringMatching(/no size within 300 ms/),
     });
+    await expect(client.call('simulators.input', { udid: IPHONE, input: { kind: 'turn' } })).rejects.toMatchObject({ code: SIMULATOR_ERROR.failed });
   });
 
   it('refuses input for a screen no one streams, and input that isn’t', async () => {
@@ -393,6 +440,15 @@ describe('simulators.input', () => {
 });
 
 describe('the simctl list parser and the input frames', () => {
+  it("finds the Simulator app's screenshot folder from its setting, and the Desktop for none or a relative one", () => {
+    expect(screenshotsIn('/Volumes/Shots', '/Users/me')).toBe('/Volumes/Shots');
+    expect(screenshotsIn('~/Pictures/Sims', '/Users/me')).toBe('/Users/me/Pictures/Sims');
+    expect(screenshotsIn('~', '/Users/me')).toBe('/Users/me');
+    expect(screenshotsIn('', '/Users/me')).toBe('/Users/me/Desktop');
+    expect(screenshotsIn('Pictures', '/Users/me')).toBe('/Users/me/Desktop');
+    expect(screenshotsIn('~other/Pictures', '/Users/me')).toBe('/Users/me/Desktop');
+  });
+
   it('names a runtime simctl no longer lists from its identifier', () => {
     const json = JSON.stringify({
       runtimes: [],

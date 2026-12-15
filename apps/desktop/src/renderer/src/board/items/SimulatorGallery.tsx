@@ -3,6 +3,7 @@ import { SIMULATOR_PILL_SIZE, SIMULATOR_TILE_SIZE, type SimulatorDevice, type Si
 import { TileButton, TileMenu } from '../tile-parts';
 import { SimulatorCardView, SimulatorPillView, type SimulatorCardActions } from './SimulatorCard';
 import { simulatorTile } from './simulator-tile';
+import type { PhoneView } from './use-phone';
 import still from './simulator-still.svg?no-inline';
 
 const device = (udid: string, name: string, more: Partial<SimulatorDevice> = {}): SimulatorDevice => ({
@@ -24,12 +25,24 @@ const withPro = (more: Partial<SimulatorDevice>) => installed([{ ...PRO, ...more
 
 const ACTIONS: SimulatorCardActions = { pick: () => {}, boot: () => {}, retry: () => {} };
 
+/** A phone as the tile has it once its screen is clicked, its controls inert. */
+const phone = (more: Partial<PhoneView> = {}): PhoneView => ({
+  focused: true,
+  keyboard: true,
+  deviceHub: false,
+  actions: { home: () => {}, rotate: () => {}, screenshot: () => {}, keyboard: () => {} },
+  ...more,
+});
+
 /** Each state of a simulator tile, by the name its screenshot gives it, from the simulators as the daemon would list them. */
-const CARDS: { name: string; simulators: SimulatorsState | null; udid: string; corner?: boolean }[] = [
+const CARDS: { name: string; simulators: SimulatorsState | null; udid: string; corner?: boolean; phone?: PhoneView }[] = [
   { name: 'Booting', simulators: withPro({ state: 'booting' }), udid: 'pro' },
   { name: 'Connecting to its screen', simulators: withPro({ state: 'booted', stream: 'starting' }), udid: 'pro' },
   { name: 'Live', simulators: withPro({ state: 'booted', stream: 'live', streamUrl: still }), udid: 'pro' },
   { name: 'Live, its corner shown', simulators: withPro({ state: 'booted', stream: 'live', streamUrl: still }), udid: 'pro', corner: true },
+  { name: 'Focused, taking taps', simulators: withPro({ state: 'booted', stream: 'live', streamUrl: still }), udid: 'pro', phone: phone() },
+  { name: 'Focused, typing off', simulators: withPro({ state: 'booted', stream: 'live', streamUrl: still }), udid: 'pro', phone: phone({ keyboard: false }) },
+  { name: 'Device Hub has its input', simulators: withPro({ state: 'booted', stream: 'live', streamUrl: still, deviceHub: true }), udid: 'pro', phone: phone({ focused: false, deviceHub: true }) },
   { name: 'Its screen did not start', simulators: withPro({ state: 'booted', stream: 'broken' }), udid: 'pro' },
   { name: 'No simulator booted', simulators: installed(SHELF), udid: '' },
   { name: 'Its device shut down, another booted', simulators: installed([PRO, { ...SHELF[1]!, state: 'booted' }]), udid: 'pro' },
@@ -53,13 +66,13 @@ const corner = (
 export function SimulatorGallery() {
   return (
     <section className="gallery-simulator" data-testid="simulator-gallery">
-      {CARDS.map(({ name, simulators, udid, corner: shown = false }) => {
+      {CARDS.map(({ name, simulators, udid, corner: shown = false, phone: taking }) => {
         const state = simulatorTile({ simulators, udid });
         const deviceName = udid === '' ? '' : PRO.name;
         return (
           <figure key={name} className="gallery-simulator-cell">
             <div style={{ width: SIMULATOR_TILE_SIZE.width, height: SIMULATOR_TILE_SIZE.height }}>
-              <SimulatorCardView state={state} deviceName={deviceName} actions={ACTIONS} corner={shown ? corner : undefined} screen />
+              <SimulatorCardView state={state} deviceName={deviceName} actions={ACTIONS} corner={shown ? corner : undefined} screen phone={taking} />
             </div>
             <figcaption>{name}</figcaption>
           </figure>

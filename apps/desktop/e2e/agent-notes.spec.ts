@@ -197,6 +197,12 @@ test("an agent note's tether goes round the tiles in its way: a reviewer a tile 
   }
 });
 
+/**
+ * Waits until every font the page has asked for has loaded. A note is fitted to its text again when one loads, so a
+ * size read before then can still move.
+ */
+const fontsLoaded = (window: Page) => window.evaluate(() => document.fonts.ready.then(() => undefined));
+
 /** Makes an agent note in the daemon serving `dataDir`, off any zone, `width` by `height` at (`x`, `y`). */
 function makeNote(
   dataDir: string,
@@ -245,6 +251,7 @@ test('an agent note grows to show all its text, not as a step of the user’s, u
     const tenLines = Array.from({ length: 10 }, (_, index) => `- **step ${index + 1}**: the review of \`fit.ts\` is done, the gate is next`).join('\n');
     const short = await makeNote(dataDir, tenLines, { x: 360, height: 120 });
     await expect.poll(async () => (await find(short.id))?.height).toBeGreaterThan(200);
+    await fontsLoaded(window);
     const body = notes.nth(1).locator('.agent-note-body');
     await expect.poll(() => body.evaluate((element) => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
     const grown = (await find(short.id))!.height;
@@ -257,7 +264,7 @@ test('an agent note grows to show all its text, not as a step of the user’s, u
     // Past the most it grows to, it scrolls.
     const long = await makeNote(dataDir, 'word '.repeat(600), { x: 680, height: 120 });
     await expect.poll(async () => (await find(long.id))?.height).toBe(MAX_AGENT_NOTE_HEIGHT);
-    expect(await notes.nth(2).locator('.agent-note-body').evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+    await expect.poll(() => notes.nth(2).locator('.agent-note-body').evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
 
     // A note given a line budget shows that many lines, its text fading into a chip that counts the rest. Made taller
     // than those lines, it comes down to them: no empty foot.
@@ -277,6 +284,20 @@ test('an agent note grows to show all its text, not as a step of the user’s, u
     });
     expect(await keptBody.evaluate((element) => element.clientHeight)).toBeLessThanOrEqual(Math.ceil(threeLines));
     expect((await find(budgeted.id))!.height).toBeLessThan(grown);
+    // The page restyled after the fit (a font loaded late, a theme set): its lines grow taller, and so does the note,
+    // to the same three. Back as it was, so is the note.
+    const fitted = (await find(budgeted.id))!.height;
+    await window.evaluate(() => {
+      const style = document.createElement('style');
+      style.id = 'taller-lines';
+      style.textContent = '.agent-note-body { line-height: 2.4 }';
+      document.head.append(style);
+    });
+    await expect.poll(async () => (await find(budgeted.id))?.height).toBeGreaterThan(fitted + 10);
+    await expect.poll(emptyFoot(keptBody)).toBeLessThanOrEqual(2);
+    expect(await emptyFoot(keptBody)()).toBeGreaterThanOrEqual(-1);
+    await window.evaluate(() => document.getElementById('taller-lines')?.remove());
+    await expect.poll(async () => Math.abs(((await find(budgeted.id))?.height ?? 0) - fitted)).toBeLessThanOrEqual(1);
     // A click on the chip grows the note to all its text, and it is the user's size from then on.
     await chip.click();
     await expect(chip).toHaveCount(0);
@@ -284,7 +305,7 @@ test('an agent note grows to show all its text, not as a step of the user’s, u
     expect((await find(budgeted.id))!.data.lines ?? null).toBeNull();
     await expect.poll(() => keptBody.evaluate((element) => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
     // As tall as all its text, and no taller.
-    expect(await emptyFoot(keptBody)()).toBeLessThanOrEqual(2);
+    await expect.poll(emptyFoot(keptBody)).toBeLessThanOrEqual(2);
     expect(await emptyFoot(keptBody)()).toBeGreaterThanOrEqual(-1);
   } finally {
     await app.close();

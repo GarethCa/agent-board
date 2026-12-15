@@ -323,7 +323,7 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'remove_clock_template', command: 'schedule', positional: ['template'], options: [] },
     { tool: 'remove_schedule', command: 'schedule', positional: ['schedule'], options: [] },
     // `schedule set` and `schedule stop`: stop is the subcommand, not an option.
-    { tool: 'clock_set', command: 'schedule', positional: ['schedule', 'stop'], options: ['after', 'conversation', 'why'] },
+    { tool: 'clock_set', command: 'schedule', positional: ['schedule', 'stop'], options: ['after', 'conversation', 'until', 'why'] },
     { tool: 'steps_new', command: 'steps', renamed: { steps: 'file' }, options: ['title', 'file'] },
     { tool: 'steps_read', command: 'steps', positional: ['card'], options: ['mine'] },
     { tool: 'steps_update', command: 'steps', positional: ['card', 'action', 'step', 'answer'], renamed: { steps: 'file' }, options: ['file', 'undo', 'send'] },

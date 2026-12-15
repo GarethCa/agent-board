@@ -188,7 +188,7 @@ describe('what starts a check, and what the chat is told', () => {
 });
 
 /** A board of one huddle (`chat`, with `helper`) and an agent in none (`loner`), its gh answering from `stages`. */
-function watchedHuddle(options: { pullRequest?: typeof PULL_REQUEST | null; busy?: boolean } = {}) {
+function watchedHuddle(options: { pullRequest?: typeof PULL_REQUEST | null; busy?: boolean; flowWakes?: (at: string) => boolean } = {}) {
   const db = new DatabaseSync(':memory:');
   migrate(db);
   db.exec('PRAGMA foreign_keys = OFF');
@@ -200,6 +200,8 @@ function watchedHuddle(options: { pullRequest?: typeof PULL_REQUEST | null; busy
   insert.run('loner', 'Loner', '', 'main', '/wt/loner', 'idle', '/repo', 0, null);
   const clock = createFakeClock(START);
   const reads: PullRequestRef[] = [];
+  /** Whether each read had to be fresh, or could share a read from the last minute. */
+  const fresh: boolean[] = [];
   const told: string[] = [];
   const changed: string[] = [];
   const state = { stage: 'review-requested' as Stage, pullRequest: options.pullRequest === undefined ? PULL_REQUEST : options.pullRequest, busy: options.busy ?? false, failure: null as string | null, viewerCalls: 0 };
@@ -207,8 +209,9 @@ function watchedHuddle(options: { pullRequest?: typeof PULL_REQUEST | null; busy
     db,
     clock,
     pullRequestOf: () => state.pullRequest,
-    read: async (ref) => {
+    read: async (ref, options) => {
       reads.push({ repo: ref.repo, number: ref.number });
+      fresh.push(options.fresh);
       if (state.failure !== null) throw new Error(state.failure);
       return watchFactsOf(ref, recorded[state.stage]!);
     },
@@ -223,6 +226,7 @@ function watchedHuddle(options: { pullRequest?: typeof PULL_REQUEST | null; busy
     },
     changed: (chatId) => changed.push(chatId),
     log: () => {},
+    ...(options.flowWakes === undefined ? {} : { flowWakes: (_ref: unknown, at: string) => options.flowWakes!(at) }),
   });
   const watch = () => {
     const row = db.prepare("SELECT watches, watch_state FROM agents WHERE session_id = 'chat'").get() as { watches: string | null; watch_state: string | null };
@@ -236,7 +240,7 @@ function watchedHuddle(options: { pullRequest?: typeof PULL_REQUEST | null; busy
     clock.advance(ms);
     await settle();
   };
-  return { db, clock, host, reads, told, changed, state, watch, settle, advance };
+  return { db, clock, host, reads, fresh, told, changed, state, watch, settle, advance };
 }
 
 describe('a huddle watching its pull request', () => {
@@ -256,6 +260,8 @@ describe('a huddle watching its pull request', () => {
     expect(huddle.reads).toHaveLength(1);
     await huddle.advance(MINUTE);
     expect(huddle.reads).toHaveLength(2);
+    // Turned on, it reads the pull request now; on its timer, a read shared in the last minute will do.
+    expect(huddle.fresh).toEqual([true, false]);
     // Who gh is signed in as is asked once, not on every check.
     expect(huddle.state.viewerCalls).toBe(1);
   });
@@ -274,6 +280,36 @@ describe('a huddle watching its pull request', () => {
 
     expect(huddle.host.markRead('helper')).toBe('chat');
     expect(huddle.watch()).toMatchObject({ news: [], ask: null });
+  });
+
+  it("leaves a review that requests changes to the flow that wakes the agent for it: on the tile, not told twice", async () => {
+    const asked: string[] = [];
+    const huddle = watchedHuddle({
+      flowWakes: (at) => {
+        asked.push(at);
+        return true;
+      },
+    });
+    huddle.host.set('chat', { watches: { reviews: 'both' } });
+    await huddle.settle();
+    huddle.state.stage = 'changes-requested';
+    await huddle.advance(5 * MINUTE);
+    expect(huddle.watch().news.map((each) => each.text)).toEqual(['sam requested changes', 'sam commented']);
+    expect(huddle.told).toHaveLength(1);
+    expect(huddle.told[0]).toContain('- sam commented');
+    expect(huddle.told[0]).not.toContain('requested changes');
+    // Asked of the review itself, when it was submitted: the flow wakes only for one after it first saw the pull request.
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatch(/^\d{4}-\d\d-\d\dT/);
+  });
+
+  it('tells the chat of a review that requests changes when no flow makes an item of it', async () => {
+    const huddle = watchedHuddle({ flowWakes: () => false });
+    huddle.host.set('chat', { watches: { reviews: 'both' } });
+    await huddle.settle();
+    huddle.state.stage = 'changes-requested';
+    await huddle.advance(5 * MINUTE);
+    expect(huddle.told[0]).toContain('requested changes');
   });
 
   it('tells the chat as its next message, and keeps it for when its turn ends while it is busy', async () => {
@@ -312,6 +348,8 @@ describe('a huddle watching its pull request', () => {
     huddle.state.stage = 'merged';
     await huddle.host.checkNow('chat');
     expect(huddle.reads).toHaveLength(2);
+    // After a push it reads GitHub now, not a read shared before the push.
+    expect(huddle.fresh).toEqual([true, true]);
     expect(huddle.watch().news.map((each) => each.text)).toEqual(['Merged']);
     huddle.state.pullRequest = { ...PULL_REQUEST, state: 'merged' };
     await huddle.advance(60 * MINUTE);
@@ -359,10 +397,16 @@ describe('a huddle watching its pull request', () => {
     // And its timer goes on at its pace.
     await huddle.advance(5 * MINUTE);
     expect(huddle.reads).toHaveLength(4);
+    // A changed pull request is read now; only the timer shares a read from the last minute.
+    expect(huddle.fresh).toEqual([true, true, true, false]);
+    // A new pace while watching reads now as well.
+    huddle.host.set('chat', { everyMinutes: 2 });
+    await huddle.settle();
+    expect(huddle.fresh).toEqual([true, true, true, false, true]);
     // An agent in no huddle, or a huddle watching nothing, is not read.
     huddle.host.pullRequestsChanged('loner');
     await huddle.settle();
-    expect(huddle.reads).toHaveLength(4);
+    expect(huddle.reads).toHaveLength(5);
   });
 
   it('costs no gh call before the huddle has a pull request, and reads it once one is pushed', async () => {

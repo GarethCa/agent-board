@@ -974,6 +974,10 @@ body:has(.prefab-board) .ui-toasts {
   height: var(--size-gallery-prefab-board-wide);
 }
 
+.gallery-prefab-board[data-size='flows'] {
+  height: var(--size-gallery-flow-board);
+}
+
 /* A draft an agent made: the banner that it is not saved yet, and what its drafter assumed, under the bar. */
 .prefab-draft {
   position: absolute;

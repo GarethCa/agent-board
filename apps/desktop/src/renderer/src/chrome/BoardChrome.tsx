@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Agent, Board, Shell, Zone } from '@agent-board/daemon/protocol';
+import type { Agent, Board, BoardKind, Shell, Zone } from '@agent-board/daemon/protocol';
 import type { Node } from '@xyflow/react';
 import { VIEW_KEYS } from '../../../shared/view-saver';
 import { useDaemonStatus } from '../DaemonStatus';
@@ -17,6 +17,7 @@ import type { PaneSide } from '../master/use-master-panel';
 import { BoardSpotlight } from './BoardSpotlight';
 import { BoardSettingsDialog } from './BoardSettingsDialog';
 import { NewBoardDialog } from './NewBoardDialog';
+import { useFlowBoardSummaries } from '../flowboard/flow-board-data';
 import { afterMade, type AfterMade, type MadeBoard, type NewBoardStart } from './new-board';
 import { DeleteBoardDialog } from './DeleteBoardDialog';
 import { PauseBoardDialog } from './PauseBoardDialog';
@@ -37,8 +38,8 @@ export interface BoardChromeProps extends CreateToolbarProps {
   /** Whether the board has loaded: until then only the board menu shows, with the daemon's status. */
   loaded: boolean;
   /**
-   * Whether a huddle's own board is shown, zoomed into from its tile: its breadcrumb takes the creation toolbar's place,
-   * and the main board's zones, zoom controls and welcome are not shown over it.
+   * Whether a huddle's own board is shown, zoomed into from its tile, or a flow board's flows: its own bar takes the
+   * creation toolbar's place, and the main board's zones, zoom controls and welcome are not shown over it.
    */
   zoomedIn?: boolean;
   /**
@@ -128,16 +129,19 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onSta
   };
   const [home, setHome] = useState(false);
   const toasts = useToast();
-  /** New board, from the board menu, the Boards home or ⌘K: its dialog makes the board and shows it. */
-  const [makingBoard, setMakingBoard] = useState(false);
-  const newBoard = () => setMakingBoard(true);
+  /** New board or New flow board, from the board menu, the Boards home or ⌘K: its dialog makes the board and shows it. */
+  const [makingBoard, setMakingBoard] = useState<BoardKind | null>(null);
+  const newBoard = () => setMakingBoard('board');
+  const newFlowBoard = () => setMakingBoard('flow');
   const boardMade = (made: MadeBoard, start: NewBoardStart) => {
-    setMakingBoard(false);
+    setMakingBoard(null);
     const { problems, crew } = afterMade(made, start);
     problems.forEach((message, at) => toasts.show({ id: `board made ${at}`, tone: 'error', message }));
     if (crew !== undefined) onStartCrew?.(crew);
   };
   const ordered = useMemo(() => boardsInOrder(boards), [boards]);
+  const flowBoardIds = useMemo(() => ordered.filter((each) => each.kind === 'flow').map((each) => each.id), [ordered]);
+  const flowBoards = useFlowBoardSummaries(flowBoardIds);
   const needsYou = needs.byBoard;
   const shows = useNeedsYouShows();
   // The keys read the boards as they are when pressed, without listening again each time they change.
@@ -209,6 +213,8 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onSta
         onPauseBoard={pauseOrResume}
         onDeleteBoard={setDeleting}
         onNewBoard={newBoard}
+        onNewFlowBoard={newFlowBoard}
+        flowBoards={flowBoards}
         onBoardsHome={() => setHome(true)}
         pulse={hint.shown}
         renameAsked={renameAsked}
@@ -236,6 +242,11 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onSta
             setHome(false);
             newBoard();
           }}
+          onNewFlow={() => {
+            setHome(false);
+            newFlowBoard();
+          }}
+          flowBoards={flowBoards}
           onClose={() => setHome(false)}
         />
       )}
@@ -250,7 +261,7 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onSta
           onClose={() => setDeleting(undefined)}
         />
       )}
-      {makingBoard && <NewBoardDialog boards={ordered} onMade={boardMade} onClose={() => setMakingBoard(false)} />}
+      {makingBoard !== null && <NewBoardDialog kind={makingBoard} boards={ordered} onMade={boardMade} onClose={() => setMakingBoard(null)} />}
       {settingsOf !== undefined && <BoardSettingsDialog board={boards.find((each) => each.id === settingsOf.id) ?? settingsOf} onClose={() => setSettingsOf(undefined)} />}
       {loaded && <BoardSpotlight ref={spotlight} agents={agents} shells={shells} zones={allZones} board={board} boards={ordered} onOpenBoard={onOpenBoard} onNewBoard={newBoard} onPauseBoard={pauseOrResumeAsPicked} />}
       {loaded && (

@@ -21,6 +21,19 @@ export function whenLabel(date: Date, now: Date): string {
   return `${date.getDate()} ${MONTHS[date.getMonth()]}${year} ${time}`;
 }
 
+/** A day (`YYYY-MM-DD`) in short: `Mon 12 Oct`, with its year when not `now`'s. */
+export function dayLabel(day: string, now: Date): string {
+  const [year, month, date] = day.split('-').map(Number) as [number, number, number];
+  const at = new Date(year, month - 1, date);
+  return `${WEEKDAYS[at.getDay()]} ${date} ${MONTHS[month - 1]}${year === now.getFullYear() ? '' : ` ${year}`}`;
+}
+
+/** Whether `day` (`YYYY-MM-DD`) has come by `now`, in local time. */
+export function dayHasCome(day: string, now: Date): boolean {
+  const [year, month, date] = day.split('-').map(Number) as [number, number, number];
+  return new Date(year, month - 1, date).getTime() <= now.getTime();
+}
+
 /**
  * What a scheduled agent's clock badge says, and its tooltip: when it next runs (relaunching it if its session has
  * `ended`), and how its last run went.

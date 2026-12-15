@@ -39,7 +39,7 @@ export function wakeAll(stopped: Stopped): { agents: Agent[]; shells: Shell[] } 
 
 /**
  * The agents the daemon's start brought back that a restart had cut off mid-turn, not on a permission prompt: each
- * waits at its prompt, told nothing, for the user's Carry on.
+ * waits at its prompt, told nothing, for the user's Continue.
  */
 export function cutOffBack(agents: readonly Agent[]): Agent[] {
   return agents.filter((agent) => agent.backAfterRestart === true && agent.endedAt === null && agent.cutOffMidTurn === true && agent.cutOffAsking !== true);
@@ -59,16 +59,16 @@ export function undismissed(stopped: Stopped, dismissed: readonly string[]): Sto
 }
 
 /**
- * Carry on: tells each of `cutOff` to carry on, and nothing else. No agent still stopped is woken: that is Wake all's,
- * which the banner offers once Carry on is done. Settles with the ones told, which the banner puts away; one that
- * couldn't be told (busy, or the user typing at it) keeps its Carry on.
+ * Continue: tells each of `cutOff` to carry on, and nothing else. No agent still stopped is woken: that is Wake all's,
+ * which the banner offers once Continue is done. Settles with the ones told, which the banner puts away; one that
+ * couldn't be told (busy, or the user typing at it) keeps its Continue.
  */
 export async function carryOn(cutOff: readonly Agent[], tell: (sessionId: string) => Promise<boolean>): Promise<string[]> {
   const told = await Promise.all(cutOff.map(async (agent) => ((await tell(agent.sessionId)) ? agent.sessionId : undefined)));
   return told.filter((id) => id !== undefined);
 }
 
-/** What the banner is about: the sessions still stopped, and the agents brought back that wait for Carry on. */
+/** What the banner is about: the sessions still stopped, and the agents brought back that wait for Continue. */
 export function restartIds(stopped: Stopped, cutOff: readonly Agent[]): string[] {
   return [...stopped.ids, ...cutOff.map((agent) => agent.sessionId)];
 }

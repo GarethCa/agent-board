@@ -1,7 +1,8 @@
-import { MiniMap, MiniMapNode, useReactFlow, useStore, type MiniMapNodeProps, type Node } from '@xyflow/react';
+import { MiniMap, MiniMapNode, useReactFlow, useStore, useStoreApi, type MiniMapNodeProps, type Node } from '@xyflow/react';
 import { memo, useCallback } from 'react';
 import { Grid3x3, Map as MapIcon, Minus, Plus } from 'lucide-react';
 import { expandedTrace } from '../board/expanded-trace';
+import { fitBelowChrome } from '../board/view-follow';
 import { useSimplified } from '../design';
 import { useMenuBarAction } from '../keys/menu-bar-bridge';
 import { Button, Island, IslandSeparator, ToolButton } from '../ui';
@@ -38,9 +39,11 @@ export function ZoomControls({
     expandedTrace.noteView('zoomOut');
     return flow.zoomOut();
   };
+  const store = useStoreApi();
+  // Fitted below the toolbar along the board's top, so a tall zone's header isn't drawn under it.
   const fitView = (options: { maxZoom: number }) => {
     expandedTrace.noteView('zoomToFit');
-    return flow.fitView(options);
+    return fitBelowChrome(flow, store.getState(), options);
   };
   const simplified = useSimplified();
   // Shown by default under Classic and hidden under the Simplified design, until it is turned on or off here.

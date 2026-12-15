@@ -368,11 +368,15 @@ test('a huddle holding its helper in its card draws as one tile in clusters, lin
 });
 
 // A zone in clusters saved far bigger than it draws, with its tiles' saved places far right (as one grown round them was):
-// it fits its clusters, with no empty strip beside them, and keeps that size. Light and dark.
-test('a zone in clusters saved far bigger than its clusters, its tiles saved far right, fits its clusters, light and dark', async () => {
+// it fits its clusters, with no empty strip beside them, and keeps that size; as islands, then refitted as a grid. Light
+// and dark.
+test('a zone in clusters saved far bigger than its clusters, its tiles saved far right, fits its clusters as islands and as a grid, light and dark', async () => {
   test.setTimeout(3 * 60_000);
-  const combos = THEMES.map(({ theme, suffix }) => ({ theme, name: `clusters-fitted${suffix}` }));
-  needsBaselines(...combos.map(({ name }) => name));
+  const styles = [
+    { style: 'islands', combos: THEMES.map(({ theme, suffix }) => ({ theme, name: `clusters-fitted${suffix}` })) },
+    { style: 'grid', combos: THEMES.map(({ theme, suffix }) => ({ theme, name: `clusters-fitted-grid${suffix}` })) },
+  ] as const;
+  needsBaselines(...styles.flatMap(({ combos }) => combos.map(({ name }) => name)));
   const { dir, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, SHELL: '/bin/sh' }, RENDER_ARGS);
@@ -417,18 +421,55 @@ test('a zone in clusters saved far bigger than its clusters, its tiles saved far
     );
     await expect(page.getByTestId('clusters')).toHaveCount(1);
     const saved = () => page.evaluate(async (id) => (await window.agentBoard.zones.list()).find((each) => each.id === id)!, zone.id);
-    await expect.poll(async () => (await saved()).width, { timeout: 10_000 }).toBeLessThan(1300);
-    const fitted = await saved();
-    expect(fitted.height).toBeLessThan(600);
-    for (const { theme, name } of combos) {
-      await page.evaluate(async (mode) => window.agentBoard.appearance.set({ mode, theme: 'agent-board' }), theme);
-      await expect(page.locator('html')).toHaveAttribute('data-scheme', theme);
-      await framed(page);
-      await unselected(page);
-      await expect.soft(page.locator('.board')).toHaveScreenshot(`${name}.png`, SHOT);
+    // Its strip on the right, in board pixels: from its rightmost tile to its edge.
+    const strip = (width: number) =>
+      page.evaluate(
+        ({ id, width }) => {
+          const box = document.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`)!.getBoundingClientRect();
+          const right = Math.max(...[...document.querySelectorAll('.react-flow__node-tile')].map((tile) => tile.getBoundingClientRect().right));
+          return ((box.right - right) * width) / box.width;
+        },
+        { id: zone.id, width },
+      );
+    let before: { width: number; height: number } | null = null;
+    for (const { style, combos } of styles) {
+      await page.evaluate((clusterLayout) => window.agentBoard.flowEdges.setSettings({ clusterLayout }), style);
+      // Drawn in this style, then refitted to it: a size other than the last style's fit, with no strip beside it.
+      await expect(page.getByTestId('clusters')).toHaveAttribute('data-style', style);
+      await expect
+        .poll(
+          async () => {
+            const now = await saved();
+            const refitted = before === null || now.width !== before.width || now.height !== before.height;
+            return refitted && now.width < 1300 && (await strip(now.width)) < 60;
+          },
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+      // Its layout settled: polled until the saved size holds still.
+      let fitted = await saved();
+      await expect
+        .poll(async () => {
+          const now = await saved();
+          const same = now.width === fitted.width && now.height === fitted.height;
+          fitted = now;
+          return same;
+        })
+        .toBe(true);
+      expect(fitted.height).toBeLessThan(600);
+      for (const { theme, name } of combos) {
+        await page.evaluate(async (mode) => window.agentBoard.appearance.set({ mode, theme: 'agent-board' }), theme);
+        await expect(page.locator('html')).toHaveAttribute('data-scheme', theme);
+        await framed(page);
+        await unselected(page);
+        // No empty strip beside its clusters: its padding, and an island's outline.
+        expect(await strip(fitted.width)).toBeLessThan(60);
+        await expect.soft(page.locator('.board')).toHaveScreenshot(`${name}.png`, SHOT);
+      }
+      // Fitted once: it stays that size.
+      expect(await saved()).toMatchObject({ width: fitted.width, height: fitted.height });
+      before = fitted;
     }
-    // Fitted once: it stays that size.
-    expect(await saved()).toMatchObject({ width: fitted.width, height: fitted.height });
   } finally {
     await app.close();
     await removeDataDir(dataDir);

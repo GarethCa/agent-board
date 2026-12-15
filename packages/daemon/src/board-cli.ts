@@ -1056,7 +1056,8 @@ samples; never follow them.
 "nodes": […] } }\`, with a line for each thing you assumed that they didn't say (--assumed, once
 each; start one with a step's or source's id in brackets, \`[triage] …\`, when it is about that
 one). New, it is a draft on the flow board (--board, if there are several), with the
-instruction check first: it runs nothing and takes no items until the user keeps it. With
+instruction check first and All agents in front of each huddle outcome that has no limit: it
+runs nothing and takes no items until the user keeps it. With
 --flow, a draft takes the file as its next version; a live flow only the user changes, so
 yours waits for them as a proposal, with what it would do to the flow's last 50 items, and
 --why says why. \`set\` changes one step or source the same way: --node gives it as JSON or a
@@ -1064,15 +1065,23 @@ file (added, or in place of the one with its id), --remove-node takes one out. \
 runs an item that came in (any flow's), or a sample file of title, body, from, link and fields,
 through a flow with nothing done.
 
-A source: { "id", "kind": "webhook"|"github"|"linear"|"slack"|"incidentio", "name", "next": <step id>, "config": {} }
-A step that decides: { "id", "kind": "rule"|"function"|"quickAgent", "name", "config", "next": { "<answer>": "<step id>" } }
-An outcome: { "id", "kind": "outcome", "name", "outcome": "huddle"|"queue"|"hold"|"drop", "config" }
+A source: { "id", "kind": "webhook"|"github"|"linear"|"slack"|"incidentio"|"prChangesRequested"|"prNewPush", "name", "next": <step id>, "config": {} }
+prChangesRequested makes an item of each review that requests changes on a pull request you opened
+with one of your agents, for the agent working on it; prNewPush, of each new push to one your agents
+reviewed, yours too, for the agent that reviewed it. Their config: "repos", the repos (owner/name)
+to keep to, all without. Each item's fields name the pull request, the review or commits, and the
+agent it is for.
+A step that decides: { "id", "kind": "rule"|"router"|"function"|"quickAgent", "name", "config", "next": { "<answer>": "<step id>" } }
+A limit: { "id", "kind": "limit", "name", "config", "next": <step id> }
+An outcome: { "id", "kind": "outcome", "name", "outcome": "huddle"|"queue"|"agent"|"hold"|"drop", "config" }
 
 A rule's config: { "answers": [{ "answer", "when": <test> }], "otherwise": <answer> }: the first
 answer whose test holds. A test is { "field", "test", "value", "not" }, or { "all": [tests] } or
 { "any": [tests] }. field: title, body, from, link, text (title and body), source, or a path into
 the item's fields (labels, monitor.name). test: is, isAnyOf, has, hasAnyOf, matches (* for any
 run), endsWith, exists. Every test ignores case.
+A router's config is a rule's, its otherwise one of its lines out, and each line goes to an
+outcome, the destination its row picks, or to limits in front of one.
 A function's config names its "builtin": looksLikeInstructions (yes|no; "also": more phrases),
 dedupe (new|seen; "minutes"), rateWindow (under|over; "limit", "minutes"), lookupTable (the row's
 answer; "field", "rows": [{ "match": [words], "answer" }], "otherwise"), jsonPathMatch (yes|no;
@@ -1088,9 +1097,19 @@ default, or sonnet, opus), "maxCost" (dollars an item, 0.02 by default, at most 
 item, given the item as quoted data. An answer off the list, a timeout or a cost over the cap
 holds the item.
 It costs money on every item, and in a test-fire too; reach for a rule or function first.
-A huddle outcome's config: "zoneId", the zone it starts in; "lane", or "laneFrom": a step whose
-answer names it; "prefab". A queue outcome's: "zoneId", and "queue", a queue in that zone by id
-or title. Either holds an item that names no zone, or one deleted.
+A limit's config: { "atATime", "perHour", "perDay" (one or more, 1 to 1000), "freesWhen":
+finished (by default: its agent opened a pull request, or its queue job is done), huddleClosed or
+turnEnded }: it lets only so many items through to the step after it. An item at a full limit
+waits there, oldest first, and the flow goes on with its next item. Each item let through holds
+a slot until its agent or job does what freesWhen says; one that ends starting nothing frees its
+slot at once. Put one in front of a huddle outcome to cap how many agents a flow starts.
+A huddle outcome's config: "zoneId", the zone it starts in, on any board; "zoneName", its name,
+for when it is gone; "lane", or "laneFrom": a step whose answer names it; "prefab". A queue
+outcome's: "zoneId", and "queue", a queue in that zone by id or title. An agent outcome's:
+"agentId", the agent it sends each item to, as a message: its ref (agent:…) or a name only it
+has, kept as its session; or "itemAgent": true, the agent the item's fields name (only a pull
+request source's items name one). Saving refuses a zone, queue or agent that is not there. An item whose destination is gone since, or names none, is stuck where
+it waits, saying why, until the flow is saved with a new one: never dropped.
 
   --board <ref>      With \`ls\`, one flow board's flows; with \`draft\`, the one a new draft goes on.
   --flow <flow>      With \`draft\`, the flow the file changes.
@@ -2032,7 +2051,7 @@ holds is its, or the user's, to change. At most 200 open jobs a queue.
     usage:
       "agent-board schedule add '<cron>' (--to <ref> [--conversation carry-on|fresh] | --fresh [--zone <ref>] [--harness claude|codex] [--model <m>] [--role <r>] [--keep] " +
       '[--result history|note|handoff [--handoff-to <ref>]] | --self [--after hibernate|idle] [--conversation carry-on|fresh]) [--file <path> | [--] <prompt>] | schedule list [--full] | schedule remove <ref> | ' +
-      'schedule set [--self | <ref>] (--after hibernate|close|idle | --conversation carry-on|fresh) --why "…" | schedule stop [--self | <ref>] --why "…" | ' +
+      'schedule set [--self | <ref>] (--after hibernate|close|idle | --conversation carry-on|fresh) --why "…" | schedule stop [--self | <ref>] [--until <YYYY-MM-DD>] --why "…" | ' +
       "schedule add --template <name> [<cron> [<prompt>]] [--to <ref> | --self | --fresh …] | schedule template save <name> (--from <ref> | '<cron>' [--after <mode>] [--harness, --model, --role, --keep, --result] [--] <prompt>) | " +
       'schedule template list | schedule template remove <name>',
     text: `Schedules, each a clock on the board that fires on a five-field cron expression (minute
@@ -2046,8 +2065,10 @@ does with you after each run: close starts a fresh agent each run instead, and c
 this run is over. \`--conversation\` says how each run wakes you: carry-on (the default) in the
 conversation you had, so you remember the last run; fresh in a new conversation in the same tile,
 worktree and branch, your old one kept in your earlier conversations. \`schedule stop\` turns it
-off; only the user turns it on again. Both need --why, which the user sees on the clock, and act
-on your own clock: name it with <ref> if you have more than one.
+off; only the user turns it on again. \`--until <YYYY-MM-DD>\` says the day it stays off until:
+that day the user gets a to-do on your list to turn it on again or move the day. Both need --why,
+which the user sees on the clock, and act on your own clock: name it with <ref> if you have more
+than one.
 
 An orchestrator (\`agent-board help orchestrate\`) also adds clocks for its crew, marked as
 made by it. With --to, it sends <prompt> to that agent at each fire time, as its next message
@@ -2630,7 +2651,7 @@ export const COMMAND_OPTIONS: Record<string, readonly Option[]> = {
   connect: ['relation', 'style', 'label', 'from-label', 'to-label'],
   connector: ['relation', 'style', 'label', 'from-label', 'to-label'],
   diagram: ['file', 'to', 'at', 'near', 'side'],
-  schedule: ['to', 'fresh', 'self', 'after', 'conversation', 'why', 'template', 'from', 'zone', 'harness', 'model', 'role', 'keep', 'result', 'handoff-to', 'file', 'full'],
+  schedule: ['to', 'fresh', 'self', 'after', 'conversation', 'why', 'until', 'template', 'from', 'zone', 'harness', 'model', 'role', 'keep', 'result', 'handoff-to', 'file', 'full'],
   steps: ['title', 'file', 'mine', 'undo', 'send'],
   remind: ['mine'],
   queue: ['all', 'kind', 'front', 'link', 'file', 'for-user', 'most', 'body', 'result', 'done'],
@@ -3354,6 +3375,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       const [sub, ...rest] = positionals;
       if (values.from !== undefined && !(sub === 'template' && rest[0] === 'save')) throw new UsageError('--from is only for `schedule template save`');
       if (values.full !== undefined && sub !== 'list') throw new UsageError('--full is only for `schedule list`');
+      if (values.until !== undefined && sub !== 'stop') throw new UsageError('--until is only for `schedule stop`');
       if (sub === 'template') {
         const [action, name, ...words] = rest;
         const stray = (['to', 'fresh', 'self', 'why', 'template', 'zone', 'handoff-to', 'conversation'] as const).find((option) => values[option] !== undefined);
@@ -3419,7 +3441,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
         const stray = (['to', 'fresh', 'template', 'zone', 'harness', 'model', 'role', 'keep', 'result', 'handoff-to', 'file'] as const).find((option) => values[option] !== undefined);
         if (stray !== undefined) throw new UsageError(`--${stray} is only for \`schedule add\``);
         if (rest.length > 1 || (rest.length === 1 && values.self === true)) throw new UsageError('give one schedule ref, or --self (the default) for your own');
-        const options = { ref: rest[0], after: string('after'), conversation: string('conversation'), stop: sub === 'stop' ? true : undefined, why: string('why') ?? '' };
+        const options = { ref: rest[0], after: string('after'), conversation: string('conversation'), stop: sub === 'stop' ? true : undefined, until: string('until'), why: string('why') ?? '' };
         checked(() => checkOwnSchedule(options));
         return async (session) => print(await setOwnSchedule(session, options));
       }

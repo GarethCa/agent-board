@@ -31,10 +31,26 @@ export function retryNone(): void {
   onTestFinished(() => void Object.assign(DAEMON_RETRY, saved));
 }
 
+/**
+ * The daemons this test started. A test's cleanups run last registered first, so a folder made after its daemon would
+ * otherwise go while the daemon's agents, terminals and git still write in it: each folder waits for these to stop.
+ */
+const liveDaemons = new Set<Daemon>();
+
+/** Removes `dir` when the test ends, once this test's daemons have stopped. */
+function removeWhenFinished(dir: string): void {
+  onTestFinished(async () => {
+    // Settled, not all: a daemon whose stop fails is reported by its own cleanup, and the folder still goes.
+    await Promise.allSettled([...liveDaemons].map((daemon) => daemon.stop()));
+    // A child a stopped daemon killed may still be exiting, and write as it goes.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+}
+
 /** A fresh data dir, removed when the test ends. */
 export function tempDataDir(): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ab-daemon-')));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  removeWhenFinished(dir);
   return dir;
 }
 
@@ -100,7 +116,7 @@ export async function enclosingBoard(): Promise<{ hits: string[] }> {
  */
 export function tempRepo(name = 'monorepo'): string {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'ab-repo-')));
-  onTestFinished(() => rmSync(parent, { recursive: true, force: true }));
+  removeWhenFinished(parent);
   const repo = join(parent, name);
   cpSync(templateRepo(), repo, { recursive: true });
   return repo;
@@ -121,7 +137,8 @@ function templateRepo(): string {
     writeFileSync(join(repo, 'apps', 'web', 'index.ts'), 'export {};\n');
     git(repo, 'init', '--quiet');
     git(repo, 'add', '.');
-    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'initial');
+    // No auto maintenance: it runs detached, and would still be changing `.git/objects` as tests copy the repo.
+    git(repo, '-c', 'maintenance.auto=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'initial');
   } catch (error) {
     rmSync(parent, { recursive: true, force: true });
     throw error;
@@ -190,7 +207,7 @@ export function onCheckout(repo: string, command: string): void {
   writeFileSync(join(repo, '.gitattributes'), 'checkout.txt filter=on-checkout\n');
   writeFileSync(join(repo, 'checkout.txt'), 'checked out\n');
   git(repo, 'add', '.gitattributes', 'checkout.txt');
-  git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '--no-verify', '-m', 'hold checkouts');
+  git(repo, '-c', 'maintenance.auto=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '--no-verify', '-m', 'hold checkouts');
 }
 
 /**
@@ -254,7 +271,14 @@ export async function startTestDaemon(options: Partial<DaemonOptions> = {}): Pro
     ...testDaemonOptions(),
     ...options,
   });
-  onTestFinished(() => daemon.stop());
+  liveDaemons.add(daemon);
+  onTestFinished(async () => {
+    try {
+      await daemon.stop();
+    } finally {
+      liveDaemons.delete(daemon);
+    }
+  });
   return daemon;
 }
 

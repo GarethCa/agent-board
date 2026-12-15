@@ -156,7 +156,7 @@ describe('restartDaemon', () => {
     const after = await connectDaemon(daemonPaths(dataDir).socket);
     onTestFinished(() => after.close());
     const [back] = await after.call('agent.list');
-    // Back at its prompt, its cut-off turn kept for the user's Carry on.
+    // Back at its prompt, its cut-off turn kept for the user's Continue.
     expect(back).toMatchObject({ endedAt: null, cutOffMidTurn: true, backAfterRestart: true });
   });
 

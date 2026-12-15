@@ -246,12 +246,12 @@ test('onboarding can be skipped, stays closed on later launches, and Getting sta
     });
     const welcome = window.getByRole('dialog', { name: 'Welcome to agent-board' });
     await welcome.getByRole('button', { name: 'Get started' }).click();
-    await window.getByRole('dialog', { name: 'Connect your tools' }).getByRole('button', { name: 'Do this later' }).click();
+    await window.getByRole('dialog', { name: 'Connect your tools' }).getByRole('button', { name: 'Not now' }).click();
     await expect(window.getByTestId('tour')).toBeVisible();
     await window.keyboard.press('Escape');
     const finish = window.getByRole('dialog', { name: 'You’re set up' });
     await finish.getByRole('checkbox').uncheck();
-    await finish.getByRole('button', { name: 'Just show me the board' }).click();
+    await finish.getByRole('button', { name: 'Go to the board' }).click();
     await window.getByRole('button', { name: 'Board menu' }).click();
     await expect(window.getByRole('button', { name: 'Search boards, zones, agents' }).or(window.getByLabel('Search boards, zones, agents'))).toBeVisible();
     await expect(window.getByRole('button', { name: 'Getting started' })).toHaveCount(0);

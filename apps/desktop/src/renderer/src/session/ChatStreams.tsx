@@ -43,9 +43,11 @@ export const ChatStream = memo(function ChatStream({ items }: { items: ChatItem[
   });
 });
 
-function UserMessage({ text }: { text: string }) {
+// Each message and call carries its `at` as `data-at`, which a search hit names it by (`findJumpTarget`).
+
+function UserMessage({ text, at }: { text: string; at?: string }) {
   return (
-    <div className="chat-user" data-testid="chat-user">
+    <div className="chat-user" data-testid="chat-user" data-at={at}>
       <MessageText text={text} />
     </div>
   );
@@ -53,14 +55,14 @@ function UserMessage({ text }: { text: string }) {
 
 /** A message the user typed, or one another agent sent, drawn apart. */
 export function SaidMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }) {
-  if (item.from !== undefined) return <AgentMessage text={item.text} from={item.from} />;
-  return item.press === undefined ? <UserMessage text={item.text} /> : <PressMessage press={item.press} />;
+  if (item.from !== undefined) return <AgentMessage text={item.text} from={item.from} at={item.at} />;
+  return item.press === undefined ? <UserMessage text={item.text} at={item.at} /> : <PressMessage press={item.press} at={item.at} />;
 }
 
-function AssistantMessage({ text }: { text: string }) {
+function AssistantMessage({ text, at }: { text: string; at?: string }) {
   const { harness, subagent, onOpenLink } = useChatSetting();
   return (
-    <div className="chat-assistant" data-testid="chat-assistant">
+    <div className="chat-assistant" data-testid="chat-assistant" data-at={at}>
       {!subagent && <HarnessMark className="chat-assistant-mark" harness={harness} />}
       <Markdown text={text} onOpenLink={onOpenLink} />
     </div>
@@ -86,7 +88,7 @@ function CardItem({ item, last }: { item: ChatItem; last: boolean }) {
     case 'agents-hidden':
       return <HiddenAgents count={item.count} notAgents={item.notAgents} />;
     case 'assistant':
-      return <AssistantMessage text={item.text} />;
+      return <AssistantMessage text={item.text} at={item.at} />;
     case 'notice':
       return <p className="chat-turn-notice">{item.text}</p>;
     case 'thinking':
@@ -172,7 +174,7 @@ function CallCard({ call, status }: { call: ToolCall; status: CallStatus }) {
   const { label, detail } = toolLine(call);
   const name = kind === 'plan' ? 'Plan' : kind === 'ask' ? 'Question' : label;
   return (
-    <div className="chat-card" data-testid="chat-tool" data-kind={kind} data-tone={kind === 'plan' ? 'think' : callTone(status)} data-status={status} data-open={open}>
+    <div className="chat-card" data-testid="chat-tool" data-kind={kind} data-tone={kind === 'plan' ? 'think' : callTone(status)} data-status={status} data-open={open} data-at={call.at}>
       <button type="button" className="chat-card-head chat-tool-line" aria-expanded={open} data-testid="chat-tool-line" onClick={() => setOpen(!open)}>
         <ToolIcon name={call.name} />
         <b>{name}</b>
@@ -241,10 +243,10 @@ function RailItem({ item, last }: { item: ChatItem; last: boolean }) {
       return item.from === undefined ? (
         <div className="chat-ev chat-ev-user">
           <span className="chat-dot" data-hollow aria-hidden />
-          {item.press === undefined ? <UserMessage text={item.text} /> : <PressMessage press={item.press} />}
+          {item.press === undefined ? <UserMessage text={item.text} at={item.at} /> : <PressMessage press={item.press} at={item.at} />}
         </div>
       ) : (
-        <RailAgentMessage text={item.text} from={item.from} />
+        <RailAgentMessage text={item.text} from={item.from} at={item.at} />
       );
     case 'agents-hidden':
       return (
@@ -257,7 +259,7 @@ function RailItem({ item, last }: { item: ChatItem; last: boolean }) {
       return (
         <div className="chat-ev">
           <span className="chat-dot" data-hollow aria-hidden />
-          <AssistantMessage text={item.text} />
+          <AssistantMessage text={item.text} at={item.at} />
         </div>
       );
     case 'notice':
@@ -288,12 +290,12 @@ function RailItem({ item, last }: { item: ChatItem; last: boolean }) {
 }
 
 /** An agent's message on the rail: its dot ringed in the sender's colour. */
-function RailAgentMessage({ text, from }: { text: string; from: MessageSender }) {
+function RailAgentMessage({ text, from, at }: { text: string; from: MessageSender; at?: string }) {
   const tone = useSenderTone(from);
   return (
     <div className="chat-ev" data-sender={tone}>
       <span className="chat-dot" data-hollow data-agent aria-hidden />
-      <AgentBubble text={text} from={from} tone={tone} />
+      <AgentBubble text={text} from={from} tone={tone} at={at} />
     </div>
   );
 }
@@ -327,6 +329,9 @@ const RAIL_DOTS = 3;
  * A run of calls on the rail: one call as its line, more as their dots stacked and a line summing them up. A click
  * opens it beside the rail: the call's input and output, or the run's calls, each opening the same way.
  */
+/** The times of the calls, for one element that stands for them all: `data-at~=` finds any. */
+const atsOf = (calls: readonly ToolCall[]) => calls.flatMap((call) => (call.at === undefined ? [] : [call.at])).join(' ') || undefined;
+
 function RailRun({ item, going }: { item: Extract<ChatItem, { kind: 'tools' }>; going: boolean }) {
   const { liveCallId } = useChatSetting();
   const calls = item.rows.filter((row): row is ToolCall => row.kind === 'call' && row.id !== liveCallId);
@@ -340,7 +345,7 @@ function RailRun({ item, going }: { item: Extract<ChatItem, { kind: 'tools' }>; 
     const status = statuses[0]!;
     const { label, detail } = toolLine(call);
     return (
-      <div className="chat-ev" data-testid="chat-tool-run">
+      <div className="chat-ev" data-testid="chat-tool-run" data-at={call.at}>
         <span className="chat-dot" data-tone={callTone(status)} data-selected={open} data-going={status === 'running'} aria-hidden />
         <button type="button" className="chat-tool-line" aria-expanded={open} data-testid="chat-tool-line" onClick={() => setOpen(!open)}>
           <ChevronRight className="chat-tool-chevron" aria-hidden />
@@ -362,7 +367,8 @@ function RailRun({ item, going }: { item: Extract<ChatItem, { kind: 'tools' }>; 
   const added = diff.reduce((sum, each) => sum + each.added, 0);
   const removed = diff.reduce((sum, each) => sum + each.removed, 0);
   return (
-    <div className="chat-ev" data-testid="chat-tool-run">
+    // A folded run of calls, the `at` of each: the one a hit names is in it.
+    <div className="chat-ev" data-testid="chat-tool-run" data-at={atsOf(calls)}>
       <span className="chat-dots" aria-hidden>
         {statuses.slice(0, RAIL_DOTS).map((status, index) => (
           <i key={index} data-tone={callTone(status)} data-going={status === 'running'} />
@@ -403,7 +409,7 @@ function ToolRow({ call, status }: { call: ToolCall; status: CallStatus }) {
   const [open, setOpen] = useState(false);
   const { label, detail } = toolLine(call);
   return (
-    <div className="chat-tool" data-open={open}>
+    <div className="chat-tool" data-open={open} data-at={call.at}>
       <button type="button" className="chat-tool-line" aria-expanded={open} data-testid="chat-tool" onClick={() => setOpen(!open)}>
         <ChevronRight className="chat-tool-chevron" aria-hidden />
         <ToolIcon name={call.name} />
@@ -483,7 +489,7 @@ function ChipStream({ items }: { items: ChatItem[] }) {
       case 'agents-hidden':
         return <HiddenAgents key={item.key} count={item.count} notAgents={item.notAgents} />;
       case 'assistant':
-        return <AssistantMessage key={item.key} text={item.text} />;
+        return <AssistantMessage key={item.key} text={item.text} at={item.at} />;
       case 'compacted':
         return (
           <p key={item.key} className="chat-divider" data-testid="chat-compacted">
@@ -558,6 +564,7 @@ function ChipRow({ parts, last }: { parts: Extract<ChatItem, { kind: 'thinking' 
                 key={row.id}
                 type="button"
                 className="chat-chip"
+                data-at={row.at}
                 data-testid="chat-tool"
                 data-tone={callTone(status)}
                 aria-expanded={open === row.id}

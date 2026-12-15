@@ -25,7 +25,7 @@ export type RestartDaemonResult =
       agents: string[];
       /** How many shell panes it stopped and resumed. */
       panes: number;
-      /** The names of the agents it resumed that were cut off mid-turn: each waits at its prompt for the user's Carry on. */
+      /** The names of the agents it resumed that were cut off mid-turn: each waits at its prompt for the user's Continue. */
       midTurn: string[];
       notResumed: NotResumed[];
     };

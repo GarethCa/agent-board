@@ -171,7 +171,7 @@ export function ConnectStep({ progress, onSignIn, onOpenLink, onLater, onNext }:
         <span className="onboarding-foot-note">Help › Getting started brings this back</span>
         <span className="onboarding-foot-gap" />
         <Button size="lg" onClick={onLater}>
-          Do this later
+          Not now
         </Button>
         <Button variant="primary" size="lg" trailingIcon={<ArrowRight />} onClick={onNext}>
           Continue

@@ -1,5 +1,6 @@
 import { ChevronDown } from 'lucide-react';
-import { ZONE_COLORS, type Agent, type AgentState, type Board, type LibraryPrefab, type Zone } from '@agent-board/daemon/protocol';
+import { ZONE_COLORS, type Agent, type AgentState, type Board, type IntakeFlow, type LibraryPrefab, type Zone } from '@agent-board/daemon/protocol';
+import type { FlowBoardSummary } from '../flowboard/flow-board-data';
 import { galleryAgent } from '../board/TileGallery';
 import { FixedNow } from '../inbox/use-now';
 import { Button, Input, Island, PopoverPreview } from '../ui';
@@ -37,14 +38,30 @@ const board = (id: string, name: string, color: string, extra: Partial<Board> = 
   ...extra,
 });
 
-/** A board of each kind the Boards section draws: the one shown, one with agents waiting, a muted one, a paused one. */
+/** A board of each kind the Boards section draws: the one shown, one with agents waiting, a muted one, a paused one, a flow board. */
 const GALLERY_BOARDS: readonly Board[] = [
   board('brd-payments', 'Payments', amber!, { defaultRepo: '/Users/me/code/checkout-service' }),
   board('brd-infra', 'Infrastructure migrations for the second quarter', blue!, { icon: '🛠' }),
   board('brd-docs', 'Docs', green!, { muted: true }),
   board('brd-design', 'Design review', violet!, { pausedAt: '2026-01-06T09:00:00.000Z' }),
   board('brd-scratch', 'Scratch', brown!),
+  board('brd-intake', 'Intake', blue!, { kind: 'flow' }),
 ];
+
+/** The flow board's flows, one paused, and the items waiting at its Your OK. */
+const FLOW_BOARDS: ReadonlyMap<string, FlowBoardSummary> = new Map([
+  [
+    'brd-intake',
+    {
+      flows: [
+        { id: 'flw-issues', color: null, paused: false },
+        { id: 'flw-incidents', color: amber!, paused: false },
+        { id: 'flw-deploys', color: green!, paused: true },
+      ] as IntakeFlow[],
+      held: { count: 3, more: false },
+    },
+  ],
+]);
 
 /** What the searched menu has typed: it finds Payments by its name. */
 const GALLERY_SEARCH = 'pay';
@@ -119,6 +136,8 @@ export function BoardsGallery() {
               onSettings={noop}
               onDelete={noop}
               onNew={noop}
+              onNewFlow={noop}
+              flowBoards={FLOW_BOARDS}
               onAllBoards={noop}
             />
           </div>
@@ -143,6 +162,8 @@ export function BoardsGallery() {
               onSettings={noop}
               onDelete={noop}
               onNew={noop}
+              onNewFlow={noop}
+              flowBoards={FLOW_BOARDS}
               onAllBoards={noop}
             />
           </div>
@@ -179,6 +200,8 @@ export function BoardsHomeGallery() {
           onPause={noop}
           onDelete={noop}
           onNew={noop}
+          onNewFlow={noop}
+          flowBoards={FLOW_BOARDS}
           onClose={noop}
         />
       </FixedNow.Provider>

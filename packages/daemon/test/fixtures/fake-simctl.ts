@@ -82,6 +82,16 @@ switch (command) {
     else if (device.deviceHub === null) exit(1, 'notifyutil: unknown name');
     else process.stdout.write(`com.apple.coredevice.dtuhidd.active ${device.deviceHub === true ? 1 : 0}\n`);
     break;
+  case 'io':
+    // `io <udid> screenshot <path>`: a PNG's signature is enough of one.
+    if (device === undefined) exit(148, `Invalid device: ${udid}`);
+    else if (device.state !== 'Booted') exit(149, 'Unable to lookup in current state: Shutdown');
+    else if (args[3] !== 'screenshot' || args[4] === undefined) exit(64, 'Unrecognized io operation');
+    else {
+      writeFileSync(args[4], Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      process.stdout.write(`Wrote screenshot to: ${args[4]}\n`);
+    }
+    break;
   default:
     exit(64, `Unrecognized subcommand: ${command ?? ''}`);
 }

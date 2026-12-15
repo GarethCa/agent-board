@@ -890,6 +890,45 @@ describe('an agent changing its own clock', () => {
     expect(await dataOf(setup, made.id)).toMatchObject({ enabled: true, stoppedBy: null });
   }, 20_000);
 
+  it('turns its clock off until a day, which puts one to-do on its list that day, and never turns the clock on', async () => {
+    const setup = await watchDaemon();
+    const { agent } = await agentAt(setup, 'Run the tests');
+    const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: clockSet({ stop: true, until: '2026-10-12', why: 'Away for the weekend' }) } });
+    setup.clock.advanceTo(EIGHT);
+    const done = await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.outcome === 'done' && status.nextRunAt === null);
+    expect(done.runs[0]!.result).toBe('Your clock is off until 2026-10-12. That day the user is reminded of it; only they turn it on again.');
+    expect(done.changes[0]).toMatchObject({ change: 'stop', value: '2026-10-12', why: 'Away for the weekend' });
+    expect(await dataOf(setup, made.id)).toMatchObject({ enabled: false, offUntil: { date: '2026-10-12', remindedAt: null } });
+    const todos = async () => (await setup.client.call('item.list')).filter((item) => item.kind === 'todo').map((item) => (item.data as { lines: { text: string }[] }).lines.map((line) => line.text));
+
+    // Sunday: not yet.
+    setup.clock.advanceTo(new Date(2026, 9, 11, 23, 59));
+    expect(await todos()).toEqual([]);
+    // Monday: one to-do, on the list of the agent that turned it off, and the clock stays off.
+    setup.clock.advanceTo(new Date(2026, 9, 12, 0, 1));
+    await expect.poll(todos).toEqual([[expect.stringMatching(/^Clock ".*" was turned off until 2026-10-12: turn it on again, or move its day$/)]]);
+    await expect.poll(async () => (await dataOf(setup, made.id)).offUntil?.remindedAt).toBe(new Date(2026, 9, 12, 0, 1).toISOString());
+    expect((await dataOf(setup, made.id)).enabled).toBe(false);
+    // Later days, and the clock changing, add no second one.
+    setup.clock.advanceTo(new Date(2026, 9, 14, 9, 0));
+    await setup.client.call('item.update', { id: made.id, data: { cron: '0 9 * * *' } });
+    expect((await todos())[0]).toHaveLength(1);
+    // The user turning it on clears its day.
+    await setup.client.call('item.update', { id: made.id, data: { enabled: true } });
+    expect(await dataOf(setup, made.id)).toMatchObject({ enabled: true, stoppedBy: null, offUntil: null });
+  }, 20_000);
+
+  it('refuses a day to stay off until that is not after today, or comes without stop', async () => {
+    const setup = await watchDaemon();
+    // `Clock:` puts its board token on its screen; it has no clock to stop yet.
+    const { agent, token } = await agentAt(setup, clockSet({ stop: true, why: 'Nothing yet' }));
+    await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'Check the PRs' } });
+    const agentClient = await connectTestClient(setup.daemon);
+    await expect(agentClient.call('clock.self', { token, stop: true, until: '2026-10-10', why: 'Today' })).rejects.toMatchObject({ message: 'until must be after today, 2026-10-10' });
+    await expect(agentClient.call('clock.self', { token, stop: true, until: '2026-02-30', why: 'No such day' })).rejects.toMatchObject({ message: 'until must be a day as YYYY-MM-DD' });
+    await expect(agentClient.call('clock.self', { token, after: 'idle', until: '2026-10-12', why: 'Not off' })).rejects.toMatchObject({ message: 'until is for stop: the day it stays off until' });
+  }, 20_000);
+
   it("adds a clock of its own, and is refused another agent's clock and a clock it doesn't have", async () => {
     const setup = await watchDaemon();
     const { agent, token } = await agentAt(setup, clockSet({ stop: true, why: 'No reason' }));

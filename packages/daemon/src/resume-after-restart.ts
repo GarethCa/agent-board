@@ -29,7 +29,7 @@ export interface ResumeAfterRestartOptions {
  * Brings back, at the daemon's start, every session the restart before it stopped (`sessions.resume_at_start`), as
  * it was (ADR-0002, "A restart brings back what it stopped"): each agent still stopped by restart is resumed in its
  * conversation and types nothing, so one cut off mid-turn comes back at its prompt, still `cutOffMidTurn`, for the
- * user's Carry on; each shell pane is reopened. One at a time, after the socket listens. A paused or exited agent was
+ * user's Continue; each shell pane is reopened. One at a time, after the socket listens. A paused or exited agent was
  * never marked, and one stopped by an earlier restart has lost its mark: each stays as it is. Each session is tried
  * once, its mark cleared whether it came back or not: what didn't waits on the board, stopped by restart.
  */
@@ -46,7 +46,7 @@ export async function resumeAfterRestart(options: ResumeAfterRestartOptions): Pr
   const back = (agent: Agent) => {
     agents.broughtBack(agent.sessionId);
     result.agents.push(agent.name);
-    // One cut off on a permission prompt is left out, as the banner leaves it out of its Carry on.
+    // One cut off on a permission prompt is left out, as the banner leaves it out of its Continue.
     if (agent.cutOffMidTurn === true && agent.cutOffAsking !== true) result.cutOff.push(agent.name);
   };
   // As they were as the daemon started: one woken since, by the user's Wake or its clock, came back all the same.

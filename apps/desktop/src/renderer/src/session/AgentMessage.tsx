@@ -39,12 +39,12 @@ function SenderFigure({ tone, Kind }: { tone: SenderTone; Kind: LucideIcon }) {
  * board's own notice are drawn the same way, in the board's grey, under their icon and name. Past a few lines it folds,
  * with Show all; what the board added for the receiver (how to answer, a hand-off's head) is under the info badge.
  */
-export function AgentMessage({ text, from }: { text: string; from: MessageSender }) {
-  return <AgentBubble text={text} from={from} tone={useSenderTone(from)} />;
+export function AgentMessage({ text, from, at }: { text: string; from: MessageSender; at?: string }) {
+  return <AgentBubble text={text} from={from} tone={useSenderTone(from)} at={at} />;
 }
 
 /** `AgentMessage` for a caller that has the sender's colour already. */
-export function AgentBubble({ text, from, tone }: { text: string; from: MessageSender; tone: SenderTone }) {
+export function AgentBubble({ text, from, tone, at }: { text: string; from: MessageSender; tone: SenderTone; at?: string }) {
   const { body, aside } = agentMessageParts(text, from);
   const [open, setOpen] = useState(false);
   // Long by its lines until it shows how many it takes at the width the chat has: folded to the clamp, it overflows it.
@@ -63,7 +63,7 @@ export function AgentBubble({ text, from, tone }: { text: string; from: MessageS
   const [told, setTold] = useState(false);
   const Kind = KIND_ICONS[from.kind];
   return (
-    <div className="chat-agent" data-testid="chat-agent-message" data-sender={tone} data-kind={from.kind}>
+    <div className="chat-agent" data-testid="chat-agent-message" data-sender={tone} data-kind={from.kind} data-at={at}>
       <SenderFigure tone={tone} Kind={Kind} />
       <div className="chat-agent-bubble">
         <div className="chat-agent-head">

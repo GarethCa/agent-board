@@ -254,8 +254,8 @@ function InboxItem({ agent, kind, lead, gated, now, onOpen }: { agent: Agent; ki
           {tag.label}
         </span>
         {dismiss !== undefined && (
-          <Button size="xs" variant="ghost" className="inbox-item-dismiss" icon={<Ban />} aria-keyshortcuts="d" title="Not a real request: clear it" aria-label={`Dismiss ${agent.name}'s request`} onClick={dismiss}>
-            Dismiss
+          <Button size="xs" variant="ghost" className="inbox-item-dismiss" icon={<Ban />} aria-keyshortcuts="d" tooltip={<>Dismiss: not a real request <Kbd>D</Kbd></>} aria-label={`Dismiss ${agent.name}'s request`} onClick={dismiss}>
+            <span className="inbox-item-dismiss-label">Dismiss</span>
           </Button>
         )}
         <Button size="sm" variant="ghost" className="inbox-item-open" icon={<SquareArrowOutUpRight />} aria-label={`Open ${agent.name}`} onClick={open}>

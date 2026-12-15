@@ -1,5 +1,5 @@
-// What a huddle's watches read of its pull request: its reviews, conversation comments, approval and merge state
-// and checks, in one `gh pr view` through the user's own login. Lean, as it is read every few minutes.
+// What a huddle's watches and a flow's pull request sources read of a pull request: who opened it, its commits, its
+// reviews, conversation comments, approval and merge state and checks, in one `gh pr view` through the user's own login. Lean, as it is read every few minutes.
 import { runGh, type GhOptions } from './gh.ts';
 import { listOf, objectOf, parseJson } from './shape.ts';
 import { pullRequestUrl, type PullRequestRef } from './pull-request-ref.ts';
@@ -30,10 +30,26 @@ export interface PullRequestWatchComment extends PullRequestAuthor {
   at: string;
 }
 
+/** One commit it holds. */
+export interface PullRequestWatchCommit {
+  oid: string;
+  /** Its message's first line. */
+  headline: string;
+  at: string;
+  /** Its first author's login: '' when GitHub knows them by no account. */
+  by: string;
+}
+
 /** A pull request as a watch reads it. */
 export interface PullRequestWatchFacts extends PullRequestRef {
   url: string;
   state: PullRequestState;
+  /** Who opened it: their login, `ghost` for a deleted account. */
+  author: string;
+  /** The commit its head branch is at: a new one is a push. */
+  head: string;
+  /** Its commits, oldest first: at most the first 100, all `gh pr view` gives. */
+  commits: PullRequestWatchCommit[];
   /** Whether it merges cleanly, as GitHub says: `MERGEABLE`, `CONFLICTING` or `UNKNOWN`. */
   mergeable: string;
   /** GitHub's merge state: `CLEAN`, `BLOCKED`, `BEHIND`, `DIRTY`, `UNSTABLE`, `HAS_HOOKS` or `UNKNOWN`. */
@@ -50,7 +66,7 @@ export interface PullRequestWatchFacts extends PullRequestRef {
   checksTotal: number;
 }
 
-const FIELDS = 'number,url,state,isDraft,mergeable,mergeStateStatus,reviewDecision,reviews,comments,statusCheckRollup';
+const FIELDS = 'number,url,state,isDraft,author,headRefOid,commits,mergeable,mergeStateStatus,reviewDecision,reviews,comments,statusCheckRollup';
 
 /** A deleted account's login, as GitHub shows it. */
 const GHOST = 'ghost';
@@ -98,6 +114,7 @@ export async function pullRequestWatchFacts(ref: PullRequestRef, options: GhOpti
 export function watchFactsOf(ref: PullRequestRef, view: Record<string, unknown>): PullRequestWatchFacts {
   const reviews = listOf<Record<string, unknown>>(view.reviews ?? [], 'the reviews', 'GitHub');
   const comments = listOf<Record<string, unknown>>(view.comments ?? [], 'the comments', 'GitHub');
+  const commits = listOf<Record<string, unknown>>(view.commits ?? [], 'the commits', 'GitHub');
   const rollup = view.statusCheckRollup == null ? [] : listOf<Record<string, unknown>>(view.statusCheckRollup, 'the checks', 'GitHub');
   const text = (value: unknown) => (typeof value === 'string' ? value : '');
   return {
@@ -105,6 +122,14 @@ export function watchFactsOf(ref: PullRequestRef, view: Record<string, unknown>)
     number: ref.number,
     url: pullRequestUrl(ref),
     state: pullRequestState({ state: view.state as 'OPEN' | 'CLOSED' | 'MERGED', isDraft: view.isDraft === true }),
+    author: ghAuthor(view.author).login,
+    head: text(view.headRefOid),
+    commits: commits.map((commit) => ({
+      oid: text(commit.oid),
+      headline: text(commit.messageHeadline),
+      at: text(commit.committedDate),
+      by: text((Array.isArray(commit.authors) ? (commit.authors[0] as { login?: unknown } | undefined) : undefined)?.login),
+    })),
     mergeable: text(view.mergeable) || 'UNKNOWN',
     mergeStateStatus: text(view.mergeStateStatus) || 'UNKNOWN',
     reviewDecision: text(view.reviewDecision) || null,

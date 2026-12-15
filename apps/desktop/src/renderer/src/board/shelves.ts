@@ -5,7 +5,7 @@
 // nodes as drawn change: no tile's or item's saved place is touched, so a zone set back to free shows as it was.
 // Pure, so it is unit-tested.
 import { layoutShelves, stacksOf, tileStep, type ShelfLayout, type ShelfStack } from '@agent-board/daemon/shelf-layout';
-import { droppedCluster, droppedTile, layoutClusters, type ClusterLayout, type ShelfCluster } from '@agent-board/daemon/cluster-layout';
+import { clusterWidth, droppedCluster, droppedTile, layoutClusters, type ClusterLayout, type ShelfCluster } from '@agent-board/daemon/cluster-layout';
 import { DEFAULT_ZONE_SIZE, MIN_ZONE_SIZE, NO_CLUSTER_PLACES, type Agent, type BoardItem, type ClusterPlaces, type ClusterSlot, type ClusterStyle, type NeedsYouShows, type Zone, type ZoneLayout } from '@agent-board/daemon/protocol';
 import { isLead } from '@agent-board/daemon/work-units';
 import { rowItemsOf, zoneTopRow, type TopRow } from '@agent-board/daemon/zone-top-row';
@@ -13,7 +13,7 @@ import { agentNoteData } from './items/agent-note';
 import { isItemNode } from './items/items';
 import { stagedTile } from './stage-boards';
 import type { TileNodeType } from './tile';
-import { AGENT_TILE_SIZE, CHIP_SIZE, inFreeArea, rotatedBounds, zoneGrid } from '@agent-board/daemon/board-layout';
+import { AGENT_TILE_SIZE, CHIP_SIZE, inFreeArea, rotatedBounds, ZONE_GAP, zoneGrid } from '@agent-board/daemon/board-layout';
 import type { Rect } from '../geometry';
 import { heldInCard, isSessionTile, isZone, sizeOfNode, tileNodeId, tileSubject, type BoardNode } from './tiles';
 import type { ZoneNodeType } from './ZoneNode';
@@ -185,12 +185,50 @@ export function withShelves(
     // How narrow what it holds can be laid out, for its resizer: worked out only while it shows, as a second layout.
     const sizing = zone.selected === true || zone.resizing === true || lanesDraft?.zoneId === zone.id;
     let leastWidth = 0;
+    // Fitted to what it draws (`laidOutFit`): not while it is resized, nor with a lanes area of its own, sized by its
+    // corners, whose free area outside it is the user's; nor while it lays out no tile, so an empty zone keeps the room it
+    // was given to start agents in. Nor while it is folded, drawing none of them.
+    const fitting = zone.resizing !== true && area === null && tiles.length > 0 && zone.data.zone.folded !== true;
+    const still = [...itemNodes.values()].filter((node) => !folded.has(node.id) && !row.positions.has(node.data.item.id)).map((node) => rotatedBounds(node.data.item, node.data.item.rotation));
+    // The size it is fitted to, from what it lays out. Shelves span the width they are laid out at: only clusters are
+    // fitted narrower.
+    const fitOf = (laid: { width: number; height: number }) =>
+      laidOutFit({ fitting, size: clustered ? laid : { width: Math.max(laid.width, width), height: laid.height }, origin, padding: zoneGrid(zone.data.zone.spacing).gaps.padding, row, rowItems, still });
     if (zone.data.zone.layoutMode === 'clusters') {
       // The helpers a huddle holds in its card have no tiles: they count toward its unit's stage and needs-you, but take
       // no slot, and a unit that draws one tile has no outline or label. Held as the board's tiles have it, from every agent.
-      const styled = { ...common, held, style: clusterStyle, places: clusterPlacesOf(zone.data.zone, clusterStyle) };
-      const layout = layoutClusters(styled);
-      if (sizing) leastWidth = layoutClusters({ ...styled, width: 0 }).size.width;
+      const placed = { ...common, held, style: clusterStyle, places: clusterPlacesOf(zone.data.zone, clusterStyle) };
+      // Fitted and not sized by hand, at a width worked out from its clusters: never at its saved width, which would wrap
+      // them narrower each time it is fitted, and keep it wide once a cluster goes.
+      const fitted = fitting && zone.data.zone.sizedByHand !== true;
+      // The widest it is fitted to: the room before the zone beside it, so its fit never draws it over that zone. A zone
+      // saved wider than that room keeps its saved width as this cap, and grows no wider.
+      const roomAt = (height: number) => Math.max(width, roomBeside({ ...zone.data.zone, height }, nodes));
+      const { padding } = zoneGrid(zone.data.zone.spacing).gaps;
+      const layAt = (kept: ClusterPlaces, room: number): ClusterLayout => {
+        const at = { ...placed, places: kept };
+        const laid = layoutClusters(fitted ? { ...at, width: Math.min(clusterWidth(at), room) } : at);
+        // Fitted, a cluster may be let go up to a cluster's width past its right edge, and is kept there: the zone then
+        // grows to hold it. Never past that room, so a cluster let go against the zone beside it stays at the edge.
+        return fitted ? { ...laid, reach: Math.min(laid.reach + Math.max(0, ...laid.clusters.map((cluster) => cluster.width)) + laid.gap, room - 2 * padding) } : laid;
+      };
+      // Fitted, that room is the one beside the height it is fitted to, never the one it was saved at: worked out again
+      // until it holds, as a narrower room lays it out taller, and a shorter fit may clear the zone beside it. Each
+      // change meets or clears one more zone, so it settles within one pass a zone. With a zone beside it that starts
+      // between its fitted height in a wide room and in a narrow one, both rooms hold: it settles on the one nearer the
+      // height it was saved at, and either is clear of that zone and stays once its fit is saved.
+      let room = roomAt(zone.data.zone.height);
+      let layout = layAt(placed.places, room);
+      for (let pass = 0; fitted && pass < nodes.length; pass++) {
+        const next = roomAt(fitOf(layout.size)!.height);
+        if (next === room) break;
+        room = next;
+        layout = layAt(placed.places, room);
+      }
+      const settled = room;
+      // A drag's reach is laid out at the same room.
+      const laidOut = (kept: ClusterPlaces): ClusterLayout => layAt(kept, settled);
+      if (sizing) leastWidth = layoutClusters({ ...placed, width: 0 }).size.width;
       for (const place of layout.head) places.set(place.key, place);
       for (const cluster of layout.clusters) {
         if (!cluster.placed) continue;
@@ -200,7 +238,7 @@ export function withShelves(
         }
       }
       const clusters = layout.clusters.map((cluster): DrawnCluster => ({ ...cluster, notes: noteCount(cluster.members) }));
-      data = { clusters: { ...layout, clusters, origin, draft: null, relaid: (kept: ClusterPlaces) => layoutClusters({ ...styled, places: kept }) } };
+      data = { clusters: { ...layout, clusters, origin, draft: null, relaid: laidOut } };
       size = layout.size;
     } else {
       const open = choice.open?.zoneId === zone.id ? choice.open.key : null;
@@ -242,8 +280,7 @@ export function withShelves(
             height: Math.max(lanes.y + lanes.height, free.size > 0 && covers !== undefined ? covers.bottom - zone.position.y : 0),
           };
     const lanesArea = { area: lanes ?? { x: 0, y: 0, ...shown }, fits: { width: leastWidth, height: size.height } };
-    // Shelves span the width they are laid out at: only clusters are fitted narrower.
-    const fit = laidOutFit({ kept: zone.resizing === true || area !== null, tiles: tiles.length, size: clustered ? size : { width: Math.max(size.width, width), height: size.height }, origin, padding: zoneGrid(zone.data.zone.spacing).gaps.padding, row, rowItems, still: [...itemNodes.values()].filter((node) => !folded.has(node.id) && !row.positions.has(node.data.item.id)).map((node) => rotatedBounds(node.data.item, node.data.item.rotation)) });
+    const fit = fitOf(size);
     drawn.set(zone.id, {
       ...shown,
       measured: shown,
@@ -257,15 +294,25 @@ export function withShelves(
 }
 
 /**
+ * How wide `zone` can grow before it meets the nearest zone starting to its right that shares any of its height, less
+ * the gap between zones: unbounded with none there.
+ */
+function roomBeside(zone: Zone, nodes: readonly BoardNode[]): number {
+  const right = nodes
+    .filter(isZone)
+    .map((node) => node.data.zone)
+    .filter((other) => other.id !== zone.id && other.x > zone.x && other.y < zone.y + zone.height && other.y + other.height > zone.y)
+    .map((other) => other.x);
+  return Math.min(Number.MAX_SAFE_INTEGER, ...right.map((x) => x - zone.x - ZONE_GAP));
+}
+
+/**
  * The size a zone on shelves or in clusters is fitted to (`ZoneNodeType` `fit`): what its layout draws and its top row,
- * and the stickies that stay where they were put, with its padding. Never narrower than a new zone (`DEFAULT_ZONE_SIZE`):
- * its clusters wrap at its width, so a zone fitted round one cluster would stack each new one under it. Undefined while
- * it is resized, and while it lays out no tile, so an empty zone keeps the room it was given to start agents in; and for
- * a zone with a lanes area of its own, sized by its corners, whose free area outside it is the user's.
+ * and the stickies that stay where they were put, with its padding. Never narrower than a new zone (`DEFAULT_ZONE_SIZE`),
+ * so one cluster leaves room for the next beside it. Undefined unless it is `fitting`.
  */
 function laidOutFit({
-  kept,
-  tiles,
+  fitting,
   size,
   origin,
   padding,
@@ -273,9 +320,8 @@ function laidOutFit({
   rowItems,
   still,
 }: {
-  /** Being resized, or with a lanes area of its own: kept at its size. */
-  kept: boolean;
-  tiles: number;
+  /** Not resized, with no lanes area of its own, and laying out a tile. */
+  fitting: boolean;
   size: { width: number; height: number };
   origin: { x: number; y: number };
   padding: number;
@@ -283,7 +329,7 @@ function laidOutFit({
   rowItems: readonly BoardItem[];
   still: readonly Rect[];
 }): { width: number; height: number } | undefined {
-  if (kept || tiles === 0) return undefined;
+  if (!fitting) return undefined;
   const rowRects = rowItems.map((item) => ({ ...item, x: origin.x + row.positions.get(item.id)!.x, y: origin.y + row.positions.get(item.id)!.y }));
   const rects = [...rowRects, ...still];
   return {

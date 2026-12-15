@@ -13,6 +13,7 @@ import { LiveShelves } from './LiveShelves';
 import type { ShelfViews } from './AgentShelves';
 import { showsShelves } from './agent-sidebar';
 import { KeptChatView } from './KeptChatView';
+import { useChatJump } from './chat-jump';
 import { useConversationAs, useOpeningView } from './conversation-as';
 import { hearsTerminalToggle, terminalToggleTarget, viewSeen } from './terminal-toggle';
 import { Composer } from './Composer';
@@ -252,6 +253,15 @@ export function SessionBody({
   if (pickedView !== 'terminal') lastConversation.current = pickedView;
   const toggleTerminal = useRef(() => {});
   toggleTerminal.current = () => switchView(terminalToggleTarget(chat, lastConversation.current, conversationAs));
+  // ⌘↵ on a message ⌘K found in this agent's conversation: the chat shows, for it to scroll to the message.
+  const jumpAsked = useChatJump(shown && agent !== undefined ? agent.sessionId : undefined) !== undefined;
+  const showChat = useRef(() => {});
+  showChat.current = () => {
+    if (!chatPicked) switchView(terminalToggleTarget(false, lastConversation.current, conversationAs));
+  };
+  useEffect(() => {
+    if (jumpAsked) showChat.current();
+  }, [jumpAsked]);
   const listening = hearsTerminalToggle({ agentWindow, hasAgent: agent !== undefined, seen: viewSeen({ shown, covered: cover !== undefined }) });
   useEffect(() => {
     if (!listening) return;

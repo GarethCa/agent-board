@@ -2,10 +2,10 @@
 // and the tethers that join it to the agent it messages, or to the fresh agent its run started.
 import type { Edge, Node } from '@xyflow/react';
 import { cronWords, looksStuck, parseCron, skipsWords } from '@agent-board/daemon/cron';
-import { CLOCK_ACTIONS, CLOCK_RESULTS, HARNESSES, type ClockData, type ClockRun, type ClockStatus } from '@agent-board/daemon/protocol';
+import { CLOCK_ACTIONS, CLOCK_RESULTS, HARNESSES, isDay, type ClockData, type ClockOffUntil, type ClockRun, type ClockStatus } from '@agent-board/daemon/protocol';
 import { isItemNode, type ItemNodeType } from './items/items';
 import { TETHER_EDGE_TYPE } from './items/agent-note-tethers';
-import { whenLabel } from './schedule';
+import { dayHasCome, dayLabel, whenLabel } from './schedule';
 import { tileNodeId } from './tiles';
 
 /** How many runs a clock's strip shows. */
@@ -36,8 +36,13 @@ export function clockData(data: Record<string, unknown>): ClockData {
     result: CLOCK_RESULTS.find((result) => result === data.result) ?? 'history',
     handoffTo: text(data.handoffTo),
     folded: data.folded === true,
+    // Only when it has one: a clock saved from the editor leaves its day be.
+    ...(isOffUntil(data.offUntil) ? { offUntil: data.offUntil } : {}),
   };
 }
+
+const isOffUntil = (value: unknown): value is ClockOffUntil =>
+  typeof value === 'object' && value !== null && isDay((value as ClockOffUntil).date) && ((value as ClockOffUntil).remindedAt === null || typeof (value as ClockOffUntil).remindedAt === 'string');
 
 /** How one run reads in a clock's strip: green done, red failed, grey skipped, accent still going. */
 export type RunMark = 'ok' | 'fail' | 'skip' | 'run';
@@ -79,6 +84,13 @@ function until(at: Date, now: Date): string {
   return `in ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+/** How an off clock's card says so: off, off until a day, or off past the day it was off until. */
+function offWords(data: ClockData, now: Date): string {
+  const day = data.offUntil?.date;
+  if (day == null) return ' · off';
+  return dayHasCome(day, now) ? ` · off, past its day ${dayLabel(day, now)}` : ` · off until ${dayLabel(day, now)}`;
+}
+
 /** What a clock says, given its status and the names of the agents on the board. */
 export function clockCard(data: ClockData, status: ClockStatus | undefined, agentName: (sessionId: string) => string | undefined, now: Date): ClockCard {
   const runs = (status?.runs ?? []).slice(0, STRIP_RUNS).map((run) => MARKS[run.outcome]).reverse();
@@ -89,7 +101,7 @@ export function clockCard(data: ClockData, status: ClockStatus | undefined, agen
   // Who it acts on, then the rest: the detail is always the two together.
   const told = (who: string, when: string) => ({ detail: `${who}${when}`, who, when });
   if (running) return { words, ...told(doer, ' · running'), soon: 'running', runs, running, stuck: false };
-  if (!data.enabled) return { words, ...told(doer, ' · off'), soon: 'off', runs, running, stuck: false };
+  if (!data.enabled) return { words, ...told(doer, offWords(data, now)), soon: 'off', runs, running, stuck: false };
   if (lacking !== undefined) return { words, ...told('', `not set: ${lacking}`), soon: 'not set', runs, running, stuck: false };
   const next = status?.nextRunAt == null ? undefined : new Date(status.nextRunAt);
   // In a zone, for a fresh agent: the scheduler plans none in no zone.

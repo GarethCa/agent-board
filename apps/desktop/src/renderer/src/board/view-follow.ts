@@ -128,6 +128,36 @@ export function fitView(rect: Rect, rooms: [Rect, ...Rect[]], minZoom: number, m
   return rooms.map(fitInto).reduce((best, next) => (next.zoom > best.zoom ? next : best));
 }
 
+/** The share of the view React Flow's own fit keeps clear past the board's ends, as its default padding does. */
+const FIT_PADDING = 0.1;
+
+/**
+ * The room Fit view keeps round the board, in px: React Flow's own default at each side, below the chrome along the
+ * board's top (`top`, from `topChrome`) at the top, so a tall zone's header shows under the toolbar, not behind it.
+ */
+export function fitPadding(view: { width: number; height: number }, top: number): Record<'top' | 'right' | 'bottom' | 'left', `${number}px`> {
+  const side = (size: number) => Math.floor((size - size / (1 + FIT_PADDING)) / 2);
+  const px = (value: number) => `${value}px` as const;
+  return { top: px(top + side(view.height)), bottom: px(side(view.height)), left: px(side(view.width)), right: px(side(view.width)) };
+}
+
+/** What `fitBelowChrome` reads from React Flow's store: the view's size, and the element it is drawn in. */
+interface FlowView {
+  width: number;
+  height: number;
+  domNode: HTMLElement | null;
+}
+
+/**
+ * Fits the board in view below the chrome along its top (`fitPadding`), so a tall zone's header isn't drawn under the
+ * toolbar. The chrome is measured in the `.board` that holds the view, at the moment of the fit.
+ */
+export function fitBelowChrome<Done>(flow: { fitView(options: { maxZoom: number; padding: ReturnType<typeof fitPadding> }): Done }, { width, height, domNode }: FlowView, options: { maxZoom: number }): Done {
+  const board = domNode?.closest('.board');
+  const top = domNode === null || board === null || board === undefined ? 0 : topChrome(domNode, board);
+  return flow.fitView({ ...options, padding: fitPadding({ width, height }, top) });
+}
+
 /** The box round all the rooms: the width between the side panels, the view's whole height. */
 function span(rooms: [Rect, ...Rect[]]): Rect {
   const x = Math.min(...rooms.map((room) => room.x));

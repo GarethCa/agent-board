@@ -81,8 +81,8 @@ export interface FakeServeSim {
   readonly middlewareUrl: string;
   /** The env the host's child needs to find this fake's folder. */
   readonly env: Record<string, string>;
-  /** Sets the screen size a device's `config` reports. */
-  setScreen(udid: string, width: number, height: number): void;
+  /** Sets the screen size a device's `config` reports, and the orientation it last turned the device to (portrait if not given). */
+  setScreen(udid: string, width: number, height: number, orientation?: string): void;
   requests(): Array<Record<string, unknown>>;
   frames(): Array<{ udid: string; tag: number; body: unknown }>;
 }
@@ -94,8 +94,8 @@ export function createFakeServeSim(): FakeServeSim {
   return {
     middlewareUrl: pathToFileURL(join(FIXTURES, 'fake-serve-sim.ts')).href,
     env: { FAKE_SERVE_SIM_DIR: dir, NODE_OPTIONS: '--disable-warning=ExperimentalWarning' },
-    setScreen(udid, width, height) {
-      screens[udid] = { width, height };
+    setScreen(udid, width, height, orientation) {
+      screens[udid] = { width, height, ...(orientation === undefined ? {} : { orientation }) };
       writeFileSync(join(dir, 'screen.json'), JSON.stringify(screens));
     },
     requests: () => readLines(join(dir, 'requests.jsonl')),
@@ -103,7 +103,7 @@ export function createFakeServeSim(): FakeServeSim {
   };
 }
 
-function tempDir(prefix: string): string {
+export function tempDir(prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   return dir;

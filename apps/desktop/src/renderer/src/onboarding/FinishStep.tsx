@@ -77,7 +77,7 @@ export function FinishStep({ progress, showInMenu, onShowInMenu, onBack, onEnd }
           Back
         </Button>
         <Button size="lg" onClick={() => onEnd('board')}>
-          Just show me the board
+          Go to the board
         </Button>
       </footer>
     </section>

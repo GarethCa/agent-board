@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
-import { MAX_BOARD_NAME, type Agent, type Board, type NeedsYouShows, type Shell, type Zone } from '@agent-board/daemon/protocol';
-import { BellOff, FolderGit2, LayoutGrid, Pause, Play, Plus, Search } from 'lucide-react';
+import { MAX_BOARD_NAME, type Agent, type Board, type IntakeFlow, type NeedsYouShows, type Shell, type Zone } from '@agent-board/daemon/protocol';
+import { BellOff, FolderGit2, LayoutGrid, Pause, Play, Plus, Search, Workflow } from 'lucide-react';
 import { keyText } from '../keys/registry';
 import { MoreMenu } from '../board/MoreMenu';
 import { FullScreen } from '../board/items/FullScreen';
@@ -11,6 +11,7 @@ import { pausedAgo } from './board-pause';
 import { BoardDot } from './BoardDot';
 import { boardPreview, boardsMatching, boardTally, homeKey, keepUnchanged, listsByBoard, type HomeFocus, needsYouLine, type BoardLists, type BoardTally } from './boards-home';
 import { movedOrder, repoName } from './boards-menu';
+import { heldLine, type FlowBoardSummary } from '../flowboard/flow-board-data';
 
 /** The drag's type: a board's card moved within the grid, and nothing dropped from outside it. */
 const CARD_DRAG = 'application/x-agent-board-board-card';
@@ -49,6 +50,10 @@ export interface BoardsHomeProps {
   onDelete(board: Board): void;
   /** Makes a board and opens it. */
   onNew(): void;
+  /** Makes a flow board and opens it. */
+  onNewFlow(): void;
+  /** Each flow board's flows and what waits at its Your OK, by id. */
+  flowBoards?: ReadonlyMap<string, FlowBoardSummary>;
   onClose(): void;
   /** Drawn open in place, not over the board: for a gallery. */
   inline?: boolean;
@@ -60,7 +65,7 @@ export interface BoardsHomeProps {
  * a right-click has the board menu's own; a card dragged onto another reorders them. Search narrows the cards by name,
  * and Enter in it shows the first.
  */
-export function BoardsHome({ boards, current, counts, agents, shells, zones, shows, onOpen, onSettings, onPause, onDelete, onNew, onClose, inline }: BoardsHomeProps) {
+export function BoardsHome({ boards, current, counts, agents, shells, zones, shows, onOpen, onSettings, onPause, onDelete, onNew, onNewFlow, flowBoards, onClose, inline }: BoardsHomeProps) {
   const [query, setQuery] = useState('');
   const [dragging, setDragging] = useState<string>();
   const [over, setOver] = useState<string>();
@@ -95,9 +100,14 @@ export function BoardsHome({ boards, current, counts, agents, shells, zones, sho
         )
       }
       headEnd={
-        <Button size="sm" variant="primary" icon={<Plus />} onClick={onNew}>
-          New board
-        </Button>
+        <>
+          <Button size="sm" variant="ghost" icon={<Workflow />} onClick={onNewFlow}>
+            New flow board
+          </Button>
+          <Button size="sm" variant="primary" icon={<Plus />} onClick={onNew}>
+            New board
+          </Button>
+        </>
       }
       bar={
         <Input
@@ -149,6 +159,7 @@ export function BoardsHome({ boards, current, counts, agents, shells, zones, sho
               count={counts.get(board.id) ?? 0}
               own={slices.get(board.id) ?? NOTHING}
               shows={shows}
+              flow={flowBoards?.get(board.id)}
               dragging={dragging === board.id}
               over={over === board.id && dragging !== board.id}
               onOpen={() => onOpen(board)}
@@ -200,6 +211,8 @@ interface BoardCardProps {
   /** The board's own agents, shells and zones (`listsByBoard`). */
   own: BoardLists;
   shows: NeedsYouShows;
+  /** For a flow board: its flows and what waits at its Your OK, once read. */
+  flow: FlowBoardSummary | undefined;
   dragging: boolean;
   over: boolean;
   onOpen(): void;
@@ -216,7 +229,7 @@ interface BoardCardProps {
   onDragEnd(): void;
 }
 
-function BoardCard({ board, current, count, own, shows, dragging, over, onOpen, onRename, onMute, onPause, onSettings, only, onDelete, ...drag }: BoardCardProps) {
+function BoardCard({ board, current, count, own, shows, flow, dragging, over, onOpen, onRename, onMute, onPause, onSettings, only, onDelete, ...drag }: BoardCardProps) {
   const renaming = useRenaming(board.name, onRename);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number }>();
   const entries = boardEntries(board, only, { rename: renaming.startSoon, mute: onMute, pause: onPause, settings: onSettings, delete: onDelete });
@@ -229,9 +242,10 @@ function BoardCard({ board, current, count, own, shows, dragging, over, onOpen, 
       {renaming.editing ? name : <span className="boards-home-name-wrap">{name}</span>}
       <span className="boards-home-count">
         {/* A paused board's Resume sits here, drawn over the card as a button can't be inside its button. */}
+        {/* A flow board has no agents to need you: what waits at its Your OK is in its meta line. */}
         {paused ? (
           <span className="boards-home-resume-room" />
-        ) : (
+        ) : board.kind === 'flow' ? null : (
           <>
             {board.muted && <BellOff className="boards-home-muted" aria-label="Muted" />}
             <Badge tone={board.muted || count === 0 ? 'neutral' : 'attention'} data-quiet={count === 0 || undefined} aria-label={`${count} need${count === 1 ? 's' : ''} you`}>
@@ -245,7 +259,11 @@ function BoardCard({ board, current, count, own, shows, dragging, over, onOpen, 
   const body = (
     <>
       {/* A paused board marks no tile, as its count is 0. */}
-      <BoardMap own={own} shows={shows} marks={!paused} paused={paused} resting={tally.live} empty={isEmpty(tally)} />
+      {board.kind === 'flow' ? (
+        <FlowMap flows={flow?.flows ?? null} boardColor={board.color} />
+      ) : (
+        <BoardMap own={own} shows={shows} marks={!paused} paused={paused} resting={tally.live} empty={isEmpty(tally)} />
+      )}
       {head}
       <span className="boards-home-meta">
         {board.defaultRepo !== null && (
@@ -254,7 +272,8 @@ function BoardCard({ board, current, count, own, shows, dragging, over, onOpen, 
             <span className="boards-home-repo-name">{repoName(board.defaultRepo)}</span>
           </span>
         )}
-        <span className="boards-home-tally">{board.pausedAt !== null ? <PausedAgo pausedAt={board.pausedAt} muted={board.muted} /> : board.muted ? `Muted · ${tallyText(tally)}` : tallyText(tally)}</span>
+        {board.kind === 'flow' && <Tag className="boards-home-flow">Flow board</Tag>}
+        <span className="boards-home-tally">{board.kind === 'flow' ? (flow === undefined ? '' : heldLine(flow.held) || 'Nothing at Your OK') : board.pausedAt !== null ? <PausedAgo pausedAt={board.pausedAt} muted={board.muted} /> : board.muted ? `Muted · ${tallyText(tally)}` : tallyText(tally)}</span>
       </span>
     </>
   );
@@ -311,6 +330,41 @@ function tallyText(tally: BoardTally): string {
   if (isEmpty(tally)) return 'Empty board';
   return `${tally.zones} zone${tally.zones === 1 ? '' : 's'} · ${tally.running} running`;
 }
+
+/** How many of a flow board's flows its small map draws, one lane each, each lane's size in its SVG, and how far down the next one starts. */
+const FLOW_MAP = { lanes: 4, width: 300, height: 44, pitch: 56 } as const;
+
+/**
+ * A flow board's small map: its flows as lanes in their colours, each a source's pill, a step's card and an end's pill
+ * joined by a line, as the flow board draws them, each in its flow's colour or else the board's; the lane of a paused
+ * flow dashed. Blank until its flows are read.
+ */
+const FlowMap = memo(function FlowMap({ flows, boardColor }: { flows: readonly IntakeFlow[] | null; boardColor: string }) {
+  const shown = flows?.slice(0, FLOW_MAP.lanes) ?? [];
+  const { width, height, pitch } = FLOW_MAP;
+  return (
+    <span className="boards-home-map" aria-hidden>
+      {shown.length > 0 && (
+        <svg viewBox={`0 0 ${width} ${(shown.length - 1) * pitch + height}`} preserveAspectRatio="xMidYMid meet">
+          {shown.map((flow, index) => {
+            const top = index * pitch;
+            const middle = top + height / 2;
+            return (
+              <g key={flow.id} className="boards-home-map-flow" data-paused={flow.paused || undefined} style={{ '--zone-color': flow.color ?? boardColor } as CSSProperties}>
+                <rect className="boards-home-map-zone" x={0} y={top} width={width} height={height} rx={10} />
+                <path className="boards-home-map-line" d={`M 80 ${middle} H 130 M 180 ${middle} H 220`} />
+                <rect className="boards-home-map-tile" x={16} y={middle - 8} width={64} height={16} rx={8} />
+                <rect className="boards-home-map-tile" x={130} y={middle - 13} width={50} height={26} rx={4} />
+                <rect className="boards-home-map-tile" x={220} y={middle - 8} width={64} height={16} rx={8} />
+              </g>
+            );
+          })}
+        </svg>
+      )}
+      {flows !== null && flows.length === 0 && <span className="boards-home-map-empty">No flows yet</span>}
+    </span>
+  );
+});
 
 /**
  * A board's small map: its zones' outlines in their colours and its tiles as boxes, the ones waiting on you ringed, in one

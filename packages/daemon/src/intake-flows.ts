@@ -6,17 +6,23 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Clock } from './clock.ts';
 import { stampScripts } from './intake-function.ts';
+import { DAY_MS, HOUR_MS, withHuddleLimits } from './intake-limits.ts';
 import { withInstructionCheck } from './intake-nodes.ts';
 import { invalidParams, optionalBooleanParam, optionalCountParam, optionalStringParam, paramsObject, plainLine, stringParam } from './params.ts';
 import { HIDDEN } from './prefab-paths.ts';
 import {
   INTAKE_DECIDER_KINDS,
   INTAKE_DROPPED_KEEP_MS,
+  INTAKE_ITEM_STATUSES,
+  INTAKE_LIMIT_FREES,
   INTAKE_LOG_KEEP_MS,
   INTAKE_OUTCOME_KINDS,
   INTAKE_SOURCE_KINDS,
   MAX_INTAKE_DRAFTS_PER_BOARD,
   MAX_INTAKE_FLOWS_PER_BOARD,
+  MAX_INTAKE_LIMIT,
+  MAX_INTAKE_LIMIT_STUCK_MINUTES,
+  MAX_INTAKE_LIVE_HELD,
   MAX_INTAKE_NODES,
   MAX_INTAKE_SOURCES,
   type DaemonEvent,
@@ -24,6 +30,7 @@ import {
   type IntakeAssumption,
   type IntakeCounts,
   type IntakeDeciderKind,
+  type IntakeDeciderNode,
   type IntakeDraft,
   type IntakeFlow,
   type IntakeGraph,
@@ -31,12 +38,19 @@ import {
   type IntakeItemInput,
   type IntakeItemStatus,
   type IntakeItemSummary,
+  type IntakeLimitConfig,
+  type IntakeLimitFrees,
+  type IntakeLimitNode,
+  type IntakeLimitState,
   type IntakeLogKind,
   type IntakeLogLine,
+  type IntakeMade,
+  type IntakeMadeKind,
   type IntakeNode,
   type IntakeOutcomeKind,
   type IntakePlace,
   type IntakeSource,
+  type IntakeStepAnswer,
   type IntakeTrailStep,
   type IntakeWho,
 } from './protocol.ts';
@@ -52,8 +66,11 @@ type IntakeMethods = Pick<
   | 'intake.pause'
   | 'intake.items'
   | 'intake.trail'
+  | 'intake.origin'
   | 'intake.counts'
   | 'intake.log'
+  | 'intake.answers'
+  | 'intake.sendNow'
 >;
 
 /** A graph id: a source's or a node's, unique in its flow. */
@@ -108,6 +125,33 @@ function oneOfList<T extends string>(value: unknown, options: readonly T[], what
   return value as T;
 }
 
+/** The steps a node's lines go to: a decider's, one per answer; a limit's one; an outcome's none. */
+const linesOut = (node: IntakeNode): string[] => (node.kind === 'outcome' ? [] : node.kind === 'limit' ? [node.next] : Object.values(node.next));
+
+/** A limit's config, checked: whole counts from 1, at least one of them, and what frees a slot (`finished` unless it says). */
+function limitConfig(value: unknown, what: string): IntakeLimitConfig {
+  if (!isObject(value)) throw invalidParams(`${what} is a limit: its config needs atATime, perHour or perDay`);
+  const known = new Set(['atATime', 'perHour', 'perDay', 'freesWhen', 'stuckMinutes']);
+  const other = Object.keys(value).find((key) => !known.has(key));
+  if (other !== undefined) throw invalidParams(`${what}'s config has ${JSON.stringify(other).slice(0, 40)}: a limit takes atATime, perHour, perDay, freesWhen and stuckMinutes`);
+  const result: IntakeLimitConfig = { freesWhen: value.freesWhen === undefined ? 'finished' : oneOfList(value.freesWhen, INTAKE_LIMIT_FREES, `${what}'s freesWhen`) };
+  for (const key of ['atATime', 'perHour', 'perDay'] as const) {
+    const count = value[key];
+    if (count === undefined) continue;
+    if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > MAX_INTAKE_LIMIT) throw invalidParams(`${what}'s ${key} must be a whole number from 1 to ${MAX_INTAKE_LIMIT}`);
+    result[key] = count as number;
+  }
+  const stuck = value.stuckMinutes;
+  if (stuck !== undefined) {
+    if (!Number.isInteger(stuck) || (stuck as number) < 1 || (stuck as number) > MAX_INTAKE_LIMIT_STUCK_MINUTES) {
+      throw invalidParams(`${what}'s stuckMinutes must be a whole number from 1 to ${MAX_INTAKE_LIMIT_STUCK_MINUTES}`);
+    }
+    result.stuckMinutes = stuck as number;
+  }
+  if (result.atATime === undefined && result.perHour === undefined && result.perDay === undefined) throw invalidParams(`${what} is a limit: its config needs atATime, perHour or perDay`);
+  return result;
+}
+
 /**
  * `raw` as a flow's graph, checked whole: unique ids, every source and line going to a node of the flow, deciders
  * with at least one line out and outcomes with none, and no loop, so every item ends. Anything else is refused,
@@ -128,7 +172,11 @@ export function parseIntakeGraph(raw: unknown): IntakeGraph {
       if (each.next !== undefined) throw invalidParams(`${what} is an outcome: it has no lines out`);
       return { id, kind: 'outcome', name, outcome: oneOfList(each.outcome, INTAKE_OUTCOME_KINDS, `${what}'s outcome`), config: config(each.config, what) };
     }
-    const kind = oneOfList(each.kind, [...INTAKE_DECIDER_KINDS, 'outcome'], `${what}'s kind`) as IntakeDeciderKind;
+    if (each.kind === 'limit') {
+      if (typeof each.next !== 'string') throw invalidParams(`${what} is a limit: it has one line out, the step it goes to`);
+      return { id, kind: 'limit', name, config: limitConfig(each.config, what), next: each.next };
+    }
+    const kind = oneOfList(each.kind, [...INTAKE_DECIDER_KINDS, 'limit', 'outcome'], `${what}'s kind`) as IntakeDeciderKind;
     if (!isObject(each.next)) throw invalidParams(`${what} needs at least one line out: an answer and the step it goes to`);
     const next: Record<string, string> = {};
     for (const [answer, to] of Object.entries(each.next)) {
@@ -157,18 +205,44 @@ export function parseIntakeGraph(raw: unknown): IntakeGraph {
     goesTo(each.next, what);
     return { id, kind, name, next: each.next, config: config(each.config, what) };
   });
-  for (const node of nodes) if (node.kind !== 'outcome') for (const [answer, to] of Object.entries(node.next)) goesTo(to, `step ${node.id}'s line "${answer}"`);
+  for (const node of nodes) {
+    if (node.kind === 'limit') goesTo(node.next, `step ${node.id}`);
+    else if (node.kind !== 'outcome') for (const [answer, to] of Object.entries(node.next)) goesTo(to, `step ${node.id}'s line "${answer}"`);
+  }
+  for (const node of nodes) if (node.kind === 'router') checkRouter(node, byId);
   // No loop: walked depth first, a step met again while still on the path closes one.
   const state = new Map<string, 'on' | 'done'>();
   const walk = (node: IntakeNode, path: string[]) => {
     if (state.get(node.id) === 'done') return;
     if (state.get(node.id) === 'on') throw invalidParams(`the flow loops: ${[...path.slice(path.indexOf(node.id)), node.id].join(' → ')}; every item must end`);
     state.set(node.id, 'on');
-    if (node.kind !== 'outcome') for (const to of Object.values(node.next)) walk(byId.get(to)!, [...path, node.id]);
+    for (const to of linesOut(node)) walk(byId.get(to)!, [...path, node.id]);
     state.set(node.id, 'done');
   };
   for (const node of nodes) walk(node, []);
   return { sources, nodes };
+}
+
+/**
+ * A router's shape: an otherwise row that is one of its lines out, so every item goes somewhere; a line out for each of
+ * its rows and none that no row picks; and every line out to an outcome, the destination its row picks. Its rows'
+ * tests are a rule's, read as the item runs.
+ */
+function checkRouter(node: IntakeDeciderNode, byId: Map<string, IntakeNode>): void {
+  const what = `step ${node.id} is a router`;
+  const otherwise = node.config.otherwise;
+  if (typeof otherwise !== 'string' || !Object.hasOwn(node.next, otherwise)) throw invalidParams(`${what}: it needs an otherwise row, one of its lines out`);
+  const rows = Array.isArray(node.config.answers) ? node.config.answers.map((row: unknown) => (isObject(row) ? row.answer : undefined)) : [];
+  for (const answer of rows) {
+    if (typeof answer === 'string' && !Object.hasOwn(node.next, answer)) throw invalidParams(`${what}: its row "${answer}" needs a line out, to the destination it picks`);
+  }
+  for (const [answer, to] of Object.entries(node.next)) {
+    if (answer !== otherwise && !rows.includes(answer)) throw invalidParams(`${what}: its line "${answer}" is no row's, so nothing goes down it`);
+    // Limits may stand in front of the outcome, as they let only so many items through to it.
+    let at = byId.get(to);
+    for (const seen = new Set<string>(); at?.kind === 'limit' && !seen.has(at.id); at = byId.get(at.next)) seen.add(at.id);
+    if (at?.kind !== 'outcome') throw invalidParams(`${what}: its line "${answer}" must go to an outcome, the destination its row picks, or to limits in front of one`);
+  }
 }
 
 /** Untrusted text kept as data: one line for a title or sender (cut to fit), the body as it came minus control characters. */
@@ -226,6 +300,16 @@ interface ItemRow {
   reason: string | null;
   received_at: number;
   ended_at: number | null;
+  waiting_since: number | null;
+  stuck_at: number | null;
+}
+
+interface MadeRow {
+  ref: string;
+  kind: IntakeMadeKind;
+  flow_id: string;
+  item_id: string;
+  at: number;
 }
 
 interface StepRow {
@@ -301,13 +385,16 @@ const summaryOf = (row: ItemRow): IntakeItemSummary => ({
   title: row.title,
   from: row.sender,
   link: row.link,
-  status: row.status,
+  status: row.stuck_at !== null && row.status === 'running' ? 'stuck' : row.status,
   version: row.version,
   outcome: row.outcome,
   reason: row.reason,
   receivedAt: iso(row.received_at),
   endedAt: row.ended_at === null ? null : iso(row.ended_at),
+  waitingAt: row.waiting_since === null || row.at_node === null ? null : { nodeId: row.at_node, since: iso(row.waiting_since) },
 });
+
+const madeOf = (row: MadeRow): IntakeMade => ({ kind: row.kind, ref: row.ref, flowId: row.flow_id, itemId: row.item_id, at: iso(row.at) });
 
 const itemOf = (row: ItemRow): IntakeItem => ({ ...summaryOf(row), body: row.body, fields: JSON.parse(row.fields) as Record<string, unknown> });
 
@@ -373,38 +460,120 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
      VALUES (?, ?, ?, 'waiting', ?, ?, ?, ?, ?, ?) RETURNING *`,
   );
   const selectItem = db.prepare('SELECT * FROM intake_items WHERE id = ?');
-  // A running item first: one the daemon stopped in the middle of; then the oldest waiting.
-  const selectNext = db.prepare(
-    `SELECT * FROM intake_items WHERE flow_id = ? AND status IN ('running', 'waiting')
-     ORDER BY status = 'running' DESC, received_at, rowid LIMIT 1`,
+  // A running item not waiting at a limit, nor stuck: one the daemon stopped in the middle of.
+  const selectInterrupted = db.prepare(
+    "SELECT * FROM intake_items WHERE flow_id = ? AND status = 'running' AND waiting_since IS NULL AND stuck_at IS NULL ORDER BY received_at, rowid LIMIT 1",
+  );
+  // Items waiting at limits, the longest waiting first.
+  const selectAtLimits = db.prepare(
+    "SELECT * FROM intake_items WHERE flow_id = ? AND status = 'running' AND waiting_since IS NOT NULL AND stuck_at IS NULL ORDER BY waiting_since, received_at, rowid",
   );
   const selectOldestWaiting = db.prepare("SELECT * FROM intake_items WHERE flow_id = ? AND status = 'waiting' ORDER BY received_at, rowid LIMIT 1");
-  const waitingCount = db.prepare("SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND status = 'waiting'");
-  const flowsWithWork = db.prepare("SELECT DISTINCT flow_id FROM intake_items WHERE status IN ('running', 'waiting')");
+  // Waiting its turn, or waiting at a limit: both still to run.
+  const toRun = "(status = 'waiting' OR (status = 'running' AND waiting_since IS NOT NULL AND stuck_at IS NULL))";
+  const waitingCount = db.prepare(`SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND ${toRun}`);
+  const selectOldestToRun = db.prepare(`SELECT * FROM intake_items WHERE flow_id = ? AND id IS NOT ? AND ${toRun} ORDER BY received_at, rowid LIMIT 1`);
+  const flowsWithWork = db.prepare("SELECT DISTINCT flow_id FROM intake_items WHERE status IN ('running', 'waiting') AND stuck_at IS NULL");
   const startItem = db.prepare("UPDATE intake_items SET status = 'running', version = ?, at_node = ? WHERE id = ? RETURNING *");
   const moveItem = db.prepare('UPDATE intake_items SET at_node = ? WHERE id = ?');
-  const endItemRow = db.prepare('UPDATE intake_items SET status = ?, outcome = ?, reason = ?, at_node = NULL, ended_at = ? WHERE id = ? RETURNING *');
+  const endItemRow = db.prepare('UPDATE intake_items SET status = ?, outcome = ?, reason = ?, at_node = NULL, waiting_since = NULL, ended_at = ? WHERE id = ? RETURNING *');
+  const parkItem = db.prepare('UPDATE intake_items SET waiting_since = COALESCE(waiting_since, ?) WHERE id = ? RETURNING *');
+  const passItem = db.prepare('UPDATE intake_items SET at_node = ?, waiting_since = NULL WHERE id = ?');
+  // A limit's slots: one an item holds from the limit letting it through until its event frees it, once.
+  // An item passes a limit again only after its slot there was freed, as it was stuck: it takes a fresh one.
+  const takeSlot = db.prepare(
+    `INSERT INTO intake_limit_slots (item_id, flow_id, node_id, frees_when, taken_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (item_id, node_id) DO UPDATE SET frees_when = excluded.frees_when, taken_at = excluded.taken_at,
+       agent = NULL, job = NULL, freed_at = NULL, counts = 1 WHERE freed_at IS NOT NULL`,
+  );
+  const slotsHeld = db.prepare('SELECT COUNT(*) AS n FROM intake_limit_slots WHERE flow_id = ? AND node_id = ? AND freed_at IS NULL');
+  const slotsTaken = db.prepare('SELECT COUNT(*) AS n FROM intake_limit_slots WHERE flow_id = ? AND node_id = ? AND counts = 1 AND taken_at > ?');
+  const nthTaken = db.prepare('SELECT taken_at FROM intake_limit_slots WHERE flow_id = ? AND node_id = ? AND counts = 1 AND taken_at > ? ORDER BY taken_at LIMIT 1 OFFSET ?');
+  const bindSlots = db.prepare('UPDATE intake_limit_slots SET agent = ?, job = ? WHERE item_id = ? AND freed_at IS NULL');
+  const freeItemSlots = db.prepare('UPDATE intake_limit_slots SET freed_at = ?, counts = ? WHERE item_id = ? AND freed_at IS NULL RETURNING flow_id');
+  const freeAgentSlots = db.prepare(
+    `UPDATE intake_limit_slots SET freed_at = ? WHERE agent = ? AND freed_at IS NULL
+       AND (frees_when = ? OR (? AND job IS NULL)) AND (job IS NULL OR ?) RETURNING flow_id`,
+  );
+  const freeJobSlots = db.prepare('UPDATE intake_limit_slots SET freed_at = ? WHERE job = ? AND freed_at IS NULL AND (? OR frees_when = ? OR agent IS NULL) RETURNING flow_id');
+  const freeLostAgentSlots = db.prepare(
+    'UPDATE intake_limit_slots SET freed_at = ? WHERE agent IS NOT NULL AND freed_at IS NULL AND agent NOT IN (SELECT session_id FROM agents)',
+  );
+  const freeLostJobSlots = db.prepare('UPDATE intake_limit_slots SET freed_at = ? WHERE job IS NOT NULL AND freed_at IS NULL AND job NOT IN (SELECT id FROM queue_jobs)');
+  const bindJobTaker = db.prepare('UPDATE intake_limit_slots SET agent = ? WHERE job = ? AND freed_at IS NULL');
+  const unbindTaker = db.prepare('UPDATE intake_limit_slots SET agent = NULL WHERE agent = ? AND job IS NOT NULL AND freed_at IS NULL');
+  const selectSlots = db.prepare(
+    `SELECT s.item_id, s.agent, s.job, s.taken_at, i.title FROM intake_limit_slots s JOIN intake_items i ON i.id = s.item_id
+     WHERE s.flow_id = ? AND s.node_id = ? AND s.freed_at IS NULL ORDER BY s.taken_at, s.rowid`,
+  );
+  const selectWaitingAt = db.prepare(
+    "SELECT id, title, waiting_since FROM intake_items WHERE flow_id = ? AND status = 'running' AND at_node = ? AND waiting_since IS NOT NULL ORDER BY waiting_since, received_at, rowid",
+  );
   const insertStep = db.prepare(
     `INSERT INTO intake_trail (item_id, seq, node_id, node_name, kind, answer, reason, at, ms, cost)
      VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM intake_trail WHERE item_id = ?), ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const selectSteps = db.prepare('SELECT * FROM intake_trail WHERE item_id = ? ORDER BY seq');
+  const selectAnswers = db.prepare(
+    'SELECT t.*, i.title FROM intake_trail t JOIN intake_items i ON i.id = t.item_id WHERE i.flow_id = ? AND t.node_id = ? ORDER BY t.at DESC, t.rowid DESC LIMIT ?',
+  );
   const countIn = db.prepare('SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND received_at >= ?');
   const countEnded = db.prepare('SELECT status, COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND ended_at >= ? GROUP BY status');
-  const countWaiting = db.prepare("SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND status IN ('waiting', 'running')");
+  const countWaiting = db.prepare("SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND status IN ('waiting', 'running') AND stuck_at IS NULL");
+  const countStuck = db.prepare('SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND stuck_at IS NOT NULL');
+  // A stuck item waits at `at_node`, the step that sent it to the outcome it can't reach, its outcome and why kept.
+  const stickItem = db.prepare("UPDATE intake_items SET stuck_at = ?, at_node = ?, outcome = ?, reason = ? WHERE id = ? AND status = 'running' RETURNING *");
+  // A save sends its stuck items on, from where they wait, on the version it saved.
+  const releaseStuck = db.prepare(
+    'UPDATE intake_items SET stuck_at = NULL, version = ?, outcome = NULL, reason = NULL WHERE flow_id = ? AND stuck_at IS NOT NULL RETURNING *',
+  );
+  // One that finds its destination gone on a version a save has passed goes on from where it would wait, on the newest.
+  const savedSince = db.prepare('SELECT f.version FROM intake_flows f JOIN intake_items i ON i.flow_id = f.id WHERE i.id = ? AND f.version > i.version');
+  const moveOn = db.prepare("UPDATE intake_items SET version = ?, at_node = ? WHERE id = ? AND status = 'running' RETURNING *");
+  const insertMade = db.prepare('INSERT OR IGNORE INTO intake_made (ref, kind, flow_id, item_id, at) VALUES (?, ?, (SELECT flow_id FROM intake_items WHERE id = ?), ?, ?)');
+  const selectMade = db.prepare('SELECT * FROM intake_made WHERE item_id = ? ORDER BY at, rowid');
+  // A session the flow started as a huddle is that huddle, whatever messages the flow sent it after.
+  const selectOrigin = db.prepare("SELECT * FROM intake_made WHERE ref = ? ORDER BY kind = 'huddle' DESC, at DESC, rowid DESC LIMIT 1");
+  const sweepMade = db.prepare('DELETE FROM intake_made WHERE item_id NOT IN (SELECT id FROM intake_items)');
+  const zoneQueues = db.prepare("SELECT id, json_extract(data, '$.title') AS title FROM board_items WHERE kind = 'queue' AND zone_id = ?");
+  const agentExists = db.prepare('SELECT 1 FROM agents WHERE session_id = ?');
+  const agentsByRef = db.prepare("SELECT session_id FROM agents WHERE session_id LIKE ? ESCAPE '\\' LIMIT 2");
+  const agentsByName = db.prepare('SELECT session_id FROM agents WHERE lower(name) = lower(?) LIMIT 2');
   // What Dedupe, Rate window and the huddle cap read of a flow's past.
   const countSameTitle = db.prepare(
     `SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND source_id = ? AND lower(title) = lower(?) AND received_at >= ?
        AND (received_at < ? OR (received_at = ? AND id < ?))`,
   );
+  const markHuddleStart = db.prepare('UPDATE intake_items SET huddle_started_at = ? WHERE id = ?');
+  const countHuddleStarts = db.prepare('SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND huddle_started_at >= ?');
   const countAnswered = db.prepare(
     'SELECT COUNT(*) AS n FROM intake_trail t JOIN intake_items i ON i.id = t.item_id WHERE i.flow_id = ? AND t.node_id = ? AND t.answer = ? AND t.at >= ?',
   );
-  const markHuddleStart = db.prepare('UPDATE intake_items SET huddle_started_at = ? WHERE id = ?');
-  const countHuddleStarts = db.prepare('SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND huddle_started_at >= ?');
   const sweepDropped = db.prepare("DELETE FROM intake_items WHERE status = 'dropped' AND ended_at < ?");
-  const sweepRouted = db.prepare("DELETE FROM intake_items WHERE status = 'routed' AND ended_at < ?");
+  // A routed item whose agent or job still holds a limit's slot is kept until the slot frees, as the slot goes with it.
+  const sweepRouted = db.prepare(
+    "DELETE FROM intake_items WHERE status = 'routed' AND ended_at < ? AND id NOT IN (SELECT item_id FROM intake_limit_slots WHERE freed_at IS NULL)",
+  );
   const sweepLog = db.prepare('DELETE FROM intake_log WHERE at < ?');
+  // A flow's live state: the lines its items took (a source's or limit's one line, a decider's by its answer), where
+  // its items are, the steps its stuck items wait on, and a step's last few steps. The lines read only the last hour's
+  // steps, by time, never every item the flow keeps; a step's last few walk back from its newest.
+  const linesTaken = db.prepare(
+    `SELECT t.node_id, t.answer, COUNT(DISTINCT t.item_id) AS n FROM intake_trail t INDEXED BY intake_trail_at JOIN intake_items i ON i.id = t.item_id
+     WHERE i.flow_id = ? AND t.at >= ? AND (t.kind IN ('source', 'limit') OR (t.kind <> 'outcome' AND t.answer IS NOT NULL)) GROUP BY t.node_id, t.answer`,
+  );
+  const selectUnended = db.prepare("SELECT * FROM intake_items WHERE flow_id = ? AND status IN ('waiting', 'running') ORDER BY received_at, rowid");
+  const selectHeld = db.prepare("SELECT * FROM intake_items WHERE flow_id = ? AND status = 'held' ORDER BY ended_at DESC, rowid DESC LIMIT ?");
+  const countHeld = db.prepare("SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND status = 'held'");
+  // MIN picks the row of the longest stuck, so its reason comes with it.
+  const selectStuckAt = db.prepare(
+    `SELECT t.node_id, MIN(i.stuck_at) AS since, i.reason FROM intake_items i
+     JOIN intake_trail t ON t.item_id = i.id AND t.seq = (SELECT MAX(seq) FROM intake_trail WHERE item_id = i.id)
+     WHERE i.flow_id = ? AND i.stuck_at IS NOT NULL GROUP BY t.node_id`,
+  );
+  const selectLastAt = db.prepare(
+    'SELECT t.node_name AS name, t.answer, t.reason, t.at FROM intake_trail t JOIN intake_items i ON i.id = t.item_id WHERE t.node_id = ? AND i.flow_id = ? ORDER BY t.at DESC, t.rowid DESC LIMIT ?',
+  );
 
   const flowRow = (id: string) => selectFlow.get(id) as FlowRow | undefined;
   const mustFlow = (id: string): FlowRow => {
@@ -444,8 +613,51 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
     return { id: board.id, name: board.name };
   };
   const whoName = (who: IntakeWho) => (who.kind === 'user' ? 'you' : who.name);
+  /** The queue `named` names in zone `zoneId`, by its id or by a title only one of the zone's queues has; else how many have that title. */
+  const queueIn = (zoneId: string, named: string): { id: string; title: string } | number => {
+    const queues = (zoneQueues.all(zoneId) as { id: string; title: unknown }[]).map((row) => ({ id: row.id, title: typeof row.title === 'string' ? row.title : '' }));
+    const byId = queues.find((queue) => queue.id === named);
+    if (byId !== undefined) return byId;
+    const want = named.trim().toLowerCase();
+    const byTitle = queues.filter((queue) => queue.title.trim().toLowerCase() === want);
+    return byTitle.length === 1 ? byTitle[0]! : byTitle.length;
+  };
+  /** The session of the agent `named` names: its session id, its ref (`agent:` and the id's start) or a name only it has. */
+  const agentSession = (named: string): string | undefined => {
+    if (agentExists.get(named) !== undefined) return named;
+    const ref = /^agent:([0-9a-z-]+)$/i.exec(named.trim());
+    const rows = (ref === null ? agentsByName.all(named.trim()) : agentsByRef.all(`${ref[1]!.replace(/[\\%_]/g, '\\$&')}%`)) as { session_id: string }[];
+    return rows.length === 1 ? rows[0]!.session_id : undefined;
+  };
+  /**
+   * Refuses a graph with an outcome that names a zone, a queue or an agent that is not there, naming the step; else the
+   * graph to keep, each agent named by its session. One that names none is left for the user to pick: an item that
+   * reaches it is stuck until they do.
+   */
+  const checkDestinations = (graph: IntakeGraph): IntakeGraph => {
+    const nodes = graph.nodes.map((node) => {
+      if (node.kind !== 'outcome') return node;
+      const what = `${node.name} (step ${node.id})`;
+      const named = (key: string) => {
+        const value = node.config[key];
+        return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+      };
+      const zoneId = node.outcome === 'huddle' || node.outcome === 'queue' ? named('zoneId') : undefined;
+      if (zoneId !== undefined && zoneExists.get(zoneId) === undefined) throw invalidParams(`${what} lands in a zone that is gone: pick another`);
+      const queue = node.outcome === 'queue' && zoneId !== undefined ? named('queue') : undefined;
+      const found = queue === undefined ? undefined : queueIn(zoneId!, queue);
+      if (found === 0) throw invalidParams(`${what} names the queue ${queue}, which its zone has none of`);
+      if (typeof found === 'number') throw invalidParams(`${what} names the queue ${queue}, which ${found} of its zone's queues are called: name it by its id`);
+      const agentId = node.outcome === 'agent' ? named('agentId') : undefined;
+      if (agentId === undefined) return node;
+      const session = agentSession(agentId);
+      if (session === undefined) throw invalidParams(`${what} sends to an agent that is gone: pick another`);
+      return session === agentId ? node : { ...node, config: { ...node.config, agentId: session } };
+    });
+    return { ...graph, nodes };
+  };
 
-  return {
+  const store = {
     flow: (id: string): IntakeFlow | undefined => {
       const row = flowRow(id);
       return row === undefined ? undefined : flowOf(row);
@@ -467,6 +679,10 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
     flowBoards: (): { id: string; name: string }[] => selectFlowBoards.all() as { id: string; name: string }[],
     /** Whether zone `zoneId` is still there, for an outcome that lands in it. */
     zoneExists: (zoneId: string): boolean => zoneExists.get(zoneId) !== undefined,
+    /** Whether the agent of session `sessionId` is still there, for an outcome that sends to it. */
+    agentExists: (sessionId: string): boolean => agentExists.get(sessionId) !== undefined,
+    queueIn,
+    checkDestinations,
     /** Where zone `zoneId`'s flows went: the flow board of the oldest flow with a step that lands in it; undefined for none. */
     movedTo: (zoneId: string): { id: string; name: string } | undefined => boardLandingIn.get(zoneId) as { id: string; name: string } | undefined,
 
@@ -477,6 +693,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
         throw invalidParams(`the flow board has ${MAX_INTAKE_DRAFTS_PER_BOARD} drafts waiting already: change one of them, or ask the user to keep or discard some`);
       }
       if (draft === undefined) roomForOneMore(boardId);
+      graph = checkDestinations(graph);
       const id = `intake:${randomUUID()}`;
       const now = clock.now();
       transaction(() => {
@@ -509,22 +726,37 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
      * draft's are replaced too.
      */
     save(id: string, baseVersion: number, name: string, graph: IntakeGraph, by: IntakeWho, assumptions?: IntakeAssumption[]): IntakeFlow {
+      return store.saveReleasing(id, baseVersion, name, graph, by, assumptions).flow;
+    },
+    /** Saves as `save` does, with the stuck items the save sent on, for the app to hear of. */
+    saveReleasing(
+      id: string,
+      baseVersion: number,
+      name: string,
+      graph: IntakeGraph,
+      by: IntakeWho,
+      assumptions?: IntakeAssumption[],
+    ): { flow: IntakeFlow; released: IntakeItemSummary[] } {
       const current = mustFlow(id);
       if (current.version !== baseVersion) {
         throw invalidParams(`intake flow ${id} is at version ${current.version}, not ${baseVersion}: read it again and make the change there`, 'conflict');
       }
+      graph = checkDestinations(graph);
       const version = baseVersion + 1;
       const now = clock.now();
+      let released: ItemRow[] = [];
       transaction(() => {
         insertVersion.run(id, version, JSON.stringify(graph), now, JSON.stringify(by));
         bumpFlow.run(name, version, now, id, baseVersion);
+        // Its stuck items go on from where they wait, on this version: wake the flow to run them.
+        released = releaseStuck.all(version, id) as unknown as ItemRow[];
         // A step the save takes out keeps no place: the app would echo it back with the next move.
         setLook.run(current.color, JSON.stringify(placesIn(JSON.parse(current.places) as Record<string, IntakePlace>, graph)), id);
         pruneVersions.run(id, version - MAX_VERSIONS, id);
         if (assumptions !== undefined) setAssumptions.run(JSON.stringify(assumptions), id);
         log(id, 'saved', by, `${whoName(by)} saved version ${version}`);
       });
-      return flowOf(mustFlow(id));
+      return { flow: flowOf(mustFlow(id)), released: released.map(summaryOf) };
     },
 
     setPaused(id: string, paused: boolean, by: IntakeWho): IntakeFlow {
@@ -570,15 +802,24 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
       const row = selectItem.get(id) as ItemRow | undefined;
       return row === undefined ? undefined : itemOf(row);
     },
-    /** The item the flow runs next: one it was in the middle of, else its oldest waiting. */
-    next(flowId: string): IntakeItemPlace | undefined {
-      const row = selectNext.get(flowId) as ItemRow | undefined;
-      return row === undefined ? undefined : { item: itemOf(row), atNode: row.at_node };
+    /**
+     * The item the flow runs next: one it was in the middle of; else the longest waiting at a limit that `goesOn` lets
+     * go on; else its oldest waiting.
+     */
+    next(flowId: string, goesOn: (place: IntakeItemPlace) => boolean = () => true): IntakeItemPlace | undefined {
+      const place = (row: ItemRow) => ({ item: itemOf(row), atNode: row.at_node });
+      const interrupted = selectInterrupted.get(flowId) as ItemRow | undefined;
+      if (interrupted !== undefined) return place(interrupted);
+      for (const row of selectAtLimits.all(flowId) as unknown as ItemRow[]) if (goesOn(place(row))) return place(row);
+      const waiting = selectOldestWaiting.get(flowId) as ItemRow | undefined;
+      return waiting === undefined ? undefined : place(waiting);
     },
-    oldestWaiting(flowId: string): IntakeItemSummary | undefined {
-      const row = selectOldestWaiting.get(flowId) as ItemRow | undefined;
+    /** The oldest item still to run, waiting its turn or at a limit, but `except`: the one the flow is running now. */
+    oldestToRun(flowId: string, except: string | null = null): IntakeItemSummary | undefined {
+      const row = selectOldestToRun.get(flowId, except) as ItemRow | undefined;
       return row === undefined ? undefined : summaryOf(row);
     },
+    /** How many of the flow's items are still to run: waiting their turn, or at a limit. */
     waitingCount: (flowId: string): number => (waitingCount.get(flowId) as { n: number }).n,
     flowsWithWork: (): string[] => (flowsWithWork.all() as { flow_id: string }[]).map((row) => row.flow_id),
     startItem: (id: string, version: number, atNode: string): IntakeItemSummary => summaryOf(startItem.get(version, atNode, id) as unknown as ItemRow),
@@ -591,29 +832,145 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
         if (to !== null) moveItem.run(to, itemId);
       });
     },
-    /** Writes the step the item ended on and ends it there, both or neither. */
-    endWithStep(itemId: string, step: IntakeStepInput, status: IntakeEndStatus, outcome: IntakeOutcomeKind, reason: string): IntakeItemSummary | undefined {
+    /**
+     * Writes the step that found the item's destination gone, and leaves the item stuck at `from`, the step that sent
+     * it there, with its outcome and why: it runs again once the flow is saved. All or none. A save since the item
+     * started has already sent the stuck on, so it goes on at once, from `from` on the newest version.
+     */
+    stickWithStep(itemId: string, step: IntakeStepInput, from: string, outcome: IntakeOutcomeKind, reason: string): IntakeItemSummary | undefined {
       return transaction(() => {
         addStep(itemId, step);
+        // It routed nothing, so the slots it took on its way free at once, counting in no hour or day.
+        freeItemSlots.run(clock.now(), 0, itemId);
+        const newer = savedSince.get(itemId) as { version: number } | undefined;
+        const row = (newer === undefined ? stickItem.get(clock.now(), from, outcome, reason, itemId) : moveOn.get(newer.version, from, itemId)) as ItemRow | undefined;
+        return row === undefined ? undefined : summaryOf(row);
+      });
+    },
+    /** Notes that item `itemId`'s outcome made `ref`: a huddle's or an agent's session, or a job. */
+    noteMade(itemId: string, kind: IntakeMadeKind, ref: string): void {
+      insertMade.run(ref, kind, itemId, itemId, clock.now());
+    },
+    made: (itemId: string): IntakeMade[] => (selectMade.all(itemId) as unknown as MadeRow[]).map(madeOf),
+    /** The flow and item that last made `ref`, while the flow is there. */
+    origin(ref: string): IntakeMade | null {
+      const row = selectOrigin.get(ref) as MadeRow | undefined;
+      return row === undefined ? null : madeOf(row);
+    },
+    /**
+     * Writes the step the item ended on and ends it there, with its limits' slots: held now through the agent or job
+     * `through` names, or else freed, counting in their hours and days only if `counts`. All or none.
+     */
+    endWithStep(
+      itemId: string,
+      step: IntakeStepInput,
+      status: IntakeEndStatus,
+      outcome: IntakeOutcomeKind,
+      reason: string,
+      through: { agent?: string | null; job?: string | null; counts?: boolean } = {},
+    ): IntakeItemSummary | undefined {
+      return transaction(() => {
+        addStep(itemId, step);
+        const agent = through.agent ?? null;
+        const job = through.job ?? null;
+        if (agent !== null || job !== null) bindSlots.run(agent, job, itemId);
+        else freeItemSlots.run(clock.now(), through.counts === true ? 1 : 0, itemId);
         return endItem(itemId, status, outcome, reason);
+      });
+    },
+    /** Parks a running item at the limit it is at, waiting for a slot: since now, or since it first began to wait there. */
+    waitAtLimit: (itemId: string): IntakeItemSummary | undefined => {
+      const row = parkItem.get(clock.now(), itemId) as ItemRow | undefined;
+      return row === undefined ? undefined : summaryOf(row);
+    },
+    /** Lets an item through limit `node`: it takes a slot, the step goes in its trail, and it moves on, all or none. */
+    passLimit(itemId: string, flowId: string, node: IntakeLimitNode, step: IntakeStepInput): void {
+      transaction(() => {
+        takeSlot.run(itemId, flowId, node.id, node.config.freesWhen ?? 'finished', clock.now());
+        addStep(itemId, step);
+        passItem.run(node.next, itemId);
+      });
+    },
+    /** How many of limit `nodeId`'s slots are held now. */
+    slotsHeld: (flowId: string, nodeId: string): number => (slotsHeld.get(flowId, nodeId) as { n: number }).n,
+    /** How many items limit `nodeId` let through after `since`, that went on to start something. */
+    slotsTaken: (flowId: string, nodeId: string, since: number): number => (slotsTaken.get(flowId, nodeId, since) as { n: number }).n,
+    /** When the `n`th (from 0) of those was let through. */
+    nthTaken: (flowId: string, nodeId: string, since: number, n: number): number | undefined => (nthTaken.get(flowId, nodeId, since, n) as { taken_at: number } | undefined)?.taken_at,
+    /**
+     * Frees the slots agent `sessionId` holds that `event` frees, each once, and returns the flows they were in. Its
+     * huddle closing (`gone`) frees every slot of its own as well, as no other event can come now; a queue job's slot
+     * frees on its own job's events, as its job goes back to its queue for another to take.
+     */
+    freeAgent(sessionId: string, event: IntakeLimitFrees, gone = false): string[] {
+      // No transaction of its own: it may run inside a caller's, and each statement stands alone.
+      const rows = freeAgentSlots.all(clock.now(), sessionId, event, gone ? 1 : 0, event === 'finished' ? 0 : 1) as { flow_id: string }[];
+      if (gone) unbindTaker.run(sessionId);
+      return [...new Set(rows.map((row) => row.flow_id))];
+    },
+    /**
+     * A queue job a slot is held through changed: taken by `taker` (bound, so its huddle closing or turn ending frees the
+     * slot), dropped back (`taker` null), done, or removed. Returns the flows whose slots it freed.
+     */
+    jobChanged(jobId: string, change: { taker: string | null; done: boolean; removed: boolean }): string[] {
+      // One statement, run inside the queue's own transaction. Done, its taker keeps the slots that free as its huddle
+      // closes or its turn ends.
+      if (!change.done && !change.removed) {
+        bindJobTaker.run(change.taker, jobId);
+        return [];
+      }
+      const rows = freeJobSlots.all(clock.now(), jobId, change.removed ? 1 : 0, 'finished') as { flow_id: string }[];
+      return [...new Set(rows.map((row) => row.flow_id))];
+    },
+    /**
+     * Frees the slots no event will free now: those of queue jobs that are gone (their queue card deleted, and its jobs
+     * with it) and of agents that are gone (removed before the slot was bound to them, or while the daemon was down).
+     */
+    freeLost(): void {
+      freeLostJobSlots.run(clock.now());
+      freeLostAgentSlots.run(clock.now());
+    },
+    /** Each limit of `graph` as it stands in flow `flowId`: its slots held, the items waiting for one, and its last hour and day. */
+    limits(flowId: string, graph: IntakeGraph): IntakeLimitState[] {
+      const now = clock.now();
+      return graph.nodes.flatMap((node) => {
+        if (node.kind !== 'limit') return [];
+        const slots = selectSlots.all(flowId, node.id) as { item_id: string; agent: string | null; job: string | null; taken_at: number; title: string }[];
+        const waiting = selectWaitingAt.all(flowId, node.id) as { id: string; title: string; waiting_since: number }[];
+        return [
+          {
+            nodeId: node.id,
+            name: node.name,
+            config: node.config,
+            slots: slots.map((row) => ({ itemId: row.item_id, title: row.title, agent: row.agent, job: row.job, since: iso(row.taken_at) })),
+            waiting: waiting.map((row) => ({ itemId: row.id, title: row.title, since: iso(row.waiting_since) })),
+            lastHour: (slotsTaken.get(flowId, node.id, now - HOUR_MS) as { n: number }).n,
+            lastDay: (slotsTaken.get(flowId, node.id, now - DAY_MS) as { n: number }).n,
+          },
+        ];
       });
     },
     sameTitle: (flowId: string, sourceId: string, title: string, since: number, before: { receivedAt: number; id: string }): number =>
       (countSameTitle.get(flowId, sourceId, title, since, before.receivedAt, before.receivedAt, before.id) as { n: number }).n,
     answered: (flowId: string, nodeId: string, answer: string, since: number): number => (countAnswered.get(flowId, nodeId, answer, since) as { n: number }).n,
-    /** Notes that `itemId`'s huddle began to start at `at`, before anything is started, so the cap counts it whatever follows. */
+    /** Notes that `itemId`'s huddle, which no limit's hour or day counted, began to start at `at`: counted whatever follows. */
     huddleStarting(itemId: string, at: number): void {
       markHuddleStart.run(at, itemId);
     },
-    /** How many of `flowId`'s items began to start a huddle from `since` on, however they ended. */
+    /** How many of `flowId`'s items no limit counted began to start a huddle from `since` on, however they ended. */
     huddlesStarted: (flowId: string, since: number): number => (countHuddleStarts.get(flowId, since) as { n: number }).n,
     steps: (itemId: string): IntakeTrailStep[] => (selectSteps.all(itemId) as unknown as StepRow[]).map(stepOf),
+    /** Step `nodeId`'s last `limit` answers in flow `flowId`, newest first, each with its item's title. */
+    answers: (flowId: string, nodeId: string, limit: number): IntakeStepAnswer[] =>
+      (selectAnswers.all(flowId, nodeId, limit) as unknown as (StepRow & { item_id: string; title: string })[]).map((row) => ({ itemId: row.item_id, title: row.title, ...stepOf(row) })),
     items(flowId: string, filter: { status?: IntakeItemStatus; before?: number; limit: number }): IntakeItemSummary[] {
       const where = ['flow_id = ?'];
       const args: (string | number)[] = [flowId];
-      if (filter.status !== undefined) {
+      if (filter.status === 'stuck') where.push("status = 'running' AND stuck_at IS NOT NULL");
+      else if (filter.status !== undefined) {
         where.push('status = ?');
         args.push(filter.status);
+        if (filter.status === 'running') where.push('stuck_at IS NULL');
       }
       if (filter.before !== undefined) {
         where.push('received_at < ?');
@@ -631,18 +988,43 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
         held: 0,
         dropped: 0,
         waiting: (countWaiting.get(flowId) as { n: number }).n,
+        stuck: (countStuck.get(flowId) as { n: number }).n,
       };
       for (const { status, n } of countEnded.all(flowId, since) as { status: 'routed' | 'held' | 'dropped'; n: number }[]) result[status] = n;
       return result;
     },
+    /**
+     * How many items took each line out of a source or step from `since` on, by `from` and answer (null for a source's
+     * or a limit's): an item asked again at a step, as one stuck is once its flow is saved, counts once.
+     */
+    linesTaken: (flowId: string, since: number): { from: string; answer: string | null; n: number }[] =>
+      (linesTaken.all(flowId, since) as { node_id: string; answer: string | null; n: number }[]).map((row) => ({ from: row.node_id, answer: row.answer, n: row.n })),
+    /**
+     * The flow's items still under way, oldest first, then its held ones, newest first: each with the step it is at,
+     * since when it waits at a limit or is stuck, and when it ended.
+     */
+    liveItems(flowId: string): { item: IntakeItemSummary; atNode: string | null; stuckAt: number | null }[] {
+      const rows = [...(selectUnended.all(flowId) as unknown as ItemRow[]), ...(selectHeld.all(flowId, MAX_INTAKE_LIVE_HELD) as unknown as ItemRow[])];
+      return rows.map((row) => ({ item: summaryOf(row), atNode: row.at_node, stuckAt: row.stuck_at }));
+    },
+    /** How many of the flow's items are held. */
+    heldCount: (flowId: string): number => (countHeld.get(flowId) as { n: number }).n,
+    /** The steps whose destination is gone, each with why and since when its longest stuck item has waited. */
+    stuckOutcomes: (flowId: string): { nodeId: string; reason: string; since: number }[] =>
+      (selectStuckAt.all(flowId) as { node_id: string; since: number; reason: string | null }[]).map((row) => ({ nodeId: row.node_id, reason: row.reason ?? '', since: row.since })),
+    /** The last `n` steps items of the flow took at `nodeId`, newest first, each with the step's name as it took it. */
+    lastSteps: (flowId: string, nodeId: string, n: number): { name: string; answer: string | null; reason: string; at: number }[] =>
+      selectLastAt.all(nodeId, flowId, n) as { name: string; answer: string | null; reason: string; at: number }[],
     /** Lets go of what is kept no longer: drops after 7 days, routed items and log lines after 30. */
     sweep() {
       const now = clock.now();
       sweepDropped.run(now - INTAKE_DROPPED_KEEP_MS);
       sweepRouted.run(now - INTAKE_LOG_KEEP_MS);
       sweepLog.run(now - INTAKE_LOG_KEEP_MS);
+      sweepMade.run();
     },
   };
+  return store;
 }
 
 export type IntakeStore = ReturnType<typeof createIntakeStore>;
@@ -653,6 +1035,8 @@ export interface IntakeRunner {
   wake(flowId: string): void;
   /** Stops running the flow's items: it was deleted. */
   forget(flowId: string): void;
+  /** Lets an item waiting at a limit through it once, full or not, and runs the flow: the user sent it on. */
+  sendOn(flowId: string, itemId: string): void;
 }
 
 export interface IntakeHandlerOptions {
@@ -728,7 +1112,8 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
       const fields = paramsObject(params);
       const id = stringParam(fields, 'id');
       const version = optionalCountParam(fields, 'version');
-      return version === undefined ? store.mustFlow(id) : store.flowAt(id, version);
+      const flow = version === undefined ? store.mustFlow(id) : store.flowAt(id, version);
+      return { ...flow, limits: store.limits(flow.id, flow.graph) };
     },
     'intake.save': (params) => {
       const fields = paramsObject(params);
@@ -737,11 +1122,15 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
       const graph = parseIntakeGraph(fields.graph);
       const id = optionalStringParam(fields, 'id');
       // A new flow checks every item for instruction-like text first; the user may take the check out after.
-      if (id === undefined) return updated(store.create(stringParam(fields, 'boardId'), name, stampScripts(parseIntakeGraph(withInstructionCheck(graph)), null, USER, true), USER));
+      if (id === undefined) return updated(store.create(stringParam(fields, 'boardId'), name, stampScripts(parseIntakeGraph(withHuddleLimits(withInstructionCheck(graph))), null, USER, true), USER));
       const baseVersion = optionalCountParam(fields, 'baseVersion');
       if (baseVersion === undefined) throw invalidParams('baseVersion must be the version the change was made to');
       // A script the user changes is theirs, and kept as they saved it.
-      return updated(store.save(id, baseVersion, name, stampScripts(graph, store.mustFlow(id).graph, USER, true), USER));
+      const { flow, released } = store.saveReleasing(id, baseVersion, name, stampScripts(graph, store.mustFlow(id).graph, USER, true), USER);
+      // Its stuck items go on now, not when the next item comes in.
+      for (const item of released) broadcast({ type: 'intake.item', item });
+      runner.wake(flow.id);
+      return updated(flow);
     },
     'intake.arrange': (params) => {
       const fields = paramsObject(params);
@@ -769,7 +1158,7 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
     'intake.items': (params) => {
       const fields = paramsObject(params);
       const flowId = store.mustFlow(stringParam(fields, 'flowId')).id;
-      const status = fields.status === undefined ? undefined : oneOfList(fields.status, ['waiting', 'running', 'routed', 'held', 'dropped'] as const, 'status');
+      const status = fields.status === undefined ? undefined : oneOfList(fields.status, INTAKE_ITEM_STATUSES, 'status');
       const before = optionalStringParam(fields, 'before');
       const beforeMs = before === undefined ? undefined : Date.parse(before);
       if (beforeMs !== undefined && Number.isNaN(beforeMs)) throw invalidParams('before must be a time, as an item gives it');
@@ -779,12 +1168,27 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
       const itemId = stringParam(paramsObject(params), 'itemId');
       const item = store.item(itemId);
       if (item === undefined) throw invalidParams(`there is no intake item ${itemId}: it was let go, or its flow deleted`);
-      return { item, steps: store.steps(itemId) };
+      return { item, steps: store.steps(itemId), made: store.made(itemId) };
     },
+    'intake.origin': (params) => store.origin(stringParam(paramsObject(params), 'ref')),
     'intake.counts': (params) => store.counts(store.mustFlow(stringParam(paramsObject(params), 'flowId')).id),
     'intake.log': (params) => {
       const fields = paramsObject(params);
       return { lines: store.logLines(store.mustFlow(stringParam(fields, 'flowId')).id, limitParam(fields)) };
+    },
+    'intake.answers': (params) => {
+      const fields = paramsObject(params);
+      return { answers: store.answers(store.mustFlow(stringParam(fields, 'flowId')).id, stringParam(fields, 'nodeId'), limitParam(fields)) };
+    },
+    'intake.sendNow': (params) => {
+      const itemId = stringParam(paramsObject(params), 'itemId');
+      const item = store.item(itemId);
+      if (item === undefined) throw invalidParams(`there is no intake item ${itemId}: it was let go, or its flow deleted`);
+      if (item.status !== 'running' || item.waitingAt === null) throw invalidParams(`${item.title} is not waiting at a limit: it has gone on already, or never reached one`);
+      const flow = store.mustFlow(item.flowId);
+      if (flow.paused) throw invalidParams(`${flow.name} is paused: resume it to send an item on`);
+      runner.sendOn(flow.id, item.id);
+      return null;
     },
   };
 }

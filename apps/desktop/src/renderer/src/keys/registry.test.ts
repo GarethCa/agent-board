@@ -29,9 +29,13 @@ describe('the key registry', () => {
     }
   });
 
-  it('marks only the cheat sheet, boards, master, full screen, document editing, find, reading rail, arrow-swapping, zone clean-up, board-arranging, pop-up tab row and way-out keys new so far: the rest were in the app before it', () => {
+  it('marks only the cheat sheet, boards, master, full screen, document editing, find, reading rail, arrow-swapping, zone clean-up, board-arranging, pop-up tab row, simulator and way-out keys new so far: the rest were in the app before it', () => {
     expect(KEYS.filter((entry) => entry.status === 'new').map((entry) => entry.id)).toEqual([
       'tile.full',
+      'tile.phoneHome',
+      'tile.phoneRotate',
+      'tile.phoneScreenshot',
+      'tile.phoneLetGo',
       'move.allBoards',
       'move.board',
       'move.cheatSheet',
@@ -256,7 +260,8 @@ describe('the cheat sheet', () => {
     expect(off).not.toContain('edit.cleanUpZone');
     expect(off).not.toContain('tile.full');
     expect(off).not.toContain('move.allBoards');
-    expect(off).toHaveLength(on.length - 22);
+    expect(off).not.toContain('tile.phoneHome');
+    expect(off).toHaveLength(on.length - 26);
   });
 
   it('puts the sections for where it opened first, marked here', () => {
@@ -281,7 +286,7 @@ describe('the cheat sheet', () => {
       ['Split beside', ['⌘D']],
       ['Split below', ['⌘⇧D']],
     ]);
-    expect(ids(cheatSheet('board', { extended: true, filter: '⌘⇧', isMac: true }))).toEqual(['move.allBoards', 'move.master', 'move.parkThought', 'move.closeWindow', 'make.askClaude', 'edit.redo', 'window.splitBelow', 'window.runGate', 'window.overview', 'window.openLinkBrowser']);
+    expect(ids(cheatSheet('board', { extended: true, filter: '⌘⇧', isMac: true }))).toEqual(['move.allBoards', 'move.master', 'move.parkThought', 'move.closeWindow', 'make.askClaude', 'edit.redo', 'tile.phoneHome', 'window.splitBelow', 'window.runGate', 'window.overview', 'window.openLinkBrowser']);
     expect(cheatSheet('board', { extended: true, filter: 'nothing like this' })).toEqual([]);
   });
 });

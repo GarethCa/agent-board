@@ -1,13 +1,14 @@
 import { ipcMain, type WebContents } from 'electron';
 import type { DaemonLink } from '@agent-board/daemon/client';
+import type { SimulatorInput } from '@agent-board/daemon/protocol';
 import { SIMULATOR_IPC } from '../preload/api';
 import { forwardEvents } from './broadcast';
 import { passthrough } from './passthrough';
 import { SimulatorHolds } from './simulator-holds';
 
 /**
- * The simulators IPC the preload's `simulators` API calls: Xcode's devices, booting and shutting them down, and the
- * windows' wants of their screens, each window's its own and let go of as it closes or reloads.
+ * The simulators IPC the preload's `simulators` API calls: Xcode's devices, booting and shutting them down, their input
+ * and screenshots, and the windows' wants of their screens, each window's its own and let go of as it closes or reloads.
  */
 export function registerSimulatorIpc(daemon: DaemonLink): void {
   forwardEvents(daemon, ['simulators.updated'], SIMULATOR_IPC.changed);
@@ -15,6 +16,9 @@ export function registerSimulatorIpc(daemon: DaemonLink): void {
   passthrough(daemon, SIMULATOR_IPC.list, 'simulators.list');
   passthrough(daemon, SIMULATOR_IPC.boot, 'simulators.boot', (udid: string) => ({ udid }));
   passthrough(daemon, SIMULATOR_IPC.shutdown, 'simulators.shutdown', (udid: string) => ({ udid }));
+  // The daemon checks the input; the renderer never opens the stream host's socket itself.
+  passthrough(daemon, SIMULATOR_IPC.input, 'simulators.input', (udid: string, input: SimulatorInput) => ({ udid, input }));
+  passthrough(daemon, SIMULATOR_IPC.screenshot, 'simulators.screenshot', (udid: string) => ({ udid }));
 
   const holds = new SimulatorHolds();
   const watched = new WeakSet<WebContents>();

@@ -1,0 +1,28 @@
+import type { DaemonLink } from '@agent-board/daemon/client';
+import type { DaemonMethods, IntakeGraph, IntakeItemStatus } from '@agent-board/daemon/protocol';
+import { INTAKE_IPC } from '../preload/api';
+import { forwardEvents } from './broadcast';
+import { passthrough, passthroughVoid } from './passthrough';
+
+/** The intake IPC the preload's `intake` API calls: a flow board reads its flows and their items, hears each change, and saves the user's edits. */
+export function registerIntakeIpc(daemon: DaemonLink): void {
+  forwardEvents(daemon, ['intake.updated'], INTAKE_IPC.changed);
+  forwardEvents(daemon, ['intake.item'], INTAKE_IPC.itemChanged);
+
+  passthrough(daemon, INTAKE_IPC.list, 'intake.list', (boardId: string) => ({ boardId }));
+  passthrough(daemon, INTAKE_IPC.get, 'intake.get', (id: string) => ({ id }));
+  passthrough(daemon, INTAKE_IPC.items, 'intake.items', (flowId: string, status?: IntakeItemStatus, limit?: number) => ({
+    flowId,
+    ...(status === undefined ? {} : { status }),
+    ...(limit === undefined ? {} : { limit }),
+  }));
+  // The daemon checks the change and saves it as the user's.
+  passthrough(daemon, INTAKE_IPC.save, 'intake.save', (change: DaemonMethods['intake.save']['params']) => change);
+  passthrough(daemon, INTAKE_IPC.keep, 'intake.keep', (id: string) => ({ id }));
+  passthroughVoid(daemon, INTAKE_IPC.discard, 'intake.discard', (id: string) => ({ id }));
+  passthrough(daemon, INTAKE_IPC.log, 'intake.log', (flowId: string, limit?: number) => ({ flowId, limit }));
+  // A replay does nothing and writes nothing: the sheet shows what a change would do before it is saved.
+  passthrough(daemon, INTAKE_IPC.replay, 'intake.replay', (flowId: string, graph: IntakeGraph, nodeId?: string) => ({ flowId, graph, ...(nodeId === undefined ? {} : { nodeId }) }));
+  passthrough(daemon, INTAKE_IPC.answers, 'intake.answers', (flowId: string, nodeId: string, limit?: number) => ({ flowId, nodeId, ...(limit === undefined ? {} : { limit }) }));
+  passthrough(daemon, INTAKE_IPC.sendNow, 'intake.sendNow', (itemId: string) => ({ itemId }));
+}

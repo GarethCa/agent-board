@@ -75,6 +75,8 @@ export async function pinRandomText(page: Page) {
     for (const element of document.querySelectorAll('.details-soft')) {
       for (const node of textNodes(element)) node.data = `~/.agent-board/worktrees/${node.data.split('/').at(-1)!.replace(/-[0-9a-f]{6}$/, '-000000')}`;
     }
+    // How long ago a ⌘K row's chat said the words it was found by: its label's last part, after who said them.
+    for (const element of document.querySelectorAll(".spotlight-field-label[data-field='chat']")) element.textContent = element.textContent!.replace(/ · [^·]+$/, ' · now');
     for (const element of document.querySelectorAll("[data-testid='daemon-details']")) element.textContent = 'Build 0000000 · daemon 0.0.0 · pid 1000 · schema v1';
     // An agent's sidebar: when it started (the page's status line), and its worktree's folder.
     for (const element of document.querySelectorAll("[data-testid='page-status-line']")) {

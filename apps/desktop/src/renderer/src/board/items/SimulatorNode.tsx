@@ -1,6 +1,6 @@
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, type NodeProps } from '@xyflow/react';
-import { Expand, Power, Smartphone, Trash2 } from 'lucide-react';
+import { Expand, FolderOpen, Power, Smartphone, Trash2 } from 'lucide-react';
 import { SIMULATOR_PILL_SIZE, SIMULATOR_TILE_MIN_SIZE, SIMULATOR_TILE_SIZE, type SimulatorDevice } from '@agent-board/daemon/protocol';
 import { useToast, type MenuEntry } from '../../ui';
 import { TileButton, TileMenu } from '../tile-parts';
@@ -12,6 +12,7 @@ import { FullScreen } from './FullScreen';
 import { SimulatorCardView, SimulatorPillView, SimulatorWell, type SimulatorCardActions } from './SimulatorCard';
 import { simulatorData, simulatorFace, simulatorItemData, simulatorsElsewhere, simulatorTile, wantsScreen, type SimulatorTileState } from './simulator-tile';
 import { useOnScreen, useSimulators } from './use-simulators';
+import { usePhone } from './use-phone';
 
 /**
  * Holds the device's screen while `wanted` (see `wantsScreen`), letting it go otherwise: the daemon streams a screen only
@@ -46,7 +47,8 @@ const nodeElement = (nodeId: string) => document.querySelector<HTMLElement>(`.re
  * An Xcode simulator on the board: its live screen in a tile, scaled to fit. Its screen streams only while the tile can
  * be seen: open, on the screen, in a shown window and on the board in view (another board unmounts it). With its device
  * shut down it offers a picker and Boot; while it boots, its steps. Its hover corner has Expand (full screen) and ⋯ (Shut
- * down, Pick another device, Remove), and it folds to a pill from its toolbar.
+ * down, Pick another device, Remove), and it folds to a pill from its toolbar. Clicking its live screen gives it the
+ * keyboard: then it takes taps, swipes and typing (see `usePhone`), and Esc gives the keyboard back to the board.
  */
 export const SimulatorNode = memo(function SimulatorNode({ id: nodeId, data, selected: picked, dragging, width, height }: NodeProps<ItemNodeType>) {
   const selected = useOnlySelected(picked);
@@ -108,6 +110,26 @@ export const SimulatorNode = memo(function SimulatorNode({ id: nodeId, data, sel
     [devices, failed, show, taken, udid],
   );
 
+  const saved = useCallback(
+    (path: string) =>
+      toast.show({
+        tone: 'success',
+        id: `simulator-shot-${item.id}`,
+        message: `Saved to ${path}`,
+        action: { label: 'Show in Finder', icon: <FolderOpen />, onClick: () => void window.agentBoard.sessions.revealFile(path).catch(failed('show the screenshot')) },
+      }),
+    [failed, item.id, toast],
+  );
+  const board = useCallback(() => nodeElement(nodeId), [nodeId]);
+  const phone = usePhone({
+    udid,
+    rotation: full ? 0 : (item.rotation ?? 0),
+    deviceHub: state.kind === 'live' && state.device.deviceHub === true,
+    board,
+    failed,
+    saved,
+  });
+
   const face = simulatorFace(state, deviceName);
   const { name } = face;
   const entries = useMemo<MenuEntry[]>(
@@ -154,12 +176,12 @@ export const SimulatorNode = memo(function SimulatorNode({ id: nodeId, data, sel
         <>
           {toolbar}
           {/* Full screen draws the screen in its place: one stream pulled, not two. */}
-          <SimulatorCardView state={state} deviceName={deviceName} actions={actions} corner={corner} screen={wanted && !full} />
+          <SimulatorCardView state={state} deviceName={deviceName} actions={actions} corner={corner} screen={wanted && !full} phone={phone} />
         </>
       )}
       {full && (
         <FullScreen className="simulator-full" testId="simulator-full" title={name} face={<Smartphone />} sub={face.foot} onClose={() => setFull(false)} object={() => nodeElement(nodeId)}>
-          <SimulatorWell state={state} actions={actions} screen={wanted} />
+          <SimulatorWell state={state} actions={actions} screen={wanted} phone={phone} />
         </FullScreen>
       )}
     </div>

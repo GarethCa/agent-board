@@ -77,10 +77,11 @@ export interface FakeGitHubPullRequest {
   /** The commit its head branch is at, which `gh pr merge --match-head-commit` must name; any commit when unset. */
   headRefOid?: string;
   /**
-   * The commits it holds, which `gh pr list --search <sha>` finds it by, as GitHub's search does; its `headRefOid` is
-   * one too.
+   * The commits it holds, oldest first, which `gh pr list --search <sha>` finds it by, as GitHub's search does; its
+   * `headRefOid` is one too, last. Each its sha, or its sha with its message's first line, when it was made and its
+   * author's login (`by`).
    */
-  commits?: string[];
+  commits?: (string | { oid: string; headline?: string; at?: string; by?: string })[];
   /** Who a review is requested of, as `gh pr list --json reviewRequests` gives it: none unless set. */
   reviewRequests?: { login?: string; slug?: string }[];
   /** GitHub's review decision: none unless set. */

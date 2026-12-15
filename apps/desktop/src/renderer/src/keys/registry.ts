@@ -68,6 +68,11 @@ export const KEYS = [
   { id: 'tile.full', label: 'Open a queue, a to-do list or steps in full', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', key: 'Enter', text: '↵' }] },
   { id: 'tile.rename', label: 'Rename (or click its name, then pause)', section: 'tile', scope: 'tile', status: 'today', keys: [{ key: 'F2', shift: 'any' }] },
   { id: 'tile.delete', label: 'Delete or close (asks first)', section: 'tile', scope: 'tile', status: 'today', keys: [{ text: '⌫' }] },
+  // A simulator's screen with the keyboard: taps and typing go to the phone, and these keys are the tile's.
+  { id: 'tile.phoneHome', label: 'Simulator: press Home', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', shift: true, key: 'h', text: 'H' }] },
+  { id: 'tile.phoneRotate', label: 'Simulator: rotate the phone', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', key: 'ArrowRight', text: '→' }] },
+  { id: 'tile.phoneScreenshot', label: 'Simulator: save a screenshot', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', key: 's', text: 'S' }] },
+  { id: 'tile.phoneLetGo', label: 'Simulator: give the keyboard back to the board', section: 'tile', scope: 'tile', status: 'new', keys: [{ key: 'Escape', text: 'esc' }] },
 
   // Getting round the board, and the keys that work anywhere.
   { id: 'move.spotlight', label: 'Jump to a session, zone or setting', section: 'move', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', code: 'KeyK', text: 'K' }] },

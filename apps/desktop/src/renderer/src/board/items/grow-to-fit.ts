@@ -1,6 +1,7 @@
 // Items that grow to fit their text (shapes, agent notes): taller as text is written, never cut off.
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import type { OnResizeEnd } from '@xyflow/react';
+import { restyleCount } from '../on-restyle';
 
 const watchFocus = (notify: () => void) => {
   window.addEventListener('focus', notify);
@@ -17,11 +18,15 @@ const watchFocus = (notify: () => void) => {
  */
 export const useWindowFocused = () => useSyncExternalStore(watchFocus, () => document.hasFocus());
 
+/** The page's restyles: a font loaded, a theme or design set, a style sheet added after an item was fitted. */
+const restyles = restyleCount();
+
 /**
  * Makes an item tall enough for its text, so what is written is never cut off. It only grows, unless it `shrinks`: an
  * item the user made taller keeps its height. `fits` measures the height its text needs, `height` tall, or 0 if it
  * can't; `deps` are what the text's wrapping depends on. Not while `paused`, as during a resize drag, which is the
- * user's to size (its end checks the fit). One that `shrinks` is made as tall as its text needs, shorter too.
+ * user's to size (its end checks the fit). One that `shrinks` is made as tall as its text needs, shorter too. It is
+ * measured again when the page restyles, as a font that loads late (or a theme with fonts of its own) wraps its text anew.
  */
 export function useGrowToFit(
   fits: (height: number) => number,
@@ -31,12 +36,13 @@ export function useGrowToFit(
   deps: unknown[],
   shrinks = false,
 ) {
+  const restyled = useSyncExternalStore(restyles.subscribe, restyles.snapshot, restyles.snapshot);
   useLayoutEffect(() => {
     if (paused) return;
     const needs = fits(height);
     // A pixel of slack: the two heights it is measured from are rounded.
     if (needs > height + 1 || (shrinks && needs > 0 && needs < height - 1)) grow(needs);
-  }, [height, paused, shrinks, ...deps]);
+  }, [height, paused, shrinks, restyled, ...deps]);
 }
 
 /**

@@ -2850,10 +2850,10 @@ describe("an agent tile's menu under Classic (M3): its first rows shaped by its 
   const paused: Agent = { ...galleryAgent('hibernated'), endedAt: AT };
   const asking: Agent = { ...galleryAgent('waiting'), ask: {} as Agent['ask'] };
 
-  it('leads a thinking agent with Watch it work and Interrupt, and drops Interrupt from Run', () => {
+  it('leads a thinking agent with Open session and Interrupt, and drops Interrupt from Run', () => {
     const entries = stateTileMenu(tileInput(running));
     expect(top(entries)).toEqual(['watch', 'interrupt']);
-    expect(row(entries, 'watch')).toMatchObject({ label: 'Watch it work', hint: 'Opens its session; changes nothing' });
+    expect(row(entries, 'watch')).toMatchObject({ label: 'Open session', hint: 'Opens its session; changes nothing' });
     expect(row(entries, 'interrupt')).toMatchObject({ disabled: false });
     expect(menuIds(sub(entries, 'run'))).not.toContain('interrupt');
   });

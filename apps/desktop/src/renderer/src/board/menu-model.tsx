@@ -685,7 +685,7 @@ function stateRows(input: AgentTileMenuInput, run: readonly ModelEntry[]): { row
   const just = (rows: ModelEntry[]) => ({ rows: rows.map(withTopHint), replaces: [] });
   switch (tileMenuState(input)) {
     case 'thinking':
-      return just([{ id: 'watch', label: 'Watch it work', icon: <Eye />, hint: 'Opens its session; changes nothing', onSelect: open }, ...rowsWithId(run, 'interrupt')]);
+      return just([{ id: 'watch', label: 'Open session', icon: <Eye />, hint: 'Opens its session; changes nothing', onSelect: open }, ...rowsWithId(run, 'interrupt')]);
     case 'needs-you':
       // Pause would put to sleep an agent that waits on you, so it is taken out of Run too.
       return { rows: nextStep(input), replaces: ['pause'] };

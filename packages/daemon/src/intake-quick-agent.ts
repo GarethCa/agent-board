@@ -9,8 +9,8 @@ import { join } from 'node:path';
 import { BOARD_SESSION_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV, BOARD_ZONE_ENV } from './board-env.ts';
 import { HOOK_TOKEN_ENV, HOOK_URL_ENV } from './hook-forwarder.ts';
 import type { IntakeDecider, IntakeDecision } from './intake-engine.ts';
-import { oneLine, quoted } from './intake-outcomes.ts';
-import { IntakeStepFailed } from './intake-step-failed.ts';
+import { oneLine, quoted } from './intake-text.ts';
+import { IntakeStepFailed, ranOutOfTime } from './intake-step-failed.ts';
 import { QUICK_AGENT_MODELS, QUICK_AGENT_CAPS, QUICK_AGENT_DEFAULTS, type QuickAgentModel, type IntakeDeciderNode, type IntakeItem } from './protocol.ts';
 
 export interface QuickAgentOptions {
@@ -224,7 +224,7 @@ function runOnce(path: string, args: string[], prompt: string, env: NodeJS.Proce
       reject(new IntakeStepFailed(why));
     };
     const onAbort = () => stop('the step was stopped');
-    const timer = setTimeout(() => stop(`it took longer than ${seconds(config.timeoutMs)}`), config.timeoutMs);
+    const timer = setTimeout(() => stop(ranOutOfTime(seconds(config.timeoutMs))), config.timeoutMs);
     signal.addEventListener('abort', onAbort, { once: true });
     if (signal.aborted) onAbort();
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {

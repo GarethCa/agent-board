@@ -1,6 +1,7 @@
 import type {
   HuddleWatchChange,
   SimulatorsState,
+  SimulatorInput,
   SimulatorStream,
   SimulatorsUpdatedEvent,
   Board,
@@ -57,6 +58,16 @@ import type {
   UsageUpdatedEvent,
   FlowCommandApproval,
   FlowEdge,
+  IntakeFlow,
+  IntakeGraph,
+  IntakeLogLine,
+  IntakeLimitState,
+  IntakeReplay,
+  IntakeStepAnswer,
+  IntakeItemEvent,
+  IntakeItemStatus,
+  IntakeItemSummary,
+  IntakeUpdatedEvent,
   FlowEdgeSent,
   FlowEdgeRemovedEvent,
   FlowEdgeUpdatedEvent,
@@ -106,6 +117,7 @@ import type {
   HuddleBoardPlace,
   TileMove,
   TranscriptChunk,
+  ChatSearchResult,
   ToolCheck,
   ShellRemovedEvent,
   ShellUpdatedEvent,
@@ -497,6 +509,8 @@ export const SIMULATOR_IPC = {
   shutdown: 'simulators:shutdown',
   stream: 'simulators:stream',
   release: 'simulators:release',
+  input: 'simulators:input',
+  screenshot: 'simulators:screenshot',
   changed: 'simulators:changed',
 } as const;
 
@@ -514,8 +528,63 @@ export interface SimulatorsApi {
    */
   stream(udid: string, holder: string): Promise<SimulatorStream>;
   release(udid: string, holder: string): Promise<void>;
+  /** Sends a tap, a swipe's step, a key, a scroll, a button or a rotation to a simulator whose screen is streaming. */
+  input(udid: string, input: SimulatorInput): Promise<void>;
+  /** Saves a PNG of a booted simulator's screen where the Simulator app saves its own, and says where it went. */
+  screenshot(udid: string): Promise<{ path: string }>;
   /** Calls `listener` with the simulators each time a device or its stream changes. Returns the unsubscribe function. */
   onChanged(listener: (change: SimulatorsUpdatedEvent) => void): () => void;
+}
+
+/** The intake flow IPC channels between the preload and main: a flow board reads its flows with them. */
+export const INTAKE_IPC = {
+  list: 'intake:list',
+  get: 'intake:get',
+  items: 'intake:items',
+  save: 'intake:save',
+  keep: 'intake:keep',
+  discard: 'intake:discard',
+  log: 'intake:log',
+  replay: 'intake:replay',
+  answers: 'intake:answers',
+  sendNow: 'intake:sendNow',
+  /** main → renderer: `(IntakeUpdatedEvent)` when a flow is saved, paused, resumed or deleted. */
+  changed: 'intake:changed',
+  /** main → renderer: `(IntakeItemEvent)` when an item comes into a flow, starts its steps, or ends. */
+  itemChanged: 'intake:itemChanged',
+} as const;
+
+export interface IntakeApi {
+  /** The flows on a flow board, oldest first. */
+  list(boardId: string): Promise<{ flows: IntakeFlow[] }>;
+  /** A flow, with its limits as they stand: who holds a slot, who waits. */
+  get(id: string): Promise<IntakeFlow & { limits: IntakeLimitState[] }>;
+  /** A flow's items, newest first; only those with `status` when given, and at most `limit` (the daemon's own cap when not). */
+  items(flowId: string, status?: IntakeItemStatus, limit?: number): Promise<{ items: IntakeItemSummary[] }>;
+  /**
+   * Saves a flow as the user: a new version of flow `id` made to `baseVersion` (refused when someone saved after it), or
+   * a new flow on board `boardId` when `id` is left out.
+   */
+  save(change: { id: string; baseVersion: number; name: string; graph: IntakeGraph } | { boardId: string; name: string; graph: IntakeGraph }): Promise<IntakeFlow>;
+  /** Keeps a draft an agent made: it goes live. */
+  keep(id: string): Promise<IntakeFlow>;
+  /** Discards a draft an agent made. */
+  discard(id: string): Promise<void>;
+  /** A flow's log, newest first: who made, saved and kept each version among it. */
+  log(flowId: string, limit?: number): Promise<{ lines: IntakeLogLine[] }>;
+  /**
+   * Runs a change to a flow on its last items, nothing done: those it would send elsewhere, and with `nodeId` how many
+   * each answer of that step gets.
+   */
+  replay(flowId: string, graph: IntakeGraph, nodeId?: string): Promise<IntakeReplay>;
+  /** A step's last answers, newest first; at most `limit` (the daemon's own cap when not). */
+  answers(flowId: string, nodeId: string, limit?: number): Promise<{ answers: IntakeStepAnswer[] }>;
+  /** Lets an item waiting at a limit through it now, once, though the limit is full. */
+  sendNow(itemId: string): Promise<null>;
+  /** Calls `listener` whenever a flow is saved, paused, resumed or deleted. Returns the unsubscribe function. */
+  onChanged(listener: (event: IntakeUpdatedEvent) => void): () => void;
+  /** Calls `listener` whenever an item comes into a flow, starts its steps, or ends. Returns the unsubscribe function. */
+  onItem(listener: (event: IntakeItemEvent) => void): () => void;
 }
 
 /** The flow edge IPC channels between the preload and main. */
@@ -1089,6 +1158,8 @@ export const AGENT_IPC = {
   askSelection: 'agent:askSelection',
   startMaster: 'agent:startMaster',
   transcript: 'agent:transcript',
+  searchChats: 'agent:searchChats',
+  clearChatIndex: 'agent:clearChatIndex',
   subagentTranscript: 'agent:subagentTranscript',
   interrupt: 'agent:interrupt',
   continueOnCredits: 'agent:continueOnCredits',
@@ -1180,6 +1251,10 @@ export interface AgentsApi {
   startMaster(params: StartMasterParams): Promise<Agent>;
   /** Its conversation from its transcript, from entry `since` of `generation` on. */
   transcript(sessionId: string, since: number, generation?: number): Promise<TranscriptChunk>;
+  /** The agents whose conversations match `query`, each with its latest matches as snippets (`chats.search`). */
+  searchChats(query: string): Promise<ChatSearchResult>;
+  /** Empties the index of conversations ⌘K searches, read again while Settings keeps it on (`chats.clearIndex`). */
+  clearChatIndex(): Promise<void>;
   /** A Claude subagent's conversation, started by the agent's call `toolUseId`. */
   subagentTranscript(sessionId: string, toolUseId: string, agentId?: string): Promise<TranscriptChunk>;
   /** Interrupts the agent's turn, as Ctrl-C in its terminal would; resolves with it idle at its prompt. */
@@ -1941,6 +2016,7 @@ export interface AgentBoardApi {
   items: ItemsApi;
   connectors: ConnectorsApi;
   flowEdges: FlowEdgesApi;
+  intake: IntakeApi;
   simulators: SimulatorsApi;
   reviews: ReviewsApi;
   pullRequests: PullRequestsApi;
@@ -2035,6 +2111,9 @@ export const CAPTURE_READS: ReadonlySet<string> = new Set([
   CONNECTOR_IPC.list,
   FLOW_EDGE_IPC.list,
   FLOW_EDGE_IPC.settings,
+  INTAKE_IPC.list,
+  INTAKE_IPC.get,
+  INTAKE_IPC.items,
   REVIEW_IPC.list,
   GATE_IPC.list,
   GATE_IPC.status,

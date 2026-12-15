@@ -1,0 +1,114 @@
+// What a flow board's steps say on their cards: a rule's tests, a quick agent's model and caps, a function's job, a
+// limit's counts and a source's origin. Read from each step's config as saved; a config it can't read says less, never throws.
+import { QUICK_AGENT_DEFAULTS, type IntakeDeciderNode, type IntakeLimitConfig, type IntakeSource, type IntakeSourceKind } from '@agent-board/daemon/protocol';
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const strings = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []);
+
+/** The words for each way a rule tests a field, as the item's trail says them. */
+export const TEST_WORDS: Record<string, string> = {
+  is: 'is',
+  isAnyOf: 'is any of',
+  has: 'has',
+  hasAnyOf: 'has any of',
+  matches: 'matches',
+  endsWith: 'ends with',
+  exists: 'is given',
+};
+
+/** A condition as a line: `labels has bug`, tests joined by and or or. */
+function conditionText(raw: unknown): string {
+  if (!isObject(raw)) return '?';
+  if (Array.isArray(raw.all)) return raw.all.map(conditionText).join(' and ');
+  if (Array.isArray(raw.any)) return raw.any.map(conditionText).join(' or ');
+  if (typeof raw.field !== 'string' || typeof raw.test !== 'string' || !(raw.test in TEST_WORDS)) return '?';
+  const value = raw.test === 'exists' ? '' : ` ${strings(raw.value).join(', ')}`;
+  return `${raw.field} ${raw.not === true ? 'not ' : ''}${TEST_WORDS[raw.test]}${value}`;
+}
+
+/** A rule's answers in the order it tries them, each with the test that gives it, and last where everything else goes. */
+export function ruleLines(rule: IntakeDeciderNode): { answer: string; text: string }[] {
+  const { answers, otherwise } = rule.config;
+  if (!Array.isArray(answers)) return [];
+  const lines = answers.filter(isObject).flatMap((each) => (typeof each.answer === 'string' ? [{ answer: each.answer, text: conditionText(each.when) }] : []));
+  return typeof otherwise === 'string' ? [...lines, { answer: otherwise, text: 'otherwise' }] : lines;
+}
+
+/** A cap in dollars as the card says it: cents under a dollar. */
+function costCap(dollars: number): string {
+  if (dollars < 1) return `≤ ${Math.round(dollars * 100)}¢`;
+  return `≤ $${Number.isInteger(dollars) ? dollars : dollars.toFixed(2)}`;
+}
+
+/** The model a quick agent asks, its cost cap an item and its time limit, its defaults where the step sets none. */
+export function quickAgentChips(step: IntakeDeciderNode): string[] {
+  const { model, maxCost, timeoutSeconds } = step.config;
+  const seconds = typeof timeoutSeconds === 'number' ? timeoutSeconds : QUICK_AGENT_DEFAULTS.timeoutSeconds;
+  return [
+    typeof model === 'string' ? model : QUICK_AGENT_DEFAULTS.model,
+    costCap(typeof maxCost === 'number' ? maxCost : QUICK_AGENT_DEFAULTS.maxCost),
+    seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`,
+  ];
+}
+
+/** The answers a quick agent may give, its defaults where the step sets none. */
+export function quickAgentAnswers(step: IntakeDeciderNode): string[] {
+  const answers = strings(step.config.answers);
+  return answers.length > 0 ? answers : [...QUICK_AGENT_DEFAULTS.answers];
+}
+
+/** What each built-in function does, in a line. */
+const BUILTIN_LINES: Record<string, string> = {
+  looksLikeInstructions: 'Looks for instructions to an agent',
+  dedupe: 'Drops repeats',
+  rateWindow: 'Counts items in a window',
+  lookupTable: 'Looks a field up in a table',
+  jsonPathMatch: 'Matches a field by its path',
+  textMatch: 'Matches words in the text',
+};
+
+/** A function step's job: its built-in's, else just that it is code. */
+export function functionLine(step: IntakeDeciderNode): string {
+  const { builtin } = step.config;
+  return typeof builtin === 'string' ? (BUILTIN_LINES[builtin] ?? 'Function') : 'Function';
+}
+
+export const SOURCE_NAMES: Record<IntakeSourceKind, string> = {
+  webhook: 'Webhook',
+  github: 'GitHub',
+  linear: 'Linear',
+  slack: 'Slack',
+  incidentio: 'incident.io',
+  prChangesRequested: 'Changes requested',
+  prNewPush: 'New push',
+};
+
+/** The pull requests a pull request source watches when its config names no repos. */
+const PULL_REQUESTS_WATCHED: Partial<Record<IntakeSourceKind, string>> = {
+  prChangesRequested: 'your agents’ pull requests',
+  prNewPush: 'pull requests your agents reviewed',
+};
+
+/** Where a source takes its items from: its kind, the repos, teams or pull requests it polls and how often. */
+export function sourceLine(source: IntakeSource): string {
+  const watched = PULL_REQUESTS_WATCHED[source.kind];
+  const polled = source.kind === 'github' || watched !== undefined ? strings(source.config.repos) : source.kind === 'linear' ? strings(source.config.teams) : null;
+  if (polled === null) return SOURCE_NAMES[source.kind];
+  const what = polled.length > 0 ? [polled.join(', ')] : watched === undefined ? [] : [watched];
+  return [SOURCE_NAMES[source.kind], ...what, 'every min'].join(' · ');
+}
+
+/** What frees a limit's slot, as its card says it. */
+const FREES_WORDS: Record<string, string> = {
+  finished: 'Frees as its agent finishes',
+  huddleClosed: 'Frees as its huddle closes',
+  turnEnded: 'Frees as its agent’s turn ends',
+};
+
+/** A limit's counts on one line, `6 at a time · 3 an hour`, and what frees a slot on the next. */
+export function limitLines(config: IntakeLimitConfig): { counts: string; frees: string } {
+  const count = (value: unknown, words: string) => (typeof value === 'number' ? [`${value} ${words}`] : []);
+  const counts = [...count(config.atATime, 'at a time'), ...count(config.perHour, 'an hour'), ...count(config.perDay, 'a day')];
+  const frees = typeof config.freesWhen === 'string' && config.freesWhen in FREES_WORDS ? config.freesWhen : 'finished';
+  return { counts: counts.length === 0 ? 'No limit set' : counts.join(' · '), frees: FREES_WORDS[frees]! };
+}

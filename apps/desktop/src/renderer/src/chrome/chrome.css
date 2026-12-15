@@ -423,6 +423,13 @@
   height: var(--icon-xs);
 }
 
+/* A flow board's row: how many items wait at its Your OK, in the approval's orange, before its Flow board tag. */
+.board-menu-held {
+  color: var(--warning-ink);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
 /* The top bar's Paused pill, after the board's name: the stopped tone, as a paused agent's resume waits. */
 .board-menu-paused-pill {
   border-radius: var(--radius-pill);
@@ -1657,6 +1664,21 @@
 .spotlight-field-label[data-field='desc'] {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent-ink);
+}
+
+.spotlight-field-label[data-field='chat'] {
+  background: color-mix(in srgb, var(--spotlight-chat) 14%, transparent);
+  color: var(--spotlight-chat);
+}
+
+/* Which of a row's conversation matches shows, of how many: ⇥ steps to the next. */
+.spotlight-hit-count {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
 }
 
 /* The board a row of another board is on: its name, tinted its colour. */
@@ -3098,6 +3120,11 @@
   padding: var(--space-2);
 }
 
+/* The map's own drawing keeps its padding inside the card, so a tall one (a flow board's lanes) isn't cut off at the bottom. */
+.boards-home-map > svg {
+  box-sizing: border-box;
+}
+
 .boards-home-map-zone {
   fill: color-mix(in srgb, var(--zone-color) var(--zone-fill-mix), transparent);
   stroke: color-mix(in srgb, var(--zone-color) var(--zone-edge-mix), transparent);
@@ -3345,4 +3372,16 @@
   50% {
     box-shadow: var(--shadow-pulse);
   }
+}
+
+/* A flow board's small map: each flow a lane in its colour, with a line through its steps; a paused flow's lane dashed. */
+.boards-home-map-line {
+  fill: none;
+  stroke: var(--board-map-tile-edge);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.boards-home-map-flow[data-paused='true'] .boards-home-map-zone {
+  stroke-dasharray: 4 3;
 }

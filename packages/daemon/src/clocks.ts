@@ -11,6 +11,7 @@ import {
   MAX_STICKY_TEXT,
   CLOCK_CONVERSATIONS,
   CLOCK_MODES,
+  isDay,
   MAX_CLOCK_WHY,
   clockMode,
   roleLabel,
@@ -48,6 +49,7 @@ import { clockFlagStep, cronWords, heldFlagReason, sinceWords, stuckFlagReason }
 import { createScheduleHost, type FiringClock, type Fired, type OpenRun, type RunPatch, type ScheduleHost } from './schedules.ts';
 import { clockName, markClock, withOwnMark } from './sender-marker.ts';
 import { cutText } from './text-words.ts';
+import { dayOf, watchOffDates } from './clock-off-dates.ts';
 import { isObject } from './json.ts';
 import { asksSomething } from './hook-states.ts';
 import { AGENT_TILE_SIZE, type Point, type Size } from './board-layout.ts';
@@ -138,6 +140,8 @@ export interface ClockHostOptions {
   templates?: { dataOf(ref: string): ClockTemplateData };
   /** What an only-if script runs (`commandPlan`), and how it runs: a shell of the daemon's own by default. */
   scripts?: { plan(command: string, cwd: string): Promise<FlowCommandPlan>; run(command: string, cwd: string, timeoutMs: number): Promise<RunResult> };
+  /** Puts `text` on the agent's to-do list for the user: a clock's off-until day has come. */
+  remind?(sessionId: string, text: string): Promise<void>;
 }
 
 export interface ClockHost {
@@ -326,6 +330,24 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
   /** The agent each clock messages now, null for none: one it no longer does is told so as it changes. */
   const joinedOf = (clockId: string): string | null => clockOf(clockId)?.data.agent ?? null;
   const joinedAgents = new Map<string, string>();
+  const offDates = watchOffDates({
+    clock: options.clock,
+    clocks: () => (selectClocks.all() as { id: string }[]).flatMap(({ id }) => {
+      const data = clockOf(id)?.data;
+      return data === undefined ? [] : [{ id, data }];
+    }),
+    hasAgent: (sessionId) => agents.get(sessionId) !== undefined,
+    remind: async (sessionId, text) => {
+      if (options.remind === undefined) throw new Error('no to-do lists here');
+      await options.remind(sessionId, text);
+    },
+    reminded: async (clockId, at) => {
+      const offUntil = clockOf(clockId)?.data.offUntil;
+      if (offUntil == null) return;
+      await call('item.update', { id: clockId, data: { offUntil: { ...offUntil, remindedAt: at } } });
+    },
+    log,
+  });
   for (const { id } of selectClocks.all() as { id: string }[]) {
     const joined = joinedOf(id);
     if (joined !== null) joinedAgents.set(id, joined);
@@ -718,6 +740,12 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     const after = optionalStringParam(p, 'after');
     if (after !== undefined && !(CLOCK_MODES as readonly string[]).includes(after)) throw invalidParams(`after must be one of ${CLOCK_MODES.join(', ')}`);
     const stop = optionalBooleanParam(p, 'stop') === true;
+    const until = optionalStringParam(p, 'until');
+    if (until !== undefined) {
+      if (!stop) throw invalidParams('until is for stop: the day it stays off until');
+      if (!isDay(until)) throw invalidParams('until must be a day as YYYY-MM-DD');
+      if (until <= dayOf(options.clock.now())) throw invalidParams(`until must be after today, ${dayOf(options.clock.now())}`);
+    }
     const startsFresh = conversationParam(p);
     if (stop && (after !== undefined || startsFresh !== undefined)) throw invalidParams('give stop alone, or after and conversation');
     if (!stop && after === undefined && startsFresh === undefined) throw invalidParams('give after, conversation or stop');
@@ -739,7 +767,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     const run = schedules.runOf(me.sessionId);
     const runId = run?.clockId === clockId ? run.runId : null;
     let patch: Partial<ClockData>;
-    if (stop) patch = { enabled: false, stoppedBy: mark };
+    if (stop) patch = { enabled: false, stoppedBy: mark, offUntil: until === undefined ? null : { date: until, remindedAt: null } };
     else if (after === undefined) patch = { startsFresh, modeSetBy: mark };
     else if (after === 'close') {
       if (item.zoneId === null) throw invalidParams('your clock is not in a zone, so it has nowhere to start a fresh agent');
@@ -748,10 +776,11 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     } else patch = { ...withClockMode(after as ClockMode), agent: me.sessionId, ...(startsFresh === undefined ? {} : { startsFresh }), modeSetBy: mark };
     const clock = await call('item.update', { id: clockId, data: patch });
     // How each run wakes it is no mode: the clock's history keeps the changes of mode alone.
-    if (stop || after !== undefined) schedules.recordChange(clockId, { runId, at, sessionId: me.sessionId, agentName: me.name, change: stop ? 'stop' : 'mode', value: stop ? null : after!, why });
+    if (stop || after !== undefined) schedules.recordChange(clockId, { runId, at, sessionId: me.sessionId, agentName: me.name, change: stop ? 'stop' : 'mode', value: stop ? (until ?? null) : after!, why });
     const conversation = startsFresh === undefined ? '' : startsFresh ? ', starting you fresh each run' : ', carrying on your conversation each run';
-    log(`clock ${clockId}: ${me.name} ${stop ? 'turned it off' : after === undefined ? `set it to ${startsFresh === true ? 'start it fresh' : 'carry on'}` : `set it to ${after}`}: ${why}`);
+    log(`clock ${clockId}: ${me.name} ${stop ? `turned it off${until === undefined ? '' : ` until ${until}`}` : after === undefined ? `set it to ${startsFresh === true ? 'start it fresh' : 'carry on'}` : `set it to ${after}`}: ${why}`);
     if (!stop && after === undefined) return { clock, said: startsFresh === true ? 'Your clock now starts you in a new conversation each run.' : 'Your clock now carries on your conversation each run.' };
+    if (stop && until !== undefined) return { clock, said: `Your clock is off until ${until}. That day the user is reminded of it; only they turn it on again.` };
     const said = selfSaid(clockId, stop ? 'stop' : (after as ClockMode), runId !== null && !run!.fresh);
     return { clock, said: conversation === '' || after === 'close' ? said : `${said} It wakes you in ${startsFresh === true ? 'a new conversation' : 'the conversation you had'}.` };
   };
@@ -899,6 +928,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
       if (event.type === 'item.updated' && event.item.kind === 'clock') {
         schedules.replan(event.item.id);
         dropClockFlag(event.item.id);
+        offDates.check();
       } else if (event.type === 'item.removed') {
         schedules.replan(event.id);
         dropClockFlag(event.id);
@@ -914,6 +944,8 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     turnCut,
 
     resumeRuns() {
+      // The agents are there to keep a to-do now: a day that came while the daemon was stopped reminds at once.
+      offDates.check();
       const clocksOwn = new Set<string>();
       // A run with its result kept is done; one whose agent the app stopped says so, and closes it as its clock says; one whose agent never started, or
       // has ended or gone since, fails; one whose agent is still at work carries on.
@@ -960,6 +992,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
 
     close: () => {
       schedules.close();
+      offDates.close();
       shell?.stop();
     },
   };

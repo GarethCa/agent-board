@@ -49,6 +49,8 @@ export function registerAgentIpc(daemon: DaemonLink, dataDir: string): void {
   });
   passthrough(daemon, AGENT_IPC.askSelection, 'selection.ask', (params: AskSelectionParams) => params);
   passthrough(daemon, AGENT_IPC.startMaster, 'master.start', (params: StartMasterParams) => params);
+  passthrough(daemon, AGENT_IPC.searchChats, 'chats.search', (query: string) => ({ query }));
+  passthroughVoid(daemon, AGENT_IPC.clearChatIndex, 'chats.clearIndex');
   passthrough(daemon, AGENT_IPC.transcript, 'agent.transcript', (sessionId: string, since: number, generation?: number) => ({ sessionId, since, generation }));
   passthrough(daemon, AGENT_IPC.subagentTranscript, 'agent.subagentTranscript', (sessionId: string, toolUseId: string, agentId?: string) => ({ sessionId, toolUseId, agentId }));
   passthrough(daemon, AGENT_IPC.interrupt, 'agent.interrupt', (sessionId: string) => ({ sessionId }));

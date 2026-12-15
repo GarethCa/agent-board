@@ -1,4 +1,4 @@
-import { DEFAULT_ZONE_SIZE, MAX_BOARD_NAME, ZONE_COLORS, type Board, type CreateBoardParams, type NewZoneParams, type Zone } from '@agent-board/daemon/protocol';
+import { DEFAULT_ZONE_SIZE, MAX_BOARD_NAME, ZONE_COLORS, type Board, type BoardKind, type CreateBoardParams, type NewZoneParams, type Zone } from '@agent-board/daemon/protocol';
 import type { AddFolderResult } from '../../../preload/api';
 import { iconFits, placeFromFolder, repoName } from './boards-menu';
 
@@ -7,6 +7,8 @@ export type NewBoardStart = { kind: 'empty' } | { kind: 'prefab'; prefab: string
 
 /** The New board dialog while it is open. */
 export interface NewBoardDraft {
+  /** A board, or a flow board: one that holds intake flows only, with no repo, zone or crew. */
+  kind: BoardKind;
   name: string;
   /** Whether the user typed the name: until then it follows the repo picked. */
   named: boolean;
@@ -30,9 +32,9 @@ export function suggestedColor(boards: readonly Pick<Board, 'color'>[]): string 
   return best;
 }
 
-/** A fresh draft: no name or repo, empty, in the suggested colour. */
-export function newBoardDraft(boards: readonly Pick<Board, 'color'>[]): NewBoardDraft {
-  return { name: '', named: false, icon: '', color: suggestedColor(boards), place: null, start: { kind: 'empty' } };
+/** A fresh draft of a board of `kind`: no name or repo, empty, in the suggested colour. */
+export function newBoardDraft(boards: readonly Pick<Board, 'color'>[], kind: BoardKind = 'board'): NewBoardDraft {
+  return { kind, name: '', named: false, icon: '', color: suggestedColor(boards), place: null, start: { kind: 'empty' } };
 }
 
 /** The draft with a folder picked (or none): the name follows it, unless the user typed one. */
@@ -60,7 +62,8 @@ export function createParams(draft: NewBoardDraft): CreateBoardParams {
   const params: CreateBoardParams = { name: draft.name.trim(), color: draft.color };
   const icon = draft.icon.trim();
   if (icon !== '') params.icon = icon;
-  if (draft.place !== null) Object.assign(params, placeFromFolder(draft.place));
+  if (draft.kind === 'flow') params.kind = 'flow';
+  else if (draft.place !== null) Object.assign(params, placeFromFolder(draft.place));
   return params;
 }
 
@@ -92,14 +95,16 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 /**
  * Makes the board, then its first zone, then shows it. With a repo the zone is the repo's; with none, a crew prefab
  * still gets a zone with no folder, as a crew starts in a zone; empty with no repo, there is none. The zone is made
- * before the switch so the board opens fitted to it.
+ * before the switch so the board opens fitted to it. A flow board holds no zone, so it gets none.
  */
 export async function makeBoard(api: NewBoardApi, draft: NewBoardDraft): Promise<MadeBoard> {
   const board = await api.boards.create(createParams(draft));
   const made: MadeBoard = { board };
   const at = { ...NEW_BOARD_ZONE_AT, boardId: board.id };
   try {
-    if (draft.place !== null) {
+    if (draft.kind === 'flow') {
+      // Nothing to make: its flows are made on it.
+    } else if (draft.place !== null) {
       const added = await api.zones.addFolder(draft.place.path, at);
       if (added.status === 'added') made.zone = added.zone;
       else made.zoneProblem = added.message;

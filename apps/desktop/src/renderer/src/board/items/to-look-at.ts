@@ -30,7 +30,7 @@ export function itemKind(job: Pick<QueueJob, 'link'>): ItemKind {
 /**
  * The Needs-you rows a user's queue shows: those of its zone's agents, or every one for a queue loose on the board.
  * Only what agents ask of the user: an agent that just ended its turn is never one, whatever Needs you shows. Every
- * count of the queue (its card, its folded icon, the Captain's row, Go through) reads these rows.
+ * count of the queue (its card, its folded icon, the Captain's row, Review) reads these rows.
  */
 export const needsInScope = (entries: readonly NeedsYouEntry[], zoneId: string | null): NeedsYouEntry[] =>
   entries.filter((entry) => isAsk(entry) && (zoneId === null || entry.agent.zoneId === zoneId));

@@ -15,6 +15,7 @@ import { BoardDot } from './BoardDot';
 import { BoardsSection } from './BoardsSection';
 import { useBoardActions } from './board-entries';
 import { repoName } from './boards-menu';
+import type { FlowBoardSummary } from '../flowboard/flow-board-data';
 
 /** The board menu's search box: its label and placeholder, which the gallery draws too. */
 export const BOARD_MENU_SEARCH = 'Search boards, zones, agents';
@@ -65,6 +66,10 @@ export interface BoardMenuProps {
   onDeleteBoard(board: Board): void;
   /** Makes a new board, shows it, and opens its settings. */
   onNewBoard(): void;
+  /** Makes a new flow board and shows it. */
+  onNewFlowBoard(): void;
+  /** Each flow board's flows and what waits at its Your OK, by id. */
+  flowBoards?: ReadonlyMap<string, FlowBoardSummary>;
   /** Opens the Boards home, with every board; the app's mark opens it too. */
   onBoardsHome(): void;
   /** The board's name pulses softly, once: the one-time hint that there can be more than one board is up. */
@@ -79,7 +84,7 @@ export interface BoardMenuProps {
  * panel with the zones, the agents and shells, and a Settings… row that opens the Settings window. Its search field
  * (⌘\ opens the menu on it) narrows the zones and agents by name; Find opens the ⌘K switcher.
  */
-export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpenBoard, zones, agents, shells, onJump, onAddZone, onArrangeBoard, onCrewLibrary, onOpenAgent, onOpenShell, onGettingStarted, onFind, onSettings, onBoardSettings, onPauseBoard, onDeleteBoard, onNewBoard, onBoardsHome, pulse = false, renameAsked = 0 }: BoardMenuProps) {
+export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpenBoard, zones, agents, shells, onJump, onAddZone, onArrangeBoard, onCrewLibrary, onOpenAgent, onOpenShell, onGettingStarted, onFind, onSettings, onBoardSettings, onPauseBoard, onDeleteBoard, onNewBoard, onNewFlowBoard, flowBoards, onBoardsHome, pulse = false, renameAsked = 0 }: BoardMenuProps) {
   const [filter, setFilter] = useState('');
   // A rename that fails says so in a toast, as mute and reorder do; the name's tooltip still has it too.
   const { rename, mute, reorder } = useBoardActions();
@@ -139,6 +144,7 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
           current={board}
           search={filter}
           counts={needsYou}
+          flowBoards={flowBoards}
           onOpen={(picked) => {
             close();
             if (picked.id !== board?.id) onOpenBoard(picked);
@@ -162,70 +168,76 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
             closeHandingOn();
             onNewBoard();
           }}
+          onNewFlow={() => {
+            closeHandingOn();
+            onNewFlowBoard();
+          }}
           onAllBoards={() => {
             close();
             onBoardsHome();
           }}
         />
-        <Section
-          label="Zones"
-          meta={zones === undefined ? undefined : zones.length === 0 ? 'None' : String(zones.length)}
-          open={zonesForcedOpen || zonesOpen}
-          onOpenChange={(next) => !zonesForcedOpen && setZonesOpen(next)}
-        >
-          {shownZones !== undefined && shownZones.length > 0 ? (
-            <ul className="board-menu-list">
-              {shownZones.map((zone) => {
-                const count = agents.filter((agent) => agent.zoneId === zone.id).length;
-                return (
-                  <li key={zone.id}>
-                    <Tooltip content="Show it on the board">
-                      <PanelRow
-                        as="button"
-                        mark={<span className="board-menu-swatch" style={{ '--zone-color': zone.color } as CSSProperties} aria-hidden />}
-                        name={zone.name}
-                        end={count === 1 ? '1 agent' : `${count} agents`}
-                        quietEnd
-                        onClick={() => {
-                          close();
-                          onJump(zone);
-                        }}
-                      />
-                    </Tooltip>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <EmptyState framed={false} title={zones?.length ? 'No zones match' : 'No zones yet'} />
-          )}
-          <div className="board-menu-actions">
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<Plus />}
-              onClick={() => {
-                closeHandingOn();
-                onAddZone();
-              }}
-            >
-              Add a zone
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<LayoutDashboard />}
-              disabled={zones === undefined}
-              tooltip={`Zones in rows, loose tiles below; nothing inside a zone moves${isActive(binding('edit.arrangeBoard')) ? `  ${keyText('edit.arrangeBoard')}` : ''}`}
-              onClick={() => {
-                close();
-                onArrangeBoard();
-              }}
-            >
-              Arrange the board
-            </Button>
-          </div>
-        </Section>
+        {board?.kind !== 'flow' && (
+          <Section
+            label="Zones"
+            meta={zones === undefined ? undefined : zones.length === 0 ? 'None' : String(zones.length)}
+            open={zonesForcedOpen || zonesOpen}
+            onOpenChange={(next) => !zonesForcedOpen && setZonesOpen(next)}
+          >
+            {shownZones !== undefined && shownZones.length > 0 ? (
+              <ul className="board-menu-list">
+                {shownZones.map((zone) => {
+                  const count = agents.filter((agent) => agent.zoneId === zone.id).length;
+                  return (
+                    <li key={zone.id}>
+                      <Tooltip content="Show it on the board">
+                        <PanelRow
+                          as="button"
+                          mark={<span className="board-menu-swatch" style={{ '--zone-color': zone.color } as CSSProperties} aria-hidden />}
+                          name={zone.name}
+                          end={count === 1 ? '1 agent' : `${count} agents`}
+                          quietEnd
+                          onClick={() => {
+                            close();
+                            onJump(zone);
+                          }}
+                        />
+                      </Tooltip>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <EmptyState framed={false} title={zones?.length ? 'No zones match' : 'No zones yet'} />
+            )}
+            <div className="board-menu-actions">
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Plus />}
+                onClick={() => {
+                  closeHandingOn();
+                  onAddZone();
+                }}
+              >
+                Add a zone
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<LayoutDashboard />}
+                disabled={zones === undefined}
+                tooltip={`Zones in rows, loose tiles below; nothing inside a zone moves${isActive(binding('edit.arrangeBoard')) ? `  ${keyText('edit.arrangeBoard')}` : ''}`}
+                onClick={() => {
+                  close();
+                  onArrangeBoard();
+                }}
+              >
+                Arrange the board
+              </Button>
+            </div>
+          </Section>
+        )}
         <Sessions agents={agents} shells={shells} filter={filter} open={wanted !== '' || sessionsOpen} onOpenChange={(next) => wanted === '' && setSessionsOpen(next)} onPicked={close} onOpenAgent={onOpenAgent} onOpenShell={onOpenShell} />
         <div className="board-menu-actions board-menu-crews">
           <Button

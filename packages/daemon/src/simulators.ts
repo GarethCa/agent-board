@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process';
+import { closeSync, openSync, unlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import {
   SIMULATOR_BUTTONS,
   SIMULATOR_ERROR,
@@ -7,6 +10,7 @@ import {
   type SimulatorDevice,
   type SimulatorDeviceState,
   type SimulatorInput,
+  type SimulatorOrientation,
   type SimulatorsState,
   type SimulatorsUpdatedEvent,
   type SimulatorStream,
@@ -43,6 +47,8 @@ export interface SimulatorsOptions {
   hostEnv?: Record<string, string>;
   /** How long input waits for the simulator's screen to have a size. */
   inputReadyMs?: number;
+  /** Where screenshots go: by default where the Simulator app saves its own, else the Desktop. */
+  screenshotFolder?: string;
   log?: (line: string) => void;
 }
 
@@ -53,6 +59,8 @@ const NO_SIMCTL = /unable to find utility|xcode-select: error|CommandLineTools/;
 const INPUT_READY_MS = 10_000;
 const CONFIG_POLL_MS = 100;
 const DEVICE_HUB_FLAG = 'com.apple.coredevice.dtuhidd.active';
+const DEFAULTS = '/usr/bin/defaults';
+const SCREENSHOT_MS = 15_000;
 
 type Change = 'boot' | 'shutdown';
 
@@ -79,6 +87,10 @@ interface SimctlDevice {
 interface InputChannel {
   readonly port: number;
   send(frame: Uint8Array<ArrayBuffer>): Promise<void>;
+  /** The orientation a quarter turn clockwise from the one last sent, or, before any, from the one the host's `config` reports. */
+  turnedRight(): Promise<SimulatorOrientation>;
+  /** Notes that the phone was turned to `orientation`. */
+  rotated(orientation: SimulatorOrientation): void;
   close(): void;
 }
 
@@ -241,6 +253,13 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
     }
   };
 
+  /** Where the Simulator app saves its screenshots (its "Save to" setting), else the Desktop. */
+  const screenshotFolder = async (): Promise<string> => {
+    if (options.screenshotFolder !== undefined) return options.screenshotFolder;
+    const read = await run(DEFAULTS, ['read', 'com.apple.iphonesimulator', 'ScreenShotSaveLocation'], 5_000);
+    return screenshotsIn(read.ok ? read.stdout.trim() : '', homedir());
+  };
+
   const isHeld = (udid: string, connection: BoardConnection, holder: string) => holds.get(udid)?.get(connection)?.has(holder) === true;
 
   /**
@@ -308,10 +327,22 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
       await letGo(udidParam(params), connection, holderParam(params));
       return null;
     },
+    'simulators.screenshot': async (params) => {
+      const udid = udidParam(params);
+      const device = deviceOf(udid, await refresh(udid));
+      if (device.state !== 'booted') throw new RpcMethodError(SIMULATOR_ERROR.notBooted, `${device.name} isn't booted`);
+      const path = claimFile(await screenshotFolder(), `Simulator Screenshot - ${safeName(device.name)} - ${stamp(new Date())}`);
+      const taken = await simctl(['io', udid, 'screenshot', path], SCREENSHOT_MS);
+      if (!taken.ok) {
+        unlinkQuietly(path);
+        throw new RpcMethodError(SIMULATOR_ERROR.failed, `simctl screenshot failed: ${lastLine(taken.stderr)}`);
+      }
+      return { path };
+    },
     'simulators.input': async (params) => {
       const p = paramsObject(params);
       const udid = stringParam(p, 'udid');
-      const frame = encodeInput(inputParam(p.input));
+      const input = inputParam(p.input);
       const device = deviceOf(udid, snapshot());
       if (device.state !== 'booted') throw new RpcMethodError(SIMULATOR_ERROR.notBooted, `${device.name} isn't booted`);
       if (device.stream !== 'live' || host.port === null) {
@@ -325,7 +356,13 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
         channel = opened;
         channels.set(udid, opened);
       }
-      await channel.send(frame);
+      if (input.kind === 'turn') {
+        const orientation = await channel.turnedRight();
+        await channel.send(encodeInput({ kind: 'rotate', orientation }));
+        return null;
+      }
+      if (input.kind === 'rotate') channel.rotated(input.orientation);
+      await channel.send(encodeInput(input));
       return null;
     },
   };
@@ -404,7 +441,7 @@ function unitParam(fields: Record<string, unknown>, name: string): number {
 function inputParam(value: unknown): SimulatorInput {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalidParams('input must be an object');
   const fields = value as Record<string, unknown>;
-  const kind = oneOf(fields, 'kind', ['touch', 'button', 'key', 'scroll', 'rotate'] as const);
+  const kind = oneOf(fields, 'kind', ['touch', 'button', 'key', 'scroll', 'rotate', 'turn'] as const);
   switch (kind) {
     case 'touch':
       return { kind, phase: oneOf(fields, 'phase', ['begin', 'move', 'end'] as const), x: unitParam(fields, 'x'), y: unitParam(fields, 'y') };
@@ -425,11 +462,20 @@ function inputParam(value: unknown): SimulatorInput {
       };
     case 'rotate':
       return { kind, orientation: oneOf(fields, 'orientation', SIMULATOR_ORIENTATIONS) };
+    case 'turn':
+      return { kind };
   }
 }
 
-/** `input` as serve-sim's WebSocket takes it: a tag byte, then JSON. */
-export function encodeInput(input: SimulatorInput): Uint8Array<ArrayBuffer> {
+const TURNED_RIGHT: Record<SimulatorOrientation, SimulatorOrientation> = {
+  portrait: 'landscape_right',
+  landscape_right: 'portrait_upside_down',
+  portrait_upside_down: 'landscape_left',
+  landscape_left: 'portrait',
+};
+
+/** `input` as serve-sim's WebSocket takes it: a tag byte, then JSON. A turn goes as the rotate it comes to. */
+export function encodeInput(input: Exclude<SimulatorInput, { kind: 'turn' }>): Uint8Array<ArrayBuffer> {
   const [tag, body] = ((): [number, object] => {
     switch (input.kind) {
       case 'touch':
@@ -465,9 +511,13 @@ function openInputChannel(port: number, udid: string, readyMs: number, ended: ()
   let ready = false;
   let over = false;
 
+  let fail: (error: Error) => void = () => {};
+  const closed = new Promise<never>((_resolve, reject) => (fail = reject));
+  closed.catch(() => {});
   const end = (why: string) => {
     if (over) return;
     over = true;
+    fail(new RpcMethodError(SIMULATOR_ERROR.failed, why));
     clearTimeout(timer);
     const failed = waiting;
     waiting = [];
@@ -491,10 +541,12 @@ function openInputChannel(port: number, udid: string, readyMs: number, ended: ()
   socket.addEventListener('close', () => end("The simulator's input closed"));
   socket.addEventListener('error', () => end("The simulator's input couldn't connect"));
 
+  let reported: SimulatorOrientation = 'portrait';
   const sized = (async () => {
     while (!over) {
       try {
-        const config = (await (await fetch(`http://${base}/config`)).json()) as { width?: unknown };
+        const config = (await (await fetch(`http://${base}/config`)).json()) as { width?: unknown; orientation?: unknown };
+        if (SIMULATOR_ORIENTATIONS.includes(config.orientation as SimulatorOrientation)) reported = config.orientation as SimulatorOrientation;
         if (typeof config.width === 'number' && config.width > 0) return;
       } catch {
         // Not answering yet: ask again.
@@ -503,12 +555,16 @@ function openInputChannel(port: number, udid: string, readyMs: number, ended: ()
     }
   })();
 
-  void Promise.all([opened, sized]).then(() => {
+  const readied = Promise.all([opened, sized]).then(() => {
     if (over) return;
     clearTimeout(timer);
     ready = true;
     flush();
   });
+  // Turns wait for the host's orientation, then each starts from the last: two quick presses turn twice.
+  let orientation: Promise<SimulatorOrientation> = Promise.race([readied.then(() => reported), closed]);
+  // A channel that ends before it is ready, with no turn waiting, rejects with no one to hear it.
+  orientation.catch(() => {});
 
   return {
     port,
@@ -518,6 +574,13 @@ function openInputChannel(port: number, udid: string, readyMs: number, ended: ()
         waiting.push({ frame, resolve, reject });
         flush();
       });
+    },
+    turnedRight() {
+      orientation = orientation.then((from) => TURNED_RIGHT[from]);
+      return orientation;
+    },
+    rotated(to) {
+      orientation = Promise.resolve(to);
     },
     close: () => end("The simulator's input closed"),
   };
@@ -538,6 +601,52 @@ function run(file: string, args: string[], timeoutMs: number): Promise<{ ok: boo
       resolve({ ok: error === null, stdout, stderr: stderr || (error?.message ?? '') });
     });
   });
+}
+
+/**
+ * The folder the Simulator app's "Save to" setting `saved` names, `~` as `home`; the Desktop when it names none, or
+ * one that isn't a whole path.
+ */
+export function screenshotsIn(saved: string, home: string): string {
+  const expanded = saved === '~' ? home : saved.startsWith('~/') ? join(home, saved.slice(2)) : saved;
+  return isAbsolute(expanded) ? expanded : join(home, 'Desktop');
+}
+
+/** A time as the Simulator app names its screenshots: `2026-12-14 at 09.41.07`, local time. */
+function stamp(at: Date): string {
+  const two = (value: number) => String(value).padStart(2, '0');
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} at ${two(at.getHours())}.${two(at.getMinutes())}.${two(at.getSeconds())}`;
+}
+
+/** A device's name as part of a file name: no slashes or colons. */
+function safeName(name: string): string {
+  return name.replace(/[/:]/g, '-');
+}
+
+/**
+ * A new PNG named `base` in `folder`, made empty so no other screenshot takes its name; ` 2`, ` 3`… after it when
+ * taken.
+ */
+function claimFile(folder: string, base: string): string {
+  for (let n = 1; ; n += 1) {
+    const path = join(folder, `${base}${n === 1 ? '' : ` ${n}`}.png`);
+    try {
+      closeSync(openSync(path, 'wx'));
+      return path;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || n >= 100) {
+        throw new RpcMethodError(SIMULATOR_ERROR.failed, `Can't save a screenshot in ${folder}: ${(error as Error).message}`);
+      }
+    }
+  }
+}
+
+function unlinkQuietly(path: string): void {
+  try {
+    unlinkSync(path);
+  } catch {
+    // Gone already.
+  }
 }
 
 function lastLine(text: string): string {

@@ -6,7 +6,7 @@ import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { BOARD_ERROR, CREW_PLAN_PATH, CREW_QUESTION_PATH, MAX_FLAG_LENGTH, RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent, type SettingsUpdatedEvent } from '../src/protocol.ts';
 import { runBoardCommand } from '../src/board-cli.ts';
 import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
-import { CREW_FLAG_GATHER_MS, refOf } from '../src/crew-flags.ts';
+import { CREW_FLAG_GATHER_MS, LEAD_UNTOLD_MS, refOf } from '../src/crew-flags.ts';
 import { markSender, readSender } from '../src/sender-marker.ts';
 import { connectTestClient, recordEvents, sendLogLines, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 import { createFakeClock } from './fake-clock.ts';
@@ -451,6 +451,62 @@ describe("a crew member's flag", () => {
     expect(setup.recorder.screenText(lead.agent.sessionId)).toContain(`[agent-board] flaky fixer (agent:${member.agent.sessionId.slice(0, 8)}) finished: PR #12 is open`);
   });
 
+  it.each([
+    ['done', 'finished: PR #9 is open'],
+    ['needs-input', 'needs you: PR #9 is open'],
+  ])("is caught from a turn that ends on a STATUS %s line and makes no board call", async (state, says) => {
+    const setup = await flagDaemon();
+    const lead = await topLevel(setup);
+    const member = await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: `Ask back: STATUS: ${state} | PR #9 is open`, name: 'quiet builder' });
+
+    await setup.recorder.waitForText(lead.agent.sessionId, says);
+    expect(setup.recorder.screenText(lead.agent.sessionId)).toContain(`[agent-board] quiet builder (agent:${member.sessionId.slice(0, 8)}) ${says}`);
+  });
+
+  it('is raised to the user, once, when its orchestrator sits at a prompt it cannot be typed at', async () => {
+    const clock = createFakeClock(new Date());
+    const setup = await flagDaemon({ clock });
+    const lead = await topLevel(setup);
+    // The user is typing at its orchestrator's prompt: nothing is typed into their line, so the news waits.
+    await setup.client.call('session.write', { sessionId: lead.agent.sessionId, data: 'half a tho' });
+    const member = await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: 'Ask back: STATUS: blocked | waiting on review', name: 'quiet builder' });
+    await untilAgent(setup.recorder, member.sessionId, (a) => a.lastMessage?.includes('STATUS:') === true && a.finishedAt !== null);
+    clock.advance(CREW_FLAG_GATHER_MS);
+    clock.advance(LEAD_UNTOLD_MS);
+    const raised = await untilAgent(setup.recorder, lead.agent.sessionId, (a) => a.flag !== null);
+    expect(raised.flag).toMatchObject({ to: 'user', reason: expect.stringContaining('quiet builder') });
+    expect(setup.recorder.screenText(lead.agent.sessionId)).not.toContain('needs you: waiting on review');
+
+    clock.advance(2 * LEAD_UNTOLD_MS);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await setup.client.call('agent.list')).find((a) => a.sessionId === lead.agent.sessionId)?.flag?.id).toBe(raised.flag!.id);
+  });
+
+  it('is caught from a STATUS line ended while its orchestrator is paused, and typed once it is back', async () => {
+    const clock = createFakeClock(new Date());
+    const setup = await flagDaemon({ clock });
+    const lead = await topLevel(setup);
+    const member = await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: 'Print your board identity', name: 'quiet builder' });
+    await untilAgent(setup.recorder, member.sessionId, (a) => a.state === 'idle' && a.finishedAt !== null);
+    await setup.client.call('agent.pause', { sessionId: lead.agent.sessionId });
+    await untilAgent(setup.recorder, lead.agent.sessionId, (a) => a.state === 'hibernated');
+
+    // Its next turn says only a STATUS line at the end.
+    await setup.client.call('session.write', { sessionId: member.sessionId, data: '\u001b[200~Checked the build\nSTATUS: blocked | waiting on review\u001b[201~\r' });
+    await untilAgent(setup.recorder, member.sessionId, (a) => a.lastMessage?.includes('STATUS:') === true && a.state === 'idle');
+    clock.advance(CREW_FLAG_GATHER_MS + LEAD_UNTOLD_MS);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await setup.client.call('agent.list')).find((a) => a.sessionId === lead.agent.sessionId)?.flag).toBeNull();
+
+    await setup.client.call('agent.resume', { sessionId: lead.agent.sessionId });
+    await untilAgent(setup.recorder, lead.agent.sessionId, (a) => a.state === 'idle' && a.endedAt === null);
+    clock.advance(CREW_FLAG_GATHER_MS);
+    // Its resumed session answers what was typed at it: the line, and nothing of the member's quiet.
+    const told = await untilAgent(setup.recorder, lead.agent.sessionId, (a) => a.lastMessage?.includes('[agent-board] quiet builder') === true);
+    expect(told.lastMessage).toContain(`[agent-board] quiet builder (agent:${member.sessionId.slice(0, 8)}) needs you: waiting on review`);
+    expect(told.lastMessage).not.toContain('idle');
+  });
+
   it("is not typed as well once its orchestrator's wait answered with it", async () => {
     const { setup, lead, member } = await crew();
     await untilAgent(setup.recorder, member.agent.sessionId, (a) => a.state === 'idle');
@@ -562,6 +618,7 @@ describe("a crew member's flag", () => {
     clock.advance(60_000);
     const stalled = await untilAgent(setup.recorder, member.sessionId, (a) => a.untypedPrompt !== null);
     expect(stalled.flag).toMatchObject({ to: 'orchestrator', reason: expect.stringContaining('first prompt') });
+    clock.advance(CREW_FLAG_GATHER_MS);
     await setup.recorder.waitForText(lead.agent.sessionId, 'flaky fixer');
     expect(setup.recorder.screenText(lead.agent.sessionId)).toContain("needs you: its session never said it was up, so its first prompt isn't typed");
 

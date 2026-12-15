@@ -169,7 +169,7 @@ test('Wake all after a daemon restart wakes only the agent that was working, tol
   }
 });
 
-test('after a daemon restart every agent comes back by itself, typed nothing, and Carry on tells only the cut-off one', async () => {
+test('after a daemon restart every agent comes back by itself, typed nothing, and Continue tells only the cut-off one', async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const apps: ElectronApplication[] = [];
@@ -206,7 +206,7 @@ test('after a daemon restart every agent comes back by itself, typed nothing, an
     await busy(again).dblclick();
     await expect(screen(again)).not.toContainText('carry on from where you were');
 
-    await banner(again).getByRole('button', { name: 'Carry on' }).click();
+    await banner(again).getByRole('button', { name: 'Continue' }).click();
     await expect(banner(again)).toBeHidden();
     await expect(screen(again)).toContainText('The app restarted; carry on from where you were.');
     const told = await again.evaluate(() => self.agentBoard.agents.list());

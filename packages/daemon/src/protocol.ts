@@ -1809,6 +1809,12 @@ export interface DaemonSettings {
    * user through the Needs you inbox, so the board never fills with them.
    */
   placeDocTiles: boolean;
+  /**
+   * Whether ⌘K finds an agent by what was said in its conversation: its messages, its replies and what its tools were
+   * asked to do, read into a word index on this Mac (`search.db`). On by default. Off, nothing is read and the index is
+   * emptied.
+   */
+  searchChats: boolean;
   /** The reasoning effort a new agent starts at when it is not asked for one; null (the default) for its harness's own. */
   defaultEffort: Effort | null;
   /**
@@ -3021,7 +3027,7 @@ export interface ClockData {
    */
   hibernate?: boolean;
   /**
-   * Whether a `message` clock wakes its agent in a new conversation each run (Starts it fresh), in the same tile,
+   * Whether a `message` clock wakes its agent in a new conversation each run (New conversation), in the same tile,
    * worktree and branch, the old one kept in its earlier conversations; a live agent at its prompt is ended first.
    * Missing on a clock made before it, which carries on its agent's conversation.
    */
@@ -3043,6 +3049,12 @@ export interface ClockData {
   modeSetBy?: ClockMark | null;
   /** The agent that turned it off (`clock.self`), and why; the user turning it on again clears it. */
   stoppedBy?: ClockMark | null;
+  /**
+   * The day it was turned off until (`YYYY-MM-DD`, the daemon's own day), when it was given one. On that day the user
+   * gets a to-do to turn it on again or move the date: the clock never turns itself on. Turning it on clears it; missing
+   * on a clock turned off with no date.
+   */
+  offUntil?: ClockOffUntil | null;
   /**
    * Whether a Spine zone set it aside because the row along its top had no room for it: the board hides it, and its
    * zone shows a "+N" chip for it instead. Missing on a clock that was never set aside.
@@ -3082,6 +3094,20 @@ export interface ClockMark {
   at: string;
 }
 
+/** The day a clock was turned off until, and when its reminder went on a to-do list (null until it has). */
+export interface ClockOffUntil {
+  date: string;
+  remindedAt: string | null;
+}
+
+/** Whether `value` is a calendar day as `YYYY-MM-DD`. */
+export function isDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number) as [number, number, number];
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+
 /** The longest reason an agent gives for changing its own clock. */
 export const MAX_CLOCK_WHY = 200;
 
@@ -3093,7 +3119,7 @@ export interface ClockChange {
   at: string;
   sessionId: string;
   agentName: string;
-  /** `mode`: set to `value` (a `ClockMode`); `stop`: turned off. */
+  /** `mode`: set to `value` (a `ClockMode`); `stop`: turned off, until the day `value` when it gave one. */
   change: 'mode' | 'stop';
   value: string | null;
   why: string;
@@ -3112,6 +3138,8 @@ export interface ClockSelfParams {
   /** How each run wakes it (`ClockData.startsFresh`): in the conversation it had, or a new one. */
   conversation?: ClockConversation;
   stop?: boolean;
+  /** With `stop`: the day (`YYYY-MM-DD`) it stays off until, after today; that day the user is reminded of it. */
+  until?: string;
   why: string;
 }
 
@@ -4194,6 +4222,29 @@ export interface TranscriptChunk {
    * built for ("Claude Code 3.x: some messages may be missing"): the lines it couldn't read are left out.
    */
   notice?: string;
+}
+
+/** One message of an agent's conversation that a chat search matched: the words around the match, not the message. */
+export interface ChatSearchHit {
+  /** Who wrote it: `you`, `agent`, or the name of the agent, clock or flow that typed it. */
+  who: string;
+  /** When it was written, as its transcript gives it; the chat's entry carries the same `at`. */
+  at: string | null;
+  /** The words around its first match, cut at word ends with an ellipsis. */
+  text: string;
+  /** The index in `text` of each letter a word of the query matched. */
+  marks: number[];
+}
+
+/** A session whose conversation matched a chat search: the latest few of its messages that did. */
+export interface ChatSearchSession {
+  sessionId: string;
+  hits: ChatSearchHit[];
+}
+
+export interface ChatSearchResult {
+  /** The session with the latest match first. */
+  sessions: ChatSearchSession[];
 }
 
 /**
@@ -6217,7 +6268,7 @@ export const SCROLLBACK_LINES = 10_000;
 export interface AfterRestart {
   /** The names of the agents it resumed. */
   agents: string[];
-  /** Of those, the ones cut off mid-turn (`Agent.cutOffMidTurn`), each waiting for the user's Carry on. */
+  /** Of those, the ones cut off mid-turn (`Agent.cutOffMidTurn`), each waiting for the user's Continue. */
   cutOff: string[];
   /** How many shell panes it reopened. */
   panes: number;
@@ -6228,12 +6279,21 @@ export interface AfterRestart {
 // Intake flows (ADR-0029, ADR 0033): a flow board's flows sort what comes in from outside, item by item, before any agent
 // starts.
 
-/** Where an intake flow's items come from. Each kind turns what comes in into an item (`IntakeItemInput`). */
-export const INTAKE_SOURCE_KINDS = ['webhook', 'github', 'linear', 'slack', 'incidentio'] as const;
+/**
+ * Where an intake flow's items come from. Each kind turns what comes in into an item (`IntakeItemInput`). The pull
+ * request sources watch the board's agents' pull requests: `prChangesRequested` makes an item of each review that
+ * requests changes on one the user opened, and `prNewPush` of each new push to one they reviewed; each item's
+ * `fields.agent` names the agent.
+ */
+export const INTAKE_SOURCE_KINDS = ['webhook', 'github', 'linear', 'slack', 'incidentio', 'prChangesRequested', 'prNewPush'] as const;
 export type IntakeSourceKind = (typeof INTAKE_SOURCE_KINDS)[number];
 
-/** The kinds of decider: a rule on the item's fields, a function (code, no model) or a quick agent asked one question. */
-export const INTAKE_DECIDER_KINDS = ['rule', 'function', 'quickAgent'] as const;
+/**
+ * The kinds of decider: a rule on the item's fields, a function (code, no model), a quick agent asked one question, or
+ * a router. A router reads its rows as a rule does, first matching row first, with an otherwise row for the rest; each
+ * of its lines out goes to an outcome, the destination that row picks.
+ */
+export const INTAKE_DECIDER_KINDS = ['rule', 'function', 'quickAgent', 'router'] as const;
 export type IntakeDeciderKind = (typeof INTAKE_DECIDER_KINDS)[number];
 
 /** The Claude models a quick agent step may ask: the same few a flow drafter runs on. */
@@ -6248,8 +6308,8 @@ export type QuickAgentModel = FlowDrafterModel;
 export const QUICK_AGENT_DEFAULTS = { answers: ['yes', 'no', 'unsure'], model: 'haiku', maxCost: 0.02, timeoutSeconds: 60 } as const;
 export const QUICK_AGENT_CAPS = { maxCost: 1, minTimeoutSeconds: 1, timeoutSeconds: 60 } as const;
 
-/** How an item ends: a new huddle, a row on a queue, a hold for the user's OK, or a drop. */
-export const INTAKE_OUTCOME_KINDS = ['huddle', 'queue', 'hold', 'drop'] as const;
+/** How an item ends: a new huddle, a row on a queue, a message to an agent, a hold for the user's OK, or a drop. */
+export const INTAKE_OUTCOME_KINDS = ['huddle', 'queue', 'agent', 'hold', 'drop'] as const;
 export type IntakeOutcomeKind = (typeof INTAKE_OUTCOME_KINDS)[number];
 
 /** A source of a flow: where items come in, and the node each goes to first. Its config never holds a secret. */
@@ -6279,11 +6339,49 @@ export interface IntakeOutcomeNode {
   kind: 'outcome';
   name: string;
   outcome: IntakeOutcomeKind;
-  /** What the outcome needs (the lane, the queue), as its kind reads it. A huddle or queue outcome's `zoneId` names the zone it lands in. */
+  /**
+   * What the outcome needs (the lane, the queue), as its kind reads it. A huddle or queue outcome's `zoneId` names the
+   * zone it lands in, on any board, and `zoneName` what it was called, for when it is gone; an agent outcome's
+   * `agentId` the session id of the agent it sends to, or `itemAgent: true` to send to the agent the item names
+   * (`fields.agent.sessionId`; only a pull request source's items name one). Saving checks each is there.
+   */
   config: Record<string, unknown>;
 }
 
-export type IntakeNode = IntakeDeciderNode | IntakeOutcomeNode;
+/** What frees a limit's slot: the agent finished its item (its pull request opened, or its queue job done), its huddle closed, or its turn ended. */
+export const INTAKE_LIMIT_FREES = ['finished', 'huddleClosed', 'turnEnded'] as const;
+export type IntakeLimitFrees = (typeof INTAKE_LIMIT_FREES)[number];
+
+/**
+ * How many items a limit lets through: at most `atATime` holding a slot at once, `perHour` in any hour and `perDay` in
+ * any 24 hours (at least one of the three). A slot frees once, as `freesWhen` says (by default `finished`).
+ */
+export interface IntakeLimitConfig {
+  /** How many items hold a slot at once. */
+  atATime?: number;
+  /** How many items it lets through in any hour. */
+  perHour?: number;
+  /** How many items it lets through in any day. */
+  perDay?: number;
+  /** What frees an item's slot: the agent finished its item (the default), its huddle closed, or its turn ended. */
+  freesWhen?: IntakeLimitFrees;
+  /** How many minutes it may stay full, items waiting at it, before the flow board shows it stuck (`INTAKE_LIMIT_STUCK_MINUTES` unless it says). */
+  stuckMinutes?: number;
+  /** Read as every step's config is; a saved limit holds no other key. */
+  [key: string]: unknown;
+}
+
+/** A step that lets only so many items through: one that finds it full waits there, its turn kept, until a slot frees. */
+export interface IntakeLimitNode {
+  id: string;
+  kind: 'limit';
+  name: string;
+  config: IntakeLimitConfig;
+  /** Its one line out: the id of the node an item goes to once let through. */
+  next: string;
+}
+
+export type IntakeNode = IntakeDeciderNode | IntakeLimitNode | IntakeOutcomeNode;
 
 /** A flow's graph: sources, then nodes joined by their lines out, with no loop, ending at outcomes. */
 export interface IntakeGraph {
@@ -6402,8 +6500,21 @@ export interface IntakeScriptChange {
 export interface IntakeReplay {
   items: number;
   changed: IntakeReplayChange[];
+  /**
+   * How many items a replay could not tell about, left out of `changed`: a quick agent step had no answer from when
+   * the item came in (or none to the question it asks now) on one of the runs. None when there are none.
+   */
+  unreplayed?: number;
   /** The script steps the change writes, each with its diff and its tries; none when it writes no script. */
   scripts?: IntakeScriptChange[];
+  /** Asked for one step (`intake.replay`'s `nodeId`): how many of the items each of its answers gets, as changed. */
+  answers?: Record<string, number>;
+}
+
+/** A step's answer for one item (`intake.answers`): the item, and the step as its trail has it. */
+export interface IntakeStepAnswer extends IntakeTrailStep {
+  itemId: string;
+  title: string;
 }
 
 /**
@@ -6434,8 +6545,12 @@ export interface IntakeItemInput {
   fields: Record<string, unknown>;
 }
 
-/** Waiting its turn in its flow, running through its steps, or ended as one of the last three. */
-export type IntakeItemStatus = 'waiting' | 'running' | 'routed' | 'held' | 'dropped';
+/**
+ * Waiting its turn in its flow, running through its steps, ended as routed, held or dropped, or stuck: its step's
+ * destination (a zone, a queue, an agent) is gone, so it waits where it was sent from until the flow is saved again.
+ */
+export type IntakeItemStatus = 'waiting' | 'running' | 'stuck' | 'routed' | 'held' | 'dropped';
+export const INTAKE_ITEM_STATUSES: readonly IntakeItemStatus[] = ['waiting', 'running', 'stuck', 'routed', 'held', 'dropped'];
 
 /** An item as the flow's log lists it: no body or fields (`intake.trail` has them). */
 export interface IntakeItemSummary {
@@ -6448,11 +6563,13 @@ export interface IntakeItemSummary {
   status: IntakeItemStatus;
   /** The flow's version it ran on: null while it waits. */
   version: number | null;
-  /** How it ended, and why; null until it has. */
+  /** How it ended, and why; null until it has. A stuck item's is the outcome it can't reach, and why. */
   outcome: IntakeOutcomeKind | null;
   reason: string | null;
   receivedAt: string;
   endedAt: string | null;
+  /** The limit it waits at for a slot, and since when; null when it waits at none. */
+  waitingAt: { nodeId: string; since: string } | null;
 }
 
 export interface IntakeItem extends IntakeItemSummary {
@@ -6466,8 +6583,8 @@ export interface IntakeTrailStep {
   /** The source or node the step was at; '' for a hold or a drop the flow made itself, when a step could not go on. */
   nodeId: string;
   name: string;
-  kind: 'source' | IntakeDeciderKind | 'outcome';
-  /** The decider's answer, or the outcome's kind; null for the source, and for a step that failed. */
+  kind: 'source' | IntakeDeciderKind | 'limit' | 'outcome';
+  /** The decider's answer, or the outcome's kind; null for the source, a limit, and a step that failed. */
   answer: string | null;
   reason: string;
   at: string;
@@ -6479,7 +6596,7 @@ export interface IntakeTrailStep {
 
 /**
  * A flow's day so far, from local midnight (`since`): the items that came in, and those that ended, by how; `waiting`
- * is every item still to run now, whatever day it came in.
+ * is every item still to run now, and `stuck` every one whose destination is gone, whatever day it came in.
  */
 export interface IntakeCounts {
   since: string;
@@ -6488,6 +6605,112 @@ export interface IntakeCounts {
   held: number;
   dropped: number;
   waiting: number;
+  stuck: number;
+}
+
+/** What an outcome made of an item: a huddle (its agent), a message to an agent, or a job on a queue. */
+export type IntakeMadeKind = 'huddle' | 'message' | 'job';
+
+/** Something an item made, and the flow and item that made it: the link from a tile or a job back to its flow board. */
+export interface IntakeMade {
+  kind: IntakeMadeKind;
+  /** The huddle's or the agent's session id, or the job's id. */
+  ref: string;
+  flowId: string;
+  itemId: string;
+  at: string;
+}
+
+/** An item holding a limit's slot: through which agent or queue job, once its outcome gave one, and since when. */
+export interface IntakeLimitSlot {
+  itemId: string;
+  title: string;
+  /** The agent its huddle started, or that took its queue job; null before then. */
+  agent: string | null;
+  /** The queue job it became; null for a huddle. */
+  job: string | null;
+  since: string;
+}
+
+/** A limit of a flow as it stands: the slots held, the items waiting for one (oldest first), and how many it let through lately. */
+export interface IntakeLimitState {
+  nodeId: string;
+  name: string;
+  config: IntakeLimitConfig;
+  slots: IntakeLimitSlot[];
+  waiting: { itemId: string; title: string; since: string }[];
+  /** The items it let through in the last hour, and the last 24 hours, that went on to start something. */
+  lastHour: number;
+  lastDay: number;
+}
+
+/** A line of a flow as the flow board shows it live: from a source or step (by the answer that takes it, for a decider) to the next, and how many items took it in the last hour. */
+export interface IntakeLiveLine {
+  from: string;
+  /** The decider's answer the line is for; null for a source's or a limit's one line out. */
+  answer: string | null;
+  to: string;
+  lastHour: number;
+}
+
+/**
+ * Where an item of a flow is now: running at a step; waiting its turn (at no step yet), for a limit's slot, or at the
+ * step that sent it to a destination that is gone; or held for the user's OK. `why` says why it waits or is held.
+ */
+export interface IntakeLiveItem {
+  itemId: string;
+  title: string;
+  place: 'running' | 'waiting' | 'held';
+  /** The step it is at; null while it waits its turn, and once held. */
+  nodeId: string | null;
+  why: string | null;
+  /** Since when it waits or is held; null while it runs. */
+  since: string | null;
+}
+
+/**
+ * Why a step or source is stuck: a limit full for longer than its stuck time (`limitFull`), an outcome whose destination
+ * is gone (`destinationGone`), a source whose last reads failed or that it cannot read at all (`sourceFailing`), or a
+ * deciding step (a rule, function, quick agent or router) whose last items each ran out of time (`timingOut`).
+ */
+export type IntakeStuckKind = 'limitFull' | 'destinationGone' | 'sourceFailing' | 'timingOut';
+export const INTAKE_STUCK_KINDS: readonly IntakeStuckKind[] = ['limitFull', 'destinationGone', 'sourceFailing', 'timingOut'];
+
+/** A stuck step or source of a flow (by `nodeId`, a source's id for a source), why, and since when. */
+export interface IntakeStuckNode {
+  nodeId: string;
+  kind: IntakeStuckKind;
+  why: string;
+  since: string;
+}
+
+/** A flow as its flow board shows it live: each line's count, where every item is, and the steps that are stuck. */
+export interface IntakeFlowLive {
+  flowId: string;
+  lines: IntakeLiveLine[];
+  /** Running and waiting items, oldest first, then the held ones, newest first (at most `MAX_INTAKE_LIVE_HELD`). */
+  items: IntakeLiveItem[];
+  /** How many of its items are held in all, those past the newest `MAX_INTAKE_LIVE_HELD` too. */
+  heldCount: number;
+  stuck: IntakeStuckNode[];
+}
+
+/**
+ * What changed of a flow's live state since it was last told (`intake.updated`): the lines whose count changed, the
+ * items that came or moved and those gone from it, the steps newly stuck or stuck for a new reason and those no longer.
+ * A key left out has no change.
+ */
+export interface IntakeLiveChange {
+  lines?: IntakeLiveLine[];
+  items?: IntakeLiveItem[];
+  /**
+   * Items no longer in `items`: ended, or held ones pushed out of the newest `MAX_INTAKE_LIVE_HELD` (`heldCount` says
+   * how many are held in all).
+   */
+  itemsGone?: string[];
+  heldCount?: number;
+  stuck?: IntakeStuckNode[];
+  unstuck?: string[];
 }
 
 export type IntakeLogKind = 'created' | 'saved' | 'paused' | 'resumed' | 'overflow' | 'interrupted' | 'drafted' | 'kept' | 'proposed' | 'dismissed' | 'secret' | 'source';
@@ -6553,15 +6776,15 @@ export interface IntakeWebhook {
 export const INTAKE_POLL_INTERVAL_MS = 60_000;
 
 /**
- * A GitHub or Linear source of a flow: what it watches, the field map that makes each new issue an item, and how its
- * last poll went. It reads only what came in after its cursor, which starts where the tracker was when it was first
- * polled: nothing from before comes in.
+ * A polled source of a flow (GitHub, Linear, or a pull request source): what it watches, the field map that makes each
+ * new issue, review or push an item, and how its last poll went. It reads only what came in after its cursor, which
+ * starts where the tracker was when it was first polled: nothing from before comes in.
  */
 export interface IntakePoll {
   flowId: string;
   sourceId: string;
-  kind: 'github' | 'linear';
-  /** The repos (`owner/name`) or team keys it watches. */
+  kind: 'github' | 'linear' | 'prChangesRequested' | 'prNewPush';
+  /** The repos (`owner/name`) or team keys it watches; a pull request source's repos, none for every repo. */
   watches: string[];
   /** Only issues with any of these labels; none named, every issue. */
   labels: string[];
@@ -6571,7 +6794,11 @@ export interface IntakePoll {
   pulls: boolean;
   /** The template each of an item's fields is filled from; the issue's own fields are the item's fields too. */
   fieldMap: { title: string; body: string; from: string; link: string };
-  /** Each repo's or team's cursor: the last issue number, or the time of the last issue, it has read up to. */
+  /**
+   * Each repo's or team's cursor: the last issue number, or the time of the last issue, it has read up to. A pull
+   * request source's are by pull request (`owner/repo#n`): the reviews it has seen request changes, or the commit its
+   * head was at.
+   */
   cursors: { scope: string; after: string }[];
   /** When it last asked, whether or not that went well; null before its first poll. */
   polledAt: string | null;
@@ -6599,8 +6826,15 @@ export const MAX_INTAKE_SOURCES = 20;
 export const MAX_INTAKE_NODES = 100;
 /** The most items waiting in one flow (paused, or behind a slow step); past it the oldest is dropped. */
 export const MAX_INTAKE_WAITING = 500;
-/** The most huddles one flow starts in any hour: past them, an item bound for a huddle waits for the user's OK. */
-export const MAX_INTAKE_HUDDLES_PER_HOUR = 3;
+/** The most a limit's `atATime`, `perHour` and `perDay` may be. */
+export const MAX_INTAKE_LIMIT = 1000;
+/** How long a limit may stay full, items waiting at it, before it shows as stuck; at most a day. */
+export const INTAKE_LIMIT_STUCK_MINUTES = 30;
+export const MAX_INTAKE_LIMIT_STUCK_MINUTES = 24 * 60;
+/** The most held items a flow's live state lists. */
+export const MAX_INTAKE_LIVE_HELD = 200;
+/** A source shows as stuck once this many reads in a row failed; a quick agent step once this many items in a row ran out of time. */
+export const INTAKE_STUCK_AFTER_FAILURES = 3;
 /** Dropped items are kept this long; routed ones and the log, `INTAKE_LOG_KEEP_MS`. Held ones wait for the user. */
 export const INTAKE_DROPPED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 export const INTAKE_LOG_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -7099,7 +7333,7 @@ export interface DaemonMethods {
   /**
    * Types the continue line ("The app restarted; carry on from where you were.") at the prompt of a live agent a
    * restart cut off mid-turn (`cutOffMidTurn`), which the daemon's start brought back typed nothing: the restart
-   * banner's Carry on. Fails with `invalidParams` for an agent that wasn't cut off, has ended, or isn't ready for its
+   * banner's Continue. Fails with `invalidParams` for an agent that wasn't cut off, has ended, or isn't ready for its
    * next message (its `data` says why).
    */
   'agent.carryOn': { params: SessionRef; result: Agent };
@@ -7568,7 +7802,7 @@ export interface DaemonMethods {
    */
   'intake.list': { params: { boardId?: string; zoneId?: string }; result: { flows: IntakeFlow[] } };
   /** A flow at its latest version, or at `version`, one it was saved at. */
-  'intake.get': { params: { id: string; version?: number }; result: IntakeFlow };
+  'intake.get': { params: { id: string; version?: number }; result: IntakeFlow & { limits: IntakeLimitState[] } };
   /**
    * Saves a flow: a new one on flow board `boardId` without `id`, or a new version of flow `id`, whose latest must be
    * `baseVersion` (else a conflict: read it again). The graph is checked whole; an item already running carries on
@@ -7587,10 +7821,24 @@ export interface DaemonMethods {
   'intake.pause': { params: { id: string; paused: boolean }; result: IntakeFlow };
   /** A flow's items, newest first: `limit` of them (50; 200 at most), those with `status`, received before `before`. */
   'intake.items': { params: { flowId: string; status?: IntakeItemStatus; limit?: number; before?: string }; result: { items: IntakeItemSummary[] } };
-  /** An item whole, with its trail: every step it took, in order, and why. */
-  'intake.trail': { params: { itemId: string }; result: { item: IntakeItem; steps: IntakeTrailStep[] } };
+  /** An item whole, with its trail: every step it took, in order, and why; and what its outcome made (a huddle, a message, a job). */
+  'intake.trail': { params: { itemId: string }; result: { item: IntakeItem; steps: IntakeTrailStep[]; made: IntakeMade[] } };
+  /** The flow and item that made a huddle, a message to an agent or a job, by its session id or job id; null for none. */
+  'intake.origin': { params: { ref: string }; result: IntakeMade | null };
   /** Today's counts of a flow's items: those that came in since local midnight, by where they are now. */
   'intake.counts': { params: { flowId: string }; result: IntakeCounts };
+  /**
+   * Each flow of a flow board live: its lines' counts in the last hour, where every item is, and its stuck steps, why
+   * and since when. `intake.updated` then tells only what changes of it (`live`).
+   */
+  'intake.live': { params: { boardId: string }; result: { flows: IntakeFlowLive[] } };
+  /** A step's last answers, newest first: `limit` of them (50; 200 at most), each with its item's title, why, time and cost. */
+  'intake.answers': { params: { flowId: string; nodeId: string; limit?: number }; result: { answers: IntakeStepAnswer[] } };
+  /**
+   * Lets an item waiting at a limit through it now, once, though the limit is full: it takes a slot as any item through
+   * does. Refused for an item not waiting at a limit, and on a paused flow. The user's alone.
+   */
+  'intake.sendNow': { params: { itemId: string }; result: null };
   /** A flow's log, newest first: `limit` lines (50; 200 at most). */
   'intake.log': { params: { flowId: string; limit?: number }; result: { lines: IntakeLogLine[] } };
   /**
@@ -7633,6 +7881,12 @@ export interface DaemonMethods {
    * written. The item is `itemId` (any flow's), or `sample` from `sourceId` (the flow's first source without).
    */
   'intake.testFire': { params: { flowId: string; version?: number; itemId?: string; sample?: IntakeItemInput; sourceId?: string }; result: IntakeTestFire };
+  /**
+   * Replays a change to a flow, `graph`, on the flow's last items, as a proposal is replayed: nothing is done or written,
+   * and a quick agent step answers as it did when each came in. With `nodeId`, how many of them each answer of that
+   * step gets on `graph`. The user's alone.
+   */
+  'intake.replay': { params: { flowId: string; graph: IntakeGraph; nodeId?: string }; result: IntakeReplay };
   /** Keeps a draft: it goes live, and its drafter closes if it was started only to draft it. The user's alone. */
   'intake.keep': { params: { id: string }; result: IntakeFlow };
   /** Discards a draft, deleting it, and closes its drafter as keeping does. A live flow is refused. The user's alone. */
@@ -8164,6 +8418,13 @@ export interface DaemonMethods {
   /** What the edge last delivered, while the daemon remembers it; null before its first delivery, or since a restart. */
   'flowEdge.lastPayload': { params: { id: string }; result: FlowDeliveredPayload | null };
   'settings.get': { params: undefined; result: DaemonSettings };
+  /**
+   * The agents whose conversations hold every word of `query`, the latest match first: how many of their messages did,
+   * and the words around the latest few. None while Settings' `searchChats` is off, or for a query under three letters.
+   */
+  'chats.search': { params: { query: string }; result: ChatSearchResult };
+  /** Empties the conversation index and reads every agent's conversation into it again, while `searchChats` is on. */
+  'chats.clearIndex': { params: undefined; result: { ok: true } };
   /** Changes the settings given. Keeping only paths drops the copies held now. */
   'settings.set': { params: Partial<DaemonSettings>; result: DaemonSettings };
   /** The newest plan usage reading. */
@@ -8199,6 +8460,11 @@ export interface DaemonMethods {
    * simulator's screen has a size: input sent before then is lost.
    */
   'simulators.input': { params: { udid: string; input: SimulatorInput }; result: null };
+  /**
+   * Saves a PNG of a booted simulator's screen with `simctl io screenshot`, where the Simulator app saves its own
+   * screenshots (its Desktop by default), and says where it went. Refused (`notBooted`) for a device that isn't booted.
+   */
+  'simulators.screenshot': { params: { udid: string }; result: { path: string } };
   /** Every implementer's review rounds, by implementer and round. */
   'review.list': { params: undefined; result: ReviewRound[] };
   /** The review pages agents wrote (`board.setReview`), every agent's or one's, oldest first. */
@@ -8471,6 +8737,7 @@ export const BOARD_CALLER_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'intake.get',
   'intake.items',
   'intake.trail',
+  'intake.origin',
   'intake.counts',
   'intake.log',
   'intake.proposals',
@@ -8765,7 +9032,9 @@ export type SimulatorInput =
   | { kind: 'button'; button: SimulatorButton }
   | { kind: 'key'; phase: 'down' | 'up'; usage: number }
   | { kind: 'scroll'; dx: number; dy: number; x?: number; y?: number }
-  | { kind: 'rotate'; orientation: SimulatorOrientation };
+  | { kind: 'rotate'; orientation: SimulatorOrientation }
+  /** A quarter turn clockwise from the orientation the stream host last turned the phone to: the tile's Rotate. */
+  | { kind: 'turn' };
 
 /** Sent to every client when a simulator's state, stream or Device Hub flag changes, with all of them as they are now. */
 export interface SimulatorsUpdatedEvent {
@@ -8854,12 +9123,13 @@ export interface PrefabDraftRemovedEvent {
   id: string;
 }
 
-/** Sent to every client when an intake flow is saved, paused or resumed (`flow`), or deleted (`flow` null). */
-export interface IntakeUpdatedEvent {
-  type: 'intake.updated';
-  flowId: string;
-  flow: IntakeFlow | null;
-}
+/**
+ * Sent to every client when an intake flow is saved, paused or resumed (`flow`), or deleted (`flow` null); or, once a
+ * client has read its flow board's live state (`intake.live`), when that changes (`live`, only what changed).
+ */
+export type IntakeUpdatedEvent =
+  | { type: 'intake.updated'; flowId: string; flow: IntakeFlow | null; live?: undefined }
+  | { type: 'intake.updated'; flowId: string; live: IntakeLiveChange; flow?: undefined };
 
 /** Sent to every client when an item comes into a flow, starts its steps, or ends. */
 export interface IntakeItemEvent {

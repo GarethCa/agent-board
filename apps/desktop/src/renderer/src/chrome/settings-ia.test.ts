@@ -88,6 +88,8 @@ describe('the Settings window’s groups', () => {
       'flowDrafter',
       // Added since: the kinds of stall flagged of an agent that seems stuck, and after how long.
       'stuckWatch',
+      // Added since: whether ⌘K finds agents by what was said in their conversations.
+      'searchChats',
     ];
     const ids = SETTINGS_CONTROLS.map((control) => control.id);
     expect(new Set(ids).size).toBe(ids.length);

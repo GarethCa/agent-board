@@ -1,6 +1,6 @@
-import type { Rect, Viewport } from '@xyflow/react';
+import { getViewportForBounds, type Rect, type Viewport } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
-import { boxedCorner, clearRooms, coveredView, FIT_MARGIN, fitView, followView, topChrome, UNCOVERED } from './view-follow';
+import { boxedCorner, clearRooms, coveredView, FIT_MARGIN, fitBelowChrome, fitPadding, fitView, followView, topChrome, UNCOVERED } from './view-follow';
 
 // A 1280 × 800 board at zoom 1, the board's origin at the view's top left.
 const view = { width: 1280, height: 800, minZoom: 0.1 };
@@ -364,5 +364,44 @@ describe('topChrome: how far down the chrome along the board\'s top reaches', ()
   it('is 0 with none showing, and skips one with no size', () => {
     expect(topChrome(board, holding({}))).toBe(0);
     expect(topChrome(board, holding({ '.island-top-left': [element({ left: 114, top: 64, width: 0, height: 0 })] }))).toBe(0);
+  });
+});
+
+describe('fitPadding', () => {
+  // A zone far taller than it is wide: its height sets the fit.
+  const tall = { x: 0, y: 0, width: 400, height: 3000 };
+  const drawnTop = (top: number) => {
+    const at = getViewportForBounds(tall, view.width, view.height, view.minZoom, 1, fitPadding(view, top));
+    return tall.y * at.zoom + at.y;
+  };
+
+  it('fits a tall zone with its top below the chrome along the board top', () => {
+    expect(drawnTop(56)).toBeGreaterThanOrEqual(56);
+  });
+
+  it('keeps React Flow’s own padding at the sides and bottom, and adds the chrome to it at the top', () => {
+    const own = fitPadding(view, 0);
+    expect(own).toEqual({ top: '36px', bottom: '36px', left: '58px', right: '58px' });
+    expect(fitPadding(view, 56)).toEqual({ ...own, top: '92px' });
+  });
+});
+
+describe('fitBelowChrome: what Fit view and a board switch fit with', () => {
+  /** A 1280 × 800 view in a `.board` holding `chrome`, and a fit that records what it was asked. */
+  function fitWith(chrome: Record<string, HTMLElement[]>) {
+    const board = holding(chrome);
+    const domNode = { getBoundingClientRect: () => boxOf({ left: 0, top: 0, width: 1280, height: 800 }), closest: (selector: string) => (selector === '.board' ? board : null) } as unknown as HTMLElement;
+    const asked: unknown[] = [];
+    fitBelowChrome({ fitView: (options) => asked.push(options) }, { width: 1280, height: 800, domNode }, { maxZoom: 1 });
+    return asked;
+  }
+
+  it('pads the fit below the toolbar along the board’s top', () => {
+    const toolbar = element({ left: 400, top: 12, width: 480, height: 44 });
+    expect(fitWith({ '.island-top-centre': [toolbar] })).toEqual([{ maxZoom: 1, padding: fitPadding(view, 56) }]);
+  });
+
+  it('keeps React Flow’s own padding with no chrome along the top', () => {
+    expect(fitWith({})).toEqual([{ maxZoom: 1, padding: fitPadding(view, 0) }]);
   });
 });

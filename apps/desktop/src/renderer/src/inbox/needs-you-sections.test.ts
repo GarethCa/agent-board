@@ -1,10 +1,14 @@
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../crews/prefab-drafts', () => ({ usePrefabDrafts: () => ({ drafts: [], unreadable: [], failed: false }) }));
 // The plan's decision bar reads the open editors, which a page rendered to a string has none of.
 vi.mock('../plan/PlanTab', () => ({ PlanDecisionBar: () => null }));
+// A real tooltip mounts only on hover; this one draws its content beside its trigger, so a test can read it.
+vi.mock('../ui/Tooltip', () => ({
+  Tooltip: ({ content, children }: { content: ReactNode; children: ReactNode }) => createElement('span', null, createElement('span', { 'data-tooltip': '' }, content), children),
+}));
 
 const { Inbox, rowAfter, rowKeyAction, sectionWait } = await import('./Inbox');
 const { dismissLater, undoDismiss } = await import('./dismiss-later');
@@ -58,6 +62,16 @@ describe('the Classic Needs-you list in sections by what each request takes', ()
     const all = rows(classic());
     expect([...all].filter(([, row]) => row.includes('inbox-item-dismiss')).map(([id]) => id)).toEqual(['gallery-stuck', 'gallery-crashed', 'gallery-auth']);
     expect(all.get('gallery-limits')).toContain('inbox-ask-skip');
+  });
+
+  it("keeps Dismiss's word in a part a narrow row can fold away", () => {
+    expect(rows(classic()).get('gallery-stuck')).toContain('<span class="inbox-item-dismiss-label">Dismiss</span>');
+  });
+
+  it("names Dismiss and its D key in a tooltip, which shows on focus too, and has no native title to read twice", () => {
+    const row = rows(classic()).get('gallery-stuck')!;
+    expect(row).toMatch(/<span data-tooltip="">Dismiss: not a real request <kbd[^>]*>D<\/kbd><\/span><button[^>]*inbox-item-dismiss/);
+    expect(row).not.toMatch(/<button[^>]*inbox-item-dismiss[^>]*title=/);
   });
 });
 

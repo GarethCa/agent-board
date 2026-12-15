@@ -5,7 +5,7 @@ import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
 import { createIntakeDeciders, withInstructionCheck } from '../src/intake-nodes.ts';
 import { createIntakeOutcomes } from '../src/intake-outcomes.ts';
 import { migrate } from '../src/migrate.ts';
-import { MAX_JOB_HEADLINE, MAX_JOB_TEXT, orchestratorTextRefusal, type BoardItem, type DaemonCall, type IntakeFlow, type IntakeGraph, type IntakeItemInput } from '../src/protocol.ts';
+import { MAX_JOB_HEADLINE, MAX_JOB_TEXT, orchestratorTextRefusal, type DaemonCall, type IntakeFlow, type IntakeGraph, type IntakeItemInput, type IntakeLimitConfig } from '../src/protocol.ts';
 import { readSender } from '../src/sender-marker.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
 import { insertFlowBoard } from './helpers.ts';
@@ -51,7 +51,9 @@ const input = (over: Partial<IntakeItemInput> = {}): IntakeItemInput => ({
   ...over,
 });
 
-const queueItem = (id: string, zoneId: string, title: string) => ({ id, kind: 'queue', zoneId, data: { title } }) as unknown as BoardItem;
+/** A queue in zone `zoneId`, on the board as a user made it. */
+const queueRow = (id: string, zoneId: string, title: string) =>
+  `INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data, board_id) VALUES ('${id}', 'queue', '${zoneId}', 0, 0, 1, 1, 0, '${JSON.stringify({ title })}', (SELECT id FROM boards LIMIT 1));`;
 
 describe('the intake outcomes', () => {
   let db: DatabaseSync;
@@ -61,14 +63,12 @@ describe('the intake outcomes', () => {
   let engine: ReturnType<typeof createIntakeEngine>;
   let calls: { method: string; params: Record<string, unknown> }[];
   let usage: { used: number; hold: number } | null;
-  let queues: BoardItem[];
   /** Huddle starts that never answer, as one on a slow disk may take minutes. */
   let slow: boolean;
 
   const call = (async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params });
-    if (method === 'item.list') return queues;
-    if (method === 'queue.change') return { item: queues[0], job: null };
+    if (method === 'queue.change') return { item: { id: params.id }, job: { id: `job-${calls.filter((each) => each.method === method).length}` } };
     if (method === 'orchestrator.startPrefab') {
       if (slow) return new Promise(() => {});
       const n = calls.filter((each) => each.method === method).length;
@@ -88,7 +88,12 @@ describe('the intake outcomes', () => {
     db = new DatabaseSync(':memory:');
     db.exec('PRAGMA foreign_keys = ON');
     migrate(db);
-    db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))");
+    db.exec(
+      `INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards LIMIT 1));
+       INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('elsewhere', '/repo', 'other', '#fff', 0, 0, 1, 1, (SELECT id FROM boards LIMIT 1));
+       ${queueRow('item:other', 'elsewhere', 'Questions')}
+       ${queueRow('item:q', 'z', 'Questions')}`,
+    );
     insertFlowBoard(db);
     clock = createFakeClock(new Date('2026-12-01T09:00:00Z'));
     store = createIntakeStore(db, clock);
@@ -96,7 +101,6 @@ describe('the intake outcomes', () => {
     calls = [];
     slow = false;
     usage = { used: 40, hold: 90 };
-    queues = [queueItem('item:other', 'elsewhere', 'Questions'), queueItem('item:q', 'z', 'Questions')];
     engine = createIntakeEngine({
       store,
       clock,
@@ -194,23 +198,21 @@ describe('the intake outcomes', () => {
     expect(change.change.body).toContain('> Asking for a friend.');
   });
 
-  it('holds an item whose outcome names no zone, or a zone since deleted, and starts nothing', async () => {
+  it('leaves an item stuck whose outcome names no zone, or a zone since deleted, and starts nothing', async () => {
     const graph = structuredClone(GRAPH);
     delete (graph.nodes[2]!.config as Record<string, unknown>).zoneId;
     flow = store.save(flow.id, 1, flow.name, graph, { kind: 'user' });
-    expect(await put()).toMatchObject({ status: 'held', outcome: 'huddle', reason: 'it could not be routed: its step names no zone to land in' });
-    (graph.nodes[2]!.config as Record<string, unknown>).zoneId = 'z';
-    flow = store.save(flow.id, 2, flow.name, graph, { kind: 'user' });
+    expect(await put()).toMatchObject({ status: 'stuck', outcome: 'huddle', reason: 'its step names no zone: pick a zone' });
     db.exec("DELETE FROM zones WHERE id = 'z'");
-    expect(await put()).toMatchObject({ status: 'held', outcome: 'huddle', reason: 'it could not be routed: the zone it lands in was deleted' });
-    expect(await put({ title: 'Can I export to CSV?', body: 'Asking.' })).toMatchObject({ status: 'held', reason: 'it could not be routed: the zone it lands in was deleted' });
+    expect(await put()).toMatchObject({ status: 'stuck', outcome: 'huddle', reason: 'its step names no zone: pick a zone' });
+    expect(await put({ title: 'Can I export to CSV?', body: 'Asking.' })).toMatchObject({ status: 'stuck', outcome: 'queue', reason: 'the zone it lands in is gone: pick a zone' });
     expect(started()).toEqual([]);
   });
 
-  it('holds an item whose queue the zone does not have', async () => {
-    queues = [];
+  it('leaves an item stuck whose queue the zone no longer has', async () => {
+    db.exec("DELETE FROM board_items WHERE id = 'item:q'");
     const item = await put({ title: 'Can I export to CSV?', body: 'Asking.' });
-    expect(item).toMatchObject({ status: 'held', outcome: 'queue', reason: 'it could not be routed: the zone has no queue Questions' });
+    expect(item).toMatchObject({ status: 'stuck', outcome: 'queue', reason: 'the zone has no queue Questions: pick a queue' });
   });
 
   it('holds an item no rule placed at Your OK, in the inbox', async () => {
@@ -224,25 +226,76 @@ describe('the intake outcomes', () => {
     expect(store.steps(item.id).at(-1)).toMatchObject({ kind: 'outcome', answer: 'drop', reason: 'from ends with @spam.test' });
   });
 
-  it('starts at most 3 huddles an hour, counted in the store, and sends the rest to Your OK', async () => {
+  /** The flow with “All agents” in front of its huddle: 6 at a time, 3 an hour, as each flow had before limits. */
+  const withLimit = (config: IntakeLimitConfig = { atATime: 6, perHour: 3 }) => {
+    const graph = structuredClone(flow.graph);
+    for (const node of graph.nodes) if (node.kind !== 'outcome' && node.kind !== 'limit') for (const [answer, to] of Object.entries(node.next)) if (to === 'huddle') node.next[answer] = 'all-agents';
+    graph.nodes.push({ id: 'all-agents', kind: 'limit', name: 'All agents', config, next: 'huddle' });
+    flow = store.save(flow.id, flow.version, flow.name, graph, { kind: 'user' });
+  };
+  const UNCOUNTED = 'no limit an hour or a day stands in front of this huddle, and 3 such huddles started in the last hour: it waits for your OK';
+
+  it('starts at most 3 huddles an hour that no limit an hour or a day let through, and sends the rest to Your OK', async () => {
     for (const n of [1, 2, 3]) expect((await put({ title: `Crash ${n}` })).status).toBe('routed');
     clock.advance(30 * 60_000);
-    const fourth = await put({ title: 'Crash 4' });
-    expect(fourth).toMatchObject({ status: 'held', outcome: 'huddle', reason: "past this hour's 3 new huddles: it waits for your OK" });
+    expect(await put({ title: 'Crash 4' })).toMatchObject({ status: 'held', outcome: 'huddle', reason: UNCOUNTED });
     expect(started()).toHaveLength(3);
-    // Over an hour after the first three, a new one starts again: the count is a rolling hour.
-    clock.advance(31 * 60_000);
-    expect((await put({ title: 'Crash 5' })).status).toBe('routed');
+    // The hour is a rolling one: a start exactly an hour old still counts; a moment later one starts again.
+    clock.advance(30 * 60_000);
+    expect(await put({ title: 'Crash 5' })).toMatchObject({ status: 'held', reason: UNCOUNTED });
+    clock.advance(1);
+    expect((await put({ title: 'Crash 6' })).status).toBe('routed');
     // A fresh store over the same database counts the same.
     expect(createIntakeStore(db, clock).huddlesStarted(flow.id, clock.now() - 60 * 60_000)).toBe(1);
   });
 
-  it('counts a huddle start that overran its step against the cap, and holds its item as one that may have started', async () => {
+  it('holds to 3 an hour the huddles behind a limit that only counts at a time', async () => {
+    withLimit({ atATime: 10 });
+    for (const n of [1, 2, 3]) expect((await put({ title: `Crash ${n}` })).status).toBe('routed');
+    expect(await put({ title: 'Crash 4' })).toMatchObject({ status: 'held', reason: UNCOUNTED });
+  });
+
+  it('leaves the pace to a limit with a count a day, past the 3 an hour', async () => {
+    withLimit({ perDay: 10 });
+    for (const n of [1, 2, 3, 4, 5]) expect((await put({ title: `Crash ${n}` })).status).toBe('routed');
+    expect(started()).toHaveLength(5);
+    expect(store.huddlesStarted(flow.id, clock.now() - 60 * 60_000)).toBe(0);
+  });
+
+  it('counts a huddle start that overran its step against the 3 an hour', async () => {
+    slow = true;
+    for (const n of [1, 2, 3]) {
+      const added = engine.put(flow.id, 'slack', input({ title: `Crash ${n}` }));
+      await vi.waitFor(() => expect(started()).toHaveLength(n));
+      clock.advance(1_001);
+      await vi.waitFor(() => expect(store.item(added.id)?.status).toBe('held'));
+    }
+    expect(await put({ title: 'Crash 4' })).toMatchObject({ status: 'held', reason: UNCOUNTED });
+    expect(started()).toHaveLength(3);
+  });
+
+  it('starts no more huddles than its limit lets through in an hour, the rest waiting there, not at Your OK', async () => {
+    withLimit();
+    for (const n of [1, 2, 3]) expect(await put({ title: `Crash ${n}` })).toMatchObject({ status: 'routed', reason: expect.stringContaining(`agent:0000000${n}`) });
+    clock.advance(30 * 60_000);
+    const fourth = await put({ title: 'Crash 4' });
+    expect(fourth).toMatchObject({ status: 'running', waitingAt: { nodeId: 'all-agents' } });
+    expect(started()).toHaveLength(3);
+    expect(store.limits(flow.id, flow.graph)[0]).toMatchObject({ slots: [{ agent: '00000001-session' }, { agent: '00000002-session' }, { agent: '00000003-session' }], lastHour: 3 });
+    // An hour after the first three, the fourth goes on by itself.
+    clock.advance(30 * 60_000);
+    await engine.idle();
+    expect(store.item(fourth.id)).toMatchObject({ status: 'routed' });
+    expect(started()).toHaveLength(4);
+  });
+
+  it('counts a huddle start that overran its step in its limit’s hour, and holds its item as one that may have started', async () => {
+    withLimit();
     slow = true;
     const ended: ReturnType<IntakeStore['item']>[] = [];
-    for (const n of [1, 2, 3, 4, 5]) {
+    for (const n of [1, 2, 3, 4]) {
       const added = engine.put(flow.id, 'slack', input({ title: `Crash ${n}` }));
-      // The first three ask for a tile that never comes; past the cap the rest ask for none.
+      // The first three ask for a tile that never comes; past the limit the fourth asks for none.
       if (n <= 3) {
         await vi.waitFor(() => expect(started()).toHaveLength(n));
         clock.advance(1_001);
@@ -252,8 +305,19 @@ describe('the intake outcomes', () => {
     }
     expect(started()).toHaveLength(3);
     expect(ended[0]).toMatchObject({ status: 'held', outcome: 'huddle', reason: 'it may have been routed, as it took longer than 1 s: check before you let it go on' });
-    expect(ended[3]).toMatchObject({ status: 'held', reason: "past this hour's 3 new huddles: it waits for your OK" });
-    expect(store.huddlesStarted(flow.id, clock.now() - 60 * 60_000)).toBe(3);
+    expect(ended[3]).toMatchObject({ status: 'running', waitingAt: { nodeId: 'all-agents' } });
+    // Their slots are free, as nothing will finish them, but they count in the hour.
+    expect(store.limits(flow.id, flow.graph)[0]).toMatchObject({ slots: [], lastHour: 3 });
+  });
+
+  it('says which job a queue outcome added, which holds its item’s slot', async () => {
+    const graph = structuredClone(flow.graph);
+    const triage = graph.nodes.find((node) => node.id === 'triage')!;
+    if (triage.kind === 'rule') triage.next.question = 'one-question';
+    graph.nodes.push({ id: 'one-question', kind: 'limit', name: 'One question', config: { atATime: 1 }, next: 'questions' });
+    flow = store.save(flow.id, flow.version, flow.name, graph, { kind: 'user' });
+    expect(await put({ title: 'Can I export to CSV?', body: 'Asking.' })).toMatchObject({ status: 'routed' });
+    expect(store.limits(flow.id, flow.graph)[0]).toMatchObject({ slots: [{ agent: null, job: 'job-1' }] });
   });
 
   it('cleans every character the board may not type out of the item, so the real spawn takes the brief', async () => {

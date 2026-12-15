@@ -24,9 +24,9 @@ const MAC = navigator.userAgent.includes('Macintosh');
  * The restart banner (a toast, chrome C), while there are sessions a restart stopped, or agents it cut off mid-turn
  * that the daemon's start brought back, that the user hasn't dismissed it for; or null. The daemon's start brings back
  * what its restart stopped, typing nothing to any: the banner says how many came back, how many of those were cut off
- * mid-turn and how many stayed stopped. Carry on, for the ones cut off, tells each to carry on from where it was (the
+ * mid-turn and how many stayed stopped. Continue, for the ones cut off, tells each to carry on from where it was (the
  * user's ask, never the app's), and nothing else: it puts away those told, and one that couldn't be told keeps its
- * Carry on. With none left to tell, Wake all wakes only the stopped agents that were mid-turn (and reopens the shells'
+ * Continue. With none left to tell, Wake all wakes only the stopped agents that were mid-turn (and reopens the shells'
  * panes), of those not dismissed; the rest stay asleep, each with its own Wake. Wake all, or Dismiss, puts the banner
  * away, so either is pressed once. The board places it: on the board, or in the session window shown over it.
  */
@@ -37,7 +37,7 @@ export function useRestartBanner(
 ): ReactNode {
   /** Undefined until read back, so the banner doesn't flash up for sessions dismissed already. */
   const [dismissed, setDismissed] = useState<string[]>();
-  /** The cut-off agents a Carry on is telling now: not offered it again until it has. */
+  /** The cut-off agents a Continue is telling now: not offered it again until it has. */
   const [telling, setTelling] = useState<readonly string[]>([]);
   useEffect(() => {
     window.agentBoard.view.get(VIEW_KEYS.restartDismissed).then(
@@ -80,7 +80,7 @@ export function useRestartBanner(
         action={
           offered.length > 0
             ? {
-                label: 'Carry on',
+                label: 'Continue',
                 icon: <Play />,
                 keepsOpen: true,
                 onClick() {

@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Board } from '@agent-board/daemon/protocol';
+import type { FlowBoardSummary } from '../flowboard/flow-board-data';
 import { BoardsSection } from './BoardsSection';
 
 const board = (id: string, name: string, position: number): Board => ({
@@ -21,16 +22,18 @@ const board = (id: string, name: string, position: number): Board => ({
 });
 
 const BOARDS = [board('a', 'Work', 0), board('b', 'Side projects', 1), board('c', 'Home', 2)];
+const FLOWS: Board = { ...board('f', 'Intake', 3), kind: 'flow' };
 const noop = () => undefined;
 
 /** The section as drawn with this search: its rows' ids, whether each can be dragged, its grips, and the rows' titles. */
-function drawn(search: string) {
+function drawn(search: string, boards: readonly Board[] = BOARDS, flowBoards = new Map<string, FlowBoardSummary>()) {
   const html = renderToStaticMarkup(
     createElement(BoardsSection, {
-      boards: BOARDS,
+      boards,
       current: BOARDS[0],
       search,
       counts: new Map(),
+      flowBoards,
       onOpen: noop,
       onRename: () => Promise.resolve(),
       onMute: noop,
@@ -39,6 +42,7 @@ function drawn(search: string) {
       onSettings: noop,
       onDelete: noop,
       onNew: noop,
+      onNewFlow: noop,
       onAllBoards: noop,
     }),
   );
@@ -72,5 +76,24 @@ describe("the board menu's Boards section, searched", () => {
     const { rows, html } = drawn('zzz');
     expect(rows).toEqual([]);
     expect(html).toContain('No boards match');
+  });
+});
+
+describe("the board menu's Boards section, with a flow board", () => {
+  const rowOf = (html: string, id: string) => [...html.matchAll(/<li [^>]*data-id="([^"]*)"[\s\S]*?<\/li>/g)].find((match) => match[1] === id)![0];
+
+  it('marks a flow board as one, with how many items wait at its Your OK', () => {
+    const { html } = drawn('', [...BOARDS, FLOWS], new Map([['f', { flows: [], held: { count: 3, more: false } }]]));
+    expect(rowOf(html, 'f')).toContain('Flow board');
+    expect(rowOf(html, 'f')).toContain('3 at Your OK');
+    expect(rowOf(html, 'a')).not.toContain('Flow board');
+  });
+
+  it('says nothing of Your OK while nothing waits there', () => {
+    expect(rowOf(drawn('', [...BOARDS, FLOWS]).html, 'f')).not.toContain('Your OK');
+  });
+
+  it('offers a new flow board beside a new board', () => {
+    expect(drawn('').html).toMatch(/New board…[\s\S]*New flow board…/);
   });
 });

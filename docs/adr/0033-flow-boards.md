@@ -20,11 +20,21 @@ The rest of ADR 0029 (versions, the engine, trails, drafts, proposals, the instr
 - **A flow belongs to a board, not a zone** (`intake_flows.board_id`). Each flow is its own graph: two flows on one
   board share no node. The cap is 50 flows a flow board, and 3 drafts, which take none of the 50's room; the cap of
   ten a zone goes.
-- **A huddle or queue outcome names the zone it lands in** (`config.zoneId`). It is checked as the item reaches it,
-  not as the flow is saved: an outcome that names no zone, or a zone deleted since, holds the item, with the reason
-  ("its step names no zone to land in", "the zone it lands in was deleted"), and the user points the step at another
-  zone for the items after it.
-- **Deleting a zone deletes no flow.** Its flows' items still reaching it are held, as above. **Deleting a flow
+- **A huddle or queue outcome names the zone it lands in** (`config.zoneId`), on any board, and an agent outcome the
+  agent it sends to (`config.agentId`). Saving checks each (migration 0128): a zone, a queue or an agent that is not
+  there is refused, naming the step. One that names none is let through, for the user to pick. An item that reaches a
+  destination gone since, or never picked, is **stuck**: it is not held or dropped, but waits at the step that sent it
+  there, saying why ("the Desktop zone is gone: pick a zone", from the zone's name the step keeps as `zoneName`). When
+  the flow is next saved, each stuck item goes on from that step on the new version: a rule or router decides again,
+  as it is pure and the save may have changed its rows; any other step keeps the answer it gave, so a quick agent is
+  never asked (or paid) twice. An item that finds its destination gone after a save that already fixed it goes on at
+  once, on the newest version. An agent is named by its ref or a name only it has, and kept as its session.
+  An agent outcome may instead send each item to the agent the item names (`config.itemAgent: true`, the
+  `agent.sessionId` of its fields). Only a pull request source's items name one, as the board wrote their fields;
+  another source's fields came from outside, so a webhook's payload never picks who an item goes to. Saving has
+  nothing to check there; an item that names no agent, comes from another source, or names one gone since, is stuck
+  as above.
+- **Deleting a zone deletes no flow.** Its flows' items still reaching it are stuck, as above. **Deleting a flow
   board deletes its flows**, one by one as `intake.delete` does: each stops its runs, removes its webhook secrets and
   sends its `intake.updated`. A draft goes as `intake.discard` does, which also closes a drafter started only to draft
   it. Its flows can't move to another board, so a flow board's delete takes no `move` or `close`: both are refused.
@@ -60,4 +70,8 @@ The rest of ADR 0029 (versions, the engine, trails, drafts, proposals, the instr
 - Until the app draws flow boards, the Intake board shows as an empty board in the board list. Nothing can be put on
   it, and its flows run as before.
 - A flow can send items to zones on several boards. Moving a zone to another board leaves its outcomes pointing at it.
-- An item held because its zone was deleted waits for the user like any other hold. Nothing re-routes it by itself.
+- An item stuck because its destination is gone waits for the flow to be saved, not for an OK: Your OK can't send it
+  anywhere new, and a save that points the step elsewhere sends every item stuck behind it on. Stuck items don't
+  block the items after them.
+- Migration 0128 is backward-safe. An older daemon reads a stuck item as one it stopped while routing: walked on from
+  its step, and held for the user's OK if its destination is still gone.

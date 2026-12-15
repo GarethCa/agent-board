@@ -61,6 +61,15 @@ describe('watchFactsOf, on recorded gh answers', () => {
     expect(facts).toMatchObject({ reviewDecision: 'CHANGES_REQUESTED', checks: 'failing', checksPassing: 1, checksTotal: 2 });
   });
 
+  it('reads who opened it, the commit its head is at and its commits, oldest first', () => {
+    const facts = watchFactsOf(ref, recorded.approved!);
+    expect(facts).toMatchObject({ author: 'octocat', head: '9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b' });
+    expect(facts.commits).toEqual([
+      { oid: '5f0c1e2a9b8d7c6e5f4a3b2c1d0e9f8a7b6c5d4e', headline: 'Cap the retry backoff', at: '2026-11-14T10:00:00Z', by: 'octocat' },
+      { oid: '9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b', headline: 'Name the cap in the settings', at: '2026-11-14T11:30:00Z', by: 'octocat' },
+    ]);
+  });
+
   it('reads approved (a skipped check passes, as GitHub counts it), conflicting and merged', () => {
     expect(watchFactsOf(ref, recorded.approved!)).toMatchObject({ reviewDecision: 'APPROVED', mergeStateStatus: 'CLEAN', checks: 'passing', checksPassing: 3, checksTotal: 3 });
     expect(watchFactsOf(ref, recorded.conflicting!)).toMatchObject({ mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' });
@@ -73,6 +82,9 @@ describe('watchFactsOf, on recorded gh answers', () => {
       number: 648,
       url: 'https://github.com/acme/app/pull/648',
       state: 'draft',
+      author: 'ghost',
+      head: '',
+      commits: [],
       mergeable: 'UNKNOWN',
       mergeStateStatus: 'UNKNOWN',
       reviewDecision: null,
@@ -98,6 +110,9 @@ describe('pullRequestWatchFacts and ghLogin, through the fake gh', () => {
           state: 'OPEN',
           isDraft: false,
           statusCheckRollup: [],
+          author: 'octocat',
+          headRefOid: 'c0ffee1234567',
+          commits: [{ oid: 'abc1234def567', by: 'sam' }],
           reviews: [{ author: 'sam', state: 'APPROVED', body: 'Ship it', submittedAt: '2026-11-14T09:00:00Z' }],
         },
       ],
@@ -105,6 +120,7 @@ describe('pullRequestWatchFacts and ghLogin, through the fake gh', () => {
     onTestFinished(github.dispose);
     const facts = await pullRequestWatchFacts({ repo: 'acme/app', number: 41 }, { gh: github.gh });
     expect(facts).toMatchObject({ number: 41, state: 'open', checks: 'none', reviews: [{ login: 'sam', bot: false, state: 'APPROVED' }] });
+    expect(facts).toMatchObject({ author: 'octocat', head: 'c0ffee1234567', commits: [{ oid: 'abc1234def567', by: 'sam' }, { oid: 'c0ffee1234567', by: '' }] });
     expect(await ghLogin({ gh: github.gh })).toBe('octocat');
     const views = github.calls().filter((call) => call.args[0] === 'pr');
     expect(views).toHaveLength(1);

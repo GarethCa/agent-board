@@ -193,6 +193,17 @@ describe('the setting that puts docs agents show on the board', () => {
   });
 });
 
+describe('the setting that lets ⌘K search what was said in conversations', () => {
+  it('is on until it is turned off, and stays as it was set', () => {
+    const { settings, set } = setup();
+    expect(settings.get().searchChats).toBe(true);
+    set({ searchChats: false });
+    expect(settings.get().searchChats).toBe(false);
+    expect(() => set({ searchChats: 'no' })).toThrow();
+    expect(settings.get().searchChats).toBe(false);
+  });
+});
+
 describe('the reasoning effort new agents start at', () => {
   it("is the harness's own until it is set, for every new agent and for a role of its own", () => {
     const { settings, set } = setup();
