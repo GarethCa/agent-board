@@ -1,15 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import xtermHeadless from '@xterm/headless';
-import xtermSerialize from '@xterm/addon-serialize';
 import { LEFT_SCREEN_EXIT_MS, watchLeftScreen } from '../src/left-screen.ts';
+import { serializerOf } from '../src/screen-serializer.ts';
 
 const SIZE = { cols: 40, rows: 6 };
 
 /** A headless terminal watched for the screen it leaves, on a clock the test moves. */
 function watched() {
   const model = new xtermHeadless.Terminal({ ...SIZE, scrollback: 100, allowProposedApi: true });
-  const serializer = new xtermSerialize.SerializeAddon();
-  model.loadAddon(serializer);
+  const serializer = serializerOf(model);
   const clock = { now: 1_000 };
   const left = watchLeftScreen(model, serializer, 100, () => clock.now);
   const write = (data: string) => new Promise<void>((resolve) => model.write(data, resolve));

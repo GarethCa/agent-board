@@ -86,6 +86,18 @@ const outputs = (events: DaemonEvent[]) => events.flatMap((event) => (event.type
 const snapshots = (events: DaemonEvent[]) => events.filter((event) => event.type === 'session.snapshot');
 
 describe('session host', () => {
+  it("carries on after a program erases the screen above its bottom-right cell", async () => {
+    const { sessions, session, fake } = host();
+    fake.emit(session.id, '\x1b[24;80Hx\x1b[1J');
+    await parsed();
+    fake.emit(session.id, '\x1b[Hstill here');
+    await parsed();
+    const { subscriber, events } = fakeSubscriber();
+    await sessions.attach(session.id, subscriber);
+    await parsed();
+    expect(JSON.stringify(snapshots(events))).toContain('still here');
+  });
+
   it('stops sending output to a subscriber that falls behind, and resyncs it with a snapshot once it drains', async () => {
     const { sessions, session, fake } = host();
     const client = fakeSubscriber();

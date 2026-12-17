@@ -12,12 +12,12 @@ const SIZE = { cols: 120, rows: 40 };
 const MIN = 60_000;
 
 /** A daemon on a fake clock whose agents play the fakes' `orchestrate` scenario, each prompt of theirs. */
-async function stuckDaemon(options: { loseStopHooks?: number } = {}) {
+async function stuckDaemon(options: { loseStopHooks?: number; backgroundPollMs?: number } = {}) {
   const clock = createFakeClock(new Date());
   const daemon = await startTestDaemon({
     worktreesDir: tempDataDir(),
     agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir(), idleNotifyMs: 200, repeat: true, loseStopHooks: options.loseStopHooks }),
-    backgroundPollMs: 200,
+    backgroundPollMs: options.backgroundPollMs ?? 200,
     clock,
   });
   const client = await connectTestClient(daemon);
@@ -49,6 +49,21 @@ async function untilStill(setup: Setup, sessionId: string) {
     (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && typeof e.payload.transcript_path === 'string',
   );
   await vi.waitFor(() => expect(readFileSync(String(payload.transcript_path), 'utf8')).toContain('Working until interrupted.'), { timeout: 10_000 });
+}
+
+/** The longest a read of the process table may take: `ps` is given 2 s. */
+const SLOWEST_READ_MS = 2_000;
+
+/**
+ * Waits until the process table has shown the agent's background run at its prompt. The tile says `on-command` from the
+ * hooks alone, before the table is read, and a run that ends in between was never seen running, so the watch is not told
+ * it ended. Nothing is announced when the read finds it, but a pause reads the table first and is refused only for a run
+ * found there. The daemon must poll less often than `SLOWEST_READ_MS`: a poll due during a read asks for another, and the
+ * pause waits for them all.
+ */
+async function untilRunSeen(setup: Setup, sessionId: string) {
+  await untilAgent(setup, sessionId, (seen) => seen.state === 'on-command');
+  await expect(setup.client.call('agent.pause', { sessionId })).rejects.toThrow('a command it left running still runs');
 }
 
 const listed = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).find((each) => each.sessionId === sessionId)!;
@@ -155,11 +170,11 @@ describe('the stuck watch, on a running daemon', () => {
   });
 
   it('flags a background run that ended at the prompt, unseen, and lowers the flag once a turn begins', async () => {
-    const setup = await stuckDaemon();
+    const setup = await stuckDaemon({ backgroundPollMs: SLOWEST_READ_MS + 500 });
     const gate = 'for i in $(seq 1 300); do [ -e done ] && exit 0; sleep 0.1; done';
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: `Background: ${gate}`, ...SIZE });
     // Seen running at its prompt; then it ends, and the agent is told of nothing.
-    await untilAgent(setup, agent.sessionId, (seen) => seen.state === 'on-command');
+    await untilRunSeen(setup, agent.sessionId);
     writeFileSync(join(agent.worktree, 'done'), '');
     // The run ends in real time, as the process table is read, so time moves a sweep at a time, waiting a little at each.
     let flag: Agent['flag'] = null;

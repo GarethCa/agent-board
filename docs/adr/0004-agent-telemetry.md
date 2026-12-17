@@ -407,7 +407,14 @@ PTY.
   command under an agent mid-turn may be the turn's own. It is read when a turn ends, then every 5 s while such an
   agent has a recorded command or is a Codex agent. Between a turn's end and that first read, the commands the turn
   started in its last seconds count as running, so the tile doesn't flash idle; older ones wait for the read, as they may
-  have ended in the turn.
+  have ended in the turn. A read during which a turn hook comes from an agent says nothing of that agent, as it may list
+  what ran before the turn: the table is read once more if the agent is at its prompt by then.
+- **A read that fails.** `ps` failing, or taking over 2 s, says nothing of what runs: it is logged, and what is known of
+  every command stays as it was until a read works. A command only the hooks named stops showing once reads have
+  failed for two polls' time (10 s), as none ever saw it run, but its record stays, so the next good read finds it. A
+  pause (a rest, a clock's, a board's) whose own read failed reads once more, and if that fails too is refused while the
+  agent has a command on record, as it might end it; a paused board tries again at the next good read. A machine with no `ps` at all lists no processes, as
+  Windows does: it is logged once, and refuses no pause.
 - **State.** Such an agent is `on-command`, derived like `scheduled`: out of the needs-you inbox. Claude's
   `idle_prompt` while a command runs leaves its row `idle`, not `waiting`, so the command's end, in the seconds before
   Claude takes up its result, never shows it waiting for you. A question, a permission prompt or a turn takes over. Once no shell of its

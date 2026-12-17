@@ -961,6 +961,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     pidOf: (sessionId) => sessions.list().find((session) => session.id === sessionId && session.endedAt === null)?.pid,
     changed: (sessionId) => announce(sessionId),
     ended: (sessionId, run) => stuckWatch.runEnded(sessionId, run),
+    readable: (sessionId) => options.onProcessesReadable?.(sessionId),
     pollMs: options.backgroundPollMs,
     log: options.log,
     hookShimPath: options.hookShimPath,
@@ -1757,8 +1758,11 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     stopResting(sessionId);
     return get(sessionId) ?? woken;
   };
-  /** Pauses the agent now, or refuses as `pause` says (`AgentHost.pause`). */
-  const pauseNow = (sessionId: string, by: string | null, why: string, fold: string | undefined): Promise<Agent> => {
+  /**
+   * Pauses the agent now, or refuses as `pause` says (`AgentHost.pause`). `looked` is false when the process table
+   * couldn't be read for it: a command on its record may still run, and a pause would end it.
+   */
+  const pauseNow = (sessionId: string, by: string | null, why: string, fold: string | undefined, looked = true): Promise<Agent> => {
     const agent = requireAgent(sessionId);
     const row = getRow(sessionId)!;
     // One not up yet with no first prompt and nothing queued loses nothing: its wait for its session is all it holds.
@@ -1766,6 +1770,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     const holdsNothing = notUp !== undefined && firstPrompts.get(sessionId)?.prompt === undefined && deliveries.queuedUntilUp(sessionId) === 0;
     const refusal =
       pauseRefusal(agent) ??
+      (looked || !backgroundCommands.hasRecorded(sessionId) ? undefined : "a command it left running may still run: the list of running processes couldn't be read, so try again") ??
       (lifecycle.pausing(sessionId) === undefined ? undefined : 'it is already being paused') ??
       (deliveries.unsent(sessionId) === undefined ? undefined : 'a message typed at its prompt was never sent') ??
       (holdsNothing ? undefined : (notUp ?? (deliveries.busy(sessionId) ? 'a message is being sent to it: wait for its turn' : undefined))) ??
@@ -1999,8 +2004,11 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       // its turn's end started, if still under way (which finds the commands no hook names, Codex's), else is paused at
       // once, so a message sent in the same moment is held for its wake, not typed.
       const read = backgroundCommands.hasRecorded(sessionId) ? backgroundCommands.refresh() : backgroundCommands.underWay();
-      if (read !== undefined) return read.then(() => pauseNow(sessionId, by, why, fold));
-      return pauseNow(sessionId, by, why, fold);
+      if (read === undefined) return pauseNow(sessionId, by, why, fold);
+      // A read may fail for a moment: one that would have the pause refused is made once more.
+      return read
+        .then((looked) => looked || (backgroundCommands.hasRecorded(sessionId) ? backgroundCommands.refresh() : false))
+        .then((looked) => pauseNow(sessionId, by, why, fold, looked));
     },
 
     rest(sessionId, line) {

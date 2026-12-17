@@ -28,8 +28,8 @@ export interface BoardPause {
   /** After the board is marked running again: wakes the agents its pause paused, and forgets the rest. */
   resumed(boardId: string): void;
   /**
-   * What kept an agent awake may be over (its turn ended or was cut short, its flag came down): one its board's pause
-   * waits for pauses now, if it may. Called after its turn's own rest.
+   * What kept an agent awake may be over (its turn ended or was cut short, its flag came down, the running processes can
+   * be read again): one its board's pause waits for pauses now, if it may. Called after its turn's own rest.
    */
   mayPause(sessionId: string): void;
 }

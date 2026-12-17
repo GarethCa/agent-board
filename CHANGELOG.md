@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.12.1 (2026-12-17)
+
+- Erasing the screen from its bottom-right cell no longer stops the daemon
+- Links in the terminal open after a redraw and in a reopened pane
+- A process list read that began before an agent's turn no longer refuses its rest
+- A failed or slow process read no longer makes the app forget a running background command
+
 ## v0.12.0 (2026-12-17)
 
 **Rolling back:** this release changes the database in a way older versions can't read (`0133_whiteboards`). It backs the database up first. To go back to an older version afterwards, restore that backup: see [Rolling back](https://github.com/GarethCa/agent-board/blob/main/docs/rolling-back.md).
