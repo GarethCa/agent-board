@@ -18,7 +18,7 @@ export function inSight(prompt: Span, view: Span): boolean {
   return shows > 0 && (shows * 2 >= prompt.bottom - prompt.top || shows * 2 >= view.bottom - view.top);
 }
 
-const promptIn = (root: ParentNode) => root.querySelector<HTMLElement>('.chat-prompt');
+const promptIn = (root: ParentNode) => root.querySelector<HTMLElement>('.chat-prompt, .chat-card-prompt');
 
 /** Tells `onSeen` whether the prompt drawn in `log` is in sight, as it scrolls and resizes, while `drawn`. */
 export function usePromptSeen(log: HTMLElement | null, drawn: boolean, onSeen: ((seen: PromptSeen) => void) | undefined): void {

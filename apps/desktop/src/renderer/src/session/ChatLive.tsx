@@ -77,6 +77,46 @@ function whyOf(input: unknown): string | undefined {
   return typeof input.description === 'string' && input.description.trim() !== '' ? visibleText(input.description) : undefined;
 }
 
+/**
+ * The live state as a card at the end of the stream, in the Cards look, with its answers; a running call is its own card
+ * already. A prompt's card is the chat's prompt, which the bar over the message box looks for (`prompt-seen.ts`).
+ */
+export function LiveCard({ agent, live, onOpenPlan, onShowTerminal }: LiveProps) {
+  const line = liveLine(live);
+  if (live.kind === 'tool' || live.kind === 'interrupted') return null;
+  const thinking = live.kind === 'thinking';
+  const prompt = isPrompt(live);
+  return (
+    <div className="chat-cards">
+      <div
+        className={thinking ? 'chat-card chat-card-thinking' : prompt ? 'chat-card chat-card-prompt' : 'chat-card'}
+        tabIndex={prompt ? -1 : undefined}
+        data-tone={line.tone}
+        data-live={live.kind}
+        data-testid="chat-live"
+      >
+        <div className="chat-card-head">
+          <LiveGlyph line={line} />
+          <b>{line.label}</b>
+          <span className="chat-tool-detail">{line.detail ?? ''}</span>
+          {hasTime(line) && (
+            <span className="chat-tool-outcome" data-tone={thinking ? 'pending' : 'muted'} data-testid="chat-time">
+              <LineTime line={line} />
+            </span>
+          )}
+        </div>
+        {prompt && (
+          <div className="chat-card-body">
+            {live.kind === 'permission' &&
+              (asksToRun(live) ? <AskedCall prompt={live.prompt} className="chat-tool-io" /> : line.detail && <pre className="chat-tool-io">{line.detail}</pre>)}
+            <LiveActions agent={agent} live={live} onOpenPlan={onOpenPlan} onShowTerminal={onShowTerminal} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Whether a live state is a box to answer (`ChatPrompt`), or a line saying what the agent is doing (`ChatDoing`). */
 export const isPrompt = hasActions;
 

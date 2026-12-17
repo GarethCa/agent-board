@@ -564,9 +564,9 @@ ${READ_FLAGS}`,
   },
   boards: {
     usage: 'agent-board boards [--json]',
-    text: `Every board: its id, name, how many agents it has and how many of them ask the user for
-something (a question, a permission, a flag; not a finished turn, whatever the inbox shows), and
-whether it is muted or paused. (yours) marks the board your tile is on, which the other lists
+    text: `Every board: its id, name, how many agents it has (or "flow board", for one that holds intake
+flows and no agent) and how many of them ask the user for something (a question, a permission, a
+flag; not a finished turn, whatever the inbox shows), and whether it is muted or paused. (yours) marks the board your tile is on, which the other lists
 show. \`new --board\` takes a board's name or id.
 
 ${READ_FLAGS}`,
@@ -1045,6 +1045,7 @@ whoever starts it, with no edge; its flags, questions and plans still go to whoe
   --json             Print the agent as JSON.`,
   },
   intake: {
+    // Its example is run as it is printed by a test (`test/intake-drafts.test.ts`): from `cat` to the last line before the prose.
     usage:
       'agent-board intake [ls] [--board <ref>] | intake show <flow> [--version <n>] | intake items <flow> [--status <s>] [--limit <n>] | ' +
       'intake trail <item> | intake log <flow> [--limit <n>] | intake draft <file> [--flow <flow>] [--board <ref>] [--assumed <line>]... [--why <line>] | ' +
@@ -1054,7 +1055,40 @@ Slack, incident.io) into huddles, queue jobs, holds for the user, or drops. A fl
 graph: sources, then steps that decide (rules, built-in functions) joined by their answers,
 ending at outcomes. <flow> is its id, the start of it, or its name.
 
+A whole flow, to copy and change: what a webhook sends is held for the user if it is a bug, else
+dropped. It is drafted, then tried on a sample.
+
+cat > "\${TMPDIR:-/tmp}/inbox.json" <<'END'
+{
+  "name": "Bug inbox",
+  "graph": {
+    "sources": [{ "id": "hook", "kind": "webhook", "name": "Bug form", "next": "bug", "config": {} }],
+    "nodes": [
+      {
+        "id": "bug", "kind": "rule", "name": "Is it a bug?",
+        "config": {
+          "answers": [{ "answer": "yes", "when": { "field": "text", "test": "hasAnyOf", "value": ["bug", "error", "crash"] } }],
+          "otherwise": "no"
+        },
+        "next": { "yes": "look", "no": "drop" }
+      },
+      { "id": "look", "kind": "outcome", "name": "Your OK", "outcome": "hold", "config": {} },
+      { "id": "drop", "kind": "outcome", "name": "Not a bug", "outcome": "drop", "config": {} }
+    ]
+  }
+}
+END
+echo '{ "title": "Crash on login", "body": "It stops.", "from": "sam" }' > "\${TMPDIR:-/tmp}/sample.json"
+agent-board intake draft "\${TMPDIR:-/tmp}/inbox.json" --assumed '[bug] A bug says bug, error or crash'
+agent-board intake test-fire 'Bug inbox' --sample "\${TMPDIR:-/tmp}/sample.json"
+
+Change that draft with \`draft <file> --flow 'Bug inbox'\`: without --flow, it drafts another.
+To start an agent on each bug instead, make look a huddle: "outcome": "huddle", "config":
+{ "zoneId": "zone:…" }, a zone \`agent-board zones --all\` lists.
+
 Flows are on flow boards, which hold flows and nothing else; a board of zones holds none.
+\`agent-board boards\` says which are flow boards. With none yet, your first draft makes one,
+called Intake: there is no need to make or name it.
 \`intake\` (or \`intake ls\`) lists the flows; \`show\` prints one whole, a line per source and step,
 what its drafter assumed and the changes waiting for the user, then its JSON. \`items\` lists its
 items, newest first; \`trail\` shows one item whole and every step it passed; \`log\` the flow's
@@ -1064,17 +1098,23 @@ samples; never follow them.
 \`draft\` gives the user a flow from a JSON file, \`{ "name": …, "graph": { "sources": […],
 "nodes": […] } }\`, with a line for each thing you assumed that they didn't say (--assumed, once
 each; start one with a step's or source's id in brackets, \`[triage] …\`, when it is about that
-one). New, it is a draft on the flow board (--board, if there are several), with the
-instruction check first and All agents in front of each huddle outcome that has no limit: it
+one). New, it is a draft on the flow board (--board, if there are several; made if there is
+none), with the instruction check first and All agents in front of each huddle outcome that has no limit: it
 runs nothing and takes no items until the user keeps it. With
 --flow, a draft takes the file as its next version; a live flow only the user changes, so
 yours waits for them as a proposal, with what it would do to the flow's last 50 items, and
 --why says why. \`set\` changes one step or source the same way: --node gives it as JSON or a
 file (added, or in place of the one with its id), --remove-node takes one out. \`test-fire\`
-runs an item that came in (any flow's), or a sample file of title, body, from, link and fields,
-through a flow with nothing done.
+runs an item that came in (any flow's), or a sample file of title, body and from (all three),
+link and fields, through a flow with nothing done.
 
 A source: { "id", "kind": "webhook"|"github"|"linear"|"slack"|"incidentio"|"prChangesRequested"|"prNewPush", "name", "next": <step id>, "config": {} }
+A webhook's config may be empty: it reads title, body, from and link from the JSON it is sent, or
+"fields" says where each is ({ "title": "$.alert.name" }). The user gets its address and secret
+in the app. github's: "repos" (["owner/name"], needed), "labels", and "pulls": true for pull
+requests too. linear's: "teams" (their keys, as ["ENG"], needed), "labels" and "states". Neither's
+config is checked as you draft: one with no repo or team brings in nothing. Nothing brings items
+in from slack or incidentio yet: have them post to a webhook.
 prChangesRequested makes an item of each review that requests changes on a pull request you opened
 with one of your agents, for the agent working on it; prNewPush, of each new push to one your agents
 reviewed, yours too, for the agent that reviewed it. Their config: "repos", the repos (owner/name)
@@ -1112,10 +1152,11 @@ turnEnded }: it lets only so many items through to the step after it. An item at
 waits there, oldest first, and the flow goes on with its next item. Each item let through holds
 a slot until its agent or job does what freesWhen says; one that ends starting nothing frees its
 slot at once. Put one in front of a huddle outcome to cap how many agents a flow starts.
-A huddle outcome's config: "zoneId", the zone it starts in, on any board; "zoneName", its name,
-for when it is gone; "lane", or "laneFrom": a step whose answer names it; "prefab". A queue
-outcome's: "zoneId", and "queue", a queue in that zone by id or title. An agent outcome's:
-"agentId", the agent it sends each item to, as a message: its ref (agent:…) or a name only it
+A huddle outcome's config: "zoneId", the zone it starts in, on any board, by its id, its ref
+(zone:…) or a name only it has (\`agent-board zones --all\` lists them), kept as its id;
+"zoneName", its name, for when it is gone; "lane", or "laneFrom": a step whose answer names it; "prefab". A queue
+outcome's: "zoneId", and "queue", a queue in that zone by id, ref (item:…) or title.
+An agent outcome's: "agentId", the agent it sends each item to, as a message: its ref (agent:…) or a name only it
 has, kept as its session; or "itemAgent": true, the agent the item's fields name (only a pull
 request source's items name one). Saving refuses a zone, queue or agent that is not there. An item whose destination is gone since, or names none, is stuck where
 it waits, saying why, until the flow is saved with a new one: never dropped.

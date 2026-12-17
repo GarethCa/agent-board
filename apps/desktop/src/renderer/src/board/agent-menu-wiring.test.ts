@@ -114,7 +114,7 @@ describe("each agent ⋯ asks for its own place's rows", () => {
     });
 
     it('has Expand all, the looks and the colours, and no looks over the Timeline', () => {
-      expect(rows(chatShown).slice(0, 7)).toEqual(['Expand all', '# Look', 'Column', 'Side notes', 'Compact', 'Document', '# Chat colours']);
+      expect(rows(chatShown).slice(0, 8)).toEqual(['Expand all', '# Look', 'Column', 'Side notes', 'Compact', 'Document', 'Cards', '# Chat colours']);
       expect(rows({ ...chatShown, runs: 'expanded' })[0]).toBe('Collapse all');
       expect(rows({ ...chatShown, rail: true }).slice(0, 2)).toEqual(['Expand all', '# Chat colours']);
     });

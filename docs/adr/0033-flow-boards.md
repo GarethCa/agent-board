@@ -17,6 +17,8 @@ The rest of ADR 0029 (versions, the engine, trails, drafts, proposals, the instr
 - **A board has a kind: `board` or `flow`** (`boards.kind`, migration 0123). A board of zones is what there was
   before. A flow board holds up to 50 intake flows and nothing else: no zone, agent, shell or item. A board of zones
   holds no flow. `boards.create` takes `kind`, `board` by default.
+  An agent's draft with no flow board to go on makes one, called Intake, once nothing in the draft can be refused; the
+  draft still runs nothing until the user keeps it.
 - **A flow belongs to a board, not a zone** (`intake_flows.board_id`). Each flow is its own graph: two flows on one
   board share no node. The cap is 50 flows a flow board, and 3 drafts, which take none of the 50's room; the cap of
   ten a zone goes.
@@ -28,7 +30,8 @@ The rest of ADR 0029 (versions, the engine, trails, drafts, proposals, the instr
   the flow is next saved, each stuck item goes on from that step on the new version: a rule or router decides again,
   as it is pure and the save may have changed its rows; any other step keeps the answer it gave, so a quick agent is
   never asked (or paid) twice. An item that finds its destination gone after a save that already fixed it goes on at
-  once, on the newest version. An agent is named by its ref or a name only it has, and kept as its session.
+  once, on the newest version. An agent is named by its ref or a name only it has, and kept as its session; a zone
+  likewise, kept as its id.
   An agent outcome may instead send each item to the agent the item names (`config.itemAgent: true`, the
   `agent.sessionId` of its fields). Only a pull request source's items name one, as the board wrote their fields;
   another source's fields came from outside, so a webhook's payload never picks who an item goes to. Saving has

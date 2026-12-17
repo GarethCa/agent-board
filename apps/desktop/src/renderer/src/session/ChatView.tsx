@@ -10,7 +10,7 @@ import { liveCallId, liveState } from './chat-live';
 import { ChatPlace, heldStill, onceDrawn } from './chat-place';
 import { ChatSettingContext, useChatSetting, type ChatSetting } from './chat-parts';
 import { useChatStyle } from './chat-style';
-import { ChatAsksBelow, ChatDoing, ChatPrompt, ChatStateLine, isPrompt } from './ChatLive';
+import { ChatAsksBelow, ChatDoing, ChatPrompt, ChatStateLine, isPrompt, LiveCard } from './ChatLive';
 import { CHAT_LOOKS } from './chat-looks';
 import { Beat, ChatStream, OwnWords } from './ChatStream';
 import { ChatTurns } from './ChatTurns';
@@ -102,7 +102,9 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
   // What the agent is doing now, from its hooks and its transcript, at the end of the chat.
   const live = useMemo(() => liveState(agent, items, transcript?.status === 'ok' ? transcript.entries : []), [agent, items, transcript]);
   // The call the live state stands for is drawn there; a running one too, but for the rail, which keeps it in its row.
-  const standsAt = liveCallId(live) ?? (!rail && live?.kind === 'tool' ? live.call.id : undefined);
+  // Cards keeps a running call as its card in the stream.
+  const cards = look.work === 'cards' && !rail;
+  const standsAt = liveCallId(live) ?? (!rail && !cards && live?.kind === 'tool' ? live.call.id : undefined);
   // Who the messages other agents sent are from, as far as the board still has them; and whether to show them.
   const includeAgents = useIncludeAgents(sessionId);
   const shown = useMemo(() => foldAgentMessages(items, includeAgents), [items, includeAgents]);
@@ -224,15 +226,16 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
   ) : (
     <>
       <ChatSettingContext.Provider value={setting}>
-        {said(look.work === 'stream' ? <ChatStream items={shown} /> : <ChatTurns items={shown} work={look.work} />)}
+        {said(look.work === 'stream' || look.work === 'cards' ? <ChatStream items={shown} /> : <ChatTurns items={shown} work={look.work} />)}
         {sentBubbles}
       </ChatSettingContext.Provider>
-      {liveProps && isPrompt(liveProps.live) && (
+      {liveProps && cards && !answersBelow && <LiveCard {...liveProps} />}
+      {liveProps && isPrompt(liveProps.live) && (!cards || answersBelow) && (
         <Beat part="live">
           {answersBelow ? <ChatAsksBelow live={liveProps.live} /> : <ChatPrompt {...liveProps} />}
         </Beat>
       )}
-      {liveProps && !isPrompt(liveProps.live) && liveProps.live.kind !== 'interrupted' && look.doing === 'stream' && (
+      {liveProps && !isPrompt(liveProps.live) && liveProps.live.kind !== 'interrupted' && look.doing === 'stream' && !cards && (
         <Beat part="live">
           <ChatSettingContext.Provider value={setting}>
             <ChatDoing live={liveProps.live} />

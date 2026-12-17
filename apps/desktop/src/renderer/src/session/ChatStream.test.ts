@@ -1,13 +1,14 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test } from 'vitest';
-import { AskedCall, ChatAsksBelow, ChatDoing, ChatPrompt, ChatStateLine } from './ChatLive';
+import { AskedCall, ChatAsksBelow, ChatDoing, ChatPrompt, ChatStateLine, LiveCard } from './ChatLive';
 import { TimelineLive } from './TimelineRail';
 import { ChatStream, thoughtFor } from './ChatStream';
 import { chatItems, type ToolCall } from './chat';
 import { ChatSettingContext, type ChatSetting } from './chat-parts';
 import type { LiveState } from './chat-live';
 import { CHAT_STYLES } from './chat-style';
+import { CHAT_LOOKS } from './chat-looks';
 import { galleryAgent } from '../board/TileGallery';
 
 const AT = '2026-10-10T10:00:00.000Z';
@@ -30,8 +31,11 @@ const stream = (rows: ToolCall[], over: Partial<ChatSetting> = {}) => render(cre
 const passing = call('a', 'Bash', { command: 'pnpm test' }, {});
 const failing = call('b', 'Bash', { command: 'pnpm lint' }, { output: 'Exit code 1\nno-unused-vars', isError: true });
 
+/** The looks that fold a run of calls to a line; Cards draws a card for each. */
+const FOLDING = CHAT_STYLES.filter((style) => CHAT_LOOKS[style].work !== 'cards');
+
 describe('a run of calls', () => {
-  for (const style of CHAT_STYLES) {
+  for (const style of FOLDING) {
     test(`as ${style}: is one closed line that names its failure`, () => {
       const html = stream([passing, failing], { style });
       expect(html.match(/aria-expanded="false"/g)).toHaveLength(1);
@@ -184,4 +188,73 @@ describe('the live state', () => {
 
 test('how long it thought has no decimal on a whole second', () => {
   expect([8_000, 8_200, 80_000, undefined].map(thoughtFor)).toEqual(['Thought for 8s', 'Thought for 8.2s', 'Thought for 1m 20s', 'Thought']);
+});
+
+describe('the Cards look', () => {
+  const cards = { style: 'cards' as const };
+
+  test('draws each call of a run as its own closed card, a failed one marked', () => {
+    const html = stream([passing, failing], cards);
+    expect(html.match(/class="chat-card"/g)).toHaveLength(2);
+    expect(html.match(/data-testid="chat-tool"/g)).toHaveLength(2);
+    expect(html).toContain('data-status="failed"');
+    expect(html.match(/aria-expanded="false"/g)).toHaveLength(2);
+  });
+
+  test('opens every card under Expand all, and leaves out the one the live state draws', () => {
+    expect(stream([passing, failing], { ...cards, runs: 'expanded' }).match(/class="chat-card-body"/g)).toHaveLength(2);
+    expect(stream([passing, failing], { ...cards, liveCallId: 'a' })).not.toContain('pnpm test');
+    expect(stream([passing], { ...cards, liveCallId: 'a' })).toBe('');
+  });
+
+  test("puts the harness's mark beside the agent's words, and sorts its tables", () => {
+    const html = render(createElement(ChatStream, { items: [{ kind: 'assistant', key: 'a', text: '| a | b |\n| - | - |\n| 1 | 2 |' }] }), cards);
+    expect(html).toContain('chat-assistant-mark');
+    expect(html).toContain('data-testid="chat-table"');
+  });
+
+  test('folds a message of yours past eight lines, as the other looks do', () => {
+    const text = Array.from({ length: 12 }, (_, line) => `line ${line}`).join('\n');
+    const html = render(createElement(ChatStream, { items: [{ kind: 'user', key: 'u', text }] }), cards);
+    expect(html).toContain('chat-long');
+  });
+
+  test('draws thinking, a compaction and an interruption as cards', () => {
+    const html = render(
+      createElement(ChatStream, {
+        items: [
+          { kind: 'thinking', key: 't', text: 'hmm', ms: 2000 },
+          { kind: 'compacted', key: 'c' },
+          { kind: 'interrupted', key: 'i' },
+        ] as never,
+      }),
+      cards,
+    );
+    expect(html).toContain('chat-card chat-card-thinking');
+    expect(html).toContain('Thought for 2s');
+    expect(html).toContain('<b>Compacted</b>');
+    expect(html).toContain('<b>Interrupted</b>');
+  });
+
+  const agent = galleryAgent('waiting');
+  const liveCard = (live: LiveState) => renderToStaticMarkup(createElement(LiveCard, { agent, live, onShowTerminal: () => {} }));
+  const bash = { id: 'p', toolName: 'Bash', toolInput: { command: 'rm -rf dist' }, subagent: null, requestedAt: AT, heldUntil: null, asksInTerminal: false, sessionGrant: null, dialog: null, plan: null, questions: null };
+
+  test('ends with the live state as a card, a prompt one the bar over the message box can find and focus', () => {
+    const thinking = liveCard({ kind: 'thinking', since: AT });
+    expect(thinking).toContain('chat-card chat-card-thinking');
+    expect(thinking).not.toContain('chat-card-prompt');
+    expect(thinking).not.toContain('tabindex');
+    const asked = liveCard({ kind: 'permission', prompt: bash } as LiveState);
+    expect(asked).toContain('class="chat-card chat-card-prompt"');
+    expect(asked).toContain('tabindex="-1"');
+    expect(asked).toContain('rm -rf dist');
+  });
+
+  test("asks about a plan in its own words, never as the tool's input", () => {
+    const plan = { ...bash, toolName: 'ExitPlanMode', toolInput: { plan: '# Ship it' }, plan: '# Ship it' };
+    const html = liveCard({ kind: 'permission', prompt: plan } as unknown as LiveState);
+    expect(html).toContain('chat-card-prompt');
+    expect(html).not.toContain('&quot;plan&quot;');
+  });
 });

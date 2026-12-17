@@ -1,0 +1,168 @@
+/*
+ * The Cards look (`chat-looks.tsx`): the chat as it was before 0.12, kept as it was drawn. The messages keep the chat's
+ * shared styles (app.css); each call, thinking, compaction, interruption and live state is a card in the stream
+ * (`CardItem` in ChatStream.tsx, `LiveCard` in ChatLive.tsx).
+ */
+
+/* A table in a message: the sorting table's box, rounded as a card is. */
+:is(.chat-view, .chat-subagent)[data-style='cards'] {
+  --chat-radius: var(--radius-lg);
+}
+
+.chat-assistant-mark {
+  flex: none;
+  margin-top: var(--space-0-5);
+}
+
+.chat-tool-chevron {
+  flex: none;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  color: var(--muted);
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+/* A card's head in its state's colour. */
+[data-tone='think'] > .chat-card-head b {
+  color: var(--window-think);
+}
+
+[data-tone='wait'] > .chat-card-head b {
+  color: var(--window-warning);
+}
+
+[data-tone='limit'] > .chat-card-head b {
+  color: var(--window-limit);
+}
+
+.chat-card[data-live='failed'] > .chat-card-head b {
+  color: var(--window-danger);
+}
+
+/* Cards in the stream: a card per call, thinking, compaction, interruption and live state, opening on a click. */
+.chat-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding-left: var(--space-6-5);
+}
+
+.chat-subagent .chat-cards {
+  padding-left: 0;
+}
+
+.chat-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--window-line);
+  border-radius: var(--radius-lg);
+  background: var(--window-chrome);
+  font-size: var(--font-size-xs);
+}
+
+.chat-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-75);
+  min-width: 0;
+  min-height: var(--control-sm);
+  padding: var(--space-1) var(--space-2-25);
+  color: var(--window-ink-soft);
+}
+
+.chat-card-head b {
+  flex: none;
+  color: var(--window-ink);
+  font-weight: var(--weight-semibold);
+}
+
+/* A card's line is a button: it takes the card's look, not a tool line's own. */
+.chat-card .chat-card-head.chat-tool-line,
+.chat-card button.chat-card-head {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-card button.chat-card-head:hover {
+  background: var(--window-line);
+}
+
+.chat-card button.chat-card-head:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.chat-card[data-open='true'] > .chat-card-head .chat-tool-chevron {
+  transform: rotate(90deg);
+}
+
+.chat-card-head-action {
+  padding-right: var(--space-2-25);
+}
+
+.chat-card-body {
+  display: flex;
+  flex-direction: column;
+  grid-column: 1 / -1;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding: var(--space-1-75) var(--space-2-25);
+  border-top: 1px solid var(--window-line);
+  color: var(--window-ink-soft);
+}
+
+.chat-card-body .chat-tool-io {
+  background: var(--window-bg);
+}
+
+.chat-card[data-tone='wait'] {
+  border-color: color-mix(in srgb, var(--window-warning) 55%, transparent);
+  background: var(--window-notice);
+}
+
+.chat-card[data-tone='limit'] {
+  border-color: color-mix(in srgb, var(--window-limit) 50%, transparent);
+  background: var(--window-limit-soft);
+}
+
+.chat-card[data-tone='think'] {
+  border-color: color-mix(in srgb, var(--window-think) 45%, transparent);
+}
+
+.chat-card[data-live='failed'],
+.chat-card[data-status='failed'] {
+  border-color: var(--window-danger-soft);
+}
+
+.chat-card[data-live='failed'] {
+  background: var(--window-danger-soft);
+}
+
+/* Thinking, dimmed: a dashed card, its text folded under it. */
+.chat-card.chat-card-thinking {
+  border-style: dashed;
+  border-color: var(--window-edge);
+  background: transparent;
+  opacity: 0.8;
+}
+
+.chat-card.chat-card-thinking > .chat-card-head b {
+  color: var(--window-ink-soft);
+  font-style: italic;
+  font-weight: var(--weight-medium);
+}
+
+/* A prompt's card takes the keyboard when the bar over the message box shows it; its own outline marks it. */
+.chat-card-prompt:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}

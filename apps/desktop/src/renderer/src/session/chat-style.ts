@@ -4,15 +4,15 @@
 import { useSyncExternalStore } from 'react';
 import { storedValue } from '../stored-value';
 
-/** The chat's looks, in the order Settings shows them. */
-export const CHAT_STYLES = ['column', 'notes', 'compact', 'document'] as const;
+/** The chat's looks, in the order Settings shows them. Cards is the chat as it was before 0.12, kept under its old id. */
+export const CHAT_STYLES = ['column', 'notes', 'compact', 'document', 'cards'] as const;
 export type ChatStyle = (typeof CHAT_STYLES)[number];
 
 export const DEFAULT_CHAT_STYLE: ChatStyle = 'column';
 
 const stored = storedValue('agent-board.chat-style');
 
-/** The stored look, or the default for none or one this version doesn't know, as the styles it used to have. */
+/** The stored look, or the default for none or one this version doesn't know, as the old Timeline and Status line. */
 export function chatStyleOf(value: string | undefined): ChatStyle {
   return CHAT_STYLES.find((style) => style === value) ?? DEFAULT_CHAT_STYLE;
 }

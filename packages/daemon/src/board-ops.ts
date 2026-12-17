@@ -1187,7 +1187,8 @@ export function boardsView(refs: BoardRefs, list: BoardList): BoardView {
   const words = ({ board, agents, needsYou }: (typeof rows)[number]) =>
     [
       `${board.id}  ${board.name}`,
-      plural(agents, 'agent'),
+      // A flow board holds intake flows and no agent.
+      board.kind === 'flow' ? 'flow board' : plural(agents, 'agent'),
       ...(needsYou === 0 ? [] : [`${needsYou} need${needsYou === 1 ? 's' : ''} you`]),
       ...(board.muted ? ['muted'] : []),
       ...(board.paused ? ['paused'] : []),
@@ -1198,6 +1199,7 @@ export function boardsView(refs: BoardRefs, list: BoardList): BoardView {
     json: rows.map(({ board, agents, needsYou }) => ({
       id: board.id,
       name: board.name,
+      kind: board.kind,
       agents,
       needsYou,
       muted: board.muted,

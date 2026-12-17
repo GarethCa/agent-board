@@ -283,6 +283,7 @@ export const BOARD_MCP_TOOLS: Tool[] = [
     name: 'boards',
     description:
       'Every board: its id, name, how many agents it has and how many ask the user for something (not a finished turn), muted or paused, and which is yours. ' +
+      'A flow board, which holds intake flows and no agent, says so. ' +
       '`new_agent` `board` takes a board\'s name or id.',
     inputSchema: NO_INPUT,
   },
@@ -1822,16 +1823,16 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
     name: 'intake_draft',
     description:
       'Draft an intake flow for the user from a JSON file you wrote, { "name", "graph": { "sources", "nodes" } }, with ' +
-      "a line for each thing you assumed that they didn't say. New, it is a draft on the flow board (board) that runs " +
-      'nothing until the user keeps it. With flow, a draft takes the file as its next version; a live flow only the ' +
-      'user changes, so yours waits as a proposal, replayed on its last 50 items. `agent-board help intake` has the ' +
-      'shape of a graph.',
+      "a line for each thing you assumed that they didn't say. New, it is a draft on the flow board (board; " +
+      'with none yet, it makes one, Intake) that runs nothing until the user keeps it. With flow, a draft takes the file as its next version; a live flow only the ' +
+      'user changes, so yours waits as a proposal, replayed on its last 50 items. `agent-board help intake` opens ' +
+      'with an example to copy, then has the shape of a graph.',
     inputSchema: {
       type: 'object',
       properties: {
         file: { type: 'string', description: 'The absolute path of the JSON file.' },
         flow: { type: 'string', description: 'The flow it changes; a new draft without.' },
-        board: { type: 'string', description: 'The flow board a new draft goes on, by its id or name: the only one without.' },
+        board: { type: 'string', description: 'The flow board a new draft goes on, by its id or name. Without, the only one, made if there is none.' },
         zone: { type: 'string', description: 'Refused: flows are on flow boards, and the error names the one.' },
         assumed: {
           type: 'array',

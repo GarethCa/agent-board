@@ -840,8 +840,8 @@ button.chat-doing[aria-expanded='true'] > svg {
 
 /* The words' sides: level for the stream and the message box under it, and closing up as the chat narrows. */
 .chat-view:is([data-style='column'], [data-style='notes'], [data-style='document']),
-.composer[data-chat-look]:where(:not([data-chat-look='compact'])),
-:is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look]:where(:not([data-chat-look='compact']))) {
+.composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards'])),
+:is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards']))) {
   --chat-side: max(calc((100% - var(--chat-measure)) / 2), clamp(var(--space-3-5), 100% - 532px, var(--space-7)));
 }
 
@@ -864,7 +864,7 @@ button.chat-doing[aria-expanded='true'] > svg {
   margin-top: var(--chat-turn);
 }
 
-.composer[data-chat-look]:where(:not([data-chat-look='compact'])) {
+.composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards'])) {
   gap: var(--space-1-5);
   container: composer / inline-size;
   padding: var(--space-1) var(--chat-side) var(--space-3-5);
@@ -873,24 +873,24 @@ button.chat-doing[aria-expanded='true'] > svg {
 }
 
 /* What the agent asks over the Simplified design's message box keeps to the words' width too. */
-:is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look]:where(:not([data-chat-look='compact']))) {
+:is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards']))) {
   padding: var(--space-2-5) var(--chat-side) calc(var(--space-2-5) - var(--space-1));
   background: var(--window-bg);
 }
 
 /* Under a split it is the width of the panes it sits below, with a line between them. */
-.composer[data-chat-look]:where(:not([data-chat-look='compact']))[data-across-panes],
-:is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look]:where(:not([data-chat-look='compact']))[data-across-panes]) {
+.composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards']))[data-across-panes],
+:is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards']))[data-across-panes]) {
   --chat-side: var(--space-3-5);
 }
 
-.composer[data-chat-look]:where(:not([data-chat-look='compact']))[data-across-panes] {
+.composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards']))[data-across-panes] {
   padding-top: var(--space-2-5);
   border-top: 1px solid var(--window-line);
 }
 
 /* Under a decision the line is the decision's own, above it. */
-:is(.pane-decision, .pane-decision-later) + .composer[data-chat-look]:where(:not([data-chat-look='compact']))[data-across-panes] {
+:is(.pane-decision, .pane-decision-later) + .composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards']))[data-across-panes] {
   border-top: 0;
 }
 
@@ -898,24 +898,24 @@ button.chat-doing[aria-expanded='true'] > svg {
   border-radius: var(--radius-2xl);
 }
 
-.composer[data-chat-look]:where(:not([data-chat-look='compact'])) .composer-prompt {
+.composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards'])) .composer-prompt {
   display: none;
 }
 
-.composer[data-chat-look]:where(:not([data-chat-look='compact'])) .ui-input.composer-input,
-.composer[data-chat-look]:where(:not([data-chat-look='compact'])) .ui-input.composer-input:is(:hover, :focus) {
+.composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards'])) .ui-input.composer-input,
+.composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards'])) .ui-input.composer-input:is(:hover, :focus) {
   font-family: inherit;
   font-size: var(--font-size-md-plus);
 }
 
-.composer[data-chat-look]:where(:not([data-chat-look='compact'])) .composer-hint {
+.composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards'])) .composer-hint {
   padding-left: var(--space-2);
   font-size: var(--font-size-sm);
 }
 
 /* A narrow chat keeps its room for the words. The width is inside the box's sides. */
 @container composer (max-width: 503px) {
-  .composer[data-chat-look]:where(:not([data-chat-look='compact'])) .composer-hint {
+  .composer[data-chat-look]:where(:not([data-chat-look='compact'], [data-chat-look='cards'])) .composer-hint {
     display: none;
   }
 }

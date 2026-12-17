@@ -270,7 +270,7 @@ describe('the intake store and its methods', () => {
       'intake flows are on flow boards now, not zones: name the board (boardId), one of Intake (fb), Ops intake (fb2)',
     );
     db.exec("DELETE FROM boards WHERE kind = 'flow'");
-    await expect(call('intake.list', { zoneId: 'z' })).rejects.toThrow('there is no flow board yet: make one');
+    await expect(call('intake.list', { zoneId: 'z' })).rejects.toThrow('there is no flow board yet, so name no board or zone');
   });
 
   it('sets a flow\'s colour and places with no new version, and refuses bad ones', async () => {
