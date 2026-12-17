@@ -13,6 +13,12 @@ const PS_TIMEOUT_MS = 2_000;
 /** How long a command its hooks named may go unseen in the process table before it counts as finished. */
 const UNSEEN_GRACE_MS = 5_000;
 
+/**
+ * How many polls' time reads may go on failing before a command only an agent's hooks named, which no read has seen, stops
+ * showing. Counted in time, not in reads: any agent's turn or pause starts a read.
+ */
+const FAILING_POLLS = 2;
+
 /** The most commands kept per agent from its hooks, so a platform with no process table never grows the list. */
 const MAX_RECORDED = 20;
 
@@ -55,15 +61,22 @@ export function parseProcessList(listing: string): ProcessEntry[] {
   return entries;
 }
 
-/** Every process on the machine; empty where there is no `ps` (Windows) or it fails. Never throws. */
-function listProcesses(): Promise<ProcessEntry[]> {
-  if (process.platform === 'win32') return Promise.resolve([]);
-  return new Promise((resolve) => {
+/**
+ * Every process on the machine; undefined where there is no `ps` to list them (Windows, a slim Linux image). Rejects when
+ * `ps` fails or takes too long, which says nothing of what runs.
+ */
+function listProcesses(): Promise<ProcessEntry[] | undefined> {
+  if (process.platform === 'win32') return Promise.resolve(undefined);
+  return new Promise((resolve, reject) => {
     execFile(
       'ps',
       ['-axo', 'pid=,ppid=,etime=,command='],
       { timeout: PS_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } },
-      (error, stdout) => resolve(error === null ? parseProcessList(stdout) : []),
+      (error, stdout) => {
+        if (error === null) resolve(parseProcessList(stdout));
+        else if (error.code === 'ENOENT') resolve(undefined);
+        else reject(error.killed === true ? new Error(`ps took over ${PS_TIMEOUT_MS / 1000} s`) : error);
+      },
     );
   });
 }
@@ -191,8 +204,10 @@ export interface BackgroundCommandsOptions {
    * between: the agent is yet to take up how it ended.
    */
   ended?(sessionId: string, run: { command: string; startedAt: number }): void;
-  /** The process table; `ps` by default. */
-  list?: () => Promise<ProcessEntry[]>;
+  /** The process table can be read again, after reads that failed: told of each agent the read looked for. */
+  readable?(sessionId: string): void;
+  /** The process table; `ps` by default, undefined on a machine that has none. Rejects when it can't be read, which changes nothing known of any command. */
+  list?: () => Promise<ProcessEntry[] | undefined>;
   now?: () => number;
   /** How often to look again while any agent at its prompt may have a command running; 5 s by default. */
   pollMs?: number;
@@ -211,26 +226,33 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
   const list = options.list ?? listProcesses;
   const skip = [HOOK_FORWARDER, ...(options.hookShimPath === undefined ? [] : [options.hookShimPath])];
   const now = options.now ?? Date.now;
+  const pollMs = options.pollMs ?? POLL_MS;
   const recorded = new Map<string, RecordedCommand[]>();
   const found = new Map<string, BackgroundCommand[]>();
   /**
    * Agents whose own turn just ended, until the process table is next read, with the commands their hooks named in
    * that turn moments ago: they count as running till then, so the tile doesn't flash idle in between. An older one
-   * may have ended in the turn, so waits for the read: it would flash on a command instead.
+   * may have ended in the turn, so waits for the read: it would flash on a command instead. `failingSince` is
+   * when the first read that looked for them failed.
    */
-  const unread = new Map<string, BackgroundCommand[]>();
+  const unread = new Map<string, { commands: BackgroundCommand[]; failingSince?: number }>();
   /** The commands each agent's hooks named since its turn last ended. */
   const thisTurn = new Map<string, RecordedCommand[]>();
   /** The recorded commands a read saw running at the agent's prompt since its last turn hook. */
   const seenLive = new Set<RecordedCommand>();
-  let reading: Promise<void> | undefined;
+  /** Agents a turn hook came from since the last read began: what it lists may be from before their turn, so says nothing of them. */
+  const movedOn = new Set<string>();
+  let reading: Promise<boolean> | undefined;
   let again = false;
+  /** Whether the last read failed, and whether a machine with no process table was told of. */
+  let failing = false;
+  let toldOfNone = false;
 
   const same = (a: readonly BackgroundCommand[], b: readonly BackgroundCommand[]) =>
     a.length === b.length && a.every((each, at) => each.command === b[at]!.command && each.startedAt === b[at]!.startedAt);
 
   const of = (sessionId: string): readonly BackgroundCommand[] => {
-    return unread.get(sessionId) ?? found.get(sessionId) ?? [];
+    return unread.get(sessionId)?.commands ?? found.get(sessionId) ?? [];
   };
 
   const setFound = (sessionId: string, next: BackgroundCommand[], announce: boolean) => {
@@ -241,18 +263,48 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
     if (announce && !same(before, next)) options.changed(sessionId);
   };
 
+  /** After a failed read for `looks`: what only the hooks named shows no longer once reads have failed for long. Its record stays. */
+  const readFailed = (looks: readonly { sessionId: string }[]) => {
+    failing = true;
+    for (const { sessionId } of looks) {
+      const waiting = unread.get(sessionId);
+      if (waiting === undefined) continue;
+      waiting.failingSince ??= now();
+      if (now() - waiting.failingSince >= FAILING_POLLS * pollMs) setFound(sessionId, found.get(sessionId) ?? [], true);
+    }
+  };
+
   const readOnce = async () => {
+    movedOn.clear();
     const atPrompt = options.atPrompt();
     const watched = new Set(atPrompt.map((each) => each.sessionId));
     // Mid-turn or ended, an agent shows none: its next turn's end looks again.
     for (const sessionId of found.keys()) if (!watched.has(sessionId)) setFound(sessionId, [], false);
     const looks = atPrompt.filter(({ sessionId, harness }) => recorded.has(sessionId) || found.has(sessionId) || harness === 'codex');
-    for (const sessionId of unread.keys()) if (!looks.some((each) => each.sessionId === sessionId)) unread.delete(sessionId);
+    for (const sessionId of unread.keys()) {
+      if (!looks.some((each) => each.sessionId === sessionId)) setFound(sessionId, [], watched.has(sessionId));
+    }
     if (looks.length === 0) return;
-    const children = childrenOf(await list());
+    let table: ProcessEntry[] | undefined;
+    try {
+      table = await list();
+    } catch (error) {
+      if (!closed) readFailed(looks);
+      throw error;
+    }
     if (closed) return;
+    if (table === undefined && process.platform !== 'win32' && !toldOfNone) {
+      toldOfNone = true;
+      options.log?.('there is no ps on this machine, so a command an agent leaves in the background is not shown');
+    }
+    const children = childrenOf(table ?? []);
     const at = now();
     for (const { sessionId } of looks) {
+      if (movedOn.has(sessionId)) {
+        // Read again for one at its prompt by now. Mid-turn, its turn's end asks for a read.
+        if (options.atPrompt().some((each) => each.sessionId === sessionId)) again = true;
+        continue;
+      }
       const pid = options.pidOf(sessionId);
       const mine = recorded.get(sessionId) ?? [];
       const live = pid === undefined ? [] : liveCommands(children, pid, mine, at, skip);
@@ -267,26 +319,39 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
       else recorded.set(sessionId, kept);
       setFound(sessionId, live, true);
     }
+    if (!failing) return;
+    failing = false;
+    for (const { sessionId } of looks) options.readable?.(sessionId);
   };
 
   let closed = false;
 
-  /** Reads the process table, or again once the read under way has finished. */
-  const refresh = (): Promise<void> => {
-    if (closed) return Promise.resolve();
+  /**
+   * Reads the process table, or again once the read under way has finished. Whether the last read worked, or had no
+   * agent to look for: false leaves what is known of every command as it was.
+   */
+  const refresh = (): Promise<boolean> => {
+    if (closed) return Promise.resolve(true);
     if (reading !== undefined) {
       again = true;
       return reading;
     }
     reading = (async () => {
+      let worked: boolean;
       try {
         do {
           again = false;
-          await readOnce();
+          try {
+            await readOnce();
+            worked = true;
+          } catch (error) {
+            worked = false;
+            if (closed) break;
+            // The next read tries again.
+            options.log?.(`could not look for agents' background commands: ${(error as Error).message}`);
+          }
         } while (again && !closed);
-      } catch (error) {
-        // The next read tries again.
-        if (!closed) options.log?.(`could not look for agents' background commands: ${(error as Error).message}`);
+        return worked;
       } finally {
         reading = undefined;
       }
@@ -294,7 +359,10 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
     return reading;
   };
 
-  const timer = setInterval(() => void refresh(), options.pollMs ?? POLL_MS);
+  const timer = setInterval(() => {
+    // A read under way will do: asking for another each time would keep whoever waits for it waiting, were `ps` slow.
+    if (reading === undefined) void refresh();
+  }, pollMs);
   timer.unref();
 
   return {
@@ -312,6 +380,8 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
       const mine = recorded.get(sessionId) ?? [];
       if (payload.agent_id === undefined && TURN_HOOKS.has(payload.hook_event_name as string)) {
         found.delete(sessionId);
+        unread.delete(sessionId);
+        movedOn.add(sessionId);
         // A turn may take up how a command ended: only one seen running again after it is told of.
         for (const each of mine) seenLive.delete(each);
       }
@@ -340,7 +410,7 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
         thisTurn.delete(sessionId);
         if (named.length > 0) {
           const running = named.map(({ command, startedAt }) => ({ command, startedAt: new Date(startedAt).toISOString() }));
-          unread.set(sessionId, running);
+          unread.set(sessionId, { commands: running });
         }
         // Once the hook has moved the agent to its prompt.
         queueMicrotask(() => void refresh());
@@ -350,11 +420,11 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
     /** Whether the agent's hooks named a command it left in the background that may still run: not yet seen to end. */
     hasRecorded: (sessionId: string): boolean => recorded.has(sessionId),
 
-    /** Reads the process table now, and tells of each agent whose commands changed. */
+    /** Reads the process table now, and tells of each agent whose commands changed. False if it couldn't be read. */
     refresh,
 
     /** The read of the process table under way, as the end of every turn starts one: undefined when none is. */
-    underWay: (): Promise<void> | undefined => reading,
+    underWay: (): Promise<boolean> | undefined => reading,
 
     /** The agent's process ended, or the agent was deleted: none of its commands are told of again. */
     forget(sessionId: string) {

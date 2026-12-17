@@ -917,6 +917,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         boardPause.mayPause(sessionId);
       },
       onFlagCleared: (sessionId) => boardPause.mayPause(sessionId),
+      onProcessesReadable: (sessionId) => boardPause.mayPause(sessionId),
       endTabs: (sessionId) => shells.deleteOwned(sessionId),
       beforeWorktreeRemoved: (sessionId, worktree) => documents.keepFilesIn(sessionId, worktree),
       onBranchChanged: (sessionId) => void pullRequests.refresh(sessionId),

@@ -7616,7 +7616,7 @@ export interface DaemonMethods {
    * Pauses the agent (`hibernated`): ends its session as `agent.stop` does, keeping its tile, worktree, branch and
    * conversation, to free what its harness held. Its pane keeps its last screen, dropping into no shell. Fails with
    * `invalidParams` unless it is live, between turns and asking you nothing (`pauseRefusal`), with no message typed at
-   * its prompt. `agent.resume`, a message, a hand-off or a scheduled run wakes it.
+   * its prompt; and when the process table can't be read while a command its hooks named may still run. `agent.resume`, a message, a hand-off or a scheduled run wakes it.
    */
   'agent.pause': { params: SessionRef; result: Agent };
   /**

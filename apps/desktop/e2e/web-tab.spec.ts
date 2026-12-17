@@ -1,5 +1,6 @@
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
@@ -58,6 +59,17 @@ async function stubBrowser(app: ElectronApplication): Promise<void> {
   });
 }
 const opened = (app: ElectronApplication) => app.evaluate(() => (globalThis as { opened?: string[] }).opened);
+
+/** ⌘⇧-clicks where the pointer already is, without moving it: what opens a link in the OS browser. */
+async function commandShiftPress(page: Page): Promise<void> {
+  const command = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await page.keyboard.down(command);
+  await page.keyboard.down('Shift');
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await page.keyboard.up(command);
+}
 
 /** Waits until everything the one web tab's page has logged to its console so far has reached the main process, which hears it in order. */
 async function consoleSettled(app: ElectronApplication, page: Page): Promise<void> {
@@ -657,6 +669,84 @@ test("OSC 8 hyperlinks as Claude Code writes them open whole in the OS browser o
     await clickIn(refused);
     await clickIn(dotted);
     await expect.poll(() => opened(app)).toEqual([wrapped, wrapped, 'https://example.com/a.']);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('links still open after the window is closed and opened again', async () => {
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV });
+  try {
+    await stubBrowser(app);
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await newShellInZone(window);
+    const terminal = sessionWindow(window).getByTestId('session-terminal');
+    await terminal.click();
+    await window.keyboard.type(`cat '${CLAUDE_OSC8}'`);
+    await window.keyboard.press('Enter');
+    // Text that holds no address of its own: only the link behind it says where it goes.
+    const second = terminal.locator('.xterm-rows > div').filter({ hasText: /^s\/issues\?q=label/ });
+    await expect(second).toHaveCount(1);
+
+    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await expect(sessionWindow(window)).toHaveCount(0);
+    await window.getByTestId('shell-tile').dblclick();
+    await expect(second).toHaveCount(1);
+
+    const box = (await second.boundingBox())!;
+    await window.mouse.move(box.x + 30, box.y + box.height / 2);
+    await commandShiftPress(window);
+    await expect.poll(() => opened(app)).toEqual([new URL("https://github.com/acme/widgets/issues?q=label:[bug]+it's+open").href]);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a link a full-screen program draws under the pointer opens on the first ⌘⇧-click, and one drawn over another opens as itself', async () => {
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV });
+  try {
+    await stubBrowser(app);
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await newShellInZone(window);
+    const terminal = sessionWindow(window).getByTestId('session-terminal');
+    await terminal.click();
+    // As Claude Code's full-screen view: the alternate screen, every mouse move reported, rows drawn again in place.
+    // Each Enter draws the next.
+    const draw = (name: string) => `read _; printf '\\033[5;1H\\033[2K\\033]8;;https://example.com/${name}\\007the ${name} link\\033]8;;\\007'`;
+    const program = join(repo, 'full-screen.sh');
+    writeFileSync(program, ['stty -echo', "printf '\\033[?1049h\\033[?1003h\\033[?1006h\\033[H\\033[2Jready'", draw('first'), draw('second'), 'read _'].join('\n'));
+    await window.keyboard.type(`sh '${program}'`);
+    await window.keyboard.press('Enter');
+    const rows = terminal.locator('.xterm-rows > div');
+    await expect(rows.first()).toHaveText(/^ready/);
+
+    const box = (await rows.nth(4).boundingBox())!;
+    const y = box.y + box.height / 2;
+    await window.mouse.move(box.x + 20, y);
+    await window.mouse.move(box.x + 30, y);
+    await window.keyboard.press('Enter');
+    await expect(rows.nth(4)).toHaveText(/^the\sfirst\slink/);
+    // The pointer hasn't moved since.
+    await commandShiftPress(window);
+    await expect.poll(() => opened(app)).toEqual(['https://example.com/first']);
+
+    // Drawn again with the pointer further along the row, off the link.
+    await window.mouse.move(box.x + 300, y);
+    await window.keyboard.press('Enter');
+    await expect(rows.nth(4)).toHaveText(/^the\ssecond\slink/);
+    await window.mouse.move(box.x + 30, y);
+    await commandShiftPress(window);
+    await expect.poll(() => opened(app)).toEqual(['https://example.com/first', 'https://example.com/second']);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

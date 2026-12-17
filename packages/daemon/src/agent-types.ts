@@ -126,6 +126,8 @@ export interface AgentHostOptions {
   onCodexUsage?(usage: UsageTaken): void;
   /** Hears an agent's needs-you flag come down: its board's pause may pause it then, if its turn is over. */
   onFlagCleared?(sessionId: string): void;
+  /** Hears that the process table can be read again after it couldn't, for an agent at its prompt: a pause refused for that may go through now. */
+  onProcessesReadable?(sessionId: string): void;
   /** An agent's branch changed in its worktree: the pull requests of the new one are wanted. */
   onBranchChanged?(sessionId: string): void;
   /** Hears an agent about to be deleted, so what goes with it can say so first: its flow edges. */

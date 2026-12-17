@@ -1,5 +1,5 @@
 import type xtermHeadless from '@xterm/headless';
-import type xtermSerialize from '@xterm/addon-serialize';
+import type { ScreenSerializer } from './screen-serializer.ts';
 import type { TerminalSize } from './protocol.ts';
 
 /** A saved screen: what `serialize` gave, and the size it was laid out at. */
@@ -43,7 +43,7 @@ type Buffer = xtermHeadless.IBuffer;
  */
 export function watchLeftScreen(
   model: xtermHeadless.Terminal,
-  serializer: xtermSerialize.SerializeAddon,
+  serializer: ScreenSerializer,
   scrollback: number,
   now: () => number = Date.now,
 ): LeftScreen {
@@ -80,7 +80,7 @@ export function watchLeftScreen(
  * The terminal's normal screen and scrollback, then its alternate screen's rows under them, as one screen: the cursor
  * left at the end of its last row.
  */
-function flattened(model: xtermHeadless.Terminal, serializer: xtermSerialize.SerializeAddon, scrollback: number): string {
+function flattened(model: xtermHeadless.Terminal, serializer: ScreenSerializer, scrollback: number): string {
   const { normal, alternate } = model.buffer;
   const first = Math.max(0, normal.length - (scrollback + model.rows));
   const lastNormal = lastContentLine(normal);

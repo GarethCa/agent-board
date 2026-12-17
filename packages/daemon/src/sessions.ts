@@ -4,8 +4,8 @@ import { constants, homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import xtermHeadless from '@xterm/headless';
-import xtermSerialize from '@xterm/addon-serialize';
 import xtermGraphemes from '@xterm/addon-unicode-graphemes';
+import { eraseAboveSafely } from './erase-above.ts';
 import { BOARD_SESSION_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV, BOARD_ZONE_ENV } from './board-env.ts';
 import { HOOK_TOKEN_ENV, HOOK_URL_ENV } from './hook-forwarder.ts';
 import { hashToken, newToken } from './tokens.ts';
@@ -13,6 +13,7 @@ import { createCwdLookup } from './cwd-lookup.ts';
 import { foregroundOf, harnessOfProgram, type Foreground } from './foreground.ts';
 import { lastExitStatus, shellIntegrationEnv } from './shell-integration.ts';
 import { processCwd } from './process-cwd.ts';
+import { serializerOf, type ScreenSerializer } from './screen-serializer.ts';
 import { watchLeftScreen, type LeftScreen, type SavedScreen } from './left-screen.ts';
 export type { SavedScreen };
 import {
@@ -167,7 +168,7 @@ interface LiveSession {
   info: SessionInfo;
   /** A headless terminal fed the session's output, so a reattaching client gets its screen and scrollback. */
   model: xtermHeadless.Terminal;
-  serializer: xtermSerialize.SerializeAddon;
+  serializer: ScreenSerializer;
   attachments: Map<SessionSubscriber, Attachment>;
   /** Who of the clients viewing it sets its size: the one that used it last. */
   sizeVotes: SizeVotes<SessionSubscriber>;
@@ -531,10 +532,10 @@ export function createSessionHost(options: SessionHostOptions): SessionHost {
     if (boardTokenSha256 !== undefined) boardTokens.set(boardTokenSha256, id);
 
     const model = new xtermHeadless.Terminal({ cols, rows, scrollback: SCROLLBACK_LINES, allowProposedApi: true });
-    const serializer = new xtermSerialize.SerializeAddon();
-    model.loadAddon(serializer);
+    const serializer = serializerOf(model);
     // The same widths as the renderer's terminal, so a snapshot's rows hold the cells the harness drew.
     model.loadAddon(new xtermGraphemes.UnicodeGraphemesAddon());
+    eraseAboveSafely(model);
     if (spec.restore !== undefined) model.write(spec.restore);
     const info: SessionInfo = {
       id,

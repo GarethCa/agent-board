@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
+import { eraseAboveSafely } from '@agent-board/daemon/erase-above';
 import { SCROLLBACK_LINES, prefabDraftOfLink, type Harness, type SessionInfo } from '@agent-board/daemon/protocol';
 import { DRAFT_LINK, bufferLinks, hyperlinkAddress, hyperlinkHint, linkHint, linkTarget, type BufferRow } from './terminal-links';
 import { commandKey, isMac } from '../keys';
@@ -15,6 +16,7 @@ import { keepPastedImages, pastedImages } from './composer-input';
 import { ipcErrorMessage } from '../../../shared/errors';
 import { throttled } from './throttle';
 import { openTerminal } from './open-terminal';
+import { refreshLinks } from './link-refresh';
 import { showSnapshot } from './terminal-snapshot';
 import { useWebLinkOpener } from './web-links';
 import { gpuPool, type GpuPool } from './terminal-gpu';
@@ -228,6 +230,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
     // tables count it as one or more, shifting the text and the link hit areas after it. Loading the addon makes its
     // grapheme widths the active ones.
     terminal.loadAddon(new UnicodeGraphemesAddon());
+    eraseAboveSafely(terminal);
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     // A theme or design change (data-theme, data-design on <html>) restyles the terminal, which doesn't see CSS. The
@@ -308,6 +311,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
     };
     terminalRef.current = terminal;
     openTerminal(terminal, element);
+    const freshLinks = refreshLinks(terminal);
     // It stays sharp under that zoom on WebGL, redrawn each time the board comes to rest.
     const sharp = sharpen(terminal, (startedAt) => timing('terminal.raster', startedAt, sessionId));
     let disposed = false;
@@ -461,6 +465,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
       refit.cancel();
       input.dispose();
       links.dispose();
+      freshLinks.dispose();
       resize.dispose();
       detach?.();
       terminal.dispose();

@@ -5,8 +5,8 @@
 // `node scripts/snapshot-cost.ts [cols] [lines…]`: 80 columns by default, the size a shell starts at, where each of the
 // benchmark's lines wraps to two rows; and 1000 3000 5000 8000 lines. Each figure is the median of five runs.
 import xtermHeadless from '@xterm/headless';
-import xtermSerialize from '@xterm/addon-serialize';
 import { SCROLLBACK_LINES } from '../src/protocol.ts';
+import { serializerOf } from '../src/screen-serializer.ts';
 
 const [colsArg, ...linesArgs] = process.argv.slice(2);
 const cols = Number(colsArg ?? 80);
@@ -28,8 +28,7 @@ function transcript(lines: number): string {
 
 for (const lines of lineCounts) {
   const model = terminal();
-  const serializer = new xtermSerialize.SerializeAddon();
-  model.loadAddon(serializer);
+  const serializer = serializerOf(model);
   await write(model, transcript(lines));
   const serializeMs: number[] = [];
   const parseMs: number[] = [];

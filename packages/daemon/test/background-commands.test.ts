@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { chmodSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import {
   childrenOf,
   createBackgroundCommands,
@@ -8,6 +10,7 @@ import {
   shellCommandOf,
   type ProcessEntry,
 } from '../src/background-commands.ts';
+import { tempDataDir } from './helpers.ts';
 
 const CLAUDE_WRAPPER = (command: string) =>
   `/bin/zsh -c source /Users/me/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB 2>/dev/null || true && eval '${command.replaceAll("'", `'"'"'`).replaceAll('\n', '\\012')}' < /dev/null && pwd -P >| /tmp/claude-ab22-cwd`;
@@ -134,25 +137,45 @@ describe('createBackgroundCommands', () => {
     let table: ProcessEntry[] = [];
     let now = T0;
     let reads = 0;
+    let failure: Error | undefined;
+    let held: Promise<void> | undefined;
+    const logged: string[] = [];
     const changes: string[] = [];
     const ended: { sessionId: string; command: string; startedAt: number }[] = [];
+    const readable: string[] = [];
     const commands = createBackgroundCommands({
       atPrompt,
+      readable: (sessionId) => readable.push(sessionId),
       ended: (sessionId, run) => ended.push({ sessionId, ...run }),
       pidOf: (sessionId) => (sessionId === 'claude-agent' ? 100 : sessionId === 'codex-agent' ? 300 : undefined),
       changed: (sessionId) => changes.push(sessionId),
       list: async () => {
         reads += 1;
-        return table;
+        const [error, listed] = [failure, table];
+        await held;
+        if (error !== undefined) throw error;
+        return listed;
       },
       now: () => now,
       pollMs: 60_000,
+      log: (message) => logged.push(message),
     });
     return {
       commands,
       changes,
       ended,
+      readable,
+      logged,
       reads: () => reads,
+      failReads: (error: Error | undefined) => (failure = error),
+      /** Starts a read that lists the processes as they are now, and answers only once let go. Later reads aren't held. */
+      slowRead: () => {
+        let letGo!: () => void;
+        held = new Promise((resolve) => (letGo = resolve));
+        const read = commands.refresh();
+        held = undefined;
+        return () => (letGo(), read);
+      },
       setTable: (next: ProcessEntry[]) => (table = next),
       advance: (ms: number) => (now += ms),
     };
@@ -328,5 +351,311 @@ describe('createBackgroundCommands', () => {
     const at = setup(() => [{ sessionId: 'codex-agent', harness: 'codex' }]);
     await Promise.all([at.commands.refresh(), at.commands.refresh(), at.commands.refresh()]);
     expect(at.reads()).toBe(2);
+  });
+
+  it('asks for no other read when a poll comes during a slow one, so a pause waiting for it is never held up by polls', async () => {
+    vi.useFakeTimers();
+    try {
+      const at = setup(() => [{ sessionId: 'codex-agent', harness: 'codex' }]);
+      const letGo = at.slowRead();
+      vi.advanceTimersByTime(60_000);
+      await letGo();
+      expect(at.reads()).toBe(1);
+      vi.advanceTimersByTime(60_000);
+      expect(at.reads()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('changes nothing it knows when a read fails, and carries on with the next good one', async () => {
+    const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
+    const running = [{ pid: 150, ppid: 100, elapsedMs: 0, args: CLAUDE_WRAPPER('sleep 600') }];
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    at.setTable(running);
+    at.advance(30_000);
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    expect(await at.commands.refresh()).toBe(true);
+    const shown = [{ command: 'sleep 600', startedAt: new Date(T0).toISOString() }];
+    expect(at.commands.of('claude-agent')).toEqual(shown);
+    at.changes.length = 0;
+
+    at.failReads(new Error('ps broke'));
+    for (let read = 0; read < 5; read++) {
+      at.advance(60_000);
+      expect(await at.commands.refresh()).toBe(false);
+    }
+    expect(at.commands.of('claude-agent')).toEqual(shown);
+    expect(at.commands.hasRecorded('claude-agent')).toBe(true);
+    expect(at.ended).toEqual([]);
+    expect(at.logged).toHaveLength(5);
+    expect(at.logged[0]).toContain('ps broke');
+
+    at.failReads(undefined);
+    expect(await at.commands.refresh()).toBe(true);
+    expect(at.commands.of('claude-agent')).toEqual(shown);
+    expect(at.changes).toEqual([]);
+
+    // Ended while reads failed: told of once, by the next good read.
+    at.failReads(new Error('ps broke'));
+    at.setTable([]);
+    await at.commands.refresh();
+    expect(at.ended).toEqual([]);
+    at.failReads(undefined);
+    await at.commands.refresh();
+    await at.commands.refresh();
+    expect(at.commands.of('claude-agent')).toEqual([]);
+    expect(at.changes).toEqual(['claude-agent']);
+    expect(at.ended).toEqual([{ sessionId: 'claude-agent', command: 'sleep 600', startedAt: T0 }]);
+  });
+
+  it('stops showing a command only the hooks named once reads keep failing, but keeps its record and finds it again', async () => {
+    const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    at.setTable([{ pid: 150, ppid: 100, elapsedMs: 0, args: CLAUDE_WRAPPER('sleep 600') }]);
+    at.failReads(new Error('ps broke'));
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    // The read its turn's end starts.
+    await Promise.resolve();
+    await at.commands.underWay();
+    expect(at.commands.of('claude-agent')).toHaveLength(1);
+    // However many reads fail, as other agents' turns and pauses start them too: what counts is for how long.
+    for (let read = 0; read < 5; read++) await at.commands.refresh();
+    at.advance(119_999);
+    await at.commands.refresh();
+    expect(at.commands.of('claude-agent')).toHaveLength(1);
+    expect(at.changes).toEqual([]);
+    at.advance(1);
+    await at.commands.refresh();
+    expect(at.commands.of('claude-agent')).toEqual([]);
+    expect(at.changes).toEqual(['claude-agent']);
+    expect(at.commands.hasRecorded('claude-agent')).toBe(true);
+
+    at.failReads(undefined);
+    at.advance(60_000);
+    await at.commands.refresh();
+    expect(at.commands.of('claude-agent')).toHaveLength(1);
+    expect(at.ended).toEqual([]);
+  });
+
+  /** A Claude agent back in a turn, after the read at the end of the turn that left a command running failed. */
+  async function backInATurn() {
+    let atPrompt = true;
+    const at = setup(() => (atPrompt ? [{ sessionId: 'claude-agent', harness: 'claude' }] : []));
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1', tool_response: { backgroundTaskId: 'b9' } });
+    at.failReads(new Error('ps broke'));
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    expect(await at.commands.refresh()).toBe(false);
+    expect(at.commands.of('claude-agent')).toHaveLength(1);
+    atPrompt = false;
+    at.commands.onHook('claude-agent', { hook_event_name: 'UserPromptSubmit' });
+    return { ...at, endTurn: () => ((atPrompt = true), at.commands.onHook('claude-agent', { hook_event_name: 'Stop' })) };
+  }
+
+  it("shows no command of the last turn once another starts, though the read at that turn's end failed", async () => {
+    const at = await backInATurn();
+    expect(at.commands.of('claude-agent')).toEqual([]);
+    expect(at.commands.hasRecorded('claude-agent')).toBe(true);
+  });
+
+  it("shows no command stopped in a turn at that turn's end, though the read before the turn failed", async () => {
+    const at = await backInATurn();
+    at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'KillShell', tool_input: { shell_id: 'b9' }, tool_response: {} });
+    at.endTurn();
+    expect(at.commands.of('claude-agent')).toEqual([]);
+    at.failReads(undefined);
+    await at.commands.refresh();
+    expect(at.commands.of('claude-agent')).toEqual([]);
+  });
+
+  it('tells of a command it stops showing as a subagent stopped it at the prompt, after a read that failed', async () => {
+    const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1', tool_response: { backgroundTaskId: 'b9' } });
+    at.failReads(new Error('ps broke'));
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    await at.commands.refresh();
+    at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', agent_id: 'sub-1', tool_name: 'KillShell', tool_input: { shell_id: 'b9' }, tool_response: {} });
+    at.failReads(undefined);
+    await at.commands.refresh();
+    expect(at.commands.of('claude-agent')).toEqual([]);
+    expect(at.changes).toEqual(['claude-agent']);
+  });
+
+  /** A Claude agent at its prompt with `sleep 600` seen running, and a slow read under way that lists it. */
+  async function readAsATurnBegins() {
+    let atPrompt = true;
+    const at = setup(() => (atPrompt ? [{ sessionId: 'claude-agent', harness: 'claude' }] : []));
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    at.setTable([{ pid: 150, ppid: 100, elapsedMs: 0, args: CLAUDE_WRAPPER('sleep 600') }]);
+    at.advance(30_000);
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    await at.commands.refresh();
+    at.changes.length = 0;
+    const hook = (name: string) => {
+      at.commands.onHook('claude-agent', { hook_event_name: name });
+      atPrompt = name === 'Stop';
+    };
+    return { ...at, hook };
+  }
+
+  it('shows no command in a turn that began while the process table was being read', async () => {
+    const at = await readAsATurnBegins();
+    const letGo = at.slowRead();
+    at.hook('UserPromptSubmit');
+    expect(await letGo()).toBe(true);
+    expect(at.commands.of('claude-agent')).toEqual([]);
+    expect(at.changes).toEqual([]);
+
+    // Still running as the turn ends: found again.
+    at.hook('Stop');
+    await at.commands.refresh();
+    expect(at.commands.of('claude-agent')).toHaveLength(1);
+  });
+
+  it('does not read again for an agent mid-turn, which would hold up the pause of another waiting for the read', async () => {
+    let claudeAtPrompt = true;
+    const at = setup(() => [
+      { sessionId: 'codex-agent', harness: 'codex' },
+      ...(claudeAtPrompt ? [{ sessionId: 'claude-agent', harness: 'claude' as const }] : []),
+    ]);
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    const letGo = at.slowRead();
+    at.commands.onHook('claude-agent', { hook_event_name: 'UserPromptSubmit' });
+    claudeAtPrompt = false;
+    await letGo();
+    expect(at.reads()).toBe(1);
+  });
+
+  it('never brings back a command ended in a turn that began and ended while the process table was being read', async () => {
+    const at = await readAsATurnBegins();
+    const letGo = at.slowRead();
+    at.hook('UserPromptSubmit');
+    at.setTable([]);
+    at.hook('Stop');
+    await letGo();
+    // Not even for a moment, until the read its turn's end asked for.
+    expect(at.changes).toEqual([]);
+    expect(at.commands.of('claude-agent')).toEqual([]);
+    expect(at.commands.hasRecorded('claude-agent')).toBe(false);
+    expect(at.ended).toEqual([]);
+  });
+
+  it('reads again for an agent still at its prompt after a hook came during the read, so a pause waiting for it knows what runs', async () => {
+    const at = await readAsATurnBegins();
+    const letGo = at.slowRead();
+    at.commands.onHook('claude-agent', { hook_event_name: 'SessionStart', source: 'clear' });
+    await letGo();
+    expect(at.commands.of('claude-agent')).toEqual([expect.objectContaining({ command: 'sleep 600' })]);
+  });
+
+  it('says once that reads work again, of each agent it looks for, and not while they work', async () => {
+    const at = setup(() => [{ sessionId: 'codex-agent', harness: 'codex' }]);
+    await at.commands.refresh();
+    at.failReads(new Error('ps broke'));
+    await at.commands.refresh();
+    expect(at.readable).toEqual([]);
+    at.failReads(undefined);
+    await at.commands.refresh();
+    await at.commands.refresh();
+    expect(at.readable).toEqual(['codex-agent']);
+  });
+
+  it('answers with the read made for the last to ask, after one under way that failed', async () => {
+    const at = setup(() => [{ sessionId: 'codex-agent', harness: 'codex' }]);
+    at.failReads(new Error('ps broke'));
+    const first = at.commands.refresh();
+    const second = at.commands.refresh();
+    at.failReads(undefined);
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(at.reads()).toBe(2);
+    expect(at.logged).toHaveLength(1);
+  });
+
+  // Windows has no `ps`: nothing there is read, so nothing fails.
+  it.skipIf(process.platform === 'win32').each([
+    { how: 'fails', script: 'exit 1', says: 'Command failed' },
+    { how: 'takes too long', script: 'exec /bin/sleep 20', says: 'ps took over 2 s' },
+  ])('keeps a running command when ps itself $how', async ({ script, says }) => {
+    const bin = tempDataDir();
+    const ps = (body: string) => {
+      writeFileSync(join(bin, 'ps'), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, 'ps'), 0o755);
+    };
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH ?? ''}`);
+    const logged: string[] = [];
+    const ended: string[] = [];
+    const commands = createBackgroundCommands({
+      atPrompt: () => [{ sessionId: 'claude-agent', harness: 'claude' }],
+      pidOf: () => 100,
+      changed: () => {},
+      ended: (sessionId) => ended.push(sessionId),
+      pollMs: 60_000,
+      log: (message) => logged.push(message),
+    });
+    try {
+      commands.onHook('claude-agent', backgroundBash('sleep 600'));
+      ps(`echo "150 100 00:01 /bin/zsh -c sleep 600"`);
+      expect(await commands.refresh()).toBe(true);
+      expect(commands.of('claude-agent')).toHaveLength(1);
+      ps(script);
+      expect(await commands.refresh()).toBe(false);
+      expect(commands.of('claude-agent')).toHaveLength(1);
+      expect(ended).toEqual([]);
+      expect(logged).toEqual([expect.stringContaining(says)]);
+    } finally {
+      commands.close();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('reads no processes on a machine with no ps, as on Windows, and says so once', async () => {
+    vi.stubEnv('PATH', tempDataDir());
+    const logged: string[] = [];
+    let now = T0;
+    const commands = createBackgroundCommands({
+      atPrompt: () => [{ sessionId: 'claude-agent', harness: 'claude' }],
+      pidOf: () => 100,
+      changed: () => {},
+      now: () => now,
+      pollMs: 60_000,
+      log: (message) => logged.push(message),
+    });
+    try {
+      commands.onHook('claude-agent', backgroundBash('sleep 600'));
+      expect(await commands.refresh()).toBe(true);
+      now += 60_000;
+      expect(await commands.refresh()).toBe(true);
+      expect(commands.hasRecorded('claude-agent')).toBe(false);
+      expect(logged).toEqual([expect.stringContaining('no ps')]);
+    } finally {
+      commands.close();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('reads no processes on Windows, which is no failure: a command its hooks named is dropped', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    const logged: string[] = [];
+    let now = T0;
+    const commands = createBackgroundCommands({
+      atPrompt: () => [{ sessionId: 'claude-agent', harness: 'claude' }],
+      pidOf: () => 100,
+      changed: () => {},
+      now: () => now,
+      pollMs: 60_000,
+      log: (message) => logged.push(message),
+    });
+    try {
+      commands.onHook('claude-agent', backgroundBash('sleep 600'));
+      now += 60_000;
+      expect(await commands.refresh()).toBe(true);
+      expect(commands.hasRecorded('claude-agent')).toBe(false);
+      expect(logged).toEqual([]);
+    } finally {
+      commands.close();
+      vi.restoreAllMocks();
+    }
   });
 });
