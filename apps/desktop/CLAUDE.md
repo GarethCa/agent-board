@@ -30,12 +30,13 @@ Every channel answers only the app's own windows, with no check in the handler: 
 |---|---|
 | `board/` (about 210 files) | The canvas: tiles (`TileNode.tsx`, `tile*.ts`), zones (`ZoneNode.tsx`, `zone-*.ts`), shelves, folding, characters, flow edges, dialogs. `Board.tsx` puts it together; `use-board-data.ts` holds what it shows. Subfolders: `agent-view/` (an open agent's view: its header, tabs, panes and ⋯, the one its pop-up, expanded tile and own window draw), `items/` (notes, documents, queues, steps, clocks, links), `connectors/`, `editing/`, `ask/`. |
 | `session/` (about 85 files) | Session windows: terminal, chat, sidebar, tabs. An agent's window (`AgentSessionWindow.tsx`) draws `board/agent-view/` in its frame (`agent-window-frame.tsx`); a shell's or tab window's is `SessionWindow.tsx`; the frame's shared parts are in `window-chrome.tsx`. |
-| `chrome/` | The app around the board: toolbar, Settings (`settings-ia.ts` lists every setting and where it lives). |
+| `chrome/` | The app around the board: toolbar (`toolbar-parts.tsx` holds what a flow board's shares with it, `ShapeTool.tsx` the Shape tool a whiteboard's shares), Settings (`settings-ia.ts` lists every setting and where it lives). |
 | `ui/` | Shared controls: buttons, menus, popovers, fields. |
 | `inbox/` | The needs-you inbox. |
 | `master/`, `crews/`, `orchestrators/` | The master's tile, crew cards, orchestrator views. |
 | `gate/`, `review/`, `plan/`, `doc/` | The merge gate, reviews, plans, documents. |
-| `flowboard/` | A flow board shown: its flows as lanes (`FlowBoard.tsx`), their layout (`flow-board-layout.ts`), what each card says, where each end lands, and the flows read over intake IPC (`flow-board-data.ts`). |
+| `flowboard/` | A flow board shown: its flows as lanes (`FlowBoard.tsx`), its toolbar (`FlowToolbar.tsx`), the menu of its flows (`FlowsMenu.tsx`), their layout (`flow-board-layout.ts`), what each card says, where each end lands, and the flows read over intake IPC (`flow-board-data.ts`). |
+| `whiteboard/` | A whiteboard shown: its sheet (`WhiteboardSheet.tsx`, the one component wherever one is opened; `SheetCanvas.tsx` is its paper), what is drawn on it (`SheetNodes.tsx`, `sheet-nodes.ts`), drawing on it by hand (`DrawingSheet.tsx`, its tools in `SheetToolbar.tsx` and `SheetDraw.tsx`, its keys in `use-sheet-keys.ts`, its saves and undo in `use-sheet-editing.ts` and `sheet-editing.ts`, a picked thing's bar kept on the sheet by `bars-in-view.ts`, the box round several in `SheetSelection.tsx`, the mark over a kept thing sized by `kept-mark.ts`), its sections and Present (`SectionTabs.tsx`, `use-shown-section.ts`, `section-keys.ts`, what part of it shows in `sheet-view.ts`), who drew what (`Authors.tsx`, worked out with the sections in `sections.ts`), its history (`HistoryStrip.tsx`, followed live by `follow-history.ts`, worded by `history-words.ts`), the whiteboards a window follows live (`whiteboard-store.ts`), its tile's chip and the + menu's rows (`whiteboards.tsx`, `whiteboard-adds.ts`), and its own `whiteboard.css`. |
 | `onboarding/`, `keys/`, `windows/`, `demo/` | First run, keyboard shortcuts, extra windows, the demo board. |
 
 Most `*Gallery.tsx` files are a component's states for the visual specs.
@@ -53,12 +54,13 @@ Every source file over 300 lines, by folder. `main/`, `preload/` and `shared/` a
 | `board/items/` | `StepsCard.tsx`, `QueueCard.tsx`, `TodoCard.tsx`, `ShapeNode.tsx`, `crew-card.ts`, `shapes/catalogue.ts` (every shape: name, group, other words, size, drawing) |
 | `board/connectors/` | `ConnectorEdge.tsx`, `geometry.ts` (a line's path: straight, elbow or curved), `line.tsx`, `route.ts` (a line's way round the objects between its ends) |
 | `board/editing/`, `board/ask/` | `use-editing.ts` (editing the board's nodes and connectors), `AskClaude.tsx` (the ask popover) |
-| `session/` | `AgentShelves.tsx` (a session's shelves and what their rows open), `SessionBody.tsx` (what a session window or an expanded tile shows), `use-window-panes.ts` (the window's panes and their strips), `ChatStreams.tsx` (the chat's items), `SessionDetails.tsx`, `TerminalPane.tsx`, `chat.ts`, `chat-parts.tsx`, `tabs.ts` (the tabs in a session window), `terminal-sharpness.ts` (a WebGL terminal kept sharp under zoom) |
-| `chrome/` | `SettingsWindow.tsx`, `Spotlight.tsx` and `spotlight-results.ts` (the ⌘K switcher), `CreateToolbar.tsx` |
+| `session/` | `AgentShelves.tsx` (a session's shelves and what their rows open), `SessionBody.tsx` (what a session window or an expanded tile shows), `use-window-panes.ts` (the window's panes and their strips), `ChatView.tsx` (a chat: its scroller and its look; `chat-place.ts` is how it follows the conversation and keeps your place), `ChatStream.tsx` (the chat's items; `ChatTurns.tsx` sets them a turn at a time for Side notes and Document, `ChatLive.tsx` is what its agent is doing or waits for), `SessionDetails.tsx`, `TerminalPane.tsx`, `chat.ts`, `chat-parts.tsx`, `tabs.ts` (the tabs in a session window), `terminal-sharpness.ts` (a WebGL terminal kept sharp under zoom) |
+| `chrome/` | `SettingsWindow.tsx`, `Spotlight.tsx` and `spotlight-results.ts` (the ⌘K switcher) |
 | `ui/` | `ComponentGallery.tsx` (every control in every state), `Menu.tsx` |
 | `inbox/` | `GroupedInbox.tsx`, `Inbox.tsx` |
 | `crews/` | `PrefabEditor.tsx`, `prefab-flow.ts` (a crew prefab as its flow editor draws it) |
 | `flowboard/` | `FlowBoard.tsx` (a flow board's lanes, steps, lines, legend and zoom) |
+| `whiteboard/` | `sheet-editing.ts` (its saves over the daemon's copy, and undo) |
 | the rest | `master/MasterPanel.tsx`, `gate/GateControls.tsx`, `plan/PlanTab.tsx`, `onboarding/ConnectStep.tsx`, `windows/SessionWindows.tsx`, `keys/registry.ts` (every key the app answers to) |
 
 ## Keys
@@ -67,7 +69,7 @@ Every key is one entry in `renderer/src/keys/registry.ts`. Which keys each kind 
 
 ## Styles
 
-The CSS is in a few big files; search them for the class name, never read one whole. All of them are under `src/renderer/src/`. `app.css` (about 16,000 lines) holds most of the renderer's styles, `theme-packs.css` (about 6,000) the theme packs, and `tokens.css` the design tokens. Areas with their own sheet: `chrome/chrome.css`, `ui/ui.css`, `onboarding/onboarding.css`. Raw colours, spacing, radii, fonts, shadows and motion belong in tokens: `tokens.test.ts` and `swatch-folding.test.ts`, beside `tokens.css`, check them.
+The CSS is in a few big files; search them for the class name, never read one whole. All of them are under `src/renderer/src/`. `app.css` (about 16,000 lines) holds most of the renderer's styles, `theme-packs.css` (about 6,000) the theme packs, and `tokens.css` the design tokens. Areas with their own sheet: `chrome/chrome.css`, `ui/ui.css`, `onboarding/onboarding.css`, `session/chat-looks.css` (the chat's looks, listed in `session/chat-looks.tsx`: a new look is an entry there, its id in `chat-style.ts` and a block in the sheet). Raw colours, spacing, radii, fonts, shadows and motion belong in tokens: `tokens.test.ts` and `swatch-folding.test.ts`, beside `tokens.css`, check them.
 
 ## Tests
 

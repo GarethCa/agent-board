@@ -38,7 +38,9 @@ type Rect = { x: number; y: number; width: number; height: number };
 /** A node's rect on the board, unscaled by the zoom: where React Flow draws it. */
 const nodeRect = (node: Locator): Promise<Rect> =>
   node.evaluate((element) => {
-    const [x, y] = (element as HTMLElement).style.transform.match(/-?[\d.]+/g)!.map(Number);
+    const { transform, left, top } = (element as HTMLElement).style;
+    // A zone is placed by `left` and `top`, the rest by a transform.
+    const [x, y] = (transform === 'none' ? [left, top] : transform.match(/-?[\d.]+/g)!).map(parseFloat);
     return { x: x!, y: y!, width: (element as HTMLElement).offsetWidth, height: (element as HTMLElement).offsetHeight };
   });
 
@@ -216,7 +218,8 @@ test('a Claude agent tile expands in place with its details and live terminal, m
     const zoomed = await settledBox(expandedTile(window));
     expect(zoomed.width).toBeLessThan(before.width);
     await expect(expandedScreen(window)).toContainText('Going with SQLite.');
-    const header = expandedTile(window).locator('.session-window-head');
+    // By its empty space: the header's middle is whichever button falls there.
+    const header = expandedTile(window).locator('.session-window-head-fill');
     const grip = await settledBox(header);
     const from = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
     await window.mouse.move(from.x, from.y);

@@ -19,16 +19,18 @@ export function IslandSeparator() {
 }
 
 interface ToolButtonProps {
-  /** What it does, for screen readers and the tooltip's first words. */
+  /** Its name, for screen readers and its tooltip. */
   label: string;
   icon: ReactNode;
-  /** The key that does the same, shown in its corner and its tooltip. */
+  /** The key that does the same, named after it in its tooltip and said by a screen reader, never drawn on it. */
   shortcut?: string;
   /** A tool that stays armed, such as Text: whether it is now. */
   pressed?: boolean;
-  /** More of the tooltip, after the label: how to use it. */
+  /** How to use it: under its name and key in the tooltip, or in the name's place where it has no key. */
   hint?: string;
   size?: 'sm' | 'md';
+  /** Does nothing for now; its tooltip still shows, to say why. */
+  disabled?: boolean;
   className?: string;
   onClick?(): void;
   ref?: Ref<HTMLButtonElement>;
@@ -36,17 +38,12 @@ interface ToolButtonProps {
   'data-preview'?: string;
 }
 
-/** A square tool on an island: an icon, its key in the corner, and a tooltip with both. */
-export function ToolButton({ label, icon, shortcut, pressed, hint, size = 'md', className, onClick, ref, ...rest }: ToolButtonProps) {
+/** A square tool on an island: an icon, with its name and its key in a tooltip that opens on hover and on keyboard focus. */
+export function ToolButton({ label, icon, shortcut, pressed, hint, size = 'md', disabled = false, className, onClick, ref, ...rest }: ToolButtonProps) {
   return (
     <Tooltip
       side="bottom"
-      content={
-        <>
-          {hint ?? label}
-          {shortcut !== undefined && <Kbd>{shortcut}</Kbd>}
-        </>
-      }
+      content={shortcut === undefined ? (hint ?? label) : <ToolTip label={label} shortcut={shortcut} hint={hint} />}
     >
       <button
         ref={ref}
@@ -56,16 +53,29 @@ export function ToolButton({ label, icon, shortcut, pressed, hint, size = 'md', 
         aria-label={label}
         aria-pressed={pressed}
         aria-keyshortcuts={shortcut}
-        onClick={onClick}
+        aria-disabled={disabled || undefined}
+        onClick={disabled ? undefined : onClick}
         {...rest}
       >
         {icon}
-        {shortcut !== undefined && (
-          <span className="ui-tool-key" aria-hidden>
-            {shortcut}
-          </span>
-        )}
       </button>
     </Tooltip>
+  );
+}
+
+/** A tool with a key, in its tooltip: its name and the key, then how to use it on a line of its own. */
+function ToolTip({ label, shortcut, hint }: { label: string; shortcut: string; hint: string | undefined }) {
+  const named = (
+    <>
+      {label}
+      <Kbd>{shortcut}</Kbd>
+    </>
+  );
+  if (hint === undefined) return named;
+  return (
+    <span className="ui-tool-tip">
+      <span className="ui-tool-tip-name">{named}</span>
+      <span className="ui-tool-tip-hint">{hint}</span>
+    </span>
   );
 }

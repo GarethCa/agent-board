@@ -10,11 +10,9 @@ import {
   useReactFlow,
   useStoreApi,
   useUpdateNodeInternals,
-  ViewportPortal,
   type EdgeChange,
   type EdgeTypes,
   type FinalConnectionState,
-  type Node,
   type NodeChange,
   type NodeTypes,
   type Rect,
@@ -65,7 +63,7 @@ import { helpersOf } from '@agent-board/daemon/huddles';
 import { closeHuddleLines, closeHuddleTeam, stopTeam } from './huddle-chat-menu';
 import { BoardChrome } from '../chrome/BoardChrome';
 import { useChromeFolds } from '../chrome/chrome-folds';
-import type { PointerMode } from '../chrome/CreateToolbar';
+import type { PointerMode } from '../chrome/toolbar-parts';
 import type { ZoneSource } from '../chrome/zones';
 import { errorMessage } from '../../../shared/errors';
 import { inOverlay, ZOOM_KEY } from '../keys';
@@ -120,6 +118,7 @@ import { draftedMessage, openDraft } from '../crews/prefab-drafts';
 import { keptFocus, levelOf, memberNodeId, zoomsInto, type HuddleBoardFocus } from './huddle-board';
 import { oneAtATime } from './one-at-a-time';
 import { installWheelLatch } from './wheel-latch';
+import { CanvasLayer } from './items/CanvasLayer';
 import { installWholeLines } from './items/whole-line';
 import { CONNECTOR_LABEL_PLACES, ConnectorActionsContext, type ConnectorActions } from './connectors/actions';
 import { ConnectorEdge, ConnectorMarkers } from './connectors/ConnectorEdge';
@@ -153,6 +152,7 @@ import { DrainSheetHost } from './items/DrainSheet';
 import { FLOW_EDGE_TYPE, flowEdgeIdOf, flowEdgeIdsOf, flowEdges, type FlowRailData, handoffEnds, HandoffsContext, isFlowEdge, NEW_EDGE_LABEL, panClear } from './flow-edges';
 import { useFlowEdges } from './use-flow-edges';
 import { withTuckedClocks } from './tucked-clocks';
+import { withZoneTabsOver } from './zone-tab-layer';
 import { toDone, undoCleanUp, withDoneLines } from './done-lines';
 import { useSpineJoined } from './use-spine-joined';
 import { foldedSessionIds, foldedToast, roomOf, unfoldedToast, unfoldMoves, withFoldedExternals, withFoldedZones } from './fold-zone';
@@ -176,8 +176,9 @@ import { useMasterPanel } from '../master/use-master-panel';
 import { BRIEF_EDGE_TYPE, briefEdges, cardHasAgent, issueCardFor } from './brief-edges';
 import { handlesLost } from './handle-bounds';
 import { IssueCardDialog } from './IssueCardDialog';
-import type { PickedIssue } from './IssuePicker';
+import { closeBox, openBox, openIfNone, zoneChanged, type NewAgentBox, type NewAgentFor } from './new-agent-box';
 import { IssueCardContext, type IssueCardActions } from './items/IssueNode';
+import { minimapLook } from './minimap';
 import { rebasedReplaces } from './node-replace';
 import { runOnceCreated } from './once-created';
 import { droppedLayout, withSavedLayout, withZone } from './zone-nodes';
@@ -206,7 +207,7 @@ import { movingLayer } from './moving-layer';
 import { agentOpenRoute, OPEN_TILE_WINDOW_PATH, tileOpenAction } from './click-opens';
 import { AgentPopup } from './AgentPopup';
 import { BoardWindowsContext } from './agent-view/AgentView';
-import { poppedOutOf, popUpEnded, popUpHelpers, popUpPlan, popUpShown } from './agent-popup';
+import { poppedOutOf, popUpEnded, popUpHelpers, popUpPlan, popUpShown, whiteboardTab } from './agent-popup';
 import { focusTile, pulseTile } from './tile-attention';
 import { crewFrames, crewMoves, frameableTiles, landingRects, withCrewFollowing } from './crews';
 import { restoreViewSettings, setViewSetting, useViewSettings } from './view-settings';
@@ -506,7 +507,8 @@ function BoardView() {
   /** A connector just dropped from one agent's tile on another's, until the chooser says what it is. */
   const [handOffChoice, setHandOffChoice] = useState<{ connectorId: string; from: string; to: string; toSide: FlowEdgeSide; at: { x: number; y: number } }>();
   /** The zone a new agent is being asked for, with the issue it starts from and where its tile goes, if known. */
-  const [newAgent, setNewAgent] = useState<{ zone?: Zone; issue?: PickedIssue; issueZoneId?: string; card?: IssueCardData; name?: string; position?: { x: number; y: number } }>();
+  const [newAgent, changeNewAgent] = useState<NewAgentBox>();
+  const setNewAgent = useCallback((what: NewAgentFor | undefined) => changeNewAgent(what && openBox(what)), []);
   const setNewAgentZone = useCallback((zone: Zone | undefined) => setNewAgent(zone && { zone }), []);
   const [trackerZone, setTrackerZone] = useState<Zone>();
   /** The group whose default repo is being picked. */
@@ -922,6 +924,7 @@ function BoardView() {
   // Each project's heading under the Simplified design: how many of its agents need you, and the rest by status. A
   // folded zone's chip reads it in both designs, with the external sessions it hides counted too.
   const needsYouShows = useNeedsYouShows();
+  const minimap = useMemo(() => minimapLook(needsYouShows), [needsYouShows]);
   const foldedZones = nodes.flatMap((node) => (isZone(node) && node.data.zone.folded ? [node.id] : [])).join('\n');
   const summaries = useMemo(
     () => withFoldedExternals(projectSummaries(agents, needsYouShows), foldedZones === '' ? [] : foldedZones.split('\n'), externals),
@@ -937,7 +940,7 @@ function BoardView() {
   restoreTiles.current = restoreExpanded;
   const clockStatuses = useClockStatuses(report, loaded);
   useCaptureReady(loaded);
-  useChromeFolds(container, loaded);
+  useChromeFolds(container, loaded, currentBoard.board?.kind === 'flow' ? currentBoard.board.id : 'main');
   useMeasuredBoxes(nodes, shown, expandedRef.current, agentNoteLook);
   // The shelved zones' work on their shelves, and a stage board's on its block, as drawn only: what the user dragged and
   // saved stays as it was.
@@ -1033,7 +1036,11 @@ function BoardView() {
   // The board's nodes as drawn: a shelved zone's work on its shelves, the clocks a Spine zone set aside as its "+N" chip,
   // a folded zone as a chip with nothing of its inside.
   // A cluster dragged by its label is drawn moved over the board as laid out: the board isn't laid out again per move.
-  const drawn = useMemo(() => withFoldedZones(withDoneLines(withTuckedClocks(withClusterDraft(shelved, clusterDraft)))), [shelved, clusterDraft]);
+  // Each zone's tab is drawn over the tiles at rest on it.
+  const drawn = useMemo(
+    () => withZoneTabsOver(withFoldedZones(withDoneLines(withTuckedClocks(withClusterDraft(shelved, clusterDraft))))),
+    [shelved, clusterDraft],
+  );
   /**
    * Whether the view fits the board as it opens: when the board has no camera saved and something on it. Fixed as it
    * loads, as React Flow reads it once; on an empty board a fit would jump the view to the first note made.
@@ -1434,7 +1441,7 @@ function BoardView() {
       clearUndelivered: (sessionId) => window.agentBoard.agents.clearUndelivered(sessionId).then(agentHeard, report('clear what was not delivered')),
       restartAgent: (sessionId) => void restartAgent(sessionId, false),
       restartWith: setRestartingWith,
-      wakeFresh: (agent) => lifecycleOnce(agent.sessionId, () => window.agentBoard.agents.wakeFresh(agent.sessionId).then(agentHeard, report('wake it fresh'))),
+      wakeFresh: (agent) => lifecycleOnce(agent.sessionId, () => window.agentBoard.agents.wakeFresh(agent.sessionId).then(agentHeard, report('wake it in a new conversation'))),
       wakeAgent: (agent) => {
         const act = wakeAct(agent);
         if (act === 'resume') return lifecycleOnce(agent.sessionId, () => window.agentBoard.agents.resume(agent.sessionId).then(agentHeard, report('wake the agent')));
@@ -1478,6 +1485,14 @@ function BoardView() {
           else if (opened !== 'none') requestPopUpReview(implementer, { opening: true });
         };
         askReview(openAsSet.current(agent, askReview));
+      },
+      // In the window it is popped out in, the pop-up that holds it, or else its pop-up, opened on it.
+      openWhiteboard(chat, whiteboard) {
+        const tab = whiteboardTab(whiteboard);
+        const route = reviewRoute(chat.sessionId, popUpHolds.current, poppedOut(chat.sessionId));
+        if (route === 'pop-out') return void window.agentBoard.windows.askReview(chat.sessionId, tab);
+        if (route === 'pop-up') return requestPopUpReview(tab);
+        if (tileActions.popUp(chat)) requestPopUpReview(tab, { opening: true });
       },
       openTab(agent, tab) {
         const show = (tabId: string) => {
@@ -2921,7 +2936,7 @@ function BoardView() {
         if (action.kind === 'followRule') {
           // Its rule places it now: pushed with its row again, as any other move.
           freeOverlaps([nodeId]);
-          window.agentBoard.zones.followRule(action.zoneId, [nodeId]).then((saved) => setNodes((current) => withZone(current, saved)), report('put it back under the rule'));
+          window.agentBoard.zones.followRule(action.zoneId, [nodeId]).then((saved) => setNodes((current) => withZone(current, saved)), report('put it back in place'));
         } else if (node !== undefined) {
           tileMoves.moveTile(nodeId, node.data, action.move);
           // A drop done again: put down beside those of its tiles still open.
@@ -3023,6 +3038,7 @@ function BoardView() {
   // What the menu bar enables: the board's keys, the selection's, and Swap Arrow Direction's.
   // Zoomed into a huddle's board, none of the main board's: its edit keys, paste and Delete would act out of sight.
   useMenuBarWhen('board', !zoomedIn);
+  useMenuBarWhen('history', !zoomedIn);
   useMenuBarWhen('selection', !zoomedIn && (nodesOnBoard.some((node) => node.selected === true) || selectedConnectors.size > 0));
   useMenuBarWhen('arrows', !zoomedIn && selectedConnectors.size > 0);
 
@@ -3197,7 +3213,7 @@ function BoardView() {
     handPlaced: (nodeId) => handPlacedIn(nodeId) !== undefined,
     followRule: (nodeId) => {
       const zoneId = handPlacedIn(nodeId);
-      if (zoneId !== undefined) window.agentBoard.zones.followRule(zoneId, [nodeId]).then((saved) => setNodes((current) => withZone(current, saved)), report('put it back under the rule'));
+      if (zoneId !== undefined) window.agentBoard.zones.followRule(zoneId, [nodeId]).then((saved) => setNodes((current) => withZone(current, saved)), report('put it back in place'));
     },
     movableToDone: (nodeId) => movableToDone(nodeId) !== undefined,
     moveToDone: (nodeId) => {
@@ -3765,7 +3781,7 @@ function BoardView() {
       newAgentNamed(name, zoneId) {
         // The zone asked for, else the one in the middle of the view, else the first.
         const zone = startableZones().find((known) => known.id === zoneId) ?? zoneInView() ?? startableZones()[0];
-        if (zone !== undefined) setNewAgent({ zone, name });
+        if (zone !== undefined) changeNewAgent(openIfNone({ zone, name }));
       },
       startCrew(name, zoneId, describe) {
         // A guess at where, so the prompt box shows it in its Zone, to change: the window's zone, else the one in view.
@@ -4430,7 +4446,7 @@ function BoardView() {
                                 <QuickInsert at={quickInsert} onPlace={(shape) => insertShape(shape, quickInsert)} onClose={() => setQuickInsert(undefined)} />
                               )}
                               {addingZone !== undefined && (
-                                <ViewportPortal>
+                                <CanvasLayer>
                                   <AddZonePopover
                                     key={`${addingZone.layout.x},${addingZone.layout.y}`}
                                     layout={addingZone.layout}
@@ -4451,7 +4467,7 @@ function BoardView() {
                                     onAdded={zoneAdded}
                                     onCancel={() => setAddingZone(undefined)}
                                   />
-                                </ViewportPortal>
+                                </CanvasLayer>
                               )}
                             </ReactFlow>
                             {boardLevel.level !== null && (
@@ -4486,7 +4502,7 @@ function BoardView() {
                               />
                             )}
                             {currentBoard.board?.kind === 'flow' && (
-                              <FlowBoard key={currentBoard.board.id} board={currentBoard.board} desk={desk} world={flowWorld} onOpenBoard={(id) => void currentBoard.open(id)} />
+                              <FlowBoard key={currentBoard.board.id} board={currentBoard.board} desk={desk} world={flowWorld} mode={mode} onMode={pickMode} onOpenBoard={(id) => void currentBoard.open(id)} />
                             )}
                             {handOffChoice !== undefined && (
                               <HandOffChooser
@@ -4582,8 +4598,7 @@ function BoardView() {
             currentZone={currentZone}
             onOpenAgent={openAgentAsSet}
             onError={report}
-            minimapColor={minimapColor}
-            minimapMarked={minimapMarked}
+            minimap={minimap}
             grid={grid}
             onGrid={toggleGrid}
             mode={mode}
@@ -4641,7 +4656,7 @@ function BoardView() {
           {loaded && shownWindow(windows) === undefined && restartBanner}
           {newAgent !== undefined && (
             <NewAgentDialog
-              key={newAgent.zone?.id ?? 'loose'}
+              key={newAgent.id}
               zone={newAgent.zone}
               boardStart={boardStartPath(currentBoard.board)}
               agents={agents}
@@ -4655,7 +4670,7 @@ function BoardView() {
                 if (newAgent.card !== undefined && zone !== undefined) placeIssueCard(zone, newAgent.card);
                 // Started from an issue another way (the dialog's own picker): its card goes in once its agent is.
                 else if (fromIssue && zone !== undefined && newAgent.issue === undefined) issueCardsDue.current.set(sessionId, zone);
-                setNewAgent(undefined);
+                changeNewAgent(closeBox(newAgent.id));
               }}
               onCancel={() => setNewAgent(undefined)}
               onCrew={(prefab) => {
@@ -4667,7 +4682,7 @@ function BoardView() {
                 setNewAgent(undefined);
               }}
               onZoneChanged={(zone) => {
-                setNewAgent((current) => current && { ...current, zone });
+                changeNewAgent(zoneChanged(newAgent.id, zone));
                 setNodes((current) => withZone(current, zone));
               }}
             />
@@ -4919,17 +4934,6 @@ function BoardView() {
     </div>
   );
 }
-
-/** A node's colour on the minimap: a zone's own, a note's, or a tile's. */
-function minimapColor(node: Node): string {
-  const boardNode = node as BoardNode;
-  if (isZone(boardNode)) return boardNode.data.zone.color;
-  if (isItemNode(boardNode)) return itemKind(boardNode.data.item.kind).minimapColor(boardNode.data.item.data);
-  return 'var(--raised)';
-}
-
-/** Whether a node is a huddle, which the minimap marks: it has a board of its own. */
-const minimapMarked = (node: Node): boolean => isSessionTile(node) && node.data.agent?.huddleChat === true;
 
 /** The zone tint fewest of `used` have, the first of equals: the daemon's default for a new zone. */
 function leastUsedColor(used: string[]): string {

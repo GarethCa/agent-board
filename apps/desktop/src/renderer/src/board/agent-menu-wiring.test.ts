@@ -3,8 +3,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Agent, HuddleWatch, PullRequest } from '@agent-board/daemon/protocol';
+import type { ChatHead } from '../session/ChatControls';
+import { holdAgentMessages } from '../session/chat-filter';
 import { menuIds, type ModelEntry } from './menu-model';
 import { galleryAgent } from './TileGallery';
+import type { MenuEntry } from '../ui';
 
 /** The rows the last menu drawn was handed, whether a ⋯ or a right-click menu. */
 const drawn = vi.hoisted(() => ({ entries: [] as readonly unknown[] }));
@@ -80,6 +83,62 @@ describe("each agent ⋯ asks for its own place's rows", () => {
     };
     const ids = top(rowsOf(createElement(HuddleMoreMenu, { chat: { ...chat, watch }, helpers: [], nodeId: 'n1', name: 'T-1', rename: () => {} })));
     expect(ids.slice(0, 3)).toEqual(['huddle-board', 'huddle-watches', 'huddle-pr']);
+  });
+
+  it("a session window's ⋯: its zone's rows in a group of their own above Delete agent or Close huddle…, which stays last", () => {
+    const zone = [{ label: 'Previous', onSelect: () => {} }, { label: 'Next', onSelect: () => {} }];
+    rowsOf(createElement(AgentViewMenu, { agent, nodeId: 'n1', menu: NO_MENU_HOOKS(), zone }));
+    expect(drawn.entries.slice(-5)).toMatchObject(['separator', { label: 'Previous' }, { label: 'Next' }, 'separator', { id: 'delete' }]);
+    rowsOf(createElement(HuddleMoreMenu, { chat, helpers: [], nodeId: 'n1', name: 'T-1', rename: () => {}, zone }));
+    expect(drawn.entries.slice(-5)).toMatchObject(['separator', { label: 'Previous' }, { label: 'Next' }, 'separator', { id: 'close-huddle' }]);
+  });
+
+  describe("its Chat view, for a header too narrow for the chat's controls", () => {
+    const chatShown: ChatHead = { sessionId: agent.sessionId, runs: 'auto', rail: false, onRuns: () => {} };
+    const header = (shown: ChatHead | undefined, zone?: MenuEntry[]) => {
+      rowsOf(createElement(AgentViewMenu, { agent, nodeId: 'n1', menu: NO_MENU_HOOKS(), chatShown: shown, zone }));
+      return drawn.entries;
+    };
+    /** What its Chat view opens, each row by its label or heading. */
+    const rows = (shown: ChatHead) => {
+      const found = header(shown).find((entry) => (entry as { label?: string }).label === 'Chat view') as { entries: MenuEntry[] };
+      return found.entries.map((entry) => (entry === 'separator' ? '-' : 'heading' in entry ? `# ${entry.heading}` : (entry as { label: string }).label));
+    };
+
+    it('is there only while a chat shows, in a group above the zone’s, for one agent and for a huddle', () => {
+      const zone = [{ label: 'Next', onSelect: () => {} }];
+      expect(header(undefined).some((entry) => (entry as { label?: string }).label === 'Chat view')).toBe(false);
+      expect(header(chatShown, zone).slice(-6)).toMatchObject(['separator', { label: 'Chat view' }, 'separator', { label: 'Next' }, 'separator', { id: 'delete' }]);
+      rowsOf(createElement(HuddleMoreMenu, { chat, helpers: [], nodeId: 'n1', name: 'T-1', rename: () => {}, chatShown }));
+      expect(drawn.entries.slice(-4)).toMatchObject(['separator', { label: 'Chat view' }, 'separator', { id: 'close-huddle' }]);
+    });
+
+    it('has Expand all, the looks and the colours, and no looks over the Timeline', () => {
+      expect(rows(chatShown).slice(0, 7)).toEqual(['Expand all', '# Look', 'Column', 'Side notes', 'Compact', 'Document', '# Chat colours']);
+      expect(rows({ ...chatShown, runs: 'expanded' })[0]).toBe('Collapse all');
+      expect(rows({ ...chatShown, rail: true }).slice(0, 2)).toEqual(['Expand all', '# Chat colours']);
+    });
+
+    it('presses Expand all, then Collapse all', () => {
+      const pressed: string[] = [];
+      for (const runs of ['auto', 'expanded'] as const) {
+        const row = header({ ...chatShown, runs, onRuns: (mode) => pressed.push(mode) }).find((entry) => (entry as { label?: string }).label === 'Chat view') as { entries: { onSelect(): void }[] };
+        row.entries[0]?.onSelect();
+      }
+      expect(pressed).toEqual(['expanded', 'collapsed']);
+    });
+
+    it('offers to hide other agents’ messages only once there are any', () => {
+      expect(rows(chatShown)).not.toContain('Hide messages from other agents');
+      const drop = holdAgentMessages(agent.sessionId);
+      expect(rows(chatShown).slice(-2)).toEqual(['-', 'Hide messages from other agents']);
+      drop();
+    });
+  });
+
+  it("a window of its own has its Close window after them all", () => {
+    rowsOf(createElement(AgentViewMenu, { agent, nodeId: 'n1', menu: NO_MENU_HOOKS(), end: [{ label: 'Close window', onSelect: () => {} }] }));
+    expect(drawn.entries.slice(-3)).toMatchObject([{ id: 'delete' }, 'separator', { label: 'Close window' }]);
   });
 
   it("an agent tile's menu follows the design: Classic's, or Simplified's", () => {

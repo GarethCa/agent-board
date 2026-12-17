@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { huddleParams, kindHint, kindOptions, kindToRemember, rememberedKindFrom } from './new-agent-kind';
+import { huddleParams, kindOptions, kindToRemember, rememberedKindFrom } from './new-agent-kind';
 
 describe('the New agent sheet’s kind', () => {
   it('offers Huddle first, then Plain agent, then Crew where a crew can start', () => {
@@ -26,10 +26,12 @@ describe('the New agent sheet’s kind', () => {
     expect(rememberedKindFrom(kindToRemember('plain'))).toBe('huddle');
   });
 
-  it('says under its switch what the kind picked starts', () => {
-    expect(kindHint('huddle')).toBe('One agent with a board of its own for the helpers it starts.');
-    expect(kindHint('plain')).toBe('One plain agent.');
-    expect(kindHint('crew')).toBe('Several agents from a prefab.');
+  it('says in each kind’s tooltip what it starts', () => {
+    expect(kindOptions(true).map((option) => option.tooltip)).toEqual([
+      'One agent with a board of its own for the helpers it starts.',
+      'One plain agent.',
+      'Several agents from a prefab.',
+    ]);
   });
 
   it('starts a huddle of its own as it first opens, and under Huddle alone, a role or not', () => {

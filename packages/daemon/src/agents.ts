@@ -9,6 +9,8 @@ import { CONTINUE_LINE, createAgentLifecycle, NO_CONVERSATION_NOTICE, onlyUserCl
 import { isClosed } from './board-layout.ts';
 import { systemClock } from './clock.ts';
 import { createComposerWatch } from './codex-screen.ts';
+import { reviewsItself } from './codex-reviewer.ts';
+import { createCodexUsageWatch } from './codex-usage.ts';
 import { createAgentSpawns, issueColumns } from './agent-spawns.ts';
 import { createDeliveries, type UnsentSent } from './deliveries.ts';
 import { clockOfKey, createOutbox } from './outbox.ts';
@@ -923,6 +925,13 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     save: (row, state, next, always) => save(row, state, next, always),
     unsee: (sessionId) => updateSeen.run(0, sessionId),
     log: (message) => options.log(message),
+    // A subagent's request may name a rollout of its own; one that doesn't say who reviews runs under the agent's.
+    reviewsItself(sessionId, payload) {
+      const named = typeof payload.transcript_path === 'string' ? payload.transcript_path : null;
+      const own = named === null ? undefined : reviewsItself(named);
+      const path = getRow(sessionId)?.transcript_path ?? null;
+      return own ?? (path === null || path === named ? undefined : reviewsItself(path));
+    },
     clock: options.clock ?? systemClock,
     startingMaxMs: options.startLimitMs,
     onCommand: (sessionId) => backgroundCommands.of(sessionId).length > 0,
@@ -1099,6 +1108,41 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     options.onTurnCut?.(sessionId, 'its turn was interrupted');
     save(getRow(sessionId)!, 'idle', subagentsAfterExit(subagents.of(sessionId), 'idle', new Date()), true);
   };
+  /**
+   * What a Codex agent's rollout says as it works: its plan's usage, and a limit it reached, which Codex fires no hook for.
+   * Once the rollout says the turn is over with no `Stop` come, the limit ended it, as Claude's `StopFailure` would. One
+   * its last reply only just reached leaves the turn to its `Stop`, and shows then, unless credits pay for the next. Its
+   * next prompt lifts it, or the limit's reset.
+   */
+  const codexUsage = createCodexUsageWatch({
+    clock,
+    rollout(sessionId) {
+      const row = getRow(sessionId);
+      return row?.harness === 'codex' && row.ended_at === null ? (row.transcript_path ?? undefined) : undefined;
+    },
+    read(sessionId, { usage, limit }) {
+      if (usage !== undefined) options.onCodexUsage?.(usage);
+      const row = getRow(sessionId);
+      if (limit === undefined || row === undefined || permissions.prompts(sessionId).length > 0) return;
+      if (limit === 'none') {
+        if (row.state !== 'rate-limited') return;
+        options.log(`agent ${sessionId}'s rollout says its plan's limit is over: moved to idle`);
+        save(row, 'idle', subagents.of(sessionId), true);
+        return;
+      }
+      const cut = limit.turnOver && AT_WORK.has(row.state);
+      if (!cut && (row.state !== 'idle' || limit.onCredits)) return;
+      options.log(`agent ${sessionId}'s rollout says its plan's limit was reached${cut ? ', which ended its turn' : ''}: moved to rate-limited`);
+      if (cut) {
+        options.asks?.drop(sessionId);
+        hookStates.turnEndedQuietly(sessionId);
+        deliveries.turnEnded(sessionId, false, 'rate-limited');
+        restingAfterTurn.delete(sessionId);
+        options.onTurnCut?.(sessionId, 'its turn was rate-limited');
+      }
+      save(row, 'rate-limited', subagentsAfterExit(subagents.of(sessionId), 'idle', new Date()), true);
+    },
+  });
   /**
    * Claude's question dialog closed with the prompt still up (`onDialogClosed`): unless its call's `PostToolUse` comes,
    * the user declined the questions there (Esc), which ends Claude's turn with no hook. Its transcript then says the
@@ -2273,7 +2317,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
 
     async setEffort(sessionId, effort) {
       const row = requireRow(sessionId);
-      const notTaken = effort === null ? undefined : effortRefusal(row.harness, effort);
+      const notTaken = effort === null ? undefined : effortRefusal(options.harnessModels(), row.harness, row.model, effort);
       if (notTaken !== undefined) throw invalidParams(notTaken);
       // Already its harness's own: nothing changes, and nothing waits for a restart that a level set before didn't.
       if (effort === null && row.effort === null) return { agent: requireAgent(sessionId), applies: effortAtRestart.has(sessionId) ? 'restart' : 'now' };
@@ -2490,12 +2534,14 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       // under which its composer stays drawn. Its screen is no longer watched: the task waits on its tile for Send.
       const handTyped = payload.hook_event_name === 'SessionStart' || payload.hook_event_name === 'UserPromptSubmit';
       if (row.harness === 'codex' && payload.agent_id === undefined && handTyped) stopWatchingScreen(sessionId);
+      if (payload.agent_id === undefined) codexUsage.onHook(sessionId, payload.hook_event_name);
       return reply;
     },
 
     onOutput(sessionId) {
       hookStates.outputSeen(sessionId);
       quietTurns.activity(sessionId);
+      codexUsage.outputSeen(sessionId);
       if (firstPrompts.get(sessionId)?.watchScreen === true) composerWatch.outputSeen(sessionId);
       probeSoon(sessionId);
       // Its startup's lines, not its prompt as its first prompt is typed there.
@@ -2512,6 +2558,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       permissions.drop(session.id);
       hookStates.ended(session.id);
       quietTurns.stopped(session.id);
+      codexUsage.forget(session.id);
       settleFirstPrompt(session.id, false);
       backgroundCommands.forget(session.id);
       stuckWatch.forget(session.id);
@@ -2568,6 +2615,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
 
     close: () => {
       deliveries.close();
+      codexUsage.close();
       transcripts.close();
       backgroundCommands.close();
       stuckWatch.stop();
@@ -2677,7 +2725,7 @@ export function agentHandlers<Context>(
       const p = paramsObject(params);
       if (p.force !== undefined && typeof p.force !== 'boolean') throw invalidParams('force must be a boolean');
       if (p.fresh !== undefined && typeof p.fresh !== 'boolean') throw invalidParams('fresh must be a boolean');
-      if (p.fresh === true) return agents.wakeFresh(stringParam(p, 'sessionId'), "the app's Wake fresh");
+      if (p.fresh === true) return agents.wakeFresh(stringParam(p, 'sessionId'), "the app's Wake in a new conversation");
       return agents.resume(stringParam(p, 'sessionId'), "the app's agent.resume", p.force === true);
     },
     'agent.restartWith': (params) => {

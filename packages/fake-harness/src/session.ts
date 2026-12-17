@@ -158,6 +158,10 @@ export interface Transcript {
   /** Writes the subagent's own transcript, started by the call `toolUseId`, and returns its path. */
   subagent(agentId: string, agentType: string, task: string, result: string, toolUseId: string): string;
   turnComplete(turnId: string, lastMessage: string): void;
+  /** The plan's usage limit stopped the turn (Codex's `token_count`, naming the limit reached). */
+  rateLimited?(turnId: string): void;
+  /** The model's last reply is in (Codex writes its usage then). */
+  replied?(): void;
   /** A message the user typed while a turn ran, taken at one of its steps (Claude's `queued_command`). */
   queuedPrompt?(text: string): void;
   /** The user interrupted the turn at a tool call's dialog (Claude's `[Request interrupted by user for tool use]`). */
@@ -879,9 +883,11 @@ export class FakeSession {
 
   /** Ends the turn. */
   async stop(): Promise<void> {
-    this.dialect.transcript.turnComplete(this.turnId, this.lastAssistantMessage);
+    this.dialect.transcript.replied?.();
     if (this.stopHooksToLose > 0) this.stopHooksToLose -= 1;
     else await this.fire('Stop', { stop_hook_active: false, last_assistant_message: this.lastAssistantMessage });
+    // Codex runs its `Stop` hook within the turn, and writes that the turn is complete after it.
+    this.dialect.transcript.turnComplete(this.turnId, this.lastAssistantMessage);
     this.inTurn = false;
     if (this.joinQueuedMs > 0 && this.dialect.harness === 'claude') this.queueTakenAt = Date.now() + this.joinQueuedMs;
     // Claude draws its status line again as the turn ends; what it prints isn't drawn here.
@@ -979,6 +985,7 @@ export class FakeSession {
    */
   async failTurn(error: string, details: string): Promise<void> {
     const message = `API Error: ${details}`;
+    if (error === 'rate_limit') this.dialect.transcript.rateLimited?.(this.turnId);
     this.print(`${message}\n`);
     const menu = error === 'rate_limit' && this.dialect.stopFailureEvent ? this.drawRateLimitScreen() : undefined;
     if (this.dialect.stopFailureEvent) {

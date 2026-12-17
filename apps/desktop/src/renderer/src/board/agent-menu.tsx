@@ -13,7 +13,7 @@ const POP_UP_OWN = new Set(['open', 'expand', 'pop-out', 'rename']);
 
 /**
  * The rows of an agent's menu a member's tile on its huddle's board leaves out: Open and Expand are its own (Open in its
- * window, its corner's Expand), and Rename and Fold to a chip are the main board's tile's.
+ * window, its corner's Expand), and Rename and Fold are the main board's tile's.
  */
 const HUDDLE_BOARD_OWN = new Set(['open', 'open-window', 'expand', 'rename', 'fold']);
 

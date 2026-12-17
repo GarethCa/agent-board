@@ -1,5 +1,13 @@
 import type {
   HuddleWatchChange,
+  Whiteboard,
+  WhiteboardChange,
+  WhiteboardChanged,
+  WhiteboardChangedEvent,
+  WhiteboardOp,
+  WhiteboardRemovedEvent,
+  WhiteboardUpdatedEvent,
+  WhiteboardView,
   SimulatorsState,
   SimulatorInput,
   SimulatorStream,
@@ -27,6 +35,7 @@ import type {
   Effort,
   GivenRole,
   EffortApplies,
+  HarnessModels,
   AgentRecordKind,
   AgentRemovedEvent,
   AgentStart,
@@ -52,6 +61,7 @@ import type {
   ConnectorUpdatedEvent,
   CreateConnectorParams,
   CreateFlowEdgeParams,
+  DaemonMethods,
   DaemonSettings,
   SettingsUpdatedEvent,
   UsageReading,
@@ -511,6 +521,7 @@ export const SIMULATOR_IPC = {
   boot: 'simulators:boot',
   shutdown: 'simulators:shutdown',
   stream: 'simulators:stream',
+  tryLive: 'simulators:tryLive',
   release: 'simulators:release',
   input: 'simulators:input',
   screenshot: 'simulators:screenshot',
@@ -530,6 +541,8 @@ export interface SimulatorsApi {
    * window closes. Fails for a device that isn't booted.
    */
   stream(udid: string, holder: string): Promise<SimulatorStream>;
+  /** Tries a view-only simulator's live screen again: it goes back to live if a frame arrives, and stays as it is if not. */
+  tryLive(udid: string): Promise<SimulatorStream>;
   release(udid: string, holder: string): Promise<void>;
   /** Sends a tap, a swipe's step, a key, a scroll, a button or a rotation to a simulator whose screen is streaming. */
   input(udid: string, input: SimulatorInput): Promise<void>;
@@ -601,6 +614,45 @@ export interface IntakeApi {
   onItem(listener: (event: IntakeItemEvent) => void): () => void;
   /** Calls `listener` whenever a flow board's loose steps change. Returns the unsubscribe function. */
   onLoose(listener: (event: IntakeLooseEvent) => void): () => void;
+}
+
+/** The whiteboard IPC channels between the preload and main. */
+export const WHITEBOARD_IPC = {
+  list: 'whiteboard:list',
+  read: 'whiteboard:read',
+  create: 'whiteboard:create',
+  change: 'whiteboard:change',
+  undo: 'whiteboard:undo',
+  history: 'whiteboard:history',
+  place: 'whiteboard:place',
+  /** main → renderer: `(WhiteboardEvent)` for every whiteboard made, placed, drawn on or deleted, and as the app reaches the daemon. */
+  changed: 'whiteboard:changed',
+} as const;
+
+/** The app reached the daemon (again): what changed meanwhile went unheard, so read the whiteboards again. */
+export interface WhiteboardsResetEvent {
+  type: 'whiteboard.reset';
+}
+
+export type WhiteboardEvent = WhiteboardUpdatedEvent | WhiteboardChangedEvent | WhiteboardRemovedEvent | WhiteboardsResetEvent;
+
+export interface WhiteboardsApi {
+  /** Every whiteboard, without what is on it. */
+  list(): Promise<Whiteboard[]>;
+  /** A whiteboard with everything on it, lowest first. */
+  read(id: string): Promise<WhiteboardView>;
+  /** Makes one; with `huddle`, as a tab of that huddle. */
+  create(params: DaemonMethods['whiteboard.new']['params']): Promise<Whiteboard>;
+  /** Changes what is on it, all of `ops` or none. `seen` is the last change the user had on show: an edit or a remove needs it. */
+  change(id: string, ops: WhiteboardOp[], seen?: number): Promise<WhiteboardChanged>;
+  /** Undoes change number `change`, as a change of its own: undoing that one does it again. */
+  undo(id: string, change: number): Promise<WhiteboardChanged>;
+  /** What was changed on it, the newest first, a page of `WHITEBOARD_HISTORY_PAGE` at a time: those before change `before`, or the latest. */
+  history(id: string, before?: number): Promise<WhiteboardChange[]>;
+  /** Makes it a tab of a huddle, and no longer of the one it was in. */
+  place(params: DaemonMethods['whiteboard.place']['params']): Promise<Whiteboard>;
+  /** Calls `listener` for every change to any whiteboard, and when they must be read again. Returns the unsubscribe function. */
+  onChanged(listener: (event: WhiteboardEvent) => void): () => void;
 }
 
 /** The flow edge IPC channels between the preload and main. */
@@ -993,8 +1045,16 @@ export interface StartPrefabParams {
   /** Its member on the prompt's first message; a huddle may start on its issue alone. */
   prompt?: string;
   zoneId: string;
+  /** The folder in a repo it works in, in a group: its default repo without. */
   repo?: string;
   issueId?: string;
+  /** The queue a prefab with a queue input takes its jobs from. */
+  queueId?: string;
+  /** The name of its member on the prompt, in place of the prefab's. */
+  agentName?: string;
+  /** That member's new branch, and the branch it is cut from. */
+  branch?: string;
+  baseBranch?: string;
   roundLimit?: number;
   huddleChat?: HuddleChatKind;
 }
@@ -1043,7 +1103,7 @@ export interface OrchestratorsApi {
   /** Stops the running crew's loop, as the user: nothing more is handed on. Its agents stay as they are. */
   stopCrew(crewId: string): Promise<Crew>;
   /**
-   * One more round for a crew stopped at its round limit, or another try at starting its round's reviewers: the daemon
+   * Another round for a crew stopped at its round limit, or another try at starting its round's reviewers: the daemon
    * refuses any other crew, saying why.
    */
   crewRound(crewId: string): Promise<Crew>;
@@ -1160,6 +1220,7 @@ export type AgentStartChange = AgentStartingEvent | AgentStartEndedEvent | Agent
 /** The agent IPC channels between the preload and main. */
 export const AGENT_IPC = {
   list: 'agent:list',
+  models: 'agent:models',
   spawn: 'agent:spawn',
   start: 'agent:start',
   starts: 'agent:starts',
@@ -1227,6 +1288,8 @@ export const AGENT_IPC = {
 export interface AgentsApi {
   /** Every agent, running or ended, with its current state. */
   list(): Promise<Agent[]>;
+  /** The models each harness offers now, with the reasoning efforts each takes: Codex's from its own list. */
+  models(): Promise<HarnessModels>;
   /** Starts an agent in the zone, in a new worktree and branch. */
   spawn(params: SpawnAgentParams): Promise<SpawnAgentResult>;
   /**
@@ -1670,11 +1733,11 @@ export const WINDOW_IPC = {
   /** main → the board: a `BoardRequest` waits; take it with `takeBoardRequest`. */
   boardRequested: 'window:boardRequested',
   takeBoardRequest: 'window:takeBoardRequest',
-  /** From the board: `(id)` asks the popped-out agent's window to open its Review view, bringing it forward. */
+  /** From the board: `(id, tab?)` asks the popped-out agent's window to open its Review view, or its `tab`, bringing it forward. */
   askReview: 'window:askReview',
   /** A popped-out window to main: the IDs of the windows popped out now. */
   poppedOut: 'window:poppedOut',
-  /** main → a popped-out agent's window: open its Review view (`askReview`). */
+  /** main → a popped-out agent's window: open its Review view, or the tab named (`askReview`). */
   reviewAsked: 'window:reviewAsked',
 } as const;
 
@@ -1814,12 +1877,12 @@ export interface WindowsApi {
   requestBoard(request: BoardRequest): Promise<void>;
   /** In the board: calls `listener` with each request a popped-out window made of it. Returns the unsubscribe function. */
   onBoardRequested(listener: (request: BoardRequest) => void): () => void;
-  /** From the board: asks the agent's popped-out window, if it is out, to open its Review view, and brings it forward. */
-  askReview(id: string): Promise<void>;
+  /** From the board: asks the agent's popped-out window, if it is out, to open its Review view (or its tab `tab`, a whiteboard's), and brings it forward. */
+  askReview(id: string, tab?: string): Promise<void>;
   /** The IDs of the sessions popped out into windows of their own now. */
   poppedOut(): Promise<string[]>;
-  /** In a popped-out agent's window: calls `listener` when the board asks it to open its Review view. Returns the unsubscribe function. */
-  onReviewAsked(listener: () => void): () => void;
+  /** In a popped-out agent's window: calls `listener` when the board asks it to open its Review view, or the tab it names. Returns the unsubscribe function. */
+  onReviewAsked(listener: (tab?: string) => void): () => void;
   /** How this window is framed. */
   chrome: WindowChrome;
   /** How long Accept changes waits for Undo before it merges, in ms: 10 s, shorter only where a test sets `AGENT_BOARD_ACCEPT_AFTER_MS` (`shared/accept.ts`). */
@@ -2032,6 +2095,7 @@ export interface AgentBoardApi {
   items: ItemsApi;
   connectors: ConnectorsApi;
   flowEdges: FlowEdgesApi;
+  whiteboards: WhiteboardsApi;
   intake: IntakeApi;
   simulators: SimulatorsApi;
   reviews: ReviewsApi;
@@ -2127,6 +2191,8 @@ export const CAPTURE_READS: ReadonlySet<string> = new Set([
   CONNECTOR_IPC.list,
   FLOW_EDGE_IPC.list,
   FLOW_EDGE_IPC.settings,
+  WHITEBOARD_IPC.list,
+  WHITEBOARD_IPC.read,
   INTAKE_IPC.list,
   INTAKE_IPC.get,
   INTAKE_IPC.items,
@@ -2139,6 +2205,7 @@ export const CAPTURE_READS: ReadonlySet<string> = new Set([
   ORCHESTRATOR_IPC.usage,
   ORCHESTRATOR_IPC.prefabs,
   AGENT_IPC.list,
+  AGENT_IPC.models,
   AGENT_IPC.starts,
   SHELL_IPC.list,
   SHELL_IPC.windowLayout,

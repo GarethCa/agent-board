@@ -29,6 +29,7 @@ export const SCANNERS: ReadonlyArray<{ tests: readonly string[]; globs: readonly
     tests: [
       'apps/desktop/src/renderer/src/tokens.test.ts',
       'apps/desktop/src/renderer/src/swatch-folding.test.ts',
+      'apps/desktop/src/renderer/src/chrome/BoardMinimap.test.ts',
       'apps/desktop/src/renderer/src/chrome/drag-regions.test.ts',
       'apps/desktop/src/renderer/src/chrome/traffic-lights-zone.test.ts',
       'apps/desktop/src/renderer/src/demo/demo-mode.test.ts',
@@ -36,11 +37,15 @@ export const SCANNERS: ReadonlyArray<{ tests: readonly string[]; globs: readonly
       'apps/desktop/src/renderer/src/board/click-opens.test.ts',
       'apps/desktop/src/renderer/src/board/hybrid-tile-body.test.ts',
       'apps/desktop/src/renderer/src/board/popup-view-switch.test.ts',
+      'apps/desktop/src/renderer/src/board/simple-tile-frame.test.ts',
       'apps/desktop/src/renderer/src/board/use-footer-fold.test.ts',
       'apps/desktop/src/renderer/src/board/use-shrinking-line.test.ts',
       'apps/desktop/src/renderer/src/board/zone-cluster-css.test.ts',
+      'apps/desktop/src/renderer/src/board/zone-tab-layer.test.ts',
+      'apps/desktop/src/renderer/src/board/zone-tab-tools.test.ts',
       'apps/desktop/src/renderer/src/board/items/shape-label.test.ts',
       'apps/desktop/src/renderer/src/review/blocks/review-words.test.ts',
+      'apps/desktop/src/renderer/src/session/tab-row-look.test.ts',
     ],
     // The `shared/` theme sources are a full gate today (`FULL_GATE_GLOBS`); the glob takes effect when that narrows.
     globs: ['apps/desktop/src/renderer/**/*.{css,ts,tsx}', 'apps/desktop/src/shared/{themes,theme-pack-tokens,design,colour}.ts'],

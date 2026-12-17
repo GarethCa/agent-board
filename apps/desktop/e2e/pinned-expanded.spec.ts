@@ -58,13 +58,13 @@ test('an agent pinned expanded stays open at its place and size through Esc, a d
     await expect(tile(window)).toHaveAttribute('data-state', 'waiting');
 
     // Pinned from its compact tile's ⋯, it expands at once, and the daemon keeps the pin.
-    await tileAction(tile(window), 'Pin expanded', 'Arrange');
+    await tileAction(tile(window), 'Keep open', 'Arrange');
     await expect(expandedTile(window)).toHaveAttribute('data-pinned', 'true');
     await expect.poll(async () => (await agents(window))[0]!.pinnedExpanded).toBe(true);
     // Its header has its pin, shown on, where Collapse was: Unpin. Its window buttons work as on any tile.
     const head = () => expandedTile(window).locator('.expanded-tile-head');
     await expect(head().getByRole('button', { name: 'Unpin' })).toBeVisible();
-    await expect(head().getByRole('button', { name: 'Pin expanded' })).toHaveCount(0);
+    await expect(head().getByRole('button', { name: 'Keep open' })).toHaveCount(0);
     await expect(head().getByRole('button', { name: 'Collapse', exact: true })).toHaveCount(0);
     await expect(head().getByRole('button', { name: 'Maximise' })).toBeEnabled();
     await expect(head().getByRole('button', { name: 'Pop out' })).toBeEnabled();
@@ -147,7 +147,7 @@ test('a pinned tile is back at its place and size however its full screen is lef
     await spawnAgent(window, 'monorepo', 'Tidy the docs');
     const pinnedTile = tile(window).filter({ hasText: 'Pick a database' });
     await expect(pinnedTile).toHaveAttribute('data-state', 'waiting');
-    await tileAction(pinnedTile, 'Pin expanded', 'Arrange');
+    await tileAction(pinnedTile, 'Keep open', 'Arrange');
     await expect(expandedTile(window)).toHaveAttribute('data-pinned', 'true');
     await window.getByRole('button', { name: 'Fit View' }).click();
     await settledBox(expandedNode(window));
@@ -255,7 +255,7 @@ test('⌘K to a pinned agent from another agent\'s full screen or pop-up, then a
     await spawnAgent(window, 'monorepo', 'Tidy the docs');
     const pinnedTile = tile(window).filter({ hasText: 'Pick a database' });
     await expect(pinnedTile).toHaveAttribute('data-state', 'waiting');
-    await tileAction(pinnedTile, 'Pin expanded', 'Arrange');
+    await tileAction(pinnedTile, 'Keep open', 'Arrange');
     await expect(expandedTile(window)).toHaveAttribute('data-pinned', 'true');
     await window.getByRole('button', { name: 'Fit View' }).click();
     await settledBox(expandedNode(window));

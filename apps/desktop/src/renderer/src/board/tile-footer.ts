@@ -111,13 +111,13 @@ export const FOOTER_LINES = 1;
 const FOLD_ORDER: TileBadge['kind'][] = ['shells', 'schedule', 'role', 'effort', 'setup', 'model', 'muted', 'pr'];
 
 /**
- * The order a huddle's Porthole or Shelf band folds when its row is full: the issue first, as its id is the tile's name
- * already, then its age, then the pull request, last as it is what a ready-to-merge huddle is opened for. An age that shares its cell with the action never folds.
+ * The order a huddle's Porthole or Shelf band folds when its row is full: the issue first, then its whiteboards (tabs of its
+ * pop-up), then the pull request, last as it is what a ready-to-merge huddle is opened for. Its age never folds.
  */
-export const GLANCE_FOLD_RANK = { issue: 0, age: 1, pr: 2 } as const;
+export const GLANCE_FOLD_RANK = { issue: 0, whiteboards: 1, pr: 2 } as const;
 
 /** Where the chips beside the badges fold, after every badge (those rank from 0), the lower first: docs go before the review. */
-export const EXTRA_FOLD_RANK = { docs: 100, plan: 101, review: 102, gate: 103, queued: 104, messages: 105 } as const;
+export const EXTRA_FOLD_RANK = { docs: 100, whiteboards: 101, plan: 102, review: 103, gate: 104, queued: 105, messages: 106 } as const;
 
 /** The indexes in `shown` of the badges that can fold, in the order they do. */
 export function foldRanking(shown: TileBadge[]): number[] {
@@ -180,8 +180,8 @@ function linesTaken(items: FooterItem[], available: number, gap: number): number
 /**
  * How many of the footer's badges fold into the "+N" to keep it to `maxLines`: the lowest `rank`s go first, and the "+N"
  * takes its place once one ranked `plusFrom` or above has (`plusShown` when pull requests past the second are already in
- * it). Classic's "+N" holds every badge (`plusFrom` 0); a huddle's band folds its issue and age quietly, and shows a "+N"
- * only for its pull request. `items` are in the order the footer draws them. When even the fixed ones need more lines,
+ * it). Classic's "+N" holds every badge (`plusFrom` 0); a huddle's band folds its issue and whiteboards quietly, and
+ * shows a "+N" only for its pull request. `items` are in the order the footer draws them. When even the fixed ones need more lines,
  * every badge folds.
  */
 export function foldCount({ items, available, gap, maxLines, plusShown, plusFrom = 0 }: FooterFit): number {

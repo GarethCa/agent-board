@@ -84,8 +84,11 @@ describe("an agent tile's body", () => {
     const asking = /\.hybrid-tile-agent\[data-huddle\]\[data-tile-state='needs-you'\] :is\(([^)]*)\) \{([^}]*)\}/.exec(css);
     expect(asking?.[1]).toContain('.hybrid-tile-word');
     expect(asking?.[2]).toContain('text-overflow: ellipsis');
-    // Its time gives way first, so the word keeps who asks.
-    expect(css).toMatch(/\.hybrid-tile-agent\[data-huddle\]\[data-tile-state='needs-you'\] \.hybrid-tile-when \{\s*flex-shrink: 1000;/);
+    // Its time takes only the room left over, so a word that fits is never shortened for it, and wraps out of sight when it doesn't fit.
+    const when = /\.hybrid-tile-agent\[data-huddle\]\[data-tile-state='needs-you'\] \.hybrid-tile-when \{([^}]*)\}/.exec(css)?.[1];
+    expect(when).toContain('flex: 1 1 0;');
+    expect(when).toContain('flex-wrap: wrap;');
+    expect(when).toContain('height: 1lh;');
   });
 
   it("leads a huddle's about line with its issue's id, its title the id's tooltip, as the issue's own chip had it", () => {
@@ -319,7 +322,7 @@ describe("a tile's head gives its name the room its buttons leave", () => {
 
   it('has no Close, Pop out, Restart, Resume, Watches or pencil in any corner: they are in ⋯', () => {
     const tiles = [render(galleryAgent('stopped-by-restart')), calm(galleryAgent('waiting')), shellTile(false), shellTile(true), external()];
-    const gone = ['Close agent', 'Pop out', 'Restart', 'Resume', 'Watches', 'Rename', 'Fold to a chip', 'Resume in agent-board'];
+    const gone = ['Close agent', 'Pop out', 'Restart', 'Resume', 'Watches', 'Rename', 'Fold', 'Resume in agent-board'];
     for (const html of tiles) for (const label of gone) expect(corner(html)).not.toContain(label);
   });
 
@@ -429,8 +432,8 @@ describe('a paused tile is frosted', () => {
     const ENDED = '2026-10-23T18:02:00';
     const chip = (agent: Agent) => renderToStaticMarkup(createElement(FrozenChip, { agent }));
     expect(chip({ ...galleryAgent('done'), endedAt: ENDED, schedule: null, pullRequests: [] })).toContain('<b class="tile-frost-chip-word">Done</b><span class="tile-frost-chip-when"> · finished 18:02</span>');
-    expect(chip({ ...galleryAgent('failed'), endedAt: ENDED, exitCode: 1, schedule: null })).toMatch(/data-kind="exited">.*Exited<\/b>.* · error 18:02/);
-    expect(chip(galleryAgent('scheduled'))).toMatch(/data-kind="scheduled">.*Scheduled<\/b>.* · wakes /);
+    expect(chip({ ...galleryAgent('failed'), endedAt: ENDED, exitCode: 1, schedule: null })).toMatch(/data-kind="exited"[^>]*>.*Exited<\/b>.* · error 18:02/);
+    expect(chip(galleryAgent('scheduled'))).toMatch(/data-kind="scheduled"[^>]*>.*Scheduled<\/b>.* · wakes /);
     expect(chip(galleryAgent('running'))).toBe('');
   });
 

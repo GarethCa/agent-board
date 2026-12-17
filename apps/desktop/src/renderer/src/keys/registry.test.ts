@@ -29,7 +29,7 @@ describe('the key registry', () => {
     }
   });
 
-  it('marks only the cheat sheet, boards, master, full screen, document editing, find, reading rail, arrow-swapping, zone clean-up, board-arranging, pop-up tab row, simulator and way-out keys new so far: the rest were in the app before it', () => {
+  it('marks only the cheat sheet, boards, master, full screen, document editing, find, reading rail, arrow-swapping, zone clean-up, board-arranging, pop-up tab row, whiteboard, simulator and way-out keys new so far: the rest were in the app before it', () => {
     expect(KEYS.filter((entry) => entry.status === 'new').map((entry) => entry.id)).toEqual([
       'tile.full',
       'tile.phoneHome',
@@ -48,6 +48,9 @@ describe('the key registry', () => {
       'window.nextTab',
       'window.previousTab',
       'window.backTab',
+      'window.newWhiteboard',
+      'window.previousSection',
+      'window.nextSection',
       'window.saveDoc',
       'window.find',
       'window.readingRail',
@@ -261,7 +264,7 @@ describe('the cheat sheet', () => {
     expect(off).not.toContain('tile.full');
     expect(off).not.toContain('move.allBoards');
     expect(off).not.toContain('tile.phoneHome');
-    expect(off).toHaveLength(on.length - 26);
+    expect(off).toHaveLength(on.length - 29);
   });
 
   it('puts the sections for where it opened first, marked here', () => {

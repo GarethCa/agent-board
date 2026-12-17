@@ -1186,7 +1186,7 @@
 
 /* At most about a third of the bar, and less when the dock needs the room (`useDockScroll` sets --dock-right): the dock keeps
    its minimum, the zones pill keeps its own. With no zones it is just the help button. The zones scroll sideways inside, fading
-   at an edge with more past it (`data-more`, from `useSidewaysScroll`). */
+   at an edge with more past it (`data-more`, from `useSidewaysScroll`), as a flow board's legend does in the same place. */
 .zone-jump {
   max-width: max(var(--size-zones-min), min(32%, var(--size-zones-max), calc(100% - var(--dock-right, 0px) - var(--size-dock-min) - var(--island-inset) - var(--size-dock-gap))));
 }
@@ -1195,7 +1195,7 @@
   min-width: var(--size-zones-min);
 }
 
-.zone-jump-track {
+:is(.zone-jump-track, .flow-board-legend) {
   display: flex;
   flex: 0 1 auto;
   gap: var(--space-0-5);
@@ -1205,24 +1205,24 @@
   scrollbar-width: none;
 }
 
-.zone-jump-track::-webkit-scrollbar {
+:is(.zone-jump-track, .flow-board-legend)::-webkit-scrollbar {
   display: none;
 }
 
-.zone-jump-track > * {
+:is(.zone-jump-track, .flow-board-legend) > * {
   flex: none;
 }
 
 /* A mask reads only its colour's alpha, so the opaque text token stands in for the solid. */
-.zone-jump[data-more='end'] .zone-jump-track {
+:is(.zone-jump, .flow-board-foot)[data-more='end'] :is(.zone-jump-track, .flow-board-legend) {
   mask-image: linear-gradient(to right, var(--text) calc(100% - var(--space-6)), transparent);
 }
 
-.zone-jump[data-more='start'] .zone-jump-track {
+:is(.zone-jump, .flow-board-foot)[data-more='start'] :is(.zone-jump-track, .flow-board-legend) {
   mask-image: linear-gradient(to right, transparent, var(--text) var(--space-6));
 }
 
-.zone-jump[data-more='both'] .zone-jump-track {
+:is(.zone-jump, .flow-board-foot)[data-more='both'] :is(.zone-jump-track, .flow-board-legend) {
   mask-image: linear-gradient(to right, transparent, var(--text) var(--space-6), var(--text) calc(100% - var(--space-6)), transparent);
 }
 
@@ -1250,11 +1250,20 @@
   right: calc(var(--island-inset) + var(--captain-push, 0px));
   bottom: calc(var(--island-inset) + var(--control-md) + var(--space-4));
   z-index: var(--layer-chrome);
+  /* Its size is the map's, the border round it. */
+  box-sizing: content-box;
   margin: 0;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-island);
+  backdrop-filter: blur(var(--blur-glass));
+}
+
+/* A hairline on the screen, however far out the minimap draws the board. */
+.react-flow__panel.board-minimap .react-flow__minimap-node {
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
 }
 
 /*
@@ -1560,9 +1569,16 @@
   color: var(--warning-ink);
 }
 
+/*
+ * A mark, the name, then what stands beside it: a board's chip, a match count, a pill. Each of those takes a column of
+ * its own, however many there are. The first gets a quarter of the row at most, unless its words can't be cut: a long
+ * board name ends in an ellipsis before it takes the name's room.
+ */
 .spotlight-row {
   display: grid;
-  grid-template-columns: var(--size-spotlight-mark) minmax(0, 1fr) auto;
+  grid-template-columns: var(--size-spotlight-mark) minmax(0, 1fr) fit-content(25%);
+  grid-auto-columns: auto;
+  grid-auto-flow: column;
   gap: var(--space-2-5);
   align-items: center;
   min-width: 0;
@@ -1787,23 +1803,27 @@
   font-weight: var(--weight-bold);
 }
 
+/*
+ * A plain button, its teal only in the mark: the one fill at the top right is the Needs-you pill's, while something
+ * waits. Pressed, it has the look of any toggle that is on.
+ */
 .master-button.ui-button {
-  border: 1.5px solid color-mix(in srgb, var(--master) 50%, transparent);
-  background: var(--master-soft);
-  color: var(--master-ink);
-  font-weight: var(--weight-bold);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
 }
 
-.master-button.ui-button[aria-pressed='true'] {
-  border-color: var(--master);
+.master-button .master-glyph {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
 }
 
 .master-button-count {
   padding: 0 var(--space-1-5);
   border-radius: var(--radius-pill);
-  background: var(--master);
-  color: var(--master-soft);
-  font-size: var(--font-size-2xs);
+  background: var(--badge-neutral);
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Flush to the window's right edge and full height: beside the board, which it pushes, so nothing is under it. */
@@ -2261,7 +2281,7 @@
 }
 
 /* The panel sits on the board, so its `code` and code blocks take the board's code colours, not the session window's dark well. */
-.master-panel .chat-md code,
+.master-panel .chat-md:where(:not(.chat-words)) code,
 .master-panel .chat-md-code {
   border: 1px solid var(--code-chip-edge);
   background: var(--code-chip);
@@ -2273,7 +2293,7 @@
   background: none;
 }
 
-.master-panel .chat-md table {
+.master-panel .chat-md:where(:not(.chat-words)) table {
   display: table;
   width: 100%;
   table-layout: fixed;
@@ -2381,15 +2401,9 @@
   text-align: center;
 }
 
-:root[data-design='simplified'] .master-button.ui-button {
-  border-color: transparent;
-  background: transparent;
-  color: var(--text);
-  font-weight: var(--weight-semibold);
-}
-
 :root[data-design='simplified'] .master-button.ui-button[aria-pressed='true'] {
   background: var(--pressed);
+  color: var(--text);
 }
 
 /*
@@ -2415,18 +2429,21 @@
 
 /*
  * With the usage island in it, the Simplified top-right island is wider, so the figures give way below 1240 px
- * (Settings › Usage still has them), before the Captain's word goes by its own rule, below 960 px.
+ * (Settings › Usage still has them), all but that of the fullest window if it is nearly full, before the Captain's
+ * word goes by its own rule, below 960 px.
  */
-:root[data-design='simplified'] .board[data-folds~='1240'] .needs-you .usage-island,
-:root[data-design='simplified'] .board[data-folds~='1240'] .needs-you .usage-island + .ui-island-separator {
+:root[data-design='simplified'] .board[data-folds~='1240'] .needs-you .usage-island:not(:has(.is-hottest)),
+:root[data-design='simplified'] .board[data-folds~='1240'] .needs-you .usage-island:not(:has(.is-hottest)) + .ui-island-separator,
+:root[data-design='simplified'] .board[data-folds~='1240'] .needs-you .usage-island :is(.usage-island-harness:not(:has(.is-hottest)), .usage-island-window:not(.is-hottest), .usage-island-dot) {
   display: none;
 }
 
 /* The window's own widths, at once (above): a window narrower than a fold's width has a board at least that narrow. */
 @media (max-width: 1239px) {
   :root:not([data-design='simplified']) .master-button-label,
-  :root[data-design='simplified'] .needs-you .usage-island,
-  :root[data-design='simplified'] .needs-you .usage-island + .ui-island-separator {
+  :root[data-design='simplified'] .needs-you .usage-island:not(:has(.is-hottest)),
+  :root[data-design='simplified'] .needs-you .usage-island:not(:has(.is-hottest)) + .ui-island-separator,
+  :root[data-design='simplified'] .needs-you .usage-island :is(.usage-island-harness:not(:has(.is-hottest)), .usage-island-window:not(.is-hottest), .usage-island-dot) {
     display: none;
   }
 }
@@ -2446,11 +2463,11 @@
 /*
  * Where the toolbar can't sit clear of the islands either side, the row gives way in turn (chrome-folds.ts): first the
  * board menu's island, Find's key hint and the app's mark with the repo chip (to keep the toolbar in the middle), then a
- * long name cut short, the name (its dot
- * stays, and the name is still read out), then the caret; then Classic's drawing tools fold into one Draw menu (each tool keeps its key) and Draw drops its word, then Find (⌘K
- * still opens it), then New agent's and Shell's words (their names and tooltips say what they are), then Classic's
- * Needs-you words (its dot still shows attention, and its name and tooltip say them). Past those, the toolbar takes a
- * row of its own under the islands (above).
+ * long name cut short, the name (its dot stays, and the name is still read out), then the caret; then the Simplified
+ * usage figures stop saying when a full window resets; then Classic's drawing tools fold into one Draw menu (each tool
+ * keeps its key) and Draw drops its word, then Find (⌘K still opens it), then New agent's and Shell's words (their
+ * names and tooltips say what they are), then Classic's Needs-you words (its dot still shows attention, and its name and
+ * tooltip say them). Past those, the toolbar takes a row of its own under the islands (above).
  */
 .create-toolbar-drawing {
   display: contents;
@@ -2504,12 +2521,12 @@
   display: none;
 }
 
-/* The usage pill, first in the zoom island: the 5-hour and weekly windows, detail on hover. */
+/* The usage pill, first in the zoom island: each harness's windows, detail on hover. */
 
 .usage-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-4);
   height: var(--control-sm);
   padding: 0 var(--space-2);
   border: 0;
@@ -2526,8 +2543,86 @@
   box-shadow: var(--shadow-usage-hot);
 }
 
-.usage-pill.is-stale {
+.usage-pill-harness {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Beside another harness's, the ring goes round the one that is nearly full; its padding takes none of the pill's room. */
+.usage-pill-harness.is-hot {
+  height: var(--control-sm);
+  margin: 0 calc(-1 * var(--space-1));
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-usage-hot);
+}
+
+.usage-pill-window.is-hot > :last-child,
+.usage-island-window.is-hot > :last-child {
+  color: var(--warning-ink);
+}
+
+.usage-pill-harness.is-stale {
   color: var(--muted);
+}
+
+/* The harness's name over or before its figures, only with another's beside them. */
+.usage-harness-name {
+  font-family: var(--font-sans);
+  font-weight: var(--weight-semibold);
+}
+
+/*
+ * Two harnesses' figures are wider than a narrow board has room for beside the zones' island, bottom left, at its
+ * widest. The bars go first, and, with both at their limits, when they reset. Then when the one at its limit resets, as
+ * a date with its time is too long. Then the pill, all but the figure of the fullest window if it is nearly full
+ * (Settings › Usage still has the rest). The least windows have no room for when one harness by itself resets either.
+ * The tooltip always says it. By the board's width and the window's own, as the top row folds (above). A harness at its
+ * limit keeps the full window's figure alone, which is longer: its others matter less than when it resets. One harness
+ * by itself does that only below 960 px.
+ */
+.board[data-folds~='1240'] .usage-pill-harness.is-full:not(:only-child) .is-lesser,
+.board[data-folds~='960'] .usage-pill-harness.is-full .is-lesser,
+.board[data-folds~='1240'] .usage-pill-harness:not(:only-child) .usage-bar,
+.board[data-folds~='1240'] .usage-pill:has(> .is-full ~ .is-full) .usage-full-until,
+.board[data-folds~='1100'] .usage-pill-harness:not(:only-child) .usage-full-until,
+.board[data-folds~='960'] .usage-pill:has(> .usage-pill-harness + .usage-pill-harness):not(:has(.is-hottest)),
+.board[data-folds~='960'] .usage-pill:has(> .usage-pill-harness + .usage-pill-harness):not(:has(.is-hottest)) + .ui-island-separator,
+.board[data-folds~='960'] .usage-pill:has(> .usage-pill-harness + .usage-pill-harness) > .usage-pill-harness:not(:has(.is-hottest)),
+.board[data-folds~='960'] .usage-pill:has(> .usage-pill-harness + .usage-pill-harness) .usage-pill-window:not(.is-hottest) {
+  display: none;
+}
+
+@media (max-width: 1239px) {
+  .usage-pill-harness.is-full:not(:only-child) .is-lesser,
+  .usage-pill-harness:not(:only-child) .usage-bar,
+  .usage-pill:has(> .is-full ~ .is-full) .usage-full-until {
+    display: none;
+  }
+}
+
+@media (max-width: 1099px) {
+  .usage-pill-harness:not(:only-child) .usage-full-until {
+    display: none;
+  }
+}
+
+@media (max-width: 959px) {
+  .usage-pill-harness.is-full .is-lesser,
+  .usage-pill:has(> .usage-pill-harness + .usage-pill-harness):not(:has(.is-hottest)),
+  .usage-pill:has(> .usage-pill-harness + .usage-pill-harness):not(:has(.is-hottest)) + .ui-island-separator,
+  .usage-pill:has(> .usage-pill-harness + .usage-pill-harness) > .usage-pill-harness:not(:has(.is-hottest)),
+  .usage-pill:has(> .usage-pill-harness + .usage-pill-harness) .usage-pill-window:not(.is-hottest) {
+    display: none;
+  }
+}
+
+/* The Captain's pane covers a window this narrow, and takes none of the board's width. */
+@media (max-width: 799px) {
+  .usage-pill .usage-full-until {
+    display: none;
+  }
 }
 
 .usage-pill-window {
@@ -2576,8 +2671,13 @@
   background: var(--on-inverse-soft);
 }
 
-.usage-pill.is-stale .usage-bar > i {
+.usage-pill-harness.is-stale .usage-bar > i {
   background: repeating-linear-gradient(135deg, var(--muted) 0 3px, transparent 3px 6px);
+}
+
+.usage-details {
+  display: grid;
+  gap: var(--space-4);
 }
 
 .usage-detail {
@@ -2624,15 +2724,36 @@
   font-variant-numeric: tabular-nums;
 }
 
-.usage-island.ui-button.is-stale {
+.usage-island.ui-button.is-stale,
+.usage-island-harness.is-stale {
   color: var(--muted);
+}
+
+.usage-island-harness + .usage-island-harness {
+  margin-left: var(--space-2);
+}
+
+.usage-island-window em {
+  font-style: normal;
+}
+
+/* Beside another harness's: quiet names, and only each one's fullest window; the popover has the rest. */
+.usage-island-name {
+  color: var(--muted);
+}
+
+.usage-island-harness:not(:only-child) :is(.is-lesser, .usage-island-dot),
+/* Where the row is tight (chrome-folds.ts). */
+.board[data-folds~='usage'] .usage-island .usage-full-until {
+  display: none;
 }
 
 .ui-popover.usage-popover {
   width: 240px;
 }
 
-.usage-allowance {
+.usage-allowance,
+.usage-allowance-harness {
   display: grid;
   gap: var(--space-3);
 }
@@ -2670,7 +2791,7 @@
   background: var(--hover);
 }
 
-.usage-allowance.is-stale .usage-allowance-window {
+.usage-allowance-harness.is-stale .usage-allowance-window {
   opacity: 0.55;
 }
 
@@ -2686,6 +2807,15 @@
 /* In Settings the block sits on the page, not on the inverse tooltip: its divider and width follow the page. */
 .settings-box .usage-detail {
   width: auto;
+}
+
+/* Under its harness's name, a window's is quieter. */
+.settings-box .usage-harness-name ~ .usage-detail-window .usage-detail-head {
+  font-weight: var(--weight-regular);
+}
+
+.settings-box .usage-harness-name ~ .usage-detail-window .usage-detail-head > span {
+  font-weight: var(--weight-bold);
 }
 
 .settings-box .usage-detail-fresh {
@@ -3097,8 +3227,8 @@
 }
 
 .boards-home-open:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 0;
 }
 
 .boards-home-map {
@@ -3332,8 +3462,8 @@
 }
 
 .boards-home-new:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 0;
 }
 
 .boards-home-new svg {

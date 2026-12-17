@@ -1,12 +1,12 @@
 // Zone-less agents and group zones: agents and shells put straight on the board with the Agent and Shell
-// tools, New agent's Repo field, groups bound later and unbound again, a group's default repo, and a
+// tools, New agent's repo chip, groups bound later and unbound again, a group's default repo, and a
 // loose shell's folder chip.
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import type { Agent, Zone } from '@agent-board/daemon/protocol';
 import { createTempKeychain } from '@agent-board/tracker/testing';
 import { rmSync } from 'node:fs';
 import { withDaemon } from './board-helpers.ts';
-import { agents, launch, pickInChip, stopAnimationEvents, sessionWindow, LINEAR_API_KEY, serveLinearFixtures, SHELL_ENV, tile, zoneNamed, zones } from './agent-helpers.ts';
+import { agents, checkoutChip, launch, pickInChip, stopAnimationEvents, sessionWindow, LINEAR_API_KEY, serveLinearFixtures, SHELL_ENV, tile, zoneNamed, zones } from './agent-helpers.ts';
 import { test, addEmptyZone, browseForZone, openAddZone, pickFolderNext, placeWithTool, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { startMenuTrail } from './menu-trail.ts';
@@ -18,12 +18,12 @@ function stored(dataDir: string): Promise<{ zones: Zone[]; agents: Agent[] }> {
 
 const picker = (window: Page) => window.getByRole('dialog', { name: 'New agent' });
 
-/** Picks `repo` in the open New agent dialog's Repo field, browsing for it. */
+/** Picks `repo` from the open New agent dialog's repo chip, browsing for it. */
 async function browseRepo(app: ElectronApplication, window: Page, repo: string): Promise<void> {
   await pickFolderNext(app, repo);
-  await picker(window).getByRole('group', { name: 'Repo' }).getByRole('button', { name: /^Repo:/ }).click();
+  await picker(window).getByRole('button', { name: /^Repo:/ }).click();
   await window.getByRole('menuitem', { name: /^Browse…/ }).click();
-  await expect(picker(window).getByRole('group', { name: 'Repo' })).toContainText('monorepo');
+  await expect(picker(window).getByRole('button', { name: /^Repo:/ })).toContainText('monorepo');
 }
 
 /** Drags the toolbar's `tool` button onto the board, letting go at `at` (relative to the board), as a hand would. */
@@ -37,7 +37,7 @@ async function dragTool(window: Page, tool: 'New agent' | 'New shell', at: { x: 
   await window.mouse.up();
 }
 
-/** Puts an agent on bare board at `at` with the Agent tool, and starts it in `repo`, browsed for in New agent's Repo field. */
+/** Puts an agent on bare board at `at` with the Agent tool, and starts it in `repo`, browsed for from New agent's repo chip. */
 async function startLoose(app: ElectronApplication, window: Page, repo: string, at?: { x: number; y: number }): Promise<void> {
   await placeWithTool(window, 'New agent', at);
   await expect(picker(window)).toBeVisible();
@@ -53,16 +53,21 @@ test('the Agent tool starts an agent loose on the board, in a repo picked for it
   try {
     // A drop on bare board: New agent asks for a repo; the empty board's welcome stays away.
     await placeWithTool(window, 'New agent');
-    await expect(picker(window).getByRole('group', { name: 'Repo' })).toBeVisible();
+    await expect(picker(window).getByRole('button', { name: /^Repo:/ })).toBeVisible();
     await expect(window.getByText('An empty board')).toHaveCount(0);
     await browseRepo(app, window, repo);
-    await picker(window).getByRole('textbox', { name: 'New branch' }).fill('agent/first-loose');
-    // The harness, model, reasoning and role chips, on the defaults until picked.
-    const chips = picker(window).getByRole('group', { name: 'Harness, model, reasoning and role' });
-    await expect(chips).toHaveText(/Claude\s*Default\s*Reasoning\s*No role/);
+    await picker(window).getByRole('button', { name: /^New branch from/ }).click();
+    const branch = window.getByRole('dialog', { name: 'Branch', exact: true });
+    await branch.getByRole('textbox', { name: 'New branch' }).fill('agent/first-loose');
+    await branch.getByRole('textbox', { name: 'New branch' }).press('Enter');
+    await expect(branch).toBeHidden();
+    await expect(picker(window).getByRole('button', { name: /→ agent\/first-loose$/ })).toBeVisible();
+    // The pickers in the task box: each reads its own name until something is picked.
+    const chips = picker(window).getByRole('group', { name: 'Agent, model, reasoning and role' });
+    await expect(chips).toHaveText(/^Claude\s*Reasoning\s*Role$/);
     await pickInChip(picker(window), 'Model', 'Haiku');
     await pickInChip(picker(window), 'Role', 'Implementer');
-    await expect(chips).toHaveText(/Claude\s*Haiku\s*Reasoning\s*Implementer/);
+    await expect(chips).toHaveText(/^Claude · Haiku\s*Reasoning\s*Implementer$/);
     await expect(picker(window)).toContainText("Uses the repo's Implementer template.");
     // Plain agent, for a plain tile: under Huddle it would start a huddle, a role or not.
     await picker(window).getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Plain agent' }).click();
@@ -75,7 +80,7 @@ test('the Agent tool starts an agent loose on the board, in a repo picked for it
 
     // The next one remembers the repo: it is preselected, so Start is all it takes. With no role it starts a huddle.
     await placeWithTool(window, 'New agent', { x: 240, y: 460 });
-    await expect(picker(window).getByRole('group', { name: 'Repo' })).toContainText('monorepo');
+    await expect(picker(window).getByRole('button', { name: /^Repo:/ })).toContainText('monorepo');
     await picker(window).getByRole('button', { name: /^Start/ }).click();
 
     await expect(tile(window)).toHaveCount(2);
@@ -104,7 +109,7 @@ test('an agent starts with no task, from the dialog and from the Agent tool: idl
     await browseForZone(window);
     await zoneNamed(window, 'monorepo').getByRole('button', { name: 'New agent' }).click();
     const form = window.getByRole('dialog', { name: 'New agent' });
-    await expect(form.getByLabel('Task')).toHaveAttribute('placeholder', /optional/);
+    await expect(form.getByLabel('Task')).toHaveAttribute('placeholder', /leave it empty/);
     await form.getByRole('button', { name: 'Start' }).click();
     await expect(form).toBeHidden();
     await expect(tile(window)).toHaveCount(2);
@@ -186,9 +191,9 @@ test('an issue in a group that only tracks Linear starts an agent from the New a
     const dialog = window.getByRole('dialog', { name: 'New agent' });
     await expect(dialog).toContainText(subject.knownIssue.id);
     await pickFolderNext(app, repo);
-    await dialog.getByRole('group', { name: 'Repo' }).getByRole('button', { name: /^Repo:/ }).click();
+    await dialog.getByRole('button', { name: /^Repo:/ }).click();
     await window.getByRole('menuitem', { name: /^Browse…/ }).click();
-    await expect(dialog.getByRole('group', { name: 'Repo' })).toContainText('monorepo');
+    await expect(dialog.getByRole('button', { name: /^Repo:/ })).toContainText('monorepo');
     await dialog.getByRole('button', { name: /^Start/ }).click();
 
     await expect(tile(window)).toHaveCount(1);
@@ -268,7 +273,7 @@ test('a group with a default repo prefills the New agent dialog with it, and tak
     await group.getByRole('button', { name: 'New agent' }).click();
 
     const newAgent = window.getByRole('dialog', { name: 'New agent' });
-    const repoField = newAgent.getByRole('group', { name: 'Repo' });
+    const repoField = newAgent.getByRole('button', { name: /^Repo:/ });
     await expect(repoField).toContainText('monorepo');
     await expect(repoField).toContainText('group default');
     await newAgent.getByLabel('Task').fill('Prune old jobs');
@@ -299,19 +304,19 @@ test('an orchestrator in a group with no repo starts in the group’s own folder
 
     // No repo, and no checkout to choose: it runs in the group's own folder.
     const { groupFolder } = (await stored(dataDir)).zones[0]!;
-    await expect(form.getByRole('group', { name: 'Repo' }).getByRole('button', { name: /^Repo:/ })).toHaveText('No repo');
+    await expect(form.getByRole('button', { name: /^Repo:/ })).toHaveText('No repo');
     await expect(form.getByTestId('checkout-no-repo')).toHaveText(`No repo: runs in ${groupFolder}. Agents it starts pick their repo per task.`);
-    await expect(form.getByRole('group', { name: 'Checkout' })).toHaveCount(0);
+    await expect(checkoutChip(form)).toHaveCount(0);
 
     // A repo picked brings the checkout choices back; No repo takes them away again.
     // A menu reopened quickly here once closed itself again, under load. If this step fails again, the trail has
     // recorded the menus and focus to read.
     const trail = await startMenuTrail(window);
     await browseRepo(app, window, repo);
-    await expect(form.getByRole('group', { name: 'Checkout' }).getByRole('button', { name: 'Main checkout' })).toBeVisible();
+    await expect(checkoutChip(form)).toHaveText('In the main checkout');
     await expect(form.getByTestId('checkout-no-repo')).toHaveCount(0);
     await trail.around('No repo picked again', async () => {
-      await form.getByRole('group', { name: 'Repo' }).getByRole('button', { name: /^Repo:/ }).click();
+      await form.getByRole('button', { name: /^Repo:/ }).click();
       // A shorter wait than the test's own: if the item never comes, the trail is written while the page is still open.
       await window.getByRole('menuitem', { name: /^No repo\b/ }).filter({ hasText: 'outside git' }).click({ timeout: 15_000 });
     });
@@ -339,7 +344,7 @@ test('a menu closed before its fade has been seen to start leaves the page at on
     await addEmptyZone(window, 'Local Banking');
     await zoneNamed(window, 'Local Banking').getByRole('button', { name: 'New agent' }).click();
     const form = picker(window);
-    const repoButton = form.getByRole('group', { name: 'Repo' }).getByRole('button', { name: /^Repo:/ });
+    const repoButton = form.getByRole('button', { name: /^Repo:/ });
     // On a busy machine a menu can close before the page has told it its fade started. Here no animation event
     // reaches anything, so every menu is in that state.
     await stopAnimationEvents(window);
@@ -368,7 +373,7 @@ test('a menu opened again before the last one has given focus back to its button
     await addEmptyZone(window, 'Local Banking');
     await zoneNamed(window, 'Local Banking').getByRole('button', { name: 'New agent' }).click();
     const form = picker(window);
-    const repoButton = form.getByRole('group', { name: 'Repo' }).getByRole('button', { name: /^Repo:/ });
+    const repoButton = form.getByRole('button', { name: /^Repo:/ });
     // A closing menu gives focus back to its button a task later. On a busy machine that task can run after the
     // next click has opened the menu again: here it is held until then.
     // A held timer cleared meanwhile is dropped, as a real one would be. The page's own timer functions are called
@@ -445,34 +450,3 @@ test('the Shell tool puts a shell at home on the board; its folder chip follows 
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-for (const appearance of ['light', 'dark'] as const) {
-  test(`the New agent dialog's footer keeps Start inside the card, however long the branch and model, ${appearance}`, async () => {
-    const { dir, repo, env } = scratch('waiting');
-    const dataDir = tempDataDir();
-    const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_APPEARANCE: appearance });
-    try {
-      await placeWithTool(window, 'New agent');
-      await browseRepo(app, window, repo);
-      await picker(window).getByRole('textbox', { name: 'Base branch' }).fill('origin/release/2026-10-a-very-long-base-branch-name-indeed');
-      await pickInChip(picker(window), 'Model', 'Other…');
-      await picker(window).getByRole('textbox', { name: 'Model id' }).fill('claude-opus-5-5-with-a-very-long-model-name');
-      await picker(window).getByRole('textbox', { name: 'Model id' }).press('Enter');
-      await pickInChip(picker(window), 'Role', 'Follow-up reviewer');
-
-      const card = (await picker(window).boundingBox())!;
-      for (const control of [picker(window).getByRole('button', { name: /^Start/ }), picker(window).getByRole('button', { name: /^Model:/ })]) {
-        const box = (await control.boundingBox())!;
-        expect(box.x, 'inside the card on the left').toBeGreaterThanOrEqual(card.x);
-        expect(box.x + box.width, 'inside the card on the right').toBeLessThanOrEqual(card.x + card.width);
-      }
-      // Nothing in the footer runs past it, nor makes it scroll sideways.
-      const overflow = await window.locator('.ui-dialog-foot').evaluate((foot) => foot.scrollWidth - foot.clientWidth);
-      expect(overflow).toBe(0);
-    } finally {
-      await app.close();
-      await removeDataDir(dataDir);
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-}

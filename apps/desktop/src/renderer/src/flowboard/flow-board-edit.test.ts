@@ -41,10 +41,10 @@ describe('addStep', () => {
     expect(source.graph.sources.find((each) => each.id === source.id)).toMatchObject({ kind: 'webhook', next: 'drop' });
   });
 
-  it('gives an agent rule a line for each of its answers', () => {
+  it('gives a quick agent a line for each of its answers', () => {
     const { graph, id } = addStep(ISSUES, 'quickAgent');
     const added = step(graph, id) as IntakeDeciderNode;
-    expect(added.name).toBe('Agent rule');
+    expect(added.name).toBe('Quick agent');
     expect(Object.keys(added.next)).toEqual(answersOf(added));
     expect(Object.values(added.next).every((to) => to === 'drop')).toBe(true);
   });

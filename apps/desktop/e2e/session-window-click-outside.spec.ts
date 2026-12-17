@@ -34,11 +34,12 @@ test('a click on the board outside a session window minimises it, selecting what
     await shrinkWindow(window);
     await expect(shellTiles(window)).toHaveCount(2);
 
-    // A dialog opened from the window (Delete asks first while a command runs) is not outside.
+    // Its ⋯'s menu and a dialog opened from it (Delete asks first while a command runs) are not outside.
     await window.getByTestId('session-terminal').click();
     await window.keyboard.type('sleep 30');
     await window.keyboard.press('Enter');
-    await sessionWindow(window).getByRole('button', { name: 'Delete session' }).click();
+    await sessionWindow(window).locator('.session-window-head').getByRole('button', { name: 'More', exact: true }).click();
+    await window.getByRole('menuitem', { name: 'Delete shell' }).click();
     const confirm = window.getByRole('alertdialog', { name: 'Delete shell?' });
     await expect(confirm).toBeVisible();
     await confirm.getByRole('button', { name: 'Cancel' }).click();

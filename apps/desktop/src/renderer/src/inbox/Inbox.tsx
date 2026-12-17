@@ -3,7 +3,7 @@ import type { Agent, Board, Zone } from '@agent-board/daemon/protocol';
 import { Ban, BookOpen, CheckCheck, MousePointerClick, Play, SquareArrowOutUpRight, Terminal } from 'lucide-react';
 import { Button, EmptyState, Kbd, useToast } from '../ui';
 import { HarnessMark } from '../board/HarnessMark';
-import { dismissal, heldPrompts, needsYouEffortSections, rowTicks, secondsLeft, sinceText, type NeedsYouEffort, type NeedsYouEffortSection, type NeedsYouRowKind } from '../../../shared/needs-you';
+import { dismissal, heldPrompts, needsYouEffortSections, rowTicks, secondsLeft, sinceText, waitsOnBoard, type NeedsYouEffort, type NeedsYouEffortSection, type NeedsYouRowKind } from '../../../shared/needs-you';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { useNow, useNowForSince } from './use-now';
 import { useSimplified } from '../design';
@@ -332,10 +332,11 @@ function useRowDismiss(agent: Agent, kind: NeedsYouRowKind): (() => void) | unde
 
 /**
  * Says why an agent's terminal shows no permission prompt yet: the daemon is holding its request for the inbox.
- * Nothing while none is held, or only ones its terminal asks at the same time.
+ * Nothing while none is held, or only ones its terminal asks at the same time, or never asks by itself (`waitsOnBoard`),
+ * which the banner over the terminal says.
  */
 export function HeldPromptsNotice({ agent }: { agent: Agent }) {
-  const held = heldPrompts(agent).filter((prompt) => !prompt.asksInTerminal);
+  const held = heldPrompts(agent).filter((prompt) => !prompt.asksInTerminal && !waitsOnBoard(prompt));
   const now = useNow(held.length > 0);
   if (held.length === 0) return null;
   const seconds = Math.max(...held.map((prompt) => secondsLeft(prompt, now)));

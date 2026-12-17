@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SimulatorDevice, SimulatorsState } from '@agent-board/daemon/protocol';
-import { bootedFirst, defaultSimulator, notBootedNote, notBootedTitle, simulatorData, simulatorFace, simulatorOnBoard, simulatorTile, simulatorsElsewhere, wantsScreen } from './simulator-tile';
+import { afterAsk, bootedFirst, defaultSimulator, notBootedNote, notBootedTitle, simulatorData, simulatorFace, simulatorOnBoard, simulatorTile, simulatorsElsewhere, stillAge, wantsScreen } from './simulator-tile';
 
 const device = (overrides: Partial<SimulatorDevice> = {}): SimulatorDevice => ({
   udid: 'ios-pro',
@@ -9,6 +9,7 @@ const device = (overrides: Partial<SimulatorDevice> = {}): SimulatorDevice => ({
   state: 'shutdown',
   stream: 'off',
   streamUrl: null,
+  viewOnly: null,
   deviceHub: null,
   bootedHere: false,
   ...overrides,
@@ -93,8 +94,36 @@ describe("a simulator tile's state", () => {
     expect(tile(installed(device({ state: 'booted', stream: 'live', streamUrl: null })))).toMatchObject({ kind: 'starting' });
   });
 
-  it("says so when its screen can't be shown", () => {
-    expect(tile(installed(device({ state: 'booted', stream: 'broken' })))).toEqual({ kind: 'broken', device: device({ state: 'booted', stream: 'broken' }) });
+  it('is view only, with its newest screenshot, once its live screen has stopped', () => {
+    const stopped = device({ udid: 'ABC-1', state: 'booted', stream: 'view-only', viewOnly: { why: 'stopped', stillAt: 1_700 } });
+    expect(tile(installed(stopped), 'ABC-1')).toEqual({ kind: 'view-only', device: stopped, why: 'stopped', still: { url: 'agent-board-image://simulator-abc-1.jpg/?at=1700', at: 1_700 } });
+  });
+
+  it('is view only with no screenshot yet, before the first is taken', () => {
+    const intel = device({ state: 'booted', stream: 'view-only', viewOnly: { why: 'intel', stillAt: null } });
+    expect(tile(installed(intel))).toEqual({ kind: 'view-only', device: intel, why: 'intel', still: null });
+  });
+
+  it('draws a device from an older daemon, which knows no view only: connecting, live, or with no screen', () => {
+    const older = (more: object) => {
+      const old: Partial<SimulatorDevice> = device({ state: 'booted' });
+      delete old.viewOnly;
+      return { ...old, ...more } as SimulatorDevice;
+    };
+    expect(tile(installed(older({}))).kind).toBe('starting');
+    expect(tile(installed(older({ stream: 'live', streamUrl: 'http://127.0.0.1:1/s' }))).kind).toBe('live');
+    expect(tile(installed(older({ stream: 'broken' }))).kind).toBe('broken');
+  });
+
+  it("says so when its ask for the screen failed, until a screen comes or there is nothing to ask for", () => {
+    const connecting = tile(installed(device({ state: 'booted' })));
+    expect(afterAsk(connecting, true)).toEqual({ kind: 'broken', device: device({ state: 'booted' }) });
+    expect(afterAsk(connecting, false)).toBe(connecting);
+
+    const live = tile(installed(device({ state: 'booted', stream: 'live', streamUrl: 'http://127.0.0.1:1/s' })));
+    const booting = tile(installed(device({ state: 'booting' })));
+    const off = tile(installed(device()));
+    for (const state of [live, booting, off]) expect(afterAsk(state, true)).toBe(state);
   });
 });
 
@@ -105,7 +134,7 @@ describe('when a simulator tile asks for its screen', () => {
     expect(wantsScreen(tile(installed(device({ state: 'booting' }))), seen)).toBe(false);
     expect(wantsScreen(tile(installed(device({ state: 'booted' }))), seen)).toBe(true);
     expect(wantsScreen(tile(installed(device({ state: 'booted', stream: 'live', streamUrl: 'http://127.0.0.1:1/s' }))), seen)).toBe(true);
-    expect(wantsScreen(tile(installed(device({ state: 'booted', stream: 'broken' }))), seen)).toBe(true);
+    expect(wantsScreen(tile(installed(device({ state: 'booted', stream: 'view-only', viewOnly: { why: 'stopped', stillAt: null } }))), seen)).toBe(true);
   });
 
   it('never asks with no device booted, or before the first list', () => {
@@ -181,7 +210,18 @@ describe("a simulator tile's head and foot", () => {
   });
 
   it('flags a screen that could not be shown', () => {
-    expect(simulatorFace(tile(installed(device({ state: 'booted', stream: 'broken' }))), '').status).toEqual({ tone: 'problem', label: 'No screen' });
+    expect(simulatorFace(afterAsk(tile(installed(device({ state: 'booted' }))), true), '').status).toEqual({ tone: 'problem', label: 'No screen' });
+  });
+
+  it('says View only, its foot left to the notice that says why', () => {
+    const viewOnly = device({ state: 'booted', stream: 'view-only', viewOnly: { why: 'stopped', stillAt: null } });
+    expect(simulatorFace(tile(installed(viewOnly)), '')).toEqual({ name: 'iPhone 17 Pro', status: { tone: 'problem', label: 'View only' }, foot: '' });
+  });
+
+  it("says how old a screenshot is, never from the future when the clock shown is a moment behind", () => {
+    expect(stillAge(10_000, 12_400)).toBe('2 s ago');
+    expect(stillAge(10_000, 9_500)).toBe('0 s ago');
+    expect(stillAge(0, 125_000)).toBe('2 min ago');
   });
 
   it('says its own device is shut down, that none is booted, or that Xcode has none, and what to do', () => {

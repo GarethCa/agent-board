@@ -26,6 +26,7 @@ import {
   waitForCrew,
   startPrefab,
   usageView,
+  modelsView,
   edgesView,
   handOff,
   identifyView,
@@ -88,6 +89,7 @@ import { documentTitle } from './document-names.ts';
 import { addSchedule, checkOwnSchedule, checkSchedule, checkTemplate, listSchedules, listTemplates, removeSchedule, removeTemplate, saveTemplate, setOwnSchedule } from './clock-ops.ts';
 import { listSteps, newSteps, readStepsCard, stepsUpdate, stepWords, updateSteps } from './steps-ops.ts';
 import { draftFlow, flowItems, flowLog, itemTrail, listFlows, setFlowNode, showFlow, testFire } from './intake-ops.ts';
+import { changeWhiteboard, imageFromDisk, isWhiteboardPlace, listWhiteboards, newWhiteboard, placeWhiteboard, readWhiteboard, undoWhiteboard, WHITEBOARD_KINDS_TEXT, WHITEBOARD_PLACES, whiteboardHistory } from './whiteboard-ops.ts';
 import { listQueues, newQueue, queueHistory, queueUpdate, readQueue, updateQueue, type QueueUpdateInput } from './queue-ops.ts';
 import { changeTodo, readTodos, remind } from './todo-ops.ts';
 import {
@@ -192,6 +194,7 @@ import {
   type WaitState,
   type WorkCategoryParams,
   type LaunchSettings,
+  WHITEBOARD_KEPT_DAYS,
 } from './protocol.ts';
 import { parseEnvPairs } from './launch-settings.ts';
 
@@ -229,10 +232,11 @@ REFS
 
 COMMANDS
   \`agent-board help <command>\` (or \`<command> --help\`) prints one; read commands take --json.
-  Read the board     identify tree boards zones agents (ls) shells edges show usage activity
+  Read the board     identify tree boards zones agents (ls) shells edges show usage models
+                     activity
   Say and show       status needs-you alert rest handoff open-pr doc record pin unpin page
                      review
-  Work with others   steps remind queue schedule intake
+  Work with others   steps remind queue whiteboard schedule intake
   Lead agents        new send wait watch read interrupt effort rename expand watches
                      new-agents-on role continue restart pause wake close orchestrate prefab
                      crew roles
@@ -260,6 +264,7 @@ COMMANDS
   boards                Every board: its id, name, agents and how many need the user.
   show <ref>            Everything about one zone, agent, shell, edge, item or connector.
   usage                 The 5-hour and weekly plan usage. See \`usage --help\`.
+  models                The models each harness offers, with the reasoning levels each takes.
   status set <summary> [--progress <0-100>] [--done] [--pose <pose>]
                         Set your own tile's status (agents only): what you are doing now, up
                         to ${MAX_STATUS_LENGTH} characters, all shown on your tile. --done says
@@ -290,6 +295,9 @@ COMMANDS
   queue ls|read|add|take|drop|done|edit|rm|history|restore|new ...
                         Jobs to take one at a time, and notes, for agents or for the user.
                         A job you take goes back if your session ends. See \`queue --help\`.
+  whiteboard new|ls|read|change|undo|place|history ...
+                        A sheet to draw and write on with other agents and the user, in a tab of
+                        your huddle or on the board. See \`whiteboard --help\`.
   record pr <url> | record doc <path> [--for orchestrator]
                         Put a pull request you opened, or a hand-off doc you wrote, on your
                         sidebar (agents only). See \`record --help\`.
@@ -352,7 +360,7 @@ ORCHESTRATING
                         or a pull request was opened. Each once.
   read <ref> [<path>]   An agent's final message, or a file in its worktree.
   interrupt <ref>       Stop an agent's turn; it waits at its prompt.
-  effort <ref> <level>  Change an agent's reasoning effort: low, medium, high, xhigh or max.
+  effort <ref> <level>  Change an agent's reasoning effort: low, medium, high, xhigh, max or ultra.
   rename <ref> [<name>] [--description <text>]
                         Rename any agent's tile (me for yours), or set what it is for.
   expand <ref> --pin | --unpin
@@ -461,7 +469,7 @@ ORCHESTRATING
                         Draft a prefab for the user from a .crew.json file, with what you assumed.
   crew [ls]             The running crews: each one's round, whose turn it is, and its reviews.
   crew show|stop|round <crew>
-                        One crew; stop its loop; or one more round (or a failed start again).
+                        One crew; stop its loop; or another round (or a failed start again).
   wait <crew>           Until the crew stops: ready to merge, at its limit, or stopped.
   intake [ls] [--board <ref>]
                         The intake flows, which sort what comes in from outside into huddles and jobs.
@@ -922,8 +930,9 @@ message waits at your prompt. With resting off in Settings, it only sets your ti
 Every session gets these:
   whoami, board, boards, usage, connections, handoff, ask, show_doc, set_status, rest, needs_you, alert,
   open_pr, record_pr, record_doc, pin, unpin, steps_new, steps_read, steps_update, queue_new,
-  queue_read, queue_update, remind, remind_read, remind_update, set_page, set_review, review_reply,
-  clock_add, clock_set, save_clock_template, list_clock_templates and remove_clock_template.
+  queue_read, queue_update, whiteboard_new, whiteboard_read, whiteboard_update, remind,
+  remind_read, remind_update, set_page, set_review, review_reply, clock_add, clock_set,
+  save_clock_template, list_clock_templates and remove_clock_template.
 An agent's own live session, and a shell on the board (acting for the user), get the ones that
 lead other agents and lay out the board too (\`agent-board help orchestrate\`):
   new_agent, send, wait, read, interrupt, set_effort, rename, pin_expanded, huddle_watches,
@@ -980,9 +989,9 @@ whoever starts it, with no edge; its flags, questions and plans still go to whoe
                      several. \`agent-board boards\` lists them.
   --name <name>      Its tile's name; made from the prompt without.
   --harness <h>      claude (the default) or codex.
-  --model <model>    The harness's model (opus, sonnet, haiku; gpt-5-codex, gpt-5); its default
-                     without.
-  --effort <level>   Its reasoning effort: low, medium, high, xhigh or max (Codex takes no max).
+  --model <model>    The harness's model, such as opus; its default without. \`agent-board models\`
+                     lists them with the efforts each takes; any other goes by its name too.
+  --effort <level>   Its reasoning effort: low, medium, high, xhigh, max or ultra, as its model takes.
                      Without, the Settings default for its role, else for new agents, else the
                      harness's own.
   --role <role>      implementer, reviewer, follow-up-reviewer, custom, or any other name
@@ -1169,7 +1178,7 @@ start at its builder's hand-off. The board runs its loop:
      If not, the reviews go back to the builder, as a hand-off from a reviewer that asked for
      changes, and the round's reviewers close (the crew keeps their reviews). The builder's next
      hand-off starts the next round.
-  4. At its round limit (the prefab's) it stops instead. \`crew round\` gives it one more round.
+  4. At its round limit (the prefab's) it stops instead. \`crew round\` gives it another round.
      A round whose reviewers failed to start (a harness not set up) is flagged: \`crew round\`
      starts the ones it lacks.
 
@@ -1292,7 +1301,7 @@ ${READ_FLAGS}`,
   },
   expand: {
     usage: 'agent-board expand <ref> --pin | --unpin [--json]',
-    text: `Pins an agent's tile expanded, as its tile's Pin expanded does, or unpins it. Pinned, it stays
+    text: `Pins an agent's tile expanded, as its tile's Keep open does, or unpins it. Pinned, it stays
 expanded where it is and at its size, and opens again by itself after the app or the agent
 restarts, a window closes or the app reconnects. Nothing collapses it (Esc, a click elsewhere,
 Maximise, Pop out), and nothing moves or resizes it: other expanded tiles and arrange go round
@@ -1305,11 +1314,12 @@ drops its pin. Each pin and unpin is in the activity log.
   },
   effort: {
     usage: 'agent-board effort <ref> <level> [--json]',
-    text: `Changes an agent's reasoning effort (low, medium, high, xhigh or max; Codex takes no max), as
-its tile's Reasoning menu does, and says when it takes it. A Claude agent at its prompt takes it
-at once: \`/effort <level>\` is typed there as you would. One mid-turn, waiting on a question or
-a permission prompt, or with you typing at it, takes it once it is free, never typed into a turn.
-A Codex agent, or an ended one, takes it when next started. A restart keeps it.
+    text: `Changes an agent's reasoning effort (low, medium, high, xhigh, max or ultra: \`agent-board
+models\` says which its model takes), as its tile's Reasoning menu does, and says when it takes
+it. A Claude agent at its prompt takes it at once: \`/effort <level>\` is typed there as you
+would. One mid-turn, waiting on a question or a permission prompt, or with you typing at it,
+takes it once it is free, never typed into a turn. A Codex agent, or an
+ended one, takes it when next started. A restart keeps it.
 
   --json   Print the agent as JSON, with when it applies.`,
   },
@@ -1468,9 +1478,19 @@ an agent, only when you started each helper yourself.
   },
   usage: {
     usage: 'agent-board usage [--json]',
-    text: `The plan's 5-hour and weekly usage: each window's used and left, when it resets, and when it
-was read. A Claude agent's status line posts it as the agent runs, so nothing is asked of anyone
-and no tokens are spent; with no Claude agent running for a while it is stale.
+    text: `Each harness's plan usage: Claude's 5-hour and weekly windows, and the windows Codex's plan
+has. Each window's used and left, when it resets, and when it was read. Claude and Codex give it as
+their agents run, so nothing is asked of anyone and no tokens are spent; with no agent of a
+harness running for a while its reading is stale, and with none yet it is left out.
+
+${READ_FLAGS}`,
+  },
+  models: {
+    usage: 'agent-board models [--json]',
+    text: `The models the New agent dialog and \`agent-board new --model\` offer for each harness, with the
+reasoning levels each takes. Codex's are the ones Codex itself lists, read from its own cache on
+this Mac, so they change as Codex updates; with none to read, a fixed list stands in. Any other
+model goes by its name too, with the levels under "any other".
 
 ${READ_FLAGS}`,
   },
@@ -2047,6 +2067,54 @@ holds is its, or the user's, to change. At most 200 open jobs a queue.
 
   --json                        Print it as JSON.`,
   },
+  whiteboard: {
+    usage:
+      "agent-board whiteboard new <title>... [--on-board] | whiteboard ls [--all] | whiteboard read <whiteboard> [--item <id> | --from <n>] | whiteboard change <whiteboard> [--seen <n>] ('<steps>' | --file <path>|-) | " +
+      'whiteboard undo <whiteboard> <change> | whiteboard place <whiteboard> tab|board|both | whiteboard history <whiteboard> [--before <n>]',
+    text: `A whiteboard is a sheet you, other agents and the user draw and write on together: shapes joined
+by connectors, sticky notes, sections, code. It is a tab in a huddle, an object on the board, or
+both. Every item says who made it and who last changed it, and any change can be undone. Any
+agent reads and writes any whiteboard, at the same time as others.
+
+  whiteboard new <title>        Make one: a tab in your huddle, and with --on-board beside its tile on
+                                the board too. If you are in no huddle, it goes on the board.
+  whiteboard ls                 Every whiteboard, the last changed first, and where each is.
+  whiteboard read <whiteboard>  What is on it, as text: each item's id, place, writer and words. A long
+                                one is cut, and says how to read on (--from <n>). --item <id> shows
+                                one item whole, with all its data.
+  whiteboard change <whiteboard> '<steps>'
+                                Do the steps, a JSON list (or --file <path>, - for stdin), as one
+                                change: all of them, or none if one is refused.
+  whiteboard undo <whiteboard> <change>
+                                Take back a change, by its number, whoever made it. What was changed
+                                since is left, and you are told. An undo can be undone.
+  whiteboard place <whiteboard> tab|board|both
+                                Put it in a tab of your huddle, on the board beside your tile, or both.
+                                One in neither is kept for ${WHITEBOARD_KEPT_DAYS} days: this puts it back.
+  whiteboard history <whiteboard>
+                                Its changes, newest first, each with who made it (--before <n>: older).
+
+<whiteboard> is its ref (whiteboard:3f2a…), its title, or the ref of its object on the board.
+
+--seen <n> is the number your last read or change gave you. Give it to edit, remove or rename:
+with it, an edit of words someone else has changed since is refused, an item someone else has
+changed since is not removed, and you are told what others did.
+
+Steps:
+  {"op": "add", "kind": "shape", "as": "cart", "x": 0, "y": 0, "data": {"shape": "rectangle", "text": "Cart"}}
+  {"op": "add", "kind": "connector", "data": {"from": "cart", "to": "<id>", "label": "pays"}}
+  {"op": "edit", "id": "<id>", "x": 40, "data": {"text": "Basket"}}
+  {"op": "remove", "id": "<id>"}
+  {"op": "rename", "title": "Checkout"}
+An add takes x, y, width, height, z and rotation, or leaves them out for a place below the rest and
+its kind's size. "as" names it for later steps. An edit gives only what it changes.
+
+Kinds, and their data:
+${WHITEBOARD_KINDS_TEXT}
+  An image's file is read here, by this command: {"op": "add", "kind": "image", "data": {"file": "shot.png"}}.
+
+  --json                        Print it as JSON.`,
+  },
   schedule: {
     usage:
       "agent-board schedule add '<cron>' (--to <ref> [--conversation carry-on|fresh] | --fresh [--zone <ref>] [--harness claude|codex] [--model <m>] [--role <r>] [--keep] " +
@@ -2130,8 +2198,8 @@ Everything else (typing to, answering for or stopping a session directly, changi
 refused. Outside a session it shows no board token, so it is the user's, as the app is: it reaches
 every method, and the orchestrator.* commands act as the user. Every board.* method, and clock.self
 and clock.addSelf, takes a session's board token: they need a live session's (the queue, steps,
-to-do and clock ones an agent's own), and giving one makes the connection that session's from then
-on.`,
+to-do, clock and whiteboard ones an agent's own), and giving one makes the connection that session's
+from then on.`,
   },
 };
 
@@ -2288,7 +2356,8 @@ export const TOOL_COMMANDS: Record<string, string> = {
   add_schedule: 'schedule', clock_add: 'schedule', clock_set: 'schedule', list_schedules: 'schedule',
   remove_schedule: 'schedule', save_clock_template: 'schedule', list_clock_templates: 'schedule',
   remove_clock_template: 'schedule', steps_new: 'steps', steps_read: 'steps', steps_update: 'steps',
-  queue_new: 'queue', queue_read: 'queue', queue_update: 'queue', remind_read: 'remind', remind_update: 'remind',
+  queue_new: 'queue', queue_read: 'queue', queue_update: 'queue', whiteboard_new: 'whiteboard',
+  whiteboard_read: 'whiteboard', whiteboard_update: 'whiteboard', remind_read: 'remind', remind_update: 'remind',
   prefabs: 'prefab', prefab_draft: 'prefab', set_role: 'roles', remove_role: 'roles',
   intake_read: 'intake', intake_draft: 'intake', intake_set: 'intake', intake_test_fire: 'intake',
 };
@@ -2570,6 +2639,8 @@ const OPTIONS = {
   node: { type: 'string' },
   'remove-node': { type: 'string' },
   item: { type: 'string' },
+  seen: { type: 'string' },
+  before: { type: 'string' },
   sample: { type: 'string' },
   source: { type: 'string' },
   version: { type: 'string' },
@@ -2655,6 +2726,7 @@ export const COMMAND_OPTIONS: Record<string, readonly Option[]> = {
   steps: ['title', 'file', 'mine', 'undo', 'send'],
   remind: ['mine'],
   queue: ['all', 'kind', 'front', 'link', 'file', 'for-user', 'most', 'body', 'result', 'done'],
+  whiteboard: ['all', 'on-board', 'item', 'from', 'seen', 'before', 'file'],
   watches: ['every'],
   'new-agents-on': [],
   rename: ['description'],
@@ -3457,6 +3529,61 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       }
       throw new UsageError('the schedule commands are `schedule add`, `schedule list`, `schedule remove`, `schedule set`, `schedule stop` and `schedule template`');
     }
+    case 'whiteboard': {
+      const [sub = '', ref, ...after] = positionals;
+      const allowed: Record<string, readonly Option[]> = { new: ['on-board'], ls: ['all'], read: ['item', 'from'], change: ['seen', 'file'], undo: [], place: [], history: ['before'] };
+      if (!Object.hasOwn(allowed, sub)) throw new UsageError(`the whiteboard commands are ${Object.keys(allowed).map((each) => `\`whiteboard ${each}\``).join(', ')}`);
+      for (const option of COMMAND_OPTIONS.whiteboard!) {
+        if (values[option] !== undefined && !allowed[sub]!.includes(option)) throw new UsageError(`--${option} is not for \`whiteboard ${sub}\``);
+      }
+      if (sub === 'ls') {
+        if (ref !== undefined) throw new UsageError(`unexpected ${positionals.slice(1).join(' ')}`);
+        return async (session) => print(await listWhiteboards(session, values.all === true));
+      }
+      if (ref === undefined) throw new UsageError(sub === 'new' ? 'give its title' : 'give the whiteboard: its ref or title (`agent-board whiteboard ls` lists them)');
+      if (sub === 'new') return async (session) => print(await newWhiteboard(session, [ref, ...after].join(' '), values['on-board'] === true));
+      const atMost = (count: number, what: string) => {
+        if (after.length > count) throw new UsageError(`${what}: unexpected ${after.slice(count).join(' ')} (quote a title with spaces)`);
+      };
+      const change = (option: Option, least: number) => {
+        const value = wholeNumber(option, Number.MAX_SAFE_INTEGER);
+        if (value !== undefined && value < least) throw new UsageError(`--${option} must be ${least} or more`);
+        return value;
+      };
+      switch (sub) {
+        case 'read': {
+          atMost(0, 'give one whiteboard');
+          if (values.item !== undefined && values.from !== undefined) throw new UsageError('give --item or --from, not both');
+          const from = change('from', 1);
+          return async (session) => print(await readWhiteboard(session, ref, { item: string('item'), from }));
+        }
+        case 'change': {
+          atMost(1, 'give the steps as one JSON list');
+          const seen = change('seen', 0);
+          if (string('file') !== undefined && after.length > 0) throw new UsageError('give the steps or --file, not both');
+          const given = string('file') === '-' ? readFileSync(0, 'utf8') : text(2);
+          if (given.trim() === '') throw new UsageError('give the steps: a JSON list, or --file (- for stdin)');
+          const steps = checked(() => JSON.parse(given) as unknown);
+          if (!Array.isArray(steps)) throw new UsageError('the steps must be a JSON list: [{"op": "add", …}]');
+          return async (session) => print(await changeWhiteboard(session, ref, steps, seen, imageFromDisk));
+        }
+        case 'undo': {
+          const number = /^#?(\d+)$/.exec(after[0] ?? '')?.[1];
+          if (number === undefined || after.length > 1) throw new UsageError("give the whiteboard and the change's number, as `whiteboard history` lists it");
+          return async (session) => print(await undoWhiteboard(session, ref, Number(number)));
+        }
+        case 'place': {
+          const [place] = after;
+          if (!isWhiteboardPlace(place) || after.length > 1) throw new UsageError(`give the whiteboard, and ${WHITEBOARD_PLACES.slice(0, -1).join(', ')} or ${WHITEBOARD_PLACES.at(-1)}`);
+          return async (session) => print(await placeWhiteboard(session, ref, place));
+        }
+        default: {
+          atMost(0, 'give one whiteboard');
+          const before = change('before', 1);
+          return async (session) => print(await whiteboardHistory(session, ref, before));
+        }
+      }
+    }
     case 'steps': {
       const [sub, ...rest] = positionals;
       const only = (option: Option, subs: string) => {
@@ -3640,6 +3767,10 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
     case 'usage': {
       if (positionals.length > 0) throw new UsageError(`unexpected ${positionals.join(' ')}`);
       return async (session) => print(await usageView(session));
+    }
+    case 'models': {
+      if (positionals.length > 0) throw new UsageError(`unexpected ${positionals.join(' ')}`);
+      return async (session) => print(await modelsView(session));
     }
     case 'roles': {
       const [sub = 'list', ...rest] = positionals;

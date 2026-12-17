@@ -1,4 +1,4 @@
-// An agent rule's sheet: the question a quick agent answers of each item, its answers, its model and caps, and the
+// A quick agent's sheet: the question it answers of each item, its answers, its model and caps, and the
 // answers it gave lately with what each cost.
 import { useState } from 'react';
 import type { IntakeDeciderNode } from '@agent-board/daemon/protocol';

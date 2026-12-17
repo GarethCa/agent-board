@@ -1,0 +1,741 @@
+/* A whiteboard: the sheet of paper, what only a whiteboard has on it, and its dot on a tab or a tile's chip. */
+
+.whiteboard-sheet {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  outline: none;
+  background: var(--whiteboard-paper);
+  color: var(--text);
+  /* React Flow's own ground and dots, as paper. */
+  --xy-background-color: transparent;
+  --xy-background-pattern-color: var(--whiteboard-dot);
+}
+
+.whiteboard-sheet .react-flow {
+  background: transparent;
+}
+
+/* Only looked at, or panned by hand: nothing is joined or picked, so a drag anywhere moves the sheet. Only an agent's
+   chip and a note's link take the pointer. */
+.whiteboard-sheet .react-flow:is(:not([data-tool]), [data-tool='pan']) .react-flow__handle.connector-handle {
+  visibility: hidden;
+}
+
+.whiteboard-sheet .react-flow:is(:not([data-tool]), [data-tool='pan']) :is(.connector-label, .connector-end-label, .item-rotor[data-rotated]) {
+  pointer-events: none;
+}
+
+.whiteboard-sheet .react-flow:is(:not([data-tool]), [data-tool='pan']) .item-handles .react-flow__resize-control,
+.whiteboard-sheet .react-flow:not([data-tool='select']) .item-handles[data-kind='section'] .react-flow__resize-control {
+  pointer-events: none;
+}
+
+/* A line here has ends to move, and no bends. */
+.whiteboard-sheet .line-handle:not(.line-handle-end) {
+  display: none;
+}
+
+.whiteboard-says {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-6);
+  color: var(--muted);
+  font-size: var(--font-size-md);
+  line-height: var(--leading-body);
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.whiteboard-says b {
+  color: var(--text);
+  font-size: var(--font-size-xl);
+}
+
+.whiteboard-says p {
+  max-width: 44ch;
+  margin: 0;
+}
+
+/* A short title stays on one line; one longer than the line still wraps. */
+.whiteboard-says-title {
+  display: inline-block;
+}
+
+.whiteboard-pen {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.whiteboard-pen path {
+  fill: none;
+  stroke: var(--text);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A stroke is taken hold of by its line, not by the empty paper in its box. Over React Flow's own inline style. */
+.whiteboard-sheet .react-flow__node-pen,
+.whiteboard-sheet .react-flow__node-pen .item-rotor {
+  pointer-events: none !important;
+}
+
+.whiteboard-pen path.whiteboard-pen-reach {
+  stroke: transparent;
+  stroke-width: 16px;
+}
+
+.whiteboard-sheet .react-flow:is([data-tool='select']) .whiteboard-pen-reach {
+  pointer-events: stroke;
+}
+
+.whiteboard-pen[data-selected] .whiteboard-pen-reach {
+  stroke: var(--selection);
+}
+
+/* Nor is a section by its inside: what is in it is picked, and a marquee drawn, as on the paper round it. */
+.whiteboard-sheet .react-flow__node-section,
+.whiteboard-sheet .react-flow__node-section .item-rotor {
+  pointer-events: none !important;
+}
+
+.whiteboard-sheet .react-flow[data-tool='select'] .react-flow__node-section :is(.whiteboard-section-title, .connector-handle) {
+  pointer-events: auto;
+}
+
+/* It frames the paper, so it is never turned. */
+.whiteboard-sheet .item-handles[data-kind='section'] .rotate-handle {
+  display: none;
+}
+
+.whiteboard-section[data-selected] {
+  border-color: var(--item-handle);
+}
+
+/* Its own edge is its outline: the lines it is resized by are only taken hold of. */
+.whiteboard-sheet .item-handles[data-kind='section'] .item-resize-line {
+  border-color: transparent;
+}
+
+.whiteboard-section {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 1.5px solid var(--whiteboard-section-edge);
+  border-radius: var(--radius-2xl);
+}
+
+.whiteboard-section-title {
+  overflow: hidden;
+  margin: 0;
+  padding: var(--space-2-5) var(--space-3-5);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whiteboard-section-editor {
+  box-sizing: border-box;
+  width: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+}
+
+/* What is being drawn, before it is let go: on the sheet, over all that is drawn. */
+.whiteboard-drawing {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--tool-armed-edge);
+  stroke-width: 1.5px;
+  pointer-events: none;
+}
+
+.whiteboard-drawing rect {
+  fill: var(--selection);
+}
+
+.whiteboard-drawing[data-tool='pen'] {
+  stroke: var(--text);
+  stroke-width: 3px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.whiteboard-mark {
+  position: absolute;
+  z-index: 1;
+  padding: var(--space-0-5) var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  transform-origin: top left;
+  pointer-events: auto;
+}
+
+.whiteboard-mark[data-short] {
+  padding-block: 0;
+}
+
+.whiteboard-mark-who {
+  display: inline-block;
+  white-space: pre;
+}
+
+.whiteboard-mark[data-short] .whiteboard-mark-who {
+  position: absolute;
+  visibility: hidden;
+}
+
+.whiteboard-toolbar {
+  position: absolute;
+  bottom: var(--space-4);
+  left: 50%;
+  z-index: var(--layer-chrome);
+  /* On a sheet narrower than its tools, as beside another pane, they take a second row. */
+  flex-wrap: wrap;
+  justify-content: center;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--space-2));
+  translate: -50% 0;
+}
+
+/* Over the history, where there is one. */
+.whiteboard-sheet:has(.whiteboard-history) .whiteboard-toolbar {
+  bottom: calc(var(--space-4) + var(--size-whiteboard-history) + var(--space-4));
+}
+
+/* What floats over a narrow sheet says less. */
+.whiteboard-sheet {
+  container: whiteboard-sheet / inline-size;
+}
+
+.whiteboard-sections {
+  position: absolute;
+  top: var(--space-4);
+  left: 50%;
+  z-index: var(--layer-chrome);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  box-sizing: border-box;
+  max-width: calc(100% - 2 * var(--space-2));
+  translate: -50% 0;
+}
+
+/* The tabs scroll sideways, fading at an edge with more past it. Their padding has room for the ring of the one shown. */
+.whiteboard-sections-track {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* The tabs' edges and the history's. Any opaque colour: a mask takes how solid it is, and no more. */
+:is(.whiteboard-sections, .whiteboard-history-ticks)[data-more='start'] :is(.whiteboard-sections-track, .whiteboard-history-track) {
+  mask-image: linear-gradient(to right, transparent, var(--text) var(--space-6));
+}
+
+:is(.whiteboard-sections, .whiteboard-history-ticks)[data-more='end'] :is(.whiteboard-sections-track, .whiteboard-history-track) {
+  mask-image: linear-gradient(to left, transparent, var(--text) var(--space-6));
+}
+
+:is(.whiteboard-sections, .whiteboard-history-ticks)[data-more='both'] :is(.whiteboard-sections-track, .whiteboard-history-track) {
+  mask-image: linear-gradient(to right, transparent, var(--text) var(--space-6), var(--text) calc(100% - var(--space-6)), transparent);
+}
+
+.whiteboard-section-tab {
+  flex: none;
+  overflow: hidden;
+  max-width: 22ch;
+  padding: var(--space-1-5) var(--space-3-5);
+  border: 0;
+  border-radius: var(--radius-lg);
+  font: inherit;
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-snug);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.whiteboard-section-tab {
+  cursor: pointer;
+}
+
+.whiteboard-section-tab[aria-pressed='true'] {
+  outline: 2px solid var(--text);
+}
+
+.whiteboard-section-tab:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 2px;
+}
+
+.whiteboard-section-tab[data-add] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border: 1px dashed var(--whiteboard-section-edge);
+  background: var(--whiteboard-paper);
+  color: var(--muted);
+}
+
+.whiteboard-section-tab[data-add]:hover {
+  color: var(--text);
+}
+
+.whiteboard-section-tab[data-add] svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.whiteboard-present {
+  flex: none;
+  background: var(--whiteboard-paper);
+}
+
+/* On a tile's picture, as the sheet's tabs are but small, and not pressed. */
+.whiteboard-section-names {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: var(--layer-chrome);
+  display: flex;
+  gap: var(--space-1);
+  overflow: hidden;
+  max-width: calc(100% - 2 * var(--space-2));
+  pointer-events: none;
+}
+
+.whiteboard-section-names .whiteboard-section-tab {
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-xs);
+}
+
+.whiteboard-present-bar {
+  position: absolute;
+  bottom: var(--space-4);
+  left: 50%;
+  z-index: var(--layer-chrome);
+  box-sizing: border-box;
+  max-width: calc(100% - 2 * var(--space-2));
+  translate: -50% 0;
+}
+
+.whiteboard-present-says {
+  overflow: hidden;
+  min-width: 0;
+  padding: 0 var(--space-2);
+  color: var(--muted);
+  font-size: var(--font-size-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whiteboard-present-says b {
+  color: var(--text);
+}
+
+/* Who drew it, by hand in the corner over the history. The paper under it is still the sheet's to press. */
+.whiteboard-signature {
+  position: absolute;
+  right: var(--space-5);
+  bottom: calc(var(--space-4) + var(--size-whiteboard-history) + var(--space-4));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 200px;
+  font-family: var(--font-hand);
+  font-size: var(--font-size-3xl-minus);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  pointer-events: none;
+}
+
+.whiteboard-signature > * {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whiteboard-signature small {
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-body);
+}
+
+.whiteboard-signature-line {
+  position: absolute;
+  z-index: var(--layer-chrome);
+  right: var(--space-3);
+  bottom: var(--space-2);
+  display: flex;
+  max-width: calc(100% - 2 * var(--space-3));
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-hand);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  white-space: pre;
+  pointer-events: none;
+}
+
+/* A long line of names is cut short before yours. */
+.whiteboard-signature-agents {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.whiteboard-signature-you {
+  flex: none;
+}
+
+/* A narrow sheet's tools take the width of its foot, so it is signed under the tabs. */
+.whiteboard-signature-line[data-under-tabs] {
+  top: calc(var(--space-12) + var(--space-3));
+  bottom: auto;
+}
+
+/* Round a thing on the paper, as thick at any zoom. */
+.whiteboard-outline,
+.whiteboard-drawn-by {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.whiteboard-outline {
+  top: 0;
+  left: 0;
+  border-radius: var(--radius-lg);
+  outline: calc(2.5px * var(--whiteboard-unzoom)) solid var(--whiteboard-ink);
+  outline-offset: calc(2px * var(--whiteboard-unzoom));
+}
+
+/* The same round a line, along it: its inside is the paper, over which the line is drawn. */
+.connector-ring path {
+  fill: none;
+  stroke: var(--connector-ring);
+  stroke-width: calc(9px * var(--connector-unzoom));
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.connector-ring .connector-ring-inside {
+  stroke: var(--whiteboard-paper);
+  stroke-width: calc(4px * var(--connector-unzoom));
+}
+
+.whiteboard-drawn-by {
+  overflow: hidden;
+  max-width: 190px;
+  margin: 0;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--whiteboard-paper);
+  color: var(--whiteboard-ink);
+  font-family: var(--font-hand);
+  font-size: var(--font-size-spotlight);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-snug);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform-origin: top left;
+}
+
+.whiteboard-drawn-by[data-side='right'] {
+  transform: scale(var(--whiteboard-unzoom)) translateX(var(--space-2));
+}
+
+.whiteboard-drawn-by[data-side='left'] {
+  transform: scale(var(--whiteboard-unzoom)) translateX(calc(-100% - var(--space-2)));
+}
+
+.whiteboard-drawn-by[data-side='under'] {
+  transform: scale(var(--whiteboard-unzoom)) translateY(var(--space-2));
+}
+
+.whiteboard-history {
+  position: absolute;
+  inset-inline: var(--space-4);
+  bottom: var(--space-4);
+  z-index: var(--layer-chrome);
+  box-sizing: border-box;
+  gap: var(--space-2-5);
+  height: var(--size-whiteboard-history);
+  padding: 0 var(--space-3-5);
+  font-size: var(--font-size-md);
+}
+
+/* A button at its end has room of its own. */
+.whiteboard-history:has(.whiteboard-history-undo) {
+  padding-inline-end: var(--space-2);
+}
+
+.whiteboard-history-icon {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  color: var(--muted);
+}
+
+/* Where the tools' own button was. */
+.whiteboard-history-fold {
+  margin-inline-start: calc(-1 * var(--space-2));
+}
+
+.whiteboard-history-ticks {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* A line with the changes along it, the latest at its end, fading as the tabs do at an edge with more past it. */
+.whiteboard-history-track {
+  display: flex;
+  align-items: center;
+  height: var(--size-whiteboard-history);
+  overflow-x: auto;
+  background: linear-gradient(var(--border), var(--border)) center / 100% 2px no-repeat;
+  scrollbar-width: none;
+}
+
+/* More room to press than is drawn. */
+.whiteboard-tick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.whiteboard-tick::before {
+  content: '';
+  width: 6px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+}
+
+.whiteboard-tick[data-undone]::before {
+  opacity: 0.35;
+}
+
+.whiteboard-tick:hover::before {
+  height: 22px;
+}
+
+.whiteboard-tick[aria-selected='true'] {
+  width: 22px;
+}
+
+.whiteboard-tick[aria-selected='true']::before {
+  box-sizing: border-box;
+  width: 14px;
+  height: 28px;
+  border: 2px solid var(--text);
+  border-radius: var(--radius-md);
+}
+
+.whiteboard-tick:focus-visible::before {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 2px;
+}
+
+.whiteboard-history-says {
+  flex: 0 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 55%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whiteboard-history-undo {
+  flex: none;
+}
+
+@container whiteboard-sheet (max-width: 639px) {
+  .whiteboard-wide-only {
+    display: none;
+  }
+}
+
+.whiteboard-agent {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+  width: 100%;
+  height: 100%;
+  padding: 0 var(--space-2-5);
+  border: 1px solid var(--whiteboard-item-edge);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-semibold);
+}
+
+/* A picked thing's bar wraps in a sheet narrower than it is. */
+.whiteboard-sheet :is(.item-bar, .sticky-toolbar) {
+  width: max-content;
+  max-width: calc(100% - 2 * var(--space-2));
+}
+
+.whiteboard-sheet :is(.item-bar-row, .sticky-toolbar) {
+  flex-wrap: wrap;
+}
+
+button.whiteboard-agent,
+.whiteboard-sheet .sticky-link {
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+button.whiteboard-agent:hover {
+  background: var(--hover);
+}
+
+button.whiteboard-agent:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+}
+
+.whiteboard-agent[data-gone] {
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.whiteboard-agent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whiteboard-block {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--whiteboard-item-edge);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+}
+
+.whiteboard-block-name {
+  flex: none;
+  overflow: hidden;
+  padding: var(--space-1-5) var(--space-2-5);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whiteboard-block-source {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  margin: 0;
+  padding: var(--space-2) var(--space-2-5);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.whiteboard-chip-name {
+  overflow: hidden;
+  max-width: 14ch;
+  line-height: var(--leading-body); /* a chip's own is too tight for a clipped g or y */
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The dot's room, kept while nobody writes too, so the chip's width and its tile's row hold still. */
+.whiteboard-chip-mark {
+  flex: none;
+  width: var(--size-dot);
+}
+
+/* With its icon alone there is no room to keep: the dot is on the icon's corner, and the icon stays in the middle. */
+.whiteboard-chip[data-icon-only] {
+  position: relative;
+}
+
+.whiteboard-chip[data-icon-only] .whiteboard-chip-mark {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+
+.whiteboard-writing {
+  display: block;
+  flex: none;
+  width: var(--size-dot);
+  height: var(--size-dot);
+  border-radius: var(--radius-pill);
+  background: var(--harness-claude);
+}
+
+/* In the gallery (WhiteboardGallery.tsx): its tabs, its chips, a tile with one, then its sheets. */
+.whiteboard-gallery {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-5);
+  padding: var(--space-6);
+}
+
+.whiteboard-gallery-chips {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.whiteboard-gallery-sheet {
+  position: relative;
+  border: 1px solid var(--border);
+}

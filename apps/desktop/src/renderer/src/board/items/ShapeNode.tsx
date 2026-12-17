@@ -1,5 +1,5 @@
 import { memo, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { NodeResizer, useReactFlow, type NodeProps } from '@xyflow/react';
+import { useReactFlow, type NodeProps } from '@xyflow/react';
 import {
   MAX_TEXT_LENGTH,
   SHAPE_STROKE_WIDTHS,
@@ -12,7 +12,8 @@ import {
 } from '@agent-board/daemon/protocol';
 import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Code } from 'lucide-react';
 import { Button, Popover } from '../../ui';
-import { BarButton, BarLabel, BarRow, BarSample, BarSeparator, BarSwatch, FillSwatches, FontSizeControl, ItemStyleBar, SlotSwatches } from './ItemStyleBar';
+import { ItemResizer } from './ItemHandles';
+import { BarButton, BarGroup, BarLabel, BarRow, BarSample, BarSeparator, BarSwatch, CompactBarContext, FillSwatches, FontSizeControl, ItemStyleBar, SlotSwatches } from './ItemStyleBar';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 import { filledIn, fixedColor, inSlot, shapeData } from './text-style';
 import { tokenNumber } from '../../theme';
@@ -161,7 +162,8 @@ export const ShapeNode = memo(function ShapeNode({
   height,
 }: NodeProps<ItemNodeType>) {
   const alone = useOnlySelected(selected);
-  const { update, remove } = useContext(ItemActionsContext);
+  const compact = useContext(CompactBarContext);
+  const { update, remove, drawsOnly = false } = useContext(ItemActionsContext);
   const { updateNode } = useReactFlow<ItemNodeType>();
   const { item } = data;
   const style = shapeData(item.data);
@@ -236,7 +238,7 @@ export const ShapeNode = memo(function ShapeNode({
       // another window's restyle) is not a step of the user's, and the window in front saves it for all.
       const look = lastLook.current;
       if (look !== undefined && Date.now() - look.at < 1000) update({ id: item.id, ...grown }, look.key);
-      else if (focused) update({ id: item.id, ...grown }, undefined, { silent: true });
+      else if (focused || drawsOnly) update({ id: item.id, ...grown }, undefined, { silent: true });
     },
     [focused, w, editing ? draft : style.text, typingIn, style.attributes, style.methods, style.shape, style.textSize, style.fontSize, style.bold, style.mono, style.align],
   );
@@ -269,6 +271,79 @@ export const ShapeNode = memo(function ShapeNode({
     />
   );
 
+  // The bar's choices, laid out in rows or, where there is little room, in cards.
+  const fills = (
+    <>
+      <FillSwatches slot={style.fill === null ? null : style.fillSlot} onPick={(slot) => restyle(filledIn(slot))} />
+      {style.fill !== null && style.fillSlot === null && (
+        <BarSwatch name={`Fill ${style.fill}, fixed`} title={`${style.fill} · fixed`} paint={style.fill} fixed pressed onPick={() => undefined} />
+      )}
+      <BarSwatch name="No fill" paint={null} pressed={style.fill === null} onPick={() => restyle(filledIn(null))} />
+    </>
+  );
+  const strokes = (
+    <>
+      <SlotSwatches
+        label="Stroke"
+        slot={style.strokeSlot}
+        color={style.stroke}
+        onPick={(slot) => restyle(inSlot('stroke', slot))}
+        onFixed={(hex) => restyle(fixedColor('stroke', hex))}
+      />
+    </>
+  );
+  const lines = (
+    <>
+      {SHAPE_STROKE_WIDTHS.map((strokeWidth, index) => (
+        <BarButton
+          key={strokeWidth}
+          name={`${WIDTH_NAMES[index]} stroke`}
+          pressed={style.strokeWidth === strokeWidth}
+          onClick={() => restyle({ strokeWidth })}
+        >
+          <BarSample path="M3 12h18" weight={strokeWidth} />
+        </BarButton>
+      ))}
+      <BarButton name="Dashed stroke" pressed={style.dashed} onClick={() => restyle({ dashed: !style.dashed })}>
+        <BarSample path="M3 12h4M10 12h4M17 12h4" />
+      </BarButton>
+    </>
+  );
+  const words = (
+    <>
+      {TEXT_SIZE_BUTTONS.map(({ size, label }) => (
+        <BarButton
+          key={size}
+          name={`Text size ${label}`}
+          pressed={style.fontSize === null && style.textSize === size}
+          onClick={() => restyle({ textSize: size, fontSize: null })}
+        >
+          {label}
+        </BarButton>
+      ))}
+      <FontSizeControl px={shownFontSize} onChange={(fontSize) => restyle({ fontSize })} />
+      <BarButton name="Bold" pressed={style.bold} onClick={() => restyle({ bold: !style.bold })}>
+        <Bold />
+      </BarButton>
+      <BarButton name="Mono" pressed={style.mono} onClick={() => restyle({ mono: !style.mono })}>
+        <Code />
+      </BarButton>
+      {TEXT_ALIGNS.map((align) => (
+        <BarButton key={align} name={`Align ${align}`} pressed={style.align === align} onClick={() => restyle({ align })}>
+          {ALIGN_ICONS[align]}
+        </BarButton>
+      ))}
+    </>
+  );
+  const kindAndDelete = (
+    <>
+      <BarSeparator />
+      <ChangeShape current={style.shape} onPick={(shape) => restyle(kindChange(style, shape))} />
+      <BarSeparator />
+      <DeleteButton onClick={() => remove(item.id)} />
+    </>
+  );
+
   return (
     <div
       className="shape"
@@ -292,7 +367,7 @@ export const ShapeNode = memo(function ShapeNode({
         startEditing();
       }}
     >
-      <NodeResizer
+      <ItemResizer
         isVisible={alone && !editing}
         handleClassName="item-resize-handle"
         lineClassName="item-resize-line"
@@ -302,67 +377,39 @@ export const ShapeNode = memo(function ShapeNode({
         onResizeEnd={resize.onResizeEnd}
       />
       <ItemStyleBar label="Shape style" visible={alone && !dragging}>
-        <BarRow>
-          <BarLabel>Fill</BarLabel>
-          <FillSwatches slot={style.fill === null ? null : style.fillSlot} onPick={(slot) => restyle(filledIn(slot))} />
-          {style.fill !== null && style.fillSlot === null && (
-            <BarSwatch name={`Fill ${style.fill}, fixed`} title={`${style.fill} · fixed`} paint={style.fill} fixed pressed onPick={() => undefined} />
-          )}
-          <BarSwatch name="No fill" paint={null} pressed={style.fill === null} onPick={() => restyle(filledIn(null))} />
-        </BarRow>
-        <BarRow>
-          <BarLabel>Stroke</BarLabel>
-          <SlotSwatches
-            label="Stroke"
-            slot={style.strokeSlot}
-            color={style.stroke}
-            onPick={(slot) => restyle(inSlot('stroke', slot))}
-            onFixed={(hex) => restyle(fixedColor('stroke', hex))}
-          />
-        </BarRow>
-        <BarRow>
-          {SHAPE_STROKE_WIDTHS.map((strokeWidth, index) => (
-            <BarButton
-              key={strokeWidth}
-              name={`${WIDTH_NAMES[index]} stroke`}
-              pressed={style.strokeWidth === strokeWidth}
-              onClick={() => restyle({ strokeWidth })}
-            >
-              <BarSample path="M3 12h18" weight={strokeWidth} />
-            </BarButton>
-          ))}
-          <BarButton name="Dashed stroke" pressed={style.dashed} onClick={() => restyle({ dashed: !style.dashed })}>
-            <BarSample path="M3 12h4M10 12h4M17 12h4" />
-          </BarButton>
-          <BarSeparator />
-          <BarLabel>Text</BarLabel>
-          {TEXT_SIZE_BUTTONS.map(({ size, label }) => (
-            <BarButton
-              key={size}
-              name={`Text size ${label}`}
-              pressed={style.fontSize === null && style.textSize === size}
-              onClick={() => restyle({ textSize: size, fontSize: null })}
-            >
-              {label}
-            </BarButton>
-          ))}
-          <FontSizeControl px={shownFontSize} onChange={(fontSize) => restyle({ fontSize })} />
-          <BarButton name="Bold" pressed={style.bold} onClick={() => restyle({ bold: !style.bold })}>
-            <Bold />
-          </BarButton>
-          <BarButton name="Mono" pressed={style.mono} onClick={() => restyle({ mono: !style.mono })}>
-            <Code />
-          </BarButton>
-          {TEXT_ALIGNS.map((align) => (
-            <BarButton key={align} name={`Align ${align}`} pressed={style.align === align} onClick={() => restyle({ align })}>
-              {ALIGN_ICONS[align]}
-            </BarButton>
-          ))}
-          <BarSeparator />
-          <ChangeShape current={style.shape} onPick={(shape) => restyle(kindChange(style, shape))} />
-          <BarSeparator />
-          <DeleteButton onClick={() => remove(item.id)} />
-        </BarRow>
+        {compact ? (
+          <BarRow>
+            <BarGroup label="Fill">
+              <BarRow>{fills}</BarRow>
+            </BarGroup>
+            <BarGroup label="Stroke">
+              <BarRow>{strokes}</BarRow>
+              <BarRow>{lines}</BarRow>
+            </BarGroup>
+            <BarGroup label="Text">
+              <BarRow>{words}</BarRow>
+            </BarGroup>
+            {kindAndDelete}
+          </BarRow>
+        ) : (
+          <>
+            <BarRow>
+              <BarLabel>Fill</BarLabel>
+              {fills}
+            </BarRow>
+            <BarRow>
+              <BarLabel>Stroke</BarLabel>
+              {strokes}
+            </BarRow>
+            <BarRow>
+              {lines}
+              <BarSeparator />
+              <BarLabel>Text</BarLabel>
+              {words}
+              {kindAndDelete}
+            </BarRow>
+          </>
+        )}
       </ItemStyleBar>
       <ShapeBody style={style} width={w} height={h} section={(index) => (editing && typingIn === index ? editor : undefined)}>
         {editing && typingIn === 'text' ? editor : <ShapeText style={style} />}

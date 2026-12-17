@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { BoardItem } from '@agent-board/daemon/protocol';
-import { centreOf, drag, settledBox, withDaemon } from './board-helpers.ts';
+import { centreOf, drag, onTop, settledBox, withDaemon } from './board-helpers.ts';
 import { test, connectedDaemonPid, launchApp, newShell, removeDataDir, stopDaemon, tempDataDir } from './launch.ts';
 
 /** The one item's angle, as the daemon has stored it. */
@@ -167,6 +167,49 @@ test('the handle under a selection of several turns each item in it about its ow
     // One undo puts both back.
     await window.keyboard.press('ControlOrMeta+z');
     await expect.poll(turned).toEqual(before.map(({ x, y }) => ({ rotation: 0, x, y })));
+  } finally {
+    await app.close();
+    await stopDaemon(dataDir);
+    await removeDataDir(dataDir);
+  }
+});
+
+test("a picked shape's handles are over the notes beside it and work there, while the shape stays under them", async () => {
+  const dataDir = tempDataDir();
+  const app = await launchApp(dataDir);
+  try {
+    const window = await app.firstWindow();
+    await connectedDaemonPid(window);
+    // One note over the shape's right side and corner, and one just under it, over where its rotate handle hangs.
+    await withDaemon(dataDir, async (client) => {
+      const look = { fill: '#ffffff', stroke: '#2b2a27', strokeWidth: 2.5, dashed: false, text: 'Shop', textSize: 'body', bold: true, textColor: '#2b2a27' };
+      await client.call('item.create', { kind: 'shape', zoneId: null, x: 400, y: 160, width: 200, height: 160, data: { shape: 'rectangle', ...look } });
+      await client.call('item.create', { kind: 'sticky', zoneId: null, x: 580, y: 200, width: 180, height: 180, data: { text: 'beside', color: '#fff3a3' } });
+      await client.call('item.create', { kind: 'sticky', zoneId: null, x: 380, y: 330, width: 180, height: 180, data: { text: 'under', color: '#fff3a3' } });
+    });
+    const shape = window.getByTestId('shape');
+    const beside = window.getByTestId('sticky').filter({ hasText: 'beside' });
+    await expect(window.getByTestId('sticky')).toHaveCount(2);
+    await shape.click({ position: { x: 60, y: 40 } });
+
+    const turn = window.getByTestId('rotate-handle');
+    const corner = window.locator('.react-flow__resize-control.handle.bottom.right');
+    await expect(turn).toBeVisible();
+    await settledBox(turn);
+    expect(await onTop(turn)).toBe(true);
+    expect(await onTop(corner)).toBe(true);
+    // Picked, the shape is still under the note that overlaps it.
+    const over = (await beside.boundingBox())!;
+    expect(await beside.evaluate((note, [x, y]) => note.contains(document.elementFromPoint(x!, y!)), [over.x + 8, over.y + 40])).toBe(true);
+
+    const stored = async () => ((await withDaemon(dataDir, (client) => client.call('item.list'))) as BoardItem[]).find(({ kind }) => kind === 'shape')!;
+    const from = centreOf(await settledBox(corner));
+    await drag(window, from, { x: from.x + 40, y: from.y + 30 }, { hold: 'ControlOrMeta' });
+    await expect.poll(async () => (await stored()).width).toBeGreaterThan(220);
+    // Turned by its handle about its own centre, it has its resize handles no more.
+    await turnTo(window, shape, 90);
+    await expect.poll(async () => (await stored()).rotation).toBeCloseTo(-90, 0);
+    await expect(corner).toBeHidden();
   } finally {
     await app.close();
     await stopDaemon(dataDir);

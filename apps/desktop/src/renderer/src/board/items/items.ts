@@ -162,6 +162,8 @@ export interface ItemActions {
   remove(id: string, options?: { abandoned?: boolean }): void;
   /** Opens a link from the item in the browser. */
   openLink(url: string): void;
+  /** `update` only draws a change here and saves nothing, so a shape fits its text in every window, not just the one in front. */
+  drawsOnly?: boolean;
 }
 
 /**

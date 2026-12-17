@@ -32,7 +32,12 @@ export function SampleBoard({ onLeave }: { onLeave(): void }) {
       <div className="sample-board-zones">
         {ZONES.map((zone) => (
           <section key={zone.name} className="sample-zone" style={{ '--zone-color': zone.color } as CSSProperties} aria-label={zone.name}>
-            <span className="sample-zone-tab">{zone.name}</span>
+            <div className="zone-tab-strip">
+              <div className="zone-tab">
+                <span className="zone-tab-dot" />
+                <span className="zone-tab-name">{zone.name}</span>
+              </div>
+            </div>
             <div className="sample-zone-tiles">
               {zone.states.map((state) => {
                 const agent = galleryAgent(state);

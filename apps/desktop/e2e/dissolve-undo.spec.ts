@@ -93,7 +93,7 @@ test('undoing a delete brings back an agent tile, the default repo and the conne
     await addEmptyZone(page, 'G1');
     const [made] = await zones(page);
     await page.evaluate(({ id, path }) => window.agentBoard.zones.setDefaultRepo(id, path), { id: made!.id, path: repo });
-    // With a default repo, New agent's Repo field has it filled in already.
+    // With a default repo, New agent's repo chip has it filled in already.
     await zoneNamed(page, 'G1').getByRole('button', { name: 'New agent' }).click();
     await page.getByRole('dialog', { name: 'New agent' }).getByRole('button', { name: 'Start' }).click();
     await expect(tile(page)).toHaveCount(1);

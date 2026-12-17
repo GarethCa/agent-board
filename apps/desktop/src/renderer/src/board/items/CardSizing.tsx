@@ -1,8 +1,8 @@
 // What a queue and a steps card share to be sized by the user: the handles round it, and a fade on a list that
 // scrolls past its edge.
 import { useCallback, useRef, type CSSProperties, type ReactNode } from 'react';
-import { NodeResizer } from '@xyflow/react';
 import type { CardSize } from '@agent-board/daemon/protocol';
+import { ItemResizer } from './ItemHandles';
 import { fadeEdges, foldedBounds, pictureScale, wholeRowsHeight } from './card-size';
 
 interface CardResizerProps {
@@ -24,7 +24,7 @@ interface CardResizerProps {
 export function CardResizer({ visible, least, picture, onResizeStart, onResize, onResized }: CardResizerProps) {
   const bounds = picture === undefined ? { least, most: undefined } : foldedBounds(picture);
   return (
-    <NodeResizer
+    <ItemResizer
       isVisible={visible}
       color="var(--sticky-resizer)"
       keepAspectRatio={picture !== undefined}

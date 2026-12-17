@@ -87,6 +87,10 @@ async function agentDaemon(
     personOnlyPermissions?: boolean;
     /** How long after answers are sent to Claude's dialog the daemon waits for its call to run. */
     dialogTakeMs?: number;
+    /** The plan usage its fake Codex writes to its rollout as a turn ends, and as a limit stops one. */
+    codexRateLimits?: Record<string, unknown>;
+    /** Who its fake Codex says answers its approvals: the user by default. */
+    codexApprovalsReviewer?: 'user' | 'auto_review';
     /** The keychain it keeps credentials and launch settings in: an empty one in memory by default. */
     credentials?: CredentialStore;
   } = {},
@@ -121,6 +125,8 @@ async function agentDaemon(
       questionsKeepDialog: options.questionsKeepDialog,
       questionsDropAnswers: options.questionsDropAnswers,
       personOnlyPermissions: options.personOnlyPermissions,
+      codexRateLimits: options.codexRateLimits,
+      codexApprovalsReviewer: options.codexApprovalsReviewer,
     }),
     permissionHoldMs: options.permissionHoldMs,
     dialogTakeMs: options.dialogTakeMs,
@@ -3278,6 +3284,77 @@ describe('Codex agents', () => {
     expect(start).toMatchObject({ sessionId: agent.sessionId, payload: { cwd: agent.cwd, model: expect.any(String) } });
   });
 
+  it("marks a Codex agent whose plan's limit ended its turn rate-limited, and shows the usage it read", async () => {
+    const { client, recorder } = await agentDaemon('rate-limit');
+    const zone = await addZone(client, tempRepo());
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Go', ...SIZE });
+
+    await untilState(recorder, agent.sessionId, 'rate-limited');
+
+    expect(await client.call('usage.get', undefined)).toMatchObject({ harnesses: [{ harness: 'codex', windows: [{ minutes: 300, usedPercent: 100 }], stale: false }] });
+    expect(recorder.events.some((event) => event.type === 'hook' && event.event === 'Stop')).toBe(false);
+  });
+
+  it("marks a Codex agent rate-limited once its turn ends, when its last reply reached the plan's limit", async () => {
+    const resets_at = Math.round(Date.now() / 1000) + 3600;
+    const { client, recorder } = await agentDaemon('output', {
+      codexRateLimits: { limit_id: 'codex', primary: { used_percent: 100, window_minutes: 300, resets_at }, secondary: null, rate_limit_reached_type: 'rate_limit_reached' },
+    });
+    const zone = await addZone(client, tempRepo());
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Go', ...SIZE });
+
+    await untilState(recorder, agent.sessionId, 'rate-limited');
+
+    // Its usage line after its tool's result says so too, mid-turn: the turn carries on to its `Stop`.
+    expect(statesOf(recorder.events, agent.sessionId)).toEqual(['starting', 'running', 'thinking', 'running', 'thinking', 'idle', 'rate-limited']);
+  });
+
+  it("leaves a Codex agent at its prompt when its last reply reached the plan's limit and credits pay for the next", async () => {
+    const resets_at = Math.round(Date.now() / 1000) + 3600;
+    const credits = { has_credits: true, unlimited: false, balance: '10' };
+    const { client, recorder } = await agentDaemon('output', {
+      codexRateLimits: { limit_id: 'codex', primary: { used_percent: 100, window_minutes: 300, resets_at }, secondary: null, credits, rate_limit_reached_type: 'rate_limit_reached' },
+    });
+    const zone = await addZone(client, tempRepo());
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Go', ...SIZE });
+
+    await untilState(recorder, agent.sessionId, 'idle');
+    await vi.waitFor(async () => expect(await client.call('usage.get', undefined)).toMatchObject({ harnesses: [{ harness: 'codex' }] }));
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    expect(statesOf(recorder.events, agent.sessionId)).not.toContain('rate-limited');
+  });
+
+  it("puts a Codex agent back at its prompt when the plan's limit resets", async () => {
+    const clock = createFakeClock(new Date());
+    const { client, recorder } = await agentDaemon('rate-limit', { clock });
+    const zone = await addZone(client, tempRepo());
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Go', ...SIZE });
+    await untilState(recorder, agent.sessionId, 'rate-limited');
+
+    // The fake's limit resets an hour on.
+    clock.advance(50 * 60_000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(statesOf(recorder.events, agent.sessionId).at(-1)).toBe('rate-limited');
+    clock.advance(11 * 60_000);
+    await untilState(recorder, agent.sessionId, 'idle');
+  });
+
+  it("shows a Codex agent's limit again once resumed after a daemon restart, until it resets", async () => {
+    const clock = createFakeClock(new Date());
+    const dataDir = tempDataDir();
+    const first = await agentDaemon('rate-limit', { clock, dataDir });
+    const zone = await addZone(first.client, tempRepo());
+    const agent = await first.client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Go', ...SIZE });
+    await untilState(first.recorder, agent.sessionId, 'rate-limited');
+    await first.daemon.stop();
+
+    const second = await agentDaemon('rate-limit', { clock, dataDir, home: first.home });
+    await second.client.call('agent.resume', { sessionId: agent.sessionId });
+    await untilState(second.recorder, agent.sessionId, 'rate-limited');
+    clock.advance(61 * 60_000);
+    await untilState(second.recorder, agent.sessionId, 'idle');
+  });
+
   it("keeps a Codex agent's task off its command line, typing it once its composer is up, before any message sent to it", async () => {
     const { client, recorder } = await agentDaemon('output');
     const zone = await addZone(client, tempRepo());
@@ -3412,8 +3489,94 @@ describe('Codex agents', () => {
     expect(recorder.screenText(agent.sessionId)).not.toContain('(y/n)');
   });
 
-  it('shows needs-permission until the user answers in the terminal once the hold lapses', async () => {
-    const { client, recorder } = await agentDaemon('permission', { permissionHoldMs: 300 });
+  describe('asking for permission past the short hold', () => {
+    /** A Codex agent asking to run a command, held for longer than `permissionHoldMs`, with what its rollout says came of it. */
+    const askingCodex = async (options: Parameters<typeof agentDaemon>[1] = {}) => {
+      const started = await agentDaemon('permission', { permissionHoldMs: 300, ...options });
+      const { client, recorder } = started;
+      const zone = await addZone(client, tempRepo());
+      const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Clean up', ...SIZE });
+      await client.call('session.attach', { sessionId: agent.sessionId });
+      const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 1);
+      const request = await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'PermissionRequest');
+      const rollout = request.payload.transcript_path as string;
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      return { ...started, sessionId: agent.sessionId, prompt: asking.permissions[0]!, ran: () => readFileSync(rollout, 'utf8').includes('exit_code=0') };
+    };
+
+    it('keeps the request in Needs you until it is answered, and carries on from an allow or a deny', async () => {
+      for (const [behavior, said, runs] of [['allow', 'Removed dist.', true], ['deny', 'Okay, I left dist alone.', false]] as const) {
+        const { client, recorder, sessionId, prompt, ran } = await askingCodex();
+        const [held] = await client.call('agent.list');
+        expect(held).toMatchObject({ state: 'needs-permission', permissions: [{ id: prompt.id, untilAnswered: true, asksInTerminal: false, heldUntil: expect.any(String) }] });
+        expect(recorder.screenText(sessionId)).not.toContain('(y/n)');
+        expect(ran()).toBe(false);
+
+        const answered = recorder.events.length;
+        await client.call('agent.decidePermission', { sessionId, requestId: prompt.id, behavior });
+        await recorder.waitForText(sessionId, said);
+        expect(await untilState(recorder, sessionId, 'idle', answered)).toMatchObject({ permissions: [] });
+        expect(ran()).toBe(runs);
+      }
+    });
+
+    it('asks in the terminal as soon as the user says to answer there, with nothing allowed', async () => {
+      const { client, recorder, sessionId, prompt, ran } = await askingCodex();
+      await client.call('agent.releasePermission', { sessionId, requestId: prompt.id });
+      await recorder.waitForText(sessionId, '(y/n)');
+      expect((await client.call('agent.list'))[0]).toMatchObject({ state: 'needs-permission', permissions: [{ id: prompt.id, heldUntil: null }] });
+      expect(ran()).toBe(false);
+      await client.call('session.write', { sessionId, data: 'n\r' });
+      await recorder.waitForText(sessionId, 'Okay, I left dist alone.');
+      expect(ran()).toBe(false);
+    });
+
+    it('takes one answer: a second, the other way, is refused', async () => {
+      const { client, recorder, sessionId, prompt, ran } = await askingCodex();
+      await client.call('agent.decidePermission', { sessionId, requestId: prompt.id, behavior: 'deny' });
+      await expect(client.call('agent.decidePermission', { sessionId, requestId: prompt.id, behavior: 'allow' })).rejects.toThrow();
+      await recorder.waitForText(sessionId, 'Okay, I left dist alone.');
+      expect(ran()).toBe(false);
+    });
+
+    it('keeps the request through the app closing, for the app opened next to answer', async () => {
+      const { daemon, client, sessionId, prompt, ran } = await askingCodex();
+      client.close();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(ran()).toBe(false);
+
+      const next = await connectTestClient(daemon);
+      const recorder = recordEvents(next);
+      expect((await next.call('agent.list'))[0]).toMatchObject({ state: 'needs-permission', permissions: [{ id: prompt.id, untilAnswered: true, heldUntil: prompt.heldUntil }] });
+      await next.call('session.attach', { sessionId });
+      await next.call('agent.decidePermission', { sessionId, requestId: prompt.id, behavior: 'deny' });
+      await recorder.waitForText(sessionId, 'Okay, I left dist alone.');
+      expect(ran()).toBe(false);
+    });
+
+    it('allows nothing when its session is stopped, and drops the request', async () => {
+      const { client, recorder, sessionId, prompt, ran } = await askingCodex();
+      await client.call('session.kill', { sessionId });
+      await untilAgent(recorder, sessionId, (a) => a.permissions.length === 0);
+      await expect(client.call('agent.decidePermission', { sessionId, requestId: prompt.id, behavior: 'allow' })).rejects.toThrow();
+      expect(ran()).toBe(false);
+    });
+
+    it('allows nothing when the daemon stops, and is not left waiting by the daemon that comes next', async () => {
+      const dataDir = tempDataDir();
+      const { daemon, home, sessionId, prompt, ran } = await askingCodex({ dataDir });
+      await daemon.stop();
+      const { client } = await agentDaemon('permission', { dataDir, home });
+      const [agent] = await client.call('agent.list');
+      expect(agent!.permissions).toEqual([]);
+      expect(agent!.state).not.toBe('needs-permission');
+      await expect(client.call('agent.decidePermission', { sessionId, requestId: prompt.id, behavior: 'allow' })).rejects.toThrow();
+      expect(ran()).toBe(false);
+    });
+  });
+
+  it("asks in the terminal once the short hold lapses where Codex's own reviewer answers its approvals", async () => {
+    const { client, recorder } = await agentDaemon('permission', { permissionHoldMs: 300, codexApprovalsReviewer: 'auto_review' });
     const zone = await addZone(client, tempRepo());
     const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Clean up', ...SIZE });
     await client.call('session.attach', { sessionId: agent.sessionId });

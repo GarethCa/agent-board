@@ -12,6 +12,12 @@ describe('rowOrder', () => {
     expect(keys(rowOrder(mixed, undefined))).toEqual(['board', 'chat', 'builder', 'zsh']);
   });
 
+  it("puts a huddle's whiteboards after its agents and before its shells, one just made too", () => {
+    const board = [tab('board', 'view'), tab('whiteboard:1', 'view'), tab('chat'), tab('zsh', 'shell')];
+    expect(keys(rowOrder(board, undefined))).toEqual(['board', 'chat', 'whiteboard:1', 'zsh']);
+    expect(keys(rowOrder(board, ['chat', 'board', 'zsh']))).toEqual(['chat', 'whiteboard:1', 'board', 'zsh']);
+  });
+
   it('keeps the order the tabs were dragged into', () => {
     expect(keys(rowOrder(row, ['reviewer', 'board', 'zsh', 'chat', 'builder']))).toEqual(['reviewer', 'board', 'zsh', 'chat', 'builder']);
   });

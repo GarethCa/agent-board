@@ -14,6 +14,7 @@ import {
   planPending,
   type ExternalSession,
   type Shell,
+  type Whiteboard,
 } from '@agent-board/daemon/protocol';
 import { paneIds } from '@agent-board/daemon/pane-layout';
 import { gateBadge, inRepoCheckout, shortCommit } from '@agent-board/daemon/gate-rules';
@@ -42,6 +43,8 @@ import { JobTicket, useHeldJobs } from './items/taken-jobs';
 import { useJobDropOver } from './items/queue-board';
 import { HandoffsContext } from './flow-edges';
 import { PlusChip, type PlusItem } from './PlusChip';
+import { chipOpens } from '../whiteboard/whiteboard-adds';
+import { useHuddleWhiteboards, WhiteboardChip, WhiteboardStoreContext } from '../whiteboard/whiteboards';
 import { badgeLine, EXTRA_FOLD_RANK, foldRanking, isStarting, setupText, tileFooter } from './tile-footer';
 import { useFooterFold } from './use-footer-fold';
 import { STATE_LABELS, TILE_STATE_LABELS } from '../states';
@@ -131,7 +134,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const crewView = useContext(CrewViewContext);
   const chip = from !== undefined && !crewView.framed.has(agent.sessionId);
   const tileActions = useContext(TileActionsContext);
-  const { expand, deleteAgent, openLink, openPullRequest, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered, restartAgent, wakeAgent, rename, openReview, openGate, openPlan, openDoc, retryAgentStart, continueOnCredits, readWatches } =
+  const { expand, deleteAgent, openLink, openPullRequest, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered, restartAgent, wakeAgent, rename, openReview, openGate, openPlan, openDoc, openWhiteboard, retryAgentStart, continueOnCredits, readWatches } =
     tileActions;
   const commands = useBoardCommands();
   const gate = useGateRun(agent.sessionId);
@@ -146,6 +149,8 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   // A starting reviewer has no room for a subtitle row, so its marker leads its name ("Review · r1 · Rework the…"), where a
   // long name's clamp can't cut it off.
   // A huddle's chat named after its issue alone shows the issue's title, its id leading its about line.
+  const whiteboardStore = useContext(WhiteboardStoreContext);
+  const whiteboards = useHuddleWhiteboards(helpers === undefined ? undefined : agent.sessionId);
   const head = helpers === undefined ? undefined : huddleHead(agent);
   const split = agent.reviewOf === null ? { name: head?.name ?? agent.name } : splitReviewerName(agent.name);
   const shownName = starting && split.subtitle !== undefined ? { name: `${split.subtitle} · ${split.name}` } : split;
@@ -299,6 +304,16 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
           {queued}
         </Chip>
       ),
+    });
+  }
+  if (!starting && whiteboards.length > 0) {
+    const [{ title }] = whiteboards as [Whiteboard];
+    extras.push({
+      key: 'whiteboards',
+      open: () => openWhiteboard(agent, chipOpens(whiteboards, whiteboardStore.writing)!.id),
+      rank: EXTRA_FOLD_RANK.whiteboards,
+      line: whiteboards.length === 1 ? `Whiteboard: ${title}` : `${whiteboards.length} whiteboards`,
+      chip: <WhiteboardChip key="whiteboards" list={whiteboards} open={(whiteboard) => openWhiteboard(agent, whiteboard)} foldRank={EXTRA_FOLD_RANK.whiteboards} />,
     });
   }
   const waiting = messagesWaitingChip(agent, waitNow);
@@ -533,6 +548,12 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
               )}
               <span ref={fitted} className="hybrid-tile-body hybrid-tile-ask" data-testid="tile-ask" data-question={ask.question} title={ask.title ?? ask.text}>
                 <span className="hybrid-tile-text">
+                  {ask.where !== undefined && (
+                    <>
+                      {ask.where}
+                      <br />
+                    </>
+                  )}
                   {ask.tool !== undefined && <strong>{ask.tool} </strong>}
                   {ask.text}
                 </span>

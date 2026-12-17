@@ -132,6 +132,13 @@ export interface FakeHarnessEnvOptions {
    */
   rateLimits?: Record<string, unknown>;
   /**
+   * The plan usage Codex writes in its rollout as each turn ends, as the `rate_limits` of a `token_count` event. None by
+   * default, and then only a turn its usage limit stops writes one.
+   */
+  codexRateLimits?: Record<string, unknown>;
+  /** Who Codex says answers its approvals, on each turn of its rollout: the user by default, or its own reviewer. */
+  codexApprovalsReviewer?: 'user' | 'auto_review';
+  /**
    * Show Claude's folder-trust screen as the session starts, firing no hook until it is answered, as Claude does in a
    * folder it has never opened; with `late-start`, its `SessionStart` only comes as the first keys are typed at the
    * prompt it draws then, landing before the Enter after them; with `slow-prompt`, a line of its own shows for a second
@@ -215,6 +222,8 @@ export function fakeHarnessEnv(options: FakeHarnessEnvOptions): NodeJS.ProcessEn
     FAKE_HARNESS_QUEUE_MID_TURN: options.queueMidTurn ? '1' : '0',
     FAKE_HARNESS_JOIN_QUEUED_MS: String(options.joinQueuedMs ?? 0),
     FAKE_HARNESS_RATE_LIMITS: options.rateLimits === undefined ? '' : JSON.stringify(options.rateLimits),
+    FAKE_HARNESS_CODEX_RATE_LIMITS: options.codexRateLimits === undefined ? '' : JSON.stringify(options.codexRateLimits),
+    FAKE_HARNESS_CODEX_APPROVALS_REVIEWER: options.codexApprovalsReviewer ?? '',
     FAKE_HARNESS_FULLSCREEN: options.fullscreen ? '1' : '0',
     FAKE_HARNESS_BACKLOG_LINES: String(options.backlogLines ?? 0),
     FAKE_HARNESS_WRITE_ON_STOP: options.writeOnStop ?? '',

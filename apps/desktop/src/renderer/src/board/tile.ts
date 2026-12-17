@@ -181,7 +181,7 @@ export interface TileActions {
    */
   wakeAgent(agent: Agent): Promise<void>;
   /**
-   * Wake fresh: wakes the frozen agent in a new conversation in the same tile, worktree and branch, once; its clock's
+   * Wake in a new conversation: wakes the frozen agent in a new conversation in the same tile, worktree and branch, once; its clock's
    * setting stays as it was. Settles once it has (or failing that, said why).
    */
   wakeFresh(agent: Agent): Promise<void>;
@@ -197,6 +197,8 @@ export interface TileActions {
   setNewAgentsOn(sessionId: string, on: NewAgentsOn): void;
   /** Opens the implementer's session window on its Review tab. */
   openReview(implementer: string): void;
+  /** Opens the huddle of `chat` on the tab of one of its whiteboards. */
+  openWhiteboard(chat: Agent, whiteboard: string): void;
   /**
    * Opens the agent's session window on one of its terminal tabs, by id, or on a new shell tab where it
    * started when `tab` is undefined.
@@ -286,6 +288,7 @@ export const NO_TILE_ACTIONS: TileActions = {
   setHuddleChat: () => {},
   setNewAgentsOn: () => {},
   openReview: () => {},
+  openWhiteboard: () => {},
   openTab: () => {},
   openGate: () => {},
   openPlan: () => {},

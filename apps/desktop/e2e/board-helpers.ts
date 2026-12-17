@@ -38,7 +38,9 @@ export type Rect = { x: number; y: number; width: number; height: number };
 /** A node's rect on the board, unscaled by the zoom: where React Flow draws it. */
 export const nodeRect = (node: Locator): Promise<Rect> =>
   node.evaluate((element) => {
-    const [x, y] = (element as HTMLElement).style.transform.match(/-?[\d.]+/g)!.map(Number);
+    const { transform, left, top } = (element as HTMLElement).style;
+    // A zone is placed by `left` and `top`, the rest by a transform.
+    const [x, y] = (transform === 'none' ? [left, top] : transform.match(/-?[\d.]+/g)!).map(parseFloat);
     return { x: x!, y: y!, width: (element as HTMLElement).offsetWidth, height: (element as HTMLElement).offsetHeight };
   });
 
@@ -55,6 +57,13 @@ export async function settledBox(locator: Locator): Promise<Box> {
     .toBe(true);
   return JSON.parse(last);
 }
+
+/** Whether the element is what a press on its middle lands on: nothing beside it is drawn over it there. */
+export const onTop = (locator: Locator): Promise<boolean> =>
+  locator.evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  });
 
 export const centreOf = (box: Box): Point => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 
@@ -167,4 +176,17 @@ export const emptyFoot = (body: Locator) => (): Promise<number> =>
     const own = element.offsetHeight;
     element.style.flex = '';
     return room - own;
+  });
+
+/** Whether two boxes cover any of the same place. */
+export const overlap = (one: Box, other: Box): boolean =>
+  one.x < other.x + other.width && one.x + one.width > other.x && one.y < other.y + other.height && one.y + one.height > other.y;
+
+/** Where an element's words are, which may be less than all of it. */
+export const wordsBox = (element: Locator): Promise<Box> =>
+  element.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const { x, y, width, height } = range.getBoundingClientRect();
+    return { x, y, width, height };
   });

@@ -173,7 +173,7 @@ describe('setStepLine', () => {
   });
 });
 
-describe('an agent rule', () => {
+describe('a quick agent', () => {
   it('sets its question, model and caps, dropping one set back to its default', () => {
     expect(withQuickAgent({ question: 'Is it small?' }, { question: 'Is it tiny?' })).toEqual({ question: 'Is it tiny?' });
     expect(withQuickAgent({ question: 'q' }, { model: 'sonnet', maxCost: 0.05, timeoutSeconds: 30 })).toEqual({ question: 'q', model: 'sonnet', maxCost: 0.05, timeoutSeconds: 30 });

@@ -1,5 +1,5 @@
 // The board's keys: which single keys are shortcuts, and where on the page a key or click belongs to something else.
-import type { PointerMode } from '../chrome/CreateToolbar';
+import type { PointerMode } from '../chrome/toolbar-parts';
 import { centreOf, type Point, type Rect } from '../geometry';
 import { pressed, type KeyId } from '../keys/registry';
 import type { ArmedTool } from './ToolOverlay';

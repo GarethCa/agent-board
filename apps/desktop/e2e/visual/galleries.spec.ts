@@ -386,33 +386,35 @@ for (const { theme, suffix } of THEMES) {
   }
 }
 
-// A flow board being edited: its toolbar, a change that wasn't saved shown on the step it is about, and a draft an agent
-// made, with what it assumed and Keep and Discard.
+// A flow board being edited, in both designs: its toolbar, a change that wasn't saved shown on the step it is about, and a
+// draft an agent made, with what it assumed and Keep and Discard.
 for (const { theme, suffix } of THEMES) {
-  const shot = `flow-board-edit${suffix}`;
-  test(`a flow board being edited, with a draft to keep: the flow board edit gallery, ${theme}`, async () => {
-    needsBaselines(shot);
-    const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('flow-board-edit-gallery'));
-    try {
-      const gallery = window.getByTestId('flow-board-edit-gallery');
-      await gallery.scrollIntoViewIfNeeded();
-      await expect(gallery.getByTestId('flow-board-lane')).toHaveCount(2);
-      await expect(gallery.getByTestId('flow-board-draft')).toBeVisible();
-      await expect(gallery.getByRole('alert')).toHaveCount(1);
-      await pinFonts(window);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-    } finally {
-      await app.close();
-      await removeDataDir(dataDir);
-    }
-  });
+  for (const design of ['classic', 'simplified'] as const) {
+    const shot = `flow-board-edit${design === 'simplified' ? '-simplified' : ''}${suffix}`;
+    test(`a flow board being edited, with a draft to keep: the flow board edit gallery, ${design}, ${theme}`, async () => {
+      needsBaselines(shot);
+      const dataDir = tempDataDir();
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('flow-board-edit-gallery'));
+      try {
+        const gallery = window.getByTestId('flow-board-edit-gallery');
+        await gallery.scrollIntoViewIfNeeded();
+        await expect(gallery.getByTestId('flow-board-lane')).toHaveCount(2);
+        await expect(gallery.getByTestId('flow-board-draft')).toBeVisible();
+        await expect(gallery.getByRole('alert')).toHaveCount(1);
+        await pinFonts(window);
+        await ignorePointer(window);
+        await settle(window);
+        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+      } finally {
+        await app.close();
+        await removeDataDir(dataDir);
+      }
+    });
+  }
 }
 
 // A flow step opened in its sheet, one shot for each kind: a limit with who runs and who waits, a router's rows, a
-// rule's tests with its replay, and an agent rule's question with its last answers.
+// rule's tests with its replay, and a quick agent's question with its last answers.
 const SHEET_SHOTS = [
   { kind: 'limit', shown: 'Payments webhook timing out' },
   { kind: 'router', shown: 'Destinations' },

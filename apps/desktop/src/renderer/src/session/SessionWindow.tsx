@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDownToLine, Maximize2, Minimize2, Pin, SquareArrowDownLeft, Trash2, X } from 'lucide-react';
 import { BackToTileButton } from '../board/BackToTile';
 import { pressed } from '../keys/registry';
-import { Button, IconButton, PopOutButton } from '../ui';
+import { Button, IconButton, PopOutButton, type MenuEntry } from '../ui';
 import { MoreMenu } from '../board/MoreMenu';
 import { WindowHead } from './WindowHead';
 import { useViewSettingsLoaded } from '../board/view-settings';
@@ -49,13 +49,20 @@ interface SessionWindowProps {
 /**
  * The window that shows a shell tile's panes, a window of joined tabs, or a session not yet listed, on the board or
  * popped out; an agent's is its view's (`AgentSessionWindow`). A header with its name and folder, and its window
- * buttons; its details on the left; its terminal, dark. On the board it has labelled Minimise and Pop out buttons, then
- * – back to its tile; popped out, its header holds the OS window's traffic lights on macOS and Back to board. Closing
+ * buttons; its details on the left; its terminal, dark. On the board it has labelled Minimise and Pop out buttons, ⋯ with
+ * Delete in it, then – back to its tile; popped out, its header holds the OS window's traffic lights on macOS and Back to board. Closing
  * or minimising it detaches; the session keeps running.
  */
 export function SessionWindow(props: SessionWindowProps) {
   // Not drawn before the saved settings are read: it would draw with the defaults first, then change.
   return useViewSettingsLoaded() ? <SessionWindowShown {...props} /> : null;
+}
+
+/** What its ⋯ holds: on the board Delete, for a window of one session; in a window of its own Close window. */
+export function sessionWindowMenu({ kind, placement, onDelete, onClose }: { kind: WindowContent['kind']; onDelete?: (() => void) | undefined } & Pick<SessionWindowProps, 'placement' | 'onClose'>): MenuEntry[] {
+  if (placement === 'own-window') return [{ label: 'Close window', icon: <X />, onSelect: onClose }];
+  if (kind === 'tabs' || onDelete === undefined) return [];
+  return [{ label: kind === 'shell' ? 'Delete shell' : 'Delete agent', icon: <Trash2 />, danger: true, onSelect: onDelete }];
 }
 
 function SessionWindowShown({ content, title, placement, onClose, onDelete, onMinimise, pin, minimiseTip = 'Minimise to the dock; it keeps running', onPopOut, onPopIn, notice, nav, frame }: SessionWindowProps) {
@@ -69,6 +76,7 @@ function SessionWindowShown({ content, title, placement, onClose, onDelete, onMi
   // A shell's folder with its home written as `~`, as the details write it; its title keeps the full path.
   const where = shell === undefined ? undefined : tildify(shell.cwd, home);
   const placed = useWindowFrame(root, frame);
+  const menu = sessionWindowMenu({ kind: content.kind, placement, onDelete, onClose });
   useNavKeys(nav);
   // The header takes the focus (⌘J's way out) only with the extended keys on; off, a click on it leaves the focus as before.
   const extended = useExtendedShortcuts();
@@ -158,12 +166,8 @@ function SessionWindowShown({ content, title, placement, onClose, onDelete, onMi
             Back to board
           </Button>
         )}
-        {placement === 'board' && onDelete && (
-          <Button size="sm" variant="danger" icon={<Trash2 />} onClick={onDelete} aria-label="Delete session" tooltip="Delete it, asking first if it is running or has work to lose">
-            Delete
-          </Button>
-        )}
-        {placement === 'board' ? (
+        {menu.length > 0 && <MoreMenu entries={menu} size="sm" aria-label="More" />}
+        {placement === 'board' && (
           <BackToTileButton
             from={root}
             leave={onClose}
@@ -171,8 +175,6 @@ function SessionWindowShown({ content, title, placement, onClose, onDelete, onMi
             // A window of joined tabs has no one tile to go back to: it closes, and its tabs' tiles stay where they are.
             tooltip={content.kind === 'tabs' ? 'Close the window; its sessions keep running on their tiles' : undefined}
           />
-        ) : (
-          <MoreMenu entries={[{ label: 'Close window', icon: <X />, onSelect: onClose }]} size="sm" aria-label="More" />
         )}
       </WindowHead>
       <div className="session-window-view">

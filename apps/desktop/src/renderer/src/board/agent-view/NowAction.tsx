@@ -51,19 +51,19 @@ export function NowAction({ agent, placement, onMerge }: { agent: Agent; placeme
   return actions.map((action) =>
     action === 'stop' ? (
       <Button key={action} size="sm" icon={<Square />} loading={busy} onClick={() => stop.current()} tooltip={`Stop what it is doing now; it keeps its conversation  ${keyText('window.stopStep')}`}>
-        Stop
+        <span className="agent-popup-work-word">Stop</span>
       </Button>
     ) : action === 'pause' ? (
       <Button key={action} size="sm" icon={<Pause />} loading={busy} onClick={() => run('pause it', pause)} tooltip={PAUSE_HINT}>
-        Pause
+        <span className="agent-popup-work-word">Pause</span>
       </Button>
     ) : action === 'wake' ? (
       <Button key={action} size="sm" icon={<Play />} loading={busy} onClick={() => run('wake it', wake)} tooltip={wakeWords?.hint}>
-        {wakeWords?.label ?? 'Wake'}
+        <span className="agent-popup-work-word">{wakeWords?.label ?? 'Wake'}</span>
       </Button>
     ) : (
-      <Button key={action} size="sm" variant="primary" icon={<GitMerge />} data-testid="agent-popup-merge" title="Open its pull request, to merge it there" onClick={onMerge}>
-        Merge
+      <Button key={action} size="sm" variant="primary" className="agent-popup-merge" icon={<GitMerge />} data-testid="agent-popup-merge" title="Open its pull request, to merge it there" onClick={onMerge}>
+        <span className="agent-popup-work-word">Merge</span>
       </Button>
     ),
   );

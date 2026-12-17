@@ -1,7 +1,7 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdirSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, launch, listFinishedTurns, sessionWindow, spawnAgent, tile, tileAction, TURN_MS } from '../agent-helpers.ts';
+import { agents, CHAT_LOOKS, ENVELOPE, launch, listFinishedTurns, pickChatLook, sessionWindow, spawnAgent, tile, tileAction, transcriptIn, TURN_MS } from '../agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from '../launch.ts';
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
@@ -10,6 +10,9 @@ import { SHOT, needsBaselines, PACK_SHOTS, pinChatTimes, scrolledToEnd } from '.
 import { showTileParts } from '../settings-helpers.ts';
 
 test.use({ viewport: null });
+
+/** A look's name as its shots' files say it. */
+const slugOf = (look: string) => look.toLowerCase().replace(' ', '-');
 
 /** The state pill in the session window's header. */
 function headerPill(page: Page) {
@@ -25,6 +28,24 @@ async function headerShows(page: Page, state: string, label: string): Promise<vo
   const pill = headerPill(page);
   await expect(pill).toHaveAttribute('data-state', state, { timeout: TURN_MS });
   await expect(pill.locator('.ui-pill-label')).toHaveText(label);
+}
+
+/**
+ * Takes the keyboard off the session window's View button, which has it once its menu has closed: its ring, its tooltip
+ * and the header's Expand all would be in the shot. The button gets it a moment after the menu has gone, so this waits
+ * for that first: a blur before it does nothing.
+ */
+async function leaveView(page: Page): Promise<void> {
+  const view = sessionWindow(page).getByRole('button', { name: 'View', exact: true });
+  await expect(view).toBeFocused();
+  await view.blur();
+  await expect(view).not.toBeFocused();
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+}
+
+/** Hides the session window's chat scrollbar, which shows for a moment after a scroll and then fades: a shot could catch it or not. */
+async function hideChatScrollbar(page: Page): Promise<void> {
+  await page.addStyleTag({ content: '.session-chat-view .chat-view { scrollbar-width: none; }' });
 }
 
 for (const { theme, scheme } of [{ theme: 'light', scheme: 'light' }, { theme: 'dark', scheme: 'dark' }, ...PACK_SHOTS] as const) {
@@ -61,6 +82,8 @@ for (const { theme, scheme } of [{ theme: 'light', scheme: 'light' }, { theme: '
       await headerShows(window, 'waiting', 'waiting for you');
       await pinRandomText(window);
       await pinChatTimes(window);
+      // Off the header, which shows the chat's Expand all while the pointer is on it.
+      await window.mouse.move(2, 2);
       await ignorePointer(window);
       await settle(window);
       await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shot}.png`, SHOT);
@@ -72,10 +95,10 @@ for (const { theme, scheme } of [{ theme: 'light', scheme: 'light' }, { theme: '
   });
 }
 
-for (const style of ['Cards', 'Timeline', 'Status line'] as const) {
+for (const look of CHAT_LOOKS) {
   for (const theme of ['light', 'dark'] as const) {
-    test(`the chat's states as ${style.toLowerCase()} in the ${theme} theme, in a session window and in the Captain's panel`, async () => {
-      const slug = style.toLowerCase().replace(' ', '-');
+    test(`the chat's states in the ${look} look in the ${theme} theme, in a session window and in the Captain's panel`, async () => {
+      const slug = slugOf(look);
       const prefix = theme === 'light' ? '' : 'dark-';
       const shots = [`${prefix}chat-states-${slug}`, `${prefix}chat-states-${slug}-panel`];
       needsBaselines(...shots);
@@ -88,13 +111,15 @@ for (const style of ['Cards', 'Timeline', 'Status line'] as const) {
         await window.setViewportSize(VIEWPORT);
         await window.emulateMedia({ colorScheme: theme });
         await pinFonts(window);
+        await hideChatScrollbar(window);
         await pickFolderNext(app, repo);
         await browseForZone(window);
         // Thinking and a subagent, then a held permission prompt: most of the states, done and live.
         await spawnAgent(window, 'monorepo', 'Think, then send a subagent');
         await tile(window).dblclick();
         await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
-        await sessionWindow(window).getByRole('group', { name: 'Chat style' }).getByRole('button', { name: style }).click();
+        await pickChatLook(sessionWindow(window), look);
+        await leaveView(window);
         const chat = sessionWindow(window).getByTestId('chat-frame');
         await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
         const box = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
@@ -102,7 +127,7 @@ for (const style of ['Cards', 'Timeline', 'Status line'] as const) {
         await box.press('Enter');
         await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'permission', { timeout: TURN_MS });
         await headerShows(window, 'needs-permission', 'needs permission');
-        // The pointer off the style button it pressed, so its tooltip, shown or not by the time of the shot, is not in it.
+        // The pointer off the View button it pressed, so its tooltip, shown or not by the time of the shot, is not in it.
         await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2);
         await pinRandomText(window);
         await pinChatTimes(window);
@@ -145,6 +170,95 @@ for (const style of ['Cards', 'Timeline', 'Status line'] as const) {
   }
 }
 
+test("a failed call opened in Document, the bar over a chat scrolled away from its prompt, and a plan in Side notes and Document", async () => {
+  const shots = ['chat-failed-document', 'chat-prompt-bar', 'chat-plan-side-notes', 'chat-plan-document'];
+  needsBaselines(...shots);
+  const { dir, repo, env } = scratch('orchestrate');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, FAKE_HARNESS_REPEAT: '1', AGENT_BOARD_APPEARANCE: 'light', SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+  try {
+    await listFinishedTurns(window);
+    await window.setViewportSize(VIEWPORT);
+    await window.emulateMedia({ colorScheme: 'light' });
+    await pinFonts(window);
+    await hideChatScrollbar(window);
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await spawnAgent(window, 'monorepo', 'Get ready');
+    await tile(window).dblclick();
+    const session = sessionWindow(window);
+    await session.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    const chat = session.getByTestId('chat-frame');
+    const live = chat.getByTestId('chat-live');
+    const box = session.getByRole('textbox', { name: 'Message to the agent' });
+    await expect(live).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
+    const shoot = async (name: string) => {
+      // The pointer off what it pressed last.
+      await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2);
+      await pinRandomText(window);
+      await pinChatTimes(window);
+      const restorePointer = await ignorePointer(window);
+      await settle(window);
+      await expect.soft(session).toHaveScreenshot(`${name}.png`, SHOT);
+      await restorePointer();
+    };
+
+    // A turn whose one call failed, written into the transcript: the fake agent's own calls all work.
+    const said = (id: string, content: object) => ({ ...ENVELOPE, type: 'assistant', message: { id, type: 'message', role: 'assistant', model: 'fake', content: [content], stop_reason: 'end_turn' } });
+    const heard = (content: unknown) => ({ ...ENVELOPE, type: 'user', message: { role: 'user', content } });
+    const turn = [
+      heard('Run the import again'),
+      said('msg_import', { type: 'tool_use', id: 'toolu_import', name: 'Bash', input: { command: 'pnpm import' } }),
+      heard([{ type: 'tool_result', tool_use_id: 'toolu_import', is_error: true, content: 'Exit code 1\nerror: the feed closed the connection after 812 rows' }]),
+      said('msg_after', { type: 'text', text: 'The import stopped part of the way: **the feed closed the connection** after 812 rows. Nothing was saved, so it is safe to run again.' }),
+    ];
+    appendFileSync(transcriptIn(join(dir, 'home'), 'Claude'), turn.map((line) => `${JSON.stringify(line)}\n`).join(''));
+    await expect(chat.getByTestId('chat-assistant').last()).toContainText('812 rows');
+    await pickChatLook(session, 'Document');
+    await leaveView(window);
+    const work = chat.getByTestId('chat-work').last();
+    await work.getByRole('button').first().click();
+    await work.getByTestId('chat-tool').filter({ hasText: 'pnpm import' }).getByTestId('chat-tool-line').click();
+    await expect(work).toContainText('error: the feed closed the connection');
+    await scrolledToEnd(chat.getByTestId('chat-view'));
+    await shoot('chat-failed-document');
+
+    // A prompt, and the chat scrolled away from it: the bar says what waits.
+    await pickChatLook(session, 'Column');
+    await leaveView(window);
+    await box.fill(Array.from({ length: 40 }, (_, line) => `Line ${line + 1} of it`).join('\n'));
+    await box.press('Enter');
+    await chat.getByTestId('chat-user').last().getByTestId('chat-user-more').click();
+    await expect(live).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
+    await box.fill('Ask permission');
+    await box.press('Enter');
+    await expect(live).toHaveAttribute('data-live', 'permission', { timeout: TURN_MS });
+    await headerShows(window, 'needs-permission', 'needs permission');
+    await chat.getByTestId('chat-view').evaluate((log) => log.scrollTo({ top: 0 }));
+    const bar = session.getByTestId('agent-blocked-banner');
+    await expect(bar).toContainText('Waiting on a permission prompt');
+    await shoot('chat-prompt-bar');
+    await bar.getByRole('button', { name: 'Show prompt' }).click();
+    await live.getByRole('button', { name: 'Deny Bash' }).click();
+    await expect(live).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
+
+    // A plan that waits on the user.
+    await box.fill('Plan: Cache the product pages');
+    await box.press('Enter');
+    await expect(live).toHaveAttribute('data-live', 'plan', { timeout: TURN_MS });
+    for (const look of ['Side notes', 'Document'] as const) {
+      await pickChatLook(session, look);
+      await leaveView(window);
+      await scrolledToEnd(chat.getByTestId('chat-view'));
+      await shoot(`chat-plan-${slugOf(look)}`);
+    }
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 /** What an agent's message says in the shots of it: long enough to fold in a narrow chat (the fake agent's input stops short of a kilobyte). */
 const HANDED_OFF = [
   'Review is back on the pull request. Two things to fix before merge: the draft-clear path skips the unsent check, and the e2e waits on a fixed timeout.',
@@ -179,20 +293,17 @@ async function showAgentMessage(app: ElectronApplication, window: Page, repo: st
   await headerShows(window, 'idle', 'waiting for you');
 }
 
-/** The chat styles shot, in the order they are shown. Cards is also shot narrow, folded, last, in the dark theme. */
-const AGENT_MESSAGE_STYLES = ['Cards', 'Timeline', 'Status line'] as const;
-
-// One scene per theme (the theme is set at launch) shows all of its shots: the two agents and the hand-off are set up once, then the chat style is switched.
+// One scene per theme (the theme is set at launch) shows all of its shots: the two agents and the hand-off are set up once, then the look is switched.
 for (const theme of ['light', 'dark'] as const) {
-  test(`an agent's message in the chat as cards, timeline and status line in the ${theme} theme${theme === 'dark' ? ', and folded in a narrow chat' : ''}`, async () => {
-    const shotOf = (style: string, narrow: boolean) =>
-      `${theme === 'light' ? '' : 'dark-'}chat-agent-message-${style.toLowerCase().replace(' ', '-')}${narrow ? '-folded' : ''}`;
-    // Past four lines it folds, shown in a chat narrow enough for the message to wrap that far.
+  test(`an agent's message in the chat in each look in the ${theme} theme, and folded in a narrow chat`, async () => {
+    const shotOf = (look: string, narrow: boolean) =>
+      `${theme === 'light' ? '' : 'dark-'}chat-agent-message-${slugOf(look)}${narrow ? '-folded' : ''}`;
+    // Past four lines it folds, shown last, in Column, in a chat narrow enough for the message to wrap that far.
     const shots = [
-      ...AGENT_MESSAGE_STYLES.map((style) => ({ style, narrow: false })),
-      ...(theme === 'dark' ? [{ style: 'Cards', narrow: true }] : []),
+      ...CHAT_LOOKS.map((look) => ({ look, narrow: false })),
+      { look: 'Column' as const, narrow: true },
     ];
-    needsBaselines(...shots.map(({ style, narrow }) => shotOf(style, narrow)));
+    needsBaselines(...shots.map(({ look, narrow }) => shotOf(look, narrow)));
     const { dir, repo, env } = scratch('output');
     const dataDir = tempDataDir();
     const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
@@ -201,16 +312,20 @@ for (const theme of ['light', 'dark'] as const) {
       await window.setViewportSize(VIEWPORT);
       await window.emulateMedia({ colorScheme: theme });
       await pinFonts(window);
+      await hideChatScrollbar(window);
       await showAgentMessage(app, window, repo);
-      for (const { style, narrow } of shots) {
-        await sessionWindow(window).getByRole('group', { name: 'Chat style' }).getByRole('button', { name: style }).click();
+      for (const { look, narrow } of shots) {
+        await pickChatLook(sessionWindow(window), look);
         await expect(sessionWindow(window).getByTestId('chat-frame').getByTestId('chat-agent-message')).toHaveCount(1);
+        await leaveView(window);
         if (narrow) await window.addStyleTag({ content: '.session-chat-view .chat-view { max-width: 440px; }' });
         await pinRandomText(window);
         await pinChatTimes(window);
+        // Off the header, which shows the chat's Expand all while the pointer is on it.
+        await window.mouse.move(2, 2);
         const restorePointer = await ignorePointer(window);
         await settle(window);
-        await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shotOf(style, narrow)}.png`, SHOT);
+        await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shotOf(look, narrow)}.png`, SHOT);
         await restorePointer();
       }
     } finally {
@@ -252,7 +367,6 @@ for (const theme of ['light', 'dark'] as const) {
       await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
       const chat = sessionWindow(window).getByTestId('chat-frame');
       await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
-      await sessionWindow(window).getByRole('group', { name: 'Chat style' }).getByRole('button', { name: 'Cards' }).click();
       await expect(chat.getByTestId('chat-agent-message')).toContainText('Clock · Master check-in');
       await expect(sessionWindow(window).getByText(/wakes (tomorrow )?09:00/).first()).toBeVisible();
       await pinRandomText(window);
@@ -267,6 +381,8 @@ for (const theme of ['light', 'dark'] as const) {
           node.data = node.data.replace(/item:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, 'item:00000000-0000-0000-0000-000000000000');
         }
       });
+      // Off the header, which shows the chat's Expand all while the pointer is on it.
+      await window.mouse.move(2, 2);
       const restorePointer = await ignorePointer(window);
       await settle(window);
       await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shot}.png`, SHOT);
@@ -279,7 +395,7 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-test("the dark theme: a review doc in its implementer's session window, then its chat with the chat's controls at the tab row's end, wide and narrow", async () => {
+test("the dark theme: a review doc in its implementer's session window, then its chat with the chat's controls in the header, wide and narrow", async () => {
   needsBaselines('dark-review-viewer', 'dark-review-tab-row', 'dark-review-tab-row-narrow');
   const { dir, repo, env } = scratch('review');
   const dataDir = tempDataDir();
@@ -321,18 +437,17 @@ test("the dark theme: a review doc in its implementer's session window, then its
     await expect.soft(window.locator('body')).toHaveScreenshot('dark-review-viewer.png', { ...SHOT, mask: [viewer.locator('.review-round-when')] });
     await restorePointer();
 
-    // The chat's controls sit at the chat's top, hidden with the chat on the Review tab, and not in the header or the tab row.
+    // The chat's controls are in the header, gone with the chat on the Review tab, and not in the tab row.
     const win = sessionWindow(window);
-    const chatTop = win.locator('.session-chat-top');
-    await expect(chatTop.getByRole('button', { name: 'Expand all' })).toBeHidden();
+    const controls = win.locator('.session-window-head .chat-controls');
+    await expect(controls).toHaveCount(0);
     await win.getByRole('tab', { name: 'Terminal' }).click();
     await win.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
-    await expect(chatTop.getByRole('group', { name: 'Chat style' })).toBeVisible();
-    await expect(chatTop.getByRole('button', { name: 'Expand all' })).toBeVisible();
-    await expect(chatTop.getByRole('button', { name: 'Collapse all' })).toBeVisible();
-    for (const elsewhere of [win.locator('.session-window-head'), win.getByRole('tablist')]) {
-      await expect(elsewhere.getByRole('button', { name: 'Expand all' })).toHaveCount(0);
-    }
+    await expect(controls.getByRole('button', { name: 'View', exact: true })).toBeVisible();
+    await expect(controls.getByRole('button', { name: 'Expand all' })).toBeVisible();
+    await expect(win.getByRole('tablist').getByRole('button', { name: 'Expand all' })).toHaveCount(0);
+    // Off the header, which shows more of its buttons while the pointer is on it.
+    await window.mouse.move(2, 2);
     await headerShows(window, 'idle', 'waiting for you');
     await pinRandomText(window);
     await pinChatTimes(window);
@@ -340,22 +455,41 @@ test("the dark theme: a review doc in its implementer's session window, then its
     await settle(window);
     // The tool row's and Done's run times are how long the fake agent took.
     await expect.soft(win).toHaveScreenshot('dark-review-tab-row.png', { ...SHOT, mask: [win.getByTestId('chat-tool-outcome'), win.getByTestId('chat-time')] });
-    // Narrow, 612 px wide inside its 24 px gutters: Expand all is still at the chat's top, and the tabs keep their words.
-    // Wide, the state pill's word is drawn whole; its label, not the pill, clips it once the pill gives way.
-    const stateWord = headerPill(window).locator('.ui-pill-label');
-    const clipped = () => stateWord.evaluate((el) => el.scrollWidth > el.clientWidth);
-    expect(await clipped()).toBe(false);
+    // Narrow, 612 px wide inside its 24 px gutters: the chat's controls are in ⋯ instead, and the tabs keep their words.
+    // Wide, the state pill's word is drawn whole.
+    expect(await headerPill(window).locator('.ui-pill-label').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false);
     await window.setViewportSize({ width: 660, height: VIEWPORT.height });
-    await expect(chatTop.getByRole('button', { name: 'Expand all' })).toBeVisible();
+    await expect(controls).toBeHidden();
     await expect(win.getByRole('tab', { name: /Review · round/ })).toBeVisible();
-    // The header still says whose it is: the state pill and the count give way first, and the name keeps its first
-    // few letters before its ellipsis.
+    // The header still says whose it is: the count goes first, and the name keeps at least its first few letters.
     const nameWidth = await win.locator('.session-window-head .session-window-name').evaluate((el) => el.getBoundingClientRect().width);
     expect(nameWidth).toBeGreaterThanOrEqual(48);
-    expect(await clipped()).toBe(true);
     await settle(window);
     await expect.soft(win).toHaveScreenshot('dark-review-tab-row-narrow.png', SHOT);
     await restorePointer();
+    await win.locator('.session-window-head').getByRole('button', { name: 'More', exact: true }).click();
+    await expect(window.getByRole('menuitem', { name: 'Chat view' })).toBeVisible();
+    await window.keyboard.press('Escape');
+
+    // However long the name and narrow the window, every button of the header is whole inside it, ⋯ and what closes it too.
+    const head = win.locator('.session-window-head');
+    // As long as a name may be, near enough: the field stops at 60 characters.
+    const longName = 'Make the checkout retry wait for the payment provider first';
+    await head.locator('.session-window-name').dblclick();
+    await window.keyboard.press('ControlOrMeta+a');
+    await window.keyboard.type(longName);
+    await window.keyboard.press('Enter');
+    await expect(head.locator('.session-window-name')).toHaveText(longName);
+    const outside = () =>
+      head.evaluate((el) => {
+        const right = el.getBoundingClientRect().right;
+        const shown = [...el.querySelectorAll('button')].filter((button) => button.getBoundingClientRect().width > 0);
+        return shown.filter((button) => button.getBoundingClientRect().right > right).map((button) => button.getAttribute('aria-label') ?? button.textContent);
+      });
+    for (const width of [VIEWPORT.width, 800, 660, 640]) {
+      await window.setViewportSize({ width, height: VIEWPORT.height });
+      await expect.poll(outside, { message: `${width}px wide` }).toEqual([]);
+    }
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -427,8 +561,8 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-test('first-run onboarding: each step, with nothing installed', async () => {
-  const shots = ['onboarding-welcome', 'onboarding-connect', 'onboarding-tour', 'onboarding-finish'];
+test('first-run onboarding: each step, with nothing installed, and the last in dark too', async () => {
+  const shots = ['onboarding-welcome', 'onboarding-connect', 'onboarding-tour', 'onboarding-finish', 'onboarding-finish-dark'];
   needsBaselines(...shots);
   const { dir, env } = scratch('output');
   // A bare PATH with an empty bin dir first: none of the CLIs is found, the same on every machine.
@@ -466,7 +600,19 @@ test('first-run onboarding: each step, with nothing installed', async () => {
     await step('onboarding-tour', () => expect(window.getByRole('dialog', { name: 'Your zones, agents and settings' })).toBeVisible(), () =>
       window.getByRole('button', { name: 'Skip tour' }).click(),
     );
-    await step('onboarding-finish', () => expect(window.getByRole('dialog', { name: 'You’re set up' })).toBeVisible(), async () => {});
+    const finish = window.getByRole('dialog', { name: 'You’re set up' });
+    await step('onboarding-finish', () => expect(finish).toBeVisible(), async () => {
+      await window.emulateMedia({ colorScheme: 'dark' });
+      await window.evaluate(() => globalThis.window.agentBoard.appearance.set({ mode: 'dark', theme: 'agent-board' }));
+    });
+    await step(
+      'onboarding-finish-dark',
+      async () => {
+        await expect(window.locator('html')).toHaveAttribute('data-theme', 'dark');
+        await expect(finish).toBeVisible();
+      },
+      async () => {},
+    );
   } finally {
     await removeDataDir(dataDir);
     rmSync(dir, { recursive: true, force: true });

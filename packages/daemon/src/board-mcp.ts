@@ -7,6 +7,7 @@ import { addSchedule, listSchedules, listTemplates, removeSchedule, removeTempla
 import { listSteps, newSteps, readStepsCard, stepsUpdate, stepWords, updateSteps, type StepsUpdate } from './steps-ops.ts';
 import { draftFlow, flowItems, flowLog, itemTrail, listFlows, setFlowNode, showFlow, testFire } from './intake-ops.ts';
 import { listQueues, newQueue, queueHistory, queueUpdate, readQueue, updateQueue, type QueueUpdate } from './queue-ops.ts';
+import { changeWhiteboard, isWhiteboardPlace, listWhiteboards, newWhiteboard, placeWhiteboard, readWhiteboard, undoWhiteboard, WHITEBOARD_KINDS_TEXT, WHITEBOARD_PLACES, whiteboardHistory } from './whiteboard-ops.ts';
 import { changeTodo, readTodos, remind } from './todo-ops.ts';
 import {
   addEdge,
@@ -23,6 +24,7 @@ import {
   draftPrefab,
   prefabView,
   startPrefab,
+  modelsInWords,
   usageView,
   presentPlan,
   readPlanSource,
@@ -170,7 +172,9 @@ import {
   HUDDLE_WATCH_MODES,
   type HuddleWatchChange,
   type HuddleWatchEvery,
+  FIXED_MODELS,
   HARNESSES,
+  type HarnessModels,
   isCrewSince,
   isWaitState,
   lineSplitter,
@@ -193,6 +197,9 @@ import {
   MCP_WAIT_SECONDS,
   WORK_CATEGORIES,
   type LaunchSettings,
+  MAX_WHITEBOARD_OPS,
+  MAX_WHITEBOARD_TITLE,
+  WHITEBOARD_ITEM_KINDS,
 } from './protocol.ts';
 import { NO_CATEGORY, parseWorkCategorySet } from './work-category.ts';
 import { handleRpcLine, RpcMethodError, type RpcHandlers } from './rpc.ts';
@@ -282,8 +289,9 @@ export const BOARD_MCP_TOOLS: Tool[] = [
   {
     name: 'usage',
     description:
-      "The plan's 5-hour and weekly usage (used, left, when each resets, when it was read, and whether it is stale), " +
-      "read from Claude agents' status lines, so no tokens are spent.",
+      "Each harness's plan usage: Claude's 5-hour and weekly windows, and the windows Codex's plan has (used, left, when " +
+      'each resets, when it was read, and whether it is stale), read from what Claude and Codex say as their agents run, ' +
+      'so no tokens are spent. A harness with no reading yet is left out.',
     inputSchema: NO_INPUT,
   },
   {
@@ -685,6 +693,82 @@ export const BOARD_MCP_TOOLS: Tool[] = [
     },
   },
   {
+    name: 'whiteboard_new',
+    description:
+      'Make a whiteboard: a sheet you, other agents and the user draw and write on together, such as a diagram, a plan or notes side by side. It is a new tab in your huddle, and with on_board also an object beside its tile on the board; if you are in no huddle, it goes on the board beside your tile.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', maxLength: MAX_WHITEBOARD_TITLE, description: 'What it is for, in a few words.' },
+        on_board: { type: 'boolean', description: 'Put it on the board too.' },
+      },
+      required: ['title'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'whiteboard_read',
+    description:
+      "Without whiteboard, list them all; with it, what is on it as text: each item's id, place, writer and words, and the number to give as seen when you write. " +
+      'A long one is cut, and says how to read on. With item, that item whole, with all its data; with history, who changed what, newest first, for undo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        whiteboard: { type: 'string', description: 'The whiteboard, by ref (whiteboard:3f2a91c0), title, or the ref of its object on the board.' },
+        all: { type: 'boolean', description: 'Without whiteboard: all of them, however many.' },
+        item: { type: 'string', description: "One item's id (its start will do), to read it whole." },
+        from: { type: 'integer', minimum: 1, description: 'The item to start from, as a cut answer says.' },
+        history: { type: 'boolean', description: 'Its changes, not what is on it.' },
+        before: { type: 'integer', minimum: 1, description: 'With history: the changes before this one.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'whiteboard_update',
+    description:
+      'Write on a whiteboard: give one of ops (steps done as one change, all or none), undo (a change to take back, whoever made it; what was changed since is left) or place ' +
+      '(a tab in your huddle, on the board beside your tile, or both). Others may write at the same time: to edit, remove or rename, give seen, the number your last read or change gave you. ' +
+      'An edit of words someone else has changed since is refused, an item someone else has changed since is not removed, and you are told what others did.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        whiteboard: { type: 'string', description: 'The whiteboard, by ref (whiteboard:3f2a91c0), title, or the ref of its object on the board.' },
+        seen: { type: 'integer', minimum: 0, description: 'With ops: the last change you have read.' },
+        ops: {
+          type: 'array',
+          maxItems: MAX_WHITEBOARD_OPS,
+          description:
+            'The steps. add needs kind, and makes one item: without x and y it goes below the rest, and without a size it takes its kind\'s; as names it for later steps. edit gives only what it changes. rename sets the title.',
+          items: {
+            type: 'object',
+            properties: {
+              op: { type: 'string', enum: ['add', 'edit', 'remove', 'rename'] },
+              kind: { type: 'string', enum: [...WHITEBOARD_ITEM_KINDS] },
+              id: { type: 'string', description: 'For edit and remove: the item, as reading it lists it.' },
+              as: { type: 'string', description: 'For add: a name for later steps, as a connector\'s end.' },
+              x: { type: 'number' },
+              y: { type: 'number' },
+              width: { type: 'number' },
+              height: { type: 'number' },
+              z: { type: 'number', description: 'Higher is in front.' },
+              rotation: { type: 'number', description: 'Degrees.' },
+              parent: { type: ['string', 'null'], description: 'The mermaid, markdown or code block a shape was made from.' },
+              data: { type: 'object', description: `By kind:\n${WHITEBOARD_KINDS_TEXT.replace('see below', 'only from your shell: `agent-board help whiteboard`')}` },
+              title: { type: 'string', maxLength: MAX_WHITEBOARD_TITLE, description: 'For rename.' },
+            },
+            required: ['op'],
+            additionalProperties: false,
+          },
+        },
+        undo: { type: 'integer', minimum: 1, description: "The change to take back: its number, as whiteboard_read's history lists it." },
+        place: { type: 'string', enum: [...WHITEBOARD_PLACES], description: 'Where it goes. One taken off both is kept for a while: this puts it back.' },
+      },
+      required: ['whiteboard'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'remind',
     description:
       "Add to-dos for the user to your to-do list, in your zone's top row (made by your first): things only they can do, such as " +
@@ -1037,11 +1121,11 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
           description: "A board, by id or name (case ignored): it starts in your zone if that is there, else the board's only zone; give `zone` if it has several.",
         },
         harness: { type: 'string', enum: [...HARNESSES] },
-        model: { type: 'string', description: "The harness's model (opus, sonnet, haiku; gpt-5-codex, gpt-5); its default without." },
+        model: { type: 'string', description: modelWords(FIXED_MODELS) },
         effort: {
           type: 'string',
           enum: [...EFFORTS],
-          description: "Its reasoning effort (Codex takes no max). Without, the Settings default for its role, else for new agents, else the harness's own.",
+          description: effortWords(FIXED_MODELS),
         },
         role: {
           type: 'string',
@@ -1160,8 +1244,8 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
     name: 'set_effort',
     description:
       "Change an agent's reasoning effort, as its tile's Reasoning menu does. A Claude agent takes it at once if it is at its " +
-      'prompt, or when its turn ends if it is mid-turn (never typed into a turn); a Codex agent (no max) takes it when next ' +
-      'started. The reply says which.',
+      'prompt, or when its turn ends if it is mid-turn (never typed into a turn); a Codex agent takes it when next ' +
+      "started. The reply says which. Levels are its model's, as new_agent's effort lists them.",
     inputSchema: {
       type: 'object',
       properties: { agent: AGENT_REF, effort: { type: 'string', enum: [...EFFORTS], description: 'The new level.' } },
@@ -1191,7 +1275,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
   {
     name: 'pin_expanded',
     description:
-      "Pin an agent's tile expanded, or unpin it with pinned false, as its tile's Pin expanded does. Pinned, it stays " +
+      "Pin an agent's tile expanded, or unpin it with pinned false, as its tile's Keep open does. Pinned, it stays " +
       'expanded where it is and at its size, opens again by itself after a restart, and nothing collapses, moves or ' +
       'resizes it: other tiles and arrange go round it. A closed agent drops its pin.',
     inputSchema: {
@@ -1937,6 +2021,14 @@ function linesArgOf(args: Record<string, unknown>): { lines?: number } {
   return { lines: args.lines };
 }
 
+/** A whole number argument from `least`, if given. */
+function wholeNumberArg(args: Record<string, unknown>, name: string, least: number): number | undefined {
+  const value = args[name];
+  if (value === undefined) return undefined;
+  if (!Number.isSafeInteger(value) || (value as number) < least) throw new BoardError(`${name} must be a whole number from ${least}`);
+  return value as number;
+}
+
 /** A boolean argument, if given. */
 function booleanArg(args: Record<string, unknown>, name: string): boolean | undefined {
   if (args[name] !== undefined && typeof args[name] !== 'boolean') throw new BoardError(`${name} must be true or false`);
@@ -2576,6 +2668,38 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     return args.whole === true ? (await readQueue(session, queue, { job })).text : (await queueHistory(session, queue, job)).text;
   },
   queue_update: async (session, args) => (await updateQueue(session, stringArg(args, 'queue', true), queueUpdateArg(args))).text,
+  whiteboard_new: async (session, args) => (await newWhiteboard(session, stringArg(args, 'title'), booleanArg(args, 'on_board') === true)).text,
+  whiteboard_read: async (session, args) => {
+    const whiteboard = stringArg(args, 'whiteboard', true);
+    const item = stringArg(args, 'item', true);
+    const from = wholeNumberArg(args, 'from', 1);
+    const before = wholeNumberArg(args, 'before', 1);
+    const history = booleanArg(args, 'history') === true;
+    const all = booleanArg(args, 'all') === true;
+    if (whiteboard === undefined) {
+      if (item !== undefined || from !== undefined || before !== undefined || history) throw new BoardError('give `whiteboard`: item, from, history and before read one');
+      return (await listWhiteboards(session, all)).text;
+    }
+    if (all) throw new BoardError('`all` lists every whiteboard: give no `whiteboard`');
+    if ([item, from, history ? true : undefined].filter((each) => each !== undefined).length > 1) throw new BoardError('give one of item, from and history');
+    if (before !== undefined && !history) throw new BoardError('before goes with history');
+    return (history ? await whiteboardHistory(session, whiteboard, before) : await readWhiteboard(session, whiteboard, { item, from })).text;
+  },
+  whiteboard_update: async (session, args) => {
+    const whiteboard = stringArg(args, 'whiteboard');
+    const { ops, place } = args;
+    const undo = wholeNumberArg(args, 'undo', 1);
+    const seen = wholeNumberArg(args, 'seen', 0);
+    if ([ops, undo, place].filter((each) => each !== undefined).length !== 1) throw new BoardError('give one of ops, undo and place');
+    if (seen !== undefined && ops === undefined) throw new BoardError('seen goes with ops');
+    if (undo !== undefined) return (await undoWhiteboard(session, whiteboard, undo)).text;
+    if (ops !== undefined) {
+      if (!Array.isArray(ops)) throw new BoardError('ops must be a list of steps');
+      return (await changeWhiteboard(session, whiteboard, ops, seen)).text;
+    }
+    if (!isWhiteboardPlace(place)) throw new BoardError(`place must be ${WHITEBOARD_PLACES.slice(0, -1).join(', ')} or ${WHITEBOARD_PLACES.at(-1)}`);
+    return (await placeWhiteboard(session, whiteboard, place)).text;
+  },
   remind: async (session, args) => (await remind(session, [stringArg(args, 'text')])).text,
   remind_read: async (session, args) => {
     if (args.mine !== undefined && typeof args.mine !== 'boolean') throw new BoardError('mine must be true or false');
@@ -2684,6 +2808,34 @@ async function whoIs(context: BoardMcpContext): Promise<BoardCaller | null> {
   }
 }
 
+/** What `new_agent` says of its model and of its effort, with the models offered. Hoisted: the tools above are made with them. */
+function modelWords(models: HarnessModels): string {
+  return `The harness's model, or any other it takes by name; its default without. ${modelsInWords(models).names}.`;
+}
+function effortWords(models: HarnessModels): string {
+  return `Its reasoning effort, one its model takes. ${modelsInWords(models).efforts}. Without, the Settings default for its role, else for new agents, else the harness's own.`;
+}
+
+/**
+ * The tools an orchestrating caller is listed, `new_agent` naming the models and efforts offered now; the fixed ones
+ * when the daemon can't say. Never throws.
+ */
+async function orchestratorTools(context: BoardMcpContext): Promise<Tool[]> {
+  let models: HarnessModels;
+  try {
+    const session = await context.openSession();
+    models = await session.client.call('harness.models').finally(() => session.close());
+  } catch {
+    return ORCHESTRATOR_MCP_TOOLS;
+  }
+  return ORCHESTRATOR_MCP_TOOLS.map((tool) => {
+    if (tool.name !== 'new_agent') return tool;
+    const given = tool.inputSchema.properties as Record<string, object>;
+    const properties = { ...given, model: { ...given.model, description: modelWords(models) }, effort: { ...given.effort, description: effortWords(models) } };
+    return { ...tool, inputSchema: { ...tool.inputSchema, properties } };
+  });
+}
+
 /**
  * Runs one tool call against the board, connecting afresh, so a daemon restarted meanwhile is found again. Cancelled
  * (`signal`), its connection closes, which ends what it waits on in the daemon: a question, a plan, a wait.
@@ -2725,7 +2877,7 @@ export function boardMcpHandlers(context: BoardMcpContext): RpcHandlers<McpMetho
     // The orchestrator tools only for a caller that orchestrates (every agent's own live session, and the user's side:
     // a shell), as it lists them: a harness lists them once, as it starts.
     'tools/list': async () => ({
-      tools: (await whoIs(context))?.orchestrates === true ? [...BOARD_MCP_TOOLS, ...ORCHESTRATOR_MCP_TOOLS] : BOARD_MCP_TOOLS,
+      tools: (await whoIs(context))?.orchestrates === true ? [...BOARD_MCP_TOOLS, ...(await orchestratorTools(context))] : BOARD_MCP_TOOLS,
     }),
     'tools/call': async (params, { signal }) => {
       const { name, arguments: args = {} } = (params ?? {}) as McpMethods['tools/call']['params'];

@@ -55,7 +55,7 @@ export interface PackPalette {
   limited?: string;
   paused?: string;
   done?: string;
-  /** The focus ring, where the palette has its own: else the accent. */
+  /** The focus ring, where the palette has its own: else the accent, lifted in a dark theme until it shows on a card. */
   focus?: string;
   /** Sticky-note papers, where the palette has its own: else each from its nearest hue. */
   stickies?: Partial<Record<'yellow' | 'pink' | 'blue' | 'green', string>>;

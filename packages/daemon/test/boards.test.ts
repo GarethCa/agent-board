@@ -11,7 +11,6 @@ function setUp(effects: Partial<BoardEffects> = {}) {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
   migrate(db);
-  onTestFinished(() => db.close());
   const events: DaemonEvent[] = [];
   const removed: string[] = [];
   const announced: string[] = [];
@@ -34,6 +33,7 @@ function setUp(effects: Partial<BoardEffects> = {}) {
       removed.push(`shell ${id}`);
       db.prepare("DELETE FROM shells WHERE (owner_kind = 'shell' AND owner_id = ?1) OR id = ?1").run(id);
     },
+    whiteboardsSettled: () => {},
     removeFlowEdge: (id) => db.prepare('DELETE FROM flow_edges WHERE id = ?').run(id),
     removeFlows: (boardId) => {
       for (const { id } of db.prepare('SELECT id FROM intake_flows WHERE board_id = ?').all(boardId) as { id: string }[]) {
@@ -47,6 +47,11 @@ function setUp(effects: Partial<BoardEffects> = {}) {
     log: () => {},
     announce: (moved) => announced.push(...Object.entries(moved).flatMap(([kind, ids]) => (ids as string[]).map((id) => `${kind} ${id}`))),
     ...effects,
+  });
+  // As the daemon stops: a board still to be deleted goes now, not once its undo runs out, when the database is closed.
+  onTestFinished(async () => {
+    await boards.close();
+    db.close();
   });
   const handlers = boards.handlers<undefined>();
   // Every method but delete answers at once.

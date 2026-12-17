@@ -17,7 +17,7 @@ async function runOver(page: Page): Promise<{ earlier: number; outcome: string |
   return { earlier: agent!.earlierConversations.length, outcome: run?.outcome, reason: run?.reason };
 }
 
-test('a clock that starts its agent fresh wakes it in a new conversation each run, and Wake fresh in ⋯ does it once', async () => {
+test('a clock that starts its agent fresh wakes it in a new conversation each run, and Wake in a new conversation in ⋯ does it once', async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window: page } = await launch(dataDir, env);
@@ -51,8 +51,8 @@ test('a clock that starts its agent fresh wakes it in a new conversation each ru
     }
     await expect(tile(page)).toHaveCount(1);
 
-    // Wake fresh, in ⋯, is a one-off: the clock still starts it fresh.
-    await tileAction(tile(page), 'Wake fresh');
+    // Wake in a new conversation, in ⋯, is a one-off: the clock still starts it fresh.
+    await tileAction(tile(page), 'Wake in a new conversation');
     await expect.poll(() => earlier(page), { timeout: 30_000 }).toBe(3);
     const [after] = await page.evaluate(() => window.agentBoard.agents.list());
     expect(after!.schedule).toMatchObject({ startsFresh: true });

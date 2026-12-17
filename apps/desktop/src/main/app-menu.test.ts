@@ -1,7 +1,7 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
 import type { MenuBarKey, MenuBarRow, MenuBarState } from '../shared/menu-bar';
-import { appMenu, menuTemplate, windowMenu } from './app-menu';
+import { appMenu, menuTemplate, undoneInPage, windowMenu } from './app-menu';
 import { acceleratorOf } from '../renderer/src/keys/menu-bar';
 import { binding, chordsOf, type KeyId } from '../renderer/src/keys/registry';
 import type { MenuBar } from './menu-bar-items';
@@ -218,6 +218,36 @@ describe('the menu bar', () => {
     expect(find(session, 'Window', 'Split Beside').accelerator).toBe('CommandOrControl+D');
     expect(find(session, 'Window', 'Next Session in Group').accelerator).toBe('CommandOrControl+]');
     expect(find(session, 'Window', 'Previous Session in Group').accelerator).toBe('CommandOrControl+[');
+  });
+
+  it('steps the board’s history from Undo and Redo, and the text’s own while the window says they are not the board’s', () => {
+    const keys = (enabled: boolean) => ({
+      ...KEYS,
+      'edit.undo': { accelerator: 'CommandOrControl+Z', text: '⌘Z', enabled },
+      'edit.redo': { accelerator: 'CommandOrControl+Shift+Z', text: '⇧⌘Z', enabled },
+    });
+    const first = (b: ReturnType<typeof bar>) => (mac(b).find((menu) => menu.label === 'Edit')!.submenu as Item[]).slice(0, 2);
+    const board = bar({ keys: keys(true) });
+    expect(first(board).map(({ label, accelerator, role }) => [label, accelerator, role])).toEqual([
+      ['Undo', 'CommandOrControl+Z', undefined],
+      ['Redo', 'CommandOrControl+Shift+Z', undefined],
+    ]);
+    for (const item of first(board)) (item.click as Click)(undefined, undefined, {});
+    expect(board.run.mock.calls).toEqual([[{ kind: 'key', id: 'edit.undo', viaKey: false }], [{ kind: 'key', id: 'edit.redo', viaKey: false }]]);
+    // Typing, and a window that has said nothing yet.
+    for (const b of [bar({ keys: keys(false) }), bar({ keys: {} })]) expect(first(b)).toEqual([{ role: 'undo' }, { role: 'redo' }]);
+  });
+
+  it('undoes a web tab’s page’s text while the page has the keyboard, not the board', () => {
+    const contents = () => ({ undo: vi.fn(), redo: vi.fn() });
+    const [window, page] = [contents(), contents()];
+    const key = (id: string) => ({ kind: 'key' as const, id, viaKey: true });
+    expect(undoneInPage(key('edit.undo'), page, window)).toBe(true);
+    expect(undoneInPage(key('edit.redo'), page, window)).toBe(true);
+    expect([page.undo, page.redo].map((each) => each.mock.calls.length)).toEqual([1, 1]);
+    expect(undoneInPage(key('edit.duplicate'), page, window)).toBe(false);
+    for (const focused of [window, null]) expect(undoneInPage(key('edit.undo'), focused, window)).toBe(false);
+    expect(window.undo).not.toHaveBeenCalled();
   });
 
   it('quits from File off macOS, and keeps Paste and Match Style on macOS', () => {

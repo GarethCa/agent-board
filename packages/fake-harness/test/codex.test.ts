@@ -87,6 +87,49 @@ describe('fake codex', () => {
     expect(lines).toContainEqual(expect.objectContaining({ type: 'event_msg', payload: { type: 'agent_message', message: 'All tests pass.' } }));
   });
 
+  it('writes the plan usage it is given in its rollout as a turn ends', async () => {
+    const limits = { limit_id: 'codex', primary: { used_percent: 12, window_minutes: 43200, resets_at: 1794087033 }, secondary: null, rate_limit_reached_type: null };
+    const result = await runWithHooks({ scenario: 'output', args: [TRUST, 'go'], env: { FAKE_HARNESS_CODEX_RATE_LIMITS: JSON.stringify(limits) } });
+
+    expect(readJsonl(result.events[0]!.transcript_path as string)).toContainEqual({
+      timestamp: expect.any(String),
+      type: 'event_msg',
+      payload: { type: 'token_count', info: null, rate_limits: limits },
+    });
+  });
+
+  it('says on each turn of its rollout who answers its approvals: the user, or the reviewer it is given', async () => {
+    const reviewer = async (env: Record<string, string>) => {
+      const result = await runWithHooks({ scenario: 'output', args: [TRUST, 'go'], env });
+      return readJsonl(result.events[0]!.transcript_path as string).flatMap((line) => (line.type === 'turn_context' ? [(line.payload as { approvals_reviewer?: string }).approvals_reviewer] : []));
+    };
+    expect(await reviewer({})).toEqual(['user']);
+    expect(await reviewer({ FAKE_HARNESS_CODEX_APPROVALS_REVIEWER: 'auto_review' })).toEqual(['auto_review']);
+  });
+
+  it("writes a tool call's usage after the call's result, as Codex does", async () => {
+    const limits = { limit_id: 'codex', primary: { used_percent: 12, window_minutes: 43200, resets_at: 1794087033 }, secondary: null, rate_limit_reached_type: null };
+    const result = await runWithHooks({ scenario: 'output', args: [TRUST, 'go'], env: { FAKE_HARNESS_CODEX_RATE_LIMITS: JSON.stringify(limits) } });
+
+    const types = readJsonl(result.events[0]!.transcript_path as string).map((line) => (line.payload as { type?: string }).type);
+    const output = types.indexOf('custom_tool_call_output');
+    expect(types.slice(output - 1, output + 2)).toEqual(['custom_tool_call', 'custom_tool_call_output', 'token_count']);
+    expect(types.slice(-2)).toEqual(['token_count', 'task_complete']);
+  });
+
+  it('names the limit that stopped a turn in its rollout, and fires no hook for it', async () => {
+    const result = await runWithHooks({ scenario: 'rate-limit', args: [TRUST, 'go'] });
+
+    const counts = readJsonl(result.events[0]!.transcript_path as string).filter((line) => (line.payload as { type?: string }).type === 'token_count');
+    expect(counts).toEqual([
+      expect.objectContaining({
+        payload: expect.objectContaining({ rate_limits: expect.objectContaining({ primary: expect.objectContaining({ used_percent: 100 }), rate_limit_reached_type: 'rate_limit_reached' }) }),
+      }),
+    ]);
+    expect(result.events.map((event) => event.hook_event_name)).not.toContain('Stop');
+    expect(readJsonl(result.events[0]!.transcript_path as string).at(-1)).toMatchObject({ payload: { type: 'task_complete', last_agent_message: null } });
+  });
+
   it('skips untrusted hooks unless --dangerously-bypass-hook-trust is passed', async () => {
     const result = await runWithHooks({ scenario: 'output', args: ['fix the tests'] });
 

@@ -292,6 +292,41 @@ describe('FlowEdits', () => {
     expect(done).toEqual(['redo f9', 'undo f9']);
   });
 
+  it('empties a flow it made when the steps fail to leave the loose ones, and says what was saved', async () => {
+    const daemon = fakeDaemon();
+    const make = () => ({ graph: withRule(EMPTY), aside: () => ({ undo: async () => undefined, redo: async () => Promise.reject(new Error('no board')) }) });
+    expect((await daemon.edits.create(make))?.id).toBe('f9');
+    expect(daemon.flows.get('f9')!.graph).toEqual(EMPTY);
+    expect(daemon.edits.history.undo).toEqual([]);
+    expect(daemon.failures.at(-1)).toBe("The steps weren't joined, and are still in no flow: no board. The new flow, Support, was made empty.");
+  });
+
+  it('says a flow it made holds the steps too when it fails to empty it, and undo empties it', async () => {
+    const daemon = fakeDaemon();
+    const fails = async () => {
+      daemon.refuse('no daemon');
+      throw new Error('no board');
+    };
+    await daemon.edits.create(() => ({ graph: withRule(EMPTY), aside: () => ({ undo: async () => undefined, redo: fails }) }));
+    expect(daemon.failures.at(-1)).toBe("The steps weren't joined, and are still in no flow: no board. The new flow, Support, holds a copy of each: undo empties it.");
+    daemon.refuse(null);
+    await daemon.edits.undo();
+    expect(daemon.flows.get('f9')!.graph).toEqual(EMPTY);
+  });
+
+  it('leaves nothing to undo, and says so, when someone else changed the flow before it could be emptied', async () => {
+    const daemon = fakeDaemon();
+    const fails = async () => {
+      daemon.theirs('f9', withLimit(EMPTY));
+      throw new Error('no board');
+    };
+    await daemon.edits.create(() => ({ graph: withRule(EMPTY), aside: () => ({ undo: async () => undefined, redo: fails }) }));
+    expect(daemon.edits.history.undo).toEqual([]);
+    expect(daemon.failures.at(-1)).toBe("The steps weren't joined, and are still in no flow: no board. The new flow, Support, holds a copy of each, and someone else has changed it since.");
+    await daemon.edits.undo();
+    expect(daemon.flows.get('f9')!.graph).toEqual(withLimit(EMPTY));
+  });
+
   it('changes a flow it made before the list has it', async () => {
     const daemon = fakeDaemon();
     const made = flowAt('f3', 1, EMPTY);

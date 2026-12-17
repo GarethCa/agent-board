@@ -3,7 +3,8 @@ import { errorMessage } from '../../shared/errors';
 
 /**
  * Runs an async action from the UI: `busy` while it runs, and `error` saying why it failed (cleared when the next
- * starts). `onDone` runs after it succeeds, with what it resolved to.
+ * starts). `onDone` runs after it succeeds, with what it resolved to. `setError` shows another failure in its place, or
+ * clears one that no longer holds.
  */
 export function useAction() {
   const [busy, setBusy] = useState(false);
@@ -22,5 +23,5 @@ export function useAction() {
       },
     );
   }, []);
-  return { busy, error, run };
+  return { busy, error, setError, run };
 }

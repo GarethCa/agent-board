@@ -249,7 +249,15 @@ test("approving and denying a permission from the inbox answer the agent's Permi
     const asking = item(window, allowed.sessionId);
     await openInbox(window);
     await expect(asking).toContainText('Wants to use Bash');
-    await expect(asking.getByTestId('inbox-tool-input')).toHaveText('rm -rf dist');
+    const asked = asking.getByTestId('inbox-tool-input');
+    await expect(asked).toHaveText('rm -rf dist');
+    // A command short enough to show whole has nothing to open, until its line is too narrow for it.
+    const showAll = asking.getByRole('button', { name: 'Show all' });
+    await expect(showAll).toHaveCount(0);
+    await asked.evaluate((element) => (element.style.width = '40px'));
+    await expect(showAll).toBeVisible();
+    await asked.evaluate((element) => (element.style.width = ''));
+    await expect(showAll).toHaveCount(0);
     await asking.getByRole('button', { name: 'Allow' }).click();
     // The inbox answered it: it ran.
     await expect(asking).not.toContainText('Wants to use Bash');
@@ -320,11 +328,43 @@ test("a long tool input is clamped in the Captain's panel, so Allow and Deny sta
     const input = row.getByTestId('inbox-tool-input');
     await row.getByRole('button', { name: 'Show all' }).click();
     await expect(input).toHaveAttribute('data-open', 'true');
-    await expect(allow).toBeAttached();
+    // Every character of it is there, its end a scroll away in its own box.
+    const asked = await window.evaluate(async (sessionId) => (await self.agentBoard.agents.list()).find((each) => each.sessionId === sessionId)?.permissions[0]?.toolInput, captain.sessionId);
+    const { command } = asked as { command: string };
+    expect(command.length).toBeGreaterThan(300);
+    expect(await input.textContent()).toBe(command);
+    // From the keyboard: the box is the stop before its button, and End reaches the command's end, with the answers in view.
+    await window.keyboard.press('Shift+Tab');
+    await expect(input).toBeFocused();
+    await window.keyboard.press('End');
+    await expect.poll(() => input.evaluate((element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 1)).toBe(true);
+    await expect(allow).toBeInViewport({ ratio: 1 });
+    await expect(row.getByRole('button', { name: `Deny Bash for ${captain.name}` })).toBeInViewport({ ratio: 1 });
     expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     await row.getByRole('button', { name: 'Show less' }).click();
     await allow.click();
     await expect(row).toHaveCount(0);
+  });
+});
+
+test("an edit in the Captain's panel is its path and how many lines change, and opens to its last line with Allow and Deny in view", async () => {
+  await withApp(scratch('edit-permission'), async (window) => {
+    const captain = await window.evaluate(() => self.agentBoard.agents.startMaster({ harness: 'claude', cols: 120, rows: 32 }));
+    await window.getByTestId('master-button').click();
+    const row = window.getByTestId('master-panel').getByTestId('master-for-you-item').filter({ hasText: captain.name });
+    const input = row.getByTestId('inbox-tool-input');
+    await expect(input).toHaveText('src/deploy.ts · Replaces every match in the file');
+    await expect(row.getByText('+40 −2', { exact: true })).toBeInViewport({ ratio: 1 });
+    await row.getByRole('button', { name: 'Show all' }).click();
+    const last = input.locator('.chat-diff-added').last();
+    await expect(last).toContainText("} publish('everything');");
+    await expect(last).not.toBeInViewport();
+    await window.keyboard.press('Shift+Tab');
+    await expect(input).toBeFocused();
+    await window.keyboard.press('End');
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(row.getByRole('button', { name: `Allow Edit for ${captain.name}` })).toBeInViewport({ ratio: 1 });
+    await expect(row.getByRole('button', { name: `Deny Edit for ${captain.name}` })).toBeInViewport({ ratio: 1 });
   });
 });
 
@@ -336,7 +376,7 @@ test("a Claude agent's permission prompt stays answerable in the inbox long afte
       const asking = item(window, agent.sessionId);
       await openInbox(window);
       await expect(asking).toContainText('Wants to use Bash');
-      // Well past the short hold a Codex agent's prompt gets: Claude asks in its terminal at the same time, so it is held on.
+      // Well past the short hold a Claude subagent's prompt gets: Claude asks in its terminal at the same time, so it is held on.
       await window.waitForTimeout(1_500);
       await expect(asking.getByTestId('inbox-prompt')).toHaveAttribute('data-held', 'true');
       await expect(asking.getByRole('button', { name: 'Deny' })).toBeVisible();

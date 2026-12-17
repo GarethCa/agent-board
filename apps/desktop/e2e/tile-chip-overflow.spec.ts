@@ -1,10 +1,10 @@
-// Badges and chips never run past their container: a tile's footer (the model and role badges among them, folding into
-// a "+N" past its one line) and New agent's footer chips beside Start.
+// Badges and chips never run past their container: a tile's footer, the model and role badges among them, which fold into
+// a "+N" past its one line.
 import { expect, type Locator } from '@playwright/test';
 import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubPullRequest } from '@agent-board/tracker/testing';
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { agents, LONG_MODEL, launch, narrowBy, pickInChip, startBadgedAgent, sessionWindow, startCrowdedAgent, tile, TURN_MS, zoneNamed } from './agent-helpers.ts';
+import { agents, LONG_MODEL, launch, narrowBy, startBadgedAgent, sessionWindow, startCrowdedAgent, tile, TURN_MS } from './agent-helpers.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { showTileParts } from './settings-helpers.ts';
@@ -190,36 +190,6 @@ test('a PR chip arriving in a crowded tile’s footer moves nothing: the name, b
     await list.getByTestId('tile-folded-row').filter({ hasText: '#43 Pull request 43' }).click();
     await expect(list).toBeHidden();
     await expect(sessionWindow(window).getByTestId('pr-view')).toContainText('#43');
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('New agent’s footer chips wrap beside a long model id, which shows in full, and Start stays inside the dialog', async () => {
-  const { dir, repo, env } = scratch('waiting');
-  const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, env);
-  try {
-    await pickFolderNext(app, repo);
-    await browseForZone(window);
-    await zoneNamed(window, 'monorepo').getByRole('button', { name: 'New agent' }).click();
-    const form = window.getByRole('dialog', { name: 'New agent' });
-    await pickInChip(form, 'Model', 'Other…');
-    await form.getByRole('textbox', { name: 'Model id' }).fill(LONG_MODEL);
-    await pickInChip(form, 'Role', 'Follow-up reviewer');
-    const start = form.getByRole('button', { name: 'Start' });
-    await expectWithin(start, form, 'Start');
-    for (const chip of ['Harness', 'Model', 'Reasoning', 'Role']) await expectWithin(form.getByRole('button', { name: new RegExp(`^${chip}:`) }), form, chip);
-
-    // No chip's text is cut short: the row wraps instead, so the whole model id shows.
-    const cutShort = (chip: string) =>
-      form.getByRole('button', { name: new RegExp(`^${chip}:`) }).locator('.agent-setup-text').evaluate((el) => el.scrollWidth > el.clientWidth);
-    expect(await cutShort('Harness')).toBe(false);
-    expect(await cutShort('Reasoning')).toBe(false);
-    expect(await cutShort('Role')).toBe(false);
-    expect(await cutShort('Model')).toBe(false);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

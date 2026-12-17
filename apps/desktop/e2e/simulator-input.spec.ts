@@ -1,7 +1,8 @@
 import { expect } from '@playwright/test';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SIMULATOR_PILL_SIZE } from '@agent-board/daemon/protocol';
 import { launch } from './agent-helpers.ts';
 import { removeDataDir, tempDataDir, test } from './launch.ts';
 
@@ -14,14 +15,20 @@ const IPHONE = '5F0C3D4A-1111-4E2B-9C1D-000000000001';
 /** A fake `xcrun` and `xcode-select` with one booted iPhone, and a fake stream host's folder, under `dir`. */
 function fakePhone(dir: string) {
   const state = join(dir, 'simctl.json');
-  writeFileSync(
-    state,
-    JSON.stringify({
-      xcode: 'installed',
-      runtimes: [{ identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2', name: 'iOS 27.2', version: '27.2', isAvailable: true }],
-      devices: [{ udid: IPHONE, name: 'iPhone 17 Pro', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2', state: 'Booted', deviceHub: false }],
-    }),
-  );
+  // Swapped in one step: a tool the daemon is running may be reading it.
+  const setState = (more: { xcodeSelectFails?: string } = {}) => {
+    writeFileSync(
+      `${state}.next`,
+      JSON.stringify({
+        xcode: 'installed',
+        runtimes: [{ identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2', name: 'iOS 27.2', version: '27.2', isAvailable: true }],
+        devices: [{ udid: IPHONE, name: 'iPhone 17 Pro', runtime: 'com.apple.CoreSimulator.SimRuntime.iOS-27-2', state: 'Booted', deviceHub: false }],
+        ...more,
+      }),
+    );
+    renameSync(`${state}.next`, state);
+  };
+  setState();
   const tool = (name: string) => {
     const path = join(dir, name);
     writeFileSync(path, `#!/bin/sh\nFAKE_SIMCTL_STATE='${state}' exec '${process.execPath}' --disable-warning=ExperimentalWarning '${join(FIXTURES, 'fake-simctl.ts')}' ${name} "$@"\n`);
@@ -38,6 +45,7 @@ function fakePhone(dir: string) {
       AGENT_BOARD_SERVE_SIM: pathToFileURL(join(FIXTURES, 'fake-serve-sim.ts')).href,
       AGENT_BOARD_SERVE_SIM_ENV: JSON.stringify({ FAKE_SERVE_SIM_DIR: host, NODE_OPTIONS: '--disable-warning=ExperimentalWarning' }),
     },
+    setState,
     /** The input frames that reached the host, by their wire tag. */
     frames: (): Array<{ udid: string; tag: number; body: Record<string, unknown> }> => {
       const file = join(host, 'frames.jsonl');
@@ -85,6 +93,37 @@ test("a click on a Simulator tile's screen takes the keyboard, and the next is a
 
     await window.keyboard.press('Escape');
     await expect(card).not.toHaveAttribute('data-focused', 'true');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test("a Simulator tile whose ask for its screen fails says so, and Try again brings the screen", async () => {
+  const dataDir = tempDataDir();
+  const phone = fakePhone(dataDir);
+  const { app, window } = await launch(dataDir, phone.env);
+  try {
+    // Folded, the tile lists the devices but asks for no screen, so the tools can fail between the two. It is
+    // placed clear of the board's menu, which would take the click that unfolds it.
+    await window.evaluate(
+      async ({ udid, size }) => {
+        await globalThis.window.agentBoard.items.create({ kind: 'simulator', zoneId: null, x: 480, y: 140, ...size, data: { udid, deviceName: 'iPhone 17 Pro', folded: true } });
+      },
+      { udid: IPHONE, size: SIMULATOR_PILL_SIZE },
+    );
+    const pill = window.getByTestId('simulator-pill');
+    await expect(pill).toHaveAttribute('data-state', 'starting');
+
+    phone.setState({ xcodeSelectFails: 'xcode-select: error: something else' });
+    await pill.getByRole('button', { name: 'Unfold the simulator' }).click();
+    const card = window.getByTestId('simulator-card');
+    await expect(card).toHaveAttribute('data-state', 'broken');
+    await expect(card.getByText('Couldn’t show its screen')).toBeVisible();
+
+    phone.setState();
+    await card.getByRole('button', { name: 'Try again' }).click();
+    await expect(card).toHaveAttribute('data-state', 'live');
   } finally {
     await app.close();
     await removeDataDir(dataDir);

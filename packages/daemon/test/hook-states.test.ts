@@ -25,6 +25,7 @@ function setup(
   onCommand = false,
   silentChanged?: (sessionId: string, silent: boolean) => void,
   silent?: string[],
+  reviewsItself?: (sessionId: string, payload: Record<string, unknown>) => boolean | undefined,
 ) {
   let current = start;
   const clock = createFakeClock(new Date('2026-01-01T00:00:00Z'));
@@ -54,6 +55,7 @@ function setup(
     log: (message) => void logged.push(message),
     silentChanged,
     silent,
+    reviewsItself,
     userQueueLapsed: (sessionId) => void lapsed.push(sessionId),
   });
   const hook = (payload: Record<string, unknown>) => states.onHook(current, payload, new AbortController().signal);
@@ -479,18 +481,41 @@ describe('hook states', () => {
     expect(saved).toHaveLength(before);
   });
 
-  it("holds Claude's own request for the long hold, as its terminal asks too, and a subagent's or Codex's for the short one", () => {
+  it("holds Claude's own request for the long hold, as its terminal asks too, and a subagent's for the short one", () => {
     const tool = { tool_name: 'Bash', tool_input: { command: 'ls' }, permission_suggestions: [] };
     const asks = (start: HookStateRow, fields: Record<string, unknown> = {}) => {
       const { hook } = setup(start);
       void hook({ hook_event_name: 'PermissionRequest', ...tool, ...fields });
-      const asked = holds!.prompts(start.session_id)[0]!.asksInTerminal;
+      const { asksInTerminal, untilAnswered, requestedAt, heldUntil } = holds!.prompts(start.session_id)[0]!;
       holds!.close();
-      return asked;
+      return { asksInTerminal, untilAnswered, heldMs: Date.parse(heldUntil!) - Date.parse(requestedAt) };
     };
-    expect(asks(row('a', { state: 'running' }))).toBe(true);
-    expect(asks(row('b', { state: 'running' }), { agent_id: 'sub', agent_type: 'Explore' })).toBe(false);
-    expect(asks(row('c', { state: 'running', harness: 'codex' }))).toBe(false);
+    expect(asks(row('a', { state: 'running' }))).toEqual({ asksInTerminal: true, untilAnswered: undefined, heldMs: 600_000 });
+    expect(asks(row('b', { state: 'running' }), { agent_id: 'sub', agent_type: 'Explore' })).toEqual({ asksInTerminal: false, untilAnswered: undefined, heldMs: 60_000 });
+  });
+
+  it("holds Codex's request, a subagent's too, until it is answered, unless Codex's own reviewer answers for the user", () => {
+    const tool = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'ls' } };
+    const asks = (reviews: boolean | undefined, fields: Record<string, unknown> = {}) => {
+      const asked: Record<string, unknown>[] = [];
+      const { hook } = setup(row('c', { state: 'running', harness: 'codex' }), false, false, undefined, undefined, (_sessionId, payload) => {
+        asked.push(payload);
+        return reviews;
+      });
+      void hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' }, ...fields });
+      expect(asked).toEqual([]);
+      void hook({ ...tool, ...fields });
+      expect(asked).toEqual([{ ...tool, ...fields }]);
+      const { asksInTerminal, untilAnswered, requestedAt, heldUntil } = holds!.prompts('c')[0]!;
+      holds!.close();
+      return { asksInTerminal, untilAnswered, heldMs: Date.parse(heldUntil!) - Date.parse(requestedAt) };
+    };
+    const long = { asksInTerminal: false, untilAnswered: true, heldMs: 600_000 };
+    expect(asks(false)).toEqual(long);
+    expect(asks(false, { agent_id: 'sub', agent_type: 'worker' })).toEqual(long);
+    // Its rollout doesn't say: the user is asked, as Codex's own default is.
+    expect(asks(undefined)).toEqual(long);
+    expect(asks(true)).toEqual({ asksInTerminal: false, untilAnswered: undefined, heldMs: 60_000 });
   });
 
   it("lets Claude's own request go at once, unflagged, when only a person may allow it: no suggestions came with it", () => {

@@ -136,8 +136,8 @@ kbd {
 .board,
 .huddle-board {
   /* React Flow's own chrome (the minimap and the selection box), in the theme: on the main board and a huddle's own. */
-  --xy-minimap-background-color: var(--island);
-  --xy-minimap-mask-background-color: var(--minimap-mask);
+  --xy-minimap-background-color: var(--minimap-glass);
+  --xy-minimap-mask-background-color: transparent;
   --xy-selection-background-color: var(--selection);
 }
 
@@ -229,9 +229,11 @@ kbd {
 /*
  * The room a zone's tab may take along its top: its chips fold into ⋯ to fit it. Presses fall through it.
  * It ends further in on the right than it starts on the left, clear of the zone's top-right corner and its resize handle.
+ * Over the tiles at rest on the zone, so one at its top left leaves the tab's buttons free (zone-tab-layer.ts).
  */
 .zone-tab-strip {
   position: absolute;
+  z-index: var(--layer-raised);
   top: calc(-1 * var(--space-3-5));
   right: var(--space-4-5);
   left: var(--space-3-5);
@@ -241,6 +243,8 @@ kbd {
 
 /* Pressed anywhere but its buttons, the tab drags its zone, as the zone's bare body does. */
 .zone-tab {
+  position: relative;
+  box-sizing: border-box;
   display: flex;
   gap: var(--space-1-75);
   align-items: center;
@@ -248,23 +252,76 @@ kbd {
   max-width: 100%;
   height: var(--size-zone-tab);
   padding: 0 var(--space-1) 0 var(--space-2-5);
+  border: 1px solid color-mix(in srgb, var(--zone-color) var(--zone-tab-edge-mix), transparent);
   border-radius: var(--radius-lg);
-  /* The zone's colour, shaded so its name reads in white on any of them. */
-  background: color-mix(in srgb, var(--zone-color) var(--zone-tab-mix), var(--zone-tab-shade));
+  /* The tile's own fill lightly tinted with the zone's colour, so its name reads in ink on any of them. */
+  background: color-mix(in srgb, var(--zone-color) var(--zone-tab-mix), var(--raised));
   box-shadow: var(--shadow-control);
-  color: var(--on-zone);
+  color: var(--text);
   font-size: var(--font-size-md);
   font-weight: var(--weight-bold);
   white-space: nowrap;
   pointer-events: auto;
 }
 
-.zone-tab-kind {
+/* The zone's colour, beside its name. */
+.zone-tab-dot {
   flex: none;
-  opacity: 0.8;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-2xs);
-  font-weight: var(--weight-medium);
+  box-sizing: border-box;
+  width: var(--size-dot-lg);
+  height: var(--size-dot-lg);
+  border-radius: var(--radius-xs);
+  background: var(--zone-color);
+  /* A faint outline on a dark tab, where a grey square would be lost; none on a light one. */
+  border: 1px solid color-mix(in srgb, var(--text) var(--zone-dot-edge-mix), var(--zone-color));
+}
+
+/*
+ * The tab's tools, last on it. At rest they take no room, so the tab ends at its ⋯, and are see-through rather than gone: the
+ * keyboard still reaches them, and the pointer coming to where they sit shows them before a press. Shown, the tab widens round
+ * them where they already are, so nothing on it moves. Unseen, they take the pointer only down to the zone's edge, half way
+ * down the tab: a tile's header may lie under the rest.
+ */
+.zone-tab-tools {
+  position: relative;
+  left: var(--space-1-75);
+  display: flex;
+  flex: none;
+  gap: var(--space-1-75);
+  align-items: center;
+  width: 0;
+  margin-left: calc(-1 * var(--space-1-75));
+  /* Open to the right, where they lie past their own box, which has no width. */
+  clip-path: inset(0 -100vw calc(50% - var(--space-0-5)) 0);
+  opacity: 0;
+}
+
+/* Shown under the pointer, on keyboard focus, while a menu of the tab is open and while the zone is selected. */
+.zone-tab:is(:hover, :has(:focus-visible), :has([data-state='open'])) .zone-tab-tools,
+.react-flow__node.selected .zone-tab-tools {
+  left: 0;
+  width: auto;
+  margin-left: 0;
+  clip-path: none;
+  opacity: 1;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+/* Its tools are on it only where they fit beside its whole name (useZoneTabFold), so showing them never cuts it short. */
+.zone-tab:has(.zone-tab-tools) {
+  flex: none;
+  max-width: none;
+}
+
+/* No pointer to hover with: they always show. */
+@media (hover: none) {
+  .zone-tab-tools {
+    left: 0;
+    width: auto;
+    margin-left: 0;
+    clip-path: none;
+    opacity: 1;
+  }
 }
 
 /* The last thing to give way, once every chip has folded. */
@@ -286,20 +343,52 @@ kbd {
   align-items: center;
 }
 
-/* Tidy and the ▾ of its menu, side by side as one control. */
+/*
+ * New agent or Clean up and the ▾ of its menu, close enough to read as one control. What each gives up where they meet, its
+ * press area takes back on its other side, in the gap before the next chip.
+ */
 .zone-tab-split {
   display: flex;
   gap: var(--space-0-5);
 }
 
-/* The tab's chips, light on its colour. */
+.zone-tab-split > .zone-tab-control:nth-last-child(2) {
+  position: relative;
+  padding-right: var(--space-0-5);
+}
+
+.zone-tab-split > .zone-tab-control:last-child {
+  position: relative;
+  margin-left: calc(-1 * var(--space-0-5));
+  padding: 0 var(--space-0-5);
+}
+
+.zone-tab-split > .zone-tab-control:nth-last-child(-n + 2)::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.zone-tab-split > .zone-tab-control:first-child::after {
+  left: calc(-1 * var(--space-1));
+}
+
+.zone-tab-split > .zone-tab-control:last-child::after {
+  right: calc(-1 * var(--space-1-75));
+}
+
+/* The tab's chips: plain on its tint, and filled under the pointer. */
 .zone-tab-control {
-  --chip: var(--on-zone-soft);
-  --chip-ink: var(--on-zone);
+  --chip: transparent;
+  --chip-ink: var(--text-soft);
   --chip-edge: transparent;
 
   flex: none;
   align-self: center;
+}
+
+.zone-tab-control:is(:hover, [data-state='open']):not([aria-disabled='true']) {
+  --chip: var(--raised);
 }
 
 /* Hybrid tiles */
@@ -470,9 +559,11 @@ kbd {
 
 /* A shelved zone's shelves, under its tiles: a caps heading per shelf, a calm card per stack on To do and Doing, a
    one-line row per stack on Waiting, and Done's one line, then its chips. Orange is only for what needs you. */
+/* Their own layers (an open card over the rest, a dragged cluster) stay among themselves, under the zone's tiles. */
 .shelves {
   position: absolute;
   inset: 0;
+  isolation: isolate;
   pointer-events: none;
 }
 
@@ -1358,6 +1449,26 @@ kbd {
   background: var(--raised);
 }
 
+/* The work (Stop or Wake, Merge, the merge gate) in the header's own row, then a thin rule, then the window's buttons.
+   With no work there is nothing to set apart, so no rule. */
+.agent-popup-work {
+  display: contents;
+}
+
+/* A huddle's Merge opens its pull request to merge it; where the gate beside it shows a Merge for the same one, that one does. */
+.agent-popup-work[data-gate-merges]:has(.gate-header-merge:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .agent-popup-merge {
+  display: none;
+}
+
+.agent-popup-head .ui-island-separator {
+  margin: 0 var(--space-0-5);
+}
+
+.agent-popup-work:not(:has(button)) + .ui-island-separator,
+:root[data-design='simplified']:not([data-technical]) .agent-popup-work:not(:has(button:not([data-technical-detail] *))) + .ui-island-separator {
+  display: none;
+}
+
 .agent-popup-body {
   position: relative;
   display: flex;
@@ -1367,8 +1478,8 @@ kbd {
 }
 
 /* A huddle's open view: under its header one row of tabs, its Board's, its chat's and the helpers opened from it.
-   The tab that is on is raised, what it shows straight under it; a tab whose agent asks is in the ask's colours, and the
-   tab the user came from is underlined in the accent. What doesn't fit folds into "+n", and + ends the row. */
+   The tab that is on is raised with the accent's line under it; a tab whose agent asks is in the ask's colours, and the
+   tab the user came from has a quieter line. What doesn't fit folds into "+n", and + ends the row. */
 
 /* The switch and, on a wide screen, the fill button after it: one group. */
 .agent-popup-switch-group {
@@ -1387,15 +1498,247 @@ kbd {
   opacity: 0.4;
 }
 
-/* A narrow header keeps the switch's two icons; their words stay its buttons' names. */
-@container (max-width: 720px) {
-  .agent-popup-switch .ui-segmented-label {
+/* However much its header holds, ⋯ and what closes the window are never pushed out: all before them gives way, the name
+   first. Its tooltip still has it whole. */
+.agent-popup-head .session-window-name {
+  min-width: 0;
+}
+
+/* Its state, and its place in its zone, are drawn whole or fold: never a cut word or a lone letter. Only a long zone name
+   ends in an ellipsis. */
+.agent-popup-head :is(.session-window-head-status > .ui-pill, .session-nav-count, .session-window-zone, .session-window-zone-name) {
+  flex: none;
+}
+
+.agent-popup-head :is(.session-nav-count-name, .session-window-zone-name) {
+  max-width: 14cqi;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Only a narrow header draws these in place of their words. */
+.gate-header-icon {
+  display: none;
+}
+
+/* A frozen agent's time is as long as a name, so its chip is only its word unless the header is wide; its mark's tooltip
+   says when. */
+@container (max-width: 1200px) {
+  .agent-popup-head .tile-frost-chip-when {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+}
+
+/* Short of room, the name needs it more than the count by the arrows that step through the zone, or the zone's name beside
+   its dot. */
+@container (max-width: 950px) {
+  .agent-popup-head :is(.session-nav-count, .session-window-zone-name) {
+    display: none;
+  }
+}
+
+/* Then no pencil: a double-click on the name and ⋯ › Rename are still there. */
+@container (max-width: 800px) {
+  .agent-popup-head .ui-icon-button.rename-button {
+    display: none;
+  }
+
+  .agent-popup-head .session-window-head-fill {
+    flex-basis: var(--space-6);
+    min-width: 0;
+  }
+}
+
+/* Simplified's switch has three views, so its words go sooner than two do. */
+@container (max-width: 860px) {
+  :root[data-design='simplified'] .agent-popup-switch .ui-segmented-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* A narrow header keeps the icons of its switch and its work; their words stay the buttons' names. */
+@container (max-width: 750px) {
+  :is(.agent-popup-switch .ui-segmented-label, .agent-popup-work-word) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* With a merge gate showing there is more to fit, so all of these go sooner. */
+@container (max-width: 1440px) {
+  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .tile-frost-chip-when {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container (max-width: 1240px) {
+  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) :is(.session-nav-count, .session-window-zone-name) {
+    display: none;
+  }
+}
+
+@container (max-width: 1120px) {
+  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) :is(.agent-popup-switch .ui-segmented-label, .agent-popup-work-word) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Then its words go too: how it went is an icon, which still opens its tab. */
+@container (max-width: 950px) {
+  .agent-popup-head .gate-header-icon {
+    display: inline-flex;
+  }
+
+  .agent-popup-head .gate-header-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Merge's tooltip says which pull request, and ⋯ opens it. */
+@container (max-width: 720px) {
+  .agent-popup-head .gate-header-pr {
+    display: none;
+  }
+}
+
+/* Its state is its dot, or its mark or snowflake; the word stays for a screen reader. */
+@container (max-width: 780px) {
+  .agent-popup-head .session-window-head-status > .ui-pill {
+    justify-content: center;
+    width: var(--space-6);
+    padding: 0;
+  }
+
+  .agent-popup-head .session-window-head-status :is(.ui-pill-label, .ui-pill-time, .status-mark-word, .tile-frost-mark + .tile-frost-chip) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* With a gate, what the name needs the room of goes sooner: ⋯ and the keys step through the zone, + still opens an agent
+   beside (a split that is on keeps its button, to end it), and what only decorates goes. */
+@container (max-width: 840px) {
+  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) :is(.session-nav, .session-window-zone, .session-window-mark, .agent-popup-split[aria-pressed='false'], .agent-popup-work-word + svg) {
+    display: none;
+  }
+
+  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .session-window-head-status > .ui-pill {
+    justify-content: center;
+    width: var(--space-6);
+    padding: 0;
+  }
+
+  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .session-window-head-status :is(.ui-pill-label, .ui-pill-time, .status-mark-word, .tile-frost-mark + .tile-frost-chip) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* The chat's controls are more to fit too: View is only its icon unless the header is wide, and what folds for the name
+   goes a little sooner beside them. */
+@container (max-width: 1200px) {
+  .agent-popup-head .chat-view-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container (max-width: 1320px) {
+  .agent-popup-head:has(.chat-controls) .tile-frost-chip-when {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container (max-width: 1440px) {
+  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .chat-view-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container (max-width: 1120px) {
+  .agent-popup-head:has(.chat-controls) :is(.session-nav-count, .session-window-zone-name) {
+    display: none;
+  }
+}
+
+@container (max-width: 1360px) {
+  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)):has(.chat-controls) :is(.session-nav-count, .session-window-zone-name) {
+    display: none;
+  }
+}
+
+@container (max-width: 950px) {
+  :root[data-design='simplified'] .agent-popup-head:has(.chat-controls) .agent-popup-switch .ui-segmented-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Then they go themselves, and ⋯ › Chat view has the same. */
+@container (max-width: 680px) {
+  .agent-popup-head .chat-controls {
+    display: none;
+  }
+}
+
+@container (max-width: 760px) {
+  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .chat-controls {
+    display: none;
   }
 }
 
@@ -1413,8 +1756,9 @@ kbd {
   background: var(--panel);
 }
 
+/* Every tab as tall as the tallest, so their labels sit on one line whether a character or ⋯ is beside them or not. */
 .agent-popup-tabs .session-tabs-list {
-  align-items: flex-end;
+  align-items: stretch;
 }
 
 .agent-popup-tabs .session-tab {
@@ -1518,7 +1862,12 @@ kbd {
   margin-inline: 0;
 }
 
-.agent-popup-tabs .session-tab[data-from] {
+/* The open tab (both, split) has the accent's line under it, and the one the user came from a quieter one. */
+.agent-popup-tabs .session-tab:is([data-active], [data-beside]) {
+  box-shadow: var(--shadow-tab-open);
+}
+
+.agent-popup-tabs .session-tab[data-from]:not([data-beside]) {
   box-shadow: var(--shadow-tab-from);
 }
 
@@ -1532,12 +1881,13 @@ kbd {
   height: var(--icon-sm);
 }
 
+/* As tall as the tabs, whether a design centres them in the row or stands them on its edge, so +n and + are on their labels' line. */
 .agent-popup-row-end {
   display: inline-flex;
   flex: none;
   gap: var(--space-1);
   align-items: center;
-  padding-bottom: var(--space-1);
+  align-self: stretch;
 }
 
 .agent-popup-more {
@@ -1571,7 +1921,6 @@ kbd {
   width: var(--size-dot);
   height: var(--size-dot);
   border-radius: var(--radius-pill);
-  /* The colour of a tab's own dot while its agent asks. */
   background: var(--state-waiting);
 }
 
@@ -1594,30 +1943,6 @@ kbd {
   color: var(--accent-ink);
   font-size: var(--font-size-2xs);
   font-weight: var(--weight-heavy);
-}
-
-.agent-popup-tab-dot {
-  flex: none;
-  width: var(--size-dot);
-  height: var(--size-dot);
-  border-radius: var(--radius-pill);
-  background: var(--muted);
-}
-
-.agent-popup-tab-dot[data-status='working'] {
-  background: var(--state-running);
-}
-
-.agent-popup-tab-dot[data-status='needs-you'] {
-  background: var(--state-waiting);
-}
-
-.agent-popup-tab-dot[data-status='problem'] {
-  background: var(--state-failed);
-}
-
-.agent-popup-tab-dot[data-status='done'] {
-  background: var(--state-done-ink);
 }
 
 .expanded-tile.tile-frosted .expanded-tile-body {
@@ -2287,7 +2612,8 @@ kbd {
 }
 
 /* Its word gives way the same way when it is long ("Reviewer needs you"), never running under the button, but only
-   once its time has gone: the mark's hover says both whole. */
+   once its time has gone: the mark's hover says both whole. The time takes only the room left over, its gap with it, so a
+   word that fits is never shortened to make room for it, and shows whole or not at all. */
 .hybrid-tile-agent[data-huddle][data-tile-state='needs-you'] :is(.hybrid-tile-word, .hybrid-tile-when) {
   min-width: 0;
   overflow: hidden;
@@ -2295,7 +2621,18 @@ kbd {
 }
 
 .hybrid-tile-agent[data-huddle][data-tile-state='needs-you'] .hybrid-tile-when {
-  flex-shrink: 1000;
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  height: 1lh;
+  margin-inline-start: calc(-1 * var(--space-1-25));
+}
+
+/* Its gap holds the first line, so a time that doesn't fit beside it drops to a second line nobody sees. */
+.hybrid-tile-agent[data-huddle][data-tile-state='needs-you'] .hybrid-tile-when::before {
+  content: '';
+  width: var(--space-1-25);
+  height: 1lh;
 }
 
 /* Ready to merge and New review stand up in their own colours. */
@@ -2634,7 +2971,7 @@ kbd {
 }
 
 .huddle-helper-card:focus-visible {
-  outline: var(--focus-ring-width) solid var(--accent);
+  outline: var(--focus-ring-width) solid var(--focus);
   outline-offset: var(--focus-ring-offset);
 }
 
@@ -2846,7 +3183,7 @@ kbd {
 }
 
 .huddle-board-crumb-back:focus-visible {
-  outline: var(--focus-ring-width) solid var(--accent);
+  outline: var(--focus-ring-width) solid var(--focus);
   outline-offset: var(--focus-ring-offset);
 }
 
@@ -4559,16 +4896,16 @@ kbd {
   flex: 1 1 0;
 }
 
-/* A foot's corner: its age, and its action laid in the same cell, so the cell is as wide as the wider of them and the
-   chips give way before they reach the action. A long age shortens to the action's width, with an ellipsis. */
+/* A foot's corner: its times, and its action laid in the same cell. It takes the room the row has left, and never less than
+   its age or the action shown there, so the chips give way before either is cut. */
 :is(.porthole-corner, .shelf-tile-corner) {
   position: relative;
   display: grid;
-  flex: 0 1 auto;
+  flex: 1 1 0;
   grid-template-columns: auto;
   align-items: center;
   justify-items: end;
-  min-width: 0;
+  min-width: min-content;
   margin-inline-start: auto;
 }
 
@@ -4582,8 +4919,8 @@ kbd {
 }
 
 /* At rest its action, hidden, stands out of the cell's way, so the age and the chips have the room. Shown (hover, focus,
-   selection, an open ask or menu), it takes the cell: the cell never shrinks below it, and the age takes the action's
-   width, not its own, shortening to it with an ellipsis. */
+   selection, an open ask or menu), it takes the cell: the cell never shrinks below it, and the age, hidden, takes the
+   action's width, not its own. */
 :is(.porthole-action, .shelf-tile-act) {
   position: absolute;
   top: 50%;
@@ -4648,12 +4985,27 @@ kbd {
   margin-top: auto;
 }
 
-/* Its chips shorten before its state word does, never past a few characters, clipped at their edge so they never run under the next. */
+/* Its chips shorten before its state word does, never past a few characters, their text ending in an ellipsis. */
 .porthole-meta .ui-chip {
   flex: 0 1 auto;
   min-width: var(--space-7);
   overflow: hidden;
   border-radius: var(--radius-pill);
+}
+
+/* Its ticket gives way before its pull request, which keeps its number until the ticket is at its shortest. The weight is
+   high enough that the number loses less than a pixel's fraction that would end it in an ellipsis. */
+:is(.porthole-meta, .shelf-tile-band) .ui-chip.glance-tile-ticket {
+  flex-shrink: 10000;
+}
+
+/* A pull request's number shortens before its checks' mark does. */
+.glance-tile .hybrid-tile-pr-checks {
+  flex: none;
+}
+
+.glance-tile :is(.porthole-meta, .shelf-tile-band) .ui-chip:has(.hybrid-tile-pr-checks) {
+  min-width: var(--space-10);
 }
 
 /* A huddle's foot or band measures what fits with nothing shrunk, then hides the chips that folded (see useFooterFold).
@@ -4662,22 +5014,17 @@ kbd {
   flex-shrink: 0;
 }
 
-/* A folded age that shares its cell with the action goes alone: the action, out of the cell's way until it shows, stays,
-   and the empty cell gives its gap back so the fold's sum holds. Shown, the action takes the cell (the rules above). */
-:is(.porthole-meta, .shelf-tile-band) > [data-folded]:not(:has(> :is(.porthole-action, .shelf-tile-act))),
-:is(.porthole-meta, .shelf-tile-band) > [data-folded] > :is(.porthole-age, .shelf-tile-age) {
+/* Its corner measures as its age, or the action shown there, whole: the next run never folds a chip. */
+:is(.porthole-meta, .shelf-tile-band)[data-fold-measuring] > :is(.porthole-corner, .shelf-tile-corner) {
+  flex: none;
+}
+
+[data-fold-measuring] .glance-next-run {
   display: none;
 }
 
-:is(.porthole-meta, .shelf-tile-band) > [data-folded]:has(> :is(.porthole-action, .shelf-tile-act)) {
-  margin-inline-end: calc(-1 * var(--space-1-5));
-}
-
-/* With no hover, the action always shows and takes the cell, so the cell keeps its gap. */
-@media (hover: none) {
-  :is(.porthole-meta, .shelf-tile-band) > [data-folded]:has(> :is(.porthole-action, .shelf-tile-act)) {
-    margin-inline-end: 0;
-  }
+:is(.porthole-meta, .shelf-tile-band) > [data-folded] {
+  display: none;
 }
 
 /* The "+1" a folded pull request leaves never shortens: clipped, it would say nothing. */
@@ -4694,30 +5041,114 @@ kbd {
 }
 
 .glance-tile .glance-tile-repo {
-  flex: 0 1000 auto;
+  flex: 0 1000000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.porthole-age {
-  min-width: 0;
-  max-width: 100%;
+/* Its times, at the corner's end on one line: how long it has been in its state, whole, then its next run, which ends in
+   an ellipsis, or drops to a second line nobody sees when the first has no useful room for it. */
+.glance-times {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: min-content;
+  max-height: 1lh;
   overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
+}
+
+.glance-age {
+  flex: none;
   white-space: nowrap;
 }
 
-/* Expand and More, in a tray in its top corner, each a 24px button with a 28px target. */
-.porthole-tools {
+/* It stays beside the age while it can say "next run" and the start of when. Breaking anywhere keeps its least width to a
+   letter, so the corner never takes more than the age from the chips; its one line ends in an ellipsis. */
+.glance-next-run {
+  display: -webkit-box;
+  flex: 1 1 12ch;
+  min-width: 0;
+  max-width: max-content;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-all;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+
+/* A next run on its own has no age to keep: it takes the room left over, and shortens with an ellipsis. */
+.glance-times:not(:has(> .glance-age)) {
+  width: 0;
+  min-width: 100%;
+}
+
+.glance-next-run:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.porthole-age {
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Expand and ⋯, in a tray at the end of the name's row. Hidden, the tray takes no room there; shown, it takes its own, so
+   the name ends before it, and its margins keep the row's height. */
+:is(.porthole-name, .shelf-tile-head) {
+  position: relative;
+}
+
+.glance-tools {
   position: absolute;
-  top: var(--space-1-75);
-  right: var(--space-1-75);
+  top: 50%;
+  right: calc(-1 * var(--space-1-5));
+  translate: 0 -50%;
   display: flex;
+  flex: none;
+  align-self: center;
   align-items: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.glance-tile:is(:hover, :focus-within) .glance-tools,
+.react-flow__node.selected .glance-tile .glance-tools,
+.glance-tools:has([data-state='open']) {
+  position: static;
+  translate: none;
+  margin: calc(-1 * var(--space-1-5)) calc(-1 * var(--space-1-5)) calc(-1 * var(--space-1-5)) auto;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .glance-tools {
+    position: static;
+    translate: none;
+    margin: calc(-1 * var(--space-1-5)) calc(-1 * var(--space-1-5)) calc(-1 * var(--space-1-5)) auto;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glance-tools {
+    transition: none;
+  }
+}
+
+/* While its name is being typed, the field has the whole row. */
+.glance-tile:has(.editable-name-field) :is(.porthole-name, .shelf-tile-head) > .glance-tools {
+  position: absolute;
+  visibility: hidden;
+}
+
+/* Each a 24px button with a 28px target. */
+.porthole-tools {
   padding: var(--space-0-5);
   border-radius: var(--radius-pill);
   background: var(--raised);
@@ -4756,16 +5187,16 @@ kbd {
   font-weight: var(--weight-bold);
 }
 
-/* At rest it has no buttons: hover, focus or selection shows them, and an open ask or menu keeps them. */
-.porthole-tile :is(.porthole-tools, .porthole-action) {
+/* At rest it has no action: hover, focus or selection shows it, and an open ask keeps it. */
+.porthole-tile .porthole-action {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
-.porthole-tile:is(:hover, :focus-within) :is(.porthole-tools, .porthole-action),
-.react-flow__node.selected .porthole-tile :is(.porthole-tools, .porthole-action),
-.porthole-tile :is(.porthole-tools, .porthole-action):has([data-state='open']) {
+.porthole-tile:is(:hover, :focus-within) .porthole-action,
+.react-flow__node.selected .porthole-tile .porthole-action,
+.porthole-tile .porthole-action:has([data-state='open']) {
   opacity: 1;
   pointer-events: auto;
 }
@@ -4782,7 +5213,7 @@ kbd {
 }
 
 @media (hover: none) {
-  .porthole-tile :is(.porthole-tools, .porthole-action) {
+  .porthole-tile .porthole-action {
     opacity: 1;
     pointer-events: auto;
   }
@@ -4843,20 +5274,14 @@ kbd {
 /* A group: a neutral tab with a dot of its colour, and the soft chip of its default repo */
 .zone[data-kind='unbound']:not([data-cloning]) .zone-tab {
   background: var(--raised);
-  color: var(--text);
 }
 
-.zone[data-kind='unbound']:not([data-cloning]) .zone-tab-control {
-  --chip: var(--tag);
-  --chip-ink: var(--text);
+.zone[data-kind='unbound']:not([data-cloning]) .zone-tab-control:not(.zone-default-repo):is(:hover, [data-state='open']):not([aria-disabled='true']) {
+  --chip: var(--hover);
 }
 
-.zone-tab-dot {
-  flex: none;
-  width: var(--size-dot-lg);
-  height: var(--size-dot-lg);
+.zone[data-kind='unbound']:not([data-cloning]) .zone-tab-dot {
   border-radius: var(--radius-pill);
-  background: var(--zone-color);
 }
 
 .zone[data-kind='unbound'] .zone-default-repo {
@@ -4876,14 +5301,7 @@ kbd {
   vertical-align: bottom;
 }
 
-/* The Repo field of New agent in a group: the repo, with its base and new branch folded in one quiet line under it. */
-.repo-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
+/* The button a repo is picked from (New board), and the tag of a group's default repo. */
 .ui-button.repo-field-button {
   justify-content: flex-start;
   min-width: 0;
@@ -4902,18 +5320,219 @@ kbd {
   font-size: var(--font-size-2xs);
 }
 
-.repo-field-branches {
+/* New agent: its task box, and the chips along its foot and under it */
+
+/* Its title keeps to one line beside the switch: the zone's name is what gives way. */
+.ui-dialog:has(.new-agent-kind) .ui-dialog-title {
+  display: flex;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.ui-dialog:has(.new-agent-kind) .new-agent-zone {
+  display: block;
+  min-width: 0;
+}
+
+.ui-dialog-head > .new-agent-kind {
+  flex: none;
+}
+
+/* The task, with the issue it starts from on top and what it runs on along the foot: one box, with one focus ring. */
+.new-agent-task {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: var(--size-new-agent-task-min);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+  box-shadow: var(--shadow-input);
+}
+
+.new-agent-task:has(> .issue-picker-selected) {
+  min-height: var(--size-new-agent-task-min-issue);
+}
+
+/* Its chips on two lines, a long model over the other two, take one line more. */
+.new-agent-task:has(> .new-agent-pickers[data-tight='lines']) {
+  min-height: calc(var(--size-new-agent-task-min) + var(--control-sm) + var(--space-0-5));
+}
+
+.new-agent-task:has(> .issue-picker-selected):has(> .new-agent-pickers[data-tight='lines']) {
+  min-height: calc(var(--size-new-agent-task-min-issue) + var(--control-sm) + var(--space-0-5));
+}
+
+.new-agent-task:has(> .ui-textarea:disabled) {
+  border-color: var(--disabled-edge);
+  background: var(--disabled);
+  box-shadow: none;
+}
+
+.new-agent-task:has(> .ui-textarea:focus) {
+  border-color: var(--focus-edge);
+  box-shadow: var(--shadow-focus);
+}
+
+/* In a window too short for it all the box gives way first, down to two lines, and then the body scrolls. */
+.ui-dialog-body:has(> .new-agent-task) > :not(.new-agent-task),
+.new-agent-task > * {
+  flex: none;
+}
+
+.new-agent-task > .ui-textarea {
+  flex: 0 1 auto;
+  height: calc(5lh + var(--space-2-5) + var(--space-1));
+  min-height: calc(2lh + var(--space-2-5) + var(--space-1));
+  padding: var(--space-2-5) var(--space-3) var(--space-1);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--font-size-md-plus);
+  resize: none;
+}
+
+/* The name box comes first here: room above it for its focus ring, which the scrolling body would cut off. The head gives it. */
+.ui-dialog:has(.new-agent-task) > .ui-dialog-head {
+  padding-bottom: calc(var(--space-2-5) - var(--space-1));
+}
+
+.ui-dialog-body:has(> .new-agent-task) {
+  padding-top: var(--space-1);
+}
+
+.ui-dialog-body:has(> .new-agent-task) .ui-input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+
+/* A crew's has no pickers along its foot: its agents come from its prefab. */
+.new-agent-task > .ui-textarea:only-child {
+  height: calc(5lh + 2 * var(--space-2-5));
+  padding-bottom: var(--space-2-5);
+}
+
+.new-agent-task > .issue-picker-selected {
+  margin: var(--space-1-5) var(--space-1-5) 0;
+}
+
+.new-agent-pickers {
+  display: flex;
+  gap: var(--space-0-5);
+  min-width: 0;
+  padding: var(--space-1);
+  border-top: 1px solid var(--separator);
+}
+
+.new-agent-row {
   display: flex;
   gap: var(--space-1-5);
   align-items: center;
   min-width: 0;
-  color: var(--muted);
-  font-size: var(--font-size-sm);
 }
 
-.repo-field-branches .ui-input-wrap {
-  flex: 1 1 0;
+/* A chip keeps to one line: those that give way are cut short with an ellipsis, so none is pushed out of the pop-up. */
+.ui-button.new-agent-chip {
+  flex: none;
   min-width: 0;
+}
+
+.ui-button.new-agent-chip[data-gives] {
+  flex: 0 1 auto;
+}
+
+/* Short of room (`fitChips`), the words around a name go first, then each chip takes the lines it needs. */
+.new-agent-short-words,
+:is(.new-agent-row, .new-agent-pickers)[data-tight] :is(.new-agent-words, .repo-field-tag) {
+  display: none;
+}
+
+:is(.new-agent-row, .new-agent-pickers)[data-tight] .new-agent-short-words {
+  display: inline;
+}
+
+:is(.new-agent-row, .new-agent-pickers)[data-tight='lines'] {
+  flex-wrap: wrap;
+}
+
+.ui-button.new-agent-chip > svg {
+  flex: none;
+}
+
+/* Beside a long model id the role stays whole: only one the user named is ever cut. */
+.ui-button.new-agent-chip.new-agent-named-role {
+  max-width: var(--size-new-agent-named-role-max);
+}
+
+/* The repo leaves the branch beside it room to be read. */
+.ui-button.new-agent-chip.new-agent-repo {
+  max-width: 58%;
+}
+
+.new-agent-row[data-tight='lines'] > .ui-button.new-agent-chip.new-agent-repo {
+  max-width: 100%;
+}
+
+.new-agent-repo .agent-setup-text {
+  font-weight: var(--weight-semibold);
+}
+
+.new-agent-chip[data-code] .agent-setup-text {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-medium);
+}
+
+.ui-button.new-agent-chip[data-adds] {
+  padding: 0 var(--space-1-5);
+  color: var(--muted);
+}
+
+.ui-button.new-agent-chip[data-adds][data-state='open'] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.ui-button.new-agent-chip[data-invalid] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.new-agent-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--space-4);
+  height: var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--font-size-2xs);
+}
+
+.new-agent-chip[data-invalid] .new-agent-count {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.new-agent-place {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The card a chip opens: a little narrower than the pop-up under it. */
+.ui-popover.new-agent-card {
+  width: calc(var(--size-dialog) - var(--space-8));
+  max-width: calc(100vw - var(--space-8));
+  /* Up to the window's height, not the room beside its chip: held to that, a card that grows scrolls there rather than
+     open on the side with room for it. */
+  max-height: calc(100vh - var(--space-8));
+  padding: var(--space-3);
+}
+
+.new-agent-card-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 /* Issue picker, in the new-agent and link-issue dialogs */
@@ -5200,7 +5819,7 @@ kbd {
   border-radius: var(--radius-sm);
   background: var(--sunken);
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
 }
 
 .inbox-item-answer {
@@ -5221,6 +5840,104 @@ kbd {
   min-width: 0;
   flex-direction: column;
   gap: var(--space-1-5);
+}
+
+/* What a permission prompt asks to run, beside its Allow: all of it, scrolling in its box, faded at an edge with more past it. */
+.asked-input {
+  max-height: var(--size-chat-io);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* In the input's place, for a call with none. */
+.asked-none {
+  display: block;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+}
+
+/* What else the call does, a line each under what it acts on. */
+.asked-rest {
+  display: block;
+  margin-top: var(--space-1);
+}
+
+/* A closed row's path, cut where it must be, with how many lines change whole after it. */
+.asked-closed {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.asked-closed > .inbox-item-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.asked-counts {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+/*
+ * What a file tool would write, under its path: each line on its own ground the whole way across, the signs in a column
+ * of their own that what wraps of a line stays out of, so no part of a file's text stands where a sign or the app's own
+ * words do.
+ */
+.asked-change {
+  display: block;
+  margin-top: var(--space-1-5);
+}
+
+.asked-change > span {
+  display: grid;
+  /* The sign and a space: a grid draws nothing for the space between the two elements. */
+  grid-template-columns: 2ch minmax(0, 1fr);
+  padding-inline: var(--space-1);
+  color: inherit;
+}
+
+.asked-change > .chat-diff-added {
+  background: color-mix(in srgb, var(--state-running) 14%, transparent);
+}
+
+.asked-change > .chat-diff-removed {
+  background: var(--danger-soft);
+}
+
+.asked-change .chat-diff-sign {
+  color: inherit;
+  font-weight: var(--weight-bold);
+}
+
+.asked-change > :is(.chat-diff-mark, .chat-diff-note) {
+  display: block;
+  color: var(--muted);
+}
+
+.chat-diff-note {
+  color: var(--muted);
+  font-family: var(--font-sans);
+}
+
+.asked-input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.asked-input[data-fade='bottom'] {
+  mask-image: linear-gradient(to bottom, var(--text) calc(100% - var(--space-4)), transparent);
+}
+
+.asked-input[data-fade='top'] {
+  mask-image: linear-gradient(to top, var(--text) calc(100% - var(--space-4)), transparent);
+}
+
+.asked-input[data-fade='both'] {
+  mask-image: linear-gradient(to bottom, transparent, var(--text) var(--space-4), var(--text) calc(100% - var(--space-4)), transparent);
 }
 
 .inbox-item-input[data-open] {
@@ -6325,7 +7042,8 @@ kbd {
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 
-:root[data-design='simplified'] .session-tab[data-active] {
+/* A session window's only: a pop-up's row sits on the app's own panel, so its tab on keeps the app's colours. */
+:root[data-design='simplified'] .session-tab[data-active]:where(:not(.agent-popup-tabs *)) {
   background: var(--window-bg);
   box-shadow: var(--shadow-window-tab-picked);
 }
@@ -6540,8 +7258,7 @@ kbd {
 }
 
 /* A message another agent sent: its character beside a bubble tinted in its colour (the Captain's teal, or its harness's). */
-.chat-agent,
-.chat-ev[data-sender] {
+.chat-agent {
   --sender: var(--harness-claude);
 }
 
@@ -6553,19 +7270,16 @@ kbd {
   max-width: 100%;
 }
 
-.chat-agent[data-sender='captain'],
-.chat-ev[data-sender='captain'] {
+.chat-agent[data-sender='captain'] {
   --sender: var(--master);
 }
 
-.chat-agent[data-sender='codex'],
-.chat-ev[data-sender='codex'] {
+.chat-agent[data-sender='codex'] {
   --sender: var(--harness-codex);
 }
 
 /* A clock's run or the board's own notice: no agent's colour, the window's soft ink. */
-.chat-agent[data-sender='board'],
-.chat-ev[data-sender='board'] {
+.chat-agent[data-sender='board'] {
   --sender: var(--window-ink-soft);
 }
 
@@ -6639,7 +7353,7 @@ kbd {
 
 .chat-agent-kind svg,
 .chat-agent-info svg,
-.chat-agent-more svg {
+.chat-more svg {
   width: var(--icon-xs);
   height: var(--icon-xs);
 }
@@ -6660,7 +7374,7 @@ kbd {
 }
 
 .chat-agent-info:focus-visible,
-.chat-agent-more:focus-visible,
+.chat-more:focus-visible,
 .chat-agents-hidden button:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus);
   outline-offset: 1px;
@@ -6680,14 +7394,15 @@ kbd {
   overflow-wrap: anywhere;
 }
 
-.chat-agent-text[data-collapsed='true'] {
+/* A long message, folded to its first lines until it is opened. */
+.chat-long[data-collapsed='true'] {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: var(--chat-lines);
 }
 
-.chat-agent-more {
+.chat-more {
   display: inline-flex;
   align-items: center;
   gap: var(--space-0-5);
@@ -6695,13 +7410,16 @@ kbd {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--focus);
+  /* The message's own ink: a bubble's tint leaves too little contrast for a colour. */
+  color: inherit;
   font-size: var(--font-size-xs);
   font-weight: var(--weight-semibold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
   cursor: pointer;
 }
 
-.chat-agent-more svg[data-open='true'] {
+.chat-more svg[data-open='true'] {
   transform: rotate(180deg);
 }
 
@@ -6952,11 +7670,6 @@ kbd {
   font-weight: var(--weight-bold);
 }
 
-.chat-assistant-mark {
-  flex: none;
-  margin-top: var(--space-0-5);
-}
-
 .chat-turn-notice {
   margin: 0;
   color: var(--muted);
@@ -6964,14 +7677,6 @@ kbd {
   font-style: italic;
 }
 
-.chat-tools {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding-left: var(--space-6-5);
-}
-
-.chat-tool-line,
 .chat-subagent-message {
   display: flex;
   align-items: center;
@@ -6989,20 +7694,6 @@ kbd {
   text-align: left;
 }
 
-.chat-tool-line {
-  cursor: pointer;
-}
-
-.chat-tool-line:hover {
-  background: var(--hover);
-}
-
-.chat-tool-line:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus);
-  outline-offset: calc(-1 * var(--focus-ring-width));
-}
-
-.chat-tool-line b,
 .chat-subagent-message b {
   flex: none;
   color: var(--text);
@@ -7013,20 +7704,10 @@ kbd {
   background: var(--window-chat-subagent);
 }
 
-.chat-tool-chevron,
 .chat-tool-icon {
   flex: none;
   width: var(--icon-xs);
   height: var(--icon-xs);
-}
-
-.chat-tool-chevron {
-  color: var(--muted);
-  transition: transform var(--motion-fast) var(--ease-out);
-}
-
-.chat-tool[data-open='true'] .chat-tool-chevron {
-  transform: rotate(90deg);
 }
 
 .chat-tool-detail {
@@ -7051,13 +7732,6 @@ kbd {
 
 .chat-tool-outcome[data-tone='diff'] {
   color: var(--window-added);
-}
-
-.chat-tool-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-1) 0 var(--space-1) var(--space-5);
 }
 
 .chat-tool-io {
@@ -7087,39 +7761,6 @@ kbd {
   border-radius: var(--radius-lg);
 }
 
-.chat-subagent .chat-tools {
-  padding-left: 0;
-}
-
-/* A run of tool calls as one row, which opens to its calls. */
-.chat-tool-run {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding-left: var(--space-6-5);
-}
-
-.chat-tool-run .chat-tools {
-  padding-left: var(--space-5);
-}
-
-.chat-tool-run[data-open='true'] .chat-tool-run-line .chat-tool-chevron {
-  transform: rotate(90deg);
-}
-
-.chat-tool-run-line[data-failed='true'] {
-  border-color: var(--danger-edge);
-}
-
-.chat-tool-run-summary {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .chat-tool-outcome:has(.chat-tool-icon, .chat-tool-run-pulse) {
   display: inline-flex;
   align-items: center;
@@ -7140,41 +7781,26 @@ kbd {
   }
 }
 
-/*
- * The chat's controls: its style, whose messages, and Expand all and Collapse all. They sit at the end of the
- * window's tab row when it has one, else in its header beside the name, in the header's colours rather than the chat's.
- */
+/* The chat's controls: Expand all, then View, in its window's header or the Captain's panel's. */
 .chat-controls {
   display: inline-flex;
   flex: none;
-  gap: var(--space-2);
+  gap: var(--space-1);
   align-items: center;
-}
-
-/* Under a pop-up's row, the chat's controls as a line at its top, its header having none of them: no bar of their own,
-   no rule under them. */
-.session-chat-top {
-  display: flex;
-  flex: none;
-  justify-content: flex-end;
-  padding: 0 var(--space-2);
 }
 
 .chat-runs-actions {
   display: flex;
-  gap: var(--space-1);
 }
 
-/* Set to show on hover (Settings › Board › Agent tiles), they wait for the pointer over the chat's pane, or the focus in
-   the line at its top that holds them: a line that, under the Simplified design, holds nothing else. They always show
-   by default. */
+/* Set to show on hover (Settings › Board › Agent tiles), Expand all waits for the pointer over the chat or its header, or
+   the focus in the header. It always shows by default. */
 .chat-runs-actions[data-shows='hover'] {
   opacity: 0;
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
-.session-window-main:hover > .session-chat-top .chat-runs-actions[data-shows='hover'],
-.session-chat-top:focus-within .chat-runs-actions[data-shows='hover'] {
+.agent-popup-head:is(:hover, :focus-within, :has(~ .agent-popup-body .session-window-main:hover)) .chat-runs-actions[data-shows='hover'] {
   opacity: 1;
 }
 
@@ -7184,7 +7810,7 @@ kbd {
   }
 }
 
-/* The chat and, under it in the status-line style, its live line over the message box. */
+/* The chat and, under it in a look that keeps it there, what the agent is doing over the message box. */
 .chat-frame {
   display: flex;
   flex: 1;
@@ -7193,49 +7819,8 @@ kbd {
   min-height: 0;
 }
 
-/* The quick switch between the chat's styles: an icon each, in the window's own colours over the chat. */
-.chat-style-switch {
-  display: inline-flex;
-  flex: none;
-  margin-left: var(--space-2);
-  overflow: hidden;
-  border: 1px solid var(--window-edge);
-  border-radius: var(--radius-md);
-}
-
-.chat-style-switch button {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-0-5) var(--space-1-25);
-  border: 0;
-  background: transparent;
-  color: var(--window-ink-soft);
-  cursor: pointer;
-}
-
-.chat-style-switch button:hover {
-  color: var(--window-ink);
-}
-
-.chat-style-switch button[aria-pressed='true'] {
-  background: var(--window-edge);
-  color: var(--window-ink);
-}
-
-.chat-style-switch button:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus);
-  outline-offset: calc(-1 * var(--focus-ring-width));
-}
-
-.chat-style-switch svg {
-  width: var(--icon-xs);
-  height: var(--icon-xs);
-}
-
 /* A live state's glyph, in its state's colour: pulsing while it goes, a compaction's spinning. */
-.chat-live-glyph[data-tone='think'],
-[data-tone='think'] > .chat-card-head b,
-.chat-rail-live-label[data-tone='think'] {
+.chat-live-glyph[data-tone='think'] {
   color: var(--window-think);
 }
 
@@ -7243,21 +7828,15 @@ kbd {
   color: var(--window-live);
 }
 
-.chat-live-glyph[data-tone='wait'],
-[data-tone='wait'] > .chat-card-head b,
-.chat-rail-live-label[data-tone='wait'] {
+.chat-live-glyph[data-tone='wait'] {
   color: var(--window-warning);
 }
 
-.chat-live-glyph[data-tone='limit'],
-[data-tone='limit'] > .chat-card-head b,
-.chat-rail-live-label[data-tone='limit'] {
+.chat-live-glyph[data-tone='limit'] {
   color: var(--window-limit);
 }
 
-.chat-live-glyph[data-tone='danger'],
-.chat-card[data-live='failed'] > .chat-card-head b,
-.chat-rail-live-label[data-tone='danger'] {
+.chat-live-glyph[data-tone='danger'] {
   color: var(--window-danger);
 }
 
@@ -7324,254 +7903,9 @@ kbd {
   color: var(--window-removed);
 }
 
-/* Cards in the stream: a card per call, thinking, compaction, interruption and live state, opening on a click. */
-.chat-cards {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  padding-left: var(--space-6-5);
-}
-
-.chat-subagent .chat-cards {
-  padding-left: 0;
-}
-
-.chat-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--window-line);
-  border-radius: var(--radius-lg);
-  background: var(--window-chrome);
-  font-size: var(--font-size-xs);
-}
-
-.chat-card-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-75);
-  min-width: 0;
-  min-height: var(--control-sm);
-  padding: var(--space-1) var(--space-2-25);
-  color: var(--window-ink-soft);
-}
-
-.chat-card-head b {
-  flex: none;
-  color: var(--window-ink);
-  font-weight: var(--weight-semibold);
-}
-
-/* A card's line is a button: it takes the card's look, not a tool line's own. */
-.chat-card .chat-card-head.chat-tool-line,
-.chat-card button.chat-card-head {
-  width: 100%;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.chat-card button.chat-card-head:hover {
-  background: var(--window-line);
-}
-
-.chat-card button.chat-card-head:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus);
-  outline-offset: calc(-1 * var(--focus-ring-width));
-}
-
-.chat-card[data-open='true'] > .chat-card-head .chat-tool-chevron {
-  transform: rotate(90deg);
-}
-
-.chat-card-head-action {
-  padding-right: var(--space-2-25);
-}
-
-.chat-card-body {
-  display: flex;
-  flex-direction: column;
-  grid-column: 1 / -1;
-  gap: var(--space-1-5);
-  margin: 0;
-  padding: var(--space-1-75) var(--space-2-25);
-  border-top: 1px solid var(--window-line);
-  color: var(--window-ink-soft);
-}
-
-.chat-card-body .chat-tool-io {
-  background: var(--window-bg);
-}
-
-.chat-card[data-tone='wait'] {
-  border-color: color-mix(in srgb, var(--window-warning) 55%, transparent);
-  background: var(--window-notice);
-}
-
-.chat-card[data-tone='limit'] {
-  border-color: color-mix(in srgb, var(--window-limit) 50%, transparent);
-  background: var(--window-limit-soft);
-}
-
-.chat-card[data-tone='think'] {
-  border-color: color-mix(in srgb, var(--window-think) 45%, transparent);
-}
-
-.chat-card[data-live='failed'],
-.chat-card[data-status='failed'] {
-  border-color: var(--window-danger-soft);
-}
-
-.chat-card[data-live='failed'] {
-  background: var(--window-danger-soft);
-}
-
-/* Thinking, dimmed: a dashed card, its text folded under it. */
-.chat-card.chat-card-thinking {
-  border-style: dashed;
-  border-color: var(--window-edge);
-  background: transparent;
-  opacity: 0.8;
-}
-
-.chat-card.chat-card-thinking > .chat-card-head b {
-  color: var(--window-ink-soft);
-  font-style: italic;
-  font-weight: var(--weight-medium);
-}
-
 .chat-thinking-text {
   font-style: italic;
   white-space: pre-wrap;
-}
-
-/* The timeline rail: a dot per event on a line beside the messages, opening on a click; the live state at its foot. */
-.chat-rail {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2-25);
-  padding-left: var(--space-6);
-}
-
-.chat-rail::before {
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  left: 4px;
-  width: 2px;
-  border-radius: var(--radius-xs);
-  background: var(--window-line);
-  content: '';
-}
-
-.chat-ev {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.chat-ev-user {
-  align-items: flex-end;
-}
-
-.chat-dot {
-  position: absolute;
-  top: 7px;
-  left: -24px;
-  width: 10px;
-  height: 10px;
-  border-radius: var(--radius-pill);
-  background: var(--window-edge);
-  box-shadow: var(--shadow-chat-dot);
-}
-
-.chat-ev[data-sender] > .chat-dot[data-agent] {
-  border-color: var(--sender);
-}
-
-.chat-dot[data-hollow] {
-  border: 2px solid var(--window-edge);
-  background: var(--window-bg);
-}
-
-.chat-dot[data-tone='think'],
-.chat-dots i[data-tone='think'] {
-  background: var(--window-think);
-}
-
-.chat-dot[data-tone='run'],
-.chat-dots i[data-tone='run'] {
-  background: var(--window-live);
-}
-
-.chat-dot[data-tone='wait'] {
-  background: var(--window-warning);
-}
-
-.chat-dot[data-tone='limit'] {
-  background: var(--window-limit);
-}
-
-.chat-dot[data-tone='danger'],
-.chat-dots i[data-tone='danger'] {
-  background: var(--window-danger);
-}
-
-.chat-dot[data-tone='muted'] {
-  background: var(--window-ink-soft);
-}
-
-.chat-dot[data-selected='true'] {
-  outline: 2px solid var(--window-ink);
-  outline-offset: 2px;
-}
-
-.chat-dot[data-going='true'],
-.chat-dots i[data-going='true'] {
-  animation: chat-pulse var(--motion-spin) var(--ease-in-out) infinite alternate;
-}
-
-/* A run of calls: a dot each, stacked, for its first few. */
-.chat-dots {
-  position: absolute;
-  top: 4px;
-  left: -23px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-}
-
-.chat-dots i {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-chat-dot);
-}
-
-.chat-rail-line {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  align-self: flex-start;
-  margin: 0;
-  padding: var(--space-1) 0;
-  border: 0;
-  background: transparent;
-  color: var(--window-ink-soft);
-  font: inherit;
-  font-size: var(--font-size-xs);
-}
-
-button.chat-rail-line {
-  cursor: pointer;
 }
 
 /* An event opened beside the rail. */
@@ -7591,10 +7925,6 @@ button.chat-rail-line {
 
 .chat-pop .chat-tool-io {
   background: var(--window-bg);
-}
-
-.chat-pop.chat-tools {
-  padding-left: var(--space-2-25);
 }
 
 /*
@@ -7687,6 +8017,15 @@ button.timeline-line:focus-visible {
   color: var(--window-ink-soft);
 }
 
+/* In the line while it is short; a long one is a box that scrolls, with the answers under it. */
+.timeline-asked {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--window-ink-soft);
+  font: inherit;
+  vertical-align: top;
+}
+
 .timeline-step[data-tone='reply'] {
   color: var(--window-ink);
 }
@@ -7713,67 +8052,6 @@ button.timeline-line:focus-visible {
   color: var(--window-danger);
 }
 
-/* A compaction: a break across the rail. */
-.chat-rail-break,
-.chat-divider {
-  margin: 0;
-  padding-top: var(--space-1-5);
-  border-top: 1px dashed var(--window-edge);
-  color: var(--window-ink-soft);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-2xs);
-}
-
-.chat-rail-break {
-  margin-left: calc(-1 * var(--space-6));
-  text-align: center;
-}
-
-.chat-rail-live {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-25) var(--space-1-75);
-  font-size: var(--font-size-xs);
-}
-
-.chat-rail-live .chat-dot {
-  top: 3px;
-}
-
-/* The live state's ring, spreading from its dot while it goes. */
-.chat-rail-live[data-ringed='true']::before {
-  position: absolute;
-  top: 1px;
-  left: -26px;
-  width: 14px;
-  height: 14px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, currentcolor 30%, transparent);
-  animation: chat-ring var(--motion-ring) var(--ease-out) infinite;
-  content: '';
-}
-
-.chat-rail-live[data-tone='think']::before {
-  color: var(--window-think);
-}
-
-.chat-rail-live[data-tone='run']::before {
-  color: var(--window-live);
-}
-
-.chat-rail-live[data-tone='wait']::before {
-  color: var(--window-warning);
-}
-
-.chat-rail-live[data-tone='limit']::before {
-  color: var(--window-limit);
-}
-
-.chat-rail-live[data-tone='danger']::before {
-  color: var(--window-danger);
-}
-
 @keyframes chat-ring {
   from {
     transform: scale(0.6);
@@ -7786,154 +8064,8 @@ button.timeline-line:focus-visible {
   }
 }
 
-.chat-rail-live-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-25);
-  color: var(--window-ink);
-  font-weight: var(--weight-semibold);
-}
-
-.chat-rail-live-detail {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--window-ink-soft);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The status line's style: finished calls as chips under the messages, and one live line over the message box. */
-.chat-chip-run {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding-left: var(--space-6-5);
-}
-
-.chat-subagent .chat-chip-run {
-  padding-left: 0;
-}
-
-.chat-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
-.chat-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-25);
-  max-width: 100%;
-  padding: var(--space-0-5) var(--space-1-75);
-  overflow: hidden;
-  border: 1px solid var(--window-line);
-  border-radius: var(--radius-pill);
-  background: var(--window-chrome);
-  color: var(--window-ink-soft);
-  font: inherit;
-  font-size: var(--font-size-2xs);
-  white-space: nowrap;
-}
-
-button.chat-chip {
-  cursor: pointer;
-}
-
-button.chat-chip:hover,
-button.chat-chip[aria-expanded='true'] {
-  border-color: var(--window-edge);
-}
-
-.chat-chip b {
-  color: var(--window-ink);
-  font-weight: var(--weight-semibold);
-}
-
-.chat-chip-detail {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.chat-chip[data-tone='danger'] {
-  border-color: var(--window-danger-soft);
-}
-
-.chat-chip-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.chat-status-line {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-25) var(--space-2);
-  min-height: var(--control-md);
-  padding: var(--space-1-5) var(--space-2-5);
-  border-top: 1px solid var(--window-line);
-  background: var(--window-chrome);
-  color: var(--window-ink);
-  font-size: var(--font-size-xs);
-}
-
-.chat-status-line[data-tone='wait'] {
-  background: var(--window-notice);
-}
-
-.chat-status-line[data-tone='limit'] {
-  background: var(--window-limit-soft);
-}
-
-/* The part of the line read out as it changes, laid out as if it weren't there. */
-.chat-status-said {
-  display: contents;
-}
-
-.chat-status-label {
-  font-weight: var(--weight-semibold);
-}
-
-.chat-status-line[data-tone='wait'] .chat-status-label {
-  color: var(--window-warning);
-}
-
-.chat-status-line[data-tone='limit'] .chat-status-label {
-  color: var(--window-limit);
-}
-
-.chat-status-detail {
-  flex: 1 1 60px;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--window-ink-soft);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-status-time {
-  flex: none;
-  color: var(--window-ink-soft);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-2xs);
-}
-
-.chat-status-line .chat-live-actions {
-  margin-left: auto;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .chat-live-glyph,
-  .chat-dot,
-  .chat-dots i,
-  .chat-rail-live::before,
   .chat-tool-run-pulse {
     animation: none !important;
   }
@@ -9029,7 +9161,7 @@ button.chat-chip[aria-expanded='true'] {
 
 .listcard-add:focus-within {
   border-style: solid;
-  border-color: var(--accent);
+  border-color: var(--focus);
   box-shadow: var(--shadow-focus);
 }
 
@@ -9080,9 +9212,17 @@ button.chat-chip[aria-expanded='true'] {
 .listcard-open:focus-visible,
 .listcard-icon-face:focus-visible,
 .listcard-peek-entry:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 0;
+}
+
+.listcard-open:focus-visible {
   border-radius: var(--radius-sm);
-  outline: none;
-  box-shadow: var(--shadow-focus);
+}
+
+/* A row as wide as the list that scrolls it: its ring inside it, or the list would cut off the sides. */
+.listcard-peek-entry:focus-visible {
+  outline-offset: calc(-1 * var(--focus-ring-width));
 }
 
 /* Folded: the face alone, with the name under it, on the desk. */
@@ -9158,7 +9298,7 @@ button.chat-chip[aria-expanded='true'] {
 }
 
 .listcard-search:focus-within {
-  border-color: var(--accent);
+  border-color: var(--focus);
   box-shadow: var(--shadow-focus);
 }
 
@@ -9418,8 +9558,8 @@ button.chat-chip[aria-expanded='true'] {
 
 .list-full-chip:focus-visible,
 .list-full-item:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 0;
 }
 
 .full-screen-bar-end {
@@ -9620,7 +9760,7 @@ button.chat-chip[aria-expanded='true'] {
 }
 
 .list-full-name:focus {
-  border-color: var(--accent);
+  border-color: var(--focus);
   outline: none;
   box-shadow: var(--shadow-focus);
 }
@@ -10021,8 +10161,8 @@ h4) {
 
 .queue-move-up:focus-visible {
   border-radius: var(--radius-sm);
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 0;
 }
 
 /* The user's queue: what kind each item is, in mono, and an agent's request from Needs you, in Needs you's ink. */
@@ -10060,8 +10200,8 @@ h4) {
 
 .queue-needs-open:focus-visible {
   border-radius: var(--radius-sm);
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 0;
 }
 
 .queue-foot-actions {
@@ -10164,7 +10304,7 @@ h4) {
 }
 
 .hand-on-message textarea:focus-visible {
-  border-color: var(--accent);
+  border-color: var(--focus);
   outline: none;
   box-shadow: var(--shadow-focus);
 }
@@ -10189,8 +10329,8 @@ h4) {
 
 .queue-going-back:focus-visible {
   border-radius: var(--radius-sm);
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 0;
 }
 
 .queue-going-place {
@@ -10331,8 +10471,8 @@ h4) {
 }
 
 .queue-kind:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 0;
 }
 
 .queue-audience {
@@ -10675,12 +10815,9 @@ h4) {
 }
 
 /* A selected text or shape: white handles with an accent edge, as in the design. */
-.text-item,
-.shape {
-  --xy-resize-background-color: var(--raised);
-}
-
 .react-flow__resize-control.item-resize-handle {
+  --xy-resize-background-color: var(--raised);
+
   width: 9px;
   height: 9px;
   border: 1.5px solid var(--item-handle);
@@ -10833,6 +10970,14 @@ h4) {
   background: var(--raised);
   box-shadow: var(--shadow-overlay);
   white-space: nowrap;
+}
+
+/* A compact bar's card of choices. */
+.ui-popover.item-bar-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  padding: var(--space-1-25);
 }
 
 .item-bar-row {
@@ -11009,7 +11154,7 @@ h4) {
   pointer-events: none;
 }
 
-/* The harness, model, reasoning and role chips, in New agent's footer: onto a second line rather than cut short
+/* The harness, model, reasoning and role chips, in Ask Claude's footer: onto a second line rather than cut short
    past their least. */
 .agent-setup {
   display: flex;
@@ -11200,6 +11345,12 @@ h4) {
   font-size: var(--font-size-sm);
 }
 
+/* Over the chat, it is on the chat's own page, in the colours the user picked for it. */
+.agent-exit-banner[data-chat-theme] {
+  background: var(--window-bg);
+  color: var(--window-ink);
+}
+
 .shell-divider {
   position: absolute;
   z-index: var(--layer-raised);
@@ -11381,8 +11532,31 @@ h4) {
   pointer-events: auto;
 }
 
-.item-rotor[data-rotated] .react-flow__resize-control {
+/*
+ * A picked thing's handles, over everything on the board: laid exactly over the thing, which keeps its own place in
+ * the stack. Only the handles take the pointer.
+ */
+.item-handles {
+  position: absolute;
+  z-index: var(--layer-item-handles);
+  top: var(--box-y);
+  left: var(--box-x);
+  width: var(--box-width);
+  height: var(--box-height);
+  pointer-events: none;
+}
+
+.item-handles .react-flow__resize-control {
+  pointer-events: auto;
+}
+
+.item-handles[data-rotated] .react-flow__resize-control {
   display: none;
+}
+
+/* The box round several is under what is picked; the handle that turns them is not. */
+.selection-box .rotate-handle {
+  z-index: var(--layer-item-handles);
 }
 
 .react-flow__node:hover > .item-rotor > .connector-handle,
@@ -12496,6 +12670,7 @@ h4) {
 /* The label, and Ask Claude… beside it (CM). */
 .selection-box-head {
   position: absolute;
+  z-index: var(--layer-board-label);
   bottom: 100%;
   left: 0;
   display: flex;
@@ -12719,6 +12894,7 @@ h4) {
 
 .suggestion-chip {
   position: absolute;
+  z-index: var(--layer-board-label);
   top: var(--chip-y);
   left: var(--chip-x);
   display: inline-flex;
@@ -14605,9 +14781,12 @@ tr[data-status='running'] .gate-step-icon {
   font-size: var(--font-size-3xs);
 }
 
-.web-server:hover,
-.web-server:focus-visible {
+.web-server:hover {
   border-color: var(--accent);
+}
+
+.web-server:focus-visible {
+  border-color: var(--focus);
 }
 
 .web-server small {
@@ -14980,8 +15159,7 @@ tr[data-status='running'] .gate-step-icon {
 }
 
 /* A slim bar keeps its height: only its left and right sides resize. */
-.react-flow__node:has(.doc-card[data-collapsed]) .react-flow__resize-control.top:not(.left):not(.right),
-.react-flow__node:has(.doc-card[data-collapsed]) .react-flow__resize-control.bottom:not(.left):not(.right) {
+.react-flow__resize-control.slim-bar-resize:is(.top, .bottom) {
   display: none;
 }
 
@@ -15399,12 +15577,20 @@ tr[data-status='running'] .gate-step-icon {
 /* A session window's zone pop-up under the Simplified design (window-chrome.tsx), at its header's start, and its merge gate. */
 .session-window-zone {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: calc-size(max-content, min(size, var(--size-header-chip-min)));
   gap: var(--space-1-5);
   font-weight: var(--weight-medium);
 }
 
+.session-window-zone-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .session-window-zone svg:last-child {
+  flex: none;
   width: var(--icon-sm);
   height: var(--icon-sm);
   opacity: 0.6;
@@ -15458,14 +15644,19 @@ tr[data-status='running'] .gate-step-icon {
   gap: var(--space-2);
 }
 
-/* The card takes the keyboard as it shows: no ring for that, only when it is reached from the keyboard. */
+/*
+ * The card takes the keyboard as it shows: no ring for that, only when it is reached from the keyboard. It is as wide as
+ * the window, so its focus is a line along its top, as Compact's message box has it: a ring round it all would shout.
+ */
 .pane-decision:focus {
   outline: none;
 }
 
 .pane-decision:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus);
+  /* Seen only in forced colours, which draw no shadow. */
+  outline: var(--focus-ring-width) solid transparent;
   outline-offset: calc(-1 * var(--focus-ring-width));
+  box-shadow: inset 0 var(--focus-ring-width) 0 var(--focus);
 }
 
 .pane-decision > * {
@@ -15607,18 +15798,14 @@ tr[data-status='running'] .gate-step-icon {
 
 /* A permission prompt's card: the call in mono under its sentence, the hold's countdown, and the buttons at the trailing edge. */
 .pane-decision-detail {
-  display: -webkit-box;
-  overflow: hidden;
+  max-height: 12em;
+  flex-shrink: 0;
   padding: var(--space-1-5) var(--space-2);
   background: var(--window-field);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
   line-height: var(--leading-body);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
 }
 
 .pane-decision-countdown {
@@ -15631,17 +15818,40 @@ tr[data-status='running'] .gate-step-icon {
 }
 
 .pane-decision-actions {
+  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
   padding-bottom: var(--space-2-5);
 }
 
-.pane-decision-grant {
+/* "Allow" and "for this session" always show whole, the spaces round the rule theirs; only the rule shortens. */
+.ui-button.pane-decision-grant {
+  gap: 0;
+  max-width: min(24em, 100%);
+  white-space: pre;
+}
+
+.pane-decision-grant-rule {
   min-width: 0;
-  max-width: 24em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The whole of a rule its button has shortened. */
+.grant-rule {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: var(--font-size-2xs);
+}
+
+.grant-rule .asked-input {
+  max-height: 6em;
+  color: var(--text);
+  font-family: var(--font-mono);
 }
 
 .pane-decision-actions > :first-child {
@@ -17499,7 +17709,7 @@ button.agent-shelves-row:hover {
 }
 
 /* In the list the session's rule is a quiet button after Allow once, and a long rule shortens rather than overflows. */
-.inbox-row .pane-decision-grant {
+.inbox-row .ui-button.pane-decision-grant {
   max-width: 100%;
   padding-inline: 0;
 }
@@ -19498,14 +19708,14 @@ button.steps-link-open:focus-visible {
   font-weight: var(--weight-semibold);
 }
 
-/* A crew's one prompt box. */
+/* New huddle's fields. */
 .crew-prompt {
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);
 }
 
-.ui-dialog:has(.crew-prompt) {
+.ui-dialog:has(.crew-prompt, .crew-prompt-members) {
   width: min(var(--size-crew-prompt), calc(100vw - var(--space-8)));
 }
 
@@ -19604,7 +19814,10 @@ button.steps-link-open:focus-visible {
   flex-direction: column;
   gap: var(--space-0-5);
   margin: 0;
-  padding: 0;
+  padding: var(--space-1);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
   list-style: none;
 }
 
@@ -19634,6 +19847,14 @@ button.steps-link-open:focus-visible {
 .new-crew-row-text > span:not(.new-crew-row-name) {
   color: var(--muted);
   font-size: var(--font-size-xs);
+  line-height: var(--leading-snug);
+}
+
+.new-crew-row-weight {
+  flex: none;
+  align-self: flex-start;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
 }
 
 /* A crew at a glance, wherever a row names one. */
@@ -19648,7 +19869,7 @@ button.steps-link-open:focus-visible {
 
 /* ⌘K's crew rows: a column for three faces and a +N, the same on each, so the names line up. */
 .spotlight-row[data-kind='crew'] {
-  grid-template-columns: var(--size-spotlight-faces) minmax(0, 1fr) auto;
+  grid-template-columns: var(--size-spotlight-faces) minmax(0, 1fr) fit-content(25%);
 }
 
 .spotlight-row[data-kind='crew'] .spotlight-mark {
@@ -19677,9 +19898,46 @@ button.steps-link-open:focus-visible {
   font-size: var(--font-size-2xs);
 }
 
-/* A menu's crew rows: one slot as wide as the most faces a row shows and its +N, so every name starts at one x. */
+/*
+ * A menu's crew rows, in three columns: the faces, stacked in one slot as wide as the most a row shows and its +N, so
+ * every name starts at one x; the name, which alone gives way; and how many agents, whole, at the row's end.
+ */
 .ui-menu-item .crew-faces {
+  gap: 0;
   width: var(--size-menu-crew-faces);
+}
+
+/* Positioned, so each is drawn whole, its ring too, over the one before it. */
+.ui-menu-item .crew-face {
+  position: relative;
+  outline: 1.5px solid var(--raised);
+}
+
+.ui-menu-item .crew-face + .crew-face {
+  margin-left: calc(-1 * var(--space-0-5));
+}
+
+.ui-menu-item .crew-faces-more {
+  margin-left: var(--space-1);
+}
+
+/* Wider than other menus, for the longest built-in name beside its faces and its count. */
+.ui-menu:has(.ui-menu-item > .crew-faces) {
+  max-width: min(var(--size-menu-crew-max), var(--radix-dropdown-menu-content-available-width, 100%));
+}
+
+/* As tall as its row, so it stays centred while its count, in smaller text, shares its baseline. */
+.ui-menu-item > .crew-faces + .ui-menu-text {
+  align-self: baseline;
+  font-weight: var(--weight-semibold);
+  line-height: var(--control-row);
+}
+
+.ui-menu-item > .crew-faces ~ .ui-menu-detail {
+  flex: none;
+  align-self: baseline;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 /* A running crew's card on the board (`CrewCardView`): its left rule says where its crew is. */
@@ -20706,6 +20964,61 @@ button.tile-folded-row:is(:hover, :focus-visible) {
   height: var(--icon-sm);
 }
 
+/* View only: the newest screenshot, greyed as taps do nothing, with its age over its foot. */
+.simulator-still {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  height: 100%;
+}
+
+.simulator-still .simulator-screen {
+  opacity: 0.7;
+  filter: grayscale(1);
+}
+
+.simulator-still-age {
+  position: absolute;
+  inset-block-end: var(--space-5);
+  inset-inline-start: 50%;
+  padding: var(--space-0-5) var(--space-1-75);
+  border-radius: var(--radius-sm);
+  background: var(--inverse);
+  color: var(--on-inverse);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.simulator-status svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+/* Why, and the way back, in the foot's place. */
+.simulator-view-only {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  align-items: flex-start;
+  margin: var(--space-2) var(--space-2-5) var(--space-2-5);
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid var(--warning-edge);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-snug);
+}
+
+.simulator-view-only b {
+  color: var(--warning-ink);
+}
+
 .simulator-card[data-focused] .simulator-foot {
   color: var(--accent-ink);
 }
@@ -21070,7 +21383,7 @@ button.tile-folded-row:is(:hover, :focus-visible) {
   box-sizing: border-box;
   width: 100%;
   padding: var(--space-1) var(--space-1-5);
-  border: 1px solid var(--accent);
+  border: 1px solid var(--control-edge);
   border-radius: var(--radius-sm);
   background: var(--raised);
   color: var(--text);
@@ -21078,6 +21391,7 @@ button.tile-folded-row:is(:hover, :focus-visible) {
 }
 
 .todo-input:focus {
+  border-color: var(--focus);
   outline: none;
   box-shadow: var(--shadow-focus);
 }
@@ -22005,7 +22319,7 @@ textarea.todo-board-card-text {
   width: var(--size-dialog);
 }
 
-.long-text-dialog:has(.crew-prompt) {
+.long-text-dialog:has(.crew-prompt, .crew-prompt-members) {
   width: var(--size-crew-prompt);
 }
 

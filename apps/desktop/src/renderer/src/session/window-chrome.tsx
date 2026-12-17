@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import type { Agent, AgentState } from '@agent-board/daemon/protocol';
+import type { Agent, AgentState, NeedsYouShows } from '@agent-board/daemon/protocol';
 import { HUMAN_STATUS_LABELS, humanStatus } from '@agent-board/daemon/human-status';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { keyText, pressed, type KeyId } from '../keys/registry';
@@ -8,6 +8,7 @@ import { useNeedsYouShows } from '../needs-you-setting';
 import { Button, IconButton, Kbd, Menu, type MenuEntry } from '../ui';
 import { tokenNumber } from '../theme';
 import { usePopupFill } from '../board/popup-fill';
+import { stepsSections } from '../whiteboard/section-keys';
 import { capFrame, widestFrame, clampFrame, defaultFrame, fromFractions, maximisedAcross, resizeFrame, toFractions, type Bounds, type Edge, type Frame, type SavedFrame } from '../windows/window-frame';
 
 // A session window's own parts, round what it shows: its place and size on the board, the steps through its zone's
@@ -140,7 +141,7 @@ export function useNavKeys(nav: WindowNav | undefined) {
     if (!stepping) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const step = pressed('window.previous', event) ? -1 : pressed('window.next', event) ? 1 : undefined;
-      if (step === undefined || navRef.current === undefined) return;
+      if (step === undefined || navRef.current === undefined || stepsSections(event.target)) return;
       event.preventDefault();
       event.stopPropagation();
       if (navRef.current.count > 1) navRef.current.onStep(step);
@@ -162,7 +163,7 @@ export function NavCount({ nav }: { nav: WindowNav }) {
         style={nav.zone === undefined ? undefined : { background: nav.zone.color }}
         aria-hidden
       />
-      {nav.zone?.name ?? 'Loose'}
+      <span className="session-nav-count-name">{nav.zone?.name ?? 'Loose'}</span>
     </span>
   );
 }
@@ -280,21 +281,39 @@ export function useWindowFrame(root: RefObject<HTMLElement | null>, frame: Board
 }
 
 
+/** The zone's agents and shells as menu rows, each with its status, to show one in this window. */
+const memberRows = (nav: WindowNav, sessionId: string, shows: NeedsYouShows): MenuEntry[] =>
+  nav.members.map((member) => ({
+    label: member.name,
+    detail: member.id === sessionId ? 'Here' : member.agent ? HUMAN_STATUS_LABELS[humanStatus(member.agent, shows).status] : 'Shell',
+    disabled: member.id === sessionId,
+    onSelect: member.onShow,
+  }));
+
+/** The steps through the zone as menu rows, with their keys. */
+const stepRows = (nav: WindowNav): MenuEntry[] => [
+  { label: 'Previous', shortcut: keyText('window.previous'), disabled: nav.count < 2, onSelect: () => nav.onStep(-1) },
+  { label: 'Next', shortcut: keyText('window.next'), disabled: nav.count < 2, onSelect: () => nav.onStep(1) },
+];
+
+/**
+ * What a window's ⋯ has for its zone, since a narrow header drops its own controls for it: Previous and Next, and under
+ * the Simplified design, whose header has the zone's pop-up, the zone's list as a submenu. Greyed while the zone has no other.
+ */
+export const zoneMenuRows = (nav: WindowNav, sessionId: string, simplified: boolean, shows: NeedsYouShows): MenuEntry[] => [
+  ...(simplified ? [{ label: nav.zone ? `Go to another in ${nav.zone.name}` : 'Go to another loose session', disabled: nav.count < 2, entries: memberRows(nav, sessionId, shows) }] : []),
+  ...stepRows(nav),
+];
+
 /** The zone as a pop-up: its agents and shells, each with its status, to show one here, and stepping through them. */
 export function ZonePopUp({ nav, sessionId }: { nav: WindowNav; sessionId: string }) {
   const shows = useNeedsYouShows();
   const group = nav.zone?.name ?? 'Loose';
   const entries: MenuEntry[] = [
     { heading: group },
-    ...nav.members.map((member) => ({
-      label: member.name,
-      detail: member.id === sessionId ? 'Here' : member.agent ? HUMAN_STATUS_LABELS[humanStatus(member.agent, shows).status] : 'Shell',
-      disabled: member.id === sessionId,
-      onSelect: member.onShow,
-    })),
+    ...memberRows(nav, sessionId, shows),
     'separator',
-    { label: 'Previous', shortcut: keyText('window.previous'), disabled: nav.count < 2, onSelect: () => nav.onStep(-1) },
-    { label: 'Next', shortcut: keyText('window.next'), disabled: nav.count < 2, onSelect: () => nav.onStep(1) },
+    ...stepRows(nav),
   ];
   return (
     <Menu align="start" entries={entries}>
@@ -306,7 +325,7 @@ export function ZonePopUp({ nav, sessionId }: { nav: WindowNav; sessionId: strin
           style={nav.zone === undefined ? undefined : { background: nav.zone.color }}
           aria-hidden
         />
-        {group}
+        <span className="session-window-zone-name">{group}</span>
         <ChevronDown aria-hidden />
       </Button>
     </Menu>

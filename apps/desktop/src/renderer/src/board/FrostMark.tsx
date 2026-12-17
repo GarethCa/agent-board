@@ -11,6 +11,13 @@ const MARK_TITLE: Record<FrozenKind, string> = {
   exited: 'Exited on an error: Wake, or a message, starts it again',
 };
 
+/** The tooltip of a frozen agent's mark, and of its chip: why it is frozen. Given the `chip`'s words, it
+ * opens with them. */
+function frostTitle(agent: FrostFacts, kind: FrozenKind, chip?: string): string {
+  if (kind === 'paused' && agent.state === 'stopped-by-restart') return 'Stopped by a restart: Wake starts it again';
+  return chip === undefined ? MARK_TITLE[kind] : MARK_TITLE[kind].replace(/^[^:]+/, chip);
+}
+
 /** A clock face with its hands at `at` (a wake time), for the head's mark. */
 function ClockFace({ at }: { at: string | null }) {
   const { hour, minute } = clockHands(at);
@@ -44,14 +51,15 @@ function KindGlyph({ kind, at }: { kind: FrozenKind; at: string | null }) {
 /**
  * A frozen agent's mark, in its tile's head beside its name: a snowflake (paused, or stopped by a restart), a clock
  * (scheduled), a tick (done) or a warning (exited on an error); none while it runs. Its tile's status and line say why
- * already, so a screen reader skips it.
+ * already, so a screen reader skips it. `chipped`, beside its frozen chip, its tooltip opens with the chip's words, as a
+ * narrow header hides the chip.
  */
-export function FrostMark({ agent }: { agent: FrostFacts }) {
-  const kind = frozenKind(agent, useNeedsYouShows());
+export function FrostMark({ agent, chipped = false }: { agent: FrostFacts; chipped?: boolean }) {
+  const shows = useNeedsYouShows();
+  const kind = frozenKind(agent, shows);
   if (kind === undefined) return null;
-  const title = kind === 'paused' && agent.state === 'stopped-by-restart' ? 'Stopped by a restart: Wake starts it again' : MARK_TITLE[kind];
   return (
-    <span className="tile-frost-mark" data-testid="tile-frost-mark" data-kind={kind} aria-hidden title={title}>
+    <span className="tile-frost-mark" data-testid="tile-frost-mark" data-kind={kind} aria-hidden title={frostTitle(agent, kind, chipped ? frozenChip(agent, shows) : undefined)}>
       <KindGlyph kind={kind} at={agent.schedule?.nextRunAt ?? null} />
     </span>
   );
@@ -76,11 +84,12 @@ export function FrostBadge({ kind }: { kind: FrozenKind | undefined }) {
  */
 export function FrozenChip({ agent, now }: { agent: FrostFacts; now?: number }) {
   const shows = useNeedsYouShows();
+  const kind = frozenKind(agent, shows);
   const text = frozenChip(agent, shows, now);
-  if (text === undefined) return null;
+  if (kind === undefined || text === undefined) return null;
   const [word, ...rest] = text.split(' · ');
   return (
-    <span className="tile-frost-chip" data-testid="frozen-chip" data-kind={frozenKind(agent, shows)}>
+    <span className="tile-frost-chip" data-testid="frozen-chip" data-kind={kind} title={frostTitle(agent, kind, text)}>
       <b className="tile-frost-chip-word">{word}</b>
       {rest.length > 0 && <span className="tile-frost-chip-when"> · {rest.join(' · ')}</span>}
     </span>

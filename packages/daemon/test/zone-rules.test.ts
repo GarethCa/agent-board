@@ -287,18 +287,17 @@ describe('a zone with a rule, on the daemon', () => {
     };
     const { padding } = SPACING_GAPS.normal;
     const next = padding + 280 + TOP_ROW_GAP;
-    // The row goes in the order they were made, then by id: the two may be made in the same millisecond.
-    const [one, two] = [queue, todo].toSorted((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1));
+    // The row goes in the order they were made.
     await client.call('zone.configure', { id: web.id, layoutRule: 'lanes' });
-    await vi.waitFor(async () => expect([await at(one!.id), await at(two!.id)]).toEqual([{ x: padding, y: padding }, { x: next, y: padding }]), { timeout: 5000 });
+    await vi.waitFor(async () => expect([await at(queue.id), await at(todo.id)]).toEqual([{ x: padding, y: padding }, { x: next, y: padding }]), { timeout: 5000 });
     await vi.waitFor(async () => expect((await placeOf(client, agent.sessionId))!.y).toBe(tilesTop({ bottom: padding + 200 }, 'normal')), { timeout: 5000 });
     // A new one goes after them.
     const late = await make('todo', 600, 500);
     await vi.waitFor(async () => expect(await at(late.id)).toEqual({ x: next + 280 + TOP_ROW_GAP, y: padding }), { timeout: 5000 });
     // One the user drags out stays where they put it; the rest close up.
-    await client.call('item.update', { id: one!.id, x: 900, y: 500, data: { placedByHand: true } });
-    await vi.waitFor(async () => expect(await at(two!.id)).toEqual({ x: padding, y: padding }), { timeout: 5000 });
-    expect(await at(one!.id)).toEqual({ x: 900, y: 500 });
+    await client.call('item.update', { id: queue.id, x: 900, y: 500, data: { placedByHand: true } });
+    await vi.waitFor(async () => expect(await at(todo.id)).toEqual({ x: padding, y: padding }), { timeout: 5000 });
+    expect(await at(queue.id)).toEqual({ x: 900, y: 500 });
   });
 
   it("lays a new agent out in its lane, leaves one dragged there, and puts it back under the rule when asked", async () => {

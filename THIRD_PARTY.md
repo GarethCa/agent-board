@@ -78,9 +78,9 @@ is in [`licenses/serve-sim/LICENSE`](licenses/serve-sim/LICENSE), and the built 
 
 ## Fonts
 
-The app bundles four typefaces through [Fontsource](https://fontsource.org) packages, all under the SIL Open Font
+The app bundles six typefaces through [Fontsource](https://fontsource.org) packages, all under the SIL Open Font
 License, Version 1.1, whose full text is in [`licenses/OFL-1.1.txt`](licenses/OFL-1.1.txt). The copyright lines are the
-ones in each package's `LICENSE` file.
+ones in each package's `LICENSE` file, and Source Serif 4's is the one in the font itself.
 
 | Typeface | Package | Copyright |
 | --- | --- | --- |
@@ -88,6 +88,7 @@ ones in each package's `LICENSE` file.
 | Inter | `@fontsource-variable/inter` | Copyright 2016 The Inter Project Authors (<https://github.com/rsms/inter>) |
 | Manrope | `@fontsource-variable/manrope` | Copyright 2019 The Manrope Project Authors (<https://github.com/sharanda/manrope>) |
 | JetBrains Mono | `@fontsource-variable/jetbrains-mono` | Copyright 2020 The JetBrains Mono Project Authors (<https://github.com/JetBrains/JetBrainsMono>) |
+| Source Serif 4 | `@fontsource-variable/source-serif-4` | © 2014 - 2021 Adobe Systems Incorporated (<http://www.adobe.com/>), with Reserved Font Name 'Source' (<https://github.com/adobe-fonts/source-serif>) |
 | Caveat | `@fontsource/caveat` | Copyright 2014 The Caveat Project Authors (<https://github.com/googlefonts/caveat>) |
 
 ### DejaVu, in the visual tests only

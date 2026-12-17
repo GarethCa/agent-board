@@ -1,8 +1,9 @@
 import { createContext, memo, useContext } from 'react';
-import { NodeResizer, NodeToolbar, Position, type NodeProps } from '@xyflow/react';
+import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
 import { ExternalLink, Play, Trash2 } from 'lucide-react';
 import { issueCardData, shortIssueId, type BoardItem, type IssueCardData } from '@agent-board/daemon/protocol';
 import { Button, IconButton, Kbd, Tag, Truncate } from '../../ui';
+import { ItemResizer } from './ItemHandles';
 import { ItemActionsContext, type ItemNodeType } from './items';
 import { keyText } from '../../keys/registry';
 
@@ -38,7 +39,7 @@ export const IssueNode = memo(function IssueNode({ data, selected, dragging }: N
   const whyNot = cards.whyNoStart(item);
   return (
     <div className="issue-card" data-testid="issue-card" data-issue={issue.id} data-zone={item.zoneId ?? ''}>
-      <NodeResizer
+      <ItemResizer
         isVisible={selected}
         color="var(--sticky-resizer)"
         minWidth={MIN_ISSUE_CARD_SIZE.width}

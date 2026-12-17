@@ -1,11 +1,9 @@
-import { Expand } from 'lucide-react';
 import { useCharacterStyle } from './characters';
 import { GlanceGlyph } from './GlanceGlyph';
 import { GlanceLine } from './GlanceLine';
+import { GlanceTimes } from './GlanceTimes';
 import { GLANCE_READER, glanceLine, type GlanceFace } from './glance-tile';
 import { SimpleTileFrame, type SimpleTileParts, type SimpleTileProps } from './SimpleTileFrame';
-import { GLANCE_FOLD_RANK } from './tile-footer';
-import { TileButton } from './tile-parts';
 import { TileCharacter } from './TileCharacter';
 
 /** How tall its character stands, peeking over the tile's top edge with only its head showing, in px. */
@@ -26,7 +24,7 @@ export function ShelfTile(props: SimpleTileProps) {
   );
 }
 
-function ShelfFace({ face, ask, look, head, menu, expand, prompt, action, times, tags, repo, extras, band, ageFolds }: SimpleTileParts<GlanceFace>) {
+function ShelfFace({ face, ask, look, head, prompt, action, times, tags, repo, extras, band }: SimpleTileParts<GlanceFace>) {
   const style = useCharacterStyle();
   // A command it asks to run is shown as the command, the same way under either glance design.
   const line = glanceLine(face.line, face.state);
@@ -42,10 +40,6 @@ function ShelfFace({ face, ask, look, head, menu, expand, prompt, action, times,
         {/* What waits on the user's click to reach the agent comes first, with its own buttons, in the line's place. */}
         {prompt ?? <GlanceLine line={line} className="shelf-tile-line" />}
       </div>
-      <span className="shelf-tile-tools" data-testid="tile-controls">
-        <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={expand} />
-        {menu}
-      </span>
       <div className="shelf-tile-band" data-testid="tile-band" data-level={face.level} data-glance={face.state} ref={band}>
         <GlanceGlyph state={face.state} className="shelf-tile-glyph" />
         <span className="shelf-tile-word" data-testid="tile-state" data-ask={ask}>
@@ -55,16 +49,11 @@ function ShelfFace({ face, ask, look, head, menu, expand, prompt, action, times,
         {tags}
         {extras}
         {repo}
-        {/* Its age, and its one action in the age's place: shown, the action takes the cell's room, so the chips give way
-            before they reach it. On a huddle's band, the age folds after the issue, and leaves the action its cell
-            (`ageFolds`). */}
+        {/* Its age, always whole, and its one action in the age's place: shown, the action takes the cell's room, so the
+            chips give way before they reach it. */}
         {(times !== undefined || action !== null) && (
-          <span className="shelf-tile-corner" data-fold-rank={ageFolds && times !== undefined ? GLANCE_FOLD_RANK.age : undefined}>
-            {times !== undefined && (
-              <span className="shelf-tile-age" data-testid="tile-times" data-hides={action !== null || undefined} title={times}>
-                {times}
-              </span>
-            )}
+          <span className="shelf-tile-corner">
+            {times !== undefined && <GlanceTimes times={times} className="shelf-tile-age" hides={action !== null} />}
             {action !== null && (
               <span className="shelf-tile-act" data-level={face.level}>
                 {action}

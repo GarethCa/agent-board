@@ -10,13 +10,14 @@ import type { SendTrail } from './send-log.ts';
 import type { HarnessPaths } from './harness-path.ts';
 import type { LaunchSettingsKeeper } from './launch-settings-keychain.ts';
 import type { HookReply } from './permissions.ts';
-import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, DaemonEvent, Effort, EffortApplies, Harness, HuddleBoardPlace, NewAgentsOn, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, SpawnAgentParams, StuckWatchSettings, TerminalSize, TilePosition, TranscriptChunk } from './protocol.ts';
+import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, DaemonEvent, Effort, EffortApplies, Harness, HarnessModels, HuddleBoardPlace, NewAgentsOn, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, SpawnAgentParams, StuckWatchSettings, TerminalSize, TilePosition, TranscriptChunk } from './protocol.ts';
 import type { RunStart, ScheduleHost } from './schedules.ts';
 import type { SessionHost } from './sessions.ts';
 import type { CharacterSet } from './character.ts';
 import type { TrackerHost } from './trackers.ts';
 import type { PositionColumns } from './tile-position.ts';
 import type { RoleTemplates } from './role-templates.ts';
+import type { UsageTaken } from './usage.ts';
 
 export interface AgentHostOptions {
   db: DatabaseSync;
@@ -57,8 +58,10 @@ export interface AgentHostOptions {
   boardCliPath?: string;
   /** The context size Claude agents compact at (`DaemonSettings.compactWindow`), read as each starts; 0 for Claude's own. */
   compactWindow: () => number;
+  /** The models offered now, with the reasoning efforts each takes (`codex-models.ts`). */
+  harnessModels: () => HarnessModels;
   /** The reasoning effort Settings give a new agent not asked for one (`defaultEffort` in settings.ts), read as each starts. */
-  defaultEffort: (harness: Harness, role: string | null) => Effort | null;
+  defaultEffort: (harness: Harness, model: string | null, role: string | null) => Effort | null;
   /** Where Settings put a new huddle's starts (`newAgentsOn` in settings.ts), read as each huddle starts: inside it without. */
   newAgentsOn?: () => NewAgentsOn;
   /** Whether Settings give a new Claude agent in this role the board's MCP tools alone (`boardToolsOnly` in settings.ts), read as each starts. */
@@ -79,8 +82,8 @@ export interface AgentHostOptions {
   /** The board MCP's URL, on the hook ingress (ADR-0010). */
   boardMcpUrl(): string;
   /**
-   * How long a PermissionRequest hook is held for an inbox answer before the harness's own prompt takes over, where its
-   * terminal waits on the hook. One its terminal asks at the same time is held for `ASKING_PERMISSION_HOLD_MS`.
+   * How long a PermissionRequest hook is held for an inbox answer before the harness's own prompt takes over, where that
+   * hold is the short one. One held until it is answered (Claude's own, Codex's) has `ASKING_PERMISSION_HOLD_MS`.
    */
   permissionHoldMs: number;
   /** How long after answers are sent to Claude's question dialog its call may take to run: `DIALOG_TAKE_MS` by default. */
@@ -119,6 +122,8 @@ export interface AgentHostOptions {
    * limited (`StopFailure`), or found over with no hook at all. `why` says which, as a run's reason.
    */
   onTurnCut?(sessionId: string, why: string): void;
+  /** Hears the plan usage a Codex agent's rollout last said, as it works. */
+  onCodexUsage?(usage: UsageTaken): void;
   /** Hears an agent's needs-you flag come down: its board's pause may pause it then, if its turn is over. */
   onFlagCleared?(sessionId: string): void;
   /** An agent's branch changed in its worktree: the pull requests of the new one are wanted. */
@@ -396,7 +401,7 @@ export interface AgentHost {
    */
   resume(sessionId: string, why: string, force: boolean, fresh?: { prompt?: string }, quiet?: boolean): Promise<Agent>;
   /**
-   * Wake fresh: starts the agent again in a new conversation in its tile, worktree and branch, the old one kept in
+   * Wake in a new conversation: starts the agent again in a new conversation in its tile, worktree and branch, the old one kept in
    * `Agent.earlierConversations`, as `resume` with `fresh` does. A live agent at its prompt (`scheduled`, or any with
    * `live`, which a scheduled run checked) is ended first. Its first message is `prompt`, else its task; an agent that
    * leads a crew keeps it, and is pointed at its handover file if it has one. Refuses as `resume` does.

@@ -102,7 +102,7 @@ test('Clean up lays a zone out clear of a pinned tile and of one its session win
     await expect.poll(async () => (await agents(page)).length, { timeout: 30_000 }).toBe(4);
 
     // One pinned expanded, one expanded in place and not pinned, two compact.
-    await tileAction(named(page, 'Pin the plan'), 'Pin expanded', 'Arrange');
+    await tileAction(named(page, 'Pin the plan'), 'Keep open', 'Arrange');
     await expect(expandedTile(page).and(page.locator('[data-pinned="true"]'))).toHaveCount(1);
     await settled(page);
     await named(page, 'Open the docs').dblclick();

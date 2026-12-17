@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { GLANCE_STATES } from '../../src/renderer/src/board/glance-tile.ts';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, expectCaptainClear, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
+import { SHOT, expectAgeWhole, expectCaptainClear, expectControlsClear, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -101,6 +101,7 @@ for (const { theme, suffix } of THEMES) {
       expect(fit.spills).toBeLessThanOrEqual(2);
       // At rest its action, hidden, stands out of the foot's way, and all the foot shows ends inside it.
       expect(await long.getByTestId('tile-meta').evaluate(inside)).toBe(true);
+      await expectAgeWhole(long);
       await expect.soft(long).toHaveScreenshot(`porthole-tile-long${suffix}.png`, SHOT);
       await letPointer();
       for (const state of HOVERED) {
@@ -108,6 +109,7 @@ for (const { theme, suffix } of THEMES) {
         await tile.scrollIntoViewIfNeeded();
         await tile.getByTestId('porthole').hover();
         await expect(tile.getByTestId('tile-controls')).toHaveCSS('opacity', '1');
+        await expectControlsClear(tile);
         // Its action keeps its own room in the foot: nothing shown there runs under it.
         expect(await tile.getByTestId('tile-meta').evaluate(clearOfAction)).toBe(true);
         await expect.soft(tile).toHaveScreenshot(`porthole-tile-${state}-hover${suffix}.png`, SHOT);

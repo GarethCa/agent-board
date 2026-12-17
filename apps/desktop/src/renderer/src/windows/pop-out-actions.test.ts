@@ -37,6 +37,12 @@ describe('popOutActions', () => {
     expect(api.windows.requestBoard).not.toHaveBeenCalled();
   });
 
+  it("goes to its own huddle's whiteboard in the window", () => {
+    const { actions, requestReviewTab } = parts();
+    actions.openWhiteboard(agent, 'w1');
+    expect(requestReviewTab).toHaveBeenCalledWith('whiteboard:w1');
+  });
+
   it('wakes its agent fresh on the board, whose tile keeps a second click from starting it twice', async () => {
     const { api, actions } = parts();
     await actions.wakeFresh(agent);

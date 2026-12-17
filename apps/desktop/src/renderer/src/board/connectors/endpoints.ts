@@ -146,7 +146,7 @@ export function nearestSide(rect: Rect, point: { x: number; y: number }): Connec
 }
 
 /** The point `share` (0 to 1) of the way along `side` of `rect`: from the left of its top or bottom, from the top of its left or right. */
-function sidePoint(rect: Rect, side: ConnectorSide, share: number): { x: number; y: number } {
+export function sidePoint(rect: Rect, side: ConnectorSide, share: number): { x: number; y: number } {
   if (side === 'top' || side === 'bottom') return { x: rect.x + rect.width * share, y: side === 'top' ? rect.y : rect.y + rect.height };
   return { x: side === 'left' ? rect.x : rect.x + rect.width, y: rect.y + rect.height * share };
 }

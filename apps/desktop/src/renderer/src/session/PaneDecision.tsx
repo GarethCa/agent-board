@@ -6,12 +6,13 @@ import { useAskAnswer } from '../inbox/use-ask-answer';
 import { PlanDecisionBar } from '../plan/PlanTab';
 import { keyText, pressed } from '../keys/registry';
 import { useNow } from '../inbox/use-now';
-import { PermissionButtons, lowerFirst, usePermissionDecision } from '../inbox/permission-decision';
+import { GrantRule, PermissionButtons, lowerFirst, usePermissionDecision } from '../inbox/permission-decision';
 import { askAnsweredElsewhere, permissionWaitLine } from '../../../shared/needs-you';
 import { permissionSentence } from '../../../shared/permission-sentence';
 import { QuickAsk, type QuickAskDrafts } from '../board/QuickAsk';
 import { dialogStatus, firstOpen, isDialogPrompt, type DialogPrompt } from '../board/quick-ask';
 import { DialogQuickAsk } from '../board/DialogQuickAsk';
+import { AskedInput, NoInput } from '../inbox/AskedInput';
 import { PlanPromptRow } from '../inbox/PlanPromptRow';
 import { useQuickAskActions } from '../board/TileQuickAsk';
 import { decisionId, deferDecision, deferredDecision, paneDecision, useDeferredDecisions } from './pane-decision';
@@ -256,7 +257,7 @@ function PlanDecision({ agent, plan, onDefer, onReadPlan, chatTheme }: { agent: 
  * A permission prompt the board holds the harness's hook for: what the call does in a plain sentence, what it does it to,
  * and the buttons its TUI menu has (`PermissionButtons`, shared with the Needs-you list). A destructive command
  * (`permissionSentence`) has Deny and Review… only, no Allow and no default: Review… shows the terminal, where the
- * harness asks as its own menu does once the hold lapses (the countdown says when). The card only relays a click; it
+ * harness asks as its own menu does once the hold lapses (the line under the call says when, or that only the board asks). The card only relays a click; it
  * never answers on its own, and Esc only puts it off.
  */
 function PermissionCard({ agent, prompt, onDefer, onShowTerminal, chatTheme }: { agent: Agent; prompt: PermissionPrompt; onDefer(): void; onShowTerminal?(): void; chatTheme?: string }) {
@@ -282,11 +283,8 @@ function PermissionCard({ agent, prompt, onDefer, onShowTerminal, chatTheme }: {
       <p className="pane-decision-question" data-testid="permission-sentence">
         {call.sentence}
       </p>
-      {call.detail !== '' && (
-        <code className="pane-decision-detail" data-testid="permission-detail" title={call.detail}>
-          {call.detail}
-        </code>
-      )}
+      {call.detail === '' ? <NoInput /> : <AskedInput text={call.detail} rest={call.rest} change={call.change} className="pane-decision-detail" data-testid="permission-detail" />}
+      <GrantRule prompt={prompt} state={state} />
       <p className="pane-decision-countdown" data-testid="permission-countdown">
         {call.destructive ? 'This can’t be undone. ' : ''}
         {permissionWaitLine(prompt, agent.name, now)}

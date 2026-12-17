@@ -1,5 +1,5 @@
 import { createContext, memo, useContext, useEffect, useState } from 'react';
-import { NodeResizer, NodeToolbar, Position, useStore, type NodeProps } from '@xyflow/react';
+import { NodeToolbar, Position, useStore, type NodeProps } from '@xyflow/react';
 import { ChevronsDownUp, ChevronsUpDown, Trash2 } from 'lucide-react';
 import { DOCUMENT_BAR_HEIGHT, DOCUMENT_CARD_SIZE, DOCUMENT_MIN_SIZE, type Agent, type DocumentCardData, type DocumentSummary } from '@agent-board/daemon/protocol';
 import { useBoardCommands } from '../commands';
@@ -8,6 +8,7 @@ import { tileNodeId } from '../tiles';
 import { IconButton, Kbd } from '../../ui';
 import { keyText } from '../../keys/registry';
 import { docTypeTag, htmlPreview, previewLines } from '../../doc/doc-view';
+import { ItemResizer } from './ItemHandles';
 import { renderMarkdown } from './StickyNode';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 
@@ -75,9 +76,10 @@ export const DocumentNode = memo(function DocumentNode({ data, selected: picked,
 
   return (
     <>
-      <NodeResizer
+      <ItemResizer
         isVisible={selected}
         color="var(--sticky-resizer)"
+        lineClassName={card.collapsed ? 'slim-bar-resize' : undefined}
         minWidth={DOCUMENT_MIN_SIZE.width}
         minHeight={card.collapsed ? DOCUMENT_BAR_HEIGHT : DOCUMENT_MIN_SIZE.height}
         maxHeight={card.collapsed ? DOCUMENT_BAR_HEIGHT : undefined}

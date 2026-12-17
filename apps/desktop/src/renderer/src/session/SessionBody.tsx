@@ -21,18 +21,19 @@ import { watchPastePane } from './paste-pane';
 import { PaneDecisions } from './PaneDecision';
 import { StepsWaitBody } from '../inbox/StepsWaitBody';
 import { stepsWaitKey } from '../../../shared/needs-you';
-import { inPane, paneDecision, showsStepsStrip, useDeferredDecisions } from './pane-decision';
-import type { RunsChoice, RunsMode } from './chat';
-import { useChatTheme } from './chat-theme';
-import { ChatControls } from './ChatControls';
+import { paneAsksFirst, showsStepsStrip, useDeferredDecisions } from './pane-decision';
+import type { RunsChoice } from './chat';
+import { useChatStyle } from './chat-style';
+import { useChatTheme, type ChatTheme } from './chat-theme';
+import type { ChatHead } from './ChatControls';
 import { viewKeyOf } from '../board/agent-popup';
 import { rowDropPlacement, rowPaneTabs } from '../board/popup-tab-row';
-import { useChatRunsShow } from '../board/view-settings';
 import { ShellPanes } from './ShellPanes';
 import { ownPaneShown, stripPane, stripShown } from './strip-shown';
 import { windowPaneKey } from './window-keys';
 import { TerminalPane, type AttachState, type PaneStatus } from './TerminalPane';
-import { composerBlock } from './composer-block';
+import { askInTerminal, composerBlock } from './composer-block';
+import { showPromptIn, type PromptSeen } from './prompt-seen';
 import { canRestart, endedShellLabel, exitText, RestartAgent } from './RestartAgent';
 import { HARNESS_COMMANDS, wordedTabLabel, planSurfaceOf, pullRequestSurfaceOf, shellOwner, tabLiveShells, windowShells, worstState, type TabOwner, type WindowSurface } from './tabs';
 import { agentWorktrees, dropKey, dropOver as dropOverValue, foreignFolder, tabMover, type TabDrag } from './shell-moves';
@@ -115,6 +116,8 @@ interface SessionBodyProps {
   agentWindow?: boolean;
   /** Hears its shell tabs and what they do, for a pop-up's row to draw them, as they change. */
   onRow?(row: PaneRow): void;
+  /** Hears the chat it shows, for its view's header to hold the chat's controls; undefined while it shows none. One function, kept. */
+  onChat?(chat: ChatHead | undefined): void;
   /** A pop-up's views, listed first in its sidebar, each opening as a tab of the pop-up's row. */
   views?: ShelfViews | undefined;
   /**
@@ -145,6 +148,7 @@ export function SessionBody({
   timeline = false,
   agentWindow = false,
   onRow,
+  onChat,
   views,
   cover,
 }: SessionBodyProps) {
@@ -220,15 +224,18 @@ export function SessionBody({
   const viewOf = bodyViewKey(viewKey ?? (agent && viewKeyOf(agent, [agent])), agent?.sessionId);
   const [savedView, pickView] = useSessionView(viewOf, windowOpensOn);
   const pickedView = view ?? savedView;
+  // The Simplified design's Timeline: the chat drawn as its rail.
+  const rail = timeline && pickedView === 'timeline';
   const chatPicked = pickedView !== 'terminal' && agent !== undefined;
   const onShowTerminal = () => switchView('terminal');
   const chat = paneShows(pickedView, { own: ownShown, agent: agent !== undefined }) !== 'terminal';
   // A chat can be light; a terminal is dark whatever it says.
   const chatTheme = useChatTheme();
+  const look = useChatStyle();
+  const [promptSeen, setPromptSeen] = useState<PromptSeen>();
   useEffect(watchPastePane, []);
   // Expand all and Collapse all, kept while the window is open, through switches to the terminal and back.
   const [runs, setRuns] = useState<RunsChoice>({ mode: 'auto', at: 0 });
-  const pressRuns = (mode: RunsMode) => setRuns((current) => ({ mode, at: current.at + 1 }));
   const terminalView = useRef<HTMLDivElement>(null);
   const wasChat = useRef(chatPicked);
   // Set by a pick made in this body: one heard from another window of the session moves neither tab nor keyboard here.
@@ -304,7 +311,9 @@ export function SessionBody({
             runs={runs}
             onOpenLink={openLink}
             onOpenPlan={panes && (() => panes.open(planSurfaceOf(agent.sessionId)))}
-            rail={timeline && pickedView === 'timeline'}
+            rail={rail}
+            onPromptSeen={setPromptSeen}
+            asksBelow={simplified}
           />
         </div>
       )}
@@ -314,10 +323,14 @@ export function SessionBody({
   // How the agent's pane shows it, over the pane it changes: the same in a session window and an expanded tile. Over a
   // shell tab it reads Terminal, which is what shows; pressing Chat brings the agent's own tab forward.
   const viewSwitch = agent && ownStrip && view === undefined && <Segmented<SessionView> className="session-view-switch" aria-label="View" value={chat ? 'chat' : 'terminal'} onChange={switchView} options={VIEW_OPTIONS} />;
-  // The chat's controls, while it shows: its style switch, unless its view's header has the Timeline, and Expand all
-  // and Collapse all.
-  const runsShow = useChatRunsShow();
-  const chatControls = chat && agent && <ChatControls sessionId={agent.sessionId} styleSwitch={!timeline} runsShow={runsShow} onRuns={pressRuns} />;
+  // The chat's controls are in its view's header, while it shows: not while a view covers it.
+  const headChat = chat && cover === undefined ? agent?.sessionId : undefined;
+  // Before the paint, so the header never draws without them first.
+  useLayoutEffect(() => {
+    if (onChat === undefined || headChat === undefined) return;
+    onChat({ sessionId: headChat, runs: runs.mode, rail, onRuns: (mode) => setRuns((current) => ({ mode, at: current.at + 1 })) });
+    return () => onChat(undefined);
+  }, [onChat, headChat, runs.mode, rail]);
   // A split window's panes have strips of their own; the switch ends the one holding the agent's own tab.
   const split = panes !== undefined && panes.panes.length > 1;
   const strip = stripShown(split, Boolean(astray), problem !== undefined, pane, agent !== undefined && !tabShellFocused && !otherFocused, !ownStrip);
@@ -434,12 +447,10 @@ export function SessionBody({
             {!split && ownStrip && viewSwitch}
           </div>
         )}
-        {/* Under a pop-up's row, whose header has no room for them, the chat's controls sit at its top. */}
-        {!ownStrip && chatControls && <div className="session-chat-top">{chatControls}</div>}
         {notice}
-        {agent && !(simplified && chat && paneDecision(agent, deferredIds)?.kind === 'permission' && agent.permissions.every(inPane)) && <BlockedBanner agent={agent} chat={chat} onShowTerminal={onShowTerminal} />}
+        {agent && !(simplified && chat && paneAsksFirst(agent, deferredIds)) && <BlockedBanner agent={agent} chat={chat} chatTheme={chatTheme} promptSeen={promptSeen} onShowTerminal={onShowTerminal} />}
         {agent && canRestart(agent) && (
-          <div className="agent-exit-banner" role="status" data-testid="agent-exit-banner">
+          <div className="agent-exit-banner" data-chat-theme={chat ? chatTheme : undefined} role="status" data-testid="agent-exit-banner">
             {exitText(agent)}
             <RestartAgent agent={agent} />
           </div>
@@ -461,7 +472,7 @@ export function SessionBody({
             <StepsWaitBody key={stepsWaitKey(agent.stepsWait)} wait={agent.stepsWait} agents={[agent]} open />
           </div>
         )}
-        {agent && chat && <Composer agent={agent} chatTheme={chatTheme} />}
+        {agent && chat && <Composer agent={agent} chatTheme={chatTheme} look={simplified && rail ? undefined : look} acrossPanes={split} />}
       </div>
       </div>
       {panes?.closing && <CloseTabDialog surface={panes.closing} onAnswer={panes.confirmClose} />}
@@ -597,30 +608,44 @@ function focusTerminal(from: HTMLElement): boolean {
 /**
  * The slim banner over the panes (the exit banner's) when an agent can't take a message and something gets it
  * going: Wake after a restart, Show prompt for a permission prompt. An ended agent's Restart is the exit banner's.
- * From the chat, where the terminal is hidden, Show prompt switches to it.
+ * A prompt only the board asks has Answer in the terminal instead: it lets the harness ask there, then shows it. Over the
+ * chat, whose colours it then takes, it is only for a prompt out of sight, and Show prompt scrolls to it; for one the chat
+ * doesn't draw, it switches to the hidden terminal.
  */
-function BlockedBanner({ agent, chat, onShowTerminal }: { agent: Agent; chat: boolean; onShowTerminal(): void }) {
+function BlockedBanner({ agent, chat, chatTheme, promptSeen, onShowTerminal }: { agent: Agent; chat: boolean; chatTheme: ChatTheme; promptSeen: PromptSeen | undefined; onShowTerminal(): void }) {
   const [problem, setProblem] = useState<string>();
   const { busy, error, run } = useAction();
   const blocked = composerBlock(agent);
-  if (blocked?.action !== 'wake' && blocked?.action !== 'show-prompt') return null;
-  const wake = blocked.action === 'wake';
+  if (blocked?.action === undefined || blocked.action === 'restart') return null;
+  // Not said yet, the prompt is about to show in a chat that is still being read.
+  if (chat && blocked.action !== 'wake' && (promptSeen === undefined || promptSeen === 'in')) return null;
+  const scrolls = chat && blocked.action !== 'wake' && promptSeen === 'out';
+  const action = scrolls ? 'show-prompt' : blocked.action;
+  const showTerminal = (from: HTMLElement) => {
+    if (chat) onShowTerminal();
+    else if (!focusTerminal(from)) setProblem('the terminal is not attached yet');
+  };
   return (
-    <div className="agent-exit-banner" role="status" data-testid="agent-blocked-banner">
+    <div className="agent-exit-banner" data-chat-theme={chat ? chatTheme : undefined} role="status" data-testid="agent-blocked-banner">
       {blocked.reason}
       <Button
         type="button"
         size="xs"
         variant="primary"
         loading={busy}
-        onClick={(event) => {
+        onClick={({ currentTarget }) => {
           setProblem(undefined);
-          if (wake) run(() => window.agentBoard.agents.resume(agent.sessionId));
-          else if (chat) onShowTerminal();
-          else if (!focusTerminal(event.currentTarget)) setProblem('the terminal is not attached yet');
+          if (action === 'wake') run(() => window.agentBoard.agents.resume(agent.sessionId));
+          else if (scrolls) showPromptIn(currentTarget);
+          else if (action === 'show-prompt') showTerminal(currentTarget);
+          else
+            run(
+              () => askInTerminal(agent.permissions, (promptId) => window.agentBoard.agents.releasePermission(agent.sessionId, promptId)),
+              () => showTerminal(currentTarget),
+            );
         }}
       >
-        {wake ? 'Wake' : 'Show prompt'}
+        {action === 'wake' ? 'Wake' : action === 'show-prompt' ? 'Show prompt' : 'Answer in the terminal'}
       </Button>
       {(error ?? problem) && <ErrorText className="banner-error">{error ?? problem}</ErrorText>}
     </div>

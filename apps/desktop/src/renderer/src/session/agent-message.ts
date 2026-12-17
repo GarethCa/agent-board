@@ -7,9 +7,6 @@ import type { ChatItem } from './chat';
 /** Past this many lines an agent's message folds, with Show all. */
 export const CLAMP_LINES = 4;
 
-/** About how many characters fill a line of a chat, for a long line to count as the lines it wraps to. */
-const LINE_CHARS = 56;
-
 export interface AgentMessageParts {
   /** What the sender wrote. */
   body: string;
@@ -24,12 +21,6 @@ export function agentMessageParts(text: string, from: MessageSender): AgentMessa
   const trailer = SEND_TRAILER.exec(text);
   if (trailer !== null) return { body: text.slice(0, trailer.index), aside: trailer[1]! };
   return { body: text };
-}
-
-/** Whether `text` runs past the clamp: by its lines, or by one line long enough to wrap past it. */
-export function isLong(text: string): boolean {
-  const lines = text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / LINE_CHARS)), 0);
-  return lines > CLAMP_LINES;
 }
 
 /** The kind a message came as, as its pill says it. */

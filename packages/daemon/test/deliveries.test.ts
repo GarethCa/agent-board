@@ -148,7 +148,7 @@ function setup(
       read();
       const found = byId.get(sessionId);
       if (found === undefined) throw invalidParams(`no agent ${sessionId}`);
-      return { name: found.name, endedAt: found.ended_at, state: shown.state, lastMessage: shown.lastMessage ?? null, permissions: shown.permissions ?? [] };
+      return { name: found.name, harness: 'claude', endedAt: found.ended_at, state: shown.state, lastMessage: shown.lastMessage ?? null, permissions: shown.permissions ?? [] };
     },
     whyNotReady: (_row, _evenAsking, lapsedDrafts) => ready.why ?? (lapsedDrafts === false ? undefined : ready.lapsedDraft),
     pausing: () => undefined,

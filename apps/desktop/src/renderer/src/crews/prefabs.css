@@ -75,7 +75,7 @@ body:has(.prefab-board) .ui-toasts {
 }
 
 .prefab-board-name:focus-visible {
-  outline: var(--focus-ring-width) solid var(--accent);
+  outline: var(--focus-ring-width) solid var(--focus);
   outline-offset: var(--focus-ring-offset);
 }
 
@@ -161,7 +161,7 @@ body:has(.prefab-board) .ui-toasts {
   font-weight: var(--weight-semibold);
 }
 
-/* An input: a pill where work comes from (Your prompt, a queue, a ticket, a clock), waits (Your OK), or stops (an end). */
+/* An input: a pill where work comes from (Your prompt, a queue, a ticket, a clock), waits (Your approval), or stops (an end). */
 .prefab-board-pill {
   display: flex;
   align-items: center;
@@ -194,7 +194,7 @@ body:has(.prefab-board) .ui-toasts {
   color: var(--on-accent);
 }
 
-/* Your OK: the needs-you amber, as the crew waits for you here. */
+/* Your approval: the needs-you amber, as the crew waits for you here. */
 .prefab-board-pill[data-kind='user'] {
   border-color: var(--state-waiting);
   background: var(--state-waiting-soft);
@@ -569,7 +569,7 @@ body:has(.prefab-board) .ui-toasts {
 }
 
 .prefab-icon-row > button:focus-visible {
-  outline: var(--focus-ring-width) solid var(--accent);
+  outline: var(--focus-ring-width) solid var(--focus);
   outline-offset: var(--focus-ring-offset);
 }
 
@@ -941,7 +941,7 @@ body:has(.prefab-board) .ui-toasts {
 }
 
 .prefabs-built-head:focus-visible {
-  outline: var(--focus-ring-width) solid var(--accent);
+  outline: var(--focus-ring-width) solid var(--focus);
   outline-offset: var(--focus-ring-offset);
 }
 

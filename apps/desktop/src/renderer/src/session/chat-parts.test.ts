@@ -3,12 +3,22 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { PermissionDecision, PermissionPrompt } from '@agent-board/daemon/protocol';
 import { galleryAgent } from '../board/TileGallery';
-import { CallOutcome, LiveActions, LiveTime, liveLine, PlanChoices, type PlanStep } from './chat-parts';
+import { CallOutcome, LiveActions, LiveTime, liveLine, PlanChoices, ToolBody, type PlanStep } from './chat-parts';
 import { startLiveClock } from './chat';
 import type { ToolCall } from './chat';
 
 const START = '2026-10-10T10:00:00.000Z';
 const at = (ms: number) => Date.parse(START) + ms;
+
+describe('an edit the agent has made, opened', () => {
+  const body = (name: string, input: object) =>
+    renderToStaticMarkup(createElement(ToolBody, { call: { kind: 'tool', name, input, result: { output: 'ok', isError: false } } as unknown as ToolCall }));
+
+  test("is its lines out and in as they are, with none of a prompt's notes or escapes", () => {
+    const html = body('MultiEdit', { file_path: 'a', edits: [{ old_string: 'a\n', new_string: 'b\u00A0👨\u200D👩' }, { old_string: 'c', new_string: 'd' }] });
+    expect(html.replace(/<[^>]*>/g, '')).toBe('- a\n+ b\u00A0👨\u200D👩\n- c\n+ d\n');
+  });
+});
 
 describe('the time a live state shows', () => {
   const text = (element: ReturnType<typeof createElement>) => renderToStaticMarkup(element).replace(/<[^>]*>/g, '');
@@ -42,12 +52,12 @@ describe('the time a live state shows', () => {
     expect([line.time, line.since]).toEqual(['2.4s', undefined]);
   });
 
-  test("a call's outcome ticks in tenths while it runs, and shows its precise time once it is done", () => {
+  test("a call's outcome ticks in tenths while it runs, and is its last line once it is done", () => {
     const running: ToolCall = { kind: 'call', id: 'x', name: 'Bash', input: { command: 'npm test' }, at: START };
     const done: ToolCall = { ...running, result: { output: '12 passed', isError: false, at: '2026-10-10T10:00:02.400Z' } };
     const outcome = (call: ToolCall, status: 'running' | 'done') => text(createElement(CallOutcome, { call, status, now: at(2_400) }));
     expect(outcome(running, 'running')).toBe('2.4s');
-    expect(outcome(done, 'done')).toBe('12 passed · 2.4s');
+    expect(outcome(done, 'done')).toBe('12 passed');
   });
 });
 
@@ -95,6 +105,24 @@ describe("the live line for Claude's question tool", () => {
   });
 });
 
+describe("a permission prompt only the board asks, in the chat's live actions", () => {
+  const held: PermissionPrompt = { id: 'p', toolName: 'Bash', toolInput: { command: 'npm test' }, subagent: null, requestedAt: START, heldUntil: '2026-10-11T10:00:00.000Z', asksInTerminal: false, sessionGrant: null, dialog: null, plan: null, questions: null };
+  const actions = (prompt: PermissionPrompt) =>
+    renderToStaticMarkup(createElement(LiveActions, { agent: galleryAgent('needs-permission'), live: { kind: 'permission', prompt }, onShowTerminal: () => {} }));
+
+  test('has the terminal beside Deny and Allow, only where the board alone asks', () => {
+    const html = actions({ ...held, untilAnswered: true });
+    for (const button of ['Deny', 'Allow', 'Answer in the terminal']) expect(html).toContain(button);
+    expect(actions(held)).not.toContain('Answer in the terminal');
+  });
+
+  test('start afresh for the next thing asked, so words typed for one never go to another', () => {
+    const key = (id: string) => LiveActions({ agent: galleryAgent('needs-permission'), live: { kind: 'permission', prompt: { ...held, id } }, onShowTerminal: () => {} }).key;
+    expect(key('one')).toBe(key('one'));
+    expect(key('one')).not.toBe(key('two'));
+  });
+});
+
 describe("Claude's plan approval in the chat's live actions", () => {
   const PLAN = '# Add Redis in front of getProduct()\n\n1. Add a `cache.ts` client';
   const planPrompt = (fields: Partial<PermissionPrompt> = {}): PermissionPrompt => ({
@@ -112,8 +140,8 @@ describe("Claude's plan approval in the chat's live actions", () => {
     ...fields,
   });
   const agent = { ...galleryAgent('waiting'), sessionId: 's1', name: 'Pick a cache' };
-  const actions = (prompt: PermissionPrompt, compact = false) =>
-    renderToStaticMarkup(createElement(LiveActions, { agent, live: { kind: 'permission', prompt }, onShowTerminal: () => {}, compact }));
+  const actions = (prompt: PermissionPrompt) =>
+    renderToStaticMarkup(createElement(LiveActions, { agent, live: { kind: 'permission', prompt }, onShowTerminal: () => {} }));
 
   test('offers Claude’s choices in its words, never Allow and Deny, and points to its terminal for the rest', () => {
     const html = actions(planPrompt());
@@ -134,17 +162,11 @@ describe("Claude's plan approval in the chat's live actions", () => {
     expect(kept).not.toContain('Yes, and use auto mode');
   });
 
-  test('the status line folds them to one Answer plan, as an ask’s is one Answer', () => {
-    const html = actions(planPrompt(), true);
-    expect(html).toContain('Answer plan');
-    expect(html).not.toContain('auto mode');
-    expect(html).not.toContain('Allow');
-  });
-
   /** `PlanChoices` drawn at `step`, with every call it makes recorded, and a way to press its controls by their words. */
   const choices = (step: PlanStep, words = '', sessionGrant: string | null = 'auto mode') => {
     const calls = { step: [] as PlanStep[], decide: [] as PermissionDecision[], terminal: 0 };
     const tree = PlanChoices({
+      size: 'xs',
       step,
       words,
       busy: false,
@@ -183,12 +205,6 @@ describe("Claude's plan approval in the chat's live actions", () => {
     const view = choices('choices', '', 'all edits');
     view.press('Yes, auto-accept edits');
     expect(view.calls.decide).toEqual([{ behavior: 'allow', scope: 'session' }]);
-  });
-
-  test('Answer plan unfolds the choices', () => {
-    const view = choices('folded');
-    view.press('Answer plan');
-    expect([view.calls.step, view.calls.decide]).toEqual([['choices'], []]);
   });
 
   test('what to change goes with Keep planning or Return, and Cancel or Escape go back without deciding', () => {

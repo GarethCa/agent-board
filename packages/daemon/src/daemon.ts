@@ -67,6 +67,8 @@ import { readTestOverrides } from './test-overrides.ts';
 import { NOTHING_AFTER_RESTART, resumeAfterRestart } from './resume-after-restart.ts';
 import { daemonPaths, listenOnSocket, prepareDataDir, prepareSocketDir } from './paths.ts';
 import {
+  SIMULATOR_STILLS_FOLDER,
+  effortOn,
   DAEMON_VERSION,
   DOCUMENT_CARD_SIZE,
   PLAN_CARD_SIZE,
@@ -99,6 +101,7 @@ import type { FetchLike } from './link-metadata.ts';
 import { createSafeFetch } from './safe-fetch.ts';
 import { createImageStore } from './image-store.ts';
 import { createImageSweeper } from './image-sweeper.ts';
+import { createWhiteboardHost } from './whiteboards.ts';
 import { createLinkCards } from './link-cards.ts';
 import { createCrewCards, type CrewCards } from './crew-cards.ts';
 import { gitCrewBranches, openCrewPullRequest } from './crew-branches.ts';
@@ -127,6 +130,7 @@ import { createBoardMaster } from './master.ts';
 import { handleRpcLine, type RpcHandlers } from './rpc.ts';
 import { createSimulators, type SimulatorsOptions } from './simulators.ts';
 import { createClockHost } from './clocks.ts';
+import { createHarnessModels } from './codex-models.ts';
 import { createClockTemplateHost } from './clock-templates.ts';
 import { boardToolsOnly, createSettings, defaultEffort } from './settings.ts';
 import { createChatIndex } from './chat-index.ts';
@@ -206,7 +210,7 @@ export interface DaemonOptions {
   harnessDirs?: string[];
   /**
    * How long a PermissionRequest hook is held for an answer from the needs-you inbox before the harness's own
-   * prompt takes over: `DEFAULT_PERMISSION_HOLD_MS` by default.
+   * prompt takes over, where that hold is the short one: `DEFAULT_PERMISSION_HOLD_MS` by default.
    */
   permissionHoldMs?: number;
   /** How long after answers are sent to Claude's question dialog its call may take to run: `DIALOG_TAKE_MS` by default. */
@@ -283,7 +287,7 @@ export interface DaemonOptions {
   /** How long a stored image is spared by the sweep of unused ones: `DEFAULT_SWEEP_GRACE_MS` by default. */
   imageSweepGraceMs?: number;
   /** Where simulators come from: Xcode's own `xcrun` and serve-sim by default. Tests give fakes. */
-  simulators?: Pick<SimulatorsOptions, 'xcrun' | 'xcodeSelect' | 'platform' | 'middlewareUrl' | 'hostEnv' | 'inputReadyMs' | 'screenshotFolder'>;
+  simulators?: Pick<SimulatorsOptions, 'xcrun' | 'xcodeSelect' | 'platform' | 'middlewareUrl' | 'hostEnv' | 'inputReadyMs' | 'xcodeSelectMs' | 'screenshotFolder' | 'intel' | 'fallbackMs'>;
   /** The time agents' schedules fire by: the system clock by default. Tests drive a fake one. */
   clock?: Clock;
   /**
@@ -671,6 +675,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // Where `claude` and `codex` are, as absolute paths: what agents launch and onboarding checks. Looked for now, in the
     // background: a start or a Restart waits for it only if it is still running (and finds nothing yet).
     const harnessEnv = options.agentEnv ?? process.env;
+    const harnessModels = createHarnessModels(harnessEnv);
     const harnessPaths = createHarnessPaths({
       shell,
       shellArgs,
@@ -866,7 +871,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ensureHookShim,
       boardCliPath: cli === undefined ? undefined : cliPath,
       compactWindow: () => settings.get().compactWindow,
-      defaultEffort: (harness, role) => defaultEffort(settings.get(), harness, role),
+      harnessModels,
+      defaultEffort: (harness, model, role) => defaultEffort(settings.get(), harnessModels(), harness, model, role),
       newAgentsOn: () => settings.get().newAgentsOn,
       boardToolsOnly: (role) => boardToolsOnly(settings.get(), role),
       clickableLinks: () => settings.get().clickableLinks,
@@ -914,6 +920,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       endTabs: (sessionId) => shells.deleteOwned(sessionId),
       beforeWorktreeRemoved: (sessionId, worktree) => documents.keepFilesIn(sessionId, worktree),
       onBranchChanged: (sessionId) => void pullRequests.refresh(sessionId),
+      onCodexUsage: (taken) => usage.recordCodex(taken),
       onTurnBoundary: (sessionId) => {
         flowEdges.turnBoundary(sessionId);
         // A new turn began, or its last one ended with no `Stop`: no call of its waits on the answer now.
@@ -932,6 +939,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         documents.forget(sessionId);
         selectionAsks.forget(sessionId);
         clocks.agentRemoved(sessionId);
+        whiteboards.onRemoving(sessionId);
       },
       asks,
       stepsWait: (sessionId) => steps.waitOf(sessionId),
@@ -950,7 +958,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     });
 
     // Who builds a huddle, its chat or a builder the chat leads, switched at a hand-off.
-    const huddleChats = createHuddleChatHost({ db, agents, log });
+    const huddleChats = createHuddleChatHost({ db, agents, harnessModels, log });
     // A huddle's watches read its pull request with the user's own gh login, and only read: never approve or merge.
     const huddleWatches = createHuddleWatchHost({
       db,
@@ -1113,7 +1121,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // A crew started from a prefab: the board starts its reviewers at each hand-off and hands their reviews back.
     const crews = createCrewLoop(db, {
       agent: (sessionId) => agents.get(sessionId),
-      spawn: (params, spawnedBy, used, place) => agents.spawn(params, spawnedBy, place, used),
+      spawn: ({ effort: wanted, ...params }, spawnedBy, used, place) => {
+        // The prefab's effort, as the member's model takes it now: Codex's models can change while the crew runs.
+        const effort = effortOn(harnessModels(), params.harness ?? 'claude', params.model ?? null, wanted ?? null);
+        return agents.spawn(effort === null ? params : { ...params, effort }, spawnedBy, place, used);
+      },
       deliver: (from, to, name, text) => agents.deliver(from, to, name, text),
       flag: (sessionId, reason) => void agents.flag(sessionId, reason, null),
       clearFlag: (sessionId) => void agents.clearFlag(sessionId),
@@ -1167,6 +1179,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // A queue's jobs, and the weekly usage, decide when a crew fed from outside starts its next work.
     listeners.push((event) => event.type === 'item.updated' && event.item.kind === 'queue' && crews.fed(event.item.id));
     listeners.push((event) => event.type === 'usage.updated' && crews.fed());
+    listeners.push((event) => (event.type === 'agent.updated' || event.type === 'agent.removed') && usage.agentsChanged());
     late.crewEdits = (sessionId, files) => crews.edited(sessionId, files);
     crews.resume();
     // A crew member's flag, and its finish, go to its orchestrator, typed at its prompt.
@@ -1256,6 +1269,20 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       crews: () => crews.list(),
     });
     late.crewCards = crewCards;
+    const whiteboards = createWhiteboardHost({
+      sessions,
+      agents,
+      shells,
+      db,
+      images,
+      sweeper,
+      call: (method, params) => call(method, params),
+      place: (sessionId, size) => spotBesideAgent(call, sessionId, size),
+      freeSpot: (zoneId, size) => freeSpotIn(call, zoneId, size),
+      placementTurn,
+      broadcast,
+      log,
+    });
     // To-do lists: lines for the user to do. A tick is saved and tells no one.
     const todos = createTodoHost({
       sessions,
@@ -1330,6 +1357,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       // A board deleted with its agents closed keeps their work, as the user's own close keeping the worktree does.
       closeAgent: (sessionId) => call('agent.delete', { sessionId, keepWorktree: true }),
       closeShell: (shellId) => call('shell.delete', { shellId }),
+      whiteboardsSettled: () => whiteboards.settled(),
       announce: (moved) => {
         for (const id of moved.zones) zoneTable.announce(id);
         for (const id of moved.agents) agents.announce(id);
@@ -1354,7 +1382,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         }
       },
     });
-    const simulators = createSimulators({ ...(options.simulators ?? overrides.simulators), broadcast, log });
+    const simulators = createSimulators({ ...(options.simulators ?? overrides.simulators), stillsFolder: join(paths.dataDir, SIMULATOR_STILLS_FOLDER), broadcast, log });
     const handlers: RpcHandlers<DaemonMethods, SessionSubscriber & BoardConnection> = {
       'daemon.afterRestart': () => afterRestart,
       'daemon.health': (): DaemonHealth => ({
@@ -1420,10 +1448,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       },
       // A queue's count is its rows': an undo that sends a card's whole data back may carry an older one. A
       // crew card's data is its crew's, whoever makes or changes the card.
-      'item.create': async (params, context) => queueHost.recounted(await items['item.create'](crewCards.creating(params), context), true),
+      'item.create': async (params, context) => {
+        whiteboards.checkCreate(params);
+        return queueHost.recounted(await items['item.create'](crewCards.creating(params), context), true);
+      },
       // A queue an agent holds a job from stays the agents': the user's takes none.
       'item.update': async (params, context) => {
         queueHost.checkUpdate(params);
+        whiteboards.checkUpdate(params);
         // The agents a queue's drain started are the daemon's to keep: the user's drain sheet, or an undo, sends an old list.
         queueHost.keepStarted(params);
         const data = (params as { data?: Record<string, unknown> } | null)?.data;
@@ -1491,6 +1523,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       // A crew starts from a prefab as an orchestrator's agent does, through `orchestrator.spawn`.
       ...prefabs.handlers<SessionSubscriber & BoardConnection>({
         access: orchestrators.access,
+        harnessModels,
         spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](keepingPlace(params) as never, connection),
         startCrew: (prefab, builder, startedBy, prompt, from) => crews.start(prefab, builder, startedBy, prompt, from)?.id ?? null,
         crewQueue: (queueId, zoneId) => queueHost.crewQueue(queueId, zoneId),
@@ -1537,7 +1570,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ...steps.handlers<SessionSubscriber & BoardConnection>(),
       ...queueHost.handlers<SessionSubscriber & BoardConnection>(),
       ...todos.handlers<SessionSubscriber & BoardConnection>(),
+      ...whiteboards.handlers<SessionSubscriber & BoardConnection>(),
       ...usage.handlers<SessionSubscriber & BoardConnection>(),
+      'harness.models': () => harnessModels(),
       // The user's Delete: forced, or keeping the worktree, its helpers go the same way; else unsaved work refuses it.
       'agent.delete': async (params) => {
         const p = paramsObject(params);
@@ -1648,6 +1683,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     listeners.push((event) => {
       if (event.type === 'agent.removed') void queueHost.releaseGone(event.sessionId).catch((error: unknown) => log(`could not put back the jobs ${event.sessionId} held: ${(error as Error).message}`));
     });
+    listeners.push((event) => whiteboards.onEvent(event));
+    void whiteboards.start().catch((error: unknown) => log(`could not place the whiteboards of huddles gone: ${(error as Error).message}`));
     void itemOwners.sweep().catch((error: unknown) => log(`could not take the notes of agents gone off the board: ${(error as Error).message}`));
     void queueHost.releaseGone().catch((error: unknown) => log(`could not put back the jobs of agents gone: ${(error as Error).message}`));
     void crewCards.load().catch((error: unknown) => log(`could not read the crews' cards: ${(error as Error).message}`));

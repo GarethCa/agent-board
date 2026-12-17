@@ -40,6 +40,8 @@ for (const { theme, suffix } of THEMES) {
       await composer.getByTestId('composer-plus').click();
       await expect(window.getByRole('menuitem')).toHaveCount(3);
       restorePointer = await ignorePointer(window);
+      // Off the + it just clicked, which otherwise keeps its hover fill until the pointer next moves.
+      await window.mouse.move(0, 0);
       await settle(window);
       await expect.soft(window.locator('body')).toHaveScreenshot(`simplified-composer-menu${suffix}.png`, SHOT);
       await restorePointer();
@@ -162,21 +164,35 @@ for (const { theme, suffix } of THEMES) {
   }
 }
 
+/** A command far longer than its box, whose end is what matters. */
+const LONG_COMMAND = `pnpm build ${Array.from({ length: 110 }, (_, index) => `--filter package-${index + 1}`).join(' ')} && pnpm run publish-all`;
+
+const PROMPTS: Record<string, string> = {
+  permission: 'permission prompt',
+  'permission-long': 'permission prompt with a long command',
+  'permission-destructive': 'destructive permission prompt',
+  'permission-edit': 'permission prompt for a long edit',
+};
+
 // A permission prompt the board holds, above the composer in the Simplified design: a plain sentence and the command, with
-// Deny, Allow for this session and Allow once; and a destructive command with Review… in place of every Allow.
+// Deny, Allow for this session and Allow once; a destructive command with Review… in place of every Allow; and an edit
+// as its lines out and in.
 for (const { theme, suffix } of THEMES) {
   const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
   for (const { name, scenario, prompt } of [
     { name: 'permission', scenario: 'long-permission' as const, prompt: 'pnpm test' },
+    { name: 'permission-long', scenario: 'long-permission' as const, prompt: LONG_COMMAND },
     { name: 'permission-destructive', scenario: 'permission' as const, prompt: 'Clean up' },
+    { name: 'permission-edit', scenario: 'edit-permission' as const, prompt: 'Change the deploy' },
   ]) {
-    test(`a ${name === 'permission' ? 'permission prompt' : 'destructive permission prompt'} in the pane as the Simplified design draws it, ${theme}`, async () => {
-      needsBaselines(`simplified-pane-${name}${suffix}`);
+    test(`a ${PROMPTS[name]} in the pane as the Simplified design draws it, ${theme}`, async () => {
+      const focused = name === 'permission' ? [`simplified-pane-${name}-focused${suffix}`] : [];
+      needsBaselines(`simplified-pane-${name}${suffix}`, ...focused);
       const { dir, repo, env } = scratch(scenario);
       const dataDir = tempDataDir();
       const { app, window } = await launch(
         dataDir,
-        { ...env, FAKE_HARNESS_PERMISSION_SUGGESTIONS: '1', ...RENDER_ENV, ...appearance, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' },
+        { ...env, FAKE_HARNESS_PERMISSION_SUGGESTIONS: '1', FAKE_HARNESS_RAW_INPUT: name === 'permission-long' ? '1' : '0', ...RENDER_ENV, ...appearance, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' },
         RENDER_ARGS,
         { design: 'simplified' },
       );
@@ -194,12 +210,45 @@ for (const { theme, suffix } of THEMES) {
         await expect(frame).toBeVisible();
         // A card ignores clicks for its first moments: its buttons are drawn dimmed until then.
         await expect(frame.getByRole('button', { name: /^Deny/ })).toBeEnabled();
+        const asked = frame.getByTestId('permission-detail');
+        if (name === 'permission-long') {
+          // All of it is there to read, past the foot of its box, with the buttons in view throughout.
+          await expect(asked).toHaveText(LONG_COMMAND);
+          await expect(asked).toHaveAttribute('data-fade', 'bottom');
+          await expect(frame.getByRole('button', { name: /^Allow once/ })).toBeInViewport({ ratio: 1 });
+          // The session's rule is as long: its button shortens only the rule, which the card writes out whole.
+          const rule = frame.getByRole('button', { name: `Allow ${LONG_COMMAND} for this session` }).locator('.pane-decision-grant-rule');
+          expect(await rule.evaluate((element) => element.scrollWidth > element.clientWidth && element.parentElement!.scrollWidth <= element.parentElement!.clientWidth)).toBe(true);
+          await expect(frame.getByTestId('grant-rule').locator('code')).toHaveText(LONG_COMMAND);
+          await asked.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+          await expect(asked).toHaveAttribute('data-fade', 'top');
+        }
+        if (name === 'permission-edit') {
+          // Its path, what the edit does and its first lines show; the last is a scroll away in the box, Allow in view.
+          await expect(asked.locator('.chat-diff-removed')).toHaveCount(2);
+          await expect(asked.locator('.chat-diff-added')).toHaveCount(40);
+          const last = asked.locator('.chat-diff-added').last();
+          await asked.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+          await expect(last).toContainText("} publish('everything');");
+          await expect(last).toBeInViewport({ ratio: 1 });
+          await expect(frame.getByRole('button', { name: /^Allow once/ })).toBeInViewport({ ratio: 1 });
+          await asked.evaluate((element) => element.scrollTo(0, 0));
+          await expect(asked).toHaveAttribute('data-fade', 'bottom');
+        }
         await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         await pinRandomText(window);
         const restorePointer = await ignorePointer(window);
         await settle(window);
         // The hold's countdown ticks each second: masked.
-        await expect.soft(frame).toHaveScreenshot(`simplified-pane-${name}${suffix}.png`, { ...SHOT, mask: [frame.getByTestId('permission-countdown')] });
+        const shot = { ...SHOT, mask: [frame.getByTestId('permission-countdown')] };
+        await expect.soft(frame).toHaveScreenshot(`simplified-pane-${name}${suffix}.png`, shot);
+        // Reached from the keyboard, the card has a line along its top, not a ring round it all.
+        for (const each of focused) {
+          await window.keyboard.press('Tab');
+          await frame.focus();
+          expect(await frame.evaluate((card) => card.matches(':focus-visible'))).toBe(true);
+          await expect.soft(frame).toHaveScreenshot(`${each}.png`, shot);
+        }
         await restorePointer();
       } finally {
         await app.close();
@@ -247,6 +296,8 @@ for (const { theme, suffix } of THEMES) {
       await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await pinRandomText(window);
       await pinChatTimes(window);
+      // Off the header, which shows the chat's Expand all while the pointer is on it.
+      await window.mouse.move(2, 2);
       const restorePointer = await ignorePointer(window);
       await settle(window);
       await expect.soft(sessionWindow(window)).toHaveScreenshot(`simplified-session-timeline${suffix}.png`, SHOT);

@@ -84,7 +84,7 @@ function labelParam(fields: Record<string, unknown>, name: 'label' | 'startLabel
 }
 
 /** The look and labels `fields` give a connector, each one left out as it is in `base`. */
-function lookParams(fields: Record<string, unknown>, base: ConnectorLook): ConnectorLook {
+export function lookParams(fields: Record<string, unknown>, base: ConnectorLook): ConnectorLook {
   const given = (name: keyof ConnectorLook) => fields[name] !== undefined;
   return {
     style: given('style') ? oneOf(fields, 'style', CONNECTOR_STYLES) : base.style,

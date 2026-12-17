@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { ChatEntry, MessageSender } from '@agent-board/daemon/protocol';
-import { agentMessageParts, CLAMP_LINES, foldAgentMessages, fromNoAgent, isLong, messageKindLabel, senderHead } from './agent-message';
+import { agentMessageParts, foldAgentMessages, fromNoAgent, messageKindLabel, senderHead } from './agent-message';
 import { chatItems, type ChatItem } from './chat';
 
 const captain: MessageSender = { ref: 'agent:944e1234', name: 'Captain', kind: 'send' };
@@ -33,19 +33,6 @@ describe('an agent message split into what it says and what the receiver is told
   test("a From line in the middle of a message is the sender's own text", () => {
     const text = 'Quoting:\n[agent-board] From x (agent:1).\nand more';
     expect(agentMessageParts(text, captain)).toEqual({ body: text });
-  });
-});
-
-describe('when a message is long', () => {
-  test('it is past the clamp when it has more lines than that', () => {
-    expect(isLong('a\nb\nc\nd')).toBe(false);
-    expect(isLong('a\nb\nc\nd\ne')).toBe(true);
-    expect(CLAMP_LINES).toBe(4);
-  });
-
-  test('or when one line is long enough to wrap past it', () => {
-    expect(isLong('x'.repeat(40))).toBe(false);
-    expect(isLong('word '.repeat(80))).toBe(true);
   });
 });
 

@@ -7,6 +7,7 @@ import {
   DEFAULT_GATE_CAP,
   DEFAULT_GATE_TIMEOUT,
   DEFAULT_PREFAB_ROUND_LIMIT,
+  EFFORTS,
   effortsFor,
   isOrchestratorRole,
   MAX_NAME_LENGTH,
@@ -17,6 +18,7 @@ import {
   type Agent,
   type CrewPrefab,
   type Effort,
+  type HarnessModels,
   type LibraryPrefab,
   type PrefabGate,
   type PrefabInput,
@@ -39,10 +41,9 @@ export const END_PILL = { width: 160, height: 40 } as const;
 export const pillSize = (kind: PrefabInputKind): { width: number; height: number } => (kind === 'end' ? END_PILL : PROMPT_PILL);
 export const GATE_SIZE = { width: 62, height: 62 } as const;
 
-/** The reasoning efforts `members` may all be set to together: their harness's, or only the ones every harness takes when they mix harnesses. */
-export function sharedEfforts(members: readonly Pick<PrefabMember, 'harness'>[]): readonly Effort[] {
-  const harnesses = new Set(members.map((member) => member.harness));
-  return effortsFor(harnesses.size === 1 ? members[0]!.harness : null);
+/** The reasoning efforts `members` may all be set to together: those every one of their models takes. */
+export function sharedEfforts(models: HarnessModels, members: readonly Pick<PrefabMember, 'harness' | 'model'>[]): readonly Effort[] {
+  return EFFORTS.filter((effort) => members.every((member) => effortsFor(models, member.harness, member.model).includes(effort)));
 }
 /** How far a paste, or a duplicate, lands from what it copies. */
 const PASTE_OFFSET = 32;
@@ -141,7 +142,7 @@ export function startWord(draft: BoardDraft, id: string): { text: string; warn?:
   const input = inputNamed(draft, line.from);
   if (input !== undefined) {
     if (input.kind === 'prompt') return { text: 'Starts on your prompt' };
-    if (input.kind === 'user') return { text: 'After your OK' };
+    if (input.kind === 'user') return { text: 'After your approval' };
     if (input.kind === 'ticket') return { text: 'Starts on the ticket' };
     if (input.kind === 'queue') return { text: 'Takes work from the queue' };
     if (input.kind === 'clock') return { text: 'Starts on the clock' };
@@ -515,7 +516,7 @@ export function pasted(draft: BoardDraft, agents: readonly BoardAgent[], lines: 
 }
 
 /** An input's words, as its pill says them. */
-export const inputName = (input: PrefabInput): string => (input.kind === 'end' ? (input.as === 'done' ? 'Done' : 'Ready to merge') : input.kind === 'user' ? 'Your OK' : SOURCE_NAMES[input.kind]!);
+export const inputName = (input: PrefabInput): string => (input.kind === 'end' ? (input.as === 'done' ? 'Done' : 'Ready to merge') : input.kind === 'user' ? 'Your approval' : SOURCE_NAMES[input.kind]!);
 
 /** A member, input or loop gate by name, as a sentence says it: an agent's label, a pill's words, or the loop gate. */
 export function nodeName(draft: Pick<BoardDraft, 'agents' | 'inputs'>, id: string): string {
@@ -533,7 +534,7 @@ export function lineWords(draft: BoardDraft, line: PrefabLine): string {
   const end = input(line.to);
   if (end?.kind === 'end') return `${from} ends the crew here, ${end.as === 'ready' ? 'ready to merge' : 'done'}.`;
   const source = input(line.from);
-  if (source?.kind === 'user') return `The crew waits for your OK, then ${to} starts.`;
+  if (source?.kind === 'user') return `The crew waits for your approval, then ${to} starts.`;
   if (source !== undefined) return `${from} starts ${to}.`;
   if (line.way === 'again') return `The loop gate sends the work back to ${to} for another round.`;
   if (line.way === 'done') return `When the loop is done, the work goes on to ${to}.`;

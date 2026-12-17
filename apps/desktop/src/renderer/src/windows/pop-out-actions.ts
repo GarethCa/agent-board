@@ -3,6 +3,7 @@
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { Surface } from '@agent-board/daemon/window-layout';
 import type { AgentBoardApi, BoardAgentAction } from '../../../preload/api';
+import { whiteboardTab } from '../board/agent-popup';
 import type { TileActions } from '../board/tile';
 import { documentSurfaceOf, gateSurfaceOf, planSurfaceOf, pullRequestSurfaceOf } from '../session/tabs';
 
@@ -59,6 +60,7 @@ export function popOutActions(base: TileActions, { api, sessionId: own, requestT
     startReview: (agent) => void api.reviews.start(agent.sessionId).catch(report('start a review')),
     // A reviewer's Open review is of its implementer, which this window doesn't show: the board finds where it is.
     openReview: (implementer) => (implementer === own ? requestReviewTab(implementer) : board(implementer, 'open-review')),
+    openWhiteboard: (chat, whiteboard) => chat.sessionId === own && requestReviewTab(whiteboardTab(whiteboard)),
     openGate(agent, run) {
       if (run) void api.gates.run(agent.sessionId).catch(report('run the gate'));
       requestTab(agent.sessionId, gateSurfaceOf(agent.sessionId));

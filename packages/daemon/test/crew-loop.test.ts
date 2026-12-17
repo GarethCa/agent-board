@@ -471,7 +471,7 @@ describe('a running crew', () => {
     ]);
   });
 
-  it('stops at its round limit, and one more round hands the reviews back', async () => {
+  it('stops at its round limit, and another round hands the reviews back', async () => {
     const board = crewBoard();
     const { builder, crew } = startCrew(board, pair({ roundLimit: 1 }));
     await board.handOff(builder.sessionId);
@@ -487,7 +487,7 @@ describe('a running crew', () => {
     expect(more).toMatchObject({ round: 2, roundLimit: 2, phase: 'building', stopped: null });
     expect(board.agents.get('impl-1')!.flag).toBeNull();
     expect(board.delivered).toEqual([{ from: 'reviewer-1', to: 'impl-1', name: 'review, round 1', text: CHANGES }]);
-    await expect(handlers['orchestrator.crewRound']({ crewId: crew.id }, NO_CONNECTION)).rejects.toThrow(/is still running: crew round gives one more round/);
+    await expect(handlers['orchestrator.crewRound']({ crewId: crew.id }, NO_CONNECTION)).rejects.toThrow(/is still running: crew round gives another round/);
   });
 
   it('flags a round it couldn’t start, and crew round starts only the reviewers it still lacks, its flag dismissed or not', async () => {
@@ -1611,7 +1611,7 @@ describe('a crew of two makers, on its crew branch', () => {
     await board.review('reviewer-4', APPROVE);
     expect(board.loop.list()[0]).toMatchObject({ stopped: 'round-limit' });
 
-    // Another try, at its loop's limit: one more round of it, not a stop at once.
+    // Another try, at its loop's limit: another round of it, not a stop at once.
     await board.loop.handlers(userAccess)['orchestrator.crewRound']({ crewId: crew.id }, NO_CONNECTION);
     await board.loop.idle();
     expect(board.told).toHaveLength(3);

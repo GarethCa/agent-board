@@ -9,7 +9,7 @@ import { runAgentBoardCli } from '../src/cli.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import { daemonPaths, defaultDataDir } from '../src/paths.ts';
 import { AGENT_NOTE_SIZE, MAX_PURPOSE_LENGTH, newShapeData, type AgentUpdatedEvent, type DaemonEvent } from '../src/protocol.ts';
-import { connectTestClient, git, recordEvents, retryNone, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { codexModel, connectTestClient, git, recordEvents, retryNone, startTestDaemon, tempDataDir, tempRepo, writeCodexModels } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
 
@@ -447,6 +447,19 @@ describe('orchestrating from the command line', () => {
 
     const refused = await run(env, 'new', '--zone', ref('zone', web.id), '--harness', 'codex', '--effort', 'max', '--', 'Think harder');
     expect(refused).toMatchObject({ code: 1, err: expect.stringContaining('Codex takes a reasoning effort of low, medium, high or xhigh') });
+  });
+
+  it('lists the models each harness offers, Codex’s from its own list, with the reasoning levels each takes', async () => {
+    const home = tempDataDir();
+    writeCodexModels(home, { models: [codexModel('gpt-deep', ['low', 'high', 'ultra']), codexModel('gpt-quick', ['low', 'high'], { priority: 2 })] });
+    const daemon = await startTestDaemon({ worktreesDir: tempDataDir(), agentEnv: fakeHarnessEnv({ scenario: 'waiting', home }) });
+    const env = { AGENT_BOARD_SOCKET: daemon.socketPath };
+
+    const { code, out } = await run(env, 'models');
+    expect(code).toBe(0);
+    expect(out).toContain('Claude\n  opus       low, medium, high, xhigh, max\n');
+    expect(out).toContain('Codex\n  gpt-deep   low, high, ultra\n  gpt-quick  low, high\n  any other  low, high\n');
+    expect(JSON.parse((await run(env, 'models', '--json')).out).codex.models[0]).toEqual({ name: 'gpt-deep', efforts: ['low', 'high', 'ultra'] });
   });
 
   it('starts an agent with its purpose from --description: one line, cut to the cap, for new and new --prefab, which takes --name and --branch too', async () => {
@@ -1016,7 +1029,7 @@ describe('crew prefabs from the command line', () => {
     expect(started.out).toContain(`agent-board crew show ${crew} follows its rounds; agent-board wait ${crew} waits until it stops.`);
     expect((await run(env, 'crew')).out).toMatch(new RegExp(`^${crew} {2}Implementer \\+ reviewer {2}round 1 of 3, (building|reviewing)`, 'm'));
     expect((await run(env, 'crew', 'show', crew)).out).toMatch(/^ {2}builder: Add a footer \(agent:\S+\)$/m);
-    expect(await run(env, 'crew', 'round', crew)).toMatchObject({ code: 1, err: expect.stringContaining('crew round gives one more round to a crew stopped at its round limit') });
+    expect(await run(env, 'crew', 'round', crew)).toMatchObject({ code: 1, err: expect.stringContaining('crew round gives another round to a crew stopped at its round limit') });
     expect((await run(env, 'crew', 'stop', crew)).out).toContain(`Stopped ${crew}: no more reviewers start, and no reviews go back.`);
     expect(await run(env, 'wait', crew, '--timeout', '5')).toMatchObject({ code: 0, out: expect.stringMatching(new RegExp(`^${crew} {2}Implementer \\+ reviewer {2}stopped after round 1 of 3`)) });
     expect(await run(env, 'wait', crew, '--until', 'finished')).toMatchObject({ code: 2, err: expect.stringContaining('wait <crew> takes the one crew alone') });

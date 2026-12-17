@@ -263,6 +263,14 @@ test("a permission prompt shows a Show prompt banner over the terminal, and answ
     await expect(composer).toHaveCount(0);
     await expect(screen(window)).toContainText('(y/n)');
 
+    // The chat draws the prompt itself, in sight, so the banner has nothing to add to it there.
+    const view = sessionWindow(window).getByRole('group', { name: 'View' });
+    await view.getByRole('button', { name: 'Chat' }).click();
+    await expect(sessionWindow(window).getByTestId('chat-live')).toHaveAttribute('data-live', 'permission');
+    await expect(banner).toHaveCount(0);
+    await view.getByRole('button', { name: 'Terminal' }).click();
+    await expect(banner).toContainText('Waiting on a permission prompt');
+
     // Show prompt gives the keyboard to the terminal, where the prompt is answered.
     await sessionWindow(window).getByRole('button', { name: 'Show prompt' }).click();
     // Typed before the terminal has the keyboard, the answer goes nowhere.

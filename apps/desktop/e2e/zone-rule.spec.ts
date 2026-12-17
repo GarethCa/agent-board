@@ -77,10 +77,10 @@ test('a zone on Lanes by ticket lays its agents out by the rule; a tile dragged 
     await untilStill(async () => JSON.stringify(await places(page)));
     expect((await places(page))['Pick a cache']).toEqual(dropped);
 
-    // Put back under the rule, it goes back into its lane and loses the pin.
+    // Put back in place, it goes back into its lane and loses the pin.
     // From the tile's own menu, which is the same whatever else is selected.
     await settledBox(cache);
-    await tileAction(cache, 'Put back under the rule', 'Arrange');
+    await tileAction(cache, 'Put back in place', 'Arrange');
     await expect(cache.getByTestId('tile-hand-placed')).toHaveCount(0);
     await expect.poll(async () => (await zones(page))[0]!.handPlaced).toEqual([]);
     await expect.poll(async () => (await places(page))['Pick a cache']).not.toEqual(dropped);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from 'react';
-import { fitInWindow, windowRoom } from './placement';
+import { fitInWindow, windowRoom, type Room } from './placement';
 
 interface Offset {
   x: number;
@@ -7,6 +7,37 @@ interface Offset {
 }
 
 const NONE: Offset = { x: 0, y: 0 };
+
+/** How far a card is to be moved from where Radix placed it. */
+export interface CardMoves {
+  /** Where the user dragged it to. */
+  wanted: Offset;
+  /** How far it was last asked to be moved: `wanted`, as near as fits. Not drawn until React next commits. */
+  asked: Offset;
+}
+
+/** Asks for `card` to be moved so it fits in `room`, as near to where it is wanted as it can be: the move, if it is a new one. */
+export function fitCard(card: Pick<HTMLElement, 'getBoundingClientRect'> & { style: { translate: string } }, moves: CardMoves, room: Room): Offset | undefined {
+  const box = card.getBoundingClientRect();
+  // Off with the move it is drawn with, which is not the last one asked for when this runs twice before a commit.
+  const drawn = drawnMove(card.style.translate);
+  const placedX = box.left - drawn.x;
+  const placedY = box.top - drawn.y;
+  const at = fitInWindow({ x: placedX + moves.wanted.x, y: placedY + moves.wanted.y, width: box.width, height: box.height }, room);
+  const next = { x: Math.round(at.x - placedX), y: Math.round(at.y - placedY) };
+  if (next.x === moves.asked.x && next.y === moves.asked.y) return undefined;
+  moves.asked = next;
+  return next;
+}
+
+/** The move a card's `translate` style draws: the page leaves out a second length of 0. */
+function drawnMove(translate: string): Offset {
+  const [x = 0, y = 0] = translate.split(' ').map((length) => Number.parseFloat(length) || 0);
+  return { x, y };
+}
+
+/** A move as the card's `translate` style, or undefined for none. */
+export const translateOf = ({ x, y }: Offset): string | undefined => (x === 0 && y === 0 ? undefined : `${x}px ${y}px`);
 
 /**
  * Keeps a card Radix places beside its button (a menu or popover) wholly inside the window and clear of the traffic
@@ -18,24 +49,15 @@ const NONE: Offset = { x: 0, y: 0 };
 export function useFitInWindow(card: RefObject<HTMLElement | null>) {
   const [applied, setApplied] = useState<Offset>(NONE);
   const [dragging, setDragging] = useState(false);
-  /** Where the user dragged it to, from where Radix placed it. */
-  const wanted = useRef<Offset>(NONE);
-  /** How far it is moved now: `wanted`, as near as fits. */
-  const current = useRef<Offset>(NONE);
+  const moves = useRef<CardMoves>({ wanted: NONE, asked: NONE });
   const start = useRef<{ pointerX: number; pointerY: number; offset: Offset } | undefined>(undefined);
 
   const fit = useCallback(() => {
     const element = card.current;
     // Until Radix has placed it, its wrapper holds it out of sight, and there is nothing to fit yet.
     if (element === null || !placed(element)) return;
-    const box = element.getBoundingClientRect();
-    const placedX = box.left - current.current.x;
-    const placedY = box.top - current.current.y;
-    const at = fitInWindow({ x: placedX + wanted.current.x, y: placedY + wanted.current.y, width: box.width, height: box.height }, windowRoom());
-    const next = { x: Math.round(at.x - placedX), y: Math.round(at.y - placedY) };
-    if (next.x === current.current.x && next.y === current.current.y) return;
-    current.current = next;
-    setApplied(next);
+    const next = fitCard(element, moves.current, windowRoom());
+    if (next !== undefined) setApplied(next);
   }, [card]);
 
   useEffect(() => {
@@ -64,33 +86,34 @@ export function useFitInWindow(card: RefObject<HTMLElement | null>) {
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
       // From where it is now, which may already be moved in from an edge.
-      wanted.current = current.current;
-      start.current = { pointerX: event.clientX, pointerY: event.clientY, offset: current.current };
+      moves.current.wanted = moves.current.asked;
+      start.current = { pointerX: event.clientX, pointerY: event.clientY, offset: moves.current.asked };
       setDragging(true);
     },
     onPointerMove(event: PointerEvent<HTMLElement>) {
       const from = start.current;
       if (from === undefined) return;
       event.stopPropagation();
-      wanted.current = { x: from.offset.x + event.clientX - from.pointerX, y: from.offset.y + event.clientY - from.pointerY };
+      moves.current.wanted = { x: from.offset.x + event.clientX - from.pointerX, y: from.offset.y + event.clientY - from.pointerY };
       fit();
     },
     onPointerUp(event: PointerEvent<HTMLElement>) {
       if (start.current === undefined) return;
       start.current = undefined;
       // Kept where it ended up, so a later fit does not pull it toward where it was dragged past an edge.
-      wanted.current = current.current;
+      moves.current.wanted = moves.current.asked;
       setDragging(false);
       if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     },
     onPointerCancel() {
       start.current = undefined;
-      wanted.current = current.current;
+      moves.current.wanted = moves.current.asked;
       setDragging(false);
     },
   };
 
-  const style: CSSProperties | undefined = applied.x === 0 && applied.y === 0 ? undefined : { translate: `${applied.x}px ${applied.y}px` };
+  const translate = translateOf(applied);
+  const style: CSSProperties | undefined = translate === undefined ? undefined : { translate };
   return { handle, style, dragging };
 }
 

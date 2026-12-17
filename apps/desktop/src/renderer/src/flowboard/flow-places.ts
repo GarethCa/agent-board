@@ -64,18 +64,22 @@ export class FlowPlaces {
     };
   }
 
-  /** Adds a step of `kind` in no flow, at `at`. */
+  /** Adds a step of `kind` in no flow, at `at`. An undo that finds it gone, joined into a flow or deleted, leaves redo nothing to add. */
   add(kind: AddKind, at: IntakePlace): Aside {
     let id: string | null = null;
     let taken: Taken | null = null;
     return {
       redo: async () => {
-        const added = taken === null ? addLoose(this.mustLoose(), kind, at) : insertLoose(this.mustLoose(), taken.step, taken.place);
+        if (id !== null) {
+          if (taken !== null) id = await this.putBack(taken);
+          return;
+        }
+        const added = addLoose(this.mustLoose(), kind, at);
         await this.setLoose(added.loose);
         id = added.id;
       },
       undo: async () => {
-        taken = (await this.take(id!)) ?? taken;
+        taken = await this.take(id!);
       },
     };
   }

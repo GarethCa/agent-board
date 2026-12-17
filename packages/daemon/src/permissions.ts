@@ -17,16 +17,18 @@ import {
 export type HookReply = Record<string, unknown> | undefined;
 
 /**
- * How long a PermissionRequest hook is held for an inbox answer when its harness's terminal waits on the hook (Codex,
- * a Claude subagent): short, as that terminal shows no prompt until the hold lapses (ADR-0004).
+ * How long a PermissionRequest hook is held for an inbox answer when its harness's terminal waits on the hook and
+ * nothing there says so (a Claude subagent), or when the harness has a reviewer of its own to ask next (a Codex agent
+ * whose prompts its auto-reviewer answers): short, as nobody is asked there until the hold lapses (ADR-0004).
  */
 export const DEFAULT_PERMISSION_HOLD_MS = 20_000;
 
 /**
- * How long a PermissionRequest hook is held when its harness asks in its terminal at the same time, as Claude does for
- * the agent itself: its dialog shows while the hook is held, and whichever answers first decides (ADR-0004). Holding
- * costs one idle connection and blocks nothing, so it lasts until the prompt is settled (answered on the board, the call
- * run or failed, the turn over); a day is only a safety cap, past a night or a weekend day away.
+ * How long a PermissionRequest hook is held until it is answered (ADR-0004): where its harness asks in its terminal at
+ * the same time, as Claude does for the agent itself (its dialog shows while the hook is held, and whichever answers
+ * first decides), and where only the board asks, as for Codex (the board says so, and can hand it to the terminal).
+ * Holding costs one idle connection, so it lasts until the prompt is settled (answered on the board, the call run or
+ * failed, the turn over); a day is only a safety cap, past a night or a weekend day away.
  */
 export const ASKING_PERMISSION_HOLD_MS = 24 * 60 * 60_000;
 
@@ -39,7 +41,7 @@ const TURN_BOUNDARIES = new Set(['Stop', 'StopFailure', 'Interrupt', 'UserPrompt
 export interface PermissionHoldsOptions {
   /** How long a request is held while its terminal waits on the hook. */
   holdMs: number;
-  /** How long a request is held while its terminal asks too (`asksInTerminal`). */
+  /** How long a request is held while its terminal asks too (`asksInTerminal`), or until it is answered (`untilAnswered`). */
   askingHoldMs: number;
   /**
    * How long after the board sends a question prompt's answers its call may take to run before the prompt says Claude
@@ -66,9 +68,9 @@ export interface PermissionHolds {
    * Holds a PermissionRequest hook open as a new prompt of the session's. Resolves with the hook's reply: the user's
    * decision, or nothing (so the harness asks in its terminal) once the hold lapses, `signal` aborts, or the request
    * is settled elsewhere. `asksInTerminal`: the harness asks in its terminal while the hook is held, so it is held for
-   * the long hold.
+   * the long hold. `untilAnswered`: its terminal waits on the hook, and it is held for the long hold all the same.
    */
-  hold(sessionId: string, payload: Record<string, unknown>, signal: AbortSignal, asksInTerminal?: boolean): Promise<HookReply>;
+  hold(sessionId: string, payload: Record<string, unknown>, signal: AbortSignal, asksInTerminal?: boolean, untilAnswered?: boolean): Promise<HookReply>;
   /** The session's prompts, held or kept as context, oldest first. */
   prompts(sessionId: string): PermissionPrompt[];
   /**
@@ -333,10 +335,10 @@ export function createPermissionHolds(options: PermissionHoldsOptions): Permissi
   };
 
   return {
-    hold(sessionId, payload, signal, asksInTerminal = false) {
+    hold(sessionId, payload, signal, asksInTerminal = false, untilAnswered = false) {
       return new Promise<HookReply>((resolve) => {
         const now = Date.now();
-        const holdMs = asksInTerminal ? options.askingHoldMs : options.holdMs;
+        const holdMs = asksInTerminal || untilAnswered ? options.askingHoldMs : options.holdMs;
         const subagent = subagentOf(payload);
         const questions = questionsOf(payload);
         // A question call is held, for the board's answers, only where Claude's own dialog asks too and every question
@@ -356,6 +358,7 @@ export function createPermissionHolds(options: PermissionHoldsOptions): Permissi
             requestedAt: new Date(now).toISOString(),
             heldUntil: new Date(now + holdMs).toISOString(),
             asksInTerminal,
+            ...(untilAnswered ? { untilAnswered: true as const } : {}),
             sessionGrant: payload.tool_name === PLAN_TOOL ? planGrant(suggestions) : sessionGrantOf(suggestions),
             questions,
             dialog,

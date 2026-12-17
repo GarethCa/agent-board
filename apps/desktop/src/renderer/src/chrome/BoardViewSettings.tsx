@@ -139,13 +139,13 @@ export function HuddlesOpenAsSetting() {
   );
 }
 
-/** Settings › Board › Agent tiles: whether the chat's Expand all and Collapse all always show, or only while the pointer is over the chat. */
+/** Settings › Board › Agent tiles: whether the chat's Expand all always shows, or only while the pointer is over the chat or its header. */
 export function ChatRunsShowSetting() {
   const { chatRunsShow } = useViewSettings();
   return (
-    <Fieldset legend="Expand all and Collapse all show">
+    <Fieldset legend="Expand all shows">
       <Segmented
-        aria-label="Expand all and Collapse all show"
+        aria-label="Expand all shows"
         options={[
           { id: 'always', label: 'Always' },
           { id: 'hover', label: 'On hover' },
@@ -153,7 +153,7 @@ export function ChatRunsShowSetting() {
         value={chatRunsShow}
         onChange={(value) => setViewSetting('chatRunsShow', value)}
       />
-      <Hint>In an agent&apos;s window and its expanded tile, while the chat shows. On hover, they wait until the pointer is over the chat.</Hint>
+      <Hint>In an agent&apos;s window and its expanded tile, while the chat shows. On hover, it waits until the pointer is over the chat or its header.</Hint>
     </Fieldset>
   );
 }

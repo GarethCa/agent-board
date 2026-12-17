@@ -1,12 +1,13 @@
 import { expect, type Page } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { launch, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
+import { launch, pickChatLook, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 // The composer under the Simplified design: one "+" menu at the field's start holds attaching an image and the commands
-// worth naming, which it types for the user to send; Classic keeps its prompt, Send label and hint.
+// worth naming, which it types for the user to send; Classic has a Send label, and the chat's look says whether its prompt
+// or its hint shows.
 
 const GRADIENT = fileURLToPath(new URL('./images/gradient.png', import.meta.url));
 
@@ -75,7 +76,7 @@ test('the + menu attaches an image from a picker, and types a command for the us
   }
 });
 
-test('under Classic the composer keeps its prompt, Send label and hint, and has no + menu', async () => {
+test('under Classic the composer has its Send label and no + menu, with a hint in the Column look and a prompt in Compact', async () => {
   const { repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -89,10 +90,19 @@ test('under Classic the composer keeps its prompt, Send label and hint, and has 
     const composer = sessionWindow(window).locator('.composer');
     await expect(composer.getByTestId('composer-plus')).toHaveCount(0);
     await expect(composer.getByTestId('composer-attach')).toHaveCount(0);
-    await expect(composer.locator('.composer-prompt')).toBeVisible();
     await expect(composer.getByRole('button', { name: /^Send/ })).toBeVisible();
-    await expect(composer.locator('.composer-hint')).toContainText('paste an image to attach it');
     await expect(field(window)).toHaveAttribute('placeholder', /^Message /);
+
+    // Column, what a chat starts as: a hint under the field, and no prompt in it.
+    await expect(composer.locator('.composer-hint')).toBeVisible();
+    await expect(composer.locator('.composer-hint')).toContainText('paste an image to attach it');
+    await expect(composer.locator('.composer-prompt')).toBeHidden();
+
+    // Compact: the prompt, and no hint.
+    await pickChatLook(sessionWindow(window), 'Compact');
+    await expect(composer.locator('.composer-prompt')).toBeVisible();
+    await expect(composer.locator('.composer-hint')).toBeHidden();
+    await expect(composer.getByRole('button', { name: /^Send/ })).toBeVisible();
   } finally {
     await app.close();
     await removeDataDir(dataDir);

@@ -1,5 +1,5 @@
 import type { MouseEvent, ReactNode, RefObject } from 'react';
-import type { Agent } from '@agent-board/daemon/protocol';
+import type { Agent, NeedsYouShows } from '@agent-board/daemon/protocol';
 import { ArrowDownToLine, Maximize2, Minimize2, Pin } from 'lucide-react';
 import type { AgentViewFrame } from '../board/agent-view/AgentView';
 import { BackToTileButton } from '../board/BackToTile';
@@ -7,12 +7,14 @@ import { GateControls } from '../gate/GateControls';
 import { gated } from '../gate/gate-view';
 import { IconButton } from '../ui';
 import type { AttachState } from './TerminalPane';
-import { NavButtons, NavCount, ZonePopUp, type WindowNav } from './window-chrome';
+import { NavButtons, NavCount, ZonePopUp, zoneMenuRows, type WindowNav } from './window-chrome';
 
 /** What an agent's session window on the board gives its view to draw it framed as a window. */
 export interface AgentWindowFrameInput {
   agent: Agent;
   simplified: boolean;
+  /** What counts as needing the user, for the statuses in its zone's list. */
+  shows: NeedsYouShows;
   /** Steps through the other sessions of its zone. */
   nav?: WindowNav | undefined;
   /** Whether it is pinned to the dock, and a toggle for that: given only while the Dock setting is Only what I pin. */
@@ -31,12 +33,13 @@ export interface AgentWindowFrameInput {
 
 /**
  * An agent's session window as its view's frame: the view's own header, row and ⋯ (which has Pop out and Delete), with
- * the window's steps through its zone first, its merge gate, and its window buttons as icons (Pin, Minimise, Maximise)
- * before – back to its tile. Under the Simplified design its steps are the zone's pop-up, and its gate a technical detail.
+ * the window's steps through its zone first, its merge gate with the work, and its window buttons as icons (Pin,
+ * Minimise, Maximise) before ⋯, then – back to its tile. Under the Simplified design its steps are the zone's pop-up, and its gate a technical detail.
  */
 export function agentWindowFrame({
   agent,
   simplified,
+  shows,
   nav,
   pin,
   onMinimise,
@@ -60,7 +63,7 @@ export function agentWindowFrame({
           <NavCount nav={nav} />
         </>
       ),
-    lead:
+    work:
       gate &&
       (simplified ? (
         // Its merge gate stays a technical detail until the steps strip takes its place.
@@ -92,11 +95,12 @@ export function agentWindowFrame({
             tooltip={maximise.maximised ? 'Restore: back to the size it had' : 'Maximise: fill the board'}
           />
         )}
-        <BackToTileButton from={root} leave={onClose} label="Close session window" />
       </>
     ),
+    closer: <BackToTileButton from={root} leave={onClose} label="Close session window" />,
+    // Its ⋯ is the pop-up's, Pop out and Delete there, with its zone's rows above Delete.
+    menuZone: nav && zoneMenuRows(nav, agent.sessionId, simplified, shows),
     menuEnd: [],
-    // Its ⋯ is the pop-up's, Pop out and Delete there.
     drops: [],
     notice,
     onAttachState,

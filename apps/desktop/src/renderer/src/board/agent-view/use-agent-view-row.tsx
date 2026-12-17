@@ -9,7 +9,8 @@ import { ActivityLog, useActivity } from '../../orchestrators/ActivityLog';
 import type { ShelfViews } from '../../session/AgentShelves';
 import type { PaneRow } from '../../session/SessionBody';
 import { tabAtDigit } from '../../session/tabs';
-import { ACTIVITY_TAB, BOARD_TAB, helpersKeptKey, helpersOpenAtFirst, isViewKey, sidebarViews, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpViews, REVIEW_TAB, type PopUpRowTab, type PopUpView } from '../agent-popup';
+import { stepsSections } from '../../whiteboard/section-keys';
+import { ACTIVITY_TAB, BOARD_TAB, helpersKeptKey, helpersOpenAtFirst, isViewKey, sidebarViews, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpViews, REVIEW_TAB, whiteboardOfTab, type PopUpRowTab, type PopUpView } from '../agent-popup';
 import { afterClose, closedView, keptBeside, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, steppedTab, viewRow, withKeptOrder, type KeptOrders, type RowKey } from '../popup-tab-row';
 import { besideCandidates, canDropInSplit, dropAtEdge, dropInSplit, openSplit, selectInSplit, tabOnInSplit, type PopupSplit, type SplitSide } from '../popup-split';
 import type { BesideChoice } from '../menu-model';
@@ -155,24 +156,34 @@ export function usePopUpSplit({ split, onSplit, agents }: PopUpSplitting, row: R
   };
 }
 
+/** A huddle's whiteboards, and how each is drawn on its tab. */
+interface HuddleSheets {
+  list: readonly { id: string; title: string }[];
+  draw(id: string, onOpenAgent: (agent: Agent) => void): ReactNode;
+}
+
 /**
  * The views a pop-up has for its agents, `who` (its chat first) and `owner` (whose activity it shows), and how each is
  * drawn: Activity while the agent has an activity log, Review while one of them has a review round, its latest dismissed
- * too (`reviewedOf`: the one `asked` for from its tile first); a huddle's Board comes from `board`.
+ * too (`reviewedOf`: the one `asked` for from its tile first); a huddle's Board comes from `board`,
+ * and its whiteboards from `sheets`.
  */
-export function useViewKit(who: readonly Agent[], owner: Agent, asked: string | undefined, board?: (onOpenAgent: (agent: Agent) => void) => ReactNode) {
+export function useViewKit(who: readonly Agent[], owner: Agent, asked: string | undefined, board?: (onOpenAgent: (agent: Agent) => void) => ReactNode, sheets?: HuddleSheets) {
   const reviewed = reviewedOf(who, useReviews(), asked);
   const activity = useActivity(owner.sessionId);
   const hasActivity = activity.lines.length > 0 || activity.error !== undefined;
-  const views = popUpViews({ board: board !== undefined, activity: hasActivity, reviewRound: reviewed?.rounds.at(-1)?.round });
-  const render = (key: PopUpView['key'], { onDismissed, onOpenAgent = () => {} }: { onDismissed(): void; onOpenAgent?(agent: Agent): void }): ReactNode =>
-    key === BOARD_TAB ? (
+  const views = popUpViews({ board: board !== undefined, activity: hasActivity, reviewRound: reviewed?.rounds.at(-1)?.round, whiteboards: sheets?.list });
+  const render = (key: PopUpView['key'], { onDismissed, onOpenAgent = () => {} }: { onDismissed(): void; onOpenAgent?(agent: Agent): void }): ReactNode => {
+    const whiteboard = whiteboardOfTab(key);
+    if (whiteboard !== undefined) return sheets?.draw(whiteboard, onOpenAgent);
+    return key === BOARD_TAB ? (
       board?.(onOpenAgent)
     ) : key === ACTIVITY_TAB ? (
       <ActivityLog orchestrator={owner} activity={activity} titled={false} />
     ) : reviewed !== undefined ? (
       <ReviewViewer implementer={reviewed.agent} rounds={reviewed.rounds} onDismissed={onDismissed} />
     ) : null;
+  };
   return { views, render };
 }
 
@@ -227,7 +238,7 @@ export function usePopUpRow({
     if (helpersKey !== undefined) keep(helpersKey, next);
   };
   // Only views it has now: one it no longer has (a review dismissed) leaves the row.
-  const openViews = views.filter((view) => opened.includes(view.key));
+  const openViews = views.filter((view) => opened.includes(view.key) || whiteboardOfTab(view.key) !== undefined);
   const open = openViews.map((view) => view.key);
   const openHelpers = [...opened, ...keptHelpers.filter((key) => !opened.includes(key))];
   const row = rowOrder(popUpRow(own, helpers, openViews, { huddle, opened: openHelpers, everyHelper, closed: closedEnded }), kept[owner]);
@@ -242,7 +253,8 @@ export function usePopUpRow({
     // A closed ended helper opened again (from Answer or Needs you) has its tab back.
     if (closedEnded.includes(key)) setClosedEnded((before) => before.filter((each) => each !== key));
     if (key === active) return;
-    const isView = views.some((each) => each.key === key);
+    // By its key, not `views`: a whiteboard just made may not have come in yet.
+    const isView = isViewKey(key);
     if (isView || helper !== undefined) setOpened((before) => openedView(before, key));
     if (helper !== undefined && !keptHelpers.includes(key)) keepHelpers([...keptHelpers, key]);
     if (!isView) setAgentTab(key);
@@ -251,7 +263,7 @@ export function usePopUpRow({
   };
   const back = () => pick(from !== undefined && order.includes(from) && from !== active ? from : own.sessionId);
   // Closing the tab that is on goes back to the one it came from, or its own; that one is on now, so nothing is
-  // underlined, and a closed tab is never the one ⌘[ goes back to.
+  // marked as come from, and a closed tab is never the one ⌘[ goes back to.
   const close = (key: string) => {
     // In a huddle's full view a live helper's tab stays; an ended one's closes, and only its tab goes.
     const helper = helpers.find((each) => each.sessionId === key);
@@ -334,7 +346,7 @@ function useRowKeys(root: RefObject<HTMLElement | null>, run: (press: RowKey) =>
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || !(event.target instanceof Node) || root.current?.contains(event.target) !== true) return;
       const press = popUpRowKey(event);
-      if (press === undefined || !latest.current(press)) return;
+      if (press === undefined || (press.kind === 'back' && stepsSections(event.target)) || !latest.current(press)) return;
       event.preventDefault();
       event.stopPropagation();
     };

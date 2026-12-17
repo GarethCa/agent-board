@@ -3,6 +3,7 @@
 import { windowShortcut } from '../keys';
 import { pressed } from '../keys/registry';
 import { surfaceKey } from '@agent-board/daemon/window-layout';
+import { whiteboardOfTab } from './agent-popup';
 
 /** What a tab in the row shows: the pop-up's overview, one of its agents, or a shell. */
 export type RowTabKind = 'view' | 'agent' | 'shell';
@@ -54,8 +55,11 @@ export function rowDropPlacement(
   return { pane: only.id, index: found === -1 ? only.surfaces.length : found };
 }
 
-/** The row with nothing dragged: the view, then the agents, then the shells, each as listed. */
-const plainOrder = <T extends RowTab>(tabs: readonly T[]): T[] => [...tabs].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
+/** Where a tab goes by its kind; a huddle's whiteboard is a view, but goes after its agents. */
+const rankOf = (tab: RowTab): number => (whiteboardOfTab(tab.key) === undefined ? KIND_ORDER[tab.kind] : KIND_ORDER.agent + 0.5);
+
+/** The row with nothing dragged: the views, then the agents, then a huddle's whiteboards, then the shells, each as listed. */
+const plainOrder = <T extends RowTab>(tabs: readonly T[]): T[] => [...tabs].sort((a, b) => rankOf(a) - rankOf(b));
 
 /**
  * The row as it shows: in the order its tabs were dragged into (`kept`, by key), else the view, then the agents, then

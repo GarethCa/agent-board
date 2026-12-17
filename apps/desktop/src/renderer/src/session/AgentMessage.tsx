@@ -1,14 +1,15 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRightFromLine, ChevronDown, Clock, Inbox, Info, LayoutGrid, Mail, Reply, type LucideIcon } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRightFromLine, Clock, Inbox, Info, LayoutGrid, Mail, Reply, type LucideIcon } from 'lucide-react';
 import type { MessageKind, MessageSender } from '@agent-board/daemon/protocol';
 import { Captain, Sender } from '../board/Character';
-import { agentMessageParts, fromNoAgent, isLong, messageKindLabel, senderHead, senderTone, type SenderTone } from './agent-message';
-import { MessageText, useChatSetting } from './chat-parts';
+import { agentMessageParts, CLAMP_LINES, fromNoAgent, messageKindLabel, senderHead, senderTone, type SenderTone } from './agent-message';
+import { useChatSetting } from './chat-parts';
+import { LongText } from './LongText';
 
 const KIND_ICONS: Record<MessageKind, LucideIcon> = { send: Mail, reply: Reply, 'hand-off': ArrowRightFromLine, clock: Clock, intake: Inbox, board: LayoutGrid };
 
 /** The colour family of the sender of a message, as the chat knows them. */
-export function useSenderTone(from: MessageSender): SenderTone {
+function useSenderTone(from: MessageSender): SenderTone {
   const look = useChatSetting().senderLook?.(from.ref);
   return fromNoAgent(from) ? 'board' : senderTone(look);
 }
@@ -44,22 +45,8 @@ export function AgentMessage({ text, from, at }: { text: string; from: MessageSe
 }
 
 /** `AgentMessage` for a caller that has the sender's colour already. */
-export function AgentBubble({ text, from, tone, at }: { text: string; from: MessageSender; tone: SenderTone; at?: string }) {
+function AgentBubble({ text, from, tone, at }: { text: string; from: MessageSender; tone: SenderTone; at?: string }) {
   const { body, aside } = agentMessageParts(text, from);
-  const [open, setOpen] = useState(false);
-  // Long by its lines until it shows how many it takes at the width the chat has: folded to the clamp, it overflows it.
-  const [overflows, setOverflows] = useState(isLong(body));
-  const long = open || overflows;
-  const textRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = textRef.current;
-    if (!element || open) return;
-    const measure = () => setOverflows(element.scrollHeight > element.clientHeight + 1);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [body, open]);
   const [told, setTold] = useState(false);
   const Kind = KIND_ICONS[from.kind];
   return (
@@ -79,15 +66,7 @@ export function AgentBubble({ text, from, tone, at }: { text: string; from: Mess
           )}
         </div>
         {told && aside !== undefined && <p className="chat-agent-aside" data-testid="chat-agent-aside">{aside}</p>}
-        <div ref={textRef} className="chat-agent-text" data-collapsed={!open}>
-          <MessageText text={body} />
-        </div>
-        {long && (
-          <button type="button" className="chat-agent-more" aria-expanded={open} data-testid="chat-agent-more" onClick={() => setOpen(!open)}>
-            {open ? 'Show less' : 'Show all'}
-            <ChevronDown aria-hidden data-open={open} />
-          </button>
-        )}
+        <LongText of="agent" text={body} lines={CLAMP_LINES} />
       </div>
     </div>
   );

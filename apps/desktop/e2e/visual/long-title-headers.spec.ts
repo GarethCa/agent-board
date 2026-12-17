@@ -54,7 +54,7 @@ for (const design of ['classic', 'simplified'] as const) for (const { theme, suf
       await tile(window).hover();
       await tile(window).getByRole('button', { name: 'More', exact: true }).click();
       const group = await openSubmenu(window, design === 'simplified' ? 'Arrange' : 'Board');
-      await group.getByRole('menuitem', { name: /^Pin expanded/ }).click();
+      await group.getByRole('menuitem', { name: /^Keep open/ }).click();
       const expanded = window.getByTestId('expanded-tile');
       await expect(expanded).toHaveAttribute('data-pinned', 'true');
       const expandedHead = expanded.locator('.expanded-tile-head');
@@ -76,6 +76,8 @@ for (const design of ['classic', 'simplified'] as const) for (const { theme, suf
       const popupHead = popup.locator('.agent-popup-head');
       await expect(popupHead.locator('.session-window-name')).toHaveAttribute('title', new RegExp(`^${LONG_NAME}`));
       expect(await outside(popupHead, popup)).toEqual([]);
+      // Off the header, which shows the chat's Expand all while the pointer is on it.
+      await window.mouse.move(4, 4);
       await settle(window);
       await expect.soft(popupHead).toHaveScreenshot(`long-title-popup-header${suffix}.png`, SHOT);
 

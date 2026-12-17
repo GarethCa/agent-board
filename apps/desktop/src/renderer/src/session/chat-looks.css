@@ -1,0 +1,1936 @@
+/*
+ * The chat's looks (`chat-looks.tsx`): what they share, then a block each. A look is the one stream (`ChatStream.tsx`)
+ * with its own sizes, set as the `--chat-*` names below, and whatever it draws its own way. Colours are the window's,
+ * which the chat's own colours and the Captain's panel point where they need (tokens.css). The Simplified design's
+ * timeline has its own sheet (app.css); only a subagent's conversation opened in it is drawn in the look.
+ */
+
+/* What a look may set. */
+:is(.chat-view, .chat-subagent):is([data-style='column'], [data-style='notes'], [data-style='compact'], [data-style='document']) {
+  --chat-size: var(--font-size-lg);
+  --chat-leading: var(--leading-read);
+  --chat-small: var(--font-size-md);
+  /* Between two pieces of the stream, before the user's next message, and between two lines of work. */
+  --chat-gap: var(--space-5);
+  --chat-turn: var(--space-9);
+  --chat-act: var(--space-0-5);
+  --chat-block: var(--space-chat-block);
+  --chat-radius: var(--radius-xl);
+  --chat-cell: var(--space-2) var(--space-3-5);
+  gap: 0;
+  color: var(--window-ink);
+  font-size: var(--chat-size);
+  line-height: var(--chat-leading);
+}
+
+/* The narrow layout follows the chat's own room, not the window's: a split pane, the Captain's panel. */
+.chat-frame {
+  container: chat / inline-size;
+}
+
+/* ---- The stream ---- */
+
+.chat-beat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-width: 0;
+}
+
+.chat-beat + .chat-beat,
+.chat-turn-notice + .chat-beat {
+  margin-top: var(--chat-gap);
+}
+
+.chat-beat + .chat-beat[data-part='user'],
+.chat-beat[data-part='user'] + .chat-beat[data-part='agent'] {
+  margin-top: var(--chat-turn);
+}
+
+.chat-beat[data-part='act'] + .chat-beat[data-part='act'] {
+  margin-top: var(--chat-act);
+}
+
+.chat-beat > * {
+  min-width: 0;
+}
+
+.chat-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-75);
+  margin: 0;
+  color: var(--window-ink-soft);
+  font-size: var(--chat-small);
+}
+
+.chat-note > svg,
+.chat-call svg,
+.chat-doing > svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+/* ---- Work, folded to a line ---- */
+
+.chat-fold {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-1-5);
+  box-sizing: border-box;
+  max-width: 100%;
+  /* Its button's padding, and the clear space at the side of its chevron: the arrow itself starts where the text does. */
+  margin: 0 0 0 calc(-1 * var(--space-2));
+  padding: var(--space-0-5) var(--space-2) var(--space-0-5) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--window-ink-soft);
+  font: inherit;
+  font-size: var(--chat-small);
+  font-weight: var(--weight-medium);
+  text-align: left;
+}
+
+p.chat-fold {
+  /* Level with the words of the lines that open, past their chevron. */
+  padding-left: var(--space-6);
+}
+
+button.chat-fold {
+  cursor: pointer;
+}
+
+button.chat-fold:hover {
+  background: var(--window-panel);
+  color: var(--window-ink);
+}
+
+.chat-fold > svg,
+.chat-fold-failed > svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.chat-fold > svg {
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.chat-fold[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+
+.chat-fold-said {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-fold-failed,
+.chat-fold-running {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.chat-fold-failed {
+  color: var(--window-danger);
+  font-weight: var(--weight-semibold);
+}
+
+.chat-fold-time,
+.chat-call-time,
+.chat-doing-time {
+  flex: none;
+  color: var(--window-ink-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-pulse {
+  flex: none;
+  width: var(--size-dot-md);
+  height: var(--size-dot-md);
+  border-radius: var(--radius-pill);
+  background: var(--window-live);
+  animation: chat-pulse var(--motion-spin) var(--ease-in-out) infinite alternate;
+}
+
+.chat-pulse[data-tone='think'] {
+  background: var(--window-think);
+}
+
+.chat-thought {
+  max-width: 68ch;
+  margin: 0;
+  padding: var(--space-1) 0 var(--space-1-5) var(--space-5);
+  color: var(--window-ink-soft);
+  font-size: var(--chat-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-calls {
+  margin: var(--space-0-5) 0 var(--space-1) var(--space-0-5);
+  padding: 0 0 0 var(--space-3);
+  border-left: 1px solid var(--window-line);
+  list-style: none;
+}
+
+.chat-call-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chat-call-line {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--window-ink-soft);
+  font: inherit;
+  font-size: var(--chat-small);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* A call on its own lines up with the folded ones. */
+.chat-beat > .chat-call > .chat-call-head > .chat-call-line {
+  margin-left: calc(-1 * var(--space-1));
+  padding-left: var(--space-1);
+}
+
+.chat-call-line:is(:hover, [aria-expanded='true']) {
+  background: var(--window-panel);
+}
+
+.chat-call-line b,
+.chat-doing b {
+  flex: none;
+  color: var(--window-ink);
+  font-weight: var(--weight-semibold);
+}
+
+.chat-call-target {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--window-ink);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-call-line .chat-tool-outcome {
+  max-width: 45%;
+  overflow: hidden;
+  flex: none;
+  font-family: inherit;
+  font-size: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-call-failed {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  margin-right: calc(-1 * var(--space-1));
+  color: var(--window-danger);
+}
+
+.chat-call-line .chat-tool-outcome[data-tone='bad'] {
+  color: var(--window-danger);
+  font-weight: var(--weight-semibold);
+}
+
+.chat-call-time {
+  min-width: var(--space-10);
+  text-align: right;
+}
+
+.chat-call-body {
+  display: flex;
+  flex-direction: column;
+  margin: var(--space-1) 0 var(--space-2);
+  overflow: hidden;
+  border: 1px solid var(--window-line);
+  border-radius: var(--radius-lg);
+  background: var(--window-panel);
+}
+
+.chat-call-body .chat-tool-io {
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: 0;
+  background: none;
+  color: var(--window-ink);
+  font-size: var(--font-size-md);
+  font-variant-ligatures: none;
+}
+
+.chat-call-body .chat-tool-io + .chat-tool-io {
+  border-top: 1px solid var(--window-line);
+}
+
+/* An edit's lines, each on its own ground the whole way across. */
+.chat-call-body .chat-diff {
+  padding-inline: 0;
+}
+
+.chat-call-body .chat-diff > span {
+  display: block;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  padding-inline: var(--space-3);
+  color: var(--window-ink);
+}
+
+.chat-call-body .chat-diff > .chat-diff-added {
+  background: color-mix(in srgb, var(--window-live) 10%, transparent);
+}
+
+.chat-call-body .chat-diff > .chat-diff-removed {
+  background: var(--window-danger-soft);
+}
+
+.chat-diff-added > .chat-diff-sign,
+.chat-tool-outcome > [data-count='added'] {
+  color: var(--window-added);
+}
+
+.chat-diff-removed > .chat-diff-sign,
+.chat-tool-outcome > [data-count='removed'] {
+  color: var(--window-removed);
+}
+
+.chat-call-body > .chat-subagent {
+  padding: var(--space-3) var(--space-3-5);
+  border: 0;
+}
+
+.chat-calls .chat-subagent-message {
+  margin-block: var(--space-0-5);
+}
+
+/* ---- What the agent is doing ---- */
+
+.chat-doing {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 0;
+  padding: var(--space-0-5) 0;
+  border: 0;
+  background: none;
+  color: var(--window-ink-soft);
+  font: inherit;
+  font-size: var(--chat-small);
+  text-align: left;
+}
+
+button.chat-doing {
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+button.chat-doing:hover {
+  color: var(--window-ink);
+}
+
+button.chat-doing > svg {
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+button.chat-doing[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+
+.chat-doing-said {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-doing b {
+  margin-right: var(--space-1);
+}
+
+.chat-doing code {
+  font-family: var(--font-mono);
+  font-size: inherit;
+}
+
+.chat-fold:focus-visible,
+.chat-call-line:focus-visible,
+.chat-doing:focus-visible,
+.chat-quiet:focus-visible,
+.chat-opened-close:focus-visible,
+.chat-table thead button:focus-visible,
+.chat-table-box:focus-visible,
+.chat-code pre:focus-visible,
+.chat-prompt:focus-visible,
+.chat-prompt .asked-input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--window-focus);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+/* ---- What it waits on the user for ---- */
+
+.chat-prompt {
+  --prompt-edge: var(--window-line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3-5) var(--space-4);
+  border: 1px solid var(--prompt-edge);
+  border-radius: var(--chat-radius);
+  background: var(--window-panel);
+  font-size: var(--font-size-md-plus);
+  line-height: var(--leading-roomy);
+}
+
+.chat-prompt[data-tone='wait'] {
+  --prompt-edge: color-mix(in srgb, var(--window-warning) 25%, var(--window-notice));
+  background: color-mix(in srgb, var(--window-notice) 60%, var(--window-bg));
+}
+
+/* A question only wants an answer: it holds nothing back that could do harm. */
+.chat-prompt[data-question] {
+  --prompt-edge: var(--window-line);
+  background: var(--window-panel);
+}
+
+.chat-prompt[data-question] .chat-live-glyph {
+  color: var(--window-focus);
+}
+
+.chat-prompt[data-tone='limit'] {
+  --prompt-edge: color-mix(in srgb, var(--window-limit) 25%, var(--window-line));
+  background: var(--window-limit-soft);
+}
+
+.chat-prompt[data-tone='danger'] {
+  --prompt-edge: color-mix(in srgb, var(--window-danger) 45%, var(--window-line));
+  background: color-mix(in srgb, var(--window-danger) 6%, var(--window-bg));
+}
+
+.chat-prompt-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.chat-prompt-head > svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+  margin-top: var(--space-0-5);
+}
+
+.chat-prompt-head b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-prompt .asked-input {
+  max-height: var(--size-chat-io);
+  margin: 0;
+  padding: var(--space-2) var(--space-2-5);
+  overflow: auto;
+  border: 1px solid var(--prompt-edge);
+  border-radius: var(--radius-item);
+  background: var(--window-bg);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-md);
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-prompt-detail {
+  margin: 0;
+  color: var(--window-ink-soft);
+  font-size: var(--font-size-md);
+  overflow-wrap: anywhere;
+}
+
+.chat-prompt .chat-live-actions {
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* A question's options, each a line of its own to press, over the field for another answer. */
+.chat-options {
+  display: contents;
+}
+
+.chat-prompt .chat-options {
+  display: grid;
+  flex: 1 0 100%;
+  gap: var(--space-1-5);
+}
+
+.chat-prompt .chat-options > .ui-button {
+  justify-content: flex-start;
+  height: auto;
+  min-height: var(--control-md);
+  padding: var(--space-1-5) var(--space-3);
+  text-align: left;
+  white-space: normal;
+}
+
+.chat-prompt .chat-options > .ui-button:hover:not(:disabled) {
+  border-color: var(--window-focus);
+}
+
+.chat-prompt .chat-reply {
+  flex: 1;
+  min-height: var(--control-md);
+  box-sizing: border-box;
+  padding: var(--space-1) var(--space-2-5);
+  font-size: var(--font-size-md);
+}
+
+.chat-reply::placeholder {
+  color: var(--window-ink-soft);
+  opacity: 1;
+}
+
+/* ---- An agent's message ---- */
+
+.chat-assistant > .chat-words {
+  font-size: inherit;
+}
+
+/* Doubled, to come before the plain chat Markdown's own margins (app.css). */
+.chat-md.chat-words > * {
+  margin: 0;
+}
+
+.chat-md.chat-words > * + * {
+  margin-top: var(--chat-block);
+}
+
+.chat-words :is(h1, h2, h3, h4, h5, h6) {
+  margin-bottom: 0;
+  color: var(--window-ink);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-snug);
+  text-wrap: balance;
+}
+
+.chat-words :is(h1, h2) {
+  font-size: var(--chat-h2, var(--font-size-chat-h2));
+}
+
+.chat-words :is(h3, h4, h5, h6) {
+  font-size: var(--chat-h3, var(--font-size-chat-h3));
+}
+
+.chat-md.chat-words > * + :is(h1, h2) {
+  margin-top: var(--space-chat-h2);
+}
+
+.chat-md.chat-words > * + :is(h3, h4, h5, h6) {
+  margin-top: var(--space-chat-h3);
+}
+
+.chat-md.chat-words > :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-top: var(--space-chat-after-heading);
+}
+
+.chat-words :is(ul, ol) {
+  padding-left: var(--space-chat-indent);
+}
+
+.chat-words li + li,
+.chat-words li > :is(ul, ol, p + p) {
+  margin-top: var(--space-chat-item);
+}
+
+.chat-words li > :is(p, ul, ol) {
+  margin-bottom: 0;
+}
+
+.chat-words li::marker {
+  color: var(--window-ink-soft);
+}
+
+.chat-words blockquote {
+  padding: 0 0 0 var(--space-3-5);
+  border-left: 2px solid var(--window-edge);
+  color: var(--window-ink-soft);
+}
+
+.chat-words blockquote > :is(p, ul, ol) {
+  margin-bottom: 0;
+}
+
+.chat-words code {
+  font-size: var(--font-size-md);
+  font-variant-ligatures: none;
+}
+
+/* A small button that sits back until it is wanted: Copy, on a block of code or a table. */
+.chat-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-0-5) var(--space-1-75);
+  border: 0;
+  border-radius: var(--radius-key);
+  background: none;
+  color: var(--window-ink-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-quiet:hover {
+  background: var(--window-raised);
+  color: var(--window-ink);
+}
+
+.chat-quiet[data-said='done'] {
+  color: var(--window-added);
+}
+
+.chat-quiet[data-said='failed'] {
+  color: var(--window-danger);
+}
+
+.chat-quiet > svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.chat-code figcaption,
+.chat-table-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--window-ink-soft);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-roomy);
+}
+
+.chat-code {
+  overflow: hidden;
+  border: 1px solid var(--window-line);
+  border-radius: var(--chat-radius);
+  background: var(--window-panel);
+}
+
+.chat-code figcaption {
+  padding: var(--space-1-25) var(--space-1-5) 0 var(--space-3-5);
+}
+
+.chat-code pre {
+  margin: 0;
+  padding: var(--space-1-5) var(--space-3-5) var(--space-3);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-md);
+  line-height: var(--chat-code-leading, var(--leading-read-card));
+  overflow-wrap: normal;
+  tab-size: 2;
+}
+
+/* As wide as its longest line, so that the space after it is kept as it scrolls. */
+.chat-code pre code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+}
+
+/* ---- A table: its own box to scroll, its headings buttons that sort ---- */
+
+.chat-table {
+  overflow: hidden;
+  border: 1px solid var(--window-line);
+  border-radius: var(--chat-radius);
+}
+
+.chat-table-bar {
+  padding: var(--space-1) var(--space-1-5) var(--space-1) var(--space-3-5);
+  background: var(--window-panel);
+}
+
+.chat-table-box {
+  overflow-x: auto;
+}
+
+/* More to the right fades out; what has gone to a table's left is marked by the held column's edge. */
+:is(.chat-table-box, .chat-code pre)[data-right] {
+  mask-image: linear-gradient(to left, transparent, currentcolor var(--size-chat-fade));
+}
+
+.chat-words .chat-table table {
+  display: table;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--chat-table-size, var(--font-size-read-table));
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-table-row);
+  overflow-wrap: normal;
+}
+
+.chat-words .chat-table :is(th, td) {
+  padding: var(--chat-cell);
+  border: 0;
+  border-bottom: 1px solid var(--window-line);
+  /* A row says its ground, so that the held first column, which must hide what passes under it, has the same one. */
+  background: var(--chat-row, transparent);
+  font-weight: var(--weight-regular);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.chat-words .chat-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.chat-words .chat-table tbody th {
+  font-weight: var(--weight-semibold);
+}
+
+.chat-words .chat-table [data-align='right'] {
+  text-align: right;
+}
+
+.chat-words .chat-table [data-align='center'] {
+  text-align: center;
+}
+
+.chat-words .chat-table [data-long='true'] {
+  min-width: calc(var(--size-chat-cell) / 2);
+  max-width: var(--size-chat-cell);
+  white-space: normal;
+}
+
+.chat-words .chat-table thead th {
+  padding: 0;
+}
+
+.chat-table :is(thead tr, tbody tr:hover) {
+  --chat-row: var(--window-panel);
+}
+
+.chat-table thead button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--chat-cell);
+  border: 0;
+  background: none;
+  color: var(--window-ink-soft);
+  font: inherit;
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-semibold);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-table thead [data-align='right'] button {
+  flex-direction: row-reverse;
+}
+
+/* A heading that isn't a button: one with a link in it, where only the arrows sort, or a one-row table's, with nothing to sort. */
+.chat-table-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--chat-cell);
+  color: var(--window-ink-soft);
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-semibold);
+}
+
+.chat-table thead .chat-table-heading button {
+  width: auto;
+  padding: 0;
+}
+
+.chat-table thead [data-align='right'] .chat-table-heading {
+  flex-direction: row-reverse;
+}
+
+.chat-table thead [data-align='center'] :is(button, .chat-table-heading) {
+  justify-content: center;
+}
+
+.chat-table thead button:hover,
+.chat-table thead button[data-sorted] {
+  color: var(--window-ink);
+}
+
+.chat-table thead button > svg {
+  flex: none;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  opacity: 0.55;
+}
+
+.chat-table thead button[data-sorted] > svg {
+  color: var(--window-focus);
+  opacity: 1;
+}
+
+.chat-words .chat-table tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+
+/* Held over the columns passing under it. */
+.chat-words .chat-table-box[data-left] tr > :first-child {
+  border-right: 1px solid var(--window-edge);
+  background: var(--chat-row, var(--window-bg));
+}
+
+/* ---- Column: one centred column, with plenty of air ---- */
+
+/* How wide a look's words are. Side notes' width is with its margin, where it has one. */
+:is([data-style='column'], [data-chat-look='column']),
+:is(.pane-decision, .pane-decision-later):has(~ [data-chat-look='column']) {
+  --chat-measure: var(--size-chat-measure);
+}
+
+:is([data-style='notes'], [data-chat-look='notes']),
+:is(.pane-decision, .pane-decision-later):has(~ [data-chat-look='notes']) {
+  --chat-measure: var(--size-chat-notes);
+}
+
+[data-lanes] > .chat-view,
+:is(.session-panes, .session-chat-view):has([data-lanes]) ~ :is(.composer, .pane-decision, .pane-decision-later) {
+  --chat-measure: calc(var(--size-chat-notes) + var(--space-9) + var(--size-chat-margin));
+}
+
+:is([data-style='document'], [data-chat-look='document']),
+:is(.pane-decision, .pane-decision-later):has(~ [data-chat-look='document']) {
+  --chat-measure: var(--size-chat-page);
+}
+
+/* The words' sides: level for the stream and the message box under it, and closing up as the chat narrows. */
+.chat-view:is([data-style='column'], [data-style='notes'], [data-style='document']),
+.composer[data-chat-look]:where(:not([data-chat-look='compact'])),
+:is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look]:where(:not([data-chat-look='compact']))) {
+  --chat-side: max(calc((100% - var(--chat-measure)) / 2), clamp(var(--space-3-5), 100% - 532px, var(--space-7)));
+}
+
+.chat-view[data-style='column'] {
+  /* Its foot less the room the message box under it keeps for its focus ring. */
+  padding: var(--space-7) var(--chat-side) calc(var(--space-8) - var(--space-1));
+}
+
+[data-style='column'] > .chat-beat > .chat-user {
+  padding: var(--space-2-5) var(--space-4);
+  border-radius: var(--radius-chat-you-roomy);
+  font-size: inherit;
+}
+
+[data-style='column'] > .chat-beat[data-part='act'] + .chat-beat:not([data-part='act']) {
+  margin-top: var(--space-3-5);
+}
+
+[data-style='column'] > .chat-beat[data-part='act'] + .chat-beat[data-part='user'] {
+  margin-top: var(--chat-turn);
+}
+
+.composer[data-chat-look]:where(:not([data-chat-look='compact'])) {
+  gap: var(--space-1-5);
+  container: composer / inline-size;
+  padding: var(--space-1) var(--chat-side) var(--space-3-5);
+  border-top: 0;
+  background: var(--window-bg);
+}
+
+/* What the agent asks over the Simplified design's message box keeps to the words' width too. */
+:is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look]:where(:not([data-chat-look='compact']))) {
+  padding: var(--space-2-5) var(--chat-side) calc(var(--space-2-5) - var(--space-1));
+  background: var(--window-bg);
+}
+
+/* Under a split it is the width of the panes it sits below, with a line between them. */
+.composer[data-chat-look]:where(:not([data-chat-look='compact']))[data-across-panes],
+:is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look]:where(:not([data-chat-look='compact']))[data-across-panes]) {
+  --chat-side: var(--space-3-5);
+}
+
+.composer[data-chat-look]:where(:not([data-chat-look='compact']))[data-across-panes] {
+  padding-top: var(--space-2-5);
+  border-top: 1px solid var(--window-line);
+}
+
+/* Under a decision the line is the decision's own, above it. */
+:is(.pane-decision, .pane-decision-later) + .composer[data-chat-look]:where(:not([data-chat-look='compact']))[data-across-panes] {
+  border-top: 0;
+}
+
+.composer[data-chat-look='column'] .composer-field {
+  border-radius: var(--radius-2xl);
+}
+
+.composer[data-chat-look]:where(:not([data-chat-look='compact'])) .composer-prompt {
+  display: none;
+}
+
+.composer[data-chat-look]:where(:not([data-chat-look='compact'])) .ui-input.composer-input,
+.composer[data-chat-look]:where(:not([data-chat-look='compact'])) .ui-input.composer-input:is(:hover, :focus) {
+  font-family: inherit;
+  font-size: var(--font-size-md-plus);
+}
+
+.composer[data-chat-look]:where(:not([data-chat-look='compact'])) .composer-hint {
+  padding-left: var(--space-2);
+  font-size: var(--font-size-sm);
+}
+
+/* A narrow chat keeps its room for the words. The width is inside the box's sides. */
+@container composer (max-width: 503px) {
+  .composer[data-chat-look]:where(:not([data-chat-look='compact'])) .composer-hint {
+    display: none;
+  }
+}
+
+/* ---- Compact: a dense log, the times down its side, the live state over the message box ---- */
+
+:is(.chat-view, .chat-subagent)[data-style='compact'] {
+  --chat-size: var(--font-size-md);
+  --chat-leading: var(--leading-roomy);
+  --chat-code-leading: var(--leading-roomy);
+  --chat-gap: var(--space-2);
+  --chat-turn: var(--space-3);
+  --chat-act: 0;
+  --chat-block: var(--space-chat-block-tight);
+  --space-chat-item: 0.1em;
+  --space-chat-h2: 0.9em;
+  --space-chat-h3: 0.9em;
+  --space-chat-after-heading: 0.2em;
+  --chat-radius: var(--radius-xs);
+  --chat-cell: var(--space-0-5) var(--space-2-25);
+  --chat-h2: var(--font-size-md);
+  --chat-h3: var(--font-size-md);
+  --chat-table-size: var(--font-size-md);
+  --chat-pad: var(--space-3-5);
+  --chat-times: var(--size-chat-times);
+}
+
+/* A subagent's conversation sits inside its call, with no room for times of its own. */
+.chat-subagent[data-style='compact'] {
+  --chat-pad: 0px;
+  --chat-times: 0px;
+}
+
+.chat-view[data-style='compact'] {
+  padding: 0 0 var(--space-3);
+}
+
+[data-style='compact'] > .chat-turn-notice {
+  padding: var(--space-2) var(--chat-pad) 0;
+}
+
+[data-style='compact'] > .chat-beat {
+  padding-inline: calc(var(--chat-pad) + var(--chat-times)) var(--chat-pad);
+}
+
+.chat-view[data-style='compact'] > .chat-beat[data-time]::before {
+  position: absolute;
+  top: 0;
+  left: var(--chat-pad);
+  padding-top: var(--space-0-5);
+  color: var(--window-ink-soft);
+  /* Not read out: the words beside it are. */
+  content: attr(data-time) / '';
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-style='compact'] > .chat-beat[data-part='said']::before {
+  padding-top: 0;
+}
+
+[data-style='compact'] > .chat-beat[data-part='user'] {
+  padding-block: var(--space-1-5);
+  background: var(--window-chat-you);
+}
+
+.chat-view[data-style='compact'] > .chat-beat[data-part='user'][data-time]::before {
+  top: var(--space-1-5);
+  padding-top: 0;
+  color: var(--window-chat-you-ink);
+}
+
+/* What the user said is a line across, after the prompt it was typed at. */
+[data-style='compact'] > .chat-beat > .chat-user {
+  position: relative;
+  align-self: stretch;
+  max-width: 88ch;
+  padding: 0 0 0 var(--space-4);
+  border-radius: 0;
+  background: none;
+  font-size: inherit;
+}
+
+/* Bold is for a line: a longer message would be a block of it. */
+[data-style='compact'] > .chat-beat > .chat-user[data-short='true'] {
+  font-weight: var(--weight-semibold);
+}
+
+[data-style='compact'] > .chat-beat > .chat-user::before {
+  position: absolute;
+  left: 0;
+  content: '❯' / '';
+  font-family: var(--font-mono);
+}
+
+[data-style='compact'] > .chat-beat > .chat-agent {
+  max-width: none;
+}
+
+[data-style='compact'] .chat-words > :not(.chat-table, .chat-code) {
+  max-width: 88ch;
+}
+
+[data-style='compact'] :is(.chat-fold, .chat-call-line) {
+  padding-block: 0;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-weight: var(--weight-regular);
+}
+
+[data-style='compact'] .chat-calls {
+  margin: 0;
+  padding-left: var(--space-4);
+  border-left: 0;
+}
+
+[data-style='compact'] .chat-call-line b {
+  min-width: 6ch;
+}
+
+[data-style='compact'] .chat-call-body {
+  margin: var(--space-0-5) 0 var(--space-1-5) var(--space-5-5);
+  border-radius: var(--radius-xs);
+}
+
+[data-style='compact'] .chat-code figcaption {
+  padding: var(--space-0-5) var(--space-1) 0 var(--space-2-25);
+}
+
+[data-style='compact'] .chat-code pre {
+  padding: var(--space-0-5) var(--space-2-25) var(--space-1-5);
+}
+
+/* A table is a sheet: as wide as it needs, ruled both ways, every other row shaded. */
+[data-style='compact'] .chat-table {
+  width: fit-content;
+  max-width: 100%;
+  font-family: var(--font-mono);
+}
+
+[data-style='compact'] .chat-table-bar {
+  padding: 0 var(--space-1) 0 var(--space-2-25);
+  border-bottom: 1px solid var(--window-line);
+  background: none;
+}
+
+[data-style='compact'] .chat-words .chat-table :is(thead tr, tbody tr) {
+  --chat-row: initial;
+}
+
+[data-style='compact'] .chat-words .chat-table tbody :is(th, td) {
+  border-bottom: 0;
+}
+
+[data-style='compact'] .chat-table :is(th, td):not(:last-child) {
+  border-right: 1px solid var(--window-line);
+}
+
+[data-style='compact'] .chat-words .chat-table tbody tr:nth-child(odd) {
+  --chat-row: var(--window-panel);
+}
+
+[data-style='compact'] .chat-words .chat-table tbody tr:hover {
+  --chat-row: var(--window-raised);
+}
+
+[data-style='compact'] .chat-prompt {
+  max-width: 760px;
+  padding: var(--space-2) var(--space-2-5) var(--space-2-5);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-md);
+  --control-md: var(--control-sm);
+}
+
+[data-style='compact'] .chat-prompt :is(.asked-input, .ui-button, .chat-reply) {
+  border-radius: var(--radius-sm);
+}
+
+[data-style='compact'] .chat-prompt .asked-input {
+  padding: var(--space-1) var(--space-2);
+}
+
+[data-style='compact'] .chat-prompt .chat-options {
+  gap: var(--space-1);
+}
+
+[data-style='compact'] .chat-prompt .chat-options > .ui-button {
+  padding: var(--space-1) var(--space-2-5);
+}
+
+.chat-state-line {
+  flex: none;
+  max-height: 50%;
+  overflow-y: auto;
+  padding: var(--space-1) var(--space-3-5);
+  border-top: 1px solid var(--window-line);
+  background: var(--window-panel);
+  color: var(--window-ink);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-md);
+  --chat-small: var(--font-size-md);
+}
+
+/* Its words are still read out. */
+.chat-state-line[data-quiet] {
+  padding: 0;
+  border: 0;
+}
+
+.composer[data-chat-look='compact'] {
+  gap: 0;
+  padding: 0;
+}
+
+.composer[data-chat-look='compact'] .composer-field {
+  padding-right: var(--space-3-5);
+  border-width: 1px 0 0;
+  border-color: transparent;
+  border-radius: 0;
+}
+
+/* It fills the window's foot, so its focus is a line along its top: a ring round all of it would shout. */
+.composer[data-chat-look='compact'] .composer-field:focus-within {
+  border-color: var(--window-focus);
+  box-shadow: none;
+}
+
+.composer[data-chat-look='compact'] .composer-hint {
+  display: none;
+}
+
+/* ---- Side notes: the words in one column, and the work behind them in a margin beside them ---- */
+
+:is(.chat-view, .chat-subagent)[data-style='notes'] {
+  --chat-size: var(--font-size-md-plus);
+  --chat-leading: var(--leading-read-card);
+  --chat-gap: var(--space-7);
+  --chat-turn: var(--space-10);
+  --chat-radius: var(--radius-sm);
+  --chat-h2: var(--font-size-chat-page);
+  --chat-h3: var(--font-size-lg);
+}
+
+.chat-view[data-style='notes'] {
+  padding: var(--space-5) var(--chat-side) calc(var(--space-8) - var(--space-1));
+}
+
+.chat-turn {
+  flex: none;
+  min-width: 0;
+}
+
+.chat-turn + .chat-beat,
+.chat-turn-notice + .chat-turn,
+.chat-step + .chat-step {
+  margin-top: var(--chat-gap);
+}
+
+.chat-turn + .chat-turn,
+.chat-turn + .chat-beat[data-part='user'] {
+  margin-top: var(--chat-turn);
+}
+
+.chat-who {
+  margin: 0;
+  color: var(--window-ink-soft);
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-roomy);
+}
+
+/* Your message is a band across both columns, its words no wider than the agent's. */
+[data-style='notes'] .chat-user {
+  align-self: stretch;
+  max-width: none;
+  padding: var(--space-2-5) var(--space-4);
+  border-radius: var(--radius-md);
+  font-size: inherit;
+}
+
+[data-style='notes'] .chat-user > :not(.chat-sent-status) {
+  max-width: calc(var(--size-chat-notes) - 2 * var(--space-4));
+}
+
+.chat-user > .chat-who {
+  color: inherit;
+}
+
+[data-style='notes'] .chat-beat:is([data-part='user'], [data-part='agent']) + .chat-step {
+  margin-top: var(--space-5-5);
+}
+
+.chat-who + .chat-aside,
+.chat-main > .chat-who + * {
+  margin-top: var(--space-0-5);
+}
+
+.chat-aside:has(+ .chat-main > *) {
+  margin-bottom: var(--space-3);
+}
+
+/* The margin floats, so that a wide table under it can have the whole width. */
+[data-lanes] > .chat-view > .chat-turn > .chat-step {
+  display: flow-root;
+}
+
+[data-lanes] > .chat-view > .chat-turn > .chat-step > .chat-main,
+[data-lanes] > .chat-view > .chat-beat:not([data-part='user']) {
+  margin-right: calc(var(--size-chat-margin) + var(--space-9));
+}
+
+/* Blocks all the way down to a table: in a flex box it wouldn't know of the margin it has to clear. */
+[data-lanes] > .chat-view > .chat-turn > .chat-step > .chat-main > .chat-beat,
+[data-lanes] > .chat-view > .chat-turn > .chat-step > .chat-main > .chat-beat > .chat-assistant {
+  display: block;
+}
+
+[data-lanes] .chat-aside {
+  float: right;
+  box-sizing: border-box;
+  width: var(--size-chat-margin);
+  margin-bottom: var(--space-1-5);
+  padding-top: var(--space-px);
+}
+
+[data-lanes] .chat-aside .chat-beat + .chat-beat[data-part='act'] {
+  margin-top: var(--space-2);
+}
+
+/* In the margin a run says what it did over as many lines as that takes, and how it went under it. */
+[data-lanes] .chat-aside .chat-fold {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-self: stretch;
+  /* To the margin's side, past the room its chevron is drawn out by: its time is level with what its calls end on. */
+  width: calc(100% + var(--space-2));
+  max-width: none;
+  row-gap: 0;
+}
+
+[data-lanes] .chat-aside .chat-fold > svg {
+  margin-top: var(--space-0-5);
+}
+
+[data-lanes] .chat-aside .chat-fold-said {
+  flex: 1;
+}
+
+[data-lanes] .chat-aside .chat-fold-failed,
+[data-lanes] .chat-aside .chat-fold-running {
+  order: 1;
+  margin-left: var(--space-5);
+}
+
+/* Under the words, past the chevron: the break before it is what puts it on a line of its own. */
+[data-lanes] .chat-aside .chat-fold:has(.chat-fold-failed, .chat-fold-running)::after {
+  flex-basis: 100%;
+  height: 0;
+  content: '' / '';
+}
+
+[data-lanes] .chat-aside .chat-calls {
+  margin-left: 0;
+  padding-left: var(--space-2);
+  border-left: 0;
+}
+
+[data-lanes] .chat-aside .chat-call-line {
+  position: relative;
+  gap: var(--space-1-75);
+  padding-inline: var(--space-1-5);
+}
+
+/* A call's icon stands for its name, which is still read out, and there is no room for its time. */
+[data-lanes] .chat-aside .chat-call-line b:has(+ .chat-call-target:not(:empty)) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+[data-lanes] .chat-aside .chat-call-time {
+  display: none;
+}
+
+/* What it was asked has the room first. What it came to is shown whole in what that leaves, or wraps out of sight. */
+[data-lanes] .chat-aside .chat-call-target {
+  flex: 1 1 auto;
+}
+
+[data-lanes] .chat-aside .chat-call-line .chat-tool-outcome {
+  display: flex;
+  /* So many times the target's that the target gives up none of its own room while this has any: it would be cut short. */
+  flex: 0 99999 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: none;
+  height: 1lh;
+}
+
+/* That a call stopped, or is still running, is said by its outcome alone; one that failed has its icon too. */
+[data-lanes] .chat-aside .chat-call:is([data-status='stopped'], [data-status='running']) .chat-tool-outcome {
+  flex: none;
+}
+
+[data-lanes] .chat-aside .chat-tool-outcome::before {
+  width: 1px;
+  height: 1lh;
+  content: '' / '';
+}
+
+[data-lanes] .chat-aside .chat-call-line[aria-expanded='true'] {
+  background: var(--window-raised);
+}
+
+/* A call opened in the margin, over the reply beside it. */
+.chat-opened {
+  margin-bottom: var(--space-4-5);
+  border-radius: var(--radius-sm);
+  background: var(--window-panel);
+}
+
+.chat-who + .chat-opened {
+  margin-top: var(--space-1-5);
+}
+
+.chat-opened-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-75);
+  padding: var(--space-1-25) var(--space-1-5) var(--space-1-25) var(--space-3);
+  border-bottom: 1px solid var(--window-line);
+  font-size: var(--font-size-md);
+}
+
+.chat-opened-head > svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--window-ink-soft);
+}
+
+.chat-opened-head > b {
+  flex: none;
+  font-weight: var(--weight-semibold);
+}
+
+.chat-opened-close {
+  display: inline-flex;
+  flex: none;
+  margin-left: auto;
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-key);
+  background: none;
+  color: var(--window-ink-soft);
+  cursor: pointer;
+}
+
+.chat-opened-close:hover {
+  background: var(--window-raised);
+  color: var(--window-ink);
+}
+
+.chat-opened-close > svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.chat-opened > .chat-call-body {
+  margin: 0;
+  border: 0;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+
+[data-style='notes'] .chat-code {
+  border: 0;
+}
+
+/* Ruled, not boxed: the names start where the words do. */
+:is([data-style='notes'], [data-style='document']) .chat-table {
+  border: 0;
+  border-radius: 0;
+}
+
+:is([data-style='notes'], [data-style='document']) .chat-table-bar {
+  margin-right: calc(-1 * var(--space-1-75));
+  padding: var(--space-1) 0 0;
+  background: none;
+}
+
+:is([data-style='notes'], [data-style='document']) .chat-words .chat-table thead tr {
+  --chat-row: initial;
+}
+
+:is([data-style='notes'], [data-style='document']) .chat-words .chat-table :is(td, tbody th),
+:is([data-style='notes'], [data-style='document']) .chat-table thead :is(button, .chat-table-heading) {
+  padding-inline: 0 var(--space-5-5);
+}
+
+:is([data-style='notes'], [data-style='document']) .chat-table .chat-table-heading button {
+  padding: 0;
+}
+
+:is([data-style='notes'], [data-style='document']) .chat-words .chat-table:not([data-wide]) tr > :last-child,
+:is([data-style='notes'], [data-style='document']) .chat-table:not([data-wide]) thead tr > :last-child :is(button, .chat-table-heading) {
+  padding-right: 0;
+}
+
+[data-style='notes'] .chat-table {
+  border-block: 1.5px solid var(--window-ink);
+}
+
+[data-style='notes'] .chat-words .chat-table thead th {
+  border-bottom-color: var(--window-edge);
+}
+
+/* One with many columns has the margin's width too, however little it holds, clear of the work in it. */
+[data-lanes] .chat-main .chat-table[data-wide] {
+  clear: right;
+  box-sizing: border-box;
+  width: calc(100% + var(--size-chat-margin) + var(--space-9));
+}
+
+[data-style='notes'] .chat-prompt {
+  border-radius: var(--radius-md);
+}
+
+.composer[data-chat-look='notes'] .composer-field {
+  border-radius: var(--radius-md);
+}
+
+/* The Simplified design's send button stays round. */
+.composer[data-chat-look='notes'] .composer-send:where(:root:not([data-design='simplified']) *) {
+  border-radius: var(--radius-sm);
+}
+
+/* The message box keeps under the words, not the margin. */
+:is(.session-panes, .session-chat-view):has([data-lanes]) ~ .composer[data-chat-look='notes']:not([data-across-panes]) > * {
+  margin-right: calc(var(--size-chat-margin) + var(--space-9));
+}
+
+/* And what the agent asks over the box, in the Simplified design, is as wide as the box. */
+:is(.session-panes, .session-chat-view):has([data-lanes]) ~ :is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look='notes']:not([data-across-panes])) {
+  padding-right: calc(var(--chat-side) + var(--size-chat-margin) + var(--space-9));
+}
+
+/* ---- Document: each turn a page, your message its heading and the answer set for reading ---- */
+
+:is(.chat-view, .chat-subagent)[data-style='document'] {
+  --chat-size: var(--font-size-chat-page);
+  --chat-gap: var(--space-6-5);
+  --chat-turn: var(--space-9);
+  --chat-radius: var(--radius-md);
+  --chat-table-size: var(--font-size-md-plus);
+  --chat-cell: var(--space-1-5) var(--space-3-5);
+}
+
+/* A subagent's conversation is part of the work, not of the page. */
+.chat-subagent[data-style='document'] {
+  --chat-size: var(--font-size-md-plus);
+  --chat-gap: var(--space-4);
+}
+
+.chat-view[data-style='document'] {
+  /* How far a wide table or code may go past the words on each side. */
+  --chat-out: min(calc((var(--size-chat-wide) - var(--size-chat-page)) / 2), max(0px, calc((100cqw - var(--size-chat-page)) / 2 - var(--space-9))));
+  padding: 0 var(--chat-side) calc(var(--space-8) - var(--space-1));
+  /* What the keyboard reaches isn't left under the heading. */
+  scroll-padding-top: var(--space-24);
+}
+
+.chat-view[data-style='document'] > .chat-turn-notice {
+  padding-top: var(--space-5);
+}
+
+.chat-view[data-style='document'] > .chat-turn + :is(.chat-turn, .chat-beat[data-part='user']) {
+  border-top: 1px solid var(--window-line);
+}
+
+:is(.chat-view[data-style='document'], .chat-view[data-style='document'] > .chat-turn) > .chat-beat[data-part='user'] {
+  padding: var(--space-6-5) 0 var(--space-4-5);
+}
+
+/* A long one keeps the ground your messages have in the other looks: open and scrolled past its name, it is still yours. */
+:is(.chat-view[data-style='document'], .chat-view[data-style='document'] > .chat-turn) > .chat-beat > .chat-user {
+  align-self: stretch;
+  max-width: none;
+  padding: var(--space-3-5) var(--space-4);
+  border-radius: var(--chat-radius);
+  font-size: inherit;
+}
+
+:is(.chat-view[data-style='document'], .chat-view[data-style='document'] > .chat-turn) > .chat-beat > .chat-user[data-short='true'] {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--window-ink);
+}
+
+/*
+ * A short one stays at the top while its answer is read, over whatever is wider than the words. There it shows two of
+ * its lines over a hairline, the rest clipped: it keeps its height, so the answer under it doesn't move. Its ground is
+ * on the message, as only what is inside what sticks can tell that it has.
+ */
+.chat-view[data-style='document'] > .chat-turn > .chat-beat[data-part='user']:has(> .chat-user[data-short='true']) {
+  --ask-top: var(--space-6-5);
+  --ask-end: var(--space-4-5);
+  position: sticky;
+  top: calc(-1 * var(--space-3-5));
+  z-index: var(--layer-raised);
+  margin-inline: calc(-1 * var(--chat-out));
+  padding: 0;
+  container: ask / scroll-state;
+  pointer-events: none;
+}
+
+.chat-view[data-style='document'] > .chat-turn > .chat-beat > .chat-user[data-short='true'] {
+  position: relative;
+  padding: var(--ask-top) var(--chat-out) var(--ask-end);
+  background: var(--window-bg);
+  font-size: var(--font-size-chat-ask);
+  line-height: var(--leading-read-heading);
+  pointer-events: auto;
+}
+
+@container ask scroll-state(stuck: top) {
+  .chat-view[data-style='document'] > .chat-turn > .chat-beat > .chat-user[data-short='true'] {
+    --ask-held: calc(var(--ask-top) + 2lh + var(--ask-end));
+    clip-path: inset(0 0 max(0px, 100% - var(--ask-held)));
+  }
+
+  /* The line, and the ground over the top of a third line above it. One of a single line has only the line, at its end. */
+  .chat-view[data-style='document'] .chat-user[data-short='true']::before {
+    position: absolute;
+    inset: min(var(--ask-top) + 2lh, 100% - 1px) 0 max(0px, 100% - var(--ask-held));
+    border-bottom: 1px solid var(--window-line);
+    background: var(--window-bg);
+    pointer-events: none;
+    content: '' / '';
+  }
+
+  /* The second line fades at its end where there is a third. */
+  .chat-view[data-style='document'] .chat-user[data-short='true']::after {
+    position: absolute;
+    top: calc(var(--ask-top) + 1lh);
+    right: var(--chat-out);
+    width: calc(3 * var(--size-chat-fade));
+    height: clamp(0px, (100% - var(--ask-held) - 0.5lh) * 99, 1lh);
+    background: linear-gradient(to left, var(--window-bg), transparent);
+    pointer-events: none;
+    content: '' / '';
+  }
+
+  .chat-view[data-style='document'] .chat-user[data-short='true'] > .chat-user-more {
+    visibility: hidden;
+  }
+}
+
+/* An agent's message opens its turn as a card, not a heading: clear of the line over it. */
+.chat-view[data-style='document'] > .chat-turn + .chat-turn > .chat-beat[data-part='agent']:first-child {
+  padding-top: var(--space-6-5);
+}
+
+.chat-view[data-style='document'] > .chat-turn > .chat-beat[data-part='user'] + .chat-beat,
+.chat-view[data-style='document'] > .chat-turn > .chat-beat[data-part='user'] + .chat-work {
+  margin-top: 0;
+}
+
+:is(.chat-view[data-style='document'], .chat-view[data-style='document'] > .chat-turn) > .chat-beat > .chat-user[data-short='true'] > .chat-user-text {
+  font-size: var(--font-size-chat-ask);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-tight);
+  line-height: var(--leading-read-heading);
+  text-wrap: pretty;
+}
+
+.chat-view[data-style='document'] .chat-turn > .chat-beat[data-part='said'] + .chat-beat[data-part='said'] {
+  margin-top: var(--space-chat-page);
+}
+
+[data-style='document'] .chat-words {
+  text-wrap: pretty;
+}
+
+/* The answer is in the reading face; its headings, code and tables keep the app's. */
+[data-style='document'] .chat-words > :not(h1, h2, h3, h4, h5, h6, .chat-code, .chat-table) {
+  font-family: var(--font-serif);
+}
+
+[data-style='document'] .chat-words :not(pre) > code {
+  font-size: var(--font-size-chat-inline);
+}
+
+.chat-view[data-style='document'] .chat-words > :is(.chat-code, .chat-table):not(:first-child),
+.chat-view[data-style='document'] .chat-words > :is(.chat-code, .chat-table) + * {
+  margin-top: var(--space-chat-figure);
+}
+
+/* As wide as they need, from the width of the words out to both sides of it. */
+.chat-view[data-style='document'] > .chat-turn > .chat-beat > .chat-assistant > .chat-words {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.chat-view[data-style='document'] > .chat-turn > .chat-beat > .chat-assistant > .chat-words > :is(.chat-code, .chat-table) {
+  box-sizing: border-box;
+  justify-self: center;
+  width: max-content;
+  min-width: 100%;
+  max-width: calc(100% + 2 * var(--chat-out));
+}
+
+[data-style='document'] .chat-code {
+  border-color: transparent;
+}
+
+[data-style='document'] .chat-table {
+  display: flex;
+  flex-direction: column;
+  border-top: 2px solid var(--window-ink);
+}
+
+/* What it holds is said under it, as a caption is. */
+[data-style='document'] .chat-table-bar {
+  order: 1;
+}
+
+[data-style='document'] .chat-table-box {
+  border-bottom: 1px solid var(--window-ink);
+}
+
+[data-style='document'] .chat-words .chat-table thead th {
+  border-bottom-color: var(--window-ink);
+}
+
+[data-style='document'] .chat-words .chat-table tbody > tr > * {
+  border-bottom: 0;
+}
+
+.chat-work {
+  margin-top: var(--space-5-5);
+}
+
+.chat-work-steps {
+  padding: var(--space-1-5) 0 0 var(--space-5);
+}
+
+.chat-view[data-style='document'] > .chat-turn + .chat-beat[data-part='live'] {
+  margin-top: var(--space-7);
+}
+
+[data-style='document'] .chat-prompt {
+  border-radius: var(--radius-lg);
+}
+
+/* The next heading, being written: a line to write on. */
+.composer[data-chat-look='document'] .composer-field {
+  padding: var(--space-2) 0;
+  border-width: 0 0 1px;
+  border-radius: 0;
+  background: none;
+}
+
+.composer[data-chat-look='document'] .composer-field:focus-within {
+  padding-bottom: var(--space-1-75);
+  border-color: var(--window-focus);
+  border-bottom-width: 2px;
+  box-shadow: none;
+}
+
+.composer[data-chat-look='document'] .ui-input.composer-input,
+.composer[data-chat-look='document'] .ui-input.composer-input:is(:hover, :focus) {
+  font-size: var(--font-size-2xl);
+  font-weight: var(--weight-semibold);
+}
+
+.composer[data-chat-look='document'] .composer-send {
+  border-radius: var(--radius-pill);
+}
+
+.composer[data-chat-look='document'] .composer-hint {
+  padding-left: 0;
+}
+
+/* ---- A narrow chat: less beside the words, and a held column that leaves room for the rest ---- */
+
+@container chat (max-width: 559px) {
+  :is(.chat-view, .chat-subagent)[data-style='column'] {
+    --chat-size: var(--font-size-md-plus);
+  }
+
+  [data-style='column'] > .chat-beat > .chat-user {
+    max-width: 90%;
+  }
+
+  .chat-view[data-style='document'] {
+    --chat-size: var(--font-size-2xl);
+    --chat-h2: var(--font-size-2xl);
+  }
+
+  :is([data-style='notes'], [data-style='document']) .chat-words .chat-table :is(td, tbody th),
+  :is([data-style='notes'], [data-style='document']) .chat-table thead :is(button, .chat-table-heading) {
+    padding-right: var(--space-4);
+  }
+
+  :is(.chat-view[data-style='document'], .chat-view[data-style='document'] > .chat-turn) > .chat-beat[data-part='user'] {
+    padding-top: var(--space-4);
+  }
+
+  .chat-view[data-style='document'] > .chat-turn > .chat-beat[data-part='user']:has(> .chat-user[data-short='true']) {
+    --ask-top: var(--space-4);
+    top: calc(-1 * var(--space-2));
+  }
+
+  /* Held at the top, it leaves the answer most of the room. */
+  .chat-view[data-style='document'] > .chat-turn > .chat-beat > .chat-user[data-short='true'],
+  :is(.chat-view[data-style='document'], .chat-view[data-style='document'] > .chat-turn) > .chat-beat > .chat-user[data-short='true'] > .chat-user-text {
+    font-size: var(--font-size-chat-h2);
+  }
+
+  .chat-view[data-style='document'] .chat-user[data-short='true'] > .chat-user-text[data-collapsed='true'] {
+    -webkit-line-clamp: 4;
+  }
+
+  .chat-work-steps {
+    padding-left: 0;
+  }
+
+  .chat-view[data-style='compact'] {
+    --chat-times: 0px;
+  }
+
+  .chat-view[data-style='compact'] > .chat-beat[data-time]::before {
+    content: none;
+  }
+
+  .chat-call-time {
+    display: none;
+  }
+
+  .chat-words .chat-table [data-name='long'] {
+    min-width: var(--size-chat-held);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .chat-table [data-name='long'] :is(button, .chat-table-heading) {
+    white-space: normal;
+  }
+}
+
+/* ---- A look drawn small, to pick it by ---- */
+
+.chat-look-preview {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-item);
+  background: var(--surface);
+  fill: color-mix(in srgb, var(--text) 45%, var(--surface));
+}
+
+.chat-look-preview [data-part='head'] {
+  fill: var(--text);
+}
+
+.chat-look-preview [data-part='quiet'] {
+  fill: var(--border);
+}
+
+.chat-look-preview [data-part='you'] {
+  fill: color-mix(in srgb, var(--accent) 22%, var(--surface));
+}
+
+.chat-look-preview [data-part='field'] {
+  fill: var(--hover);
+}
+
+.chat-look-preview [data-part='table'] {
+  fill: none;
+  stroke: var(--border);
+}
+
+.chat-look-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-3);
+}
+
+.chat-look-card {
+  display: grid;
+  grid-template-columns: var(--size-chat-look) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: var(--space-0-5) var(--space-3-5);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  cursor: pointer;
+}
+
+.chat-look-card:hover {
+  border-color: var(--check-edge);
+}
+
+.chat-look-card:has(:checked) {
+  border-color: var(--accent);
+  background: var(--accent-faint);
+  box-shadow: var(--shadow-picked);
+}
+
+.chat-look-card:has(:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.chat-look-card > .chat-look-preview {
+  grid-row: 1 / -1;
+}
+
+.chat-look-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-weight: var(--weight-semibold);
+}
+
+.chat-look-about {
+  color: var(--muted);
+  font-size: var(--font-size-md);
+  line-height: var(--leading-roomy);
+}
+
+/* What View opens, over a chat. */
+.chat-view-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  box-sizing: border-box;
+  width: 300px;
+}
+
+.chat-view-menu fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.chat-view-menu legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-semibold);
+}
+
+.chat-view-menu > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-md);
+}
+
+.chat-view-looks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2-5);
+}
+
+.chat-view-look {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-medium);
+  text-align: center;
+  cursor: pointer;
+}
+
+.chat-view-look:has(:checked) {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.chat-view-look:has(:checked) > .chat-look-preview {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-picked);
+}
+
+.chat-view-look-mark {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  width: var(--icon-md);
+  height: var(--icon-md);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--accent-ink);
+}
+
+.chat-view-look:hover > .chat-look-preview {
+  border-color: var(--check-edge);
+}
+
+.chat-view-look:has(:checked):hover > .chat-look-preview {
+  border-color: var(--accent);
+}
+
+.chat-view-look:has(:focus-visible) > .chat-look-preview {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: var(--focus-ring-offset);
+}

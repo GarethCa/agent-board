@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { SessionWindows } from '../windows/session-windows';
-import { escClosesFromBehind, helpersOpenAtFirst, helpersKeptKey, sidebarViews, popUpEnded, popUpHelpers, popUpOpening, popUpPlan, popUpShown, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpTarget, popUpViews, viewKeyOf, viewsOpenAtFirst, windowedTiles } from './agent-popup';
+import { alwaysOpen, escClosesFromBehind, isViewKey, whiteboardOfTab, whiteboardTab, helpersOpenAtFirst, helpersKeptKey, sidebarViews, popUpEnded, popUpHelpers, popUpOpening, popUpPlan, popUpShown, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpTarget, popUpViews, viewKeyOf, viewsOpenAtFirst, windowedTiles } from './agent-popup';
 
 import { expandTile, keptOnBoard, pinnedToOpen, windowedExpanded } from './expanded';
 
@@ -276,5 +276,30 @@ describe("a pop-up's views", () => {
     expect(sidebarViews(popUpViews({ board: true, activity: true, reviewRound: 1 })).map((view) => view.key)).toEqual(['activity', 'review']);
     expect(sidebarViews(popUpViews({ board: true, activity: false, reviewRound: undefined }))).toEqual([]);
     expect(sidebarViews(popUpViews({ board: false, activity: true, reviewRound: undefined })).map((view) => view.key)).toEqual(['activity']);
+  });
+});
+
+describe("a huddle's whiteboards in its pop-up", () => {
+  const chat = { sessionId: 'chat' } as Agent;
+  const helper = { sessionId: 'helper' } as Agent;
+  const views = popUpViews({ board: true, activity: true, reviewRound: undefined, whiteboards: [{ id: 'w1', title: 'Login flow' }] });
+  const key = whiteboardTab('w1');
+
+  it('are views named by their titles, after the others', () => {
+    expect(views.map((view) => view.label)).toEqual(['Board', 'Activity', 'Login flow']);
+    expect(whiteboardOfTab(key)).toBe('w1');
+    expect(whiteboardOfTab('board')).toBeUndefined();
+  });
+
+  it('go after its agents in the row, always open and never in the sidebar', () => {
+    const row = popUpRow(chat, [helper], views, { huddle: true, opened: ['helper'], everyHelper: true, closed: [] });
+    expect(row.map((tab) => tab.key)).toEqual(['board', 'activity', 'chat', 'helper', key]);
+    expect(alwaysOpen(key)).toBe(true);
+    expect(sidebarViews(views).map((view) => view.key)).toEqual(['activity']);
+  });
+
+  it('are views by key alone, so one just made can be gone to before it is listed', () => {
+    expect(isViewKey(key)).toBe(true);
+    expect(isViewKey('chat')).toBe(false);
   });
 });

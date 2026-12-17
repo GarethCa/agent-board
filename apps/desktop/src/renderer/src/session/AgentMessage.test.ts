@@ -4,14 +4,15 @@ import { describe, expect, test } from 'vitest';
 import type { MessageSender } from '@agent-board/daemon/protocol';
 import { AgentMessage, HiddenAgents } from './AgentMessage';
 import { ChatSettingContext, type ChatSetting } from './chat-parts';
-import { ChatStream } from './ChatStreams';
+import { ChatStream } from './ChatStream';
 import { chatItems } from './chat';
+import { CHAT_STYLES } from './chat-style';
 
 const captain: MessageSender = { ref: 'agent:944e1234', name: 'Captain', kind: 'send' };
 const TRAILER = "\n\n[agent-board] From Captain (agent:944e1234), who you may answer with `agent-board send agent:944e1234 -- '…'`.";
 const LONG = 'Review is back on PR 381. Two things to fix before merge: the draft-clear path skips the unsent check, and the e2e waits on a fixed timeout. Everything else looks good. Please rebase on main first, then push and tell me when the gate is green.';
 
-const setting = (over: Partial<ChatSetting> = {}): ChatSetting => ({ style: 'cards', harness: 'claude', sessionId: 's', onOpenLink: () => {}, atWork: false, ...over });
+const setting = (over: Partial<ChatSetting> = {}): ChatSetting => ({ style: 'column', harness: 'claude', sessionId: 's', onOpenLink: () => {}, atWork: false, ...over });
 const render = (node: ReturnType<typeof createElement>, over: Partial<ChatSetting> = {}) =>
   renderToStaticMarkup(createElement(ChatSettingContext.Provider, { value: setting(over) }, node));
 
@@ -83,7 +84,7 @@ describe('a message no agent sent, in the chat', () => {
     expect(html).toContain('data-sender="board"');
   });
 
-  for (const style of ['cards', 'timeline', 'status-line'] as const) {
+  for (const style of CHAT_STYLES) {
     test(`as ${style}: a clock's run and a notice are each a bubble apart from the user's`, () => {
       const items = chatItems([
         { kind: 'user', text: 'Mine' },
@@ -97,12 +98,12 @@ describe('a message no agent sent, in the chat', () => {
   }
 });
 
-describe('the three chat styles draw the same bubble', () => {
+describe('every look draws the same bubble', () => {
   const items = chatItems([
     { kind: 'user', text: 'Mine' },
     { kind: 'user', text: `Theirs${TRAILER}`, from: captain },
   ]);
-  for (const style of ['cards', 'timeline', 'status-line'] as const) {
+  for (const style of CHAT_STYLES) {
     test(`as ${style}: one agent bubble beside the user's own block`, () => {
       const html = render(createElement(ChatStream, { items }), { style });
       expect(html.match(/data-testid="chat-agent-message"/g)).toHaveLength(1);

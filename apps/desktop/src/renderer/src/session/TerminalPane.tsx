@@ -15,6 +15,7 @@ import { keepPastedImages, pastedImages } from './composer-input';
 import { ipcErrorMessage } from '../../../shared/errors';
 import { throttled } from './throttle';
 import { openTerminal } from './open-terminal';
+import { showSnapshot } from './terminal-snapshot';
 import { useWebLinkOpener } from './web-links';
 import { gpuPool, type GpuPool } from './terminal-gpu';
 import { fontGate, namesFamily, terminalFonts } from './terminal-font';
@@ -381,10 +382,9 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
         const listen = (event: Parameters<Parameters<typeof api.attach>[1]>[0]) => {
           switch (event.type) {
             case 'session.snapshot': {
-              terminal.reset();
               // How long it fills in, from the snapshot arriving to its last byte parsed: each frame between shows it part drawn.
               const arrived = performance.now();
-              terminal.write(event.data, () => {
+              showSnapshot(terminal, event.data, () => {
                 timing('terminal.snapshot', attaching, { sessionId, bytes: event.data.length });
                 timing('terminal.fill', arrived, { sessionId, renderer: terminal.element?.dataset.renderer });
                 wrote();

@@ -47,10 +47,6 @@ async function layoutDaemon({ gh }: { gh?: string } = {}) {
   return { daemon, client, recorder, zone, other, repo, dataDir };
 }
 
-/** `items` in the order a zone's top row puts them: made first, then by id (two made in the same millisecond). */
-const rowOrdered = <A extends Pick<BoardItem, 'createdAt' | 'id'>[]>(items: [...A]): A =>
-  [...items].sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1)) as A;
-
 /** The remove ask the agent `sessionId` puts up next. */
 const seenAsks = new Set<string>();
 async function removeAskOf(setup: Setup, sessionId: string): Promise<RemoveAsk> {
@@ -1061,10 +1057,8 @@ describe('orchestrator.arrange', () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
     const { padding } = SPACING_GAPS.normal;
-    const [first, second] = rowOrdered([
-      await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 600 }, data: { prompt: 'First' } }),
-      await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 800 }, data: { prompt: 'Second' } }),
-    ]);
+    const first = await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 600 }, data: { prompt: 'First' } });
+    const second = await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 800 }, data: { prompt: 'Second' } });
     // Where the second clock would go with nothing in the way.
     const sticky = await setup.client.call('item.create', { kind: 'sticky', zoneId: setup.zone.id, x: padding + first.width + 40, y: padding, ...STICKY_SIZE, data: { text: 'mine', color: '#fff3a3' } });
     await me.connection.call('orchestrator.arrange', { token: me.token });
@@ -1087,10 +1081,8 @@ describe('orchestrator.arrange', () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
     const { padding } = SPACING_GAPS.normal;
-    const [first, second] = rowOrdered([
-      await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 600 }, data: { prompt: 'First' } }),
-      await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 800 }, data: { prompt: 'Second' } }),
-    ]);
+    const first = await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 600 }, data: { prompt: 'First' } });
+    const second = await setup.client.call('clock.add', { place: { zoneId: setup.zone.id, x: 600, y: 800 }, data: { prompt: 'Second' } });
     const note = await me.connection.call('orchestrator.addNote', { token: me.token, text: 'mine', near: { kind: 'agent', id: me.agent.sessionId } });
     await setup.client.call('item.update', { id: note.id, zoneId: setup.zone.id, x: padding, y: padding, data: { placedByHand: true } });
     const clocks = async () => {
@@ -1115,9 +1107,8 @@ describe('orchestrator.arrange', () => {
     const me = await lead(setup, setup.zone.id);
     const zoneId = setup.zone.id;
     await setup.client.call('zone.update', { id: zoneId, x: 0, y: 0, width: 500, height: 600 });
-    const made: BoardItem[] = [];
-    for (const x of [40, 400, 800]) made.push(await setup.client.call('item.create', { kind: 'todo', zoneId, x, y: 300, width: 300, height: 196, data: { owner: { kind: 'user' }, lines: [] } } as never));
-    const lists = rowOrdered(made);
+    const lists: BoardItem[] = [];
+    for (const x of [40, 400, 800]) lists.push(await setup.client.call('item.create', { kind: 'todo', zoneId, x, y: 300, width: 300, height: 196, data: { owner: { kind: 'user' }, lines: [] } } as never));
     const { padding } = SPACING_GAPS.normal;
     const state = async () => {
       const items = await setup.client.call('item.list');
@@ -1226,18 +1217,12 @@ describe('orchestrator.arrange', () => {
     }
 
     it('places every item in one arrange: the implementer’s in its lane, the rest on a row under the top row, the sticky left be; the same again', async () => {
-      const { setup, me, ids, rects } = await messyItems();
+      const { me, rects } = await messyItems();
       await me.connection.call('orchestrator.arrange', { token: me.token });
       const once = await rects();
       expect(once.sticky).toMatchObject({ x: 1100, y: 60 });
-      // In the zone's top row, side by side, in the order they were made (the clock, the to-do list, then the queue),
-      // then by id: two made in the same millisecond.
-      const made = new Map((await setup.client.call('item.list')).map((item) => [item.id, item]));
-      const order = (['clock', 'todo', 'queue'] as const).toSorted((a, b) => {
-        const [one, two] = [made.get(ids[a])!, made.get(ids[b])!];
-        return one.createdAt === two.createdAt ? (one.id < two.id ? -1 : 1) : one.createdAt < two.createdAt ? -1 : 1;
-      });
-      const top = order.map((name) => once[name]!);
+      // In the zone's top row, side by side, in the order they were made.
+      const top = ['clock', 'todo', 'queue'].map((name) => once[name]!);
       expect(top.map((rect) => rect.y)).toEqual(top.map(() => SPACING_GAPS.normal.padding));
       expect(top.map((rect) => rect.x)).toEqual(top.map((rect) => rect.x).toSorted((a, b) => a - b));
       // The lead under the row, its characters clear of it.

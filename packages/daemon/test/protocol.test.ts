@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { continuesOnCredits, effortOn, effortsFor, envPair, launchSettingNames, lineSplitter, normalisedAngle, parseRole, roleLabel, validZoneFillOpacity, ZONE_COLOR_NAMES, ZONE_COLORS } from '../src/protocol.ts';
+import { continuesOnCredits, effortOn, effortRefusal, effortsFor, envPair, FIXED_MODELS, launchSettingNames, lineSplitter, normalisedAngle, parseRole, roleLabel, validZoneFillOpacity, ZONE_COLOR_NAMES, ZONE_COLORS, type HarnessModels } from '../src/protocol.ts';
 
 function split(chunks: string[], maxLength?: number) {
   const lines: string[] = [];
@@ -135,17 +135,36 @@ describe('launchSettingNames', () => {
   });
 });
 
-describe('the efforts a harness takes', () => {
-  it('lists each harness its own, and with no harness only the ones every harness takes', () => {
-    expect(effortsFor('claude')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
-    expect(effortsFor('codex')).toEqual(['low', 'medium', 'high', 'xhigh']);
-    expect(effortsFor(null)).toEqual(['low', 'medium', 'high', 'xhigh']);
+describe('the efforts a model takes', () => {
+  const models: HarnessModels = {
+    ...FIXED_MODELS,
+    codex: {
+      models: [
+        { name: 'gpt-deep', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+        { name: 'gpt-narrow', efforts: ['medium', 'high'] },
+      ],
+      efforts: ['medium', 'high'],
+    },
+  };
+
+  it('are its own where it is listed, else the ones its harness takes with any', () => {
+    expect(effortsFor(models, 'codex', 'gpt-deep')).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+    expect(effortsFor(models, 'codex', 'gpt-typed')).toEqual(['medium', 'high']);
+    expect(effortsFor(models, 'codex', null)).toEqual(['medium', 'high']);
+    expect(effortsFor(models, 'claude', 'opus')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   });
 
-  it('keeps an effort a harness takes, and runs one it does not at its highest', () => {
-    expect(effortOn('codex', 'max')).toBe('xhigh');
-    expect(effortOn('codex', 'high')).toBe('high');
-    expect(effortOn('claude', 'max')).toBe('max');
-    expect(effortOn('codex', null)).toBe(null);
+  it('keeps one the model takes, and lowers one it does not to the highest it takes, or raises it to its lowest', () => {
+    expect(effortOn(models, 'codex', 'gpt-deep', 'ultra')).toBe('ultra');
+    expect(effortOn(models, 'codex', 'gpt-narrow', 'ultra')).toBe('high');
+    expect(effortOn(models, 'codex', 'gpt-narrow', 'low')).toBe('medium');
+    expect(effortOn(models, 'codex', null, null)).toBeNull();
+    expect(effortOn(FIXED_MODELS, 'codex', null, 'max')).toBe('xhigh');
+  });
+
+  it('refuses one it does not take, naming the ones it does', () => {
+    expect(effortRefusal(models, 'codex', 'gpt-deep', 'ultra')).toBeUndefined();
+    expect(effortRefusal(models, 'codex', 'gpt-narrow', 'max')).toBe("Codex's gpt-narrow takes a reasoning effort of medium or high");
+    expect(effortRefusal(FIXED_MODELS, 'claude', null, 'ultra')).toBe('Claude takes a reasoning effort of low, medium, high, xhigh or max');
   });
 });

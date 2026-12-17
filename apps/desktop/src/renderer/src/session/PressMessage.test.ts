@@ -5,7 +5,7 @@ import type { PressMessage, ReviewPage } from '@agent-board/daemon/protocol';
 import { ChatSettingContext, type ChatSetting } from './chat-parts';
 import { chatItems } from './chat';
 import { CHAT_STYLES } from './chat-style';
-import { ChatStream } from './ChatStreams';
+import { ChatStream } from './ChatStream';
 import { pressedOn } from './PressMessage';
 
 const press: PressMessage = { id: '3fa9c2d1', pr: 'northwind/checkout#2184', buttonId: 'ask-maya', findingId: 'f1', label: 'Ask Maya' };
@@ -37,7 +37,7 @@ const page: ReviewPage = {
   presses: [],
 };
 
-const setting = (over: Partial<ChatSetting> = {}): ChatSetting => ({ style: 'cards', harness: 'claude', sessionId: 's', onOpenLink: () => {}, atWork: false, ...over });
+const setting = (over: Partial<ChatSetting> = {}): ChatSetting => ({ style: 'column', harness: 'claude', sessionId: 's', onOpenLink: () => {}, atWork: false, ...over });
 const render = (over: Partial<ChatSetting> = {}) =>
   renderToStaticMarkup(createElement(ChatSettingContext.Provider, { value: setting(over) }, createElement(ChatStream, { items: chatItems([{ kind: 'user', text: TEXT, press }]) })));
 

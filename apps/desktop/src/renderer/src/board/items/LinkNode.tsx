@@ -1,7 +1,8 @@
 import { memo, useContext, useRef } from 'react';
-import { NodeResizer, NodeToolbar, Position, type NodeProps } from '@xyflow/react';
+import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
 import type { LinkData } from '@agent-board/daemon/protocol';
 import { imageUrl } from '../../../../shared/image-url';
+import { ItemResizer } from './ItemHandles';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 import { Trash2 } from 'lucide-react';
 import { IconButton, Kbd, Tag } from '../../ui';
@@ -49,7 +50,7 @@ export const LinkNode = memo(function LinkNode({ data, selected: picked, draggin
         if (event.key === 'Enter') open();
       }}
     >
-      <NodeResizer
+      <ItemResizer
         isVisible={selected}
         color="var(--sticky-resizer)"
         minWidth={MIN_LINK_SIZE.width}

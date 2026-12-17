@@ -1,7 +1,8 @@
 import { memo, useContext, useEffect, useState } from 'react';
-import { NodeResizer, NodeToolbar, Position, type NodeProps } from '@xyflow/react';
+import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
 import type { ImageData } from '@agent-board/daemon/protocol';
 import { imageUrl } from '../../../../shared/image-url';
+import { ItemResizer } from './ItemHandles';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 import { Trash2 } from 'lucide-react';
 import { IconButton, Kbd } from '../../ui';
@@ -44,7 +45,7 @@ export const ImageNode = memo(function ImageNode({ data, selected: picked, dragg
   const free = useShiftHeld();
   return (
     <div className="board-image" data-testid="board-image" data-sha={image?.sha256 ?? ''} data-zone={item.zoneId ?? ''}>
-      <NodeResizer
+      <ItemResizer
         isVisible={selected}
         keepAspectRatio={!free}
         color="var(--sticky-resizer)"

@@ -73,7 +73,10 @@ export class FlowEdits {
     });
   }
 
-  /** Makes a new flow of a graph, with what else that does; the flow, or undefined when it wasn't made. Undo empties it. */
+  /**
+   * Makes a new flow of steps in no flow, with the aside that takes them out of there; the flow, or undefined when it
+   * wasn't made. Undo empties it. No flow can be deleted, so where the aside fails it is emptied, and the user told.
+   */
   async create(make: () => { graph: IntakeGraph; aside(flowId: string): Aside } | null): Promise<IntakeFlow | undefined> {
     let flow: IntakeFlow | undefined;
     await this.queued(async () => {
@@ -87,8 +90,19 @@ export class FlowEdits {
       }
       this.made(flow);
       const aside = made.aside(flow.id);
-      const whole = await this.done(aside.redo);
-      this.record({ flowId: flow.id, before: { sources: [], nodes: [] }, after: flow.graph, ...(whole ? { aside } : {}) });
+      const empty: IntakeGraph = { sources: [], nodes: [] };
+      try {
+        await aside.redo();
+        this.record({ flowId: flow.id, before: empty, after: flow.graph, aside });
+      } catch (error) {
+        const emptied = (await this.write(flow, empty, flow.version, false)) !== undefined;
+        // Refused because someone else changed it first, it is theirs now, and no longer `saved`: undo would do nothing.
+        const theirs = !emptied && !this.saved.has(flow.id);
+        if (!emptied && !theirs) this.record({ flowId: flow.id, before: empty, after: flow.graph });
+        const left = emptied ? 'was made empty' : theirs ? 'holds a copy of each, and someone else has changed it since' : 'holds a copy of each: undo empties it';
+        // Told last, over what the emptying said: the one toast shows the newest.
+        this.ports.fail(`The steps weren't joined, and are still in no flow: ${error instanceof Error ? error.message : String(error)}. The new flow, ${flow.name}, ${left}.`);
+      }
     });
     return flow;
   }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, Notification } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, Notification, webContents } from 'electron';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { DaemonLink } from '@agent-board/daemon/client';
@@ -8,7 +8,7 @@ import { MENU_BAR_IPC, MINIMISED_IPC, SETUP_IPC, type MinimisedWindow, type Wind
 import { revealWindow } from './background';
 import { isFake, type Notifier } from './notifications';
 import { honoursTestOverrides } from './test-overrides';
-import { menuTemplate, RELEASES_URL } from './app-menu';
+import { menuTemplate, RELEASES_URL, undoneInPage } from './app-menu';
 import type { FileSetting } from './file-setting';
 import type { Design } from '../shared/design';
 import type { PageKeys } from './page-keys';
@@ -74,6 +74,7 @@ export function setAppMenu(
   const run = (command: MenuBarCommand) => {
     const window = target();
     if (window === undefined || window === null) return;
+    if (undoneInPage(command, webContents.getFocusedWebContents(), window.webContents)) return;
     // A chord a web page in that window just kept (Ctrl+D off macOS) is the page's, not the board's too.
     if (command.kind === 'key' && command.viaKey && pageKept?.took(window.webContents.id, states.get(window.webContents.id)?.keys[command.id]?.accelerator) === true) return;
     window.webContents.send(MENU_BAR_IPC.run, command);

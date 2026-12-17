@@ -26,6 +26,11 @@ describe("the pop-up header's Chat | Terminal switch", () => {
     expect(html).toContain('>Chat<');
     expect(html).toContain('>Terminal<');
     expect(css).toMatch(/\.agent-popup-head\s*\{[^}]*container-type:\s*inline-size/);
-    expect(css).toMatch(/@container \(max-width: 720px\)\s*\{\s*\.agent-popup-switch \.ui-segmented-label\s*\{[^}]*clip-path/);
+    expect(css).toMatch(/@container \(max-width: 750px\)\s*\{\s*:is\(\.agent-popup-switch \.ui-segmented-label, \.agent-popup-work-word\)\s*\{[^}]*clip-path/);
+  });
+
+  it('folds when a frozen agent wakes before the name loses its room, sooner beside a merge gate', () => {
+    expect(css).toMatch(/@container \(max-width: 1200px\)\s*\{\s*\.agent-popup-head \.tile-frost-chip-when\s*\{[^}]*clip-path/);
+    expect(css).toMatch(/@container \(max-width: 1440px\)\s*\{\s*\.agent-popup-head:has\(\.gate-controls button[^{]*\.tile-frost-chip-when\s*\{[^}]*clip-path/);
   });
 });

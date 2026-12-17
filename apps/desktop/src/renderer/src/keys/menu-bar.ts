@@ -91,10 +91,21 @@ export interface MenuBarWhere {
   session: boolean;
   /** A session window is shown on the board in this window, wherever the focus is: ⌘W closes it. */
   sessionWindow: boolean;
+  /** A flow board is shown over the board, with its own Select, Hand and Delete. */
+  flowBoard: boolean;
+  /** A step or line is picked on it, which Delete takes out. */
+  flowPicked: boolean;
+  /** A board with an undo history of its own is shown: the main board, a flow board or a crew prefab's. */
+  history: boolean;
+  /** The focus is in a field or a terminal, or a dialog or menu: Undo and Redo are the text's there, not the board's. */
+  typing: boolean;
 }
 
 // The board's keys that act on what is selected, and do nothing with nothing selected.
 const ON_SELECTION = new Set(['edit.duplicate', 'edit.delete', 'edit.front', 'edit.forward', 'edit.backward', 'edit.back', 'edit.resetRotation', 'make.askClaude']);
+
+// The board's keys a flow board answers too.
+const ON_FLOW_BOARD = new Set(['move.select', 'move.hand']);
 
 /**
  * Whether a binding's key does anything where the window is now: none the window has no handler for, a session window's keys only with the focus in one (a
@@ -107,7 +118,11 @@ export function keyAvailable(entry: KeyBinding, where: MenuBarWhere): boolean {
   if (where.handles !== undefined && !windowHandles(where.handles, entry)) return false;
   if (entry.id === 'window.closeTab') return where.session || where.sessionWindow;
   if (entry.section === 'window') return where.session;
+  // Off, the Edit menu's items are the text's own undo and redo, not greyed (main/app-menu.ts).
+  if (entry.id === 'edit.undo' || entry.id === 'edit.redo') return where.history && !where.typing;
   if (entry.id === 'edit.swapDirection') return where.board && where.arrows && !where.session;
+  if (where.flowBoard && ON_FLOW_BOARD.has(entry.id)) return true;
+  if (where.flowPicked && entry.id === 'edit.delete') return !where.session;
   // Not while a session window has focus, where ⌘D and ⌘[ ⌘] are its own (Split Beside, Previous and Next).
   if (ON_SELECTION.has(entry.id)) return where.board && where.selection && !where.session;
   if (entry.scope === 'board' || entry.scope === 'tile') return where.board;

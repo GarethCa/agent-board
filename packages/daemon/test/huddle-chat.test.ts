@@ -5,14 +5,14 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import type { Agent, AgentUpdatedEvent, DaemonEvent } from '../src/protocol.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { codexModel, connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, writeCodexModels } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
-async function setUp() {
+async function setUp(home = tempDataDir()) {
   const daemon = await startTestDaemon({
     worktreesDir: tempDataDir(),
-    agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir(), idleNotifyMs: 200, repeat: true }),
+    agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home, idleNotifyMs: 200, repeat: true }),
   });
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
@@ -72,6 +72,28 @@ describe("a huddle's chat", () => {
     const loose = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'loose', ...SIZE });
     expect(loose.chatKind).toBeUndefined();
     await expect(setup.client.call('huddle.setChat', { sessionId: loose.sessionId, kind: 'lead' })).rejects.toThrow(/loose is not a huddle's chat/);
+  });
+
+  it("gives its builder the highest level its model still takes, when Codex's list no longer has the chat's own", async () => {
+    const home = tempDataDir();
+    writeCodexModels(home, { models: [codexModel('deep', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])] });
+    const setup = await setUp(home);
+    const chat = await setup.client.call('agent.spawn', {
+      zoneId: setup.zone.id,
+      name: 'chat',
+      huddleChat: true,
+      harness: 'codex',
+      model: 'deep',
+      effort: 'ultra',
+      prompt: 'Print your board identity',
+      ...SIZE,
+    });
+    await setup.client.call('session.attach', { sessionId: chat.sessionId });
+    await untilAgent(setup, chat.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+    writeCodexModels(home, { models: [codexModel('luna', ['low', 'medium', 'high'])] });
+
+    expect(await setup.client.call('huddle.setChat', { sessionId: chat.sessionId, kind: 'lead' })).toMatchObject({ agent: { chatKind: 'lead', effort: 'ultra' } });
+    expect(await builderOf(setup, chat)).toMatchObject({ harness: 'codex', model: 'deep', effort: 'high' });
   });
 
   it("becomes its own lead at rest: a builder starts in the chat's worktree, which it does not own", async () => {
@@ -158,6 +180,29 @@ describe("a huddle's chat", () => {
     await untilAgent(setup, chat.sessionId, (seen) => seen.chatKind === 'lead');
     const builder = (await builderOf(setup, chat))!;
     expect(builder).toMatchObject({ worktree: chat.worktree, ownsWorktree: false });
+  });
+
+  it("gives its builder a level its model still takes when Codex's list changes while the switch waits for a hand-off", async () => {
+    const home = tempDataDir();
+    writeCodexModels(home, { models: [codexModel('deep', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])] });
+    const setup = await setUp(home);
+    const chat = await setup.client.call('agent.spawn', {
+      zoneId: setup.zone.id,
+      name: 'chat',
+      huddleChat: true,
+      harness: 'codex',
+      model: 'deep',
+      effort: 'ultra',
+      prompt: 'Work slowly',
+      ...SIZE,
+    });
+    await setup.client.call('session.attach', { sessionId: chat.sessionId });
+    await untilAgent(setup, chat.sessionId, (seen) => seen.state === 'running' || seen.state === 'thinking');
+    expect((await setup.client.call('huddle.setChat', { sessionId: chat.sessionId, kind: 'lead' })).agent).toMatchObject({ chatKind: 'implementer', chatSwitch: 'lead' });
+    writeCodexModels(home, { models: [codexModel('luna', ['low', 'medium', 'high'])] });
+
+    expect(await untilAgent(setup, chat.sessionId, (seen) => seen.chatKind === 'lead' && seen.chatSwitch === undefined)).toMatchObject({ flag: null });
+    await expect.poll(() => builderOf(setup, chat), { timeout: 10_000 }).toMatchObject({ harness: 'codex', model: 'deep', effort: 'high' });
   });
 
   it('as its own lead before a builder starts, puts its first builder in its own worktree, and becomes the implementer at once', async () => {

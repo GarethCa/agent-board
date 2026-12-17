@@ -16,8 +16,10 @@ import {
   MAX_REVIEW_CAP,
   REVIEWER_ROLES,
   HUDDLE_CHAT_KINDS,
+  effortOn,
   type CrewPrefab,
   type DaemonMethods,
+  type HarnessModels,
   type LibraryPrefab,
   type OrchestratorSpawnParams,
   type OrchestratorSpawned,
@@ -67,6 +69,8 @@ function savedPlaces(text: string | null): { places?: PrefabPlaces } {
 
 export interface PrefabLibraryOptions<Context> {
   access: OrchestratorAccess;
+  /** The models offered now: a member starts at the highest effort its model takes, up to the one the prefab gives it. */
+  harnessModels(): HarnessModels;
   /** Starts an agent as `orchestrator.spawn` does, for the caller on `connection`. */
   spawn(params: { token?: string } & OrchestratorSpawnParams, connection: Context): Promise<OrchestratorSpawned>;
   /** Starts the crew's loop around the agent `builder`, if the prefab has reviewers at the hand-off: its id, else null. */
@@ -164,7 +168,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
   };
 
   return {
-    handlers<Context extends BoardConnection>({ access, spawn, startCrew, crewQueue }: PrefabLibraryOptions<Context>): RpcHandlers<PrefabMethods, Context> {
+    handlers<Context extends BoardConnection>({ access, harnessModels, spawn, startCrew, crewQueue }: PrefabLibraryOptions<Context>): RpcHandlers<PrefabMethods, Context> {
       const logged = (name: string) => ({ id: `prefab:${name}`, name });
       /** The prefab `name`, else why not. */
       const startable = (name: string): LibraryPrefab => {
@@ -254,7 +258,9 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
             await access.logged(me, 'spawn', { detail: `crew prefab ${name}` }, () => Promise.reject(error)).catch(() => {});
             throw error;
           }
-          const first = prefab.members.find((member) => member.starts === 'prompt')!;
+          const models = harnessModels();
+          const running = { ...prefab, members: prefab.members.map((member) => ({ ...member, effort: effortOn(models, member.harness, member.model, member.effort) })) };
+          const first = running.members.find((member) => member.starts === 'prompt')!;
           const ledCrew = prefab.members.some((member) => member.starts === 'lead');
           const given = optionalStringParam(fields, 'prompt') ?? '';
           // A prompt headed with the daemon's own mark (an intake flow's item) keeps it at the very head, before the
@@ -266,7 +272,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
           // A first member sharing the crew worktree with others is told so, as each it starts is.
           const firstPrompt =
             mark +
-            [first.brief, ledCrew ? [prompt.trim(), leadBrief(prefab)].filter(Boolean).join('\n\n') : prompt, sharerNote(prefab, first.id)]
+            [first.brief, ledCrew ? [prompt.trim(), leadBrief(running)].filter(Boolean).join('\n\n') : prompt, sharerNote(prefab, first.id)]
               .filter(Boolean)
               .join('\n\n');
           const token = optionalStringParam(fields, 'token');
@@ -275,6 +281,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
           const description = optionalStringParam(fields, 'description');
           const agentName = optionalStringParam(fields, 'agentName') ?? first.name ?? undefined;
           const branch = optionalStringParam(fields, 'branch');
+          const baseBranch = optionalStringParam(fields, 'baseBranch');
           const asked = {
             ...(token === undefined ? {} : { token }),
             ...(zoneId === undefined ? {} : { zoneId }),
@@ -289,6 +296,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
             ...(first.role === null ? {} : { role: first.role }),
             ...(agentName === undefined ? {} : { name: agentName }),
             ...(branch === undefined ? {} : { branch }),
+            ...(baseBranch === undefined ? {} : { baseBranch }),
             ...(first.template === null ? {} : { template: first.template }),
             ...(prefab.onBoard === 'huddle' ? { huddleChat: true, chatKind: prefab.huddleChat ?? DEFAULT_HUDDLE_CHAT_KIND } : {}),
           };
@@ -299,8 +307,8 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
             started: [{ ...agent, member: first.id }],
             crew: startCrew(prefab, agent.sessionId, me.agent?.sessionId ?? null, given, from),
             // The crew starts its reviewers at the hand-off, and a lead its own crew: each with the command that starts it.
-            later: prefab.members.flatMap((member) =>
-              member.starts === 'prompt' ? [] : [{ member: member.id, starts: member.starts, command: memberCommand(member, crewBuilder(prefab)) }],
+            later: running.members.flatMap((member) =>
+              member.starts === 'prompt' ? [] : [{ member: member.id, starts: member.starts, command: memberCommand(member, crewBuilder(running)) }],
             ),
           };
         },

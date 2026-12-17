@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, connectedDaemonPid, launchApp, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from './launch.ts';
-import { agents, expectCardBesideTile, LINEAR_API_KEY, listFinishedTurns, serveLinearFixtures, setZoneTracker, tileAction, untilStarted } from './agent-helpers.ts';
+import { agents, expectCardBesideTile, LINEAR_API_KEY, listFinishedTurns, serveLinearFixtures, openIssues, setZoneTracker, tileAction, untilStarted } from './agent-helpers.ts';
 import { scratch } from './scratch.ts';
 import { showTileParts } from './settings-helpers.ts';
 
@@ -83,13 +83,15 @@ test('a zone connects to Linear, an agent starts from an issue on its branch, an
     // Start an agent from an issue.
     await zoneTab.getByRole('button', { name: 'New agent' }).click();
     const newAgent = window.getByRole('dialog', { name: 'New agent' });
-    const issues = newAgent.getByRole('listbox', { name: 'Issues' });
+    const card = await openIssues(newAgent);
+    const issues = card.getByRole('listbox', { name: 'Issues' });
     await expect(issues.getByRole('option')).toHaveCount(listed.data.issues.nodes.length);
-    await newAgent.getByLabel('Search issues').fill(searchTerm);
+    await card.getByLabel('Search issues').fill(searchTerm);
     await expect(issues.getByRole('option').first()).toContainText(knownIssue.id);
     await issues.getByRole('option').filter({ hasText: knownIssue.id }).click();
-    // The pick stays shown whatever the list shows.
-    await newAgent.getByLabel('Search issues').fill('');
+    // Its pick closes the card and heads the task, which has the cursor for anything to add.
+    await expect(card).toBeHidden();
+    await expect(newAgent.getByLabel('Task')).toBeFocused();
     await expect(newAgent.getByTestId('selected-issue')).toContainText(knownIssue.id);
     await newAgent.getByRole('button', { name: 'Start' }).click();
     await expect(newAgent).toBeHidden();
@@ -162,7 +164,7 @@ test('a zone takes its issues from a GitHub repo through gh, an agent starts fro
 
     await window.getByTestId('zone-tab').getByRole('button', { name: 'New agent' }).click();
     const newAgent = window.getByRole('dialog', { name: 'New agent' });
-    const issues = newAgent.getByRole('listbox', { name: 'Issues' });
+    const issues = (await openIssues(newAgent)).getByRole('listbox', { name: 'Issues' });
     await expect(issues.getByRole('option')).toHaveCount(2);
     await issues.getByRole('option').filter({ hasText: '#34' }).click();
     await newAgent.getByRole('button', { name: 'Start' }).click();
@@ -287,7 +289,8 @@ test("a zone's issue picker narrows to a GitHub Project and one of its milestone
     const openPicker = async () => {
       await window.getByTestId('zone-tab').getByRole('button', { name: 'New agent' }).click();
       const dialog = window.getByRole('dialog', { name: 'New agent' });
-      return { dialog, project: dialog.getByLabel('Project or milestone'), issues: dialog.getByRole('listbox', { name: 'Issues' }).getByRole('option') };
+      const card = await openIssues(dialog);
+      return { dialog, card, project: card.getByLabel('Project or milestone'), issues: card.getByRole('listbox', { name: 'Issues' }).getByRole('option') };
     };
     const first = await openPicker();
     // The whole repo first, then each project with its milestones under it.
@@ -300,8 +303,12 @@ test("a zone's issue picker narrows to a GitHub Project and one of its milestone
     await expect(first.issues).toHaveText([/#34/, /#12/]);
     await first.project.selectOption({ label: 'v1.0' });
     await expect(first.issues).toHaveText([/#12/]);
-    await first.dialog.getByLabel('Search issues').fill('login');
-    await expect(first.dialog.getByText('No issues found')).toBeVisible();
+    await first.card.getByLabel('Search issues').fill('login');
+    await expect(first.card.getByText('No issues found')).toBeVisible();
+    // Escape closes the card alone; the next one closes New agent.
+    await window.keyboard.press('Escape');
+    await expect(first.card).toBeHidden();
+    await expect(first.dialog).toBeVisible();
     await window.keyboard.press('Escape');
     await expect(first.dialog).toBeHidden();
 

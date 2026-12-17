@@ -11,7 +11,7 @@ export type AddKind = 'source' | 'rule' | 'quickAgent' | 'router' | 'limit' | Ex
 export const ADD_NAMES: Record<AddKind, string> = {
   source: 'Source',
   rule: 'Rule',
-  quickAgent: 'Agent rule',
+  quickAgent: 'Quick agent',
   router: 'Router',
   limit: 'Limit',
   queue: 'Queue',
@@ -20,7 +20,20 @@ export const ADD_NAMES: Record<AddKind, string> = {
   drop: 'Drop',
 };
 
-const ID_BASES: Record<AddKind, string> = { source: 'source', rule: 'rule', quickAgent: 'agent-rule', router: 'router', limit: 'limit', queue: 'queue', agent: 'agent', hold: 'your-ok', drop: 'drop' };
+/** What each kind does, in a line: its hint where it is picked. */
+export const ADD_HINTS: Record<AddKind, string> = {
+  source: 'Where items come in: GitHub, Linear, a webhook…',
+  rule: 'Sorts items by plain tests, free and instant',
+  quickAgent: 'Asks Claude one question about each item',
+  router: 'Sends each item to a place by its fields',
+  limit: 'Lets only so many items through at a time',
+  queue: 'Adds the item to a queue as a job',
+  agent: 'Messages an agent you pick about the item',
+  hold: 'Holds the item until you say it can go on',
+  drop: 'Ends the item here, and starts nothing',
+};
+
+const ID_BASES: Record<AddKind, string> = { source: 'source', rule: 'rule', quickAgent: 'quick-agent', router: 'router', limit: 'limit', queue: 'queue', agent: 'agent', hold: 'your-ok', drop: 'drop' };
 
 /** An id no source or step of `graph` has yet: `base`, else `base-2`, `base-3`… */
 export function freshId(graph: IntakeGraph, base: string): string {

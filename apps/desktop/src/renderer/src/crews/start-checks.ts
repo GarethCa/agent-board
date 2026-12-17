@@ -1,4 +1,4 @@
-import type { BoardItem, LibraryPrefab, Zone } from '@agent-board/daemon/protocol';
+import type { BoardItem, LibraryPrefab, RecentFolder, Zone } from '@agent-board/daemon/protocol';
 import { queueData } from '../board/items/queue-card';
 
 /** A box in a start dialog that can hold Start back. */
@@ -12,6 +12,42 @@ export interface StartBlock {
 
 /** A zone that needs a repo named for the crew: a group with no default of its own. */
 export const needsRepo = (zone: Zone | undefined): boolean => zone !== undefined && zone.repoRoot === null && zone.defaultRepo === null;
+
+/** A repo to work in, and the branch checked out there, if known. */
+type PickedRepo = Pick<RecentFolder, 'path' | 'branch'>;
+
+interface PlacePicks {
+  /** The last repo used. */
+  recent: PickedRepo | undefined;
+  /** The one the user picked. */
+  picked: PickedRepo | undefined;
+  /** The base branch as typed, undefined until it is. */
+  base: string | undefined;
+  /** The new branch as typed, '' for one made from its first agent's name. */
+  branch: string;
+  /** Whether its first agent works on a branch of its own: a reviewer doesn't. */
+  takesBranch: boolean;
+}
+
+/**
+ * Where a crew started in `zone` works. A repo zone gives it. In a group it is the repo picked, else the group's default,
+ * else the last one used, and its branch is cut from the one typed, else the one checked out there. `start` is what the
+ * start is given.
+ */
+export function crewPlace(zone: Zone | undefined, picks: PlacePicks): { repo: string | undefined; base: string; start: { repo?: string; baseBranch?: string; branch?: string } } {
+  if (zone === undefined || zone.repoRoot !== null) return { repo: undefined, base: '', start: {} };
+  const repo = picks.picked ?? (zone.defaultRepo === null ? picks.recent : { path: zone.defaultRepo, branch: null });
+  if (repo === undefined) return { repo: undefined, base: '', start: {} };
+  if (!picks.takesBranch) return { repo: repo.path, base: '', start: { repo: repo.path } };
+  const base = picks.base ?? repo.branch ?? '';
+  const baseBranch = base.trim();
+  const branch = picks.branch.trim();
+  return {
+    repo: repo.path,
+    base,
+    start: { repo: repo.path, ...(baseBranch === '' ? {} : { baseBranch }), ...(branch === '' ? {} : { branch }) },
+  };
+}
 
 /** A prefab whose graph takes a ticket as its work, as a drafted one can. (One that starts inside a huddle opens New huddle instead.) */
 export const takesTicket = (prefab: Pick<LibraryPrefab, 'inputs'>): boolean => (prefab.inputs ?? []).some((input) => input.kind === 'ticket');

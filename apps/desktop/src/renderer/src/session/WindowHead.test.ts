@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { galleryAgent } from '../board/TileGallery';
@@ -24,6 +24,17 @@ describe('a window header', () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(html).toContain('title="Builder, the long title"');
     expect(html).toContain('>Builder</h2>');
+  });
+
+  it('hears a double-click on itself, and not one in a menu its buttons open, which React sends up to it', () => {
+    const heard = vi.fn();
+    const header = WindowHead({ identity: { kind: 'session', name: 'Builder', title: 'Builder' }, onDoubleClick: heard }) as ReactElement<{ onDoubleClick(event: unknown): void }>;
+    const [fill, picture] = [{}, {}];
+    const currentTarget = { contains: (node: unknown) => node === fill };
+    header.props.onDoubleClick({ currentTarget, target: picture });
+    expect(heard).not.toHaveBeenCalled();
+    header.props.onDoubleClick({ currentTarget, target: fill });
+    expect(heard).toHaveBeenCalledTimes(1);
   });
 
   it('marks the status out, so the header sizes its pill alone, and draws no mark without one', () => {
@@ -70,6 +81,23 @@ describe("an agent's status in its header", () => {
     const html = status({ agent: working, look: 'pill' });
     expect(html).toContain('ui-pill');
     expect(html).not.toContain('status-mark');
+  });
+
+  it('says its status in words on hover too, as a narrow header shows its dot or mark alone', () => {
+    expect(status({ agent: working })).toMatch(/class="ui-pill"[^>]*title="thinking"/);
+    const asleep = galleryAgent('scheduled');
+    const scheduled = { ...asleep, schedule: { ...asleep.schedule!, nextRunAt: new Date(2030, 0, 2, 22, 30).toISOString() } };
+    const html = status({ agent: scheduled, frost: true });
+    const chip = html.slice(html.indexOf('tile-frost-chip')).replace(/^[^>]*>/, '').replace(/<[^>]*>/g, '');
+    expect(chip).toMatch(/^Scheduled · wakes .*22:30/);
+    expect(html).toMatch(/data-testid="tile-frost-mark"[^>]*title="Scheduled · wakes [^"]*22:30/);
+    expect(html.split(`title="${chip}: its clock wakes it by itself"`)).toHaveLength(3);
+    const stopped = status({ agent: { ...paused, state: 'stopped-by-restart' }, frost: true });
+    expect(stopped).toContain('<b class="tile-frost-chip-word">Stopped</b><span class="tile-frost-chip-when"> · by a restart</span>');
+    expect(stopped.match(/title="Stopped by a restart: Wake starts it again"/g)).toHaveLength(2);
+    expect(status({ agent: paused, frost: true })).toContain('title="Paused: Wake, or a message, starts it again"');
+    design.simplified = true;
+    expect(status({ agent: working })).toMatch(/data-testid="status-mark"[^>]*title="Working"/);
   });
 
   it('puts a paused agent’s frost mark first and its frozen chip in place of its status, only with frost', () => {

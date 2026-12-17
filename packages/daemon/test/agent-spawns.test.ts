@@ -12,7 +12,7 @@ import { FORCED_HYPERLINK_ENV } from '../src/hyperlink-env.ts';
 import { createLaunchSettingsKeeper } from '../src/launch-settings-keychain.ts';
 import { migrate } from '../src/migrate.ts';
 import { ASKING_PERMISSION_HOLD_MS } from '../src/permissions.ts';
-import { AGENT_ERROR, type SessionInfo } from '../src/protocol.ts';
+import { AGENT_ERROR, FIXED_MODELS, type SessionInfo } from '../src/protocol.ts';
 import type { SessionSpec } from '../src/sessions.ts';
 import { hashToken } from '../src/tokens.ts';
 import { tempDataDir } from './helpers.ts';
@@ -59,6 +59,7 @@ function setup(zone: Partial<ZoneRow> = {}, compactWindow = 0, { clickableLinks 
     ensureHookShim() {},
     boardCliPath: '/bin/agent-board',
     compactWindow: () => compactWindow,
+    harnessModels: () => FIXED_MODELS,
     defaultEffort: () => null,
     boardToolsOnly: (role) => role !== null && boardOnlyRoles.includes(role),
     clickableLinks: () => clickableLinks,
@@ -427,7 +428,7 @@ describe('launching codex', () => {
     expect(projectConfig).toBeUndefined();
     const overrides = args.filter((_, i) => args[i - 1] === '-c');
     expect(overrides).toContain(
-      'hooks.PermissionRequest=[{hooks=[{type="command",command="\\"/Users/me/.agent-board/bin/agent-board-hook\\" codex",timeout=600}]}]',
+      'hooks.PermissionRequest=[{hooks=[{type="command",command="\\"/Users/me/.agent-board/bin/agent-board-hook\\" codex",timeout=86410}]}]',
     );
     expect(overrides.filter((o) => o.startsWith('hooks.')).map((o) => o.slice(6, o.indexOf('=')))).toEqual(Object.keys(CODEX_HOOK_TIMEOUTS));
     expect(overrides).toContain('hooks.SessionEnd=[{hooks=[{type="command",command="\\"/Users/me/.agent-board/bin/agent-board-hook\\" codex",timeout=3}]}]');

@@ -13,6 +13,7 @@ import {
   SIMULATOR_TILE_SIZE,
   STICKY_COLORS,
   STICKY_SIZE,
+  WHITEBOARD_OBJECT_SIZE,
   type BoardItemKind,
   type ColorSlot,
   type FillSlot,
@@ -240,6 +241,14 @@ export const ITEM_KINDS: Record<BoardItemKind, ItemKind> = {
     label: ITEM_KIND_LABELS['done-line'],
     node: DoneLineNode,
     size: { width: AGENT_TILE_SIZE.width, height: DONE_LINE_HEIGHT },
+    editOnCreate: false,
+    minimapColor: () => 'var(--raised)',
+  },
+  // An agent's, made with its tools: the placeholder card until the board draws what is on one.
+  whiteboard: {
+    label: ITEM_KIND_LABELS.whiteboard,
+    node: UnknownItemNode,
+    size: WHITEBOARD_OBJECT_SIZE,
     editOnCreate: false,
     minimapColor: () => 'var(--raised)',
   },

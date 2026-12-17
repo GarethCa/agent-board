@@ -96,6 +96,30 @@ describe('loose steps', () => {
     expect(at.saved.loose!.places[one!]).toEqual(AT);
   });
 
+  it('redoes nothing when its undo took nothing back, as the step had gone into a flow', async () => {
+    const at = board();
+    const add = at.places.add('queue', AT);
+    await add.redo();
+    const id = ids(at.saved.loose)[0]!;
+    const rule = nodesOf(at, 'f1').find((node) => node.id === 'rule')!;
+    await at.places.join(at.flows[0]!.graph, [rule, looseAt(id, AT)], null, at.drawn)!.aside('f1').redo();
+    await add.undo();
+    await add.redo();
+    expect(at.saved.loose).toEqual(NONE);
+  });
+
+  it('redoes nothing when the step it added again has gone since', async () => {
+    const at = board();
+    const add = at.places.add('queue', AT);
+    await add.redo();
+    await add.undo();
+    await add.redo();
+    await at.places.remove(looseAt(ids(at.saved.loose)[0]!)).redo();
+    await add.undo();
+    await add.redo();
+    expect(at.saved.loose).toEqual(NONE);
+  });
+
   it('moves one and back, and leaves one gone since gone', async () => {
     const at = board(addLoose(NONE, 'rule', AT).loose);
     const move = at.places.move(looseAt('rule', AT), { x: 7, y: 8 }, at.drawn);

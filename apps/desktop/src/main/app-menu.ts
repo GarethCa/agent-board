@@ -1,5 +1,6 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import { menuBarItems, NO_MENU_BAR, selectionMenu, type MenuBar } from './menu-bar-items';
+import type { MenuBarCommand, MenuBarState } from '../shared/menu-bar';
 import { viewMenu, type TechnicalItem } from './view-menu';
 import { acceleratorOf } from '../renderer/src/keys/menu-bar';
 import { binding, chordsOf, type KeyId } from '../renderer/src/keys/registry';
@@ -88,14 +89,16 @@ function fileMenu(mac: boolean, keys: MenuBarKeys): MenuItemConstructorOptions {
 
 /**
  * Edit: the roles, so copy and paste work in every field, with the board's own actions beside them. Duplicate and
- * Order own ⌘D and ⌘[ ⌘]; Window's session items show them as a grey line.
+ * Order own ⌘D and ⌘[ ⌘]; Window's session items show them as a grey line. Undo and Redo step the board's history while
+ * the focused window says they do (`keyAvailable`), and are the roles, the text's own, while the user types or no board is shown.
  */
-function editMenu(keys: MenuBarKeys, mac: boolean): MenuItemConstructorOptions {
+function editMenu(keys: MenuBarKeys, mac: boolean, state: MenuBarState): MenuItemConstructorOptions {
+  const history = (label: string, id: KeyId, role: 'undo' | 'redo') => (state.keys[id]?.enabled === true ? keys.key(label, id) : { role });
   return {
     label: 'Edit',
     submenu: [
-      { role: 'undo' },
-      { role: 'redo' },
+      history('Undo', 'edit.undo', 'undo'),
+      history('Redo', 'edit.redo', 'redo'),
       { type: 'separator' },
       { role: 'cut' },
       { role: 'copy' },
@@ -149,6 +152,24 @@ export function windowMenu(mac: boolean, overview: () => void, minimised: readon
   };
 }
 
+/** What can undo text typed in it: a page's web contents. */
+export interface TextHistory {
+  undo(): void;
+  redo(): void;
+}
+
+/**
+ * Undo or Redo picked while a web tab's page, not its window, has the keyboard: the page's text is undone, as the role
+ * would. The window can't tell, as the page is another web contents. True when `command` was that, and is done.
+ */
+export function undoneInPage(command: MenuBarCommand, focused: TextHistory | null, window: TextHistory): boolean {
+  if (command.kind !== 'key' || focused === null || focused === window) return false;
+  if (command.id === 'edit.undo') focused.undo();
+  else if (command.id === 'edit.redo') focused.redo();
+  else return false;
+  return true;
+}
+
 /** What the menu bar's items do. */
 export interface MenuActions extends AppMenuActions {
   gettingStarted(): void;
@@ -173,7 +194,7 @@ export function menuTemplate(
   const keys = menuBarItems(bar, MAIN_ACCELERATORS);
   // Built in the bar's order, so the first menu to ask for a shared chord holds it.
   const file = fileMenu(options.mac, keys);
-  const edit = editMenu(keys, options.mac);
+  const edit = editMenu(keys, options.mac, bar.state);
   const view = viewMenu(options.packaged, technical, keys);
   const agent: MenuItemConstructorOptions = { label: 'Agent', submenu: selectionMenu(bar, 'agent', 'Select an agent on the board') };
   const project: MenuItemConstructorOptions = {

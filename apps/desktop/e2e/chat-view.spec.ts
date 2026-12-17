@@ -1,25 +1,17 @@
 import { expect, type Page } from '@playwright/test';
-import { appendFileSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, launch, screen, sessionWindow, setClickOpens, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
+import { agents, ENVELOPE, launch, screen, sessionWindow, setClickOpens, spawnAgent, tile, transcriptIn, TURN_MS } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings } from './settings-helpers.ts';
 import { clickClosing } from './windows.ts';
 
-/** The one transcript a fake harness wrote under `home`: Claude's under `.claude/projects`, Codex's rollout under `.codex/sessions`. */
-function transcriptIn(home: string, harness: 'Claude' | 'Codex'): string {
-  const root = join(home, harness === 'Claude' ? '.claude/projects' : '.codex/sessions');
-  const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((path) => path.endsWith('.jsonl') && !path.includes('subagents'));
-  expect(files).toHaveLength(1);
-  return join(root, files[0]!);
-}
-
-/** Sets when the chat's Expand all and Collapse all show, in Settings › Board › Agent tiles, as the user would: `window` hears it from there. */
+/** Sets when the chat's Expand all shows, in Settings › Board › Agent tiles, as the user would: `window` hears it from there. */
 async function chatRunsShow(window: Page, shows: 'Always' | 'On hover'): Promise<void> {
   const settings = await openSettings(window, 'board.tiles');
   await // The switch's own group, not its fieldset's of the same name.
-  await settings.locator('[role="group"][aria-label="Expand all and Collapse all show"]').getByRole('button', { name: shows, exact: true }).click();
+  await settings.locator('[role="group"][aria-label="Expand all shows"]').getByRole('button', { name: shows, exact: true }).click();
   await settings.close();
 }
 
@@ -55,18 +47,19 @@ for (const harness of ['Claude', 'Codex'] as const) {
       await composer.press('Enter');
       await expect(chat.getByTestId('chat-user')).toHaveText(['Pick a database', 'Postgres']);
       await expect(chat.getByTestId('chat-assistant').last()).toHaveText('Going with Postgres.');
-      // Each call is a card, closed once the turn has moved on (cards are every chat's style until another is picked).
-      await expect(chat).toHaveAttribute('data-style', 'cards');
+      // A call on its own is one line, closed once the turn has moved on (Column is every chat's look until another is picked).
+      await expect(chat).toHaveAttribute('data-style', 'column');
       const call = chat.getByTestId('chat-tool');
       const line = call.getByTestId('chat-tool-line');
       await expect(call).toHaveCount(1);
       await expect(call).toContainText('echo "Postgres" > db.txt && echo saved');
       // How it went, from what it printed (for Codex, from its exec script's report), and how long it took.
-      await expect(call.getByTestId('chat-tool-outcome')).toHaveText(/^saved · \d+(\.\d)?s$/);
+      await expect(call.getByTestId('chat-tool-outcome')).toHaveText('saved');
+      await expect(call.getByTestId('chat-tool-line')).toContainText(/\d+(\.\d)?s$/);
       await expect(line).toHaveAttribute('aria-expanded', 'false');
       await expect(chat.getByLabel('Input')).toHaveCount(0);
 
-      // A click opens the card to show what went in.
+      // A click opens the line to show what went in.
       await line.click();
       await expect(line).toHaveAttribute('aria-expanded', 'true');
       await expect(chat.getByLabel('Input')).toContainText('db.txt');
@@ -125,7 +118,7 @@ for (const harness of ['Claude', 'Codex'] as const) {
         return;
       }
       // Claude keeps a subagent's conversation in its own transcript, which its call opens.
-      // Expand all opened its card.
+      // Expand all opened it.
       const call = chat.getByTestId('chat-tool').filter({ hasText: 'Explore' });
       await expect(call.getByTestId('chat-tool-outcome')).toHaveText('done');
       const thread = chat.getByTestId('chat-subagent');
@@ -140,7 +133,7 @@ for (const harness of ['Claude', 'Codex'] as const) {
 
 
 test("the chat's message box sends a message of several lines, and the agent's Markdown reply renders", async () => {
-  const { repo, env } = scratch('markdown');
+  const { dir, repo, env } = scratch('markdown');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
   try {
@@ -174,13 +167,36 @@ test("the chat's message box sends a message of several lines, and the agent's M
     await expect(reply.getByRole('listitem')).toHaveText(['Fix the TODO', 'Add a test']);
     await expect(reply.locator('pre code')).toHaveText('const answer: number = 42;');
     await expect(reply.locator('pre .hljs-keyword').first()).toHaveText('const');
+
+    // A table sorts from its headings, and Copy takes it as it is sorted.
+    const table = { id: 'msg_table', type: 'message', role: 'assistant', model: 'fake', content: [{ type: 'text', text: '| Tool | Runs |\n| --- | --- |\n| Read | 3 |\n| Bash | 12 |\n| Grep | 7 |' }], stop_reason: 'end_turn' };
+    appendFileSync(transcriptIn(join(dir, 'home'), 'Claude'), `${JSON.stringify({ ...ENVELOPE, type: 'assistant', message: table })}\n`);
+    const drawn = chat.getByTestId('chat-table');
+    const names = drawn.locator('tbody th');
+    const runs = drawn.getByRole('columnheader', { name: 'Runs' });
+    await expect(names).toHaveText(['Read', 'Bash', 'Grep']);
+    // What Copy writes, kept in the page: the system clipboard is the user's.
+    await window.evaluate(() => {
+      const copied: string[] = [];
+      (globalThis as { copied?: string[] }).copied = copied;
+      Object.defineProperty(navigator.clipboard, 'writeText', { value: async (text: string) => void copied.push(text) });
+    });
+    await runs.getByRole('button', { name: 'Sort by Runs' }).click();
+    await expect(runs).toHaveAttribute('aria-sort', 'descending');
+    await expect(names).toHaveText(['Bash', 'Grep', 'Read']);
+    await drawn.getByRole('button', { name: 'Copy table' }).click();
+    await expect(drawn.getByRole('button', { name: 'Copied' })).toBeVisible();
+    expect(await window.evaluate(() => (globalThis as { copied?: string[] }).copied)).toEqual(['Tool\tRuns\nBash\t12\nGrep\t7\nRead\t3']);
+    await runs.getByRole('button', { name: 'Sort by Runs' }).click();
+    await expect(runs).toHaveAttribute('aria-sort', 'ascending');
+    await expect(names).toHaveText(['Read', 'Grep', 'Bash']);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
   }
 });
 
-test('on the timeline rail, a run of tool calls is one collapsed line that opens on a click; Expand all and Collapse all open and close every one', async () => {
+test('a run of tool calls is one folded line that opens on a click; Expand all, then Collapse all, opens and closes every one', async () => {
   const { repo, env } = scratch('markdown');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -190,16 +206,15 @@ test('on the timeline rail, a run of tool calls is one collapsed line that opens
     await spawnAgent(window, 'monorepo', 'Find the TODOs');
     await tile(window).dblclick();
     await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
-    await sessionWindow(window).getByRole('group', { name: 'Chat style' }).getByRole('button', { name: 'Timeline' }).click();
     const chat = sessionWindow(window).getByTestId('chat-view');
-    await expect(chat).toHaveAttribute('data-style', 'timeline');
+    await expect(chat).toHaveAttribute('data-style', 'column');
     await expect(chat.getByTestId('chat-assistant').last()).toContainText('Found one TODO', { timeout: TURN_MS });
 
-    // Four calls between two messages: one line by their dots, collapsed now that the turn moved on.
+    // Four calls between two messages: one line saying what was done, folded.
     const run = chat.getByTestId('chat-tool-run');
     const line = run.getByRole('button').first();
     await expect(run).toHaveCount(1);
-    await expect(run).toContainText('Read, Bash, Grep · 4 calls');
+    await expect(run).toContainText(/^Read \d files?, ran \d commands?, searched (once|twice)/);
     await expect(line).toHaveAttribute('aria-expanded', 'false');
     await expect(chat.getByTestId('chat-tool')).toHaveCount(0);
 
@@ -210,31 +225,32 @@ test('on the timeline rail, a run of tool calls is one collapsed line that opens
     await expect(chat.getByTestId('chat-tool')).toHaveCount(0);
 
     const strip = sessionWindow(window);
-    // The chat's controls are in the line at its top: not in the header, nor in a strip over the chat.
-    const top = strip.locator('.session-chat-top');
-    const head = strip.locator('.session-window-head');
-    for (const name of ['Expand all', 'Collapse all']) await expect(top.getByRole('button', { name })).toBeVisible();
-    await expect(top.getByRole('group', { name: 'Chat style' })).toBeVisible();
-    await expect(head.getByRole('button', { name: 'Expand all' })).toHaveCount(0);
-    await expect(strip.locator('.session-window-strip').getByRole('button', { name: 'Expand all' })).toHaveCount(0);
-    // Set to show on hover, Expand all and Collapse all wait for the pointer over the chat's pane; back to always, they show.
-    const runsActions = top.locator('.chat-runs-actions');
+    // One button opens every call, then closes them again; View is beside it.
+    const controls = strip.locator('.chat-controls');
+    await expect(controls.getByRole('button', { name: 'Expand all' })).toBeVisible();
+    await expect(controls.getByRole('button', { name: 'Collapse all' })).toHaveCount(0);
+    await expect(controls.getByRole('button', { name: 'View', exact: true })).toBeVisible();
+    // Set to show on hover, it waits for the pointer over the chat or the header; back to always, it shows.
+    const runsActions = controls.locator('.chat-runs-actions');
     await chatRunsShow(window, 'On hover');
     await expect(runsActions).toHaveAttribute('data-shows', 'hover');
-    await head.getByRole('heading').hover();
+    await window.mouse.move(1, 1);
     await expect(runsActions).toHaveCSS('opacity', '0');
     await strip.locator('.session-chat-view').hover();
+    await expect(runsActions).toHaveCSS('opacity', '1');
+    await window.mouse.move(1, 1);
+    await expect(runsActions).toHaveCSS('opacity', '0');
+    await strip.locator('.session-window-head').getByRole('heading').hover();
     await expect(runsActions).toHaveCSS('opacity', '1');
     await chatRunsShow(window, 'Always');
     await expect(runsActions).toHaveAttribute('data-shows', 'always');
     await strip.getByRole('button', { name: 'Expand all' }).click();
     await expect(chat.getByTestId('chat-tool')).toHaveCount(4);
-    // Expand all again opens even a run closed by a click since it was last pressed.
-    await line.click();
-    await expect(chat.getByTestId('chat-tool')).toHaveCount(0);
-    await strip.getByRole('button', { name: 'Expand all' }).click();
-    await expect(chat.getByTestId('chat-tool')).toHaveCount(4);
     await strip.getByRole('button', { name: 'Collapse all' }).click();
+    await expect(chat.getByTestId('chat-tool')).toHaveCount(0);
+    // Expand all opens even a run opened and closed by a click since it was last pressed.
+    await line.click();
+    await line.click();
     await expect(chat.getByTestId('chat-tool')).toHaveCount(0);
 
     // The choice outlasts a trip to the terminal and back.
@@ -351,9 +367,6 @@ test("an expanded tile's chat renders the agent's Markdown and opens its links w
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-/** What Claude puts on every transcript line, so a line written by hand reads as its own. */
-const ENVELOPE = { isSidechain: false, userType: 'external', version: '2.1.0' };
 
 /**
  * Times, in the renderer, how long a sent message takes to show as a bubble, and how long a line written to the
@@ -473,7 +486,7 @@ test('a message sent while the agent is in a turn shows at once as queued, and a
 
 const answer = (page: Page, sessionId: string, text: string) => page.evaluate(([id, typed]) => window.agentBoard.agents.answer(id!, typed!), [sessionId, text]);
 
-test("a long message from the chat's message box shows in full and reaches the agent as the user's own words, never as a paste", async () => {
+test("a long message from the chat's message box folds, opens in full and reaches the agent as the user's own words, never as a paste", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -496,9 +509,12 @@ test("a long message from the chat's message box shows in full and reaches the a
 
     const sent = chat.getByTestId('chat-user').last();
     await expect(sent).toContainText('Point 11', { timeout: TURN_MS });
-    expect(await sent.textContent()).toBe(message);
     await expect(chat.getByTestId('chat-pasted')).toHaveCount(0);
     await expect(chat.getByTestId('chat-sent')).toHaveCount(0);
+    // It folds, as any long message does, and opens to every word.
+    await sent.getByRole('button', { name: 'Show all' }).click();
+    await expect(sent.getByRole('button', { name: 'Show less' })).toBeVisible();
+    expect(await sent.locator('.chat-user-text').textContent()).toBe(message);
     const transcript = readFileSync(transcriptIn(join(dir, 'home'), 'Claude'), 'utf8');
     expect(transcript).not.toContain('pasted_content');
 

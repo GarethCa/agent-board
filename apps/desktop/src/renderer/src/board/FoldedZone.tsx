@@ -17,7 +17,7 @@ export function FoldButton({ className, noun, onFold }: { className: string; nou
       className={`${className} nodrag`}
       icon={<FoldVertical />}
       aria-label={`Fold ${noun}`}
-      title="Fold to a chip: pauses its agents that can pause and lets their terminals go"
+      title="Fold: pauses its agents that can pause and lets their terminals go"
       onClick={onFold}
     />
   );
@@ -73,7 +73,7 @@ export function FoldedZone({ data: { zone }, positionAbsoluteX, positionAbsolute
         </span>
         <Chip className="project-options folded-zone-unfold nodrag" icon={<UnfoldVertical />} aria-label={`Unfold ${noun}`} title="Unfold: its agents stay paused until you wake them" onClick={() => binding.unfold(zone, false)} />
         <Menu entries={entries()}>
-          <Chip className="project-options nodrag" icon={<Ellipsis />} aria-label={`${simplified ? 'Project' : 'Zone'} options`} title="Unfold, unfold and wake its agents, rename, delete" />
+          <Chip className="project-options nodrag" icon={<Ellipsis />} aria-label={`${simplified ? 'Project' : 'Zone'} options`} title="Unfold, unfold and wake agents, rename, delete" />
         </Menu>
       </div>
       {menuAt !== undefined && <ContextMenu at={menuAt} label={`${zone.name} ${noun}`} head={zone.name} entries={entries()} onClose={() => setMenuAt(undefined)} />}

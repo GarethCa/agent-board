@@ -2,6 +2,7 @@ import { MiniMap, MiniMapNode, useReactFlow, useStore, useStoreApi, type MiniMap
 import { memo, useCallback } from 'react';
 import { Grid3x3, Map as MapIcon, Minus, Plus } from 'lucide-react';
 import { expandedTrace } from '../board/expanded-trace';
+import type { MinimapLook } from '../board/minimap';
 import { fitBelowChrome } from '../board/view-follow';
 import { useSimplified } from '../design';
 import { useMenuBarAction } from '../keys/menu-bar-bridge';
@@ -17,15 +18,12 @@ import { ViewPopover, type ViewPopoverProps } from './ViewPopover';
  * Under the Simplified design the grid and the minimap move into the View menu, the minimap is off until turned on, and the usage goes to the top right, before Needs you.
  */
 export function ZoomControls({
-  nodeColor,
-  nodeMarked,
+  look,
   grid,
   onGrid,
   ...view
 }: {
-  nodeColor(node: Node): string;
-  /** Whether a node carries the minimap's mark of a tile with its own board inside (a huddle's). */
-  nodeMarked?(node: Node): boolean;
+  look: MinimapLook;
   grid: boolean;
   onGrid(): void;
 } & ViewPopoverProps) {
@@ -59,7 +57,7 @@ export function ZoomControls({
   return (
     <>
       {minimap && (
-        <BoardMinimap nodeColor={nodeColor} nodeMarked={nodeMarked} label="Minimap" />
+        <BoardMinimap look={look} label="Minimap" />
       )}
       <Island className="zoom-controls island-bottom-right" role="group" aria-label="Zoom">
         {usageOnBoard && !simplified && <UsagePill separated />}
@@ -92,25 +90,37 @@ function ZoomLevel({ onFit }: { onFit(): void }) {
 }
 
 /**
- * A board's minimap, the same on every level: the main board's and each huddle's own. Its colours come from the theme
- * variables `.board` and `.huddle-board` set.
+ * A board's minimap, the same on every level: the main board's and each huddle's own. A see-through island: the board
+ * shows behind it, its nodes drawn as `look` says and the view as an outline.
  */
-export const BoardMinimap = memo(function BoardMinimap({ nodeColor, nodeMarked, label }: { nodeColor(node: Node): string; nodeMarked?(node: Node): boolean; label: string }) {
+export const BoardMinimap = memo(function BoardMinimap({ look, label }: { look: MinimapLook; label: string }) {
   // The same function while what marks a node is: a new one draws every node on the minimap again.
-  const nodeClassName = useCallback((node: Node) => (nodeMarked?.(node) === true ? MARKED : ''), [nodeMarked]);
+  const nodeClassName = useCallback((node: Node) => (look.marked(node) ? MARKED : ''), [look]);
   return (
     <MiniMap
       className="board-minimap"
+      style={MINIMAP_SIZE}
       pannable
       zoomable
-      nodeColor={nodeColor}
-      nodeStrokeColor="var(--raised-edge)"
+      nodeColor={look.fill}
+      nodeStrokeColor={look.edge}
       nodeClassName={nodeClassName}
       nodeComponent={MarkedNode}
+      maskStrokeColor="var(--accent-ink)"
+      maskStrokeWidth={VIEW_EDGE_PX}
       ariaLabel={label}
     />
   );
 });
+
+/**
+ * `--size-minimap-width` and `--size-minimap-height`, which React Flow must know: it fits the board to this shape. Worked
+ * out for another, the outer edge of the view's mask, stroked like the view, shows as lines inside the frame.
+ */
+const MINIMAP_SIZE = { width: 184, height: 118 };
+
+/** How thick the view's outline is, px on the screen. */
+const VIEW_EDGE_PX = 1.5;
 
 /** The class of a node on the minimap that carries the mark of its own board inside. */
 const MARKED = 'board-minimap-marked';

@@ -129,7 +129,7 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
         terminal hidden
       </div>
     );
-  // Its window buttons, after its pop-up's own or a shell's facts: Pin, ⤢, Pop out, then Collapse (or Unpin).
+  // Its window buttons: Pin, ⤢ and Pop out, before an agent's ⋯ or a shell's Delete, then Collapse (or Unpin).
   const windowButtons = (
     <>
       {/* Shown on the header's hover or focus, in the fill's room, so the buttons after it never move. */}
@@ -138,8 +138,8 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
           icon={<Pin />}
           size="sm"
           className="expanded-tile-pin nodrag"
-          aria-label="Pin expanded"
-          tooltip="Pin expanded: it stays open where it is, at this size"
+          aria-label="Keep open"
+          tooltip="Keep open where it is, at this size"
           onClick={() => setPinnedExpanded(agent.sessionId, true)}
         />
       )}
@@ -155,7 +155,7 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
         variant="secondary"
         className="expanded-tile-unpin"
         aria-label="Unpin"
-        tooltip="Pinned expanded. Unpin: then it can be collapsed, moved and resized"
+        tooltip="Kept open. Unpin: then it can be collapsed, moved and resized"
         onClick={() => setPinnedExpanded(agent!.sessionId, false)}
       />
     ) : (
@@ -196,7 +196,8 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
           root={root}
           splitting={NO_SPLIT}
           frame={{
-            buttons: closing,
+            buttons: windowButtons,
+            closer: closing,
             // On a huddle's board, its window is a row of its ⋯, as on its tile there.
             menuEnd: onHuddleBoard
               ? [
@@ -213,16 +214,11 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
             onAttachState: ignore,
             headTabIndex: extended ? -1 : undefined,
             onHeadDoubleClick,
-            // Its merge gate, as in its session window, then the window buttons; not a drag handle.
-            lead: (
-              <>
-                {gated(agent) && (
-                  <span className="nodrag">
-                    <GateControls agent={agent} visible />
-                  </span>
-                )}
-                {windowButtons}
-              </>
+            // Its merge gate, as in its session window; not a drag handle.
+            work: gated(agent) && (
+              <span className="nodrag">
+                <GateControls agent={agent} visible />
+              </span>
             ),
             tile: {
               nodeId: id,

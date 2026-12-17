@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SOURCE_NAMES } from './prefab-flow';
-import { PROMPT_PLACE, type CrewPrefab, type PrefabLine, type PrefabMember } from '@agent-board/daemon/protocol';
+import { FIXED_MODELS, PROMPT_PLACE, type CrewPrefab, type HarnessModels, type PrefabLine, type PrefabMember } from '@agent-board/daemon/protocol';
 import {
   sharedEfforts,
   addAgent,
@@ -380,9 +380,15 @@ describe('a prefab as its own board', () => {
 });
 
 describe('the reasoning a selection of agents is offered', () => {
-  it("is their harness's own, and with Claude and Codex together never max", () => {
-    expect(sharedEfforts([{ harness: 'claude' }, { harness: 'claude' }])).toContain('max');
-    expect(sharedEfforts([{ harness: 'codex' }])).not.toContain('max');
-    expect(sharedEfforts([{ harness: 'claude' }, { harness: 'codex' }])).toEqual(['low', 'medium', 'high', 'xhigh']);
+  const models: HarnessModels = {
+    ...FIXED_MODELS,
+    codex: { models: [{ name: 'gpt-deep', efforts: ['low', 'high', 'max', 'ultra'] }, { name: 'gpt-quick', efforts: ['low', 'high'] }], efforts: ['low', 'high'] },
+  };
+
+  it('is what every one of their models takes', () => {
+    expect(sharedEfforts(models, [{ harness: 'claude', model: 'opus' }, { harness: 'claude', model: null }])).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(sharedEfforts(models, [{ harness: 'codex', model: 'gpt-deep' }])).toEqual(['low', 'high', 'max', 'ultra']);
+    expect(sharedEfforts(models, [{ harness: 'codex', model: 'gpt-deep' }, { harness: 'codex', model: 'gpt-quick' }])).toEqual(['low', 'high']);
+    expect(sharedEfforts(models, [{ harness: 'claude', model: 'opus' }, { harness: 'codex', model: 'gpt-deep' }])).toEqual(['low', 'high', 'max']);
   });
 });

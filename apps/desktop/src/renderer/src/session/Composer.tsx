@@ -5,11 +5,13 @@ import { Button, ErrorText, IconButton, Kbd, Menu, Textarea } from '../ui';
 import { useSimplified } from '../design';
 import { ipcErrorMessage } from '../../../shared/errors';
 import { agentAtWork } from './chat';
+import { CHAT_LOOKS } from './chat-looks';
 import { composerBlock, composerPlaceholder, wakesAtText } from './composer-block';
 import { WAKE_ANYWAY_WHERE, wakeBusyText } from '../board/paused';
 import { composerExtras } from './composer-extras';
 import { composerKey, insertAt, keepPastedImages, pastedImages } from './composer-input';
 import { keyText } from '../keys/registry';
+import type { ChatStyle } from './chat-style';
 import { sentMessages } from './sent-messages';
 
 interface ComposerProps {
@@ -20,6 +22,10 @@ interface ComposerProps {
   focusRequest?: number;
   /** The chat colours the composer is drawn in, where they are the user's choice (an agent's window), not the app's. */
   chatTheme?: string;
+  /** The chat's look, where it sits under a chat and is drawn as part of it. The Simplified design draws its own box, lined up with the look's words; in Compact it is its own throughout. */
+  look?: ChatStyle;
+  /** It sits under a split's panes, so it runs the width of them all rather than keep to the chat's column. */
+  acrossPanes?: boolean;
 }
 
 /**
@@ -30,7 +36,7 @@ interface ComposerProps {
  * pastes a dropped file. Under the Simplified design (docs/adr/0022-simplified-design.md) a "+" menu at the field's start
  * holds the extras: attaching an image, and the commands worth naming, which it types for the user to send.
  */
-export function Composer({ agent, placeholder, focusRequest, chatTheme }: ComposerProps) {
+export function Composer({ agent, placeholder, focusRequest, chatTheme, look, acrossPanes = false }: ComposerProps) {
   const [text, setText] = useState('');
   const [images, setImages] = useState<string[]>([]);
   const [pasting, setPasting] = useState(false);
@@ -42,6 +48,7 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme }: Compos
   const simplified = useSimplified();
   const Field = simplified ? 'div' : 'label';
   const blocked = composerBlock(agent);
+  const invitation = placeholder ?? (look && CHAT_LOOKS[look].placeholder);
   // A done or exited agent takes a message too: sending wakes it (as Wake does), and the message waits until it is up.
   const wakes = blocked?.action === 'restart';
   const closed = blocked !== undefined && !wakes;
@@ -121,6 +128,8 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme }: Compos
     <form
       className="composer"
       data-chat-theme={chatTheme}
+      data-chat-look={simplified && look === 'compact' ? undefined : look}
+      data-across-panes={acrossPanes || undefined}
       onSubmit={(event) => {
         event.preventDefault();
         send();
@@ -165,7 +174,7 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme }: Compos
           ref={field}
           className="composer-input"
           aria-label="Message to the agent"
-          placeholder={simplified ? composerPlaceholder(agent, placeholder) : (blocked?.reason ?? wakesAtText(agent) ?? placeholder ?? `Message ${agent.name}…`)}
+          placeholder={simplified ? composerPlaceholder(agent, invitation) : (blocked?.reason ?? wakesAtText(agent) ?? invitation ?? `Message ${agent.name}…`)}
           rows={1}
           value={text}
           disabled={closed}
@@ -177,7 +186,7 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme }: Compos
           (simplified ? (
             <IconButton type="submit" className="composer-send" variant="primary" icon={<ArrowUp />} aria-label="Send" tooltip={keyText('window.send')} loading={pasting || waking} disabled={text.trim() === ''} />
           ) : (
-            <Button type="submit" size="sm" variant="primary" loading={pasting || waking} disabled={text.trim() === ''}>
+            <Button type="submit" className="composer-send" size="sm" variant="primary" loading={pasting || waking} disabled={text.trim() === ''}>
               Send
               <Kbd className="composer-key">{keyText('window.send')}</Kbd>
             </Button>

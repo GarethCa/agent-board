@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { closeSync, openSync, unlinkSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { cpus, homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import {
   SIMULATOR_BUTTONS,
@@ -14,10 +14,13 @@ import {
   type SimulatorsState,
   type SimulatorsUpdatedEvent,
   type SimulatorStream,
+  type SimulatorStreamState,
+  type SimulatorViewOnly,
 } from './protocol.ts';
 import type { BoardConnection } from './orchestrator-types.ts';
 import { finiteNumberParam, invalidParams, oneOf, paramsObject, stringParam } from './params.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
+import { createSimulatorFallback } from './simulator-fallback.ts';
 import { createSimulatorHost } from './simulator-host.ts';
 
 /**
@@ -27,10 +30,12 @@ import { createSimulatorHost } from './simulator-host.ts';
  * The host runs while anyone wants a screen: wants are held by device, connection and holder (a tile), and let go of
  * with `simulators.release`, a shutdown, or the connection closing. The first want starts the host, and letting go of
  * the last stops it. A device's boots and shutdowns run one at a time.
+ *
+ * A wanted device whose live screen doesn't work is view only (simulator-fallback.ts): screenshots, and no input.
  */
 export interface Simulators {
   readonly handlers: RpcHandlers<SimulatorMethods, BoardConnection>;
-  /** Stops the host, if it runs, and closes every input channel. */
+  /** Stops the host, if it runs, and the screenshots, and closes every input channel. */
   stop(): Promise<void>;
 }
 
@@ -47,8 +52,16 @@ export interface SimulatorsOptions {
   hostEnv?: Record<string, string>;
   /** How long input waits for the simulator's screen to have a size. */
   inputReadyMs?: number;
+  /** How long `xcode-select` has to answer. */
+  xcodeSelectMs?: number;
   /** Where screenshots go: by default where the Simulator app saves its own, else the Desktop. */
   screenshotFolder?: string;
+  /** Where the screenshots of view-only devices go, for the app to show. */
+  stillsFolder: string;
+  /** Whether this Mac is Intel. Tests say. */
+  intel?: boolean;
+  /** The fallback's times. Tests shorten them. */
+  fallbackMs?: { noFrame?: number; firstFrame?: number; probeEvery?: number; stillEvery?: number };
   log?: (line: string) => void;
 }
 
@@ -56,6 +69,9 @@ const XCRUN = '/usr/bin/xcrun';
 const XCODE_SELECT = '/usr/bin/xcode-select';
 /** What `xcrun` answers with no simctl: only the Command Line Tools, or no developer tools at all. */
 const NO_SIMCTL = /unable to find utility|xcode-select: error|CommandLineTools/;
+/** What `xcode-select -p` answers with no developer folder. */
+const NO_DEVELOPER_FOLDER = /unable to get active developer directory/i;
+const XCODE_SELECT_MS = 5_000;
 const INPUT_READY_MS = 10_000;
 const CONFIG_POLL_MS = 100;
 const DEVICE_HUB_FLAG = 'com.apple.coredevice.dtuhidd.active';
@@ -65,13 +81,13 @@ const SCREENSHOT_MS = 15_000;
 type Change = 'boot' | 'shutdown';
 
 /**
- * Each change: what the device shows while it runs, the state that makes it no-op, and simctl's refusals that mean it
- * is already done (or being done by someone else).
+ * Each change: what the device shows while it runs, the state that makes it no-op, and simctl's refusals: of a device
+ * already in that state, and of one someone else has on its way there.
  */
 const CHANGES = {
-  boot: { to: 'booting', settled: 'booted', already: ['current state: Booted', 'current state: Booting'], timeoutMs: 120_000 },
-  shutdown: { to: 'shutting-down', settled: 'shutdown', already: ['current state: Shutdown', 'current state: Shutting Down'], timeoutMs: 60_000 },
-} as const satisfies Record<Change, { to: SimulatorDeviceState; settled: SimulatorDeviceState; already: readonly string[]; timeoutMs: number }>;
+  boot: { to: 'booting', settled: 'booted', already: 'current state: Booted', underWay: 'current state: Booting', timeoutMs: 120_000 },
+  shutdown: { to: 'shutting-down', settled: 'shutdown', already: 'current state: Shutdown', underWay: 'current state: Shutting Down', timeoutMs: 60_000 },
+} as const satisfies Record<Change, { to: SimulatorDeviceState; settled: SimulatorDeviceState; already: string; underWay: string; timeoutMs: number }>;
 
 /** serve-sim's input frames: a tag byte, then JSON. */
 const INPUT_TAG = { touch: 0x03, button: 0x04, key: 0x06, rotate: 0x07, scroll: 0x0b } as const;
@@ -100,6 +116,7 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
   const platform = options.platform ?? process.platform;
   const log = options.log ?? (() => {});
   const inputReadyMs = options.inputReadyMs ?? INPUT_READY_MS;
+  const xcodeSelectMs = options.xcodeSelectMs ?? XCODE_SELECT_MS;
   const host = createSimulatorHost({ middlewareUrl: options.middlewareUrl ?? serveSimUrl(), env: options.hostEnv, log });
 
   let xcode: SimulatorsState['xcode'] = 'installed';
@@ -120,11 +137,46 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
   const watched = new WeakSet<BoardConnection>();
   const channels = new Map<string, InputChannel>();
   let lastSent = '';
+  const fallback = createSimulatorFallback({
+    folder: options.stillsFolder,
+    intel: options.intel ?? isIntelMac(),
+    startHost: () => {
+      if (holds.size > 0) void host.start();
+    },
+    hostBroken: () => host.state === 'broken',
+    streamUrl: (udid) => hostUrl(udid),
+    isBooted: async (udid) => {
+      const state = await refresh().catch(() => null);
+      return state?.devices.find((each) => each.udid === udid)?.state === 'booted';
+    },
+    takeStill: async (udid, path) => (await simctl(['io', udid, 'screenshot', '--type=jpeg', path], SCREENSHOT_MS)).ok,
+    changed: () => publish(),
+    log,
+    noFrameMs: options.fallbackMs?.noFrame,
+    firstFrameMs: options.fallbackMs?.firstFrame,
+    probeEveryMs: options.fallbackMs?.probeEvery,
+    stillEveryMs: options.fallbackMs?.stillEvery,
+  });
+
+  /** Where the stream host serves a device's screen, or null while it isn't up. */
+  const hostUrl = (udid: string) => (host.state === 'live' && host.port !== null ? `http://127.0.0.1:${host.port}/helper/${udid}/stream.mjpeg` : null);
+
+  const streamOf = (udid: string, viewOnly: SimulatorViewOnly | null): SimulatorStreamState => {
+    if (!holds.has(udid)) return 'off';
+    return viewOnly !== null || host.state === 'broken' ? 'view-only' : host.state;
+  };
+
+  /** Keeps `next` as the devices there are. */
+  const setDevices = (next: SimctlDevice[]) => {
+    devices = next;
+    fallback.listed(new Set(next.filter((device) => device.state === 'booted').map((device) => device.udid)));
+  };
 
   const snapshot = (): SimulatorsState => ({
     xcode,
     devices: devices.map((device): SimulatorDevice => {
-      const stream = holds.has(device.udid) ? host.state : 'off';
+      const viewOnly = fallback.viewOnly(device.udid);
+      const stream = streamOf(device.udid, viewOnly);
       const to = changing.get(device.udid)?.to;
       const state = device.state === 'shutdown' && to === 'booting'
         ? 'booting'
@@ -135,11 +187,17 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
         ...device,
         state,
         stream,
-        streamUrl: stream === 'live' && host.port !== null ? `http://127.0.0.1:${host.port}/helper/${device.udid}/stream.mjpeg` : null,
+        streamUrl: stream === 'live' ? hostUrl(device.udid) : null,
+        viewOnly,
         bootedHere: bootedHere.has(device.udid),
       };
     }),
   });
+
+  const streamNow = (udid: string): SimulatorStream => {
+    const device = snapshot().devices.find((each) => each.udid === udid);
+    return { stream: device?.stream ?? 'off', url: device?.streamUrl ?? null };
+  };
 
   /** Sends `simulators.updated` when anything a client sees has changed; returns the state either way. */
   const publish = (): SimulatorsState => {
@@ -153,6 +211,7 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
   };
 
   host.onChange(() => {
+    fallback.hostChanged();
     // A channel is bound to the host it opened on: one that started again listens on another port.
     for (const [udid, channel] of channels) {
       if (host.state !== 'live' || channel.port !== host.port) {
@@ -165,11 +224,16 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
 
   const simctl = (args: string[], timeoutMs: number) => run(xcrun, ['simctl', ...args], timeoutMs);
 
-  /** Whether Xcode, with its simctl, is installed: never by running `xcrun` where that would offer to install tools. */
+  /**
+   * Whether Xcode, with its simctl, is installed: never by running `xcrun` where that would offer to install tools. Only
+   * a clear answer is a no (no developer folder, or the Command Line Tools'); no answer, or any other failure, throws.
+   */
   const hasXcode = async (): Promise<boolean> => {
     if (platform !== 'darwin') return false;
-    const selected = await run(xcodeSelect, ['-p'], 5_000);
-    return selected.ok && !selected.stdout.includes('/CommandLineTools');
+    const selected = await run(xcodeSelect, ['-p'], xcodeSelectMs);
+    if (selected.ok) return !selected.stdout.includes('/CommandLineTools');
+    if (NO_DEVELOPER_FOLDER.test(selected.stderr)) return false;
+    throw new RpcMethodError(SIMULATOR_ERROR.failed, `xcode-select failed: ${lastLine(selected.stderr)}`);
   };
 
   /**
@@ -182,7 +246,7 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
       if (mine < refreshKept) return publish();
       refreshKept = mine;
       xcode = xcodeNow;
-      devices = next;
+      setDevices(next);
       const booted = new Set(next.filter((device) => device.state === 'booted' || device.state === 'booting').map((device) => device.udid));
       for (const udid of [...deviceHubs.keys()]) if (!booted.has(udid)) deviceHubs.delete(udid);
       for (const udid of [...bootedHere]) if (!booted.has(udid)) bootedHere.delete(udid);
@@ -233,6 +297,7 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
     }
     if (held.size > 0) return;
     holds.delete(udid);
+    fallback.unfollow(udid);
     channels.get(udid)?.close();
     channels.delete(udid);
     if (holds.size === 0) await host.stop();
@@ -245,6 +310,7 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
     const holders = held.get(connection) ?? new Set<string>();
     held.set(connection, holders);
     holders.add(holder);
+    fallback.follow(udid);
     if (!watched.has(connection)) {
       watched.add(connection);
       connection.closed?.addEventListener('abort', () => {
@@ -282,28 +348,50 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
     return done;
   };
 
+  /**
+   * Keeps the state simctl just left a device in, until the next list says more. It counts as a list of its own, so one
+   * that began before the change finished is dropped.
+   */
+  const settle = (udid: string, state: SimulatorDeviceState) => {
+    refreshKept = ++refreshesStarted;
+    deviceHubs.delete(udid);
+    setDevices(devices.map((device) => (device.udid === udid ? { ...device, state, deviceHub: null } : device)));
+  };
+
   const applyChange = async (udid: string, change: Change): Promise<SimulatorsState> => {
-    const { to, settled, already, timeoutMs } = CHANGES[change];
+    const { to, settled, already, underWay, timeoutMs } = CHANGES[change];
     const device = deviceOf(udid, await refresh(udid));
-    if (device.state !== settled) {
+    let reached = device.state === settled;
+    if (!reached) {
       const mark = { to };
       changing.set(udid, mark);
       publish();
-      try {
-        const done = await simctl([change, udid], timeoutMs);
-        if (!done.ok && !already.some((message) => done.stderr.includes(message))) {
-          throw new RpcMethodError(SIMULATOR_ERROR.failed, `simctl ${change} failed: ${lastLine(done.stderr)}`);
-        }
-        if (change === 'boot' && done.ok) bootedHere.add(udid);
-      } finally {
+      const done = await simctl([change, udid], timeoutMs).finally(() => {
         if (changing.get(udid) === mark) changing.delete(udid);
+      });
+      reached = done.ok || done.stderr.includes(already);
+      if (!reached && !done.stderr.includes(underWay)) {
+        // Clients last heard that it was under way. One that ran out of time may be yet, so the devices are listed again.
+        await refresh(udid).catch(publish);
+        throw new RpcMethodError(SIMULATOR_ERROR.failed, `simctl ${change} failed: ${lastLine(done.stderr)}`);
       }
+      if (change === 'boot' && done.ok) bootedHere.add(udid);
+      if (reached) settle(udid, settled);
     }
     if (change === 'shutdown') {
       bootedHere.delete(udid);
       await letGo(udid);
     }
-    return refresh(udid);
+    try {
+      return await refresh(udid);
+    } catch (error) {
+      const state = publish();
+      // Someone else's change, not known to have finished: failing tells the user, who can ask again.
+      if (!reached) throw error;
+      // The device got there, whether or not the devices can be listed after it.
+      log(`simulators: no list after ${change} ${udid}: ${(error as Error).message}`);
+      return state;
+    }
   };
 
   const handlers: RpcHandlers<SimulatorMethods, BoardConnection> = {
@@ -317,11 +405,21 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
       if (device.state !== 'booted') throw new RpcMethodError(SIMULATOR_ERROR.notBooted, `${device.name} isn't booted`);
       hold(udid, connection, holder);
       publish();
-      await host.start();
+      if (fallback.viewOnly(udid) === null) await host.start();
       // Let go of while it started (a release, a shutdown, the connection gone): no screen for it.
       if (!isHeld(udid, connection, holder)) return { stream: 'off', url: null };
-      const streamed = snapshot().devices.find((each) => each.udid === udid);
-      return { stream: streamed?.stream ?? 'off', url: streamed?.streamUrl ?? null };
+      return streamNow(udid);
+    },
+    'simulators.tryLive': async (params) => {
+      const udid = udidParam(params);
+      if (fallback.viewOnly(udid) !== null) {
+        await fallback.tryLive(async () => {
+          await host.stop();
+          // Every screen may have been let go of while it stopped.
+          if (holds.size > 0) await host.start();
+        });
+      }
+      return streamNow(udid);
     },
     'simulators.release': async (params, connection) => {
       await letGo(udidParam(params), connection, holderParam(params));
@@ -371,12 +469,16 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
     handlers,
     async stop() {
       holds.clear();
+      fallback.stop();
       for (const channel of channels.values()) channel.close();
       channels.clear();
       await host.stop();
     },
   };
 }
+
+/** By its processor too: on Apple silicon, a Node run under Rosetta says `x64`, but its processor is "VirtualApple". */
+const isIntelMac = () => process.arch === 'x64' && !(cpus()[0]?.model ?? '').includes('Apple');
 
 /** The devices in `simctl list -j`'s output, booted first, then by name; unavailable ones left out. */
 export function parseSimctlList(json: string): SimctlDevice[] {
@@ -595,10 +697,13 @@ function serveSimUrl(): string {
   }
 }
 
+/** Runs a tool to its end, or for `timeoutMs`. `stderr` says why it failed, even when the tool itself said nothing. */
 function run(file: string, args: string[], timeoutMs: number): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(file, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-      resolve({ ok: error === null, stdout, stderr: stderr || (error?.message ?? '') });
+      // `killed` is set only by the timeout: too much output also ends the tool, but as an error with a code.
+      const reason = error?.killed === true ? `no answer in ${timeoutMs / 1000} seconds` : (error?.message ?? '');
+      resolve({ ok: error === null, stdout, stderr: stderr || reason });
     });
   });
 }

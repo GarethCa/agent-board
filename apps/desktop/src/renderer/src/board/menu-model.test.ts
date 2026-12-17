@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Check } from 'lucide-react';
-import { ZONE_COLORS, type Agent, type ExternalSession, type GateRun, type LibraryPrefab, type ReviewRound, type Shell, type SimulatorDevice, type SimulatorsState, type Zone } from '@agent-board/daemon/protocol';
+import { FIXED_MODELS, ZONE_COLORS, type Agent, type ExternalSession, type GateRun, type LibraryPrefab, type ReviewRound, type Shell, type SimulatorDevice, type SimulatorsState, type Zone } from '@agent-board/daemon/protocol';
+import { refreshHarnessModels } from '../harness-models';
 import { keyText } from '../keys/registry';
 import { runGateShortcut } from '../session/window-keys';
-import { agentMenu, agentTileMenu, popUpAgentMenu, type PopUpAgentMenuInput, menuBarAgentEntries, stateTileMenu, bindEntries, chipMenu, externalMenu, menuIds, newAgentMenu, projectContextMenu, projectMenu, pullRequestEntries, shellMenu, simulatorEntries, tidyMenu, zoneMenu, zoneTabEntries, type ZoneBindingActions, type AgentMenuInput, type AgentTileMenuInput, type ModelEntry, type ProjectContextMenuInput, type ZoneMenuInput, type ShellMenuInput, type TileBoardActions } from './menu-model';
+import { TAB_FOLD_ORDER, agentMenu, agentTileMenu, popUpAgentMenu, type PopUpAgentMenuInput, menuBarAgentEntries, stateTileMenu, bindEntries, chipMenu, externalMenu, menuIds, newAgentMenu, projectContextMenu, projectMenu, pullRequestEntries, shellMenu, simulatorEntries, tidyMenu, zoneMenu, zoneTabEntries, zoneTabRows, type ZoneBindingActions, type AgentMenuInput, type AgentTileMenuInput, type ModelEntry, type ProjectContextMenuInput, type ZoneMenuInput, type ZoneTabChip, type ShellMenuInput, type TileBoardActions } from './menu-model';
 import { galleryAgent } from './TileGallery';
 import type { MenuBarRow } from '../../../shared/menu-bar';
 import { menuBarRows, runRow } from '../keys/menu-bar';
@@ -99,6 +100,23 @@ describe("an agent's menu", () => {
     const actions = spies<AgentMenuInput['actions']>();
     ((row(agentMenu(agentInput(running, { actions })), 'reasoning') as Extract<ModelEntry, { entries: unknown }>).entries as { id?: string; onSelect?(): void }[]).find((entry) => entry.id === 'max')!.onSelect!();
     expect(actions.calls).toEqual([['setEffort', [running.sessionId, 'max']]]);
+  });
+
+  it('offers a Codex agent the levels its own model takes, as Codex lists them', async () => {
+    const codex = { models: [{ name: 'gpt-deep', efforts: ['low', 'max', 'ultra'] }], efforts: ['low'] };
+    const levels = (model: string | null) =>
+      menuIds(agentMenu(agentInput({ ...running, harness: 'codex', model }))).filter((id) => id.startsWith('reasoning/'));
+    const read = async (models: unknown) => {
+      vi.stubGlobal('window', { agentBoard: { agents: { models: async () => models } } });
+      await refreshHarnessModels().finally(() => vi.unstubAllGlobals());
+    };
+    await read({ ...FIXED_MODELS, codex });
+    try {
+      expect(levels('gpt-deep')).toEqual(['reasoning/default', 'reasoning/low', 'reasoning/max', 'reasoning/ultra']);
+      expect(levels(null)).toEqual(['reasoning/default', 'reasoning/low']);
+    } finally {
+      await read(FIXED_MODELS);
+    }
   });
 
   it('gives a running agent a role, its own ticked, a custom one among them', () => {
@@ -260,7 +278,7 @@ describe("an agent's menu in its pop-up: its tab's ⋯, and a lone agent's heade
     expect(rows).not.toContain('interrupt');
     expect(rows).not.toContain('stop');
     expect(rows.indexOf('wake')).toBeLessThan(rows.indexOf('pop-out'));
-    // Wake fresh right under Wake, and once.
+    // Wake in a new conversation right under Wake, and once.
     expect(rows.indexOf('wake-fresh')).toBe(rows.indexOf('wake') + 1);
     expect(rows.filter((id) => id === 'wake-fresh')).toHaveLength(1);
     expect(menuIds(popUpAgentMenu(popUpInput(running)))).not.toContain('wake-fresh');
@@ -386,7 +404,7 @@ describe("an agent tile's menu, grouped", () => {
 
   it('stops a paused agent as it is, and carries an ended one on, with nothing to interrupt or stop', () => {
     expect(sub(agentTileMenu(tileInput(paused)), 'run')).toMatchObject([{ id: 'wake-fresh' }, 'separator', { id: 'stop', hint: 'Close it as it is, no longer paused: its worktree and branch stay' }]);
-    // An ended agent's Wake leads the menu, as a paused one's does: Run has only Wake fresh left for either.
+    // An ended agent's Wake leads the menu, as a paused one's does: Run has only Wake in a new conversation left for either.
     expect(topIds(agentTileMenu(tileInput(ended)))[0]).toBe('wake');
     expect(topIds(agentTileMenu(tileInput(ended)))).not.toContain('wake-fresh');
     expect(menuIds(sub(agentTileMenu(tileInput(ended)), 'run'))).toEqual(['wake-fresh']);
@@ -394,7 +412,7 @@ describe("an agent tile's menu, grouped", () => {
     expect(menuIds(sub(agentTileMenu(tileInput({ ...galleryAgent('rate-limited'), harness: 'claude' })), 'run'))).toContain('continue-on-credits');
   });
 
-  it("has no Run for an ended reviewer, whose round ended with it, so no Wake fresh either", () => {
+  it("has no Run for an ended reviewer, whose round ended with it, so no Wake in a new conversation either", () => {
     const reviewer = { ...ended, reviewOf: 'impl' };
     expect(topIds(agentTileMenu(tileInput(reviewer)))).not.toContain('run');
     expect(menuIds(stateTileMenu(tileInput(reviewer)))).not.toContain('wake-fresh');
@@ -402,7 +420,7 @@ describe("an agent tile's menu, grouped", () => {
     expect(menuIds(agentMenu(agentInput(reviewer)))).not.toContain('wake');
   });
 
-  it('has no Wake fresh for a reviewer in its round on a clock, which a fresh start would end', () => {
+  it('has no Wake in a new conversation for a reviewer in its round on a clock, which a fresh start would end', () => {
     const reviewer = { ...galleryAgent('scheduled'), reviewOf: 'impl', endedAt: null };
     expect(menuIds(agentMenu(agentInput(reviewer)))).toContain('wake-now');
     expect(menuIds(agentMenu(agentInput(reviewer)))).not.toContain('wake-fresh');
@@ -430,7 +448,7 @@ describe("an agent tile's menu, grouped", () => {
     const calls: [string, unknown[]][] = [];
     const actions = { ...tileInput(running).actions, setPinnedExpanded: (...args: unknown[]) => void calls.push(['setPinnedExpanded', args]) };
     const pin = row(sub(agentTileMenu(tileInput(running, { actions })), 'arrange'), 'pin-expanded') as ModelEntry & { onSelect(): void };
-    expect(pin).toMatchObject({ label: 'Pin expanded', hint: 'It stays open where it is, at its size' });
+    expect(pin).toMatchObject({ label: 'Keep open', hint: 'It stays open where it is, at its size' });
     pin.onSelect();
     const unpin = row(sub(agentTileMenu(tileInput({ ...running, pinnedExpanded: true }, { actions })), 'arrange'), 'pin-expanded') as ModelEntry & { onSelect(): void };
     expect(unpin).toMatchObject({ label: 'Unpin', hint: 'Then it can be collapsed, moved and resized' });
@@ -449,7 +467,7 @@ describe("an agent tile's menu, grouped", () => {
     expect(menuIds(sub(agentTileMenu(tileInput(running)), 'arrange'))).not.toContain('follow-rule');
     const calls: [string, unknown[]][] = [];
     const byHand = sub(agentTileMenu(tileInput(running, { board: boardSpies([], { backUnderRule: () => calls.push(['backUnderRule', []]) }) })), 'arrange');
-    expect(row(byHand, 'follow-rule')).toMatchObject({ label: 'Put back under the rule', hint: "The zone's rule lays it out again" });
+    expect(row(byHand, 'follow-rule')).toMatchObject({ label: 'Put back in place', hint: "The zone's rule lays it out again" });
     (row(byHand, 'follow-rule') as { onSelect(): void }).onSelect();
     expect(calls).toEqual([['backUnderRule', []]]);
     expect(menuIds(sub(agentTileMenu(tileInput(ended)), 'arrange'))).not.toContain('move-to-done');
@@ -550,7 +568,7 @@ const placeIds = (kind: string) => [`place-${kind}`, ...['cluster', 'sidebar', '
 const PLACEMENT_IDS = ['placements', ...PLACE_KINDS.flatMap(placeIds).map((id) => `placements/${id}`)];
 
 function zoneInput(zone: Zone, more: Partial<ZoneMenuInput> = {}): ZoneMenuInput {
-  return { zone, folded: [], themeFill: 8, rename: () => {}, actions: spies(), ...more };
+  return { zone, tabRows: [], themeFill: 8, rename: () => {}, actions: spies(), ...more };
 }
 
 describe("a zone's ⋯ menu", () => {
@@ -600,9 +618,9 @@ describe("a zone's ⋯ menu", () => {
     expect(ids).not.toContain('trust-folder');
   });
 
-  it('leads with Clean up, then the chips folded off its tab', () => {
-    const folded: ModelEntry[] = [{ id: 'tab-new-agent', label: 'New agent', onSelect: () => {} }];
-    const entries = zoneMenu(zoneInput(repoZone, { folded }));
+  it('leads with Clean up, then its tab\'s rows', () => {
+    const tabRows: ModelEntry[] = [{ id: 'tab-new-agent', label: 'New agent', onSelect: () => {} }];
+    const entries = zoneMenu(zoneInput(repoZone, { tabRows }));
     expect(menuIds(entries).slice(0, 7)).toEqual(['tidy', 'tab-new-agent', 'crew', 'crew/new-huddle', 'crew/crew-library', 'simulator', 'simulator/simulators-loading']);
     expect(entries[1]).toBe('separator');
     expect(entries[5]).toBe('separator');
@@ -638,9 +656,9 @@ describe("a zone's ⋯ menu", () => {
     ]);
   });
 
-  it('holds only what folded while it clones', () => {
-    const folded: ModelEntry[] = [{ id: 'tab-cancel-clone', label: 'Cancel clone', onSelect: () => {} }];
-    expect(zoneMenu(zoneInput({ ...repoZone, clone: {} as Zone['clone'] }, { folded }))).toEqual(folded);
+  it("holds only its tab's rows while it clones", () => {
+    const tabRows: ModelEntry[] = [{ id: 'tab-cancel-clone', label: 'Cancel clone', onSelect: () => {} }];
+    expect(zoneMenu(zoneInput({ ...repoZone, clone: {} as Zone['clone'] }, { tabRows }))).toEqual(tabRows);
   });
 
   it('fills from the theme until it has a fill of its own', () => {
@@ -670,10 +688,39 @@ describe("a zone's tab chips, folded into ⋯", () => {
     expect(ids(repoZone)).toEqual(['tracker', 'agent', 'shell']);
   });
 
-  it("offers a group's binding and default repo, a tracker's issues, and a clone's Cancel and Tidy", () => {
-    expect(ids({ ...group, defaultRepo: '/code/web' })).toEqual(['default-repo', 'tracker', 'bind', 'agent', 'shell']);
+  it("offers a group's binding, a tracker's issues, and a clone's Cancel and Tidy, with a group's default repo left to ⋯ until it clones", () => {
+    expect(ids({ ...group, defaultRepo: '/code/web' })).toEqual(['tracker', 'bind', 'agent', 'shell']);
+    expect(ids({ ...group, defaultRepo: '/code/web', clone: {} as Zone['clone'] })).toEqual(['default-repo', 'cancel-clone', 'tracker', 'agent', 'shell', 'tidy']);
     expect(ids({ ...repoZone, tracker: { provider: 'github', scope: 'acme/web' } as Zone['tracker'] })).toContain('issue');
     expect(ids({ ...repoZone, clone: {} as Zone['clone'] })).toEqual(['cancel-clone', 'tracker', 'agent', 'shell', 'tidy']);
+  });
+
+  const rows = (zone: Zone, folded: ZoneTabChip[] = []) => menuIds(zoneTabRows(zoneTabEntries(zone, undefined, spies()), new Set(folded))).filter((id) => !id.includes('/'));
+  const tracked = { provider: 'github', scope: 'acme/web' } as Zone['tracker'];
+
+  it('always has a row for each tool the tab hides at rest, folded or not', () => {
+    expect(rows(repoZone)).toEqual(['tab-new-shell', 'tab-tracker']);
+    expect(rows({ ...repoZone, tracker: tracked })).toEqual(['tab-new-shell', 'tab-tracker', 'tab-add-issue']);
+    expect(rows({ ...group, defaultRepo: '/code/web' })).toEqual(['tab-new-shell', 'tab-bind', 'tab-tracker']);
+    expect(rows({ ...repoZone, clone: {} as Zone['clone'] })).toEqual(['tab-new-shell', 'tab-tracker', 'tab-tidy']);
+  });
+
+  it("has a row for what the tab shows at rest, New agent and a clone's Cancel, only once it folds", () => {
+    expect(rows(repoZone, ['fold', 'tidy', 'tracker', 'shell', 'agent'])).toEqual(['tab-new-agent', 'tab-new-shell', 'tab-tracker']);
+    expect(rows({ ...repoZone, clone: {} as Zone['clone'] }, ['agent', 'cancel-clone'])).toEqual(['tab-cancel-clone', 'tab-new-agent', 'tab-new-shell', 'tab-tracker', 'tab-tidy']);
+  });
+
+  it('has no two rows in ⋯ that do the same thing, with every chip folded', () => {
+    for (const zone of [repoZone, { ...repoZone, tracker: tracked }, group, { ...group, defaultRepo: '/code/web' }, { ...group, defaultRepo: '/code/web', clone: {} as Zone['clone'] }]) {
+      const { actions, rename } = recording();
+      const tabRows = zoneTabRows(zoneTabEntries(zone, undefined, actions), new Set(TAB_FOLD_ORDER));
+      // Its own rows, not its submenus': Bind… › a tracker opens the picker Issues does, from a list of what to bind.
+      const done = wiring(zoneMenu({ zone, tabRows, themeFill: 8, rename, actions }), actions.calls)
+        .filter((line) => !line.split(' → ')[0]!.includes('/'))
+        .map((line) => line.split(' → ')[1]);
+      expect(done).toContain(`newShell(#${zone.id})`);
+      expect(done.filter((made, at) => done.indexOf(made) !== at)).toEqual([]);
+    }
   });
 
   it("says why a zone can't start agents", () => {
@@ -768,9 +815,10 @@ describe("a zone's tab menus", () => {
     expect(row(entries, 'describe-crew')).toMatchObject({ label: 'Describe a crew…' });
     expect(row(entries, 'new-agent')).toMatchObject({ label: 'Blank huddle', shortcut: '⏎' });
     expect(entries.filter((entry) => typeof entry === 'object' && 'heading' in entry)).toEqual([{ heading: 'Your prefabs' }, { heading: 'Built in' }]);
-    // Saved in the last day is new; each says how many agents, and the model of the one your prompt starts.
-    expect(row(entries, 'crew-Reviewer')).toMatchObject({ badge: 'new', hint: '2 · claude', aside: { label: 'Change Reviewer' } });
-    expect(row(entries, 'crew-Builder')).toMatchObject({ hint: '1 · opus' });
+    // Saved in the last day is new; each is one line, its count of agents at the end.
+    expect(row(entries, 'crew-Reviewer')).toMatchObject({ badge: 'new', detail: '2 agents', aside: { label: 'Change Reviewer' } });
+    expect(row(entries, 'crew-Builder')).toMatchObject({ detail: '1 agent' });
+    for (const id of ['crew-Reviewer', 'crew-Builder', 'crew-Huddle']) expect(row(entries, id)).not.toHaveProperty('hint');
     expect(row(entries, 'crew-Builder')).not.toHaveProperty('badge');
     expect(row(entries, 'crew-Huddle')).toMatchObject({ aside: { label: 'Duplicate Huddle to change it' } });
     expect(row(entries, 'crew-library')).toMatchObject({ label: 'Crew library…' });
@@ -832,8 +880,7 @@ function fields(entries: readonly ModelEntry[]): unknown[] {
 /** The zone's ⋯ with every chip of its tab folded into it, the most needed first, as the tab folds them. */
 function foldedZoneMenu(zone: Zone): ModelEntry[] {
   const tab = zoneTabEntries(zone, undefined, spies());
-  const order = ['cancel-clone', 'agent', 'shell', 'default-repo', 'bind', 'tracker', 'issue', 'tidy'] as const;
-  return zoneMenu(zoneInput(zone, { folded: order.flatMap((chip) => (tab[chip] === undefined ? [] : [tab[chip]])) }));
+  return zoneMenu(zoneInput(zone, { tabRows: zoneTabRows(tab, new Set(TAB_FOLD_ORDER)) }));
 }
 
 describe("every row's fields", () => {
@@ -1160,7 +1207,7 @@ describe("every row's fields", () => {
         },
         {
           "id": "fold",
-          "label": "Fold to a chip",
+          "label": "Fold",
         },
         {
           "hint": "Start it again in its worktree, carrying on its conversation",
@@ -1168,9 +1215,8 @@ describe("every row's fields", () => {
           "label": "Wake",
         },
         {
-          "hint": "new conversation",
           "id": "wake-fresh",
-          "label": "Wake fresh",
+          "label": "Wake in a new conversation",
         },
         "separator",
         {
@@ -1324,9 +1370,8 @@ describe("every row's fields", () => {
           "label": "Wake",
         },
         {
-          "hint": "new conversation",
           "id": "wake-fresh",
-          "label": "Wake fresh",
+          "label": "Wake in a new conversation",
         },
         "separator",
         {
@@ -1669,7 +1714,7 @@ describe("every row's fields", () => {
         {
           "hint": "Pauses the agents that can pause and lets their terminals go, to free memory. The chip keeps a count and anything that needs you",
           "id": "fold",
-          "label": "Fold to a chip",
+          "label": "Fold",
         },
         {
           "id": "rename",
@@ -1776,11 +1821,6 @@ describe("every row's fields", () => {
           ],
           "id": "simulator",
           "label": "New simulator",
-        },
-        {
-          "hint": "The default repo: new agents here start in it",
-          "id": "tab-default-repo",
-          "label": "web",
         },
         {
           "entries": [
@@ -1913,7 +1953,7 @@ describe("every row's fields", () => {
         {
           "hint": "Pauses the agents that can pause and lets their terminals go, to free memory. The chip keeps a count and anything that needs you",
           "id": "fold",
-          "label": "Fold to a chip",
+          "label": "Fold",
         },
         {
           "id": "rename",
@@ -2400,8 +2440,8 @@ describe("every row's handler", () => {
     const userGroup = { ...group, id: 'g1', defaultRepo: '/code/web', userFolder: true };
     const cloning = { ...repoZone, id: 'c1', clone: {} as Zone['clone'] };
     expect([
-      ...wiring(zoneMenu({ zone: tracked, folded: [], themeFill: 8, rename, actions }), actions.calls),
-      ...wiring(zoneMenu({ zone: userGroup, folded: [], themeFill: 8, rename, actions }), actions.calls),
+      ...wiring(zoneMenu({ zone: tracked, tabRows: [], themeFill: 8, rename, actions }), actions.calls),
+      ...wiring(zoneMenu({ zone: userGroup, tabRows: [], themeFill: 8, rename, actions }), actions.calls),
       ...wiring(tab(tracked), actions.calls),
       ...wiring(tab(userGroup), actions.calls),
       ...wiring(tab(cloning), actions.calls),
@@ -2466,7 +2506,6 @@ describe("every row's handler", () => {
         "tab-add-issue → addIssue(#z1)",
         "tab-new-agent → newAgent(#z1)",
         "tab-new-shell → newShell(#z1)",
-        "tab-default-repo → pickDefaultRepo(#g1)",
         "tab-tracker → pickTracker(#g1)",
         "tab-bind/repo → bind(#g1, "repo")",
         "tab-bind/project → bind(#g1, "project")",
@@ -2518,9 +2557,7 @@ function recording() {
 function classicDoings(zone: Zone): Map<string, Set<string>> {
   const { actions, rename } = recording();
   const tab = zoneTabEntries(zone, undefined, actions);
-  const order = ['cancel-clone', 'agent', 'shell', 'default-repo', 'bind', 'tracker', 'issue', 'tidy'] as const;
-  const folded = order.flatMap((chip) => (tab[chip] === undefined ? [] : [tab[chip]]));
-  return doings([...zoneMenu({ zone, folded, themeFill: 8, rename, actions }), ...(zone.clone === null ? tidyMenu(zone, undefined, actions) : [])], actions.calls);
+  return doings([...zoneMenu({ zone, tabRows: zoneTabRows(tab, new Set(TAB_FOLD_ORDER)), themeFill: 8, rename, actions }), ...(zone.clone === null ? tidyMenu(zone, undefined, actions) : [])], actions.calls);
 }
 
 /** What `menu` does for `zone`'s project, with handlers that remember every call. */
@@ -2573,10 +2610,10 @@ describe('folding a zone from its menus', () => {
     ['the Simplified right-click menu', (zone, actions) => (row(projectContextMenu({ ...projectInput(zone, { actions }), newNote: () => {} }), 'options') as { entries: ModelEntry[] }).entries],
   ];
 
-  it.each(menus)('offers %s Fold to a chip, and nothing to unfold, while it is open', (_name, menu) => {
+  it.each(menus)('offers %s Fold, and nothing to unfold, while it is open', (_name, menu) => {
     const actions = spies<ProjectContextMenuInput['actions']>();
     const entries = menu(repoZone, actions);
-    expect(row(entries, 'fold')).toMatchObject({ label: 'Fold to a chip' });
+    expect(row(entries, 'fold')).toMatchObject({ label: 'Fold' });
     expect(menuIds(entries)).not.toContain('unfold');
     (row(entries, 'fold') as { onSelect(): void }).onSelect();
     expect(actions.calls).toEqual([['fold', [repoZone]]]);
@@ -2592,7 +2629,7 @@ describe('folding a zone from its menus', () => {
     const entries = menu(folded, actions);
     expect(menuIds(entries)).not.toContain('fold');
     expect(row(entries, 'unfold')).toMatchObject({ label: 'Unfold', hint: expect.stringMatching(/stay paused/) });
-    expect(row(entries, 'unfold-wake')).toMatchObject({ label: 'Unfold and wake its agents', hint: expect.stringMatching(/folding paused/) });
+    expect(row(entries, 'unfold-wake')).toMatchObject({ label: 'Unfold and wake agents', hint: expect.stringMatching(/folding paused/) });
     (row(entries, 'unfold') as { onSelect(): void }).onSelect();
     (row(entries, 'unfold-wake') as { onSelect(): void }).onSelect();
     expect(actions.calls).toEqual([
@@ -3043,6 +3080,7 @@ describe('New simulator ▸', () => {
     state,
     stream: 'off',
     streamUrl: null,
+    viewOnly: null,
     deviceHub: null,
     bootedHere: false,
   });

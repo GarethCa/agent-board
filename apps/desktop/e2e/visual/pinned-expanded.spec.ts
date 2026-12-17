@@ -8,7 +8,7 @@ import { SHOT, needsBaselines } from './shared.ts';
 
 test.use({ viewport: null });
 
-// In both designs: the tile menu's Pin expanded, in Arrange (Classic's Board), and the header of a tile pinned
+// In both designs: the tile menu's Keep open, in Arrange (Classic's Board), and the header of a tile pinned
 // expanded, its pin shown on as Unpin, where Collapse was, beside its window buttons as on any tile.
 for (const design of ['classic', 'simplified'] as const) {
   const suffix = design === 'simplified' ? '-simplified' : '';
@@ -29,7 +29,7 @@ for (const design of ['classic', 'simplified'] as const) {
       await tile(window).getByRole('button', { name: 'More', exact: true }).click();
       const menu = window.getByRole('menu').filter({ has: window.getByRole('menuitem', { name: 'Delete agent' }) });
       const group = await openSubmenu(window, design === 'simplified' ? 'Arrange' : 'Board');
-      await expect(group.getByRole('menuitem', { name: /^Pin expanded/ })).toBeVisible();
+      await expect(group.getByRole('menuitem', { name: /^Keep open/ })).toBeVisible();
       await pinRandomText(window);
       const restorePointer = await ignorePointer(window);
       await settle(window);
@@ -40,7 +40,7 @@ for (const design of ['classic', 'simplified'] as const) {
       await expect.soft(window).toHaveScreenshot(`pinned-expanded-menu${suffix}.png`, { ...SHOT, clip });
       await restorePointer();
 
-      await group.getByRole('menuitem', { name: /^Pin expanded/ }).click();
+      await group.getByRole('menuitem', { name: /^Keep open/ }).click();
       const expanded = window.getByTestId('expanded-tile');
       await expect(expanded).toHaveAttribute('data-pinned', 'true');
       await expect(expanded.getByRole('button', { name: 'Unpin' })).toBeVisible();

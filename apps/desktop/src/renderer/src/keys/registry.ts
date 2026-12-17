@@ -145,6 +145,9 @@ export const KEYS = [
   { id: 'window.previousTab', label: "Previous tab of a pop-up's row", section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'control', shift: true, key: 'Tab' }] },
   { id: 'window.backTab', label: 'Back to the tab you came from, in a pop-up', section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', code: 'BracketLeft', text: '[' }] },
   { id: 'window.newTab', label: 'New shell tab', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', code: 'KeyT', text: 'T' }] },
+  { id: 'window.newWhiteboard', label: 'New whiteboard in the huddle', section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'pane', code: 'KeyW', text: 'W' }] },
+  { id: 'window.previousSection', label: 'Previous section of the whiteboard', section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', code: 'BracketLeft', text: '[' }] },
+  { id: 'window.nextSection', label: 'Next section of the whiteboard', section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', code: 'BracketRight', text: ']' }] },
   { id: 'window.closeTab', label: 'Close the tab', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', code: 'KeyW', text: 'W' }] },
   { id: 'window.splitBeside', label: 'Split beside', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', code: 'KeyD', text: 'D' }] },
   {

@@ -3,27 +3,20 @@ import { readFileSync } from 'node:fs';
 import type { Terminal } from '@xterm/xterm';
 import { openTerminal } from './open-terminal';
 
-type Point = [number, number] | undefined;
-
-/** A terminal shaped like xterm 6's, whose render service exists only once it is open, and which is out of view. */
+/** A terminal shaped like xterm 6's, whose render service exists only once it is open, and which is hidden. */
 function hiddenTerminal() {
-  const renderer = { handleSelectionChanged: vi.fn() };
-  const core: { _renderService?: { handleSelectionChanged(start: Point, end: Point, columnSelectMode: boolean): void } } = {};
+  const renderRows = vi.fn();
+  const renderer = { renderRows, _setCellUnderline: vi.fn() };
+  const core: { _renderService?: object } = {};
   const terminal = {
     _core: core,
+    rows: 24,
+    element: { checkVisibility: () => false },
     open: vi.fn(() => {
-      core._renderService = {
-        _isPaused: true,
-        _needsFullRefresh: false,
-        _needsSelectionRefresh: false,
-        _selectionState: { start: undefined as Point, end: undefined as Point, columnSelectMode: false },
-        handleSelectionChanged(start: Point, end: Point, columnSelectMode: boolean) {
-          renderer.handleSelectionChanged(start, end, columnSelectMode);
-        },
-      } as never;
+      core._renderService = { _isPaused: false, _renderer: { value: renderer }, setRenderer: vi.fn(), refreshRows: vi.fn() };
     }),
   };
-  return { terminal: terminal as unknown as Terminal, core, renderer };
+  return { terminal: terminal as unknown as Terminal, renderer, renderRows };
 }
 
 describe('openTerminal', () => {
@@ -36,14 +29,14 @@ describe('openTerminal', () => {
     vi.restoreAllMocks();
   });
 
-  // The slow path this guards: a terminal hidden under an agent's chat view redrew every row each time it scrolled.
-  it('holds a hidden terminal from redrawing its selection as it scrolls', () => {
-    const { terminal, core, renderer } = hiddenTerminal();
+  // The slow path this guards: a terminal in a tab behind another measured every cell again at each redraw.
+  it('holds a hidden terminal from redrawing its rows', () => {
+    const { terminal, renderer, renderRows } = hiddenTerminal();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     openTerminal(terminal, {} as HTMLElement);
-    for (let index = 0; index < 100; index++) core._renderService!.handleSelectionChanged(undefined, undefined, false);
-    expect(renderer.handleSelectionChanged).not.toHaveBeenCalled();
-    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('paused-selection'));
+    renderer.renderRows(0, 23);
+    expect(renderRows).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('hidden-redraw'));
     warn.mockRestore();
   });
 

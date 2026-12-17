@@ -16,7 +16,8 @@ import {
   type HuddleChatKind,
   DEFAULT_HUDDLE_CHAT_KIND,
 } from '@agent-board/daemon/protocol';
-import { EFFORT_LABELS, MODELS } from '../board/AgentSetup';
+import { EFFORT_LABELS } from '../board/AgentSetup';
+import { modelNames, useHarnessModels } from '../harness-models';
 import { Button, Dialog, ErrorText, Field, Hint, IconButton, Input, Segmented, Select, Textarea } from '../ui';
 import { useAction } from '../use-action';
 import { PrefabIcon, RoleIcon } from './icons';
@@ -371,8 +372,8 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 /** The picked member: its name, role, harness and model, reasoning, template (a named role's, on the prompt) and start. */
 function Inspector({ member, draft, onChange, onRemove }: { member: PrefabMember; draft: CrewPrefab; onChange(fields: Partial<PrefabMember>): void; onRemove(): void }) {
   const named = !listedRole(member.role);
-  const models = [...MODELS[member.harness], ...(member.model !== null && !MODELS[member.harness].includes(member.model) ? [member.model] : [])];
-  const efforts = effortsFor(member.harness);
+  const models = useHarnessModels();
+  const efforts = effortsFor(models, member.harness, member.model);
   const first = promptMember(draft);
   const ledBy = first !== undefined && first !== member && isOrchestratorRole(first.role);
   // Its other start is by the lead, under an orchestrator on the prompt; else after a hand-off. Its own is always offered.
@@ -420,13 +421,13 @@ function Inspector({ member, draft, onChange, onRemove }: { member: PrefabMember
             value={modelChoice(member.harness, member.model)}
             onChange={(event) => {
               const { harness, model } = readModelChoice(event.target.value);
-              onChange({ harness, model, effort: effortOn(harness, member.effort) });
+              onChange({ harness, model, effort: effortOn(models, harness, model, member.effort) });
             }}
           >
             {(['claude', 'codex'] as const).map((harness) => (
               <optgroup key={harness} label={HARNESS_LABELS[harness]}>
                 <option value={modelChoice(harness, null)}>{HARNESS_LABELS[harness]} · its default</option>
-                {[...MODELS[harness], ...(harness === member.harness ? models.filter((model) => !MODELS[harness].includes(model)) : [])].map((model) => (
+                {modelNames(models, harness, harness === member.harness ? member.model : null).map((model) => (
                   <option key={model} value={modelChoice(harness, model)}>
                     {HARNESS_LABELS[harness]} · {model}
                   </option>

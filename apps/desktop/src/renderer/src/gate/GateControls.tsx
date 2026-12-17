@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent } from 'react';
-import { Check, ChevronDown, CircleDashed, GitMerge, Info, Play, X } from 'lucide-react';
+import { Ban, Check, ChevronDown, CircleDashed, GitMerge, Info, Shield, X } from 'lucide-react';
 import type { Agent, GateCleanup, PullRequestDetails, PullRequestRef } from '@agent-board/daemon/protocol';
 import {
   ALL_CLEANUP,
@@ -21,6 +21,7 @@ import { gateSurfaceOf } from '../session/tabs';
 import { usePullRequest } from '../session/use-pull-request';
 import { runGateShortcut } from '../session/window-keys';
 import { Button, Checkbox, Chip, Popover, useToast } from '../ui';
+import { gateIcon } from './gate-icon';
 import { mergedText } from './gate-view';
 import { useGateRun } from './GatesProvider';
 import { useGateStatus } from './use-gate-status';
@@ -72,13 +73,17 @@ export function GateControls({ agent, visible }: { agent: Agent; visible: boolea
 
   if (status === undefined) return null;
   const gatedZone = status.command !== null;
+  const BadgeIcon = gateIcon(run);
   // In the repo's own checkout, an agent never opens or merges a pull request: nothing here may reach its branch. In
   // its group's own folder there is no repo at all.
   if (inRepoCheckout(agent) || agent.plainFolder) {
     return (
       <span className="gate-controls" role="group" aria-label="Merge gate">
         <Button size="sm" variant="ghost" disabled tooltip={agent.plainFolder ? noRepoWhy(agent.name) : inCheckoutWhy(agent.name)} data-testid="header-no-merge">
-          No PR or merge
+          <span className="gate-header-icon">
+            <Ban />
+          </span>
+          <span className="gate-header-word">No PR or merge</span>
         </Button>
       </span>
     );
@@ -86,21 +91,23 @@ export function GateControls({ agent, visible }: { agent: Agent; visible: boolea
   return (
     <span className="gate-controls" role="group" aria-label="Merge gate">
       {run !== undefined && run.status !== 'stopped' ? (
-        <Chip className="gate-header-badge" data-status={run.status} data-testid="header-gate" title="Open its Gate tab" onClick={openGateTab}>
-          {gateBadge(run)}
+        <Chip className="gate-header-badge" data-status={run.status} data-testid="header-gate" title={`${gateBadge(run)}: open its Gate tab`} onClick={openGateTab}>
+          <span className="gate-header-icon"><BadgeIcon /></span>
+          <span className="gate-header-word">{gateBadge(run)}</span>
         </Chip>
       ) : (
         gatedZone && (
           <Button
             size="sm"
             variant="ghost"
-            icon={<Play />}
+            // A shield, not Wake's ▶: folded to icons, the two can stand side by side.
+            icon={<Shield />}
             disabled={busy}
             onClick={runGate}
             tooltip={`Run ${status.command} in its worktree (${runGateShortcut()})`}
             data-testid="header-run-gate"
           >
-            Run gate
+            <span className="agent-popup-work-word">Run gate</span>
           </Button>
         )
       )}
@@ -154,8 +161,8 @@ function PullRequestControls({
             />
           }
         >
-          <Button size="sm" icon={<Check />} data-testid="header-approve">
-            Approve
+          <Button size="sm" icon={<Check />} title={`Approve #${number}`} data-testid="header-approve">
+            <span className="agent-popup-work-word">Approve</span>
           </Button>
         </Popover>
       </>
@@ -174,8 +181,8 @@ function PullRequestControls({
         }}
         content={<MergePopover agent={agent} details={details} error={read.error} busy={read.busy} gatedZone={gatedZone} onDone={() => setOpen(false)} />}
       >
-        <Button size="sm" icon={<GitMerge />} trailingIcon={<ChevronDown />} data-testid="header-merge">
-          Merge
+        <Button size="sm" className="gate-header-merge" icon={<GitMerge />} trailingIcon={<ChevronDown />} title={`Merge #${number}`} data-testid="header-merge">
+          <span className="agent-popup-work-word">Merge</span>
         </Button>
       </Popover>
     </>

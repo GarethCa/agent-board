@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { roleLabel, shortIssueId, TRACKER_PROVIDERS, type Agent, type GateRun, type NeedsYouShows, type PageBlock, type PageIcon, type PageLink, type PageTone, type PullRequest } from '@agent-board/daemon/protocol';
 import { HUMAN_STATUS_LABELS, humanStatus, type HumanStatus } from '@agent-board/daemon/human-status';
 import { shortCommit } from '@agent-board/daemon/gate-rules';
+import { gateIcon } from '../gate/gate-icon';
 import { cronWords } from '@agent-board/daemon/cron';
 import type { Surface } from '@agent-board/daemon/window-layout';
 import {
@@ -33,9 +34,6 @@ import {
   PanelLeftOpen,
   Pin,
   RotateCw,
-  Shield,
-  ShieldCheck,
-  ShieldX,
   StickyNote,
   UsersRound,
   Workflow,
@@ -657,9 +655,6 @@ function PinsBlock({ agent, records, actions }: ShelvesData) {
     </section>
   );
 }
-
-/** A gate's icon by how its run went: a tick only for a pass, a cross only for a failure. */
-const gateIcon = (gate: GateRun | undefined): LucideIcon => (gate?.status === 'passed' ? ShieldCheck : gate?.status === 'failed' ? ShieldX : Shield);
 
 function GateMark({ gate }: { gate: GateRun }) {
   const Icon = gateIcon(gate);

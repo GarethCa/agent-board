@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardItem, LibraryPrefab, Zone, ZoneTracker } from '@agent-board/daemon/protocol';
-import { crewQueues, crewStartBlock, runsAgain, takesQueue, takesTicket, ticketLookupHint, huddleStartBlock } from './start-checks';
+import { crewPlace, crewQueues, crewStartBlock, runsAgain, takesQueue, takesTicket, ticketLookupHint, huddleStartBlock } from './start-checks';
 
 const zone = (fields: Partial<Zone> = {}): Zone => ({ id: 'z1', name: 'web', repoRoot: '/code/web', defaultRepo: null, tracker: null, ...fields }) as Zone;
 const group = zone({ id: 'g1', name: 'Local Banking', repoRoot: null });
@@ -113,5 +113,38 @@ describe('the look-it-up hint', () => {
   it('says nothing with no ticket typed, or with a tracker linked', () => {
     expect(ticketLookupHint([zone()], '')).toBeUndefined();
     expect(ticketLookupHint([zone({ tracker: linear }), group], 'ABC-12')).toBeUndefined();
+  });
+});
+
+describe('where a crew works', () => {
+  const recent = { path: '/code/bank', branch: 'main' };
+  const typed = { recent, picked: undefined, base: undefined, branch: '', takesBranch: true };
+  const withDefault = zone({ id: 'g2', repoRoot: null, defaultRepo: '/code/api' });
+
+  it('is the zone’s own repo, with nothing to pick, in a repo zone', () => {
+    expect(crewPlace(zone(), { ...typed, branch: 'footer' })).toEqual({ repo: undefined, base: '', start: {} });
+  });
+
+  it('starts in a group on the last repo used, from the branch checked out there', () => {
+    expect(crewPlace(group, typed)).toEqual({ repo: '/code/bank', base: 'main', start: { repo: '/code/bank', baseBranch: 'main' } });
+    expect(crewPlace(group, { ...typed, recent: undefined })).toEqual({ repo: undefined, base: '', start: {} });
+  });
+
+  it('starts in a group on its default repo, before the last one used', () => {
+    expect(crewPlace(withDefault, typed)).toEqual({ repo: '/code/api', base: '', start: { repo: '/code/api' } });
+  });
+
+  it('keeps the repo and the branches the user gives', () => {
+    const picked = { path: '/code/web', branch: null };
+    expect(crewPlace(withDefault, { ...typed, picked, base: ' release ', branch: ' footer ' })).toEqual({
+      repo: '/code/web',
+      base: ' release ',
+      start: { repo: '/code/web', baseBranch: 'release', branch: 'footer' },
+    });
+    expect(crewPlace(group, { ...typed, base: '' }).start).toEqual({ repo: '/code/bank' });
+  });
+
+  it('names no branch for a crew whose first agent takes none', () => {
+    expect(crewPlace(group, { ...typed, base: 'release', branch: 'footer', takesBranch: false })).toEqual({ repo: '/code/bank', base: '', start: { repo: '/code/bank' } });
   });
 });

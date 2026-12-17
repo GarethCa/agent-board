@@ -230,6 +230,8 @@ test('the dark theme: a busy board with notes, text, a shape and a flow edge, it
     await expect(sessionWindow(window).getByTestId('chat-live')).toHaveAttribute('data-live', 'done');
     await pinRandomText(window);
     await pinChatTimes(window);
+    // Off the header, which shows the chat's Expand all while the pointer is on it.
+    await window.mouse.move(2, 2);
     await ignorePointer(window);
     await settle(window);
     await expect.soft(window.locator('body')).toHaveScreenshot('dark-chat-view.png', SHOT);
@@ -925,6 +927,10 @@ for (const design of ['classic', 'simplified'] as const) {
         await window.setViewportSize(VIEWPORT);
         await window.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' });
         await pinFonts(window);
+        // A clock with no next run shows the time now on its face. The start of today (UTC), not a fixed date: the lead
+        // starts today, and "started by you" names the weekday of any other day. No later, or a run before that hour
+        // would give the tiles an age.
+        await pinNow(window, new Date(new Date().setUTCHours(0, 0, 0, 0)));
         await pickFolderNext(app, repo);
         await browseForZone(window);
         await spawnAgent(window, 'monorepo', 'Lead two: Fix the flaky test');
@@ -936,8 +942,6 @@ for (const design of ['classic', 'simplified'] as const) {
           const user = { kind: 'user' };
           await client.call('clock.add', { place: { zoneId: zone!.id, x: zone!.x + 400, y: zone!.y + 500 }, data: { prompt: 'Check the nightly build' } });
           await client.call('item.create', { kind: 'queue', zoneId: zone!.id, x: zone!.x + 40, y: zone!.y + 600, width: 330, height: 240, data: { title: 'Release blockers for the spring launch', madeBy: user, audience: 'user', noAgents: false, count: 0 } } as never);
-          // The row goes in the order its items were made, to the millisecond: the to-do list is made after the queue.
-          await new Promise((resolve) => setTimeout(resolve, 5));
           await client.call('item.create', { kind: 'todo', zoneId: zone!.id, x: zone!.x + 500, y: zone!.y + 700, width: 300, height: 196, data: { owner: user, lines: [] } } as never);
           await client.call('zone.update', { id: zone!.id, x: zone!.x, y: zone!.y, width: 720, height: zone!.height });
           await client.call('zone.addUnbound', { name: 'docs', x: zone!.x + 900, y: zone!.y, width: 400, height: 300 });

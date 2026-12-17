@@ -28,15 +28,16 @@ import type { ShellHost } from './shells.ts';
 import { flagLeadOf } from './huddles.ts';
 
 /** The queues' methods, `queues.ts`'s. */
+type WhiteboardBoardMethod = Extract<keyof DaemonMethods, `board.${string}Whiteboard${string}` | 'board.whiteboardHistory'>;
 type QueueMethod = `board.${'new' | 'list' | 'read' | 'change'}${'Queue' | 'Queues'}` | 'board.queueHistory' | 'board.drainQueue';
 
 /**
  * The `board.*` methods here; a question and a plan wait on the user, so `asks.ts` has them, `gate-actions.ts` opening a
- * pull request, `steps.ts` the steps cards, `queues.ts` the queues, and `prefab-drafts.ts` a prefab's draft.
+ * pull request, `steps.ts` the steps cards, `queues.ts` the queues, `whiteboards.ts` the whiteboards, and `prefab-drafts.ts` a prefab's draft.
  */
 type BoardMethods = Pick<
   DaemonMethods,
-  Exclude<Extract<keyof DaemonMethods, `board.${string}`>, 'board.ask' | 'board.presentPlan' | 'board.showDoc' | 'board.openPullRequest' | 'board.newSteps' | 'board.readSteps' | 'board.updateSteps' | QueueMethod | 'board.remind' | 'board.readTodos' | 'board.changeTodo' | 'board.draftPrefab' | 'board.draftIntake' | 'board.setIntake'>
+  Exclude<Extract<keyof DaemonMethods, `board.${string}`>, 'board.ask' | 'board.presentPlan' | 'board.showDoc' | 'board.openPullRequest' | 'board.newSteps' | 'board.readSteps' | 'board.updateSteps' | QueueMethod | 'board.remind' | 'board.readTodos' | 'board.changeTodo' | 'board.draftPrefab' | 'board.draftIntake' | 'board.setIntake' | WhiteboardBoardMethod>
 >;
 
 /**

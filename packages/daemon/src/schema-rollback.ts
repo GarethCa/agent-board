@@ -20,7 +20,8 @@ const KEPT_BACKUPS = 3;
 /**
  * What a migration's first line says about an older daemon opening the database after it: `-- backward-safe: <why>`
  * when it only adds what an older daemon never reads (a table, or a column with a default) and drops, renames and
- * rewrites nothing; `-- not backward-safe: <why>` otherwise. Undefined when the first line says neither, with a reason.
+ * rewrites nothing; `-- not backward-safe: <why>` otherwise. One exception is safe: a column made again under the same
+ * name with its values kept, only to let its CHECK allow more, when an older daemon copes with the new values. Undefined when the first line says neither, with a reason.
  * Only the first line counts, so a later comment can't change it.
  */
 export function backwardSafety(sql: string): 'safe' | 'unsafe' | undefined {

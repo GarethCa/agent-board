@@ -31,6 +31,8 @@ export interface BoardEffects {
   closeAgent(id: string): unknown;
   /** Closes a shell as `shell.delete` does, its tabs with it. */
   closeShell(id: string): unknown;
+  /** Waits until the whiteboards of every closed huddle are on the board. */
+  whiteboardsSettled(): unknown;
   /** Sends each moved row's update. */
   announce(moved: MovedRows): void;
   /** Deletes a flow board's intake flows as `intake.delete` does, each stopping its runs. */
@@ -223,6 +225,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
   );
   const zonesOn = db.prepare('SELECT id FROM zones WHERE board_id = ? ORDER BY rowid');
   const itemsOn = db.prepare('SELECT id FROM board_items WHERE board_id = ? ORDER BY rowid');
+  const whiteboardsOn = db.prepare("SELECT id FROM board_items WHERE board_id = ? AND kind = 'whiteboard' ORDER BY rowid");
   const flowsOn = db.prepare('SELECT id FROM intake_flows WHERE board_id = ? ORDER BY rowid');
   // A huddle's chat before its helpers, and a shell tile before its tabs: each takes the others with it.
   const agentsOn = db.prepare('SELECT session_id AS id FROM agents WHERE board_id = ? ORDER BY (huddle IS NOT NULL AND huddle <> session_id), rowid');
@@ -646,7 +649,11 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     const ids = (kind: keyof typeof looseOn) => (looseOn[kind].all(from.id) as { id: string }[]).map((row) => row.id);
     const asked = { zones: ids('zones'), agents: ids('agents'), shells: ids('shells'), items: ids('items') };
     if (Object.values(asked).every((each) => each.length === 0)) return;
-    const { undo } = moveToBoard({ to, ...asked, prune: true });
+    moveForGood({ to, ...asked, prune: true });
+  };
+  /** A move off a board that is going, so with no undo. */
+  const moveForGood = (params: { to: string; prune: true } & Partial<MovedRows>) => {
+    const { undo } = moveToBoard(params);
     if (undo !== null) undos.delete(undo);
   };
   /** Closes every agent and shell on the board, as the user's own close keeping the worktree does, one at a time. */
@@ -654,6 +661,20 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     // One may already have gone with another: a helper with its chat, a tab with its owner.
     for (const { id: agent } of agentsOn.all(id) as { id: string }[]) if (agentOn.get(agent, id) !== undefined) await effects.closeAgent(agent);
     for (const { id: shell } of shellsOn.all(id) as { id: string }[]) if (shellOn.get(shell, id) !== undefined) await effects.closeShell(shell);
+  };
+  /**
+   * Closes everything on `board`, which is about to go. A whiteboard that was only a closed huddle's tab lands on the
+   * board as its huddle goes, and is moved on to the board used last, as nothing on one is lost with its huddle.
+   */
+  const closeKeepingWhiteboards = async (board: Board) => {
+    const whiteboards = () => (whiteboardsOn.all(board.id) as { id: string }[]).map((row) => row.id);
+    const own = new Set(whiteboards());
+    await closeEverything(board.id);
+    await effects.whiteboardsSettled();
+    const items = whiteboards().filter((id) => !own.has(id));
+    if (items.length === 0) return;
+    const to = lastUsedBoard(list().filter((each) => each.kind === 'board'), board.id)!.id;
+    moveForGood({ to, items, prune: true });
   };
   /** An undoable delete: the board hidden now, and removed once its undo has run out. */
   const hide = (board: Board): DeleteBoardResult => {
@@ -827,7 +848,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
         if (moveTo === board.id) throw invalidParams(`what is on ${board.name} can't move to ${board.name}`);
         const target = moveTo === undefined ? undefined : boardOfZones(get(moveTo)).id;
         if (target !== undefined) moveEverything(board, target);
-        else if (closing) await closeEverything(board.id);
+        else if (closing) await closeKeepingWhiteboards(board);
         else checkEmpty(board, false);
         if (undoable) return hide(board);
         // Moved, the shown board's things are on the target: the app follows them there.

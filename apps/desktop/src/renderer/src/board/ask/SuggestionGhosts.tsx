@@ -1,10 +1,11 @@
 import { createContext, Fragment, memo, useCallback, useContext, useMemo, type CSSProperties } from 'react';
-import { useStore, ViewportPortal, type ReactFlowState } from '@xyflow/react';
+import { useStore, type ReactFlowState } from '@xyflow/react';
 import { Check, X } from 'lucide-react';
 import { DEFAULT_CONNECTOR_LOOK, type BoardItem, type Connector, type ConnectorEndType, type SuggestedEdit, type UpdateItemParams } from '@agent-board/daemon/protocol';
 import type { Rect } from '../../geometry';
 import { nodeIdOf } from '../connectors/endpoints';
 import { agentNoteData } from '../items/agent-note';
+import { CanvasLayer } from '../items/CanvasLayer';
 import { boundsOnBoard, isItemNode, placeOnBoard, UNSAVED_BOARD } from '../items/items';
 import { ShapeParts } from '../items/shapes/ShapeArt';
 import { newShapeData } from '../items/text-style';
@@ -105,7 +106,7 @@ export const SuggestionGhosts = memo(function SuggestionGhosts() {
   const { accept, dismiss } = useSuggestionActions();
   if (shown.length === 0) return null;
   return (
-    <ViewportPortal>
+    <CanvasLayer>
       <div className="suggestion-ghosts" data-testid="suggestion-ghosts" style={{ '--zoom': zoom } as CSSProperties}>
         <svg className="suggestion-ghost-lines" aria-hidden>
           <defs>
@@ -158,6 +159,6 @@ export const SuggestionGhosts = memo(function SuggestionGhosts() {
           );
         })}
       </div>
-    </ViewportPortal>
+    </CanvasLayer>
   );
 });

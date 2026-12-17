@@ -12,9 +12,9 @@ const dir = process.env.FAKE_SERVE_SIM_DIR ?? '';
 const log = (file: string, entry: unknown) => appendFileSync(join(dir, file), `${JSON.stringify(entry)}\n`);
 
 /** The screen size a device's `config` reports: 0×0 until the test writes one, as for a device still starting. */
-function screenOf(udid: string): { width: number; height: number; orientation?: string } {
+function screenOf(udid: string): { width: number; height: number; orientation?: string; silent?: boolean } {
   try {
-    const screens = JSON.parse(readFileSync(join(dir, 'screen.json'), 'utf8')) as Record<string, { width: number; height: number }>;
+    const screens = JSON.parse(readFileSync(join(dir, 'screen.json'), 'utf8')) as Record<string, { width: number; height: number; silent?: boolean }>;
     return screens[udid] ?? { width: 0, height: 0 };
   } catch {
     return { width: 0, height: 0 };
@@ -69,6 +69,10 @@ export function simMiddleware(options: { basePath?: string; proxyHelpers?: boole
       if (screen.width === 0) {
         res.writeHead(503);
         res.end();
+      } else if (screen.silent === true) {
+        // Open, with no frame: the real one's capture has stopped.
+        res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace; boundary=frame' });
+        res.flushHeaders();
       } else {
         res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace; boundary=frame' });
         const frame = picture(screen.width, screen.height);

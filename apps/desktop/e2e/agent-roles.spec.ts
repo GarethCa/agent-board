@@ -5,7 +5,7 @@ import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, launch, openSubmenu, pickInChip, screen, spawnAgent, tile, tileGroup, TURN_MS, zoneNamed } from './agent-helpers.ts';
+import { agents, checkoutChip, launch, openSubmenu, pickCheckout, pickInChip, screen, spawnAgent, tile, tileGroup, TURN_MS, zoneNamed } from './agent-helpers.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { showTileParts } from './settings-helpers.ts';
@@ -39,7 +39,7 @@ test('a zone’s role template starts a reviewer on a detached checkout of the b
     await zone.getByRole('button', { name: 'New agent' }).click();
     const form = window.getByRole('dialog', { name: 'New agent' });
     await pickInChip(form, 'Model', 'Opus');
-    await expect(form.getByRole('button', { name: /^Model:/ })).toHaveText('Opus');
+    await expect(form.getByRole('button', { name: /^Agent and model:/ })).toHaveText('Claude · Opus');
     await pickInChip(form, 'Model', 'Other…');
     await form.getByRole('textbox', { name: 'Model id' }).fill('claude-opus-5-5');
     await form.getByLabel('Task').fill('Build it');
@@ -56,8 +56,7 @@ test('a zone’s role template starts a reviewer on a detached checkout of the b
     await zone.getByRole('button', { name: 'New agent' }).click();
     await form.getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Plain agent' }).click();
     await pickInChip(form, 'Role', 'Reviewer');
-    await expect(form.getByRole('combobox', { name: 'Reviews' })).toHaveValue(implementer!.sessionId);
-    await expect(form.getByRole('combobox', { name: 'Reviews' }).locator('option:checked')).toHaveText(`Build it · ${implementer!.branch}`);
+    await expect(form.getByRole('button', { name: /^Reviews/ })).toHaveText(`Reviews Build it · ${implementer!.branch}`);
     await expect(form).toContainText("Uses monorepo's Reviewer template.");
     await form.getByRole('button', { name: 'Start' }).click();
     await expect(form).toBeHidden();
@@ -217,10 +216,10 @@ test('the Orchestrator role in New agent adds a Checkout row and fills the task 
     const zone = zoneNamed(window, 'monorepo');
     await zone.getByRole('button', { name: 'New agent' }).click();
     const form = window.getByRole('dialog', { name: 'New agent' });
-    await expect(form.getByRole('group', { name: 'Checkout' })).toHaveCount(0);
+    await expect(checkoutChip(form)).toHaveCount(0);
 
     await pickInChip(form, 'Role', 'Orchestrator');
-    await expect(form.getByRole('group', { name: 'Checkout' }).getByRole('button', { name: 'Main checkout' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(checkoutChip(form)).toHaveText('In the main checkout');
     await expect(form.getByLabel('Task')).toHaveValue(/Orchestrate this zone/);
     await form.getByRole('button', { name: 'Start' }).click();
     await expect(form).toBeHidden();
@@ -235,7 +234,7 @@ test('the Orchestrator role in New agent adds a Checkout row and fills the task 
     // The worktree option still gives it a worktree of its own.
     await zone.getByRole('button', { name: 'New agent' }).click();
     await pickInChip(form, 'Role', 'Orchestrator');
-    await form.getByRole('group', { name: 'Checkout' }).getByRole('button', { name: 'New worktree' }).click();
+    await pickCheckout(form, 'In a new worktree');
     await form.getByRole('button', { name: 'Start' }).click();
     await expect.poll(async () => (await agents(window)).length).toBe(2);
     expect((await agents(window))[1]).toMatchObject({ roleName: 'orchestrator', ownsWorktree: true });
@@ -263,7 +262,7 @@ test('an orchestrator in a dirty or off-branch main checkout warns in New agent 
     };
 
     const clean = await open();
-    await expect(clean.getByRole('group', { name: 'Checkout' })).toBeVisible();
+    await expect(checkoutChip(clean)).toBeVisible();
     await expect(clean.getByTestId('checkout-warning')).toHaveCount(0);
     await clean.getByRole('button', { name: 'Cancel' }).click();
 
@@ -271,9 +270,9 @@ test('an orchestrator in a dirty or off-branch main checkout warns in New agent 
     const dirty = await open();
     await expect(dirty.getByTestId('checkout-warning')).toHaveText('main checkout has uncommitted changes');
     // The worktree option has no main checkout to warn about.
-    await dirty.getByRole('group', { name: 'Checkout' }).getByRole('button', { name: 'New worktree' }).click();
+    await pickCheckout(dirty, 'In a new worktree');
     await expect(dirty.getByTestId('checkout-warning')).toHaveCount(0);
-    await dirty.getByRole('group', { name: 'Checkout' }).getByRole('button', { name: 'Main checkout' }).click();
+    await pickCheckout(dirty, 'In the main checkout');
     await dirty.getByRole('button', { name: 'Start' }).click();
     await expect(dirty).toBeHidden();
     await expect(tile(window).getByTestId('checkout-warning')).toHaveText('main checkout has uncommitted changes');

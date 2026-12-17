@@ -62,7 +62,7 @@ for (const design of DESIGNS) {
       await expect(zone).toHaveAttribute('data-folded', 'true');
       await expect.poll(async () => (await agents(window))[0]?.state).toBe('hibernated');
       await zone.getByRole('button', { name: /^(Zone|Project) options$/ }).click();
-      await window.getByRole('menuitem', { name: /^Unfold and wake its agents/ }).click();
+      await window.getByRole('menuitem', { name: /^Unfold and wake agents/ }).click();
       await expect(zone).not.toHaveAttribute('data-folded', 'true');
       await expect.poll(async () => (await agents(window))[0]?.state, { timeout: TURN_MS }).not.toBe('hibernated');
     } finally {

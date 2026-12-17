@@ -1,10 +1,11 @@
 import { memo, useContext, useMemo, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
-import { NodeResizer, NodeToolbar, Position, type NodeProps } from '@xyflow/react';
+import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
 import { MAX_STICKY_TEXT, STICKY_COLORS, type StickyData } from '@agent-board/daemon/protocol';
 import { Trash2 } from 'lucide-react';
 import { stickyPaint } from '../../board-colors';
 import { token, tokenNumber } from '../../theme';
 import { IconButton, Kbd, Swatch } from '../../ui';
+import { ItemResizer } from './ItemHandles';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 import { useDraftText } from './useDraftText';
 import { fitFontSize, parseMarkdown, plainText, type FontFit, type Inline, type MeasureText } from './sticky-text';
@@ -108,7 +109,7 @@ export const StickyNode = memo(function StickyNode({ id, data, selected: picked,
         if (!editing) startEditing();
       }}
     >
-      <NodeResizer
+      <ItemResizer
         isVisible={selected && !editing}
         color="var(--sticky-resizer)"
         minWidth={MIN_STICKY_SIZE}

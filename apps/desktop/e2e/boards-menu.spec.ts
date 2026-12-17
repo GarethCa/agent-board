@@ -197,7 +197,7 @@ test("New board asks for a name first and Esc makes nothing; the default repo se
 
     // New agent on bare board starts in the board's repo, tagged so.
     await placeWithTool(window, 'New agent');
-    const field = newAgent.getByRole('group', { name: 'Repo' });
+    const field = newAgent.getByRole('button', { name: /^Repo:/ });
     await expect(field).toContainText('monorepo');
     await expect(field).toContainText('board default');
     await newAgent.getByRole('button', { name: 'Cancel' }).click();
@@ -216,8 +216,8 @@ test("New board asks for a name first and Esc makes nothing; the default repo se
 
     // With no default, New agent asks: nothing is tagged the board's.
     await placeWithTool(window, 'New agent');
-    await expect(newAgent.getByRole('group', { name: 'Repo' })).toBeVisible();
-    await expect(newAgent.getByRole('group', { name: 'Repo' })).not.toContainText('board default');
+    await expect(newAgent.getByRole('button', { name: /^Repo:/ })).toBeVisible();
+    await expect(newAgent.getByRole('button', { name: /^Repo:/ })).not.toContainText('board default');
     await newAgent.getByRole('button', { name: 'Cancel' }).click();
   } finally {
     await app.close();

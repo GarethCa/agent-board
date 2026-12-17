@@ -33,7 +33,7 @@ export function PullRequestChip({ pr, pushed = false, open, foldRank }: { pr: Pu
       onClick={open}
       onDoubleClick={stopPropagation}
     >
-      #{pr.number}
+      <span className="hybrid-tile-badge-text">#{pr.number}</span>
       {pr.checks !== 'none' && <span className="hybrid-tile-pr-checks">{CHECK_MARKS[pr.checks]}</span>}
     </Chip>
   );

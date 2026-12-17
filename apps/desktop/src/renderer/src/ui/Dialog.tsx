@@ -1,4 +1,5 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { CloseButton } from './Button';
 
@@ -26,6 +27,8 @@ interface DialogProps {
   role?: 'dialog' | 'alertdialog';
   /** Makes the dialog a form: Enter in a field submits it, through the footer's submit button. */
   onSubmit?(event: FormEvent<HTMLFormElement>): void;
+  /** ⌘↵ (or Ctrl+↵) submits the form from anywhere in it, the cards and menus opened from it too. */
+  submitKey?: boolean;
   /** Drawn open in place, not over the page: for the component gallery. */
   inline?: boolean;
   /** Wider, for a footer of three actions, kept on one row: a button whose label is long gives way with an ellipsis. */
@@ -39,7 +42,7 @@ interface DialogProps {
  * hand-over to Add zone), which keeps it; Esc closes it. It opens on the body's first field (or the one
  * marked autoFocus), else on the footer's last button, the primary action; an alertdialog on its first, the safe answer.
  */
-export function Dialog({ title, headEnd, onClose, footer, footerStart, children, role = 'dialog', onSubmit, inline = false, wide = false, ...rest }: DialogProps) {
+export function Dialog({ title, headEnd, onClose, footer, footerStart, children, role = 'dialog', onSubmit, submitKey = false, inline = false, wide = false, ...rest }: DialogProps) {
   const alert = role === 'alertdialog';
   // Its parent opens it by mounting it, so Radix has no trigger to give focus back to: this is that trigger.
   const [opener] = useState(() => openerOf(document.activeElement));
@@ -72,7 +75,11 @@ export function Dialog({ title, headEnd, onClose, footer, footerStart, children,
     // The dialog's text is the title and body; no separate description is wired.
     'aria-describedby': undefined,
   };
-  const body = onSubmit === undefined ? <div {...props}>{card}</div> : <form {...props} onSubmit={onSubmit}>{card}</form>;
+  const body = onSubmit === undefined ? <div {...props}>{card}</div> : (
+    <form {...props} onSubmit={onSubmit} onKeyDownCapture={submitKey ? submitOnKey : undefined}>
+      {card}
+    </form>
+  );
 
   if (inline) {
     // Radix's Title needs a Root; a non-modal, always-open one draws the card where it stands, with no portal or trap.
@@ -113,6 +120,8 @@ export function Dialog({ title, headEnd, onClose, footer, footerStart, children,
             // would slide the board out from under its own view.
             if (opener?.isConnected) opener.focus({ preventScroll: true });
           }}
+          // Radix hears Esc before the field it is pressed in does, so a field with an Esc of its own says so.
+          onEscapeKeyDown={(event) => event.target instanceof Element && event.target.matches('[data-own-escape]') && event.preventDefault()}
           // An alertdialog wants an answer; and a click on a toast (a Retry raised meanwhile) never throws the dialog away.
           onPointerDownOutside={(event) => (alert || onToast(event.target)) && event.preventDefault()}
           onInteractOutside={(event) => (alert || onToast(event.target)) && event.preventDefault()}
@@ -122,6 +131,20 @@ export function Dialog({ title, headEnd, onClose, footer, footerStart, children,
       </RadixDialog.Portal>
     </RadixDialog.Root>
   );
+}
+
+/**
+ * ⌘↵ in a form. It is heard on the way down to the control, so that a button or a menu doesn't take it as its own ↵,
+ * and a card opened over the dialog, which keeps its keys from the board, still passes it on.
+ */
+function submitOnKey(event: KeyboardEvent<HTMLFormElement>) {
+  if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const form = event.currentTarget;
+  // A field that keeps what is typed only as it is left (a typed model id) keeps it first.
+  if (event.target instanceof HTMLElement && event.target.matches('[data-own-escape]')) flushSync(() => (event.target as HTMLElement).blur());
+  form.requestSubmit();
 }
 
 /**

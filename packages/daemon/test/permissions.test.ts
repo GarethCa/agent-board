@@ -234,6 +234,62 @@ describe('permission holds', () => {
     expect(permissions.prompts('s1')).toEqual([]);
   });
 
+  describe('of a harness whose terminal waits on the hook, held until it is answered', () => {
+    const held = (fields: Record<string, unknown> = {}, signal = open()) => {
+      const { permissions, changed } = holds();
+      const reply = permissions.hold('s1', request(fields), signal, false, true);
+      return { permissions, changed, reply, id: permissions.prompts('s1')[0]!.id };
+    };
+
+    it('says so, and takes an allow or a deny long after the short hold is over', async () => {
+      for (const behavior of ['allow', 'deny'] as const) {
+        const { permissions, reply, id } = held();
+        expect(permissions.prompts('s1')[0]).toMatchObject({ asksInTerminal: false, untilAnswered: true, heldUntil: new Date(Date.now() + ASKING_HOLD_MS).toISOString() });
+        await vi.advanceTimersByTimeAsync(ASKING_HOLD_MS - 1);
+        expect(await settled(reply)).toBeUndefined();
+        expect(permissions.decide('s1', id, { behavior })).toBe(true);
+        expect(await reply).toEqual(permissionReply({ behavior }));
+        expect(permissions.prompts('s1')).toEqual([]);
+      }
+    });
+
+    it('gives no decision once its hold times out, so the terminal asks, and takes none after', async () => {
+      const { permissions, reply, id } = held();
+      await vi.advanceTimersByTimeAsync(ASKING_HOLD_MS);
+      expect(await settled(reply)).toEqual({ value: undefined });
+      expect(permissions.prompts('s1')).toMatchObject([{ heldUntil: null }]);
+      expect(permissions.decide('s1', id, { behavior: 'allow' })).toBe(false);
+    });
+
+    it('gives no decision when the harness hangs up, its session ends or the daemon stops', async () => {
+      const hangUp = new AbortController();
+      const ends: [ReturnType<typeof held>, (permissions: ReturnType<typeof holds>['permissions']) => void][] = [
+        [held({}, hangUp.signal), () => hangUp.abort()],
+        [held(), (permissions) => permissions.drop('s1')],
+        [held(), (permissions) => permissions.close()],
+      ];
+      for (const [{ permissions, reply, id }, end] of ends) {
+        end(permissions);
+        expect(await settled(reply)).toEqual({ value: undefined });
+        expect(permissions.decide('s1', id, { behavior: 'allow' })).toBe(false);
+      }
+    });
+
+    it('keeps the first answer when it is answered twice', async () => {
+      const { permissions, reply, id } = held();
+      expect(permissions.decide('s1', id, { behavior: 'deny' })).toBe(true);
+      expect(permissions.decide('s1', id, { behavior: 'allow' })).toBe(false);
+      expect(await reply).toEqual(permissionReply({ behavior: 'deny' }));
+    });
+
+    it('lets the terminal ask at once when the user asks to answer there', async () => {
+      const { permissions, reply, id } = held();
+      expect(permissions.release('s1', id)).toBe(true);
+      expect(await settled(reply)).toEqual({ value: undefined });
+      expect(permissions.prompts('s1')).toMatchObject([{ id, heldUntil: null }]);
+    });
+  });
+
   it('stops holding when the harness hangs up', async () => {
     const { permissions, changed } = holds();
     const abort = new AbortController();

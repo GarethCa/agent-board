@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type MouseEvent
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { SessionWindows } from '../../windows/session-windows';
 import { Expand, Hammer } from 'lucide-react';
+import { isOpenPullRequest } from '@agent-board/daemon/gate-rules';
 import { chatBuilds } from '@agent-board/daemon/huddles';
 import { useReviewTabAsked, useReviewTabRequests } from '../../review/review-tab';
 import { gated } from '../../gate/gate-view';
@@ -10,14 +11,16 @@ import { gateSurfaceOf } from '../../session/tabs';
 import { errorMessage } from '../../../../shared/errors';
 import { showsShelves } from '../../session/agent-sidebar';
 import { SessionBody, type PaneRow, type WindowContent } from '../../session/SessionBody';
+import { ChatControls, type ChatHead } from '../../session/ChatControls';
 import { useOpeningView } from '../../session/conversation-as';
 import type { AttachState } from '../../session/TerminalPane';
 import { adoptChatView, popUpViewKey, useSessionView } from '../../session/session-view';
 import { useSidebarCollapsed } from '../../session/use-sidebar-collapsed';
 import { useSimplified } from '../../design';
 import { useNeedsYouShows } from '../../needs-you-setting';
-import { Chip, IconButton, PopOutButton, useToast, type MenuEntry } from '../../ui';
-import { REVIEW_TAB, viewsOpenAtFirst } from '../agent-popup';
+import { Chip, IconButton, IslandSeparator, PopOutButton, useToast, type MenuEntry } from '../../ui';
+import { REVIEW_TAB, viewsOpenAtFirst, whiteboardTab } from '../agent-popup';
+import { useChatRunsShow } from '../view-settings';
 import { rowBesideShelves, soloRow } from '../popup-tab-row';
 import { HuddleBoard, type ExpandedMember } from '../HuddleBoard';
 import { BackToTileButton } from '../BackToTile';
@@ -27,6 +30,8 @@ import { ClickOpensContext, TileActionsContext } from '../tile';
 import { openAgentTile } from '../click-opens';
 import { drawnIn, tileNodeId } from '../tiles';
 import { PopupViewSwitch, SplitButton, PopupPlus, AgentViewHeader } from './AgentViewHeader';
+import { WhiteboardSheet } from '../../whiteboard/WhiteboardSheet';
+import { useHuddleWhiteboards, useWhiteboardAdds } from '../../whiteboard/whiteboards';
 import { PopupPanes } from './AgentViewPanes';
 import { PANEL_ID, AgentViewTabs } from './AgentViewTabs';
 import { type PopUpMenuHooks, AgentViewMenu, HuddleMoreMenu } from './AgentViewMenu';
@@ -37,9 +42,15 @@ import { askedAgain, reviewAsksSeenAtOpen } from './window-asks';
 
 /** Where an open agent is drawn when not in its pop-up over the board: an OS window of its own (popped out), or its expanded tile. */
 export interface AgentViewFrame {
-  /** Its header's own buttons in place of Expand, Pop out and back to its tile: Back to board, say. */
-  buttons: ReactNode;
-  /** Rows its ⋯ adds at its end: Close window. */
+  /** The work its header has besides Stop, Pause, Wake and Merge, before the thin rule: a session window's or an expanded tile's merge gate. */
+  work?: ReactNode;
+  /** Its window buttons, after the thin rule and before ⋯, in place of Expand and Pop out: a session window's Pin, Minimise and Maximise, say. */
+  buttons?: ReactNode;
+  /** What ends its header, after ⋯, in place of back to its tile: Back to board, say. */
+  closer: ReactNode;
+  /** Rows its ⋯ adds in a group above its last, Delete agent or Close huddle…: a session window's steps through its zone. */
+  menuZone?: MenuEntry[] | undefined;
+  /** Rows its ⋯ adds at its end: Close window, say. */
   menuEnd: MenuEntry[];
   /** The rows of the agent's menu (by id) left out there: a window of its own is out of the board already. */
   drops: readonly string[];
@@ -49,8 +60,6 @@ export interface AgentViewFrame {
   onAttachState(state: AttachState): void;
   /** Before its mark, or a huddle's issue id: a session window's steps through its zone's sessions. */
   start?: ReactNode;
-  /** Before ⋯, after the header's own buttons: a session window's merge gate, an expanded tile's Pin, ⤢ and Pop out. */
-  lead?: ReactNode;
   /** The header's focus, which ⌘J gives it with the extended keys on. */
   headTabIndex?: number | undefined;
   onHeadDoubleClick?(event: MouseEvent): void;
@@ -119,14 +128,14 @@ export interface AgentViewProps {
  * live ones with no ×, then the ended ones, which × closes. Expanded in place it has no Board tab; its board is in ⋯. In a
  * window of its own a helper opens a tab of its own from the Board, from Answer or from Needs you, which × closes again.
  * Tabs keep the order they were dragged into. The tab the user came from
- * is underlined, and ⌘[ goes back to it; ⌃Tab and ⌃⇧Tab step along the row, ⌘1–⌘9 pick a place in it; ⌥-click on a
+ * has a quiet line under it, the open one the accent's, and ⌘[ goes back to it; ⌃Tab and ⌃⇧Tab step along the row, ⌘1–⌘9 pick a place in it; ⌥-click on a
  * tab opens that agent in its own window. No row of controls anywhere: they are in the header's ⋯ (a huddle's has the
  * huddle's own rows first: its pull request with its checks, Watches…, its board) and in the row's +. In a `frame`,
  * a window of its own or its expanded tile, the same, with the frame's own buttons in its header.
  */
 export function AgentView({ agent: own, helpers, on, popped = [], board, everyHelper: tabsEveryHelper = false, nodeId, onClose, root, splitting, frame }: AgentViewProps) {
   const tileActions = useContext(TileActionsContext);
-  const { expand, popOutAgent, openAgent, openPullRequest } = tileActions;
+  const { expand, popOutAgent, openAgent, openPullRequest, openWhiteboard } = tileActions;
   const clickOpens = useContext(ClickOpensContext);
   const toast = useToast();
   const shows = useNeedsYouShows();
@@ -139,6 +148,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
   const panelId = tile === undefined ? PANEL_ID : `${PANEL_ID}-${tile.nodeId}`;
   const [asked, setAsked] = useState<string>();
   const everyHelper = isHuddle && tabsEveryHelper;
+  const whiteboards = useHuddleWhiteboards(isHuddle ? own.sessionId : undefined);
   const kit = useViewKit(
     [own, ...team],
     own,
@@ -149,6 +159,11 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
           <HuddleBoard chatId={own.sessionId} agents={board.agents} desk={board.desk} onError={board.onError} onLeave={() => row.back()} onOpenAgent={onOpenAgent} inPopUp expandedMember={board.expandedMember} />
         )
       : undefined,
+    {
+      list: whiteboards,
+      // In its tile expanded in place, a live picture of it, which opens in the pop-up.
+      draw: (id, onOpenAgent) => <WhiteboardSheet key={id} id={id} agents={splitting.agents} onOpenAgent={onOpenAgent} onOpen={tile === undefined ? undefined : () => openWhiteboard(own, id)} />,
+    },
   );
   // A huddle's overview, the Board, is open as it opens.
   const [openAtFirst] = useState(() => (isHuddle ? viewsOpenAtFirst(kit.views) : []));
@@ -166,6 +181,11 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
   useReviewTabAsked(
     [own, ...team].map((agent) => agent.sessionId),
     askReview,
+  );
+  // One of its whiteboards asked for, from its tile's chip.
+  useReviewTabAsked(
+    whiteboards.map((each) => whiteboardTab(each.id)),
+    (tab) => row.pick(tab),
   );
   // A session window's asks, counted from its first (window-asks.ts).
   const windowAsks = useReviewTabRequests(frame?.windowAsks === true ? own.sessionId : undefined);
@@ -185,13 +205,15 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
   const content: WindowContent = { kind: 'session', sessionId: shown.sessionId, agent: shown };
   const shelves = showsShelves(content);
   const [detailsCollapsed, setDetailsCollapsed] = useSidebarCollapsed(shelves, root, tile?.narrow ?? (() => false));
-  // ⌘I and ⌘⇧G: in the whole of a window of its own or a session window; on the board, with the focus in it.
+  const whiteboardAdds = useWhiteboardAdds(isHuddle ? own.sessionId : undefined, splitting.agents, (tab) => row.pick(tab));
+  // ⌘I, ⌘⇧G and a huddle's ⌥⌘W: in the whole of a window of its own or a session window; on the board, with the focus in it.
   useAgentViewKeys(root, viewKeysEverywhere({ frame, tile }), gated(shown), {
     details: () => setDetailsCollapsed((collapsed) => !collapsed),
     runGate: () => {
       requestTab(shown.sessionId, gateSurfaceOf(shown.sessionId));
       window.agentBoard.gates.run(shown.sessionId).catch((failure: unknown) => toast.show({ tone: 'error', message: `Could not run the gate: ${errorMessage(failure)}` }));
     },
+    newWhiteboard: whiteboardAdds?.create,
   });
   const viewKey = popUpViewKey(own, isHuddle);
   // A huddle's chat's own pick moves into the huddle's the first time its pop-up opens; after that it is the pop-up's.
@@ -200,10 +222,15 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
   }, [isHuddle, viewKey]);
   const [picked] = useSessionView(viewKey);
   const [paneRow, setPaneRow] = useState<PaneRow>();
+  // The chat each side of its body shows: the header's controls are for the side last used.
+  const [mainChat, setMainChat] = useState<ChatHead>();
+  const [besideChat, setBesideChat] = useState<ChatHead>();
+  const runsShow = useChatRunsShow();
   // ⌘T, ⌘D, ⌘W and the rest, pressed in the header or on a tab of the row, go to the body's panes as in the body.
   useRowKeys(root, () => document.getElementById(panelId), (event) => paneRow?.key(event) ?? false);
   const tabs = usePaneTabs(row, paneRow);
   const split = usePopUpSplit(splitting, row, tabs, isHuddle ? popped : (splitting.popped ?? []));
+  const chatShown = split.live?.focused === 'right' ? besideChat : mainChat;
   const rowTabs = [...row.row, ...split.extra];
   const solo = soloRow([...rowTabs, ...(paneRow?.tabs ?? []).map((tab) => ({ key: tab.id, kind: 'shell' as const }))], picked === 'terminal' ? 'terminal' : 'chat');
   // Rename from ⋯ opens the header's name field, the one name one agent alone shows.
@@ -228,6 +255,8 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
   const prOwner = pr === undefined ? undefined : [own, ...team].find((agent) => agent.pullRequests.includes(pr));
   const openPr = pr !== undefined && prOwner !== undefined ? () => openPullRequest(prOwner, pr) : undefined;
   const merge = huddle?.button?.kind === 'merge' ? openPr : undefined;
+  // The frame's merge gate merges the window's own agent's open pull request: the huddle's, when that is the one.
+  const gateMerges = merge !== undefined && pr === own.pullRequests.find(isOpenPullRequest);
   // After its issue: who builds the huddle (on the chat's own tab) and the watches it has on, the one
   // place they show. Its pull request and its Watches… are in ⋯, as one agent alone's pull requests are.
   const huddleFacts = huddle !== undefined && (
@@ -262,6 +291,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
       nodeId={nodeId}
       views={kit.views}
       open={row.open}
+      whiteboards={whiteboardAdds}
       panelId={panelId}
       ownLabel={split.live === undefined ? solo.ownLabel : undefined}
       paneRow={paneRow}
@@ -288,13 +318,22 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
         start={frame?.start}
         tabIndex={frame?.headTabIndex}
         onDoubleClick={frame?.onHeadDoubleClick}
+        views={
+          <>
+            <PopupViewSwitch viewKey={viewKey} agentOn={tabs.agentOn || split.live !== undefined} opensOn={opensOn} />
+            {chatShown && <ChatControls {...chatShown} runsShow={runsShow} />}
+            <SplitButton split={split.live} beside={split.beside} onEnd={split.end} />
+            {/* With no row yet, its + sits in the header: the way to a first shell or view. */}
+            {!solo.shows && <PopupPlus paneRow={paneRow} views={kit.views} open={row.open} whiteboards={whiteboardAdds} beside={split.beside} onSelect={split.select} />}
+          </>
+        }
       >
-        <PopupViewSwitch viewKey={viewKey} agentOn={tabs.agentOn || split.live !== undefined} opensOn={opensOn} />
-        <SplitButton split={split.live} beside={split.beside} onEnd={split.end} />
-        {/* With no row yet, its + sits in the header: the way to a first shell or view. */}
-        {!solo.shows && <PopupPlus paneRow={paneRow} views={kit.views} open={row.open} beside={split.beside} onSelect={split.select} />}
-        <NowAction agent={shown} placement={place.placement} onMerge={merge} />
-        {frame === undefined && (
+        <span className="agent-popup-work" data-gate-merges={gateMerges || undefined}>
+          <NowAction agent={shown} placement={place.placement} onMerge={merge} />
+          {frame?.work}
+        </span>
+        <IslandSeparator />
+        {frame === undefined ? (
           <>
             <IconButton icon={<Expand />} size="sm" aria-label="Expand" tooltip="Expand it here, on its terminal" onClick={instead(() => expand(nodeId))} />
             <PopOutButton
@@ -302,17 +341,18 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
               onClick={instead(() => popOutAgent(shown))}
             />
           </>
-        )}
-        {frame?.lead}
-        {!isHuddle ? (
-          <AgentViewMenu agent={own} nodeId={nodeId} menu={menuOf(own)} end={frame?.menuEnd} />
         ) : (
-          <HuddleMoreMenu chat={own} helpers={team} nodeId={nodeId} name={huddle.ticketId ?? huddle.title} rename={renameOwn} inTile={frame?.tile !== undefined} helperShown={named !== own} drops={frame?.drops} end={frame?.menuEnd} />
+          frame.buttons
         )}
-        {frame === undefined ? <BackToTileButton from={root} leave={onClose} label="Back to its tile" tooltip="Back to its tile; it keeps running" /> : frame.buttons}
+        {!isHuddle ? (
+          <AgentViewMenu agent={own} nodeId={nodeId} menu={menuOf(own)} chatShown={chatShown} zone={frame?.menuZone} end={frame?.menuEnd} />
+        ) : (
+          <HuddleMoreMenu chat={own} helpers={team} nodeId={nodeId} name={huddle.ticketId ?? huddle.title} rename={renameOwn} inTile={frame?.tile !== undefined} helperShown={named !== own} drops={frame?.drops} chatShown={chatShown} zone={frame?.menuZone} end={frame?.menuEnd} />
+        )}
+        {frame === undefined ? <BackToTileButton from={root} leave={onClose} label="Back to its tile" tooltip="Back to its tile; it keeps running" /> : frame.closer}
       </AgentViewHeader>
       {!inBody && tabRow}
-      <PopupPanes className={tile === undefined ? 'agent-popup-body' : `agent-popup-body ${tile.bodyClassName}`} id={panelId} role={solo.shows ? 'tabpanel' : undefined} split={split} viewKey={viewKey}>
+      <PopupPanes className={tile === undefined ? 'agent-popup-body' : `agent-popup-body ${tile.bodyClassName}`} id={panelId} role={solo.shows ? 'tabpanel' : undefined} split={split} viewKey={viewKey} onBesideChat={setBesideChat}>
         {tile?.standIn ?? (
           <SessionBody
             key={shown.sessionId}
@@ -323,12 +363,13 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
             // On the board, a tile takes the keys only once clicked.
             autoFocus={tile === undefined}
             // Straight under the header or the row: no strip of its own over it, unless something is amiss; its shell
-            // tabs in the row, the one view switch in the header, its chat's controls at the chat's top.
+            // tabs in the row, the one view switch and its chat's controls in the header.
             ownStrip={false}
             viewKey={viewKey}
             timeline={simplified}
             agentWindow={agentWindow}
             onRow={setPaneRow}
+            onChat={setMainChat}
             row={inBody ? tabRow : undefined}
             views={row.shelfViews}
             notice={frame?.notice}
@@ -346,7 +387,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
                     onOpenAgent: (agent) =>
                       order.includes(agent.sessionId) || team.some((helper) => helper.sessionId === agent.sessionId)
                         ? tabs.select(agent.sessionId)
-                        : openAgentTile(clickOpens, tileActions, tileNodeId('agent', drawnIn(board?.agents ?? [], agent.sessionId)), agent),
+                        : openAgentTile(clickOpens, tileActions, tileNodeId('agent', drawnIn(splitting.agents, agent.sessionId)), agent),
                   })
             }
           />

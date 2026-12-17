@@ -154,8 +154,9 @@ test('⌫ inside a session window never deletes its session, even with focus in 
     await expect(sessionWindow(window)).toBeVisible();
     await expect(shellTiles(window)).toHaveCount(1);
 
-    // The window's own Delete, a danger action beside Close: an exited shell goes with no question.
-    await sessionWindow(window).getByRole('button', { name: 'Delete session' }).click();
+    // The window's own Delete, in its ⋯: an exited shell goes with no question.
+    await sessionWindow(window).locator('.session-window-head').getByRole('button', { name: 'More', exact: true }).click();
+    await window.getByRole('menuitem', { name: 'Delete shell' }).click();
     await expect(shellTiles(window)).toHaveCount(0);
     await expect(sessionWindow(window)).toBeHidden();
 

@@ -37,3 +37,55 @@ describe("the window's simulator list", () => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("a tile's asks for its screen", () => {
+  beforeEach(() => vi.resetModules());
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** `window.agentBoard.simulators` with the calls it got, in order; each `stream` is answered by the test. */
+  async function screenAsks() {
+    const calls: string[] = [];
+    const answers: { resolve(): void; reject(error: Error): void }[] = [];
+    const simulators = {
+      stream: (udid: string) => {
+        calls.push(`stream ${udid}`);
+        return new Promise<void>((resolve, reject) => answers.push({ resolve, reject }));
+      },
+      release: (udid: string) => {
+        calls.push(`release ${udid}`);
+        return Promise.resolve();
+      },
+    };
+    vi.stubGlobal('window', { agentBoard: { simulators } });
+    const { createScreenAsks } = await import('./use-simulators');
+    return { ask: createScreenAsks(), calls, answers };
+  }
+
+  it('says when the ask failed, and asks again after it', async () => {
+    const { ask, calls, answers } = await screenAsks();
+    const failed = vi.fn();
+    const letGo = ask('ios-pro', 'tile', failed);
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    answers[0]!.reject(new Error('xcode-select failed: no answer in 5 seconds'));
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+
+    letGo();
+    ask('ios-pro', 'tile', failed);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]!.resolve();
+    expect(calls).toEqual(['stream ios-pro', 'release ios-pro', 'stream ios-pro']);
+    expect(failed).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing of an ask let go of before it failed, and releases only once it is over', async () => {
+    const { ask, calls, answers } = await screenAsks();
+    const failed = vi.fn();
+    const letGo = ask('ios-pro', 'tile', failed);
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    letGo();
+    expect(calls).toEqual(['stream ios-pro']);
+    answers[0]!.reject(new Error('the daemon is restarting'));
+    await vi.waitFor(() => expect(calls).toEqual(['stream ios-pro', 'release ios-pro']));
+    expect(failed).not.toHaveBeenCalled();
+  });
+});

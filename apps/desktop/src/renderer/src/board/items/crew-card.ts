@@ -55,7 +55,7 @@ export interface CrewRow {
 
 /**
  * What the user can do from the card: open the builder's pull request (where merging stays their click), open an agent
- * (the one that needs them, or the builder, to look over its work or steer it themselves), or ask for one more round
+ * (the one that needs them, or the builder, to look over its work or steer it themselves), or ask for another round
  * or another try at starting the round's reviewers (`round`).
  */
 export interface CrewAction {
@@ -258,7 +258,7 @@ export function crewCardModel(data: CrewCardData, agents: readonly Agent[], show
       roundText: `stopped at round ${crew.round} of ${crew.roundLimit}`,
       why: `${who} ${still}. Nothing more was sent.`,
       actions: [
-        { id: 'round', label: 'One more round', primary: true },
+        { id: 'round', label: 'Another round', primary: true },
         ...(builder === undefined ? [] : [{ id: 'agent' as const, label: 'Take over', primary: false, sessionId: builder.sessionId }]),
       ],
     };

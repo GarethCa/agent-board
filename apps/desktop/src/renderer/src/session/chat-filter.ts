@@ -1,6 +1,6 @@
-// Whether a chat shows the messages other agents sent, or only the user's own: chosen per chat from its toolbar, kept
-// for this run. Every chat includes agents until it is told not to, and has the choice on its toolbar once it holds
-// a message from one.
+// Whether a chat shows the messages other agents sent, or only the user's own: chosen per chat from its View menu, kept
+// for this run. Every chat includes agents until it is told not to, and has the choice there once it holds a message
+// from one.
 
 import { useSyncExternalStore } from 'react';
 
@@ -33,7 +33,7 @@ export function setIncludeAgents(sessionId: string, include: boolean): void {
 }
 
 /**
- * A chat of `sessionId` holds a message another agent sent, which is when its toolbar offers the choice. Returns how
+ * A chat of `sessionId` holds a message another agent sent, which is when its View menu offers the choice. Returns how
  * to say it no longer does (it was closed, or the message is gone).
  */
 export function holdAgentMessages(sessionId: string): () => void {
@@ -59,15 +59,15 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-/** Whether `sessionId`'s chat shows the messages other agents sent, kept current as its toolbar changes. */
+/** Whether `sessionId`'s chat shows the messages other agents sent, kept current as its View menu changes. */
 export function useIncludeAgents(sessionId: string): boolean {
   return useSyncExternalStore(subscribe, () => !onlyMine.has(sessionId), () => true);
 }
 
-/** Whether a chat of `sessionId` holds a message another agent sent, or hides them: its toolbar then has the choice. */
+/** Whether a chat of `sessionId` holds a message another agent sent, or hides them: its View menu then has the choice. */
 export const hasAgentMessages = (sessionId: string): boolean => withAgents.has(sessionId) || onlyMine.has(sessionId);
 
 /** `hasAgentMessages`, kept current as chats hold and drop messages. */
 export function useHasAgentMessages(sessionId: string): boolean {
-  return useSyncExternalStore(subscribe, () => hasAgentMessages(sessionId), () => false);
+  return useSyncExternalStore(subscribe, () => hasAgentMessages(sessionId), () => hasAgentMessages(sessionId));
 }

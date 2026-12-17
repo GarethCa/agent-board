@@ -133,10 +133,10 @@ export function FlowBoardGallery() {
   return (
     <section className="gallery-prefab-boards" data-testid="flow-board-gallery">
       <div className="gallery-prefab-board" data-size="flows">
-        <FlowBoardView board={INTAKE} desk={desk} world={WORLD} onOpenBoard={nothing} flows={[ISSUES, INCIDENTS, TICKETS, DEPLOYS]} held={HELD} problem={null} />
+        <FlowBoardView board={INTAKE} desk={desk} world={WORLD} mode="select" onMode={nothing} onOpenBoard={nothing} flows={[ISSUES, INCIDENTS, TICKETS, DEPLOYS]} held={HELD} problem={null} />
       </div>
       <div className="gallery-prefab-board">
-        <FlowBoardView board={EMPTY} desk={desk} world={WORLD} onOpenBoard={nothing} flows={[]} held={new Map()} problem={null} />
+        <FlowBoardView board={EMPTY} desk={desk} world={WORLD} mode="select" onMode={nothing} onOpenBoard={nothing} flows={[]} held={new Map()} problem={null} />
       </div>
     </section>
   );
@@ -196,7 +196,7 @@ export function FlowBoardEditGallery() {
   return (
     <section className="gallery-prefab-boards" data-testid="flow-board-edit-gallery">
       <div className="gallery-prefab-board" data-size="flows">
-        <FlowBoardView board={INTAKE} desk={desk} world={WORLD} onOpenBoard={nothing} flows={[ISSUES, DRAFTED]} held={HELD} problem={null} edit={EDITOR} />
+        <FlowBoardView board={INTAKE} desk={desk} world={WORLD} mode="select" onMode={nothing} onOpenBoard={nothing} flows={[ISSUES, DRAFTED]} held={HELD} problem={null} edit={EDITOR} />
       </div>
     </section>
   );
@@ -220,7 +220,7 @@ const answer = (seq: number, itemId: string, title: string, said: string, reason
   title,
 });
 
-/** What the sheets read, made up: a limit with two slots held and two waiting, a replay, and an agent rule's last answers. */
+/** What the sheets read, made up: a limit with two slots held and two waiting, a replay, and a quick agent's last answers. */
 const SHEET_READS: SheetReads = {
   limits: async () => [
     {
@@ -249,7 +249,7 @@ const SHEET_READS: SheetReads = {
   onMoved: () => nothing,
 };
 
-/** Each kind of step opened in its sheet: a limit, a router, a rule and an agent rule. */
+/** Each kind of step opened in its sheet: a limit, a router, a rule and a quick agent. */
 const SHEETS: { flow: IntakeFlow; stepId: string }[] = [
   { flow: INCIDENTS, stepId: 'two' },
   { flow: TICKETS, stepId: 'team' },
@@ -269,6 +269,8 @@ export function FlowBoardSheetsGallery() {
             board={INTAKE}
             desk={desk}
             world={WORLD}
+            mode="select"
+            onMode={nothing}
             onOpenBoard={nothing}
             flows={[opened]}
             held={new Map()}

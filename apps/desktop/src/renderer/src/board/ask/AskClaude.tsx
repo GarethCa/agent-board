@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent, type Ref } from 'react';
-import { useReactFlow, useStoreApi, ViewportPortal, type InternalNode, type ReactFlowState } from '@xyflow/react';
+import { useReactFlow, useStoreApi, type InternalNode, type ReactFlowState } from '@xyflow/react';
 import { Sparkles } from 'lucide-react';
 import type { Agent, BoardItem, Connector, Zone } from '@agent-board/daemon/protocol';
 import { NEW_AGENT_SIZE } from '@agent-board/daemon/board-layout';
@@ -11,6 +11,7 @@ import type { Rect } from '../../geometry';
 import { AgentSetupChips, type AgentSetup } from '../AgentSetup';
 import { CONNECTOR_EDGE_PREFIX, endOfNode, nodeIdOf } from '../connectors/endpoints';
 import { selectedNodes } from '../editing/selection';
+import { CanvasLayer } from '../items/CanvasLayer';
 import { boundsOnBoard, isItemNode, placeOnBoard } from '../items/items';
 import { shapeData } from '../items/text-style';
 import { shapeWords } from '../items/shapes/sections';
@@ -141,9 +142,9 @@ export function useAskClaude({ loaded, zones, connectors, zoneLayouts, onStarted
 /** A point on the board for a popover to point at: it moves with the board. */
 function AnchorPoint({ x, y, ref, ...rest }: { x: number; y: number; ref?: Ref<HTMLDivElement> }) {
   return (
-    <ViewportPortal>
+    <CanvasLayer>
       <div ref={ref} className="ask-claude-anchor" style={{ '--anchor-x': `${x}px`, '--anchor-y': `${y}px` } as CSSProperties} aria-hidden {...rest} />
-    </ViewportPortal>
+    </CanvasLayer>
   );
 }
 

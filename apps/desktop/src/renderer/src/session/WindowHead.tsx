@@ -1,6 +1,6 @@
 import type { MouseEvent, ReactNode } from 'react';
 import type { Agent, Harness, Shell } from '@agent-board/daemon/protocol';
-import { humanStatus } from '@agent-board/daemon/human-status';
+import { HUMAN_STATUS_LABELS, humanStatus } from '@agent-board/daemon/human-status';
 import { Ticket } from 'lucide-react';
 import { useSimplified } from '../design';
 import { useNeedsYouShows } from '../needs-you-setting';
@@ -48,13 +48,18 @@ export interface WindowHeadProps extends WindowHeadFrame {
   children?: ReactNode;
 }
 
+/** A double-click on the header itself: React also sends up one made in a menu its buttons open, which is drawn outside it. */
+const onItsOwn = (onDoubleClick: (event: MouseEvent) => void) => (event: MouseEvent) => {
+  if (event.currentTarget.contains(event.target as Node)) onDoubleClick(event);
+};
+
 /**
  * Every window's header, in a pop-up, a tile opened in place, a session window and a pop-out: what it is for (a
  * session's mark, name and status), its facts, a fill to double-click, then its buttons.
  */
 export function WindowHead({ className, dragsWindow, tabIndex, onDoubleClick, lead, identity, facts, children }: WindowHeadProps) {
   return (
-    <header className={className === undefined ? 'session-window-head' : `session-window-head ${className}`} data-drag-region={dragsWindow || undefined} tabIndex={tabIndex} onDoubleClick={onDoubleClick}>
+    <header className={className === undefined ? 'session-window-head' : `session-window-head ${className}`} data-drag-region={dragsWindow || undefined} tabIndex={tabIndex} onDoubleClick={onDoubleClick && onItsOwn(onDoubleClick)}>
       {lead}
       {identity.harness !== undefined && <HarnessMark className="session-window-mark" harness={identity.harness} />}
       <SessionName agent={identity.agent} shell={identity.shell} name={identity.name} title={identity.title} nodeId={identity.nodeId} ask={identity.renameAsk} />
@@ -85,11 +90,14 @@ export function IssueChip({ id }: { id: string }) {
 export function AgentStatus({ agent, frost = false, look = 'auto' }: { agent: Agent; frost?: boolean; look?: 'auto' | 'pill' }) {
   const shows = useNeedsYouShows();
   const simplified = useSimplified();
-  const status = simplified && look === 'auto' ? <StatusMark status={humanStatus(agent, shows).status} /> : <StatusPill {...agentPill(agent, shows)} />;
+  const human = humanStatus(agent, shows).status;
+  const pill = agentPill(agent, shows);
+  // Each has its words on hover: a narrow header leaves the dot or the mark alone.
+  const status = simplified && look === 'auto' ? <StatusMark status={human} title={HUMAN_STATUS_LABELS[human]} /> : <StatusPill {...pill} title={pill.label} />;
   if (!frost) return status;
   return (
     <>
-      <FrostMark agent={agent} />
+      <FrostMark agent={agent} chipped />
       <FrozenOr agent={agent}>{status}</FrozenOr>
     </>
   );

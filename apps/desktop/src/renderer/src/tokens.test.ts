@@ -165,6 +165,38 @@ const readsIn = (source: string) =>
  * those a library sets on its own elements, such as how much room Radix leaves a popover.
  */
 const LOCAL = [
+  // A chat look's own sizes and spacing: each look sets them once, and the stream's rules are written in them.
+  '--ask-top', // a Document question's, as it sticks
+  '--ask-end',
+  '--ask-held',
+  '--chat-size',
+  '--chat-leading',
+  '--chat-code-leading',
+  '--chat-gap',
+  '--chat-turn',
+  '--chat-act',
+  '--chat-small',
+  '--chat-radius',
+  '--chat-block',
+  '--chat-h2',
+  '--chat-h3',
+  '--chat-table-size',
+  '--chat-cell',
+  '--chat-row',
+  '--chat-side',
+  '--chat-measure',
+  '--chat-out',
+  '--chat-lines',
+  '--chat-pad',
+  '--chat-times',
+  // The edge of a prompt in the chat, in the tone of what it asks.
+  '--prompt-edge',
+  // An author's ink, and what undoes the sheet's zoom, set on the outline of what they drew (`AuthorOutlines`).
+  '--whiteboard-ink',
+  '--whiteboard-unzoom',
+  // The same two, set on the ring round a line (`ConnectorEdge`).
+  '--connector-ring',
+  '--connector-unzoom',
   // A flow board's lane: its flow's colour, which its band, steps, lines and chip are drawn in, set on each from the flow.
   '--lane-color',
   // How heavy the frost behind a pop-up is: the pop-up sets its level from the setting, and its rule derives the halves.
@@ -380,7 +412,6 @@ const SAME_IN_EVERY_THEME = new Set([
   '--on-accent',
   '--on-light-fill',
   '--on-primary',
-  '--on-zone',
   '--snap-guide',
   '--harness-claude',
   '--figure-eye',
@@ -948,6 +979,165 @@ describe.each(LOOKS)('text contrast in the $id look', ({ stack }) => {
   });
 });
 
+// A zone's tab under Classic: the zone's colour lightly mixed into the tile, with its name in ink and its tools in the
+// softer ink, readable whatever the zone's colour. A pack's inks are the pack's, so they get its room.
+describe.each(THEME_SCOPES)("a zone's tab in the $id theme", ({ stack, family, scheme }) => {
+  const share = (name: string) => Number.parseFloat([...stack, ':root'].map((at) => scopes.get(at)?.get(name)).find((v) => v !== undefined)!) / 100;
+  const tab = (zone: string) => mix(zone, hexOf('--raised', stack), share('--zone-tab-mix'));
+  const bar = family === undefined ? 4.5 : 4.5 - PACK_INK_ROOM;
+
+  it.each(ZONE_COLORS)('keeps its name and its tools readable on a %s tab', (zone) => {
+    expect(contrast(hexOf('--text', stack), tab(zone))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(hexOf('--text-soft', stack), tab(zone))).toBeGreaterThanOrEqual(bar);
+  });
+
+  it.runIf(scheme === 'dark').each(ZONE_COLORS)("outlines a %s zone's colour square so it stands out on its tab", (zone) => {
+    const outline = mix(hexOf('--text', stack), zone, share('--zone-dot-edge-mix'));
+    expect(contrast(outline, tab(zone))).toBeGreaterThanOrEqual(3);
+  });
+
+  it.runIf(scheme !== 'dark')('draws no outline round the colour square', () => {
+    expect(share('--zone-dot-edge-mix')).toBe(0);
+  });
+
+  it.each(ZONE_COLORS)("keeps a clone's progress apart from its track on a %s tab", (zone) => {
+    const [ink, track] = [hexOf('--text', stack), mix(hexOf('--text', stack), tab(zone), 0.18)];
+    expect(scopes.get(':root')!.get('--clone-fill')).toBe('var(--text)');
+    expect(scopes.get(':root')!.get('--clone-track')).toBe('color-mix(in srgb, var(--text) 18%, transparent)');
+    expect(contrast(ink, track)).toBeGreaterThanOrEqual(3);
+  });
+
+  it("tints the zone's fill over the desk, lighter in a dark theme", () => {
+    expect(share('--zone-fill-mix')).toBe(scheme === 'dark' ? 0.06 : 0.08);
+  });
+});
+
+/** The app's own looks, not a theme pack's. */
+const OWN_LOOKS = new Set([...THEME_SCOPES.filter(({ family }) => family === undefined), ...SIMPLIFIED_SCOPES].map(({ id }) => id));
+
+/** What a control that shows the focus colour sits on: the desk, a card, a panel, a row under the pointer, a picked or toned one. */
+const FOCUS_SURFACES = ['--surface', '--raised', '--panel', '--hover', '--pressed', '--accent-soft', '--accent-faint', '--toggle-on', '--tag', '--ask', '--warning-soft', '--danger-soft', '--whiteboard-paper'];
+
+// Focus is a mark, not text, so WCAG holds it to 3:1 on what it sits on.
+describe.each(LOOKS)('the focus colour in the $id look', ({ stack }) => {
+  it.each(FOCUS_SURFACES)('reads at 3:1 on %s', (surface) => {
+    expect(contrast(hexOf('--focus', stack), hexOf(surface, stack))).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(ZONE_COLORS)("reads at 3:1 on a %s zone's tab", (zone) => {
+    const share = [...stack, ':root'].map((at) => scopes.get(at)?.get('--zone-tab-mix')).find((v) => v !== undefined)!;
+    expect(contrast(hexOf('--focus', stack), mix(zone, hexOf('--raised', stack), Number.parseFloat(share) / 100))).toBeGreaterThanOrEqual(3);
+  });
+});
+
+// A pack's session window keeps the app's own focus colour on the pack's terminal well, so only the app's looks are held here.
+describe.each(LOOKS.filter(({ id }) => OWN_LOOKS.has(id)))('the focus colour in the session window in the $id look', ({ stack }) => {
+  it.each(['--surface', '--raised', '--hover', '--pressed'])('reads at 3:1 on %s', (surface) => {
+    expect(contrast(hexOf('--focus', [WINDOW, ...stack]), hexOf(surface, [WINDOW, ...stack]))).toBeGreaterThanOrEqual(3);
+  });
+});
+
+// A toast is a light chip on a dark desk, so the colour lifted for dark cards would fade on it.
+describe.each(THEME_SCOPES.filter(({ scheme }) => scheme === 'dark'))("the focus colour on a toast in the $id theme", ({ scope, stack }) => {
+  it.each(['--inverse', '--inverse-raised'])('reads at 3:1 on %s', (surface) => {
+    expect(contrast(hexOf('--focus', [`${scope} .ui-toast`, ...stack]), hexOf(surface, stack))).toBeGreaterThanOrEqual(3);
+  });
+});
+
+/** The message box, left to its halo and its caret: a coloured edge is each chat look's own choice, and only some have one. Its halo is 30% in a session window, but the fainter 15% one in the Captain's panel and on a huddle's board. */
+const HALO_ALONE = new Set(['.composer-field:focus-within']);
+
+/**
+ * Each focus rule in the stylesheets that marks focus in the accent, or by a soft halo with no line in the focus colour,
+ * as file:line. --focus-edge is fainter than --focus, so it counts only as a text field's edge, never as a ring.
+ */
+function faintFocusMarks(sheets: [file: string, css: string][]): string[] {
+  const found: string[] = [];
+  for (const [file, css] of sheets) {
+    postcss.parse(css).walkRules(/:focus/, (rule) => {
+      const marks: postcss.Declaration[] = [];
+      rule.each((node) => {
+        if (node.type === 'decl' && /^(outline|border|box-shadow)/.test(node.prop)) marks.push(node);
+      });
+      const accent = marks.some(({ value }) => /var\(--(app-|window-)?accent/.test(value));
+      const soft = marks.some(({ prop, value }) => /--(shadow-focus|focus-halo|shadow-picked)\b/.test(value) || (!prop.startsWith('border') && value.includes('var(--focus-edge)')));
+      const clear = marks.some(({ prop, value }) => /var\(--(window-)?focus\)/.test(value) || (prop.startsWith('border') && value.includes('var(--focus-edge)')));
+      const selector = rule.selector.replace(/\s+/g, ' ');
+      if (accent || (soft && !clear && !HALO_ALONE.has(selector))) found.push(`${file}:${rule.source?.start?.line} ${selector}`);
+    });
+  }
+  return found;
+}
+
+describe('a control that has the keyboard', () => {
+  it('is marked in the shared focus colour, never in the accent or by a soft halo alone', () => {
+    expect(faintFocusMarks(sourceFiles().filter((file) => file.endsWith('.css')).map((file) => [file, read(file)]))).toEqual([]);
+  });
+
+  it.each([
+    '.a:focus-visible { outline: 2px solid var(--accent); }',
+    '.a:focus { border-color: var(--accent-strong); }',
+    '.a:focus-within { border-color: var(--window-accent); box-shadow: var(--shadow-focus); }',
+    '.a:is(:hover, :focus-visible) { border-color: var(--accent); }',
+    '.a:focus { outline: none; box-shadow: var(--shadow-focus); }',
+    '.a:focus-within { box-shadow: var(--shadow-focus), var(--shadow-tile); }',
+    '.a:focus-visible { box-shadow: 0 0 0 3px var(--focus-halo); }',
+    '.a:focus-visible { box-shadow: var(--shadow-picked); }',
+    '.a:focus-visible { outline: 2px solid var(--focus-edge); }',
+  ])('is caught when its mark is faint: %s', (css) => {
+    expect(faintFocusMarks([['x.css', css]])).toHaveLength(1);
+  });
+
+  it.each([
+    '.a:focus-visible { outline: var(--focus-ring-width) solid var(--focus); }',
+    '.a:focus { border-color: var(--focus-edge); box-shadow: var(--shadow-focus); }',
+    '.a:focus-within { border-color: var(--window-focus); box-shadow: var(--shadow-focus); }',
+    '.a:focus { outline: none; }',
+    '.a:hover { border-color: var(--accent); }',
+  ])('passes when its mark is clear, or it has none: %s', (css) => {
+    expect(faintFocusMarks([['x.css', css]])).toEqual([]);
+  });
+});
+
+// A tile at rest on the minimap: the theme's ink over its zone's wash, so it shows on every zone's colour, a grey one
+// too, and the orange of one that waits still stands apart from it.
+describe.each(LOOKS)('a tile on the minimap in the $id look', ({ id, stack }) => {
+  const own = OWN_LOOKS.has(id);
+  const share = (name: string) => Number.parseFloat([...stack, ':root'].map((at) => scopes.get(at)?.get(name)).find((v) => v !== undefined)!) / 100;
+  const [surface, raised, ink, waiting] = [hexOf('--surface', stack), hexOf('--raised', stack), hexOf('--text', stack), hexOf('--state-waiting', stack)];
+  const glassMix = Number.parseFloat(/var\(--raised\) (\d+)%/.exec(scopes.get(':root')!.get('--minimap-glass')!)![1]!) / 100;
+  const zoneAt = (fill: number) => ZONE_COLORS.map((zone) => mix(zone, surface, fill));
+  /** The map's ground, over each thing that can show through its glass: the desk, a tile, a zone of any colour. */
+  const grounds = [surface, raised, ...zoneAt(share('--zone-fill-mix'))].map((behind) => mix(raised, behind, glassMix));
+  const tileOn = (under: string) => mix(ink, under, share('--minimap-tile-mix'));
+  const lowest = (under: readonly string[]) => Math.min(...under.map((each) => contrast(tileOn(each), each)));
+  // A pack's ink is the pack's, and some are soft, so a pack gets a little room.
+  const bar = own ? 2 : 1.7;
+
+  it('is drawn in the ink', () => {
+    expect(scopes.get(':root')!.get('--minimap-tile')).toBe('color-mix(in srgb, var(--text) var(--minimap-tile-mix), transparent)');
+  });
+
+  it.each(ZONE_COLORS)('shows on a %s zone, and less than one that waits, whatever is behind the glass', (zone) => {
+    const washes = grounds.map((ground) => mix(zone, ground, share('--minimap-zone-fill')));
+    expect(lowest(washes)).toBeGreaterThanOrEqual(bar);
+    for (const wash of washes) {
+      expect(deltaE(tileOn(wash), waiting)).toBeGreaterThanOrEqual(20);
+      // One that waits is the louder: further from the zone's wash than a tile at rest is.
+      expect(deltaE(waiting, wash) / deltaE(tileOn(wash), wash)).toBeGreaterThanOrEqual(own ? 1.5 : 1.15);
+    }
+  });
+
+  it('shows outside any zone', () => {
+    expect(lowest(grounds)).toBeGreaterThanOrEqual(bar);
+  });
+
+  it.runIf(own)("shows over a zone filled to the slider's greatest (40%)", () => {
+    const washes = zoneAt(0.4).flatMap((behind) => ZONE_COLORS.map((zone) => mix(zone, mix(raised, behind, glassMix), share('--minimap-zone-fill'))));
+    expect(lowest(washes)).toBeGreaterThanOrEqual(2);
+  });
+});
+
 // A project's well under the Simplified design: its fill and edge come from its zone's colour, and its heading, on a
 // backing of the desk, stays readable at the default fill and at the slider's greatest (40%), whatever the colour.
 describe.each([...SIMPLIFIED_SCOPES, ...SIMPLIFIED_PACK_SCOPES])("a project well in the $id look", ({ stack }) => {
@@ -1014,7 +1204,30 @@ const CARD_PAIRS = [
 ];
 
 /** The aliases :root works out from the window's literals, which a scope that re-points the literals must work out again. */
-const WINDOW_ALIASES = ['--window-divider-hover', '--window-pressed', '--window-think', '--window-limit', '--window-limit-soft', '--window-removed'];
+const WINDOW_ALIASES = ['--window-panel', '--window-divider-hover', '--window-pressed', '--window-think', '--window-limit', '--window-limit-soft', '--window-removed'];
+
+describe("another agent's message in the chat", () => {
+  const share = Number(/\.chat-agent-bubble \{[^}]*color-mix\(in srgb, var\(--sender\) (\d+)%, var\(--window-bg\)\)/.exec(read('app.css'))?.[1]) / 100;
+  const modes = [
+    { mode: 'dark', stack: [WINDOW, ':root'] },
+    { mode: 'light', stack: ["[data-chat-theme='light']", WINDOW, ':root'] },
+  ];
+
+  it('has Show all and Show less in its ink', () => {
+    const colours: string[] = [];
+    postcss.parse(read('app.css')).walkRules((rule) => {
+      if (rule.selectors.some((selector) => /\.chat-(agent-)?more$/.test(selector))) rule.walkDecls('color', (decl) => void colours.push(decl.value));
+    });
+    expect(colours).toEqual(['inherit']);
+  });
+
+  it.each(modes.flatMap(({ mode, stack }) => ['--harness-claude', '--harness-codex', '--master', '--window-ink-soft'].map((sender) => ({ mode, stack, sender }))))(
+    'its ink on the bubble $sender tints meets WCAG AA, $mode',
+    ({ stack, sender }) => {
+      expect(contrast(hexOf('--window-ink', stack), mix(hexOf(sender, stack), hexOf('--window-bg', stack), share))).toBeGreaterThanOrEqual(4.5);
+    },
+  );
+});
 
 // A chat the user chose light: the window's controls, the chat and its code read as well on the pale page.
 describe('the light chat view', () => {
@@ -1060,7 +1273,7 @@ describe.each(LOOKS)("the Captain's chat in the $id look", ({ stack: look }) => 
     },
   );
 
-  it.each(CODE_COLOURS.flatMap((name) => ['--window-bg', '--window-chrome'].map((background) => [name, background])))(
+  it.each(CODE_COLOURS.flatMap((name) => ['--window-bg', '--window-panel'].map((background) => [name, background])))(
     'in a code block, %s on %s meets WCAG AA',
     (text, background) => {
       expect(contrast(hexOf(text!, stack), hexOf(background!, stack))).toBeGreaterThanOrEqual(4.5);
@@ -1083,7 +1296,7 @@ describe.each(LOOKS)('the matching chat in the $id look', ({ stack: look }) => {
     expect(contrast(hexOf(text!, stack), hexOf(background!, stack))).toBeGreaterThanOrEqual(4.5);
   });
 
-  it.each(CODE_COLOURS.flatMap((name) => ['--window-bg', '--window-chrome'].map((background) => [name, background])))(
+  it.each(CODE_COLOURS.flatMap((name) => ['--window-bg', '--window-panel'].map((background) => [name, background])))(
     'in a code block, %s on %s meets WCAG AA',
     (text, background) => {
       expect(contrast(hexOf(text!, stack), hexOf(background!, stack))).toBeGreaterThanOrEqual(4.5);

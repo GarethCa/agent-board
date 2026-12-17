@@ -1,0 +1,121 @@
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactFlowProvider } from '@xyflow/react';
+import type { Agent, WhiteboardView } from '@agent-board/daemon/protocol';
+import { NO_CONNECTOR_ACTIONS } from '../board/connectors/actions';
+import type { ItemActions } from '../board/items/items';
+import { SignatureLine } from './Authors';
+import { DrawingSheet } from './DrawingSheet';
+import { SectionNames } from './SectionTabs';
+import { authorInks, sectionsOf } from './sections';
+import { SheetCanvas } from './SheetCanvas';
+import { fittedItems, sheetEdges, sheetNodes, withFit, type Fitted } from './sheet-nodes';
+import { FIT_SIGNED, LOOKED_AT } from './sheet-view';
+import { useOpenLink } from './use-sheet-editing';
+import type { SheetState } from './whiteboard-store';
+import { WhiteboardStoreContext } from './whiteboards';
+
+interface WhiteboardSheetProps {
+  id: string;
+  /** The agents on the board, which its agent chips name. */
+  agents: readonly Agent[];
+  onOpenAgent(agent: Agent): void;
+  /** A live picture of it, as a tile expanded on the board draws it: it neither pans nor zooms, and a double-click opens it. */
+  onOpen?: (() => void) | undefined;
+}
+
+/**
+ * A whiteboard, as a sheet of paper without end: panned by scrolling or with Space held, zoomed with a pinch or ⌘ and
+ * the wheel, and drawn on with the tools at its foot. What anyone draws on it shows as they draw it. The one sheet, wherever a whiteboard is opened.
+ */
+export function WhiteboardSheet(props: WhiteboardSheetProps) {
+  const store = useContext(WhiteboardStoreContext);
+  const [sheet, setSheet] = useState<SheetState>({ state: 'reading' });
+  useEffect(() => store.follow(props.id, setSheet), [store, props.id]);
+  const root = useRef<HTMLDivElement>(null);
+  const preview = props.onOpen !== undefined;
+  // The keys are the sheet's as it opens, not the tab's or the menu's it was opened from. A preview leaves them be.
+  useEffect(() => {
+    if (!preview) root.current?.focus({ preventScroll: true });
+  }, [props.id, preview]);
+  return (
+    <div
+      ref={root}
+      className="whiteboard-sheet"
+      data-testid="whiteboard-sheet"
+      data-state={sheet.state}
+      data-preview={preview || undefined}
+      tabIndex={-1}
+      // The board's own handlers are under it: a note on a double-click, a drop, its menu.
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        props.onOpen?.();
+      }}
+      onDragOver={(event) => event.stopPropagation()}
+      onDrop={(event) => event.stopPropagation()}
+      onContextMenu={(event) => event.stopPropagation()}
+    >
+      {sheet.state === 'open' && (
+        <ReactFlowProvider>
+          {preview ? <SheetPreview {...props} view={sheet.view} /> : <DrawingSheet key={props.id} {...props} view={sheet.view} root={root} />}
+        </ReactFlowProvider>
+      )}
+      {sheet.state === 'gone' && <p className="whiteboard-says">This whiteboard has been deleted.</p>}
+      {sheet.state === 'failed' && (
+        <p className="whiteboard-says" role="alert">
+          Could not open this whiteboard: {sheet.reason}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Only looked at, as it is now. */
+function SheetPreview({ view, agents, onOpenAgent }: WhiteboardSheetProps & { view: WhiteboardView }) {
+  const [fitted, setFitted] = useState<Fitted>(new Map());
+  const items = useMemo(() => fittedItems(view.items, fitted), [view.items, fitted]);
+  const nodes = useMemo(() => sheetNodes(items), [items]);
+  const edges = useMemo(() => sheetEdges(items), [items]);
+  const openLink = useOpenLink();
+  // Read as a shape asks, so the actions stay the same and what has not changed is not drawn again.
+  const latest = useRef(view.items);
+  latest.current = view.items;
+  // The sheet's own, never those of a board it is drawn on: nothing on it is edited, but a shape too short for its text
+  // is drawn taller here, and a link opens in the browser.
+  const actions = useMemo<ItemActions>(
+    () => ({
+      drawsOnly: true,
+      update: ({ id, x, y, height }) => {
+        if (x !== undefined && y !== undefined && height !== undefined) setFitted((now) => withFit(now, latest.current, id, { x, y, height }));
+      },
+      remove: () => {},
+      openLink,
+    }),
+    [openLink],
+  );
+  // Fitted again as it grows: nobody moves it by hand.
+  const framed = useRef(false);
+  useEffect(() => {
+    framed.current = false;
+  }, [nodes]);
+  const inks = useMemo(() => authorInks(view.items), [view.items]);
+  const sections = useMemo(() => sectionsOf(view.items), [view.items]);
+  return (
+    <SheetCanvas
+      title={view.whiteboard.title}
+      items={items}
+      nodes={nodes}
+      edges={edges}
+      actions={actions}
+      lines={NO_CONNECTOR_ACTIONS}
+      agents={agents}
+      onOpenAgent={onOpenAgent}
+      framed={framed}
+      flow={LOOKED_AT}
+      fit={FIT_SIGNED}
+      blank="Open it to draw on it, or ask an agent in this huddle to."
+    >
+      <SectionNames sections={sections} />
+      <SignatureLine items={view.items} inks={inks} />
+    </SheetCanvas>
+  );
+}

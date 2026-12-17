@@ -11,9 +11,9 @@ import { heldPrompts, needsYouEntries } from '../../../shared/needs-you';
 import { PermissionRow } from '../inbox/PermissionRow';
 import { useNow } from '../inbox/use-now';
 import { KIND_TAGS } from '../inbox/kind-tags';
+import { useChatStyle } from '../session/chat-style';
 import { ChatView } from '../session/ChatView';
-import { ChatAgentsButton } from '../session/ChatAgentsFilter';
-import { ChatStyleButton } from '../session/ChatStyleSwitch';
+import { ChatControls } from '../session/ChatControls';
 import { Composer } from '../session/Composer';
 import { Markdown } from '../session/Markdown';
 import { exitText, RestartAgent } from '../session/RestartAgent';
@@ -71,9 +71,6 @@ interface MasterPanelProps {
   onOpenLink(url: string): void;
 }
 
-/** The chat's runs of tool calls open as they do by default: the newest while it runs. */
-const RUNS: RunsChoice = { mode: 'auto', at: 0 };
-
 /**
  * The Captain's docked panel (ADR-0019): the zones it watches, what needs you with its digest, and its chat. One
  * of two views of the master, beside its tile: closing it stops nothing. With no master yet it offers to start one,
@@ -83,6 +80,9 @@ export function MasterPanel({ agents, zones, needs, onOpenBoard, items, side, fo
   const master = boardMaster(agents);
   // Under the Simplified design the one pane has two sides; Classic's has only the Captain's, with its sections.
   const simplified = useSimplified();
+  const look = useChatStyle();
+  // Expand all and Collapse all, kept while the panel is open.
+  const [runs, setRuns] = useState<RunsChoice>({ mode: 'auto', at: 0 });
   const listSide = simplified && side === 'needs-you';
   const panel = useRef<HTMLElement>(null);
   // The board it sits on bounds its width and says whether it pushes the board or covers it; the width is the user's, kept across reloads.
@@ -166,8 +166,7 @@ export function MasterPanel({ agents, zones, needs, onOpenBoard, items, side, fo
             )}
           </small>
           <span className="master-panel-actions">
-            {master !== undefined && <ChatStyleButton />}
-            {master !== undefined && <ChatAgentsButton sessionId={master.sessionId} />}
+            {master !== undefined && <ChatControls captain sessionId={master.sessionId} runs={runs.mode} runsShow="always" onRuns={(mode) => setRuns((current) => ({ mode, at: current.at + 1 }))} />}
             {master !== undefined && <ToolButton size="sm" icon={<Crosshair />} label="Show on board" onClick={() => onShowAgent(master.sessionId)} />}
             {master !== undefined && <ToolButton size="sm" icon={<SquareArrowOutUpRight />} label="Open" onClick={() => onOpenAgent(master)} />}
             <ToolButton size="sm" icon={<X />} label="Close" hint="Close the panel: the Captain keeps running" onClick={onClose} />
@@ -190,9 +189,9 @@ export function MasterPanel({ agents, zones, needs, onOpenBoard, items, side, fo
           <section className="master-panel-chat" aria-label="Chat with the Captain">
             <CaptainRevive master={master} />
             <div className="session-chat-view">
-              <ChatView agent={master} active onShowTerminal={() => onOpenAgent(master)} runs={RUNS} onOpenLink={onOpenLink} onOpenPlan={() => onOpenPlan(master)} />
+              <ChatView agent={master} active onShowTerminal={() => onOpenAgent(master)} runs={runs} onOpenLink={onOpenLink} onOpenPlan={() => onOpenPlan(master)} />
             </div>
-            <Composer agent={master} placeholder="Ask the Captain…" focusRequest={focusRequest} />
+            <Composer agent={master} placeholder="Ask the Captain…" focusRequest={focusRequest} look={look} />
           </section>
         </>
       )}

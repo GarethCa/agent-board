@@ -2,8 +2,9 @@
 // agent's Crew, ⌘K and the crew library. In a group with no repo it asks for one; a drafted crew with a ticket input asks
 // for its ticket; with no tracker linked, the ticket goes to the agent as typed, and the dialog says it looks it up.
 import { expect, type Page } from '@playwright/test';
+import { basename } from 'node:path';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { agents, launch, SHELL_ENV, windowKey, zoneNamed, zones } from './agent-helpers.ts';
+import { agents, launch, pickZone, SHELL_ENV, windowKey, zoneNamed, zones } from './agent-helpers.ts';
 import { test, addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 
@@ -68,7 +69,7 @@ test('every crew dialog starts once each box it shows is filled in, and says why
     await bank.getByRole('button', { name: 'Zone options' }).click();
     await window.getByRole('menuitem', { name: 'New crew' }).click();
     await window.getByRole('menuitem', { name: /^Drafted fix/ }).press('Enter');
-    await expect(box.getByRole('combobox', { name: 'Repo' })).not.toHaveValue('');
+    await expect(box.getByRole('button', { name: `Repo: ${basename(repo)}`, exact: true })).toBeVisible();
     const start = box.getByRole('button', { name: /^Start/ });
     await expect(start).toBeDisabled();
     await expect(box.getByTestId('start-blocked')).toHaveText('Give it its ticket.');
@@ -97,18 +98,33 @@ test('every crew dialog starts once each box it shows is filled in, and says why
     if (await library.isVisible()) await library.getByRole('button', { name: 'Done' }).click();
     if (await sheet.isVisible()) await sheet.getByRole('button', { name: 'Cancel' }).click();
 
+    await addEmptyZone(window, 'Shop');
     // ⌘K, its zone changed to the group: with its ticket and a prompt, it starts there.
     await window.keyboard.press(windowKey('k'));
     await window.getByRole('dialog', { name: 'Jump to a session, zone or setting' }).getByRole('combobox', { name: 'Jump to a session, zone or setting' }).fill('drafted');
     await window.keyboard.press('Enter');
-    await box.getByRole('combobox', { name: 'Zone' }).selectOption(await idOf('Bank'));
+    await pickZone(box, 'Bank');
     // The group asks for a repo, and a recent one is picked for it once the list has loaded.
-    await expect(box.getByRole('combobox', { name: 'Repo' })).not.toHaveValue('');
+    await expect(box.getByRole('button', { name: `Repo: ${basename(repo)}`, exact: true })).toBeVisible();
+    // A branch typed for one group doesn't follow to another.
+    await box.getByRole('button', { name: /^New branch from/ }).click();
+    await window.getByRole('dialog', { name: 'Branch', exact: true }).getByRole('textbox', { name: 'New branch' }).fill('left-behind');
+    await window.keyboard.press('Escape');
+    await expect(box.getByRole('button', { name: /left-behind$/ })).toBeVisible();
+    await pickZone(box, 'Shop');
+    await expect(box.getByRole('button', { name: /^New branch from/ })).toBeVisible();
+    await pickZone(box, 'Bank');
     await box.getByRole('textbox', { name: 'Prompt' }).fill('Tidy the docs');
     await expect(box.getByTestId('start-blocked')).toHaveText('Give it its ticket.');
     await box.getByRole('textbox', { name: 'Ticket' }).fill('ABC-15');
+    // A name and a branch of its own, as New agent takes them.
+    await box.getByRole('textbox', { name: 'Name (optional)' }).fill('Docs tidier');
+    await box.getByRole('button', { name: /^New branch from/ }).click();
+    await window.getByRole('dialog', { name: 'Branch', exact: true }).getByRole('textbox', { name: 'New branch' }).fill('tidy-the-docs');
+    await window.keyboard.press('Escape');
     await startsIn(() => box.getByRole('textbox', { name: 'Prompt' }).press('ControlOrMeta+Enter'), 'Bank');
     await expect(box).toBeHidden();
+    await expect.poll(async () => (await agents(window)).find((agent) => agent.name === 'Docs tidier')?.branch).toBe('tidy-the-docs');
 
     // A zone's ⋯ › New huddle in the group: the sheet asks for its repo now, and starts on the ticket alone.
     const huddle = huddleSheet(window);

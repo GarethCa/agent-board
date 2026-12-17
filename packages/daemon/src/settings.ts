@@ -12,7 +12,7 @@ import {
   DEFAULT_STUCK_WATCH,
   EFFORTS,
   FLOW_DRAFTER_MODELS,
-  HARNESS_EFFORTS,
+  effortOn,
   HELD_PAYLOAD_STORAGE,
   NEEDS_YOU_SHOWS,
   NOTIFICATION_DEFAULTS,
@@ -23,6 +23,7 @@ import {
   type DaemonSettings,
   type Effort,
   type Harness,
+  type HarnessModels,
   type StuckKind,
   type StuckWatchSettings,
 } from './protocol.ts';
@@ -160,15 +161,19 @@ function crewUsageHoldParam(fields: Record<string, unknown>): number {
 }
 
 /**
- * The reasoning effort a new `harness` agent in role `role` (a built-in role, or a custom one's name) starts at when it
- * is not asked for one: its role's in Settings, else every new agent's; null for the harness's own. One the harness
- * doesn't take (Codex has no `max`) is the highest it does.
+ * The reasoning effort a new `harness` agent on `model` in role `role` (a built-in role, or a custom one's name) starts
+ * at when it is not asked for one: its role's in Settings, else every new agent's; null for the harness's own. One the
+ * model doesn't take is the highest it does below it.
  */
-export function defaultEffort(settings: Pick<DaemonSettings, 'defaultEffort' | 'roleEfforts'>, harness: Harness, role: string | null): Effort | null {
+export function defaultEffort(
+  settings: Pick<DaemonSettings, 'defaultEffort' | 'roleEfforts'>,
+  models: HarnessModels,
+  harness: Harness,
+  model: string | null,
+  role: string | null,
+): Effort | null {
   const wanted = (role === null ? undefined : settings.roleEfforts[roleKey(role)]) ?? settings.defaultEffort;
-  if (wanted === null) return null;
-  const takes = HARNESS_EFFORTS[harness];
-  return takes.includes(wanted) ? wanted : takes.at(-1)!;
+  return effortOn(models, harness, model, wanted);
 }
 
 /**

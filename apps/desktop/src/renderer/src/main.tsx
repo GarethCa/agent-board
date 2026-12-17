@@ -5,6 +5,8 @@ import '@fontsource-variable/bricolage-grotesque/opsz.css';
 import '@fontsource-variable/manrope/index.css';
 import '@fontsource-variable/inter/index.css';
 import '@fontsource-variable/jetbrains-mono/index.css';
+import '@fontsource-variable/source-serif-4/index.css';
+import '@fontsource-variable/source-serif-4/wght-italic.css';
 // Every subset (Latin Extended, Cyrillic): each loads only when a note uses its letters.
 import '@fontsource/caveat/600.css';
 import '@xyflow/react/dist/style.css';
@@ -12,11 +14,13 @@ import './tokens.css';
 import './theme-packs.css';
 import './ui/ui.css';
 import './app.css';
+import './session/chat-looks.css';
 import './chrome/chrome.css';
 import './overview/overview.css';
 import './onboarding/onboarding.css';
 import './demo/demo.css';
 import './board/shelf-tile.css';
+import './whiteboard/whiteboard.css';
 import './crews/prefabs.css';
 import './flowboard/flowboard.css';
 import { App } from './App';
@@ -50,6 +54,7 @@ import { GatesProvider } from './gate/GatesProvider';
 import { followTheme } from './themes';
 import { followViewSettings } from './board/view-settings';
 import { followDesign } from './design';
+import { followHarnessModels } from './harness-models';
 import { followTechnical } from './technical';
 import { followDock } from './dock';
 import { followExtendedShortcuts } from './keys/extended-shortcuts';
@@ -87,6 +92,9 @@ followDesign();
 // Show technical details under the Simplified design (technical.ts): set before the first paint, and again whenever it
 // or the design changes.
 followTechnical();
+
+// The models each harness offers (harness-models.ts): read now, and again as the window comes to the front.
+followHarnessModels();
 
 // The Dock setting (dock.ts): set before the first paint, and again whenever it is picked.
 followDock();

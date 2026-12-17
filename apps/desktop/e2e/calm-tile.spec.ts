@@ -113,7 +113,7 @@ test('an agent whose last message asks fills Answer; Stop session in ⋯ asks fi
     }, agent!.sessionId);
     await expect(chip(window)).toHaveCount(1);
 
-    // Unfolded, it asks nothing more: no filled button, and Fold to a chip in ⋯ folds it again.
+    // Unfolded, it asks nothing more: no filled button, and Fold in ⋯ folds it again.
     await chip(window).click();
     await expect(chip(window)).toHaveCount(0);
     await expect(tile(window)).not.toHaveAttribute('data-status', 'needs-you');
@@ -137,7 +137,7 @@ test('an agent whose last message asks fills Answer; Stop session in ⋯ asks fi
     // This spec turns Simplified on itself, so its group is Arrange whatever design the run is under.
     await tile(window).getByRole('button', { name: 'More', exact: true }).click();
     await openSubmenu(window, 'Arrange');
-    await window.getByRole('menuitem', { name: 'Fold to a chip' }).click();
+    await window.getByRole('menuitem', { name: 'Fold', exact: true }).click();
     await expect(chip(window)).toHaveCount(1);
     expect(await agents(window)).toHaveLength(1);
   } finally {

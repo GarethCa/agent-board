@@ -1,11 +1,11 @@
-import { join } from 'node:path';
 import { ipcMain, net, protocol } from 'electron';
 import { pathToFileURL } from 'node:url';
 import type { DaemonLink } from '@agent-board/daemon/client';
-import { IMAGE_EXTENSIONS, type ClockData, type ClockPlace, type CreateItemParams, type QueueChange, type TodoChange, type UpdateItemParams } from '@agent-board/daemon/protocol';
+import type { ClockData, ClockPlace, CreateItemParams, QueueChange, TodoChange, UpdateItemParams } from '@agent-board/daemon/protocol';
 import { ITEM_IPC } from '../preload/api';
 import { IMAGE_SCHEME } from '../shared/image-url';
 import { forwardEvents } from './broadcast';
+import { imageFile } from './image-file';
 import { handImage } from './image-staging';
 import { passthrough, passthroughVoid } from './passthrough';
 
@@ -31,18 +31,16 @@ export function registerItemIpc(daemon: DaemonLink, dataDir: string): void {
   passthrough(daemon, ITEM_IPC.changeTodo, 'todo.change', (id: string, change: TodoChange) => ({ id, change }));
 }
 
-const IMAGE_FILE = new RegExp(`^[0-9a-f]{64}\\.(${IMAGE_EXTENSIONS.join('|')})$`);
-
 /** `agent-board-image://<sha256>.<ext>` is a scheme the renderer loads images through; this must run before `app` is ready. */
 export function registerImageScheme(): void {
   protocol.registerSchemesAsPrivileged([{ scheme: IMAGE_SCHEME, privileges: { standard: true, secure: true } }]);
 }
 
-/** Serves the image store's files under the image scheme, and nothing else, once `app` is ready. */
+/** Serves the image store's files and the simulators' screenshots under the image scheme, and nothing else, once `app` is ready. */
 export function registerImageProtocol(dataDir: string): void {
   protocol.handle(IMAGE_SCHEME, (request) => {
-    const name = new URL(request.url).hostname;
-    if (!IMAGE_FILE.test(name)) return new Response('not found', { status: 404 });
-    return net.fetch(pathToFileURL(join(dataDir, 'images', name)).href);
+    const file = imageFile(dataDir, request.url);
+    if (file === undefined) return new Response('not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).href);
   });
 }

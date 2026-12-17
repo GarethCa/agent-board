@@ -5,7 +5,7 @@
 import { chatBuilds } from '@agent-board/daemon/huddles';
 import { humanStatus, type HumanStatus } from '@agent-board/daemon/human-status';
 import type { AgentProp, CharacterPose } from '@agent-board/daemon/character';
-import { needsYouKind, needsYouNow, shortIssueId, statusLine, type Agent, type Harness, type NeedsYouShows, type PullRequest } from '@agent-board/daemon/protocol';
+import { needsYouKind, needsYouNow, shortIssueId, statusLine, type Agent, type Harness, type LinkedIssue, type NeedsYouShows, type PullRequest } from '@agent-board/daemon/protocol';
 import { agentPill, TILE_STATE_LABELS } from '../states';
 import { FLAT_STATES, tileAbout, tileButton, tileNow, tileState, tileWord, type TileButton, type TileState } from './tile-headline';
 import { watchIcons, watchLine, type WatchIcon } from './huddle-watch-view';
@@ -436,6 +436,11 @@ function pastName(name: string, about: string): string {
   return sentence === null ? '' : about.slice(sentence[0].length).trim();
 }
 
+/** Whether a name is its issue's id and nothing more, so the id needn't be said beside it. */
+export function namedAsIssue(name: string, issue: LinkedIssue): boolean {
+  return name === issue.id || name === shortIssueId(issue);
+}
+
 /**
  * A huddle's chat's name and about line on its tile. Its issue's id leads the about line; a chat named after its issue
  * alone shows the issue's title as its name instead, so neither says the same thing twice. With no issue, a line that
@@ -447,7 +452,7 @@ export function huddleHead(chat: Pick<Agent, 'name' | 'issue' | 'purpose' | 'des
     return { name: chat.name, id: undefined, about: about === undefined ? undefined : pastName(chat.name, about) };
   }
   const id = shortIssueId(chat.issue);
-  const bare = chat.name === chat.issue.id || chat.name === id;
+  const bare = namedAsIssue(chat.name, chat.issue);
   return { name: bare ? chat.issue.title : chat.name, id, about: tileAbout(bare ? { ...chat, issue: null } : chat) };
 }
 

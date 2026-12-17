@@ -1,7 +1,7 @@
 // A flow board's steps sit where the user puts them: a dragged step is saved where it is left, with every other step
 // where it was, and is there after the app opens again; undo puts it back. One added with no flow on the board is in none:
 // drawn unwired, kept with those there before it.
-import { expect, type Page } from '@playwright/test';
+import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { launch, SHELL_ENV, windowKey } from './agent-helpers.ts';
 import { centreOf, drag, nodeRect, settledBox } from './board-helpers.ts';
 import { removeDataDir, stopDaemon, tempDataDir, test } from './launch.ts';
@@ -35,6 +35,21 @@ const placeOf = async (window: Page, text: string) => {
   return { x: Math.round(x), y: Math.round(y) };
 };
 
+/** Where the daemon keeps the rule of the flow called `name`: null until it is dragged. The window's undo has the move by then too. */
+const savedPlace = (window: Page, name: string) =>
+  window.evaluate(async (flowName) => {
+    const { boards, intake } = globalThis.window.agentBoard;
+    const board = (await boards.list()).find(({ kind }) => kind === 'flow')!;
+    return (await intake.list(board.id)).flows.find((flow) => flow.name === flowName)?.places.rule ?? null;
+  }, name);
+
+/** Picks `label` in the Edit menu with a click, as no key was pressed. */
+const clickEdit = (app: ElectronApplication, label: string) =>
+  app.evaluate(({ Menu }, label) => {
+    const edit = Menu.getApplicationMenu()!.items.find((item) => item.label === 'Edit');
+    edit!.submenu!.items.find((item) => item.label === label)!.click();
+  }, label);
+
 test('a dragged step stays where it is left, moves no other, and goes back on undo', async () => {
   const dataDir = tempDataDir();
   let { app, window } = await launch(dataDir, SHELL_ENV);
@@ -56,7 +71,7 @@ test('a dragged step stays where it is left, moves no other, and goes back on un
     await expect.poll(async () => (await paths()).filter((path, index) => path !== still[index]).length).toBe(1);
     await expect(lines).toHaveCount(2);
     await window.mouse.up();
-    await expect(window.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+    await expect.poll(() => savedPlace(window, 'Issues')).not.toBeNull();
     const left = await placeOf(window, 'Issues rule');
     expect(left.y).toBeGreaterThan(before.y);
     expect(await placeOf(window, 'Support rule')).toEqual(other);
@@ -70,11 +85,33 @@ test('a dragged step stays where it is left, moves no other, and goes back on un
 
     // A new window has nothing to undo: it takes back its own move, to where the last one left it.
     const again = centreOf(await settledBox(step(window, 'Issues rule')));
+    const saved = await savedPlace(window, 'Issues');
     await drag(window, again, { x: again.x + 80, y: again.y });
-    await expect(window.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+    await expect.poll(() => savedPlace(window, 'Issues')).not.toEqual(saved);
     expect(await placeOf(window, 'Issues rule')).not.toEqual(left);
     await window.keyboard.press(windowKey('z'));
     await expect.poll(() => placeOf(window, 'Issues rule')).toEqual(left);
+
+    // Edit › Redo and Undo, clicked, step the board's history as the keys do.
+    await clickEdit(app, 'Redo');
+    await expect.poll(() => placeOf(window, 'Issues rule')).not.toEqual(left);
+    await clickEdit(app, 'Undo');
+    await expect.poll(() => placeOf(window, 'Issues rule')).toEqual(left);
+    await expect.poll(() => savedPlace(window, 'Issues')).toEqual(saved);
+
+    // With Hand, a drag that starts on a step pans the board and moves no step; with Select again, it moves the step.
+    const view = () => window.getByTestId('flow-board').locator('.react-flow__viewport').evaluate((each) => (each as HTMLElement).style.transform);
+    const unpanned = await view();
+    await window.keyboard.press('h');
+    const held = centreOf(await settledBox(step(window, 'Issues rule')));
+    await drag(window, held, { x: held.x + 80, y: held.y + 40 });
+    await expect.poll(view).not.toBe(unpanned);
+    expect(await placeOf(window, 'Issues rule')).toEqual(left);
+    expect(await savedPlace(window, 'Issues')).toEqual(saved);
+    await window.keyboard.press('v');
+    const selected = centreOf(await settledBox(step(window, 'Issues rule')));
+    await drag(window, selected, { x: selected.x + 80, y: selected.y });
+    await expect.poll(() => savedPlace(window, 'Issues')).not.toEqual(saved);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -88,8 +125,8 @@ test('steps add with no flow on the board, unwired, and are there after it opens
     await openFlowBoard(window, []);
     const unwired = (page: Page) => page.getByTestId('flow-board').locator('[data-testid="flow-board-step"][data-unwired]');
     const tools = window.getByTestId('flow-board-tools');
-    await tools.getByRole('button', { name: 'Router' }).click();
-    await tools.getByRole('button', { name: 'Limit' }).click();
+    await tools.getByRole('button', { name: 'Router', exact: true }).click();
+    await tools.getByRole('button', { name: 'Limit', exact: true }).click();
     await expect(unwired(window)).toHaveCount(2);
     await expect(window.getByTestId('flow-board-lane')).toHaveCount(0);
 
@@ -97,7 +134,7 @@ test('steps add with no flow on the board, unwired, and are there after it opens
     await stopDaemon(dataDir);
     ({ app, window } = await launch(dataDir, SHELL_ENV));
     await expect(unwired(window)).toHaveCount(2);
-    await window.getByTestId('flow-board-tools').getByRole('button', { name: 'Router' }).click();
+    await window.getByTestId('flow-board-tools').getByRole('button', { name: 'Router', exact: true }).click();
     await expect(unwired(window)).toHaveCount(3);
   } finally {
     await app.close();

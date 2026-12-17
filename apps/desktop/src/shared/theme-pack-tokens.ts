@@ -1,3 +1,4 @@
+import { ZONE_COLORS } from '@agent-board/daemon/protocol';
 import { contrast, fillUnder, mix, readable } from './colour';
 import { THEME_PACKS, type PackTheme } from './theme-packs';
 
@@ -27,6 +28,9 @@ export const NOTE_TILE_RATIO = 1.15;
 const WHITE = '#ffffff';
 const BLACK = '#000000';
 const HEX = /^#[0-9a-f]{6}$/i;
+
+/** The least contrast a focus ring keeps against what it is drawn on: it is a mark, not text. */
+const FOCUS_RATIO = 3;
 
 /** The sticky notes' paper, by preset name, from the palette's nearest hue. */
 const STICKY_HUES = ['yellow', 'orange', 'pink', 'violet', 'blue', 'green', 'grey', 'white'] as const;
@@ -65,6 +69,9 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   set('--separator', mix(p.border, p.tile, 0.6));
   set('--hover', hover);
   set('--panel', p.panel);
+  // A whiteboard's sheet: the tile's colour, on which every ink is readable, dotted as the desk is.
+  set('--whiteboard-paper', p.tile);
+  set('--whiteboard-dot', mix(p.text, p.tile, dark ? 0.12 : 0.16));
   set('--pressed', pressed);
   set('--key-hint', mix(p.muted, p.tile, 0.75));
 
@@ -158,7 +165,27 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   if (inks.ink !== text) set('--agent-note-ink', inks.ink);
   if (inks.muted !== muted) set('--agent-note-ink-muted', inks.muted);
   if (inks.link !== accentInk) set('--agent-note-ink-link', inks.link);
-  set('--text-soft', readable(p.soft ?? mix(p.text, p.muted, 0.55), [hover, p.desk, p.tile]));
+  const soft = readable(p.soft ?? mix(p.text, p.muted, 0.55), [hover, p.desk, p.tile]);
+  set('--text-soft', soft);
+  // A zone's tab: the theme's own share of the zone's colour in the tile, or the most that keeps the tab's name and its
+  // tools readable on every zone colour.
+  const appTab = Number.parseInt(scheme.get('--zone-tab-mix') ?? '', 10);
+  const tabReads = (percent: number) =>
+    ZONE_COLORS.every((zone) => {
+      const tab = mix(zone, p.tile, percent / 100);
+      return contrast(text, tab) >= 4.5 && contrast(soft, tab) >= 4.5 - PACK_INK_ROOM;
+    });
+  let tabMix = appTab;
+  while (tabMix > 0 && !tabReads(tabMix)) tabMix -= 1;
+  if (dark || tabMix !== appTab) set('--zone-tab-mix', `${tabMix}%`);
+  // The colour square's outline on a dark tab: the theme's own share of ink, or the least over it that stands out.
+  if (dark) {
+    const stands = (percent: number) =>
+      ZONE_COLORS.every((zone) => contrast(mix(text, zone, percent / 100), mix(zone, p.tile, tabMix / 100)) >= 3);
+    let edge = Number.parseInt(scheme.get('--zone-dot-edge-mix') ?? '', 10);
+    while (edge < 100 && !stands(edge)) edge += 1;
+    set('--zone-dot-edge-mix', `${edge}%`);
+  }
   set('--muted', muted);
   set('--placeholder', readable(mix(p.muted, p.tile, 0.9), [p.tile]));
   set('--neutral-ink', readable(p.muted, [idleSoft, p.tile]));
@@ -168,7 +195,6 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   set('--disabled-edge', mix(p.text, p.tile, 0.1));
   set('--disabled-ink', mix(p.muted, p.tile, 0.55));
   set('--check-edge', mix(p.text, p.tile, 0.3));
-  if (p.focus) set('--focus', p.focus);
   set('--focus-edge', mix(p.focus ?? p.accent, p.tile, 0.55));
 
   // Inverse: a chip in the text's colour
@@ -238,6 +264,13 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   set('--ask', ask);
   set('--ask-edge', mix(p.warn, p.tile, dark ? 0.3 : 0.25));
   set('--ask-ink', readable(mix(p.warn, p.text, 0.3), [ask]));
+
+  // Focus: the palette's own, else in a dark pack its accent as published, lifted where it must be to show on every
+  // surface a control sits on (--accent is a fill deep enough for white text, too deep for a line on a dark card).
+  if (dark || p.focus !== undefined) {
+    const tabs = ZONE_COLORS.map((zone) => mix(zone, p.tile, tabMix / 100));
+    set('--focus', readable(p.focus ?? p.accent, [p.tile, p.desk, p.panel, hover, pressed, accentSoft, accentFaint, ask, warningSoft, dangerSoft, ...tabs], FOCUS_RATIO));
+  }
 
   // Pull requests and reviews
   const mergedSoft = tint(p.hues.violet);
@@ -338,6 +371,14 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
 }
 
 /**
+ * A dark pack's focus colour on a toast: a light chip in the text's colour, where the colour lifted for dark cards would
+ * fade, so it is the accent, deepened until it shows there.
+ */
+function toastTokens(tokens: ReadonlyMap<string, string>): Map<string, string> {
+  return new Map([['--focus', readable(tokens.get('--accent')!, [tokens.get('--text')!, tokens.get('--inverse-raised')!], FOCUS_RATIO)]]);
+}
+
+/**
  * The Simplified design over a pack theme: every token the design's own blocks set in the theme's mode, so it outranks
  * both those blocks and the pack's (whichever comes later). Those are its shapes, type and shadows; it sets no colour of
  * the palette, so the pack's own colours show as under Classic.
@@ -356,7 +397,11 @@ const block = (selector: string, declarations: ReadonlyMap<string, string>, head
 export function themePacksCss(base: BaseThemes, required: readonly string[]): string {
   const themes = THEME_PACKS.flatMap(({ credit, themes }) => themes.map((theme) => ({ credit, theme, tokens: packTokens(theme, base, required) })));
   const classic = themes.map(({ credit, theme, tokens }) =>
-    [`/* ${theme.name}: ${credit} */`, block(`:root[data-theme='${theme.id}']`, tokens, [`  color-scheme: ${theme.scheme};`])].join('\n'),
+    [
+      `/* ${theme.name}: ${credit} */`,
+      block(`:root[data-theme='${theme.id}']`, tokens, [`  color-scheme: ${theme.scheme};`]),
+      ...(theme.scheme === 'dark' ? [block(`:root[data-theme='${theme.id}'] .ui-toast`, toastTokens(tokens))] : []),
+    ].join('\n'),
   );
   const simplified = themes.map(({ theme }) =>
     [`/* ${theme.name} */`, block(`:root[data-design='simplified'][data-theme='${theme.id}']`, simplifiedPackTokens(theme, base))].join('\n'),

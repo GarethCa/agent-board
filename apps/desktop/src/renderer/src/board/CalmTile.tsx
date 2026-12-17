@@ -32,7 +32,7 @@ function CalmFaceParts({ agent, face, status, ask, look, head, reviewer, prompt,
             {/* Its times lead, so the line's two-line cut never takes them. */}
             {times !== undefined && (
               <span className="calm-tile-times" data-testid="tile-times">
-                {times}
+                {times.text}
                 {line !== null && ' · '}
               </span>
             )}

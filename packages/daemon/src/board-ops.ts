@@ -41,7 +41,11 @@ import {
   type CrewEvent,
   type CrewEventKind,
   type Effort,
+  HARNESSES,
+  HARNESS_LABELS,
   type Harness,
+  type HarnessModelList,
+  type HarnessModels,
   type OrchestratorActivity,
   type AgentNoteData,
   type BoardItem,
@@ -63,7 +67,10 @@ import {
   isStatusProgress,
   MAX_STATUS_LENGTH,
   type UsageReading,
-  type UsageWindow,
+  FIVE_HOUR_MINUTES,
+  SEVEN_DAY_MINUTES,
+  type HarnessUsage,
+  usageWindowLength,
   type WaitState,
   type Zone,
   type WorkCategoryParams,
@@ -167,10 +174,13 @@ const REPEATABLE_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMethod>([
   'agent.refreshBranches',
   'board.identify',
   'board.listQueues',
+  'board.listWhiteboards',
   'board.queueHistory',
   'board.readQueue',
   'board.readSteps',
   'board.readTodos',
+  'board.readWhiteboard',
+  'board.whiteboardHistory',
   'boards.summary',
   'clock.list',
   'clockTemplate.list',
@@ -185,6 +195,7 @@ const REPEATABLE_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMethod>([
   'item.list',
   'orchestrator.activity',
   'orchestrator.crews',
+  'harness.models',
   'orchestrator.map',
   'orchestrator.prefabs',
   'orchestrator.read',
@@ -529,8 +540,11 @@ function itemText(item: BoardItem): string {
   return typeof data.text === 'string' ? data.text : '';
 }
 
+/** An item of the board, or of a whiteboard. */
+type Drawn = { kind: string; data: BoardItem['data'] };
+
 /** A shape's kind, and its sections (a class's attributes and methods), a line each; none for another item. */
-function shapeOf(item: BoardItem): { shape: string; sections: { name: string; lines: string[] }[] } | undefined {
+function shapeOf(item: Drawn): { shape: string; sections: { name: string; lines: string[] }[] } | undefined {
   if (item.kind !== 'shape') return undefined;
   const data = item.data as Record<string, unknown>;
   const shape = typeof data.shape === 'string' ? data.shape : 'rectangle';
@@ -549,7 +563,7 @@ function sectionCounts(sections: { name: string; lines: string[] }[]): string {
  * A class's sections as `show` and `zone map` print them: each under a rule line, a line each; none for another item.
  * With `limit`, each line is cut to `width` characters and each section to its first `lines`, saying how many more.
  */
-export function shapeSectionLines(item: BoardItem, limit?: { lines: number; width: number }): string[] {
+export function shapeSectionLines(item: Drawn, limit?: { lines: number; width: number }): string[] {
   return (shapeOf(item)?.sections ?? []).flatMap(({ name, lines }) => {
     const shown = limit === undefined ? lines : lines.slice(0, limit.lines).map((line) => cut(line, limit.width));
     const more = lines.length - shown.length;
@@ -2089,14 +2103,14 @@ export async function stopCrew(session: BoardSession, crewRef: string): Promise<
   return { text: `Stopped crew:${crew.id}: no more reviewers start, and no reviews go back. Its agents are left as they are.`, json: crew };
 }
 
-/** `agent-board crew round <crew>`: one more round for a crew stopped at its limit. */
+/** `agent-board crew round <crew>`: another round for a crew stopped at its limit. */
 export async function crewRound(session: BoardSession, crewRef: string): Promise<BoardView> {
   const crew = await session.client.call('orchestrator.crewRound', { token: session.token, crewId: crewRef });
   const went =
     crew.phase === 'building'
       ? `round ${crew.round - 1}'s reviews went back to its builder`
       : `round ${crew.round}'s reviews go back to its builder once it can take them`;
-  return { text: `crew:${crew.id} takes one more round (now ${crew.roundLimit}): ${went}.`, json: crew };
+  return { text: `crew:${crew.id} takes another round (now ${crew.roundLimit}): ${went}.`, json: crew };
 }
 
 /** How often `wait crew:<id>` asks after its crew. */
@@ -2289,7 +2303,7 @@ export async function renameAgent(session: BoardSession, ref: string, change: { 
 }
 
 /**
- * `expand --pin` / `--unpin`: pins the agent's tile expanded, or unpins it, as its tile's Pin expanded does. Pinned, it
+ * `expand --pin` / `--unpin`: pins the agent's tile expanded, or unpins it, as its tile's Keep open does. Pinned, it
  * stays expanded where it is, at its size, and opens again by itself; nothing collapses, moves or resizes it.
  */
 export async function pinAgentExpanded(session: BoardSession, ref: string, pinned: boolean): Promise<BoardView> {
@@ -2844,22 +2858,63 @@ function fromNow(iso: string, now: number): string {
   return ms >= 0 ? `in ${words}` : `${words} ago`;
 }
 
-/** The usage reading as lines: each window's used and left, when it resets, and how old it is. */
+/** The usage readings as lines, each harness's under its name unless Claude's is the only one. */
 export function usageText(usage: UsageReading, now = Date.now()): string {
-  if (usage.readAt === null) return "No usage reading yet: a Claude agent's status line posts one as it runs.";
-  const window = (label: string, each: UsageWindow | null) =>
-    each === null
-      ? `${label}: not in the reading`
-      : `${label}: ${Math.round(each.usedPercent)}% used, ${Math.round(each.remainingPercent)}% left${each.resetsAt === null ? '' : `, resets ${each.resetsAt} (${fromNow(each.resetsAt, now)})`}`;
-  const age = fromNow(usage.readAt, now);
-  return [
-    window('5-hour window', usage.fiveHour),
-    window('7-day window ', usage.sevenDay),
-    usage.stale ? `Stale: read ${age}, or a window has reset since. A Claude agent updates it as it runs.` : `Read ${age}.`,
-  ].join('\n');
+  if (usage.harnesses.length === 0) return 'No usage reading yet: a Claude or Codex agent gives one as it runs.';
+  if (usage.harnesses.every(({ harness }) => harness === 'claude')) return usage.harnesses.flatMap((each) => harnessUsageLines(each, now)).join('\n');
+  return usage.harnesses.map((each) => [HARNESS_LABELS[each.harness], ...harnessUsageLines(each, now).map((line) => `  ${line}`)].join('\n')).join('\n');
 }
 
-/** `usage`: the newest plan usage reading. */
+/** One harness's reading as lines: each window's used and left, when it resets, and how old the reading is. */
+function harnessUsageLines({ harness, windows, readAt, stale }: HarnessUsage, now: number): string[] {
+  // Claude's plan has these two, whether or not the reading carried both.
+  const missing = harness === 'claude' ? [FIVE_HOUR_MINUTES, SEVEN_DAY_MINUTES].filter((length) => windows.every(({ minutes }) => minutes !== length)) : [];
+  const rows = [
+    ...windows.map((each) => {
+      const resets = each.resetsAt === null ? '' : `, resets ${each.resetsAt} (${fromNow(each.resetsAt, now)})`;
+      return { minutes: each.minutes, says: `${Math.round(each.usedPercent)}% used, ${Math.round(each.remainingPercent)}% left${resets}` };
+    }),
+    ...missing.map((minutes) => ({ minutes, says: 'not in the reading' })),
+  ]
+    .sort((a, b) => a.minutes - b.minutes)
+    .map(({ minutes, says }) => {
+      const { count, unit } = usageWindowLength(minutes);
+      return { label: `${count}-${unit} window`, says };
+    });
+  const width = Math.max(...rows.map(({ label }) => label.length));
+  const age = fromNow(readAt, now);
+  return [
+    ...rows.map(({ label, says }) => `${label.padEnd(width)}: ${says}`),
+    stale ? `Stale: read ${age}, or a window has reset since. A ${HARNESS_LABELS[harness]} agent updates it as it runs.` : `Read ${age}.`,
+  ];
+}
+
+/** Every harness's models by name, and the reasoning efforts they take: each harness's own, and a model's that differ. */
+export function modelsInWords(models: HarnessModels): { names: string; efforts: string } {
+  const each = (say: (list: HarnessModelList) => string) => HARNESSES.map((harness) => `${HARNESS_LABELS[harness]}: ${say(models[harness])}`).join('; ');
+  return {
+    names: each((list) => list.models.map((model) => model.name).join(', ')),
+    efforts: each((list) => {
+      const differ = list.models.filter((model) => model.efforts.join() !== list.efforts.join());
+      const own = differ.map((model) => `${model.name}: ${model.efforts.join(', ')}`).join('; ');
+      return `${list.efforts.join(', ') || 'none'}${own === '' ? '' : ` (${own})`}`;
+    }),
+  };
+}
+
+/** `models`: the models offered for each harness, with the reasoning levels each takes. */
+export async function modelsView(session: BoardSession): Promise<BoardView> {
+  const models = await session.client.call('harness.models');
+  const rows = HARNESSES.map((harness) => ({
+    harness,
+    models: [...models[harness].models, { name: 'any other', efforts: models[harness].efforts }],
+  }));
+  const width = Math.max(...rows.flatMap((row) => row.models.map((model) => model.name.length)));
+  const text = rows.map((row) => [HARNESS_LABELS[row.harness], ...row.models.map((model) => `  ${model.name.padEnd(width)}  ${model.efforts.join(', ') || 'none'}`)].join('\n'));
+  return { text: text.join('\n'), json: models };
+}
+
+/** `usage`: each harness's newest plan usage reading. */
 export async function usageView(session: BoardSession): Promise<BoardView> {
   const usage = await session.client.call('usage.get', { token: session.token });
   return { text: usageText(usage), json: usage };
