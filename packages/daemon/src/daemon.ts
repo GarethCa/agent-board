@@ -497,6 +497,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
     // Late-bound: made once the daemon's methods are, and told of sessions ending from then on.
     const late: {
+      /** Whether a board is hidden by a delete that can still be undone. */
+      boardHidden?: (boardId: string) => boolean;
       queueHost?: QueueHost;
       crewCards?: CrewCards;
       /** The crews, told of files an agent's harness says it edited. */
@@ -722,7 +724,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // decide; limit steps let only so many items through at a time, an hour or a day; a huddle or queue outcome starts
     // work through the daemon's own calls, held by the crews' usage hold.
     const intakeClock = options.clock ?? systemClock;
-    const intakeStore = createIntakeStore(db, intakeClock);
+    const intakeStore = createIntakeStore(db, intakeClock, (boardId) => late.boardHidden?.(boardId) ?? false);
     // Shared with the dry runs of a test-fire and a proposed change's replay, which decide as the flow would.
     const intakeDeciders = createIntakeDeciders({
       history: intakeStore,
@@ -1558,6 +1560,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](keepingPlace(params) as never, connection),
         send: async (params, connection) => orchestratorHandlers['orchestrator.send'](params as never, connection),
         close: async (params, connection) => orchestratorHandlers['orchestrator.close'](params as never, connection),
+        makeFlowBoard: async (name) => call('boards.create', { name, kind: 'flow' }),
         drafterModel: () => settings.get().flowDrafterModel,
       }),
       ...removeAsks.handlers<SessionSubscriber & BoardConnection>(),
@@ -1669,6 +1672,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     Object.assign(handlers, markingHandMoves(handlers, zoneTable));
     const call: DaemonCall = async (method, params) => handlers[method](params as never, DAEMON_ITSELF) as never;
     late.call = call;
+    late.boardHidden = boards.hidden;
     // A zone with a layout rule is laid out by it again whenever what it holds changes.
     const zoneRules = createZoneRules({ call, zones: zoneTable, clock: options.clock ?? systemClock, log });
     listeners.push((event) => zoneRules.onEvent(event));

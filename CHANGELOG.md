@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.12.2 (2026-12-17)
+
+- Bring back Cards, the chat as it was before 0.12, as a fifth look
+- Patch tar, vite and semver in build tooling
+- An agent's first draft makes the flow board, and help intake opens with a working example
+
 ## v0.12.1 (2026-12-17)
 
 - Erasing the screen from its bottom-right cell no longer stops the daemon

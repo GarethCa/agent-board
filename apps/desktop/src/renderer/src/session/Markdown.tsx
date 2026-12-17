@@ -62,9 +62,10 @@ interface MarkdownProps {
   /**
    * `chat` (the default) is a message's density. `message` is an agent's message in a conversation: the same, with tables
    * that sort and copy and code blocks that name their language and copy. `read` is a document's: headings get ids and findings fold (see
-   * remarkFindings), styled as `.doc-read`. `card` is the reading styles alone, for text lifted from a document.
+   * remarkFindings), styled as `.doc-read`. `card` is the reading styles alone, for text lifted from a document. `cards` is an agent's message in the Cards look: the
+   * chat's density and its own code blocks, with the tables that sort and copy.
    */
-  variant?: 'chat' | 'message' | 'read' | 'card';
+  variant?: 'chat' | 'message' | 'cards' | 'read' | 'card';
   /** Opens an https link in the OS browser. */
   onOpenLink(url: string): void;
 }
@@ -81,13 +82,13 @@ export const Markdown = memo(function Markdown({ text, onOpenLink, variant = 'ch
   // refold) every finding whenever the text changed.
   return (
     <OpenLink.Provider value={onOpenLink}>
-      <div className={variant === 'chat' ? 'chat-md' : variant === 'message' ? 'chat-md chat-words' : variant === 'read' ? 'doc-read' : 'doc-read doc-read-card'}>
+      <div className={variant === 'chat' || variant === 'cards' ? 'chat-md' : variant === 'message' ? 'chat-md chat-words' : variant === 'read' ? 'doc-read' : 'doc-read doc-read-card'}>
         <ReactMarkdown
           remarkPlugins={variant === 'read' ? READ_PLUGINS : CHAT_PLUGINS}
           rehypePlugins={[rehypeHighlight]}
           skipHtml
           urlTransform={keepDraftLinks}
-          components={variant === 'read' ? READ_COMPONENTS : variant === 'message' ? MESSAGE_COMPONENTS : CHAT_COMPONENTS}
+          components={variant === 'read' ? READ_COMPONENTS : variant === 'message' ? MESSAGE_COMPONENTS : variant === 'cards' ? CARDS_COMPONENTS : CHAT_COMPONENTS}
         >
           {text}
         </ReactMarkdown>
@@ -111,6 +112,11 @@ const MESSAGE_COMPONENTS: Components = {
   ...CHAT_COMPONENTS,
   pre: ({ node, children }) => <ChatCode node={node}>{children}</ChatCode>,
   table: ({ children }) => <ChatTable>{children}</ChatTable>,
+};
+
+const CARDS_COMPONENTS: Components = {
+  ...CHAT_COMPONENTS,
+  table: MESSAGE_COMPONENTS.table,
 };
 
 const READ_COMPONENTS: Components = {

@@ -267,12 +267,17 @@ export function flowDraftingPrompt(description: string, board: { id: string; nam
   ].join('\n');
 }
 
+/** What the flow board an agent's draft makes is called, when there was none. */
+const FIRST_FLOW_BOARD = 'Intake';
+
 export interface IntakeDraftOptions<Context> extends BoardCallerSources {
   store: IntakeStore;
   runner: IntakeRunner;
   dry: IntakeDryRunner;
   clock: Clock;
   broadcast(event: DaemonEvent): void;
+  /** Makes a flow board as `boards.create` does, for a draft with none to go on. */
+  makeFlowBoard(name: string): Promise<{ id: string; name: string }>;
   /** Starts an agent as `orchestrator.spawn` does, for the user on `connection`. */
   spawn(params: OrchestratorSpawnParams, connection: Context): Promise<OrchestratorSpawned>;
   /** Types a message to an agent as `orchestrator.send` does, for the user on `connection`. */
@@ -372,7 +377,7 @@ export function createIntakeDrafts(db: DatabaseSync) {
           }
         }
         // Refused now, not as the user applies it: a destination that is gone is the agent's to fix.
-        store.checkDestinations(graph);
+        graph = store.checkDestinations(graph);
         if ((countProposals.get(flow.id) as { n: number }).n >= MAX_INTAKE_PROPOSALS) {
           throw invalidParams(`flow ${flow.name} has ${MAX_INTAKE_PROPOSALS} changes waiting for the user already: ask them to apply or dismiss some`);
         }
@@ -413,7 +418,7 @@ export function createIntakeDrafts(db: DatabaseSync) {
             const graph = parseIntakeGraph(fields.graph);
             return change(flow, name, graph, who, why, draftAssumptions(flow, graph, fields.assumptions), fields.assumptions !== undefined);
           }
-          const boardId = flowBoardParam(store, fields);
+          const onBoard = flowBoardParam(store, fields);
           const name = flowName(fields.name);
           // A new flow checks every item for instruction-like text first, and its huddles start behind All agents, a
           // draft as much as one the user makes.
@@ -422,8 +427,11 @@ export function createIntakeDrafts(db: DatabaseSync) {
           // Only an agent the user started to draft closes as its draft is kept, and only from its own live session.
           const agent = caller.kind === 'agent' ? options.agents.get(caller.tileId) : undefined;
           const closes = agent !== undefined && isOwnLiveSession(agent, caller.sessionId) && isDrafter.get(agent.sessionId) !== undefined;
-          const flow = store.create(boardId, name, graph, who, { assumptions, drafter: { tileId: caller.tileId, name: caller.name }, closesDrafter: closes });
-          return { flow: updated(flow), proposal: null };
+          // Made last, once nothing in the draft can be refused, so a refused one leaves no empty board behind.
+          if (onBoard === undefined) store.checkDestinations(graph);
+          const madeBoard = onBoard === undefined ? await options.makeFlowBoard(FIRST_FLOW_BOARD) : undefined;
+          const flow = store.create(onBoard ?? madeBoard!.id, name, graph, who, { assumptions, drafter: { tileId: caller.tileId, name: caller.name }, closesDrafter: closes });
+          return { flow: updated(flow), proposal: null, ...(madeBoard === undefined ? {} : { madeBoard: { id: madeBoard.id, name: madeBoard.name } }) };
         },
         'board.setIntake': async (params, connection) => {
           const fields = paramsObject(params);

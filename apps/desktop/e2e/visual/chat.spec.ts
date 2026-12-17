@@ -1,7 +1,7 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, CHAT_LOOKS, ENVELOPE, launch, listFinishedTurns, pickChatLook, sessionWindow, spawnAgent, tile, tileAction, transcriptIn, TURN_MS } from '../agent-helpers.ts';
+import { agents, ALL_CHAT_LOOKS, ENVELOPE, launch, listFinishedTurns, pickChatLook, sessionWindow, spawnAgent, tile, tileAction, transcriptIn, TURN_MS } from '../agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from '../launch.ts';
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
@@ -95,7 +95,7 @@ for (const { theme, scheme } of [{ theme: 'light', scheme: 'light' }, { theme: '
   });
 }
 
-for (const look of CHAT_LOOKS) {
+for (const look of ALL_CHAT_LOOKS) {
   for (const theme of ['light', 'dark'] as const) {
     test(`the chat's states in the ${look} look in the ${theme} theme, in a session window and in the Captain's panel`, async () => {
       const slug = slugOf(look);
@@ -300,7 +300,7 @@ for (const theme of ['light', 'dark'] as const) {
       `${theme === 'light' ? '' : 'dark-'}chat-agent-message-${slugOf(look)}${narrow ? '-folded' : ''}`;
     // Past four lines it folds, shown last, in Column, in a chat narrow enough for the message to wrap that far.
     const shots = [
-      ...CHAT_LOOKS.map((look) => ({ look, narrow: false })),
+      ...ALL_CHAT_LOOKS.map((look) => ({ look, narrow: false })),
       { look: 'Column' as const, narrow: true },
     ];
     needsBaselines(...shots.map(({ look, narrow }) => shotOf(look, narrow)));

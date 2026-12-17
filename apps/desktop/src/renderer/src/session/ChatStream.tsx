@@ -1,5 +1,6 @@
 import { memo, useMemo, type MouseEvent, type ReactNode } from 'react';
-import { Bot, ChevronRight, CircleX, RefreshCw, Square } from 'lucide-react';
+import { Asterisk, Bot, ChevronRight, CircleX, RefreshCw, Square } from 'lucide-react';
+import { HarnessMark } from '../board/HarnessMark';
 import { Button } from '../ui';
 import { shortWhen } from '../when';
 import { AgentMessage, HiddenAgents } from './AgentMessage';
@@ -20,7 +21,9 @@ import { useTranscript } from './use-transcript';
  * it changes only with the transcript, not with every hook the agent hears.
  */
 export const ChatStream = memo(function ChatStream({ items }: { items: ChatItem[] }) {
-  return items.map((item, index) => <StreamItem key={item.key} item={item} last={index === items.length - 1} />);
+  const { style } = useChatSetting();
+  const Item = CHAT_LOOKS[style].work === 'cards' ? CardItem : StreamItem;
+  return items.map((item, index) => <Item key={item.key} item={item} last={index === items.length - 1} />);
 });
 
 /** What a piece of the stream is, which says how much air is round it. */
@@ -357,5 +360,127 @@ export function SubagentMessageRow({ message }: { message: SubagentMessage }) {
       <b>{message.from}</b>
       <span className="chat-tool-detail">{message.text === '' ? `handed a task to ${message.to}` : message.text}</span>
     </p>
+  );
+}
+
+// ---------- Cards: the chat as it was before 0.12 ----------
+
+/** One item in the Cards look: the messages as they are, and a card for each call, thinking, compaction and interruption. */
+function CardItem({ item, last }: { item: ChatItem; last: boolean }) {
+  const { atWork, liveCallId } = useChatSetting();
+  switch (item.kind) {
+    case 'user':
+      return <SaidMessage item={item} />;
+    case 'agents-hidden':
+      return <HiddenAgents count={item.count} notAgents={item.notAgents} />;
+    case 'assistant':
+      return <CardsAssistantMessage text={item.text} at={item.at} />;
+    case 'notice':
+      return <p className="chat-turn-notice">{item.text}</p>;
+    case 'thinking':
+      return <ThinkingCard item={item} />;
+    case 'compacted':
+      return <NoteCard tone="think" Icon={RefreshCw} label="Compacted" detail={COMPACTED} />;
+    case 'interrupted':
+      return <NoteCard tone="muted" Icon={Square} label="Interrupted" detail={stoppedText(item.stopped)} />;
+    case 'tools': {
+      const going = atWork && last;
+      // A run whose only call is the live one is drawn as the live state, at the end.
+      if (item.rows.every((row) => row.kind === 'call' && row.id === liveCallId)) return null;
+      return (
+        <div className="chat-cards">
+          {item.rows.map((row) =>
+            row.kind === 'subagent-message' ? (
+              <SubagentMessageRow key={row.key} message={row} />
+            ) : row.id === liveCallId ? null : (
+              <CallCard key={row.id} call={row} status={callStatus(row, going)} />
+            ),
+          )}
+        </div>
+      );
+    }
+  }
+}
+
+function CardsAssistantMessage({ text, at }: { text: string; at?: string }) {
+  const { harness, subagent, onOpenLink } = useChatSetting();
+  return (
+    <div className="chat-assistant" data-testid="chat-assistant" data-at={at}>
+      {!subagent && <HarnessMark className="chat-assistant-mark" harness={harness} />}
+      <Markdown text={text} variant="cards" onOpenLink={onOpenLink} />
+    </div>
+  );
+}
+
+function NoteCard({ tone, Icon, label, detail }: { tone: StateTone; Icon: typeof Square; label: string; detail: string }) {
+  return (
+    <div className="chat-cards">
+      <div className="chat-card" data-tone={tone} data-testid="chat-card">
+        <div className="chat-card-head">
+          <Icon className="chat-tool-icon" aria-hidden />
+          <b>{label}</b>
+          <span className="chat-tool-detail">{detail}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ThinkingCard({ item }: { item: Extract<ChatItem, { kind: 'thinking' }> }) {
+  const [open, setOpen] = useOpen(item.key, false);
+  const foldable = item.text !== '';
+  const head = (
+    <>
+      <Asterisk className="chat-tool-icon" aria-hidden />
+      <b>{thoughtFor(item.ms)}</b>
+      <span className="chat-tool-detail" />
+      {foldable && <ChevronRight className="chat-tool-chevron" aria-hidden />}
+    </>
+  );
+  return (
+    <div className="chat-cards">
+      <div className="chat-card chat-card-thinking" data-testid="chat-thinking" data-open={foldable && open}>
+        {foldable ? (
+          <button type="button" className="chat-card-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {head}
+          </button>
+        ) : (
+          <div className="chat-card-head">{head}</div>
+        )}
+        {foldable && open && <p className="chat-card-body chat-thinking-text">{item.text}</p>}
+      </div>
+    </div>
+  );
+}
+
+/** A call as a card: its line, opening on a click to what went in and came out, and a subagent's own conversation. */
+function CallCard({ call, status }: { call: ToolCall; status: CallStatus }) {
+  const { onOpenPlan } = useChatSetting();
+  const [open, setOpen] = useOpen(call.id, status === 'running');
+  const kind = toolKind(call.name);
+  const { label, detail } = toolLine(call);
+  const name = kind === 'plan' ? 'Plan' : kind === 'ask' ? 'Question' : label;
+  return (
+    <div className="chat-card" data-testid="chat-tool" data-kind={kind} data-tone={kind === 'plan' ? 'think' : callTone(status)} data-status={status} data-open={open} data-at={call.at}>
+      <button type="button" className="chat-card-head chat-tool-line" aria-expanded={open} data-testid="chat-tool-line" onClick={() => setOpen(!open)}>
+        <ToolIcon name={call.name} />
+        <b>{name}</b>
+        <span className="chat-tool-detail">{detail}</span>
+        <CallOutcome call={call} status={status} />
+        <ChevronRight className="chat-tool-chevron" aria-hidden />
+      </button>
+      {kind === 'plan' && onOpenPlan && (
+        <span className="chat-card-head-action">
+          <Button size="xs" onClick={onOpenPlan}>
+            Open plan
+          </Button>
+        </span>
+      )}
+      {open && (
+        <div className="chat-card-body">
+          <CallDetail call={call} />
+        </div>
+      )}
+    </div>
   );
 }

@@ -117,8 +117,11 @@ export async function closeChatView(menu: Locator): Promise<void> {
 /** The chat's looks by name, in the order View and Settings offer them. */
 export const CHAT_LOOKS = ['Column', 'Side notes', 'Compact', 'Document'] as const;
 
+/** Every look on offer: those above, and Cards, the chat as it was before them, whose calls are cards and not runs that fold. */
+export const ALL_CHAT_LOOKS = [...CHAT_LOOKS, 'Cards'] as const;
+
 /** Picks the look of every chat from View over the chat in `scope`, and closes the menu. */
-export async function pickChatLook(scope: Locator, look: (typeof CHAT_LOOKS)[number]): Promise<void> {
+export async function pickChatLook(scope: Locator, look: (typeof ALL_CHAT_LOOKS)[number]): Promise<void> {
   const menu = await openChatView(scope);
   await menu.getByText(look, { exact: true }).click();
   await expect(menu.getByRole('radio', { name: look })).toBeChecked();

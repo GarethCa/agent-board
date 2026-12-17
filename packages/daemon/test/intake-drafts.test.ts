@@ -1,6 +1,7 @@
 // Intake flows an agent drafts for the user: a draft runs nothing until the user keeps it, a change to a live flow
 // waits as a proposal replayed on the flow's last items, and a test-fire runs one item with nothing done.
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -306,7 +307,13 @@ describe('dry runs', () => {
   });
 });
 
+/** A daemon with a zone and the user's flow board, Intake. */
 async function intakeDaemon() {
+  const setup = await daemonWithZone();
+  return { ...setup, flows: await setup.client.call('boards.create', { name: 'Intake', kind: 'flow' }) };
+}
+
+async function daemonWithZone() {
   const dataDir = tempDataDir();
   const daemon = await startTestDaemon({
     dataDir,
@@ -316,11 +323,10 @@ async function intakeDaemon() {
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
   const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
-  const flows = await client.call('boards.create', { name: 'Intake', kind: 'flow' });
-  return { daemon, dataDir, client, recorder, zone, flows };
+  return { daemon, dataDir, client, recorder, zone };
 }
 
-type Setup = Awaited<ReturnType<typeof intakeDaemon>>;
+type Setup = Awaited<ReturnType<typeof daemonWithZone>>;
 
 /** The board token an agent's terminal shows once it is asked for it, as a connection that speaks for the agent. */
 async function speakAs(setup: Setup, sessionId: string) {
@@ -676,7 +682,7 @@ describe('`agent-board intake` and the intake tools', () => {
     expect(await run('ls', '--board', 'intake')).toMatchObject({ code: 0, out: expect.stringContaining('“Inbox”') });
     // A zone holds no flows now: the error names the flow boards there are.
     expect(await run('ls', '--zone', 'web')).toMatchObject({ code: 1, err: expect.stringContaining(`one of Intake (${setup.flows.id})`) });
-    expect(await run('draft', file, '--zone', 'web')).toMatchObject({ code: 1, err: expect.stringContaining('name the board (boardId)') });
+    expect(await run('draft', file, '--zone', 'web')).toMatchObject({ code: 1, err: expect.stringContaining('name the board (--board)') });
     expect(await run('ls', '--board', 'nowhere')).toMatchObject({ code: 1, err: expect.stringContaining('no board is called "nowhere"') });
     const shown = await run('show', 'inbox');
     expect(shown.out).toContain('  rule spam “Is it spam?”  yes → drop, no → hold');
@@ -743,5 +749,161 @@ describe('`agent-board intake` and the intake tools', () => {
     const fired = await mcp.callTool('intake_test_fire', { flow: 'Inbox', sample: { title: 'Cheap spam', ...ITEM } });
     expect(fired).toMatchObject({ isError: false, text: expect.stringContaining('It would end: drop at Drop (drop)') });
     expect(await mcp.callTool('intake_test_fire', { flow: 'Inbox' })).toMatchObject({ isError: true, text: expect.stringContaining('give item with an item that came in, or sample with an object') });
+  });
+});
+
+describe('a flow from nothing: no flow board yet', () => {
+  /** The flow boards there are, by name. */
+  const flowBoards = async (setup: Setup) => (await setup.client.call('boards.list')).filter((board) => board.kind === 'flow').map((board) => board.name);
+
+  /** The CLI as the agent on the board runs it. */
+  async function agentCli() {
+    const setup = await daemonWithZone();
+    const { token } = await agentOnBoard(setup);
+    const env = { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
+    const run = async (command: string, ...args: string[]) => {
+      let out = '';
+      let err = '';
+      const code = await runBoardCommand(command, args, { out: (text) => (out += text), err: (text) => (err += text), env });
+      return { code, out, err };
+    };
+    const file = join(tempDataDir(), 'inbox.json');
+    const write = (graph: unknown) => writeFileSync(file, JSON.stringify({ name: 'Inbox', graph }));
+    write(GRAPH);
+    return { setup, env, run, file, write };
+  }
+
+  /** GRAPH, its held items sent to a queue or huddle outcome instead. */
+  const landing = (outcome: 'huddle' | 'queue', config: Record<string, unknown>) => ({
+    ...GRAPH,
+    nodes: GRAPH.nodes.map((node) => (node.id === 'hold' ? { ...node, outcome, config } : node)),
+  });
+
+  it('makes the flow board with the first draft, says so, and runs nothing until the user keeps it', async () => {
+    const { setup, run, file } = await agentCli();
+    expect((await run('intake')).out).toContain('on a flow board it makes, as there is none yet');
+    // Naming a board or zone can't work yet: each says to name none.
+    expect(await run('intake', 'draft', file, '--board', 'Intake')).toMatchObject({ code: 1, err: expect.stringContaining('name none, and `agent-board intake draft` makes one') });
+    const ref = /zone:\w+/.exec((await run('zones')).out)![0];
+    for (const zone of ['web', ref, 'nope']) {
+      expect(await run('intake', 'draft', file, '--zone', zone)).toMatchObject({ code: 1, err: expect.stringContaining('so name no board or zone') });
+    }
+    expect(await flowBoards(setup)).toEqual([]);
+
+    const drafted = await run('intake', 'draft', file);
+    const board = (await setup.client.call('boards.list')).find((each) => each.kind === 'flow')!;
+    expect(drafted).toMatchObject({ code: 0, out: expect.stringContaining(`There was no flow board, so this made one for it: Intake (${board.id}).`) });
+    const [flow] = (await setup.client.call('intake.list', {})).flows;
+    expect(flow).toMatchObject({ boardId: board.id, draft: expect.objectContaining({}) });
+
+    // The next goes on the same board, and says nothing of it.
+    expect((await run('intake', 'draft', file)).out).not.toContain('There was no flow board');
+    expect(await flowBoards(setup)).toEqual(['Intake']);
+
+    expect((await run('boards')).out).toContain(`${board.id}  Intake  flow board`);
+    expect(JSON.parse((await run('boards', '--json')).out)).toEqual([expect.objectContaining({ kind: 'board' }), expect.objectContaining({ name: 'Intake', kind: 'flow' })]);
+    const zones = (await setup.client.call('boards.list')).find((each) => each.kind === 'board')!;
+    for (const zone of ['web', ref, 'nope']) {
+      expect(await run('intake', 'draft', file, '--zone', zone)).toMatchObject({ code: 1, err: expect.stringContaining(`name the board (--board), one of Intake (${board.id})`) });
+    }
+    expect(await run('intake', 'draft', file, '--board', zones.id)).toMatchObject({ code: 1, err: expect.stringContaining(`name the board (--board), one of Intake (${board.id})`) });
+  });
+
+  it('makes one through the intake tool too', async () => {
+    const { setup, env, file } = await agentCli();
+    const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env }, tempDataDir());
+    expect(await mcp.callTool('intake_draft', { file })).toMatchObject({ isError: false, text: expect.stringContaining('this made one for it: Intake') });
+    expect(await mcp.callTool('boards', {})).toMatchObject({ text: expect.stringContaining('Intake  flow board') });
+    expect(await flowBoards(setup)).toEqual(['Intake']);
+  });
+
+  it('makes one board for two first drafts at once', async () => {
+    const setup = await daemonWithZone();
+    const { token, connection } = await agentOnBoard(setup);
+    await Promise.all(['One', 'Two'].map((name) => connection.call('board.draftIntake', { token, name, graph: GRAPH })));
+    expect(await flowBoards(setup)).toEqual(['Intake']);
+  });
+
+  it('leaves no board behind a refused draft', async () => {
+    const { setup, run, file, write } = await agentCli();
+    write(landing('huddle', { zoneId: 'nowhere' }));
+    expect(await run('intake', 'draft', file)).toMatchObject({ code: 1, err: expect.stringContaining('pick another, by its id, its ref (zone:…) or a name only it has') });
+    write({ sources: [], nodes: 'none' });
+    expect(await run('intake', 'draft', file)).toMatchObject({ code: 1 });
+    expect(await flowBoards(setup)).toEqual([]);
+  });
+
+  it('takes a zone by its ref or name and a queue by its ref, as the lists print them, kept as ids', async () => {
+    const { setup, run, file, write } = await agentCli();
+    const ref = /zone:\w+/.exec((await run('zones')).out)![0];
+    const place = { x: 40, y: 400, width: 340, height: 244 };
+    const queue = await setup.client.call('item.create', { kind: 'queue', zoneId: setup.zone.id, ...place, data: { title: 'Bugs', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 } });
+    const configs = [
+      [landing('huddle', { zoneId: ref }), { zoneId: setup.zone.id }],
+      [landing('huddle', { zoneId: 'Web' }), { zoneId: setup.zone.id }],
+      [landing('queue', { zoneId: ref, queue: `item:${queue.id.slice(0, 6)}` }), { zoneId: setup.zone.id, queue: queue.id }],
+    ] as const;
+    for (const [graph, kept] of configs) {
+      write(graph);
+      expect(await run('intake', 'draft', file)).toMatchObject({ code: 0 });
+      const { flows } = await setup.client.call('intake.list', {});
+      expect(flows.some((flow) => JSON.stringify(flow.graph.nodes.find((node) => node.id === 'hold')!.config) === JSON.stringify(kept))).toBe(true);
+    }
+  });
+
+  it('refuses a zone name two zones share, listing them, and a queue with no zone', async () => {
+    const { setup, run, file, write } = await agentCli();
+    const side = await setup.client.call('boards.create', { name: 'Side' });
+    const other = await setup.client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'Web', boardId: side.id });
+    write(landing('huddle', { zoneId: 'web' }));
+    const refused = await run('intake', 'draft', file);
+    expect(refused).toMatchObject({ code: 1, err: expect.stringContaining('names the zone web, which 2 zones are called: name one by its ref') });
+    expect(refused.err).toContain(`zone:${other.id} (on Side)`);
+    expect(refused.err).toContain(`zone:${setup.zone.id} (on `);
+    for (const queue of ['item:1234', 'Bugs']) {
+      write(landing('queue', { queue }));
+      expect(await run('intake', 'draft', file)).toMatchObject({ code: 1, err: expect.stringContaining('but no zone: give the zone it is in too (zoneId)') });
+    }
+    expect(await flowBoards(setup)).toEqual([]);
+  });
+
+  it('keeps a change to a live flow with the zone’s id, the flow as it was until the user applies it', async () => {
+    const { setup, run, file, write } = await agentCli();
+    expect(await run('intake', 'draft', file)).toMatchObject({ code: 0 });
+    const [draft] = (await setup.client.call('intake.list', {})).flows;
+    const live = await setup.client.call('intake.keep', { id: draft!.id });
+    const ref = /zone:\w+/.exec((await run('zones')).out)![0];
+    for (const zoneId of ['Web', ref]) {
+      write(landing('huddle', { zoneId }));
+      expect(await run('intake', 'draft', file, '--flow', 'Inbox')).toMatchObject({ code: 0, out: expect.stringContaining('waits for the user as a proposal') });
+    }
+    const { proposals } = await setup.client.call('intake.proposals', { flowId: live.id });
+    expect(proposals.map((proposal) => proposal.graph.nodes.find((node) => node.id === 'hold')!.config)).toEqual([{ zoneId: setup.zone.id }, { zoneId: setup.zone.id }]);
+    expect((await setup.client.call('intake.get', { id: live.id })).graph).toEqual(live.graph);
+  });
+
+  it('makes a new flow board when the only one is being deleted', async () => {
+    const { setup, run, file } = await agentCli();
+    const old = await setup.client.call('boards.create', { name: 'Old', kind: 'flow' });
+    await setup.client.call('boards.delete', { id: old.id, undoable: true });
+    expect(await run('intake', 'draft', file)).toMatchObject({ code: 0, out: expect.stringContaining('this made one for it: Intake') });
+    expect(await flowBoards(setup)).toEqual(['Intake']);
+  });
+
+  it('runs the example `help intake` opens with, as it is printed', async () => {
+    const { setup, env } = await agentCli();
+    let help = '';
+    await runBoardCommand('intake', ['--help'], { out: (text) => (help += text), err: () => {}, env });
+    const example = /^cat > [\s\S]*?^agent-board intake test-fire .*$/m.exec(help)![0];
+    const cli = [TEST_CLI_LAUNCHER.command, ...TEST_CLI_LAUNCHER.args].map((part) => `'${part}'`).join(' ');
+    const bin = tempDataDir();
+    writeFileSync(join(bin, 'agent-board'), `#!/bin/sh\nexec ${cli} "$@"\n`, { mode: 0o755 });
+    const shell = { env: { ...env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: tempDataDir() } };
+    const stdout = await new Promise<string>((done, failed) => {
+      execFile('/bin/sh', ['-ec', example], shell, (error, out) => (error === null ? done(String(out)) : failed(error)));
+    });
+    expect(stdout).toContain('Drafted for the user: Bug inbox');
+    expect(stdout).toContain('It would end: hold at Your OK (look)');
+    expect((await setup.client.call('intake.list', {})).flows).toMatchObject([{ name: 'Bug inbox', draft: expect.objectContaining({}) }]);
   });
 });

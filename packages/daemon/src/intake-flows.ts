@@ -288,7 +288,7 @@ const bodyText = (value: string) => value.replace(/\r\n?/g, '\n').replace(/[^\P{
 
 /** What a source made of something that came in, checked and cleaned for the store. */
 export function intakeItemInput(raw: IntakeItemInput): IntakeItemInput {
-  if (typeof raw.title !== 'string' || typeof raw.body !== 'string' || typeof raw.from !== 'string') throw new Error('an item needs a title, a body and who it is from');
+  if (typeof raw.title !== 'string' || typeof raw.body !== 'string' || typeof raw.from !== 'string') throw new Error('an item needs a title, a body and who it is from, each as text: { "title", "body", "from" }');
   const body = bodyText(raw.body);
   if (Buffer.byteLength(body) > MAX_ITEM_BODY_BYTES) throw new Error(`an item's body is at most ${MAX_ITEM_BODY_BYTES / 1024} KB`);
   const fields = raw.fields ?? {};
@@ -454,7 +454,8 @@ function startOfDay(now: number): number {
   return day.getTime();
 }
 
-export function createIntakeStore(db: DatabaseSync, clock: Clock) {
+/** `boardHidden` is whether a board is hidden by a delete that can still be undone: no flow board to name or draft on. */
+export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (boardId: string) => boolean = () => false) {
   const flowJoin = `FROM intake_flows f JOIN intake_flow_versions v ON v.flow_id = f.id AND v.version = f.version LEFT JOIN intake_drafts d ON d.flow_id = f.id`;
   const selectFlow = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} WHERE f.id = ?`);
   const selectFlows = db.prepare(`SELECT ${FLOW_COLUMNS} ${flowJoin} ORDER BY f.created_at, f.id`);
@@ -468,6 +469,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
   const boardDraftCount = db.prepare('SELECT COUNT(*) AS n FROM intake_drafts d JOIN intake_flows f ON f.id = d.flow_id WHERE f.board_id = ?');
   const selectBoard = db.prepare('SELECT id, name, kind FROM boards WHERE id = ?');
   const selectFlowBoards = db.prepare("SELECT id, name FROM boards WHERE kind = 'flow' ORDER BY position, id");
+  const flowBoards = () => (selectFlowBoards.all() as unknown as FlowBoardName[]).filter((board) => !boardHidden(board.id));
   const zoneExists = db.prepare('SELECT 1 FROM zones WHERE id = ?');
   // The flow board of the oldest flow with a step that lands in a zone, at the flow's latest version.
   const boardLandingIn = db.prepare(
@@ -575,6 +577,8 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
   const selectOrigin = db.prepare("SELECT * FROM intake_made WHERE ref = ? ORDER BY kind = 'huddle' DESC, at DESC, rowid DESC LIMIT 1");
   const sweepMade = db.prepare('DELETE FROM intake_made WHERE item_id NOT IN (SELECT id FROM intake_items)');
   const zoneQueues = db.prepare("SELECT id, json_extract(data, '$.title') AS title FROM board_items WHERE kind = 'queue' AND zone_id = ?");
+  const zonesByRef = db.prepare("SELECT z.id, b.name AS board FROM zones z JOIN boards b ON b.id = z.board_id WHERE z.id LIKE ? ESCAPE '\\' ORDER BY z.id");
+  const zonesByName = db.prepare('SELECT z.id, b.name AS board FROM zones z JOIN boards b ON b.id = z.board_id WHERE lower(z.name) = lower(?) ORDER BY z.id');
   const agentExists = db.prepare('SELECT 1 FROM agents WHERE session_id = ?');
   const agentsByRef = db.prepare("SELECT session_id FROM agents WHERE session_id LIKE ? ESCAPE '\\' LIMIT 2");
   const agentsByName = db.prepare('SELECT session_id FROM agents WHERE lower(name) = lower(?) LIMIT 2');
@@ -648,30 +652,49 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
   const mustFlowBoard = (boardId: string) => {
     const board = selectBoard.get(boardId) as { id: string; name: string; kind: string } | undefined;
     if (board === undefined) throw invalidParams(`there is no board ${boardId}`);
-    if (board.kind !== 'flow') throw invalidParams(`${board.name} is a board of zones, which holds no flows: name a flow board`);
+    if (board.kind !== 'flow') throw invalidParams(`${board.name} is a board of zones, which holds no flows: ${flowBoardsToName(flowBoards())}`);
     return { id: board.id, name: board.name };
   };
   const whoName = (who: IntakeWho) => (who.kind === 'user' ? 'you' : who.name);
-  /** The queue `named` names in zone `zoneId`, by its id or by a title only one of the zone's queues has; else how many have that title. */
+  /**
+   * The queue `named` names in zone `zoneId`, by its id, its ref (`item:` and the id's start) or a title only one of
+   * the zone's queues has; else how many have that title.
+   */
   const queueIn = (zoneId: string, named: string): { id: string; title: string } | number => {
     const queues = (zoneQueues.all(zoneId) as { id: string; title: unknown }[]).map((row) => ({ id: row.id, title: typeof row.title === 'string' ? row.title : '' }));
     const byId = queues.find((queue) => queue.id === named);
     if (byId !== undefined) return byId;
     const want = named.trim().toLowerCase();
-    const byTitle = queues.filter((queue) => queue.title.trim().toLowerCase() === want);
+    const ref = /^item:([0-9a-z-]+)$/.exec(want);
+    const byRef = ref === null ? [] : queues.filter((queue) => queue.id.startsWith(ref[1]!));
+    const byTitle = byRef.length > 0 ? byRef : queues.filter((queue) => queue.title.trim().toLowerCase() === want);
     return byTitle.length === 1 ? byTitle[0]! : byTitle.length;
+  };
+  /** What an SQL LIKE matches for a ref's id `start`. */
+  const startingWith = (start: string) => `${start.replace(/[\\%_]/g, '\\$&')}%`;
+  /**
+   * The id of the zone `named` names: its id, its ref (`zone:` and the id's start) or a name only it has. Refused, for
+   * step `what`, when none or several are called that.
+   */
+  const zoneNamed = (what: string, named: string): string => {
+    if (zoneExists.get(named) !== undefined) return named;
+    const ref = /^zone:([0-9a-z-]+)$/i.exec(named.trim());
+    const rows = (ref === null ? zonesByName.all(named.trim()) : zonesByRef.all(startingWith(ref[1]!))) as { id: string; board: string }[];
+    if (rows.length === 1) return rows[0]!.id;
+    if (rows.length === 0) throw invalidParams(`${what} lands in a zone that is gone: pick another, by its id, its ref (zone:…) or a name only it has`);
+    throw invalidParams(`${what} names the zone ${named}, which ${rows.length} zones are called: name one by its ref, ${rows.map((row) => `zone:${row.id} (on ${row.board})`).join(' or ')}`);
   };
   /** The session of the agent `named` names: its session id, its ref (`agent:` and the id's start) or a name only it has. */
   const agentSession = (named: string): string | undefined => {
     if (agentExists.get(named) !== undefined) return named;
     const ref = /^agent:([0-9a-z-]+)$/i.exec(named.trim());
-    const rows = (ref === null ? agentsByName.all(named.trim()) : agentsByRef.all(`${ref[1]!.replace(/[\\%_]/g, '\\$&')}%`)) as { session_id: string }[];
+    const rows = (ref === null ? agentsByName.all(named.trim()) : agentsByRef.all(startingWith(ref[1]!))) as { session_id: string }[];
     return rows.length === 1 ? rows[0]!.session_id : undefined;
   };
   /**
    * Refuses a graph with an outcome that names a zone, a queue or an agent that is not there, naming the step; else the
-   * graph to keep, each agent named by its session. One that names none is left for the user to pick: an item that
-   * reaches it is stuck until they do.
+   * graph to keep, each zone named by its id and each agent by its session. One that names none is left for the user to
+   * pick: an item that reaches it is stuck until they do.
    */
   const checkDestinations = (graph: IntakeGraph): IntakeGraph => {
     const nodes = graph.nodes.map((node) => {
@@ -681,17 +704,23 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
         const value = node.config[key];
         return typeof value === 'string' && value.trim() !== '' ? value : undefined;
       };
-      const zoneId = node.outcome === 'huddle' || node.outcome === 'queue' ? named('zoneId') : undefined;
-      if (zoneId !== undefined && zoneExists.get(zoneId) === undefined) throw invalidParams(`${what} lands in a zone that is gone: pick another`);
-      const queue = node.outcome === 'queue' && zoneId !== undefined ? named('queue') : undefined;
-      const found = queue === undefined ? undefined : queueIn(zoneId!, queue);
-      if (found === 0) throw invalidParams(`${what} names the queue ${queue}, which its zone has none of`);
+      const zone = node.outcome === 'huddle' || node.outcome === 'queue' ? named('zoneId') : undefined;
+      const zoneId = zone === undefined ? undefined : zoneNamed(what, zone);
+      const queue = node.outcome === 'queue' ? named('queue') : undefined;
+      if (queue !== undefined && zoneId === undefined) throw invalidParams(`${what} names the queue ${queue} but no zone: give the zone it is in too (zoneId)`);
+      const found = queue === undefined || zoneId === undefined ? undefined : queueIn(zoneId, queue);
+      if (found === 0) throw invalidParams(`${what} names the queue ${queue}, which its zone has none of: pick another, or make it in that zone first`);
       if (typeof found === 'number') throw invalidParams(`${what} names the queue ${queue}, which ${found} of its zone's queues are called: name it by its id`);
       const agentId = node.outcome === 'agent' ? named('agentId') : undefined;
-      if (agentId === undefined) return node;
-      const session = agentSession(agentId);
-      if (session === undefined) throw invalidParams(`${what} sends to an agent that is gone: pick another`);
-      return session === agentId ? node : { ...node, config: { ...node.config, agentId: session } };
+      const session = agentId === undefined ? undefined : agentSession(agentId);
+      if (agentId !== undefined && session === undefined) throw invalidParams(`${what} sends to an agent that is gone: pick another, by its ref (agent:…) or a name only it has`);
+      const ids = {
+        ...(zoneId === undefined ? {} : { zoneId }),
+        // A title stays as it was written, as a queue made again under it is found; a ref is only for saying it.
+        ...(found === undefined || !/^item:/i.test(queue!.trim()) ? {} : { queue: found.id }),
+        ...(session === undefined ? {} : { agentId: session }),
+      };
+      return Object.entries(ids).every(([key, id]) => node.config[key] === id) ? node : { ...node, config: { ...node.config, ...ids } };
     });
     return { ...graph, nodes };
   };
@@ -728,7 +757,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
     },
     list: (boardId?: string): IntakeFlow[] => ((boardId === undefined ? selectFlows.all() : selectBoardFlows.all(boardId)) as unknown as FlowRow[]).map(flowOf),
     /** The flow boards, in the boards' order. */
-    flowBoards: (): { id: string; name: string }[] => selectFlowBoards.all() as { id: string; name: string }[],
+    flowBoards,
     /** Whether zone `zoneId` is still there, for an outcome that lands in it. */
     zoneExists: (zoneId: string): boolean => zoneExists.get(zoneId) !== undefined,
     /** Whether the agent of session `sessionId` is still there, for an outcome that sends to it. */
@@ -736,7 +765,10 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock) {
     queueIn,
     checkDestinations,
     /** Where zone `zoneId`'s flows went: the flow board of the oldest flow with a step that lands in it; undefined for none. */
-    movedTo: (zoneId: string): { id: string; name: string } | undefined => boardLandingIn.get(zoneId) as { id: string; name: string } | undefined,
+    movedTo: (zoneId: string): FlowBoardName | undefined => {
+      const board = boardLandingIn.get(zoneId) as FlowBoardName | undefined;
+      return board === undefined || boardHidden(board.id) ? undefined : board;
+    },
 
     /** Makes a flow on flow board `boardId`: live, or a draft that runs nothing until it is kept (`draft`). */
     create(boardId: string, name: string, graph: IntakeGraph, by: IntakeWho, draft?: IntakeDraftInput): IntakeFlow {
@@ -1119,6 +1151,17 @@ function placesParam(value: unknown, graph: IntakeGraph): Record<string, IntakeP
   return places;
 }
 
+interface FlowBoardName {
+  id: string;
+  name: string;
+}
+
+/** What a refusal tells its caller to do about the board: which flow boards to name, or that an agent's draft makes the first. */
+function flowBoardsToName(boards: readonly FlowBoardName[]): string {
+  if (boards.length === 0) return 'there is no flow board yet, so name no board or zone: an agent’s draft makes one';
+  return `name the board (boardId), one of ${boards.map((each) => `${each.name} (${each.id})`).join(', ')}`;
+}
+
 /**
  * Refuses `zoneId` where a call names a zone for its flows: they are on flow boards now. The error names the flow
  * board the zone's flows moved to, else the flow boards there are, so the caller can name one next time.
@@ -1129,18 +1172,16 @@ export function refuseZone(store: Pick<IntakeStore, 'movedTo' | 'flowBoards'>, f
   const board = store.movedTo(zoneId);
   if (board !== undefined) throw invalidParams(`intake flows are on flow boards now, not zones: name the board (boardId), as zone ${zoneId}'s are on ${board.name} (${board.id})`);
   const boards = store.flowBoards();
-  if (boards.length === 0) throw invalidParams('intake flows are on flow boards now, not zones, and there is no flow board yet: make one');
-  throw invalidParams(`intake flows are on flow boards now, not zones: name the board (boardId), one of ${boards.map((each) => `${each.name} (${each.id})`).join(', ')}`);
+  throw invalidParams(`intake flows are on flow boards now, not zones: ${flowBoardsToName(boards)}`);
 }
 
-/** The flow board `boardId` names, else the only one: refused for a zone, and when there are none or several to pick from. */
-export function flowBoardParam(store: Pick<IntakeStore, 'movedTo' | 'flowBoards'>, fields: Record<string, unknown>): string {
+/** The flow board `boardId` names, else the only one, or undefined with none yet: refused for a zone, and with several to pick from. */
+export function flowBoardParam(store: Pick<IntakeStore, 'movedTo' | 'flowBoards' | 'mustFlowBoard'>, fields: Record<string, unknown>): string | undefined {
   refuseZone(store, fields);
   const boardId = optionalStringParam(fields, 'boardId');
-  if (boardId !== undefined) return boardId;
+  if (boardId !== undefined) return store.mustFlowBoard(boardId).id;
   const boards = store.flowBoards();
-  if (boards.length === 1) return boards[0]!.id;
-  if (boards.length === 0) throw invalidParams('there is no flow board to put the flow on: the user makes one in the app');
+  if (boards.length <= 1) return boards[0]?.id;
   throw invalidParams(`name the flow board (boardId): there are ${boards.length}, ${boards.map((board) => `${board.name} (${board.id})`).join(', ')}`);
 }
 

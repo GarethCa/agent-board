@@ -10,8 +10,11 @@ export interface ChatLook {
   about: string;
   /** How a folded run of calls is worded. */
   runs: keyof Pick<RunSummary, 'sentence' | 'short'>;
-  /** Where the agent's work goes: between its words, in a margin beside them, or in one line at the foot of each turn. */
-  work: 'stream' | 'margin' | 'foot';
+  /**
+   * Where the agent's work goes: between its words, in a margin beside them, in one line at the foot of each turn, or as
+   * a card per call, thinking and live state between its words (`CardItem`, the chat as it was before 0.12).
+   */
+  work: 'stream' | 'margin' | 'foot' | 'cards';
   /** Whose name is over what they say: both sides' in each turn, or the user's over a message too long to be a heading. */
   names?: 'turns' | 'long';
   /** What its message box says in place of "Message <agent>…". */
@@ -112,6 +115,24 @@ export const CHAT_LOOKS: Record<ChatStyle, ChatLook> = {
       [50, 107, 64, 3, 'quiet'],
       [50, 120, 120, 0.8, 'text', 0],
       [50, 126, 44, 4, 'quiet'],
+    ],
+  },
+  cards: {
+    name: 'Cards',
+    about: 'The chat as it was before 0.12: each call, thought and question a card between the messages.',
+    runs: 'sentence',
+    work: 'cards',
+    doing: 'stream',
+    preview: [
+      [110, 10, 100, 14, 'you', 4],
+      [10, 32, 8, 8, 'head', 4],
+      [26, 33, 120, 3],
+      [26, 40, 96, 3],
+      ...[0, 1, 2].map((row): Mark => [26, 50 + row * 13, 184, 10, 'field', 2]),
+      [26, 91, 140, 3],
+      [26, 98, 110, 3],
+      [26, 108, 184, 10, 'field', 2],
+      [10, 124, 200, 10, 'field', 4],
     ],
   },
 };

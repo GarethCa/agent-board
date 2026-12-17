@@ -107,6 +107,8 @@ export interface Boards {
   list(): Board[];
   /** The board, or `invalidParams` naming it. */
   get(id: string): Board;
+  /** Whether the board is hidden by a delete that can still be undone. */
+  hidden(id: string): boolean;
   /**
    * The board a new row goes on: the one given, else its zone's, else its agent's, else the board last opened, else the
    * first. A board given that isn't its zone's is refused.
@@ -766,6 +768,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     installId,
     list,
     get,
+    hidden,
     boardFor,
     close: async () => {
       await Promise.all([...deleting.keys()].map(finishDelete));

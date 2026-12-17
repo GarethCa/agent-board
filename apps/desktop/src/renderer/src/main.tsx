@@ -15,6 +15,7 @@ import './theme-packs.css';
 import './ui/ui.css';
 import './app.css';
 import './session/chat-looks.css';
+import './session/chat-cards.css';
 import './chrome/chrome.css';
 import './overview/overview.css';
 import './onboarding/onboarding.css';

@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { CHAT_LOOKS, closeChatView, launch, openChatView, sessionWindow, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
+import { ALL_CHAT_LOOKS, closeChatView, launch, openChatView, sessionWindow, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
 import { openSettings, settingsSection } from './settings-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
@@ -25,7 +25,7 @@ async function closeChat(window: Page): Promise<void> {
 async function pickCompactInSettings(window: Page): Promise<void> {
   const settings = await openSettings(window, 'agents.chat');
   const choices = settingsSection(settings, 'Chat').getByRole('radiogroup', { name: 'Chat look' });
-  await expect(choices.getByRole('radio')).toHaveCount(CHAT_LOOKS.length);
+  await expect(choices.getByRole('radio')).toHaveCount(ALL_CHAT_LOOKS.length);
   await expect(choices.getByRole('radio', { name: /^Column/ })).toBeChecked();
   await choices.getByText('Compact', { exact: true }).click();
   await expect(choices.getByRole('radio', { name: /^Compact/ })).toBeChecked();

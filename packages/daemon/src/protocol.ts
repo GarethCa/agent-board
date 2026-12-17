@@ -8183,7 +8183,8 @@ export interface DaemonMethods {
    */
   'board.draftIntake': {
     params: { token: string; boardId?: string; zoneId?: string; flowId?: string; name?: string; graph: unknown; assumptions?: unknown[]; why?: string };
-    result: { flow: IntakeFlow; proposal: IntakeProposal | null };
+    /** `madeBoard`: the flow board a new draft made to go on, as there was none. */
+    result: { flow: IntakeFlow; proposal: IntakeProposal | null; madeBoard?: { id: string; name: string } };
   };
   /**
    * Changes one step or source of a flow, by its id: `node` in its place (or added, with an id the flow lacks), or the
