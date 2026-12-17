@@ -2,7 +2,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { createHuddleChatHost, type HuddleChatAgents } from '../src/huddle-chat.ts';
-import type { Agent } from '../src/protocol.ts';
+import { FIXED_MODELS, type Agent } from '../src/protocol.ts';
 import type { RunStart } from '../src/schedules.ts';
 
 /** A lead chat with no builder, its turn over: asked to be the implementer, it is handed its branch at once. */
@@ -21,10 +21,12 @@ const host = (run: RunStart) => {
       told.push([sessionId, text, what, keep]);
       return Promise.resolve({ started: true, queued: true });
     },
+    flag: () => leadChat,
+    clearFlag: () => leadChat,
     announce: () => {},
   };
   const db = { prepare: () => ({ run: () => ({ changes: 1 }) }) } as unknown as DatabaseSync;
-  return { chats: createHuddleChatHost({ db, agents, log: (line) => void logged.push(line) }), told, logged };
+  return { chats: createHuddleChatHost({ db, agents, harnessModels: () => FIXED_MODELS, log: (line) => void logged.push(line) }), told, logged };
 };
 
 describe("a huddle's hand-over", () => {
@@ -48,5 +50,78 @@ describe("a huddle's hand-over", () => {
     await Promise.resolve();
     expect(told).toEqual([]);
     expect(logged).toEqual(["chat not told of its huddle's hand-over: the agent has been deleted"]);
+  });
+});
+
+describe('a switch to lead that waited for a hand-off', () => {
+  /** A chat asked to be the lead mid-turn, now at its hand-off, whose builder starts only once `canStart`. */
+  const waiting = () => {
+    const row = { lead: 0, next: 'lead' as string | null };
+    /** The id of the flag that stands: each one raised is the next. */
+    const standing = { id: null as number | null };
+    const chat = () =>
+      ({ ...leadChat, zoneId: 'zone', harness: 'codex', model: null, effort: null, ask: null, removeAsk: null, plan: null, flag: standing.id === null ? null : { id: standing.id }, chatKind: row.lead === 1 ? 'lead' : 'implementer', ...(row.next === null ? {} : { chatSwitch: row.next }) }) as unknown as Agent;
+    const flags: [string, string, unknown][] = [];
+    const start = { canStart: false };
+    const agents: HuddleChatAgents = {
+      get: () => chat(),
+      list: () => [chat()],
+      spawn: () => (start.canStart ? Promise.resolve({ ...leadChat, sessionId: 'builder', name: 'chat builder' }) : Promise.reject(new Error('codex was not found'))),
+      delete: () => Promise.resolve(),
+      runScheduled: () => ({ started: true }),
+      tell: () => Promise.resolve({ started: true }),
+      flag: (sessionId, reason, _via, extra) => {
+        standing.id = flags.push([sessionId, reason, extra]);
+        return chat();
+      },
+      clearFlag: () => {
+        standing.id = null;
+        return chat();
+      },
+      announce: () => {},
+    };
+    const db = {
+      prepare: (sql: string) => ({
+        run: (value: number | string | null) => {
+          if (sql.includes('huddle_lead')) Object.assign(row, { lead: value, next: null });
+          else if (sql.includes('chat_switch')) row.next = value as string | null;
+        },
+      }),
+    } as unknown as DatabaseSync;
+    return { chats: createHuddleChatHost({ db, agents, harnessModels: () => FIXED_MODELS, log: () => undefined }), chat, flags, standing, start };
+  };
+
+  it('stays picked when its builder fails to start, flags the user why, and is made at the next hand-off', async () => {
+    const { chats, chat, flags, standing, start } = waiting();
+    chats.handedOff('chat');
+    await expect.poll(() => flags).toEqual([['chat', "Couldn't become its huddle's lead: codex was not found. It tries again at its next hand-off.", { forUser: true }]]);
+    expect(chat()).toMatchObject({ chatKind: 'implementer', chatSwitch: 'lead' });
+
+    start.canStart = true;
+    chats.handedOff('chat');
+    await expect.poll(() => chat().chatKind).toBe('lead');
+    expect(chat().chatSwitch).toBeUndefined();
+    expect(flags).toHaveLength(1);
+    expect(standing.id).toBeNull();
+  });
+
+  it('takes its flag down once the switch is dropped', async () => {
+    const { chats, chat, standing } = waiting();
+    chats.handedOff('chat');
+    await expect.poll(() => standing.id).toBe(1);
+    await chats.set('chat', 'implementer');
+    expect(chat().chatSwitch).toBeUndefined();
+    expect(standing.id).toBeNull();
+  });
+
+  it('leaves a flag raised since, by the agent itself, standing', async () => {
+    const { chats, chat, standing, start } = waiting();
+    chats.handedOff('chat');
+    await expect.poll(() => standing.id).toBe(1);
+    standing.id = 7;
+    start.canStart = true;
+    chats.handedOff('chat');
+    await expect.poll(() => chat().chatKind).toBe('lead');
+    expect(standing.id).toBe(7);
   });
 });

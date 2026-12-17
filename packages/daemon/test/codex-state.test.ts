@@ -51,6 +51,11 @@ describe('Codex hook → agent state (ADR-0004)', () => {
     expect(codexStateAfterHook('thinking', captured(event))).toBe(expected);
   });
 
+  it("leaves a limit at the turn's end, for its rollout's newest usage to say again, and at its next prompt", () => {
+    expect(codexStateAfterHook('rate-limited', captured('Stop'))).toBe('idle');
+    expect(codexStateAfterHook('rate-limited', captured('UserPromptSubmit'))).toBe('thinking');
+  });
+
   it('a manual /compact ends at the composer (no Stop follows), an automatic one mid-turn keeps it running', () => {
     expect(captured('PostCompact').trigger).toBe('manual');
     expect(codexStateAfterHook('running', captured('PostCompact'))).toBe('idle');

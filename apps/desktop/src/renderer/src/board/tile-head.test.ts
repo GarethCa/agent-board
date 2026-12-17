@@ -25,19 +25,19 @@ describe("a tile's head row", () => {
     );
   });
 
-  it('is a glance design’s name row, with its buttons elsewhere on the tile', () => {
-    expect(head('porthole')).toBe('<div class="porthole-name"><i>mark</i><b>Name</b><em>frost</em></div>');
-    expect(head('shelf')).toBe('<div class="shelf-tile-head"><i>mark</i><b>Name</b><em>frost</em></div>');
-  });
-
-  it('takes no buttons on a glance design, whose buttons live elsewhere on the tile', () => {
-    // @ts-expect-error: controls are for Classic's corner and the calm tile's controls only
-    const props: Parameters<typeof TileHead>[0] = { look: 'porthole', name: 'Name', controls: 'More' };
-    expect(props.look).toBe('porthole');
+  it('holds a glance design’s buttons in a tray at the end of the name’s row, after the marks', () => {
+    expect(head('porthole', 'More')).toBe(
+      '<div class="porthole-name"><i>mark</i><b>Name</b><em>frost</em><span class="glance-tools porthole-tools" data-testid="tile-controls"><button>More</button></span></div>',
+    );
+    expect(head('shelf', 'More')).toBe(
+      '<div class="shelf-tile-head"><i>mark</i><b>Name</b><em>frost</em><span class="glance-tools shelf-tile-tools" data-testid="tile-controls"><button>More</button></span></div>',
+    );
   });
 
   it('draws no empty corner for a head with no buttons', () => {
     expect(head('classic')).not.toContain('hybrid-tile-corner');
     expect(head('calm')).not.toContain('calm-tile-controls');
+    expect(head('porthole')).not.toContain('glance-tools');
+    expect(head('shelf')).not.toContain('glance-tools');
   });
 });

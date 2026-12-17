@@ -4,7 +4,8 @@ import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { LINEAR_API_URL, type TrackerIssue } from '@agent-board/tracker';
 import { RECORDED_LINEAR_FIXTURES, serveFixtures, type HttpInteraction } from '@agent-board/tracker/testing';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { drag } from './board-helpers.ts';
 import { connectedDaemonPid, launchApp, runDesign, type LaunchOptions } from './launch.ts';
 import { isSettingsWindow, openSettings } from './settings-helpers.ts';
@@ -17,6 +18,17 @@ export async function launch(dataDir: string, env: Record<string, string>, args:
   await connectedDaemonPid(window);
   return { app, window };
 }
+
+/** The one transcript a fake harness wrote under `home`: Claude's under `.claude/projects`, Codex's rollout under `.codex/sessions`. */
+export function transcriptIn(home: string, harness: 'Claude' | 'Codex'): string {
+  const root = join(home, harness === 'Claude' ? '.claude/projects' : '.codex/sessions');
+  const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((path) => path.endsWith('.jsonl') && !path.includes('subagents'));
+  expect(files).toHaveLength(1);
+  return join(root, files[0]!);
+}
+
+/** What Claude puts on every transcript line, so a line written by hand reads as its own. */
+export const ENVELOPE = { isSidechain: false, userType: 'external', version: '2.1.0' };
 
 /**
  * Lists every finished turn in Needs you, not only explicit requests: for tests of an agent waiting at its prompt,
@@ -88,6 +100,31 @@ export async function showTerminalView(page: Page): Promise<void> {
 
 export const sessionWindow = (page: Page) => page.getByTestId('session-window');
 
+/** Opens View over the chat in `scope` (a session window, the Captain's panel), and returns its menu. The button closes it again. */
+export async function openChatView(scope: Locator): Promise<Locator> {
+  await scope.getByRole('button', { name: 'View', exact: true }).click();
+  const menu = scope.page().getByRole('dialog', { name: 'View', exact: true });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/** Closes the View menu `openChatView` opened. */
+export async function closeChatView(menu: Locator): Promise<void> {
+  await menu.press('Escape');
+  await expect(menu).toHaveCount(0);
+}
+
+/** The chat's looks by name, in the order View and Settings offer them. */
+export const CHAT_LOOKS = ['Column', 'Side notes', 'Compact', 'Document'] as const;
+
+/** Picks the look of every chat from View over the chat in `scope`, and closes the menu. */
+export async function pickChatLook(scope: Locator, look: (typeof CHAT_LOOKS)[number]): Promise<void> {
+  const menu = await openChatView(scope);
+  await menu.getByText(look, { exact: true }).click();
+  await expect(menu.getByRole('radio', { name: look })).toBeChecked();
+  await closeChatView(menu);
+}
+
 /** Opens the details strip of a session window or expanded tile, which start collapsed to the icon rail. */
 export async function showDetails(scope: Locator): Promise<void> {
   await scope.getByRole('button', { name: 'Show details' }).click();
@@ -128,7 +165,11 @@ export async function spawnAgent(
   const kind = form.getByRole('group', { name: 'Start' });
   if (huddle) await expect(kind.getByRole('button', { name: 'Huddle' })).toHaveAttribute('aria-pressed', 'true');
   else await kind.getByRole('button', { name: 'Plain agent' }).click();
-  if (issue !== undefined) await form.getByRole('listbox', { name: 'Issues' }).getByRole('option').filter({ hasText: issue }).click();
+  if (issue !== undefined) {
+    const card = await openIssues(form);
+    await card.getByRole('listbox', { name: 'Issues' }).getByRole('option').filter({ hasText: issue }).click();
+    await expect(card).toBeHidden();
+  }
   await form.getByLabel('Task').fill(prompt);
   if (name !== undefined) await form.getByRole('textbox', { name: /^Name/ }).fill(name);
   await form.getByRole('button', { name: 'Start' }).click();
@@ -160,18 +201,47 @@ export async function untilStarted(window: Page): Promise<void> {
     .toEqual([]);
 }
 
+/** Picks `zone` in the Zone chip of `box`, the box a crew starts from. */
+export async function pickZone(box: Locator, zone: string): Promise<void> {
+  await box.getByRole('button', { name: /^Zone:/ }).click();
+  await box.page().getByRole('menuitem', { name: zone, exact: true }).click();
+  await expect(box.getByRole('button', { name: `Zone: ${zone}`, exact: true })).toBeVisible();
+}
+
 /**
- * Picks `choice` from one of a New agent form's footer chips: `Harness`, `Model` or `Role`. The chip's
- * name is "<chip>: <what it is now>".
+ * Picks `choice` from one of the pickers in a New agent form's task box. The agent and its model share one: `Harness`
+ * picks the agent on its default model, and `Model` one of the models of the agent it is on.
  */
 export async function pickInChip(form: Locator, chip: 'Harness' | 'Model' | 'Reasoning' | 'Role', choice: string): Promise<void> {
-  const button = form.getByRole('button', { name: new RegExp(`^${chip}:`) });
+  const button = form.getByRole('button', { name: chip === 'Harness' || chip === 'Model' ? /^Agent( and model)?:/ : new RegExp(`^${chip}:`) });
+  const reads = (await button.getAttribute('aria-label')) ?? '';
   await button.click();
-  const item = form.page().getByRole('menuitem', { name: choice, exact: true });
+  // With the models listed, every agent has a Default and an Other… of its own, Claude's first.
+  const perAgent = reads.startsWith('Agent and model:') && (chip === 'Harness' || choice === 'Default' || choice === 'Other…');
+  const codex = chip === 'Harness' ? choice === 'Codex' : reads.includes('Codex');
+  const named = form.page().getByRole('menuitem', { name: perAgent && chip === 'Harness' ? 'Default' : choice, exact: true });
+  const item = perAgent ? named.nth(codex ? 1 : 0) : named;
   await item.click();
   // The chip shows the choice before its menu has closed: a screenshot taken in between catches the menu over the form.
   await expect(item).toBeHidden();
 }
+
+/** Opens a New agent form's + Issue: the card with the zone's issues, which closes when one is picked. */
+export async function openIssues(form: Locator): Promise<Locator> {
+  await form.getByRole('button', { name: 'Issue', exact: true }).click();
+  return form.page().getByRole('dialog', { name: 'Issue', exact: true });
+}
+
+/** Picks where an orchestrator works from a New agent form's checkout chip, in a zone with a repo of its own. */
+export async function pickCheckout(form: Locator, choice: 'In the main checkout' | 'In a new worktree'): Promise<void> {
+  await checkoutChip(form).click();
+  const item = form.page().getByRole('menuitem', { name: choice });
+  await item.click();
+  await expect(item).toBeHidden();
+}
+
+/** A New agent form's checkout chip, which reads where an orchestrator works. */
+export const checkoutChip = (form: Locator): Locator => form.getByRole('button', { name: /^In (the main checkout|a new worktree)/ });
 
 /** Sets the zone named `zoneName`'s tracker from its tab: `connect` fills the dialog in, and the tab then shows `shown`. */
 export async function setZoneTracker(page: Page, zoneName: string, connect: (dialog: Locator) => Promise<void>, shown: string): Promise<void> {
@@ -231,7 +301,7 @@ export async function sessionItems(window: Page): Promise<Locator> {
 /**
  * Picks the row whose name starts with `action` from a tile's More menu, inside the group `within` names where an agent's menu puts it there: Delete
  * agent at the top; Schedule…, Link issue… or Mute notifications in Settings; Run gate or Review
- * its work in Review & gate; Fold to a chip in Arrange. A shell's menu has no groups.
+ * its work in Review & gate; Fold in Arrange. A shell's menu has no groups.
  */
 export async function tileAction(tile: Locator, action: string, within?: string): Promise<void> {
   await tile.getByRole('button', { name: 'More', exact: true }).click();
@@ -241,7 +311,7 @@ export async function tileAction(tile: Locator, action: string, within?: string)
 
 /**
  * The open menu's row named `action`: the one whose label is `action` (or `action…`) when there is one, so Wake
- * never finds Wake fresh too, else the one whose name starts with it.
+ * never finds Wake in a new conversation too, else the one whose name starts with it.
  */
 async function menuRow(page: Page, action: string): Promise<Locator> {
   const rows = page.getByRole('menuitem', { name: startsWith(action) });
@@ -409,7 +479,7 @@ export async function startBadgedAgent(page: Page): Promise<void> {
 export async function narrowBy(page: Page, of: Locator, dx: number): Promise<void> {
   const box = await of.boundingBox();
   await page.mouse.click(box!.x + box!.width - 12, box!.y + box!.height / 2);
-  const handle = (await page.locator('.react-flow__node.selected .tile-resize.bottom.right').boundingBox())!;
+  const handle = (await page.locator('.item-handles .tile-resize.bottom.right').boundingBox())!;
   const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2];
   await drag(page, { x, y }, { x: x + dx, y });
 }

@@ -14,7 +14,7 @@ const DEFAULT_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 export interface HarnessGuard {
   /** Directory of tripwire binaries now first on PATH. */
   tripwireDir: string;
-  /** Every tripwire hit, one line each. */
+  /** Every tripwire hit: a line with the command and the folder it ran in, then one with the commands above it. */
   hits(): string[];
   /** Throws if any tripwire was hit. Removes the tripwire dir either way. */
   assertClean(): void;
@@ -36,7 +36,19 @@ export function installHarnessGuard(env: NodeJS.ProcessEnv = process.env): Harne
       [
         '#!/bin/sh',
         `# agent-board test guard: tests must use the fake ${name} (packages/fake-harness), never the real one.`,
-        `echo "${name} $*" >> '${log}'`,
+        // `printf`, as this shell's `echo` reads backslashes in what it is given, and `\c` would end the line there.
+        // A terminal that closes hangs up on this script: it stays to finish, and logs the hit before it asks `ps`.
+        "trap '' HUP INT TERM",
+        `printf '%s\\n' "${name} (cwd $PWD) $*" >> '${log}'`,
+        'pid=$PPID callers=',
+        'for level in 1 2 3 4; do',
+        '  [ "${pid:-0}" -gt 1 ] || break',
+        '  read -r pid command <<EOF',
+        '$(/bin/ps -o ppid=,command= -p "$pid")',
+        'EOF',
+        '  callers="$callers${callers:+ < }$(printf %.200s "$command")"',
+        'done',
+        `printf '%s\\n' "  started by: $callers" >> '${log}'`,
         `echo "agent-board harness guard: refused to run the real ${name}; use fakeHarnessEnv() from @agent-board/fake-harness" >&2`,
         'exit 127',
         '',

@@ -1,18 +1,17 @@
-import { useState } from 'react';
 import type { Agent, PermissionPrompt, PromptQuestion } from '@agent-board/daemon/protocol';
 import { Clock, SquareArrowOutUpRight } from 'lucide-react';
 import { Button, ErrorText } from '../ui';
 import { useAction } from '../use-action';
 import { useSimplified } from '../design';
-import { permissionWaitLine, secondsLeft, toolSummary } from '../../../shared/needs-you';
-import { PermissionButtons, lowerFirst, usePermissionDecision } from './permission-decision';
+import { permissionWaitLine, secondsLeft, waitsOnBoard } from '../../../shared/needs-you';
+import { permissionSentence } from '../../../shared/permission-sentence';
+import { GrantRule, PermissionButtons, lowerFirst, usePermissionDecision } from './permission-decision';
 import { DialogQuickAsk } from '../board/DialogQuickAsk';
 import { dialogStatus, isDialogPrompt } from '../board/quick-ask';
 import { PlanPromptRow } from './PlanPromptRow';
+import { popUpViewKey, setChosenView } from '../session/session-view';
+import { AskedRowInput, NoInput, useAskedLine } from './AskedInput';
 import { AnswerKey } from './answer-key';
-
-/** A tool input longer than this, or on several lines, is clamped to one line with a Show all toggle. */
-const CLAMP_AT = 60;
 
 interface PermissionRowProps {
   agent: Agent;
@@ -26,7 +25,8 @@ interface PermissionRowProps {
 
 /**
  * One permission prompt of the agent's, with Allow and Deny while the daemon holds its hook, counting down to the
- * terminal taking over where the terminal waits on the hold (not where it asks at the same time, as Claude does). The tool input is clamped
+ * terminal taking over where the terminal waits on a short hold (not where it asks at the same time, as Claude does, nor
+ * where only the board asks, which offers the terminal instead). The tool input is clamped
  * to a line so the buttons stay in view, and opens in place; drawn by the inbox and the Captain's panel alike. Under
  * the Simplified design it reads as the pane's card does (`SimplifiedPermissionRow`).
  */
@@ -78,31 +78,41 @@ function QuestionsRow({ agent, questions, onOpen }: { agent: Agent; questions: P
   );
 }
 
-function ClassicPermissionRow({ agent, prompt, now }: PermissionRowProps) {
+function ClassicPermissionRow({ agent, prompt, now, onReview, onOpen }: PermissionRowProps) {
   const { busy, error, run } = useAction();
-  const [open, setOpen] = useState(false);
+  const line = useAskedLine(permissionSentence(prompt));
   const decide = (behavior: 'allow' | 'deny') =>
     run(() => window.agentBoard.agents.decidePermission(agent.sessionId, prompt.id, { behavior }));
-  const summary = toolSummary(prompt);
-  const long = summary.length > CLAMP_AT || summary.includes('\n');
+  const show = onReview ?? onOpen;
+  const answerInTerminal = () =>
+    run(
+      () => window.agentBoard.agents.releasePermission(agent.sessionId, prompt.id),
+      () => {
+        // Its window opens on the terminal, not on a chat view picked before: its own, and its huddle's pop-up.
+        setChosenView(agent.sessionId, 'terminal');
+        if (agent.huddleChat || agent.huddle !== null) setChosenView(popUpViewKey({ sessionId: agent.huddle ?? agent.sessionId }, true), 'terminal');
+        show?.();
+      },
+    );
   return (
     <div className="inbox-prompt" data-testid="inbox-prompt" data-held={prompt.heldUntil !== null}>
       <p className="inbox-item-tool">
         {prompt.subagent ? `Its ${prompt.subagent.type} subagent wants` : 'Wants'} to use <strong>{prompt.toolName}</strong>
       </p>
-      {summary && (
-        <code className="inbox-item-input" data-testid="inbox-tool-input" data-open={open || undefined} title={summary}>
-          {summary}
-        </code>
-      )}
-      {long && (
-        <Button size="sm" variant="ghost" className="inbox-item-expand" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? 'Show less' : 'Show all'}
+      {line.text === '' ? <NoInput /> : <AskedRowInput line={line} />}
+      {line.long && (
+        <Button size="sm" variant="ghost" className="inbox-item-expand" aria-expanded={line.open} onClick={line.toggle}>
+          {line.open ? 'Show less' : 'Show all'}
         </Button>
       )}
       {prompt.heldUntil !== null ? (
         <div className="inbox-item-actions">
-          {!prompt.asksInTerminal && (
+          {waitsOnBoard(prompt) && show !== undefined && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={answerInTerminal}>
+              Answer in the terminal
+            </Button>
+          )}
+          {!prompt.asksInTerminal && !waitsOnBoard(prompt) && (
             <span className="inbox-prompt-countdown" title="Then its terminal asks instead">
               {secondsLeft(prompt, now)} s
             </span>
@@ -126,15 +136,14 @@ function ClassicPermissionRow({ agent, prompt, now }: PermissionRowProps) {
 
 /**
  * The Simplified design's row for a prompt: the plain sentence from the pane's table, what it acts on in mono, clamped
- * to a line with Show command to open it, and the pane's own buttons (`PermissionButtons`), with one timer line under
- * them. A destructive call has Deny and Review… only. Return never answers it: every button needs a click, or Tab and
- * Space.
+ * to a line with Show command, or Show change, to open it, and the pane's own buttons (`PermissionButtons`), with one
+ * timer line under them. A destructive call has Deny and Review… only. Return never answers it: every button needs a
+ * click, or Tab and Space.
  */
 function SimplifiedPermissionRow({ agent, prompt, now, onReview }: PermissionRowProps) {
   const state = usePermissionDecision(agent, prompt);
-  const [open, setOpen] = useState(false);
   const { call, error } = state;
-  const long = call.detail.length > CLAMP_AT || call.detail.includes('\n');
+  const line = useAskedLine(call);
   const who = prompt.subagent ? `Its ${prompt.subagent.type} subagent asks` : 'Asks';
   return (
     <div className="inbox-prompt" data-testid="inbox-prompt" data-held={prompt.heldUntil !== null} data-destructive={call.destructive || undefined}>
@@ -142,18 +151,15 @@ function SimplifiedPermissionRow({ agent, prompt, now, onReview }: PermissionRow
         {who} permission to {lowerFirst(call.sentence)}
         {call.detail === '' ? '.' : call.sentence.includes(':') ? '' : ':'}
       </p>
-      {call.detail !== '' && (
-        <code className="inbox-item-input" data-testid="inbox-tool-input" data-open={open || undefined} title={call.detail}>
-          {call.detail}
-        </code>
-      )}
+      {line.text === '' ? <NoInput /> : <AskedRowInput line={line} />}
       {prompt.heldUntil !== null ? (
         <>
+          <GrantRule prompt={prompt} state={state} />
           <div className="inbox-item-actions">
             <PermissionButtons agent={agent} prompt={prompt} state={state} onReview={onReview} compact />
-            {long && (
-              <Button size="sm" variant="ghost" className="inbox-item-expand" aria-expanded={open} onClick={() => setOpen(!open)}>
-                {open ? 'Show less' : 'Show command'}
+            {line.long && (
+              <Button size="sm" variant="ghost" className="inbox-item-expand" aria-expanded={line.open} onClick={line.toggle}>
+                {line.open ? 'Show less' : line.change === undefined ? 'Show command' : 'Show change'}
               </Button>
             )}
           </div>
@@ -163,8 +169,8 @@ function SimplifiedPermissionRow({ agent, prompt, now, onReview }: PermissionRow
             </p>
           )}
           <p className="inbox-row-meta" data-testid="permission-wait">
-            {/* The clock only where the line counts down: a prompt its terminal asks too has no time on it. */}
-            {!prompt.asksInTerminal && secondsLeft(prompt, now) > 0 && <Clock aria-hidden />}
+            {/* The clock only where the line counts down: a prompt its terminal asks too, or never asks by itself, has no time on it. */}
+            {!prompt.asksInTerminal && !waitsOnBoard(prompt) && secondsLeft(prompt, now) > 0 && <Clock aria-hidden />}
             {permissionWaitLine(prompt, agent.name, now)}
           </p>
         </>

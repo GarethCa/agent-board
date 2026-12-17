@@ -36,6 +36,7 @@ function MenuBox({ width }: { width: number }) {
 
 const zoneNamed = (id: string, name: string) => ({ id, name, color: ZONE_COLORS[0], repoRoot: LONG_PATH, defaultRepo: null, clone: null, x: 0, y: 0 }) as unknown as Zone;
 const LONG_ZONE = zoneNamed('long-zone', NO_SPACES);
+const LONG_GROUP: Zone = { ...zoneNamed('long-group', LONG_SENTENCE), repoRoot: null, defaultRepo: LONG_PATH };
 
 const agentRow = (key: string, text: string): SpotlightRow => ({ key, subject: { kind: 'agent', agent: longAgent(key, text) }, name: text, sub: LONG_PATH, marks: [0, 1, 2] });
 /** ⌘K's rows, of every kind that shows text from the board, each with long text. */
@@ -49,18 +50,27 @@ const SPOTLIGHT: SpotlightRow[] = [
   { key: 'crew', subject: { kind: 'crew', prefab: NO_SPACES }, name: NO_SPACES, sub: LONG_SENTENCE, marks: [] },
 ];
 
+const CHAT = { label: 'chat', text: LONG_SENTENCE, marks: [0, 1, 2] } as const;
+const ON_LONG_BOARD = { board: { id: 'long-board', name: NO_SPACES, color: ZONE_COLORS[0]! } };
+/** ⌘K's rows with more beside the name than a pill: the board another board's row is on, a match count, and both. */
+const SPOTLIGHT_BESIDE: SpotlightRow[] = [
+  { ...agentRow('board', NO_SPACES), ...ON_LONG_BOARD },
+  { ...agentRow('hits', NO_SPACES), snippet: CHAT, hits: [CHAT, CHAT] },
+  { ...agentRow('board-hits', NO_SPACES), ...ON_LONG_BOARD, snippet: CHAT, hits: [CHAT, CHAT] },
+];
+
 /** ⌘K's list as wide as the switcher: its rows full, then two columns of compact ones side by side. */
 function SpotlightBox() {
   return (
     <div className="long-text-box long-text-spotlight" style={{ width: 520 }} data-testid="long-text-box">
       <div className="spotlight-list" role="listbox" aria-label="Long rows">
-        {SPOTLIGHT.map((row) => (
+        {[...SPOTLIGHT, ...SPOTLIGHT_BESIDE].map((row) => (
           <SpotlightResult key={row.key} id={`long-${row.key}`} row={row} active={row.key === 'agent'} onHover={noop} onPick={noop} />
         ))}
         <div className="spotlight-columns" role="presentation">
           {[0, 1].map((column) => (
             <div key={column} className="spotlight-column" role="presentation">
-              {SPOTLIGHT.slice(0, 3).map((row) => (
+              {[...SPOTLIGHT.slice(0, 3), ...SPOTLIGHT_BESIDE.slice(0, 1)].map((row) => (
                 <SpotlightResult key={row.key} id={`long-${column}-${row.key}`} row={row} active={false} compact onHover={noop} onPick={noop} />
               ))}
             </div>
@@ -140,6 +150,9 @@ export function LongTextMenusGallery() {
         </DialogBox>
         <DialogBox>
           <CrewPromptDialog prefab={PREFAB} zones={[LONG_ZONE]} zone={LONG_ZONE} onAddZone={noop} onStarted={noop} onCancel={noop} inline />
+        </DialogBox>
+        <DialogBox>
+          <CrewPromptDialog prefab={PREFAB} zones={[LONG_GROUP]} zone={undefined} onAddZone={noop} onStarted={noop} onCancel={noop} inline />
         </DialogBox>
         <DialogBox>
           <NewHuddleDialog prefabs={[HUDDLE_PREFAB]} zones={[LONG_ZONE]} zone={LONG_ZONE} onAddZone={noop} onStarted={noop} onCancel={noop} inline />

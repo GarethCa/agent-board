@@ -1,9 +1,12 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
+import type { Agent } from '@agent-board/daemon/protocol';
 import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubPullRequest } from '@agent-board/tracker/testing';
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { agents, launch, listFinishedTurns, LONG_MODEL, narrowBy, pickInChip, screen, sessionWindow, setClickOpens, spawnAgent, startBadgedAgent, startCrowdedAgent, tile, TURN_MS, windowKey, zoneNamed } from '../agent-helpers.ts';
-import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, newShell } from '../launch.ts';
+import { test, connectedDaemonPid, killHard, pickFolderNext, removeDataDir, tempDataDir, browseForZone, newShell } from '../launch.ts';
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
 import { settingsSection, showTileParts } from '../settings-helpers.ts';
@@ -131,7 +134,7 @@ test('a crowded tile at its narrowest, and New agent with a long model id: nothi
     await expect.soft(tile(window)).toHaveScreenshot('tile-crowded-narrow.png', { ...SHOT, mask: [tile(window).locator('.hybrid-tile-branch')] });
     await restorePointer();
 
-    // The picker's chips beside Start, with a typed model id as long as one gets.
+    // The pickers in the task box, with a typed model id as long as one gets.
     await zoneNamed(window, 'monorepo').getByRole('button', { name: 'New agent' }).click();
     const form = window.getByRole('dialog', { name: 'New agent' });
     await pickInChip(form, 'Model', 'Other…');
@@ -233,6 +236,184 @@ test('a finished agent says it finished, with what it is for under its name', as
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** Gives an agent's zone a gate command, and pauses the agent. */
+const gateAndPause = (page: Page, agent: Agent, command: string) =>
+  page.evaluate(
+    async ([zoneId, sessionId, gateCommand]) => {
+      await window.agentBoard.zones.configure(zoneId, { gateCommand });
+      await window.agentBoard.agents.pause(sessionId);
+    },
+    [agent.zoneId!, agent.sessionId, command] as const,
+  );
+
+/** Takes `target`'s picture in each theme. */
+async function shootInThemes(page: Page, shot: string, target: Locator) {
+  // Off what was last clicked, into the board's corner: a header shows more of its buttons while the pointer is on it.
+  await page.mouse.move(2, 2);
+  for (const { theme, suffix } of THEMES) {
+    // The Appearance setting too: tests start with it on light.
+    await page.evaluate((mode) => globalThis.window.agentBoard.appearance.set({ mode, theme: 'agent-board' }), theme);
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await pinRandomText(page);
+    const restorePointer = await ignorePointer(page);
+    await settle(page);
+    await expect.soft(target).toHaveScreenshot(`${shot}${suffix}.png`, SHOT);
+    await restorePointer();
+  }
+}
+
+test("a header with a gate, light and dark: an expanded tile's, paused with Run gate and then failed, and a narrow window's", async () => {
+  needsBaselines(...THEMES.flatMap(({ suffix }) => ['expanded-tile-paused-run-gate', 'expanded-tile-gate-failed', 'narrow-header-gate-failed'].map((shot) => `${shot}${suffix}`)));
+  const { dir, repo, env } = scratch('waiting');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, TMPDIR: dir, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+  await listFinishedTurns(window);
+  try {
+    await window.setViewportSize(VIEWPORT);
+    await pinFonts(window);
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await spawnAgent(window, 'monorepo', 'Validate the cart');
+    const [agent] = await agents(window);
+    await expect(tile(window)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
+    // Set before its tile opens: a header reads its zone's gate as it opens.
+    const gate = fileURLToPath(new URL('../../../../fixtures/gate/fake-gate.sh', import.meta.url));
+    await gateAndPause(window, agent!, `sh '${gate}' fail`);
+    await expect(tile(window)).toHaveAttribute('data-state', 'hibernated', { timeout: TURN_MS });
+
+    await tile(window).getByRole('button', { name: 'Expand' }).click();
+    const head = window.getByTestId('expanded-tile').locator('.expanded-tile-head');
+    await expect(head.getByRole('button', { name: 'Wake' })).toBeVisible();
+    await expect(head.getByTestId('header-run-gate')).toBeVisible();
+    await shootInThemes(window, 'expanded-tile-paused-run-gate', head);
+
+    await head.getByRole('button', { name: 'Wake' }).click();
+    // Its board tile is not drawn while it is expanded, so its state is read from the daemon.
+    await expect.poll(async () => (await agents(window))[0]!.state, { timeout: TURN_MS }).toBe('waiting');
+    await head.getByTestId('header-run-gate').click();
+    await expect(head.getByTestId('header-gate')).toHaveAttribute('data-status', 'failed', { timeout: TURN_MS });
+    await shootInThemes(window, 'expanded-tile-gate-failed', head);
+
+    // A narrow window's: the status is its dot and the gate its shield, and the name still says whose it is.
+    await window.getByTestId('expanded-tile').getByRole('button', { name: 'Collapse', exact: true }).click();
+    await tile(window).dblclick();
+    await window.setViewportSize({ width: 640, height: VIEWPORT.height });
+    const narrow = sessionWindow(window).locator('.session-window-head');
+    await expect(narrow.getByTestId('header-gate').locator('svg')).toBeVisible();
+    expect(await narrow.locator('.session-window-name').evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(80);
+    await shootInThemes(window, 'narrow-header-gate-failed', narrow);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+for (const design of ['classic', 'simplified'] as const) {
+  test(`a ${design} header with a failed gate keeps its buttons in view, its name findable and no word cut, however narrow`, async () => {
+    const { dir, repo, env } = scratch('waiting');
+    const dataDir = tempDataDir();
+    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, TMPDIR: dir, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { design, technical: true });
+    try {
+      await window.setViewportSize(VIEWPORT);
+      await pinFonts(window);
+      await pickFolderNext(app, repo);
+      await browseForZone(window);
+      // As long as a name may be, near enough: the field stops at 60 characters.
+      await spawnAgent(window, 'monorepo', 'Validate the cart', { name: 'Make the checkout retry wait for the payment provider first' });
+      await expect(tile(window)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
+      const [agent] = await agents(window);
+      const gate = fileURLToPath(new URL('../../../../fixtures/gate/fake-gate.sh', import.meta.url));
+      await window.evaluate(([zoneId, gateCommand]) => globalThis.window.agentBoard.zones.configure(zoneId, { gateCommand }), [agent!.zoneId!, `sh '${gate}' fail`] as const);
+      await tile(window).dblclick();
+      const head = sessionWindow(window).locator('.session-window-head');
+      await head.getByTestId('header-run-gate').click();
+      await expect(head.getByTestId('header-gate')).toHaveAttribute('data-status', 'failed', { timeout: TURN_MS });
+
+      /** What is wrong at this width: buttons past the header's end, words cut, or a name too short to tell whose it is. */
+      const wrong = () =>
+        head.evaluate((el) => {
+          const right = el.getBoundingClientRect().right;
+          const past = [...el.querySelectorAll('button')].filter((button) => button.getBoundingClientRect().width > 0 && button.getBoundingClientRect().right > right);
+          // Folded words are 1 px wide, for a screen reader.
+          const cut = [...el.querySelectorAll('.ui-pill-label, .session-nav-count, .session-window-zone-name')].filter((word) => word.clientWidth > 1 && word.scrollWidth > word.clientWidth + 1);
+          const name = el.querySelector('.session-window-name')!.getBoundingClientRect().width;
+          return [...past.map((button) => `past: ${button.getAttribute('aria-label') ?? button.textContent}`), ...cut.map((word) => `cut: ${word.textContent}`), ...(name < 80 ? [`name: ${name}px`] : [])];
+        });
+      // It opens filling the board, inside its 24 px gutters.
+      for (const width of [1000, 860, 700, 660, 592]) {
+        await window.setViewportSize({ width: width + 48, height: VIEWPORT.height });
+        await expect.poll(() => sessionWindow(window).evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(width);
+        await expect.poll(wrong, { message: `a ${width}px window` }).toEqual([]);
+      }
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const design of ['classic', 'simplified'] as const) {
+  test(`a ${design} session window with a gate, light and dark: its open ⋯, its zone's rows above Delete agent, and its header at 870 px once a restart stopped it`, async () => {
+    const of = design === 'simplified' ? '-simplified' : '';
+    const [menuShot, stoppedShot] = [`session-window-menu${of}`, `narrow-header-stopped${of}`];
+    needsBaselines(...THEMES.flatMap(({ suffix }) => [`${menuShot}${suffix}`, `${stoppedShot}${suffix}`]));
+    const { dir, repo, env } = scratch('waiting');
+    const dataDir = tempDataDir();
+    const start = () => launch(dataDir, { ...env, ...RENDER_ENV, TMPDIR: dir, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { design, technical: true });
+    const first = await start();
+    const apps = [first.app];
+    const { window } = first;
+    try {
+      // Tall enough for the whole menu, which scrolls in a shorter window.
+      await window.setViewportSize({ width: VIEWPORT.width, height: 1000 });
+      await pinFonts(window);
+      await pickFolderNext(first.app, repo);
+      await browseForZone(window);
+      // Two, so there is another to step to.
+      for (const [index, name] of ['Validate the cart', 'Tidy the tokens'].entries()) {
+        await spawnAgent(window, 'monorepo', name, { name });
+        await expect(tile(window)).toHaveCount(index + 1);
+        await expect(tile(window).nth(index)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
+      }
+      const [agent] = await agents(window);
+      await window.evaluate((zoneId) => globalThis.window.agentBoard.zones.configure(zoneId, { gateCommand: 'true' }), agent!.zoneId!);
+      await tile(window).first().dblclick();
+      const head = sessionWindow(window).locator('.session-window-head');
+      await expect(head.getByTestId('header-run-gate')).toBeVisible();
+      await head.getByRole('button', { name: 'More', exact: true }).click();
+      const menu = window.getByRole('menu').filter({ has: window.getByRole('menuitem', { name: 'Delete agent' }) });
+      await expect(menu.getByRole('menuitem').last()).toContainText('Delete agent');
+      await expect(menu.getByRole('menuitem').last()).toBeInViewport({ ratio: 1 });
+      await expect(menu.getByRole('menuitem', { name: /^Next/ })).toBeEnabled();
+      await expect(menu.getByRole('menuitem', { name: 'Go to another in monorepo' })).toHaveCount(design === 'simplified' ? 1 : 0);
+      await shootInThemes(window, menuShot, menu);
+      await window.keyboard.press('Escape');
+
+      // Long enough for its window to be saved, then a restart of the computer: its chip is down to "Stopped".
+      await sleep(4_000);
+      await killHard(first.app, await connectedDaemonPid(window));
+      const second = await start();
+      apps.push(second.app);
+      const again = second.window;
+      await again.setViewportSize({ width: 870 + 48, height: VIEWPORT.height });
+      await pinFonts(again);
+      await expect.poll(() => sessionWindow(again).evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(870);
+      const stopped = sessionWindow(again).locator('.session-window-head');
+      await expect(stopped.getByTestId('frozen-chip')).toContainText('Stopped');
+      await expect(stopped.getByTestId('header-run-gate')).toBeVisible();
+      expect(await stopped.locator('.session-window-name').evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(80);
+      await shootInThemes(again, stoppedShot, stopped);
+    } finally {
+      for (const app of apps) await app.close().catch(() => {});
+      await removeDataDir(dataDir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 test('a dock of fifteen sessions scrolls with a fade at its edge', async () => {
   needsBaselines('session-dock-overflow');
@@ -404,6 +585,53 @@ for (const { theme, suffix } of [
       await settle(window);
       await expect.soft(window.locator('body')).toHaveScreenshot(`zone-spacing-menu${suffix}.png`, SHOT);
       await restorePointer();
+    } finally {
+      await app.close().catch(() => {});
+      await removeDataDir(dataDir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+/** A zone's tab in Classic: a repo's, a group's, and a zone too narrow for its tools, at rest and then with the repo zone selected, so its tools are out. */
+for (const { theme, suffix } of THEMES) {
+  test(`a zone's tab at rest and with its tools out, ${theme}`, async () => {
+    needsBaselines(`zone-tab-rest${suffix}`, `zone-tab-tools${suffix}`);
+    const { dir, repo, env } = scratch('waiting');
+    const dataDir = tempDataDir();
+    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+    await listFinishedTurns(window);
+    try {
+      await window.setViewportSize(VIEWPORT);
+      await window.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' });
+      await pinFonts(window);
+      await pickFolderNext(app, repo);
+      await browseForZone(window);
+      await expect(window.getByTestId('zone')).toHaveCount(1);
+      await window.evaluate(async () => {
+        const { zones } = globalThis.window.agentBoard;
+        const [zone] = await zones.list();
+        await zones.addUnbound({ name: 'Research', x: zone!.x, y: zone!.y + zone!.height + 60, width: 620, height: 200 });
+        await zones.addUnbound({ name: 'Narrow zone', x: zone!.x + 680, y: zone!.y + zone!.height + 60, width: 240, height: 200 });
+      });
+      await expect(window.getByTestId('zone')).toHaveCount(3);
+      await window.getByRole('button', { name: /^Fit view/ }).click();
+      await viewSettled(window);
+      await window.locator('.react-flow__pane').click({ position: { x: 20, y: 300 } });
+      await expect(window.locator('.react-flow__node.selected')).toHaveCount(0);
+      await pinRandomText(window);
+      const restorePointer = await ignorePointer(window);
+      await settle(window);
+      await expect.soft(window.locator('.board')).toHaveScreenshot(`zone-tab-rest${suffix}.png`, SHOT);
+      await restorePointer();
+
+      const tab = zoneNamed(window, 'monorepo').getByTestId('zone-tab');
+      await tab.locator('.zone-tab-name').click();
+      await expect(window.locator('.react-flow__node.selected')).toHaveCount(1);
+      await ignorePointer(window);
+      await settle(window);
+      await expect(tab.locator('.zone-tab-tools')).toHaveCSS('opacity', '1');
+      await expect.soft(window.locator('.board')).toHaveScreenshot(`zone-tab-tools${suffix}.png`, SHOT);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
@@ -870,6 +1098,11 @@ test('the compact window setting: Off by default, then a custom window with its 
     await custom.fill('50000');
     await custom.press('Enter');
     await expect(custom).toHaveValue('300000');
+    // It says why at the top of the window, over the page, until it is dismissed: its shadow would fall on the field.
+    const refused = settings.locator('.ui-toast', { hasText: 'Could not change the compact window' });
+    await expect(refused).toBeVisible();
+    await refused.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(refused).toHaveCount(0);
     await select.scrollIntoViewIfNeeded();
     const restorePointer = await ignorePointer(settings);
     await settle(settings);

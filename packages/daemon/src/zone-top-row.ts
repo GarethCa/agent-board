@@ -43,12 +43,15 @@ export function inTopRow(zone: RowZone, item: Pick<BoardItem, 'id' | 'kind' | 'z
   return always?.has(key) === true || (placements ?? placementsOf(zone.placements))[arrangeItemKind(item.kind)!] === 'top';
 }
 
-/** The order a zone's row items go in: the order they were made, then by id, so the same items always lie the same way. */
-const byMade = (a: Pick<BoardItem, 'createdAt' | 'id'>, b: Pick<BoardItem, 'createdAt' | 'id'>): number =>
-  a.createdAt === b.createdAt ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.createdAt < b.createdAt ? -1 : 1;
+/**
+ * The order a zone's row items go in: the order they were made. Times are to the millisecond, so two made one after the
+ * other can share one: those go by z, which each new item gets one higher, and never by their ids first, which are random.
+ */
+const byMade = (a: Pick<BoardItem, 'createdAt' | 'z' | 'id'>, b: Pick<BoardItem, 'createdAt' | 'z' | 'id'>): number =>
+  a.createdAt === b.createdAt ? a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.createdAt < b.createdAt ? -1 : 1;
 
 /** The items of `items` in `zone`'s top row (`inTopRow`), in the order they go in it. */
-export function rowItemsOf<T extends Pick<BoardItem, 'id' | 'kind' | 'zoneId' | 'rotation' | 'data' | 'createdAt'>>(zone: RowZone, items: readonly T[], options: RowOptions = {}): T[] {
+export function rowItemsOf<T extends Pick<BoardItem, 'id' | 'kind' | 'zoneId' | 'rotation' | 'data' | 'createdAt' | 'z'>>(zone: RowZone, items: readonly T[], options: RowOptions = {}): T[] {
   return items.filter((item) => inTopRow(zone, item, options)).toSorted(byMade);
 }
 

@@ -3,7 +3,7 @@
 // Captain button's word, then the button, then the creation toolbar's words. Then, measured, while the toolbar can't sit
 // clear of the islands either side, moved off the board's middle towards the wider gap where that is enough: the board
 // menu's island first, the repo chip, Find's key hint, the app's mark, a long board name cut short, the name, then its
-// caret; then Classic's drawing tools (into one Draw menu), Draw's word, the Find button, the New agent and Shell words,
+// caret; then when a full window resets, in the Simplified usage figures; then Classic's drawing tools (into one Draw menu), Draw's word, the Find button, the New agent and Shell words,
 // and the Needs-you pill's words. The row is measured as it is, so the mark and the hint stay wherever the toolbar can
 // still fit; where the same folds would fit with the right island at its widest (the `widest` fold) too, the toolbar
 // takes its place from that, so it stays put as something comes to need you. Where no fold leaves the toolbar room, as
@@ -20,17 +20,20 @@ export const DRAW_FOLD = 'draw';
 /** The board menu island's own folds, in order: tokens of `data-folds` too. */
 const MENU_FOLDS = ['repo', 'hint', 'mark', 'name', 'title', 'caret'] as const;
 
+/** The fold that drops when a full window resets from the Simplified usage figures; their popover still says it. */
+const USAGE_FOLD = 'usage';
+
 /**
  * The folds the row takes, in order, while its toolbar doesn't fit between the islands. The board menu's go first; of
- * the rest, all are Classic's but for `find` and `words`; under the Simplified design they change nothing, so the next
+ * the rest, all are Classic's but for `usage`, `find` and `words`; under the other design they change nothing, so the next
  * fold follows at once.
  */
-const FIT_FOLDS = [...MENU_FOLDS, DRAW_FOLD, 'draw-word', 'find', 'words', 'needs-word'] as const;
+const FIT_FOLDS = [...MENU_FOLDS, USAGE_FOLD, DRAW_FOLD, 'draw-word', 'find', 'words', 'needs-word'] as const;
 
 /** The fold that puts the toolbar on its own row under the islands, where no other fold lets it fit between them. */
 const ROW_FOLD = 'row';
 
-const ISLAND_FOLDS = [...MENU_FOLDS, 'find', 'needs-word'] as const;
+const ISLAND_FOLDS = [...MENU_FOLDS, USAGE_FOLD, 'find', 'needs-word'] as const;
 const TOOLBAR_FOLDS = [DRAW_FOLD, 'draw-word', 'words'] as const;
 
 /** The least gap, in px, between the toolbar and the island either side of it, under the Simplified design. */
@@ -196,8 +199,11 @@ export function watchZone(onChange: () => void): () => void {
   return () => observer.disconnect();
 }
 
-/** Keeps the board's folds up to date as the window, the Captain's pane, the islands or the lights' safe zone change. */
-export function useChromeFolds(board: RefObject<HTMLElement | null>, loaded: boolean): void {
+/**
+ * Keeps the board's folds up to date as the window, the Captain's pane, the islands or the lights' safe zone change.
+ * `toolbar` says which toolbar the row has, the main board's or a flow board's own: another is measured afresh.
+ */
+export function useChromeFolds(board: RefObject<HTMLElement | null>, loaded: boolean, toolbar: string): void {
   useLayoutEffect(() => {
     const element = board.current;
     if (element === null) return;
@@ -213,5 +219,5 @@ export function useChromeFolds(board: RefObject<HTMLElement | null>, loaded: boo
       observer.disconnect();
       unwatch();
     };
-  }, [board, loaded]);
+  }, [board, loaded, toolbar]);
 }

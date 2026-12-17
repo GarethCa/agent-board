@@ -45,7 +45,7 @@ describe('the keys the menu bar shows', () => {
   });
 
   it('greys a key where it would do nothing, or something else: ⌘D on the board is Duplicate, in a session window Split', () => {
-    const where = (more: Partial<MenuBarWhere>): MenuBarWhere => ({ board: false, selection: false, arrows: false, session: false, sessionWindow: false, ...more });
+    const where = (more: Partial<MenuBarWhere>): MenuBarWhere => ({ board: false, selection: false, arrows: false, session: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false, ...more });
     const can = (id: KeyId, at: MenuBarWhere) => keyAvailable(binding(id), at);
     // The board with nothing selected: it makes things, but has nothing to duplicate, order or delete.
     expect(can('make.note', where({ board: true }))).toBe(true);
@@ -64,6 +64,18 @@ describe('the keys the menu bar shows', () => {
     expect(can('edit.duplicate', where({ board: true, selection: true, sessionWindow: true }))).toBe(true);
     // No board here (Settings, Overview, a session window of its own): none of its keys.
     expect(can('make.note', where({ session: true }))).toBe(false);
+    // A flow board over the board: its own Select and Hand, and Delete with a step or line picked; nothing else of the board's.
+    for (const id of ['move.select', 'move.hand'] as const) expect(can(id, where({ flowBoard: true })), id).toBe(true);
+    for (const id of ['move.box', 'make.note', 'edit.duplicate', 'edit.delete'] as const) expect(can(id, where({ flowBoard: true })), id).toBe(false);
+    expect(can('edit.delete', where({ flowBoard: true, flowPicked: true }))).toBe(true);
+    expect(can('edit.delete', where({ flowBoard: true, flowPicked: true, session: true }))).toBe(false);
+    expect(can('edit.duplicate', where({ flowBoard: true, flowPicked: true }))).toBe(false);
+    // Undo and Redo are the board's wherever one with a history is shown, but the text's while the user types.
+    for (const id of ['edit.undo', 'edit.redo'] as const) {
+      expect(can(id, where({ flowBoard: true, history: true })), id).toBe(true);
+      expect(can(id, where({ board: true, history: true, typing: true })), id).toBe(false);
+      expect(can(id, where({ flowBoard: true })), id).toBe(false);
+    }
     // The keys for anywhere stay.
     expect(can('move.spotlight', where({}))).toBe(true);
     expect(menuBarKeys(true, true, true, where({ board: true }))['edit.duplicate']!.enabled).toBe(false);
@@ -74,7 +86,7 @@ describe('the keys the menu bar shows', () => {
   });
 
   it('greys the keys a kind of window has no handler for: in Settings and the Overview, the switcher, the cheat sheet and the Captain', () => {
-    const at = (handles: MenuBarWhere['handles']): MenuBarWhere => ({ handles, board: false, selection: false, arrows: false, session: false, sessionWindow: false });
+    const at = (handles: MenuBarWhere['handles']): MenuBarWhere => ({ handles, board: false, selection: false, arrows: false, session: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false });
     const can = (id: KeyId, where: MenuBarWhere) => keyAvailable(binding(id), where);
     for (const id of ['move.spotlight', 'move.cheatSheetAnywhere', 'move.master'] as const) {
       expect(can(id, at(WINDOW_KEYS.settings)), id).toBe(false);
@@ -103,7 +115,7 @@ describe('the keys the menu bar shows', () => {
   });
 
   it('keeps an item whose key is off clickable when the window can run it, without the key’s accelerator', () => {
-    const board: MenuBarWhere = { board: true, selection: false, arrows: false, session: false, sessionWindow: false };
+    const board: MenuBarWhere = { board: true, selection: false, arrows: false, session: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false };
     expect(menuBarKeys(true, false, false, board)['edit.arrangeBoard']!.enabled).toBe(false);
     expect(menuBarKeys(true, false, false, board, new Set(['edit.arrangeBoard']))['edit.arrangeBoard']!.enabled).toBe(true);
     const save = menuBarKeys(true, false, false, { ...board, session: true }, new Set(['window.saveDoc']))['window.saveDoc']!;
@@ -187,6 +199,7 @@ function bridge(more: Partial<MenuBarWindow> = {}) {
     handles: WINDOW_KEYS.board,
     keys: () => ({ 'edit.duplicate': { accelerator: 'CommandOrControl+D', text: '⌘D', enabled: true } }),
     inSession: () => false,
+    typing: () => false,
     report: (state) => reports.push(state),
     press: (entry) => presses.push(entry.id),
     now: () => now,
@@ -240,6 +253,22 @@ describe("the window's half of the menu bar", () => {
     expect(presses).toHaveLength(4);
   });
 
+  it('steps the history once for ⌘Z and for ⇧⌘Z, whichever of the window and the menu has the press first', () => {
+    const cmdZ = { ...cmdD, key: 'z', code: 'KeyZ' };
+    for (const [id, press] of [['edit.undo', cmdZ], ['edit.redo', { ...cmdZ, shiftKey: true }]] as const) {
+      // The window first: its handler has the press, so the menu's is not pressed again.
+      const first = bridge();
+      expect(first.bridge.pressed(press), id).toBe(false);
+      first.bridge.run({ kind: 'key', id, viaKey: true });
+      expect(first.presses, id).toEqual([]);
+      // The menu first: it is pressed once, and the window's keydown after it is dropped.
+      const second = bridge();
+      second.bridge.run({ kind: 'key', id, viaKey: true });
+      expect(second.presses, id).toEqual([id]);
+      expect(second.bridge.pressed(press), id).toBe(true);
+    }
+  });
+
   it('runs a clicked item by the action its owner gave, not its key, which another handler may have', () => {
     const { bridge: menuBar, presses } = bridge();
     const [board, other] = [Symbol('board'), Symbol('other')];
@@ -265,12 +294,12 @@ describe("the window's half of the menu bar", () => {
     const { bridge: menuBar } = bridge({ inSession: () => session, keys: (where) => (asked.push(where), {}) });
     const [board, tile] = [Symbol('board'), Symbol('tile')];
     menuBar.report(true);
-    expect(asked.at(-1)).toEqual({ handles: WINDOW_KEYS.board, board: false, selection: false, arrows: false, session: false, sessionWindow: false });
+    expect(asked.at(-1)).toEqual({ handles: WINDOW_KEYS.board, board: false, selection: false, arrows: false, session: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false });
     menuBar.setWhen('board', board, true);
     menuBar.setWhen('selection', tile, true);
     session = true;
     menuBar.changed();
-    expect(asked.at(-1)).toEqual({ handles: WINDOW_KEYS.board, board: true, selection: true, arrows: false, session: true, sessionWindow: false });
+    expect(asked.at(-1)).toEqual({ handles: WINDOW_KEYS.board, board: true, selection: true, arrows: false, session: true, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false });
     menuBar.setWhen('selection', tile, false);
     expect(asked.at(-1)).toMatchObject({ selection: false });
     const shown = Symbol('session window');
@@ -278,6 +307,17 @@ describe("the window's half of the menu bar", () => {
     expect(asked.at(-1)).toMatchObject({ sessionWindow: true });
     menuBar.setWhen('sessionWindow', shown, false);
     expect(asked.at(-1)).toMatchObject({ sessionWindow: false });
+  });
+
+  it('tells main whether a board with a history is shown, and whether the user is typing', () => {
+    let typing = false;
+    const asked: MenuBarWhere[] = [];
+    const { bridge: menuBar } = bridge({ typing: () => typing, keys: (where) => (asked.push(where), {}) });
+    menuBar.setWhen('history', Symbol('flow board'), true);
+    expect(asked.at(-1)).toMatchObject({ history: true, typing: false });
+    typing = true;
+    menuBar.changed();
+    expect(asked.at(-1)).toMatchObject({ history: true, typing: true });
   });
 
   it('presses an accelerator the window had another press before', () => {

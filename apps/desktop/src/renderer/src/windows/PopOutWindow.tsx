@@ -99,13 +99,13 @@ const popIn = (target: WindowTarget) => () => void handOffWebTabs(target).then((
 /**
  * A popped-out agent: its pop-up, in a window of its own, with the same header, tabs and sidebar views; its header holds
  * the OS window's traffic lights, Back to board and, in its ⋯, Close window. Until its agent is listed, a plain session
- * window. The board's Open review on it opens its Review view here.
+ * window. The board's Open review on it opens its Review view here, and a whiteboard's chip the whiteboard.
  */
 function PoppedSession({ target, notice }: PoppedProps) {
   const { id, title } = target;
   const { agent, agents } = useLiveAgents(id);
   useWindowTitle(agent?.name);
-  useEffect(() => window.agentBoard.windows.onReviewAsked(() => requestPopUpReview(id)), [id]);
+  useEffect(() => window.agentBoard.windows.onReviewAsked((tab) => requestPopUpReview(tab ?? id)), [id]);
   if (agent !== undefined) return <PoppedAgent agent={agent} agents={agents} target={target} notice={notice} />;
   return (
     <SessionWindow
@@ -153,7 +153,7 @@ function PoppedAgent({ agent, agents, target, notice }: PoppedProps & { agent: A
   const splitting: PopUpSplitting = { split, onSplit: setSplit, agents, popped: others };
   const board = useMemo(() => ({ agents, desk: { gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }, onError: report, expandedMember: ExpandedMember }), [agents, report]);
   const own: AgentViewFrame = {
-    buttons: (
+    closer: (
       <Button size="sm" icon={<SquareArrowDownLeft />} onClick={popIn(target)}>
         Back to board
       </Button>

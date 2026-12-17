@@ -85,6 +85,7 @@ function AgentSessionWindowShown({ agent, agents, popped, onClose, onMinimise, m
         frame={agentWindowFrame({
           agent,
           simplified,
+          shows,
           nav,
           pin,
           onMinimise,

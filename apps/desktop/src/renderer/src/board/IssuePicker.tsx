@@ -3,6 +3,7 @@ import { shortIssueId, type IssueFilters, type IssuePick, type TrackerIssue, typ
 import { Search, TriangleAlert, X } from 'lucide-react';
 import { errorMessage } from '../../../shared/errors';
 import { ErrorText, Hint, IconButton, Input, Select, Tag } from '../ui';
+import { useChipsLocked } from './chip-lock';
 import { defaultPick, issuePickMenu, issuePickNote, menuOptions, pickValue, storedPick, storePick } from './issue-pick';
 
 /** How long typing pauses before the tracker is searched. */
@@ -15,6 +16,22 @@ interface IssuePickerProps {
   zone: Zone;
   selected: PickedIssue | undefined;
   onSelect(issue: TrackerIssue | undefined): void;
+}
+
+/** The issue picked, on one line, with a ✕ that clears it (none for one that can't be). */
+export function SelectedIssue({ issue, onClear }: { issue: PickedIssue; onClear?: () => void }) {
+  const starting = useChipsLocked();
+  return (
+    <p className="issue-picker-selected" data-testid="selected-issue">
+      <Tag tone="accent" mono>
+        {shortIssueId(issue)}
+      </Tag>
+      <span className="issue-picker-title" title={issue.title}>
+        {issue.title}
+      </span>
+      {onClear !== undefined && <IconButton icon={<X />} size="sm" aria-label={`Clear ${issue.id}`} disabled={starting} onClick={onClear} />}
+    </p>
+  );
 }
 
 /**
@@ -97,17 +114,7 @@ export function IssuePicker({ zone, selected, onSelect }: IssuePickerProps) {
 
   return (
     <div className="issue-picker">
-      {selected !== undefined && (
-        <p className="issue-picker-selected" data-testid="selected-issue">
-          <Tag tone="accent" mono>
-            {shortIssueId(selected)}
-          </Tag>
-          <span className="issue-picker-title" title={selected.title}>
-            {selected.title}
-          </span>
-          <IconButton icon={<X />} size="sm" aria-label={`Clear ${selected.id}`} onClick={() => onSelect(undefined)} />
-        </p>
-      )}
+      {selected !== undefined && <SelectedIssue issue={selected} onClear={() => onSelect(undefined)} />}
       <div className="issue-picker-bar">
         <Input
           type="search"

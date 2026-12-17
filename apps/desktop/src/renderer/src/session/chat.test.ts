@@ -140,6 +140,7 @@ describe('one line per tool call', () => {
   test('and how it went', () => {
     expect(line('Bash', { command: 'x' }).outcome).toEqual({ text: 'running…', tone: 'pending' });
     expect(line('Bash', { command: 'x' }, 'boom', true).outcome).toEqual({ text: 'failed', tone: 'bad' });
+    expect(line('Bash', { command: 'x' }, 'Exit code 127\nnot found', true).outcome).toEqual({ text: 'failed, exit 127', tone: 'bad' });
     expect(line('Bash', { command: 'x' }, 'Test Files 1 passed\n      Tests  14 passed (14)\n\n').outcome).toEqual({ text: 'Tests  14 passed (14)', tone: 'muted' });
     expect(line('Edit', { file_path: 'a.ts', old_string: 'a\nb', new_string: 'a\nb\nc\nd' }, 'ok').outcome).toEqual({ text: '+4 −2', tone: 'diff' });
     expect(line('Write', { file_path: 'a.ts', content: 'x\ny\n' }, 'ok').outcome).toEqual({ text: '+2', tone: 'diff' });
@@ -157,9 +158,9 @@ describe('one line per tool call', () => {
     expect(line('Bash', {}).label).toBe('Bash');
   });
 
-  test('a shell call says how long it took, from when its call and its result were written', () => {
-    const timed: ToolCall = { kind: 'call', id: 'x', name: 'Bash', input: { command: 'npm test' }, at: '2026-10-10T10:00:00.000Z', result: { output: '12 passed', isError: false, at: '2026-10-10T10:00:04.150Z' } };
-    expect(toolLine(timed).outcome).toEqual({ text: '12 passed · 4.1s', tone: 'muted' });
+  test('a shell call says the last line it printed', () => {
+    const ran: ToolCall = { kind: 'call', id: 'x', name: 'Bash', input: { command: 'npm test' }, at: '2026-10-10T10:00:00.000Z', result: { output: '12 passed', isError: false, at: '2026-10-10T10:00:04.150Z' } };
+    expect(toolLine(ran).outcome).toEqual({ text: '12 passed', tone: 'muted' });
   });
 
   test('spans of time read as the chat shows them', () => {

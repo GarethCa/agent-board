@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { labelNear, lineDashes } from './ends';
+import { labelNear, lineDashes, ringDashes } from './ends';
 import { samplePath } from './geometry';
+
+describe('the ring round a line', () => {
+  it('stops clear of what the line joins, as far on screen at any zoom', () => {
+    expect(ringDashes(100, 1)).toEqual({ edge: '0 6.5 87 7.5', inside: '0 9 82 10' });
+    expect(ringDashes(100, 0.5)).toEqual({ edge: '0 13 74 14', inside: '0 18 64 19' });
+  });
+
+  it('still has a middle round a line too short to stop clear of both ends', () => {
+    expect(ringDashes(8, 1)).toEqual({ edge: '0 2 4 3', inside: '0 4 0 5' });
+  });
+});
 
 describe('the dashes of a connector’s line', () => {
   it('is plain for a solid line drawn to both ends, and a repeating dash for a dashed one', () => {

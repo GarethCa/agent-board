@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { chipsToFold, foldedNext } from './zone-tab-fold';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chipsToFold, foldedNext, watchTab } from './zone-tab-fold';
 
 const chips = [
   { key: 'tidy', width: 30 },
@@ -68,5 +68,68 @@ describe('foldedNext', () => {
     const folded = foldedNext(new Set(), 545, 162, real, 7);
     expect(folded).toEqual(new Set(['priority']));
     expect(foldedNext(folded, 545, 161, real, 7)).toEqual(folded);
+  });
+});
+
+describe('watchTab', () => {
+  type Seen = { callback: () => void; observed: unknown[][]; stopped: boolean };
+  let sizes: Seen[];
+  let contents: Seen[];
+
+  beforeEach(() => {
+    const standIn = (seen: Seen[]) =>
+      class {
+        entry: Seen;
+        constructor(callback: () => void) {
+          this.entry = { callback, observed: [], stopped: false };
+          seen.push(this.entry);
+        }
+        observe(...target: unknown[]) {
+          this.entry.observed.push(target);
+        }
+        disconnect() {
+          this.entry.stopped = true;
+        }
+      };
+    vi.stubGlobal('ResizeObserver', standIn((sizes = [])));
+    vi.stubGlobal('MutationObserver', standIn((contents = [])));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const strip = { name: 'strip' } as unknown as Element;
+  const tab = { name: 'tab' } as unknown as Element;
+
+  it('hears a to-do badge come, go or count on, and the name become a field, at any depth on the tab', () => {
+    const changed = vi.fn();
+    watchTab(strip, tab, changed);
+    expect(contents.flatMap((one) => one.observed)).toEqual([[tab, { childList: true, characterData: true, subtree: true }]]);
+    contents[0]!.callback();
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("hears the strip's size, and never the tab's own, which changes on every hover", () => {
+    const changed = vi.fn();
+    watchTab(strip, tab, changed);
+    expect(sizes.flatMap((one) => one.observed)).toEqual([[strip]]);
+    sizes[0]!.callback();
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops both', () => {
+    watchTab(strip, tab, () => {})();
+    expect([...sizes, ...contents].map((one) => one.stopped)).toEqual([true, true]);
+  });
+});
+
+describe('a tab whose tools just fit', () => {
+  it('folds a chip when a to-do badge comes onto it, and shows it again once the badge goes', () => {
+    const room = 252 + 3;
+    expect(foldedNext(new Set(), room, 100, chips, 4)).toEqual(new Set());
+    const withBadge = foldedNext(new Set(), room, 100 + 35, chips, 4);
+    expect(withBadge.size).toBeGreaterThan(0);
+    expect(foldedNext(withBadge, room, 100, chips, 4)).toEqual(new Set());
   });
 });

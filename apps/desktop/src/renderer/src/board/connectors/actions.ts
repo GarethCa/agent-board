@@ -19,10 +19,12 @@ export interface ConnectorActions {
   edit(id: string | undefined, place?: ConnectorLabelPlace): void;
 }
 
-export const ConnectorActionsContext = createContext<ConnectorActions>({
+/** Where connectors are only looked at: nothing selects, edits or removes one. */
+export const NO_CONNECTOR_ACTIONS: ConnectorActions = {
   update: () => {},
   remove: () => {},
   select: () => {},
   editing: undefined,
   edit: () => {},
-});
+};
+export const ConnectorActionsContext = createContext<ConnectorActions>(NO_CONNECTOR_ACTIONS);

@@ -3,10 +3,12 @@
 // only at a hand-off, never mid-edit: asked for mid-turn, it waits, on `Agent.chatSwitch`, for the next one.
 import type { DatabaseSync } from 'node:sqlite';
 import { invalidParams, oneOf, paramsObject, stringParam } from './params.ts';
-import { isMidTurn, NEW_AGENTS_ON, type Agent, type DaemonMethods, type SpawnAgentParams, type HuddleChatKind, type NewAgentsOn } from './protocol.ts';
+import { effortOn, isMidTurn, MAX_FLAG_LENGTH, NEW_AGENTS_ON, type Agent, type DaemonMethods, type HarnessModels, type SpawnAgentParams, type HuddleChatKind, type NewAgentsOn } from './protocol.ts';
 import type { RunStart } from './schedules.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { BOARD_LEAD } from './sender-marker.ts';
+import { oneLine } from './terminal-input.ts';
+import { cutText } from './text-words.ts';
 import { builderOf } from './huddles.ts';
 
 /** What the chat's message of its new part says it is. */
@@ -22,12 +24,18 @@ export interface HuddleChatAgents {
   runScheduled(sessionId: string, text: string, notTyped?: (reason: string) => void, label?: string): RunStart;
   /** With `keep`, keeps `text` in the agent's outbox, typed once it is ready for its next message. */
   tell(sessionId: string, text: string, what: string, keep: true): Promise<RunStart>;
+  /** Raises the agent's needs-you flag; throws for one that has ended. */
+  flag(sessionId: string, reason: string, via: null, extra: { forUser: true }): Agent;
+  /** Takes the agent's needs-you flag down, whoever raised it. */
+  clearFlag(sessionId: string): Agent;
   announce(sessionId: string): void;
 }
 
 export interface HuddleChatHostOptions {
   db: DatabaseSync;
   agents: HuddleChatAgents;
+  /** The models offered now, with the levels each takes. */
+  harnessModels: () => HarnessModels;
   log: (line: string) => void;
 }
 
@@ -62,12 +70,14 @@ const toImplementerText = (builder: Agent | undefined) =>
   `${BOARD_LEAD}You are now this huddle's implementer: you build it yourself, on your branch in your worktree.` +
   (builder === undefined ? '' : ` ${builder.name} handed off and has closed: read its last work in the worktree.`);
 
-export function createHuddleChatHost({ db, agents, log }: HuddleChatHostOptions): HuddleChatHost {
+export function createHuddleChatHost({ db, agents, harnessModels, log }: HuddleChatHostOptions): HuddleChatHost {
   const setKind = db.prepare('UPDATE agents SET huddle_lead = ?, chat_switch = NULL WHERE session_id = ?');
   const setSwitch = db.prepare('UPDATE agents SET chat_switch = ? WHERE session_id = ?');
   const setOn = db.prepare('UPDATE agents SET new_agents_on = ? WHERE session_id = ?');
   /** Chats whose switch is being made, so a second hand-off meanwhile does not make it twice. */
   const switching = new Set<string>();
+  /** By chat, the id of the flag `notLead` raised last. */
+  const notLeadFlags = new Map<string, number>();
 
   const builder = (chat: Agent) => builderOf(agents.list().filter((agent) => agent.endedAt === null), chat);
 
@@ -89,9 +99,19 @@ export function createHuddleChatHost({ db, agents, log }: HuddleChatHostOptions)
     }
   };
 
+  /** Takes `notLead`'s flag down, the switch made or dropped. Any flag raised since stays. */
+  const lowerNotLead = (chatId: string) => {
+    const raised = notLeadFlags.get(chatId);
+    if (raised === undefined) return;
+    notLeadFlags.delete(chatId);
+    if (agents.get(chatId)?.flag?.id === raised) agents.clearFlag(chatId);
+  };
+
   const toLead = (chat: Agent) =>
     once(chat.sessionId, async () => {
       setKind.run(1, chat.sessionId);
+      // The chat's level as saved: its model may take less now than when the chat started.
+      const effort = effortOn(harnessModels(), chat.harness, chat.model, chat.effort);
       let started: Agent;
       try {
         started = await agents.spawn(
@@ -101,7 +121,7 @@ export function createHuddleChatHost({ db, agents, log }: HuddleChatHostOptions)
             name: `${chat.name} builder`,
             harness: chat.harness,
             ...(chat.model === null ? {} : { model: chat.model }),
-            ...(chat.effort === null ? {} : { effort: chat.effort }),
+            ...(effort === null ? {} : { effort }),
             role: 'implementer',
             huddle: chat.sessionId,
             purpose: `Builds ${chat.name}, on its branch`,
@@ -111,9 +131,12 @@ export function createHuddleChatHost({ db, agents, log }: HuddleChatHostOptions)
         );
       } catch (error) {
         setKind.run(0, chat.sessionId);
+        // A pick that waited still waits: the chat's next hand-off tries it again.
+        if (chat.chatSwitch === 'lead') setSwitch.run('lead', chat.sessionId);
         agents.announce(chat.sessionId);
         throw error;
       }
+      lowerNotLead(chat.sessionId);
       if (started.worktree !== chat.worktree) log(`${started.name} did not start in ${chat.name}'s worktree: it builds in ${started.worktree}`);
       agents.announce(chat.sessionId);
       handOver(chat.sessionId, toLeadText(started));
@@ -131,6 +154,19 @@ export function createHuddleChatHost({ db, agents, log }: HuddleChatHostOptions)
     });
 
   const fail = (what: string) => (error: unknown) => log(`could not ${what}: ${(error as Error).message}`);
+
+  /** Says why a switch to lead that waited wasn't made: whoever picked it is no longer there to be answered. */
+  const notLead = (chat: Agent) => (error: unknown) => {
+    fail(`make ${chat.name} its huddle's lead`)(error);
+    const [head, tail] = ["Couldn't become its huddle's lead: ", '. It tries again at its next hand-off.'];
+    const why = cutText(oneLine((error as Error).message).replace(/\.$/, ''), MAX_FLAG_LENGTH - head.length - tail.length);
+    try {
+      const raised = agents.flag(chat.sessionId, `${head}${why}${tail}`, null, { forUser: true }).flag;
+      if (raised !== null) notLeadFlags.set(chat.sessionId, raised.id);
+    } catch (refused) {
+      fail(`flag ${chat.name}`)(refused);
+    }
+  };
 
   /** Tells the chat its new part as its next turn; one it can't take now is kept in its outbox for once it can. */
   const handOver = (chatId: string, text: string) => {
@@ -159,6 +195,7 @@ export function createHuddleChatHost({ db, agents, log }: HuddleChatHostOptions)
       if (switching.has(chatId)) throw invalidParams(`${chat.name}'s switch is under way: pick again once it is made`);
       if (kind === kindOf(chat)) {
         if (chat.chatSwitch !== undefined) pending(chat, null);
+        lowerNotLead(chatId);
       } else if (kind === 'lead') {
         if (atHandOff(chat)) await toLead(chat);
         else pending(chat, 'lead');
@@ -184,7 +221,7 @@ export function createHuddleChatHost({ db, agents, log }: HuddleChatHostOptions)
       // A hand-off told late, its next turn already begun, is no hand-off now: that turn's own end is.
       if (agent === undefined || !atHandOff(agent)) return;
       if (agent.huddleChat && agent.chatSwitch === 'lead' && kindOf(agent) === 'implementer') {
-        void toLead(agent).catch(fail(`make ${agent.name} its huddle's lead`));
+        void toLead(agent).catch(notLead(agent));
         return;
       }
       const chat = agent.huddle === undefined || agent.huddle === null ? undefined : agents.get(agent.huddle);

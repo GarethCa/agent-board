@@ -2,35 +2,62 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { TooltipProvider } from '../ui';
+import { holdAgentMessages } from './chat-filter';
 import { ChatControls, type ChatControlsProps } from './ChatControls';
+import { ChatViewMenu } from './ChatViewButton';
+import { CHAT_STYLES } from './chat-style';
 
 const render = (props: Partial<ChatControlsProps> = {}) =>
-  renderToStaticMarkup(createElement(TooltipProvider, null, createElement(ChatControls, { sessionId: 'a', styleSwitch: true, runsShow: 'always', onRuns: () => {}, ...props })));
+  renderToStaticMarkup(createElement(TooltipProvider, null, createElement(ChatControls, { sessionId: 'a', runs: 'auto', runsShow: 'always', onRuns: () => {}, ...props })));
 
 describe('ChatControls', () => {
-  it('holds the chat style switch, then Expand all and Collapse all, under their names', () => {
-    const html = render();
-    expect(html).toContain('class="chat-controls"');
-    expect(html).toContain('aria-label="Chat style"');
-    expect(html).toContain('aria-label="Expand all"');
-    expect(html).toContain('aria-label="Collapse all"');
-    expect(html.indexOf('Chat style')).toBeLessThan(html.indexOf('Expand all'));
+  it('has one button for every call, which closes them once it has opened them', () => {
+    expect(render()).toContain('aria-label="Expand all"');
+    expect(render()).not.toContain('Collapse all');
+    expect(render({ runs: 'expanded' })).toContain('aria-label="Collapse all"');
+    expect(render({ runs: 'expanded' })).not.toContain('Expand all');
+    expect(render({ runs: 'collapsed' })).toContain('aria-label="Expand all"');
   });
 
-  it('keeps the labels it folds to icons when short of room', () => {
-    const html = render();
-    expect(html).toContain('<span class="chat-runs-label">Expand all</span>');
-    expect(html).toContain('<span class="chat-runs-label">Collapse all</span>');
+  it('names its View button in words, and in the Captain’s panel as an icon', () => {
+    expect(render()).toMatch(/View<\/button>|>View</);
+    expect(render({ captain: true })).toContain('aria-label="View"');
   });
 
-  it('leaves the style switch out where the header has the view switch (Simplified)', () => {
-    const html = render({ styleSwitch: false });
-    expect(html).not.toContain('aria-label="Chat style"');
-    expect(html).toContain('aria-label="Expand all"');
-  });
-
-  it('marks Expand all and Collapse all to always show, or to wait for hover, as the setting says', () => {
+  it('marks Expand all to always show, or to wait for hover, as the setting says', () => {
     expect(render()).toContain('<span class="chat-runs-actions" data-shows="always">');
     expect(render({ runsShow: 'hover' })).toContain('<span class="chat-runs-actions" data-shows="hover">');
+  });
+});
+
+const menu = (captain = false, rail = false) => renderToStaticMarkup(createElement(ChatViewMenu, { sessionId: 'a', captain, rail }));
+
+describe('the View menu', () => {
+  it('offers every look, the one in use picked, and the chat’s colours', () => {
+    const html = menu();
+    expect(html.match(/type="radio"/g)).toHaveLength(CHAT_STYLES.length);
+    expect(html).toMatch(/checked=""[^>]*\/><svg.*?<\/svg><svg[^>]*chat-view-look-mark.*?<\/svg>Column/);
+    expect(html.match(/chat-view-look-mark/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="Chat colours"');
+  });
+
+  it('has colours but no looks over the Timeline rail, which is drawn one way', () => {
+    const html = menu(false, true);
+    expect(html).not.toContain('type="radio"');
+    expect(html).toContain('aria-label="Chat colours"');
+  });
+
+  it('has no colours in the Captain’s panel, and says why', () => {
+    const html = menu(true);
+    expect(html).not.toContain('Chat colours');
+    expect(html).toContain('Colours follow the app here.');
+  });
+
+  it('offers to leave out other agents’ messages only once there are any', () => {
+    expect(menu()).not.toContain('role="switch"');
+    const drop = holdAgentMessages('a');
+    expect(menu()).toContain('role="switch"');
+    drop();
+    expect(menu()).not.toContain('role="switch"');
   });
 });

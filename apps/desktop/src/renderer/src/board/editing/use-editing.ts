@@ -107,8 +107,8 @@ export function useEditing(options: EditingOptions) {
     const { rectOf, connectorsRef } = optionsRef.current;
     const items = selection().items.flatMap((node) => {
       const rect = rectOf(node.id);
-      // A crew has one card, which the daemon keeps: there is no copy of it to make.
-      return rect === undefined || node.data.item.kind === 'crew' ? [] : [{ item: node.data.item, at: { x: rect.x, y: rect.y } }];
+      // A crew has one card, which the daemon keeps, and a whiteboard one object: there is no copy of it to make.
+      return rect === undefined || node.data.item.kind === 'crew' || node.data.item.kind === 'whiteboard' ? [] : [{ item: node.data.item, at: { x: rect.x, y: rect.y } }];
     });
     return items.length === 0 ? undefined : copied(items, connectorsRef.current);
   }, [optionsRef, selection]);

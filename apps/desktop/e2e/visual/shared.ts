@@ -63,12 +63,12 @@ export function needsBaselines(...shots: string[]) {
 /** Waits until the board's view stops moving: after a fit or a jump, which animate. */
 export const viewSettled = (window: Page): Promise<void> => untilStill(() => viewTransform(window));
 
-/** Waits until every node on the board (tiles, zones, notes) holds its place and size: after an arrange or a zone growing round its crew. */
+/** Waits until every node on the board (tiles, zones, notes) holds its place and size: after an arrange or a zone growing round its crew. A zone is placed by `left` and `top`, the rest by a transform. */
 export const nodesStill = (window: Page): Promise<void> =>
   untilStill(
     () =>
       window.evaluate(() =>
-        [...document.querySelectorAll<HTMLElement>('.react-flow__node')].map((node) => `${node.dataset.id} ${node.style.transform} ${node.offsetWidth}x${node.offsetHeight}`).join('|'),
+        [...document.querySelectorAll<HTMLElement>('.react-flow__node')].map((node) => `${node.dataset.id} ${node.style.transform} ${node.style.left},${node.style.top} ${node.offsetWidth}x${node.offsetHeight}`).join('|'),
       ),
     { timeout: 4 * TURN_MS },
   );
@@ -134,6 +134,8 @@ export async function pinChatTimes(page: Page) {
       if (node.parentElement?.closest('.chat-frame') == null) continue;
       node.data = node.data.replace(/\b(?:\d+h )?(?:\d+m )?\d+(?:\.\d)?s\b/g, '4.1s');
     }
+    // The clock times down the side of the Compact look.
+    for (const row of document.querySelectorAll('.chat-frame [data-time]')) row.setAttribute('data-time', '09:14');
     // The clock times down the side of the Simplified design's Timeline rail: each turn's first, as a run that crosses a
     // minute shows another (the time column keeps its width without them).
     for (const turn of document.querySelectorAll('[data-testid="timeline-turn"]')) {
@@ -292,4 +294,22 @@ export async function shootSimplifiedNotes(appearanceTheme: string, scheme: 'lig
     await removeDataDir(dataDir);
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** A glance tile's foot shows its age whole, with every shown chip ending before it. */
+export async function expectAgeWhole(tile: Locator): Promise<void> {
+  const foot = await tile.getByTestId('tile-times').evaluate((times) => {
+    const age = times.querySelector('.glance-age')!.getBoundingClientRect();
+    const box = times.getBoundingClientRect();
+    const corner = times.parentElement!;
+    const others = [...corner.parentElement!.children].filter((each) => each !== corner && getComputedStyle(each).display !== 'none');
+    return { whole: age.width > 0 && age.left >= box.left - 0.5 && age.right <= box.right + 0.5, clear: others.every((each) => each.getBoundingClientRect().right <= age.left + 0.5) };
+  });
+  expect(foot).toEqual({ whole: true, clear: true });
+}
+
+/** On hover, a glance tile's Expand and More sit in its name's row, after the name. */
+export async function expectControlsClear(tile: Locator): Promise<void> {
+  const [name, controls] = await Promise.all([tile.locator('.glance-tile-name').boundingBox(), tile.getByTestId('tile-controls').boundingBox()]);
+  expect(name!.x + name!.width).toBeLessThanOrEqual(controls!.x + 0.5);
 }

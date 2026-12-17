@@ -6,10 +6,11 @@ type KeyPress = Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey
 
 const mac = navigator.platform.startsWith('Mac');
 
-/** What a key press asks of an open agent's view: ⌘I its details shown or hidden, ⌘⇧G its gate run, for an agent that has one. */
-export function agentViewKey(event: KeyPress, { gated, isMac = mac }: { gated: boolean; isMac?: boolean }): 'details' | 'run-gate' | undefined {
+/** What a key press asks of an open agent's view: ⌘I its details shown or hidden, ⌘⇧G its gate run, for an agent that has one; ⌥⌘W a new whiteboard, in a huddle. */
+export function agentViewKey(event: KeyPress, { gated, huddle = false, isMac = mac }: { gated: boolean; huddle?: boolean; isMac?: boolean }): 'details' | 'run-gate' | 'new-whiteboard' | undefined {
   if (pressed('window.details', event, { isMac })) return 'details';
   if (gated && isRunGateKey(event, isMac)) return 'run-gate';
+  if (huddle && pressed('window.newWhiteboard', event, { isMac })) return 'new-whiteboard';
   return undefined;
 }
 
@@ -24,25 +25,27 @@ export function takesViewKey(everywhere: boolean, focusInside: boolean): boolean
 }
 
 /**
- * ⌘I and ⌘⇧G in an open agent's view, before the terminal, which would take them otherwise. A view that is its window's
+ * ⌘I, ⌘⇧G and, where it can make one (`newWhiteboard`), ⌥⌘W in an open agent's view, before the terminal, which would take them otherwise. A view that is its window's
  * whole (`everywhere`) takes them wherever the focus is in it; one among others on the board, only with the focus in it.
  */
-export function useAgentViewKeys(root: RefObject<HTMLElement | null>, everywhere: boolean, gated: boolean, on: { details(): void; runGate(): void }): void {
+export function useAgentViewKeys(root: RefObject<HTMLElement | null>, everywhere: boolean, gated: boolean, on: { details(): void; runGate(): void; newWhiteboard?: (() => void) | undefined }): void {
   const latest = useRef(on);
   latest.current = on;
+  const huddle = on.newWhiteboard !== undefined;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!takesViewKey(everywhere, event.target instanceof Node && root.current?.contains(event.target) === true)) return;
-      const key = agentViewKey(event, { gated });
+      const key = agentViewKey(event, { gated, huddle });
       if (key === undefined) return;
       event.preventDefault();
       event.stopPropagation();
       if (key === 'details') latest.current.details();
+      else if (key === 'new-whiteboard') latest.current.newWhiteboard?.();
       else latest.current.runGate();
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [root, everywhere, gated]);
+  }, [root, everywhere, gated, huddle]);
 }
 
 interface Holds {

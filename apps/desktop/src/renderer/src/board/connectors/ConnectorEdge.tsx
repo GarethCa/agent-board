@@ -1,31 +1,30 @@
 import { memo, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { BaseEdge, EdgeLabelRenderer, useReactFlow, type Edge, type EdgeProps } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, useReactFlow, useStore, type Edge, type EdgeProps } from '@xyflow/react';
 import {
   CONNECTOR_LINE_ENDS,
   MAX_CONNECTOR_LABEL,
-  SLOT_COLORS,
-  colorSlotOf,
   type Connector,
   type ConnectorLineEnd,
 } from '@agent-board/daemon/protocol';
 import { ChevronDown, Trash2 } from 'lucide-react';
-import { BarButton, BarLabel, BarRow, BarSample, BarSeparator, BarSwatch, slotTitle } from '../items/ItemStyleBar';
-import { Button, Menu, Swatch } from '../../ui';
+import { BarButton, BarLabel, BarRow, BarSample, BarSeparator } from '../items/ItemStyleBar';
+import { Button, Menu } from '../../ui';
 import { tokenNumber } from '../../theme';
-import { connectorPaint, covers, foldLines, slotName, slotToken } from '../../board-colors';
-import { useFoldedSlots } from '../items/use-folded-slots';
+import { connectorPaint } from '../../board-colors';
 import { binding, isActive, keyText } from '../../keys/registry';
 import { useExtendedShortcuts } from '../../keys/extended-shortcuts';
 import { ConnectorActionsContext, type ConnectorLabelPlace } from './actions';
 import { endOfNode, shapeOf } from './endpoints';
-import { END_TRIM, labelNear, lineDashes } from './ends';
+import { END_TRIM, labelNear, lineDashes, ringDashes } from './ends';
 import { endLabelAt, samplePath } from './geometry';
 import { useLine } from './line';
+import { LineColors } from './LineColors';
 import { LineStyleButtons, RouteButton } from './LineStyleButtons';
 import { RELATIONS, relationOf, swapped, type Relation } from './relations';
 import { upperFirst } from '../../upper-first';
 
-export type ConnectorEdgeType = Edge<{ connector: Connector }, 'connector'>;
+/** `ring`: the ink of a ring drawn round the line, as a whiteboard does to show whose it is. */
+export type ConnectorEdgeType = Edge<{ connector: Connector; ring?: string }, 'connector'>;
 
 /** The marker that ends a line: `none` has none. Drawn once for the whole board, in `ConnectorMarkers`. */
 const MARKERS: Record<ConnectorLineEnd, string | undefined> = {
@@ -160,6 +159,19 @@ const END_LABELS = [
   { which: 'to', place: 'endLabel', name: 'End label' },
 ] as const;
 
+/** A ring round a line, along it wherever it goes, and as thick at any zoom. */
+function LineRing({ path, length, ink }: { path: string; length: number; ink: string }) {
+  const zoom = useStore((state) => state.transform[2]);
+  const { edge, inside } = ringDashes(length, zoom);
+  const style = { '--connector-ring': ink, '--connector-unzoom': 1 / zoom } as CSSProperties;
+  return (
+    <g className="connector-ring" style={style} data-testid="connector-ring">
+      <path d={path} pathLength={length} strokeDasharray={edge} />
+      <path d={path} pathLength={length} strokeDasharray={inside} className="connector-ring-inside" />
+    </g>
+  );
+}
+
 /**
  * A connector: a thin neutral line between two board objects, solid or dashed, with an optional label on its
  * middle and one by each end. Selected, it can be bent (a curve bowed) and its ends moved to other sides of their
@@ -209,6 +221,7 @@ export const ConnectorEdge = memo(function ConnectorEdge(props: EdgeProps<Connec
 
   return (
     <>
+      {data!.ring !== undefined && <LineRing path={path} length={length} ink={data!.ring} />}
       {selected && <path d={path} className="connector-halo" />}
       <g
         onDoubleClick={(event) => {
@@ -338,7 +351,6 @@ function ConnectorBar({ connector }: { connector: Connector }) {
   const set = (patch: Omit<Parameters<typeof update>[0], 'id'>) => update({ id: connector.id, ...patch });
   const relation = RELATIONS.find(({ id }) => id === relationOf(connector));
   const [customEnds, setCustomEnds] = useState(false);
-  const lineColors = useFoldedSlots(foldLines);
   // A new key, so off with the Extended keyboard shortcuts setting: ⇧S then arms the Shape tool, and the row says none.
   const extended = useExtendedShortcuts();
   return (
@@ -380,31 +392,7 @@ function ConnectorBar({ connector }: { connector: Connector }) {
           <EndButtons which="end" current={connector.endEnd} onPick={(endEnd) => set({ endEnd })} />
         </BarRow>
       )}
-      <BarRow>
-        <BarLabel>Colour</BarLabel>
-        <Swatch
-          className="item-bar-swatch"
-          color="var(--connector-line)"
-          aria-label="Neutral"
-          pressed={connector.color === null}
-          onClick={() => set({ color: null })}
-        />
-        {/* Its colour is stored as its slot's, which is drawn as the slot: the neutral line stands for Ink. */}
-        {lineColors.map((group) => (
-          <BarSwatch
-            key={group.slot}
-            name={slotName(group.slot)}
-            title={slotTitle(group.slot, group.also)}
-            paint={slotToken(group.slot)}
-            folded={group.also.length > 0}
-            pressed={covers(group, connector.color === null ? null : colorSlotOf(connector.color))}
-            onPick={() => set({ color: SLOT_COLORS[group.slot] })}
-          />
-        ))}
-        {connector.color !== null && colorSlotOf(connector.color) === null && (
-          <BarSwatch name={`${connector.color}, fixed`} title={`${connector.color} · fixed`} paint={connector.color} fixed pressed onPick={() => undefined} />
-        )}
-      </BarRow>
+      <LineColors color={connector.color} onPick={(color) => set({ color })} />
     </div>
   );
 }

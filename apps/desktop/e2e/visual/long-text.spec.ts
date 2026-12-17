@@ -153,3 +153,34 @@ for (const { hash, name, what, panels } of GALLERIES) for (const { theme, suffix
     });
   }
 }
+
+test('a ⌘K row keeps its mark, name, board, match count and pill on one line, and cuts a long board name before the name', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launchGallery(dataDir, 'light', undefined, {}, '#gallery-long-text-menus');
+  try {
+    const rows = window.getByTestId('spotlight-row');
+    await expect(rows.filter({ has: window.getByTestId('spotlight-board-chip') })).toHaveCount(4);
+    await expect(rows.filter({ has: window.getByTestId('spotlight-hit-count') })).toHaveCount(2);
+    await pinFonts(window);
+    await settle(window);
+    const measured = await rows.evaluateAll((all) =>
+      all.map((row) => {
+        const parts = [...row.children].map((part) => part.getBoundingClientRect());
+        const pill = row.querySelector('.ui-pill-label');
+        const chip = row.querySelector('.spotlight-board-chip');
+        return {
+          id: row.id,
+          // Each part starts after the one before it ends, so none has dropped to a second line.
+          oneLine: parts.every((part, at) => at === 0 || part.left >= parts[at - 1]!.right),
+          pillWhole: pill === null || (pill.clientWidth > 0 && pill.scrollWidth <= pill.clientWidth),
+          boardCut: chip === null || (chip.clientWidth > 0 && chip.scrollWidth > chip.clientWidth),
+          nameWider: chip === null || row.querySelector('.spotlight-name')!.clientWidth > chip.clientWidth,
+        };
+      }),
+    );
+    expect(measured.filter((row) => !(row.oneLine && row.pillWhole && row.boardCut && row.nameWider))).toEqual([]);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});

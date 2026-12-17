@@ -370,6 +370,12 @@ describe("a permission prompt's one timer line", () => {
     expect(permissionWaitLine(heldFor(-1), 'Write docs', now)).toBe('It waits for you in Write docs.');
     expect(permissionWaitLine({ ...heldFor(14_000), asksInTerminal: true }, 'Write docs', now)).toBe('Its terminal asks too.');
   });
+
+  it('says it waits here, with no time on it, where it is held until it is answered', () => {
+    expect(permissionWaitLine({ ...heldFor(86_400_000), untilAnswered: true }, 'Write docs', now)).toBe('It waits here for your answer. Its terminal shows no prompt.');
+    // Let go, it asks in the terminal like any other.
+    expect(permissionWaitLine({ ...prompt, heldUntil: null, untilAnswered: true }, 'Write docs', now)).toBe('It waits for you in Write docs.');
+  });
 });
 
 describe('tool summaries', () => {

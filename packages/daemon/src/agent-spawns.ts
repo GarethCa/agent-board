@@ -189,6 +189,7 @@ interface AgentSpawnOptions
     | 'boardCliPath'
     | 'env'
     | 'compactWindow'
+    | 'harnessModels'
     | 'defaultEffort'
     | 'newAgentsOn'
     | 'boardToolsOnly'
@@ -731,7 +732,7 @@ export function createAgentSpawns(
     const model = params.model?.trim() || null;
     // Passed to the harness as an argument: never an option of its own.
     if (model !== null && !MODEL_NAME.test(model)) throw invalidParams(`${model} is not a model name`);
-    const notTaken = params.effort === undefined ? undefined : effortRefusal(harness, params.effort);
+    const notTaken = params.effort === undefined ? undefined : effortRefusal(options.harnessModels(), harness, model, params.effort);
     if (notTaken !== undefined) throw invalidParams(notTaken);
     const launchSettings = launchSettingsParam(params.launchSettings, harness);
     if (params.role !== undefined && typeof params.role !== 'string') throw invalidParams('role must be a string');
@@ -745,7 +746,7 @@ export function createAgentSpawns(
       throw invalidParams(`a template is at most ${MAX_ROLE_TEMPLATE_LENGTH} characters`);
     }
     // Not asked for, it is its role's default from Settings, else every new agent's.
-    const effort = params.effort ?? options.defaultEffort(harness, launchRole({ role: choice?.role ?? null, role_name: choice?.name ?? null }));
+    const effort = params.effort ?? options.defaultEffort(harness, model, launchRole({ role: choice?.role ?? null, role_name: choice?.name ?? null }));
     // A reviewer checks out the branch it reviews, detached: it has none of its own.
     const reviewer = choice !== null && REVIEWER_ROLES.includes(choice.role);
     if (reviewer && params.branch !== undefined) {
@@ -1122,7 +1123,7 @@ export function createAgentSpawns(
       });
       const loose = implementer.zone_id === null && implementer.x !== null && implementer.y !== null;
       // A reviewer's effort is its role's default, not the implementer's.
-      const effort = options.defaultEffort(implementer.harness, 'reviewer');
+      const effort = options.defaultEffort(implementer.harness, implementer.model, 'reviewer');
       const id = randomUUID();
       // Its zone's setting as it starts, as for any start; with no zone of its repo left, the implementer's, as a
       // relaunch keeps its own: never looser than the agent it reviews.

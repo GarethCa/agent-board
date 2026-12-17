@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Agent, Board, BoardKind, Shell, Zone } from '@agent-board/daemon/protocol';
-import type { Node } from '@xyflow/react';
 import { VIEW_KEYS } from '../../../shared/view-saver';
 import { useDaemonStatus } from '../DaemonStatus';
 import { isTyping } from '../keys/typing';
@@ -29,6 +28,7 @@ import type { SpotlightHandle } from './Spotlight';
 import { Onboarding } from '../onboarding/Onboarding';
 import { onboardingState, shouldOpenOnboarding, type OnboardingState } from '../onboarding/first-run';
 import { SampleBoard } from '../onboarding/SampleBoard';
+import type { MinimapLook } from '../board/minimap';
 import { setViewSetting, useViewSettings } from '../board/view-settings';
 import { ZoneJump } from './ZoneJump';
 import { ZoomControls } from './ZoomControls';
@@ -77,9 +77,7 @@ export interface BoardChromeProps extends CreateToolbarProps {
   onOpenAgent(agent: Agent): void;
   onOpenShell(shell: Shell): void;
   onError(action: string): (error: unknown) => void;
-  minimapColor(node: Node): string;
-  /** Whether a node carries the minimap's mark of a tile with its own board (a huddle's). */
-  minimapMarked?(node: Node): boolean;
+  minimap: MinimapLook;
   /** Whether a drag snaps to the grid, and turns that on or off. */
   grid: boolean;
   onGrid(): void;
@@ -107,7 +105,7 @@ export interface BoardChromeProps extends CreateToolbarProps {
  * right. On macOS the traffic lights sit left of the board menu, and the window drags by the thin strip along the top
  * and the board menu's empty space (DecU, U2).
  */
-export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onStartCrew, loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, pane, onMaster, onNeedsYou, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, onOpenAgent, onOpenShell, onError, minimapColor, minimapMarked, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
+export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onStartCrew, loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, pane, onMaster, onNeedsYou, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, onOpenAgent, onOpenShell, onError, minimap, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
   const status = useDaemonStatus();
   const [menu, setMenu] = useState<BoardMenuState>({ open: false });
   const onboarding = useOnboarding(loaded, loadedEmpty, onError);
@@ -272,7 +270,7 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onSta
           {!zoomedIn && (
             <>
               <ZoneJump zones={zones} current={currentZone} onJump={onJump} onKeyboardHelp={onKeyboardHelp} />
-              <ZoomControls nodeColor={minimapColor} nodeMarked={minimapMarked} grid={grid} onGrid={onGrid} connections={connections} onConnections={(value) => setViewSetting('connections', value)} tethers={tethers} onTethers={(on) => setViewSetting('tethers', on)} />
+              <ZoomControls look={minimap} grid={grid} onGrid={onGrid} connections={connections} onConnections={(value) => setViewSetting('connections', value)} tethers={tethers} onTethers={(on) => setViewSetting('tethers', on)} />
             </>
           )}
           {empty && !zoomedIn && !onboarding.open && <EmptyBoard onAddZone={onAddZone} onTool={toolbar.onTool} />}

@@ -15,7 +15,7 @@ export function codexStateAfterHook(current: SessionState, payload: Record<strin
       return 'thinking';
     case 'PermissionRequest':
       return 'needs-permission';
-    // An interrupted turn gets no Stop.
+    // If its last reply reached the plan's limit, the rollout says so next (`codex-usage.ts`). An interrupted turn gets no Stop.
     case 'Stop':
     case 'Interrupt':
       return 'idle';

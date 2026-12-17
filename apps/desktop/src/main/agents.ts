@@ -24,6 +24,7 @@ export function registerAgentIpc(daemon: DaemonLink, dataDir: string): void {
   daemon.onConnected(() => sendToAllWindows(AGENT_IPC.startChanged, { type: 'agent.startsReset' } satisfies AgentStartsResetEvent));
 
   passthrough(daemon, AGENT_IPC.list, 'agent.list');
+  passthrough(daemon, AGENT_IPC.models, 'harness.models');
   ipcMain.handle(AGENT_IPC.spawn, async (_event, params: SpawnAgentParams): Promise<SpawnAgentResult> => {
     try {
       return { status: 'started', agent: await daemon.call('agent.spawn', params) };

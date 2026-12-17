@@ -1,5 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { startHookRecorder } from '@agent-board/fake-harness';
@@ -15,6 +17,7 @@ import {
   writeExternalHookFile,
   writeHookShim,
 } from '../src/hook-forwarder.ts';
+import { ASKING_PERMISSION_HOLD_MS } from '../src/permissions.ts';
 import { TEST_HOOK_FORWARDER, tempDataDir } from './helpers.ts';
 
 const payload = JSON.parse(readFileSync(new URL('../../../fixtures/codex/hooks/PermissionRequest.json', import.meta.url), 'utf8'));
@@ -74,6 +77,29 @@ describe('the hook forwarder', () => {
     expect(result).toMatchObject({ status: 0, stdout: '' });
   });
 
+  // Codex takes no output as no decision, and asks in its own terminal.
+  it('prints nothing when the daemon goes away, cuts its answer short or never answers, even if it began to allow', async () => {
+    const allow = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } });
+    const path = shim();
+    const held = async (then: (response: ServerResponse) => void, input?: string) => {
+      const server = createServer((request, response) => request.resume().on('end', () => then(response)));
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      onTestFinished(() => {
+        server.closeAllConnections();
+        server.close();
+      });
+      return runHook(path, { [HOOK_URL_ENV]: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hooks`, [HOOK_TOKEN_ENV]: 'tok' }, input);
+    };
+    expect(await held((response) => response.destroy())).toMatchObject({ status: 0, stdout: '' });
+    const cutShort = (response: ServerResponse) => {
+      response.writeHead(200, { 'content-length': allow.length + 1 });
+      response.write(allow, () => response.destroy());
+    };
+    expect(await held(cutShort)).toMatchObject({ status: 0, stdout: '' });
+    // An event whose timeout is short enough to wait for.
+    expect(await held(() => {}, JSON.stringify({ ...payload, hook_event_name: 'Interrupt' }))).toMatchObject({ status: 0, stdout: '' });
+  }, 15_000);
+
   it('writes an executable shim, replacing an older one, with a launcher that survives odd paths', () => {
     const path = join(tempDataDir(), "it's a \"dir\" $HOME", 'agent-board-hook');
     writeHookShim(path, { command: '/old/app', args: [] });
@@ -116,6 +142,11 @@ describe('the hook forwarder', () => {
     for (const [event, seconds] of Object.entries(CODEX_HOOK_TIMEOUTS)) expect(forwardTimeoutMs(event)).toBe(seconds * 1000 - 500);
     expect(forwardTimeoutMs('SomethingNew')).toBe(4_500);
     expect(forwardTimeoutMs(undefined)).toBe(4_500);
+  });
+
+  it("waits for an answer past the daemon's longest hold, so a hold ends by the daemon's word", () => {
+    expect(CODEX_HOOK_TIMEOUTS.PermissionRequest).toBe(86_410);
+    expect(forwardTimeoutMs('PermissionRequest')).toBeGreaterThan(ASKING_PERMISSION_HOLD_MS);
   });
 });
 

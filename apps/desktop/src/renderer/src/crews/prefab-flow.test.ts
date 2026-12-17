@@ -254,11 +254,11 @@ describe('a prefab drawn as a graph', () => {
   it('reads the graph as a sentence, as under the canvas', () => {
     expect(text(graphSentence(canvasA))).toBe(
       'Your prompt goes to designer, on the crew branch. Its work goes to design review; the loop gate waits 30 minutes for it, and sends it back until design review says done, at most 5 rounds. ' +
-        'Then the crew waits for your OK. Builder gets it and works on its own branch. Its work goes to code review and tests review; the loop gate waits for both, or 30 minutes, and sends it back until both approve, at most 5 rounds. ' +
+        'Then the crew waits for your approval. Builder gets it and works on its own branch. Its work goes to code review and tests review; the loop gate waits for both, or 30 minutes, and sends it back until both approve, at most 5 rounds. ' +
         'Then it stops, ready to merge.',
     );
     expect(graphSentence(canvasA).filter((each) => each.bold).map((each) => each.text)).toEqual(
-      expect.arrayContaining(['Your prompt', 'designer', 'design review', 'waits for your OK', 'Builder', 'code review', 'tests review', 'ready to merge']),
+      expect.arrayContaining(['Your prompt', 'designer', 'design review', 'waits for your approval', 'Builder', 'code review', 'tests review', 'ready to merge']),
     );
   });
 
@@ -288,7 +288,7 @@ describe('a prefab drawn as a graph', () => {
 
   it('says a writer\'s branch from its role when it sets none, and capitalises a name that starts a sentence', () => {
     const plain = { ...canvasA, members: canvasA.members.map((each) => (each.id === 'b' ? member({ id: 'b', name: 'builder', starts: 'handoff' }) : each)) };
-    expect(text(graphSentence(plain))).toContain('Then the crew waits for your OK. Builder gets it and works on its own branch.');
+    expect(text(graphSentence(plain))).toContain('Then the crew waits for your approval. Builder gets it and works on its own branch.');
     // A crew of one writer says no branch.
     const one = { ...plain, members: plain.members.filter((each) => each.id !== 'des') };
     expect(memberBranch(one.members, 'b')).toBeNull();
@@ -307,7 +307,7 @@ describe('a prefab drawn as a graph', () => {
     expect(text(graphSentence(pair))).toBe('Your prompt goes to Builder. Its work goes to Review; the loop gate waits 15 minutes for it, and sends it round again, 2 rounds in all. Then it stops, ready to merge.');
   });
 
-  it("names your OK in the prompt's line and says the end once, last, and an agent whose work goes nowhere yet", () => {
+  it("names your approval in the prompt's line and says the end once, last, and an agent whose work goes nowhere yet", () => {
     const web = member({ id: 'web', name: 'web', starts: 'prompt' });
     const both: GraphPrefab = {
       members: [web],
@@ -315,8 +315,8 @@ describe('a prefab drawn as a graph', () => {
       gates: [],
       lines: [{ from: 'prompt', to: 'web' }, { from: 'prompt', to: 'ok' }, { from: 'ok', to: 'end' }, { from: 'web', to: 'end' }],
     };
-    expect(text(graphSentence(both))).toBe('Your prompt goes to web, and to your OK. Then it stops, ready to merge.');
-    // Your OK on to an agent of its own: the end is said once, last, after both.
+    expect(text(graphSentence(both))).toBe('Your prompt goes to web, and to your approval. Then it stops, ready to merge.');
+    // Your approval on to an agent of its own: the end is said once, last, after both.
     const builder = member({ id: 'b', name: 'B', starts: 'handoff' });
     const split: GraphPrefab = {
       members: [{ ...web, name: 'A' }, builder],
@@ -324,7 +324,7 @@ describe('a prefab drawn as a graph', () => {
       gates: [],
       lines: [{ from: 'prompt', to: 'web' }, { from: 'web', to: 'end' }, { from: 'prompt', to: 'ok' }, { from: 'ok', to: 'b' }, { from: 'b', to: 'end' }],
     };
-    expect(text(graphSentence(split))).toBe('Your prompt goes to A, on its own branch, and to your OK. After your OK, B gets it and works on its own branch. Then it stops, ready to merge.');
+    expect(text(graphSentence(split))).toBe('Your prompt goes to A, on its own branch, and to your approval. After your approval, B gets it and works on its own branch. Then it stops, ready to merge.');
     const review = member({ id: 'r', role: 'reviewer', name: 'review', starts: 'handoff' });
     const half: GraphPrefab = { members: [web, review], inputs: [{ id: 'prompt', kind: 'prompt' }], gates: [], lines: [{ from: 'prompt', to: 'web' }, { from: 'web', to: 'r' }] };
     expect(text(graphSentence(half))).toBe('Your prompt goes to web. Its work goes to review. Nothing goes on from review yet.');
@@ -392,7 +392,7 @@ describe('a prefab drawn as a graph', () => {
     expect(text(graphSentence(apart))).toBe("Your prompt goes to web and api, each on its own branch. Web's work goes to integration review. Then it stops, ready to merge.");
   });
 
-  it('says the join of a member past your OK', () => {
+  it('says the join of a member past your approval', () => {
     const web = member({ id: 'web', name: 'web', starts: 'prompt', works: 'own' });
     const review = member({ id: 'review', role: 'reviewer', name: 'review', starts: 'handoff', join: 'all', timeout: 20, works: 'own' });
     const api = member({ id: 'api', name: 'api', starts: 'prompt', works: 'own' });
@@ -403,17 +403,17 @@ describe('a prefab drawn as a graph', () => {
       lines: [{ from: 'prompt', to: 'web' }, { from: 'prompt', to: 'api' }, { from: 'web', to: 'ok' }, { from: 'ok', to: 'review' }, { from: 'api', to: 'review' }, { from: 'review', to: 'end' }],
     };
     expect(text(graphSentence(joined))).toBe(
-      "Your prompt goes to web and api, each on its own branch. Then the crew waits for your OK. Review gets it, which waits for both, or 20 minutes. Api's work goes to review. Then it stops, ready to merge.",
+      "Your prompt goes to web and api, each on its own branch. Then the crew waits for your approval. Review gets it, which waits for both, or 20 minutes. Api's work goes to review. Then it stops, ready to merge.",
     );
     // The joined member said first by its other line: the OK still goes on to it.
     const apiFirst: GraphPrefab = { ...joined, members: [api, web, review], lines: [joined.lines[1]!, joined.lines[0]!, ...joined.lines.slice(2)] };
     expect(text(graphSentence(apiFirst))).toBe(
-      "Your prompt goes to api and web, each on its own branch. Api's work goes to review, which waits for both, or 20 minutes. Then the crew waits for your OK. Your OK goes on to review too. Then it stops, ready to merge.",
+      "Your prompt goes to api and web, each on its own branch. Api's work goes to review, which waits for both, or 20 minutes. Then the crew waits for your approval. Your approval goes on to review too. Then it stops, ready to merge.",
     );
     // The source goes to the OK itself, after the member that reaches the join.
     const straight: GraphPrefab = { ...joined, members: [web, review], lines: [{ from: 'prompt', to: 'web' }, { from: 'prompt', to: 'ok' }, { from: 'web', to: 'review' }, { from: 'ok', to: 'review' }, { from: 'review', to: 'end' }] };
     expect(text(graphSentence(straight))).toBe(
-      'Your prompt goes to web, and to your OK. Its work goes to review, which waits for both, or 20 minutes. Your OK goes on to review too. Then it stops, ready to merge.',
+      'Your prompt goes to web, and to your approval. Its work goes to review, which waits for both, or 20 minutes. Your approval goes on to review too. Then it stops, ready to merge.',
     );
     const each: GraphPrefab = { ...joined, members: [web, api, { ...review, join: 'each', works: undefined }] };
     expect(text(graphSentence(each))).toContain('Review gets it, which takes each as it comes.');
@@ -421,7 +421,7 @@ describe('a prefab drawn as a graph', () => {
     expect(text(graphSentence(writes))).toContain('Merge gets it, which waits for both, and works on the crew branch.');
   });
 
-  it('reads work that goes to your OK first, and a decider\'s other lines out', () => {
+  it('reads work that goes to your approval first, and a decider\'s other lines out', () => {
     const builder = member({ id: 'builder', name: 'Builder', starts: 'prompt' });
     const review = member({ id: 'review', role: 'reviewer', name: 'Review', starts: 'handoff' });
     const asked: GraphPrefab = {
@@ -430,7 +430,7 @@ describe('a prefab drawn as a graph', () => {
       gates: [],
       lines: [{ from: 'prompt', to: 'ok' }, { from: 'ok', to: 'builder' }, { from: 'builder', to: 'end' }],
     };
-    expect(text(graphSentence(asked))).toBe('Your prompt starts it. Then the crew waits for your OK. Builder gets it. Then it stops, ready to merge.');
+    expect(text(graphSentence(asked))).toBe('Your prompt starts it. Then the crew waits for your approval. Builder gets it. Then it stops, ready to merge.');
     const twoEnds: GraphPrefab = {
       members: [builder, review],
       inputs: [{ id: 'prompt', kind: 'prompt' }, { id: 'end', kind: 'end', as: 'ready' }, { id: 'done', kind: 'end', as: 'done' }],

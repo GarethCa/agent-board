@@ -1,22 +1,15 @@
-import { ChevronDown, Hand, ListTodo, Smartphone, MousePointer2, PenLine, Plus, Shapes, SquareCheckBig, SquareDashed, SquareDashedMousePointer, SquareTerminal, StickyNote, Ticket, Type } from 'lucide-react';
+import { ChevronDown, ListTodo, Smartphone, PenLine, Plus, Shapes, SquareCheckBig, SquareDashedMousePointer, SquareTerminal, StickyNote, Ticket, Type } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { DRAW_FOLD } from './chrome-folds';
+import { ShapeTool, useShapePicker } from './ShapeTool';
+import { PointerTools, type PointerMode } from './toolbar-parts';
 import { GHOST_LABELS, TOOL_DRAG_MIN, ToolGhost, type ArmedTool } from '../board/ToolOverlay';
-import { noteShapeUsed, useRecentShapes } from '../board/items/shapes/recents';
-import { ShapeIcon } from '../board/items/shapes/ShapeArt';
 import { crewMenu } from '../board/menu-model';
-import { ShapePicker } from '../board/items/shapes/ShapePicker';
 import { usePrefabs } from '../crews/prefab-store';
 import { useSimplified } from '../design';
 import { keyText } from '../keys/registry';
-import { AnchoredPopover, Button, Island, IslandSeparator, Kbd, Menu, Popover, ToolButton, type MenuEntry } from '../ui';
-
-/**
- * How a drag on the board acts: selecting and moving what it starts on; the same, but a zone's body draws a marquee and
- * the zone moves only by its tab (box select); or panning the board.
- */
-export type PointerMode = 'select' | 'box' | 'hand';
+import { AnchoredPopover, Button, Island, IslandSeparator, Kbd, Menu, ToolButton, type MenuEntry } from '../ui';
 
 export interface CreateToolbarProps {
   mode: PointerMode;
@@ -103,14 +96,7 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
       <span className="create-toolbar-word">New agent</span>
     </Button>
   );
-  // How a drag acts, the same under both designs.
-  const pointerTools = (
-    <>
-      <ToolButton label="Select" icon={<MousePointer2 />} shortcut={keyText('move.select')} hint="Select and move" pressed={mode === 'select' && tool === undefined} onClick={() => onMode('select')} />
-      <ToolButton label="Box select" icon={<SquareDashed />} shortcut={keyText('move.box')} hint="Draw a box round what to select, in a zone too" pressed={mode === 'box' && tool === undefined} onClick={() => onMode('box')} />
-      <ToolButton label="Hand" icon={<Hand />} shortcut={keyText('move.hand')} hint="Pan the board" pressed={mode === 'hand' && tool === undefined} onClick={() => onMode('hand')} />
-    </>
-  );
+  const pointerTools = <PointerTools mode={tool === undefined ? mode : undefined} onMode={onMode} />;
   if (simplified) {
     return (
       <Island className="create-toolbar island-top-centre" role="toolbar" aria-label="Create">
@@ -133,7 +119,7 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
       <span className="create-toolbar-drawing">
         <ToolButton label="Sticky note" icon={<StickyNote />} shortcut={keyText('make.note')} hint="Add a sticky note, or double-click the board" onClick={onSticky} />
         <ToolButton label="Text" icon={<Type />} shortcut={keyText('make.text')} hint="Add text, then click the board" pressed={tool === 'text'} onClick={() => toggle('text')} />
-        <ShapeTool armed={tool === 'shape' && !folded} onTool={onTool} />
+        <ShapeTool armed={tool === 'shape' && !folded} onTool={onTool} shortcut={keyText('make.shape')} />
         <div className="create-toolbar-add">
           <ToolButton label="Zone" icon={<SquareDashedMousePointer />} shortcut={keyText('make.zone')} hint="Add a zone: drag out where it goes" pressed={tool === 'zone'} onClick={() => toggle('zone')} data-tour={folded ? undefined : 'add-zone'} />
           <Menu entries={keepEntries({ onSteps, onQueue, onTodo, onSimulator })} align="end">
@@ -175,21 +161,6 @@ export function keepEntries({ onSteps, onQueue, onTodo, onSimulator }: Pick<Crea
   ];
 }
 
-/** Whether the board this element is on has the fold `token` in its `data-folds` now, kept up to date as it changes. */
-function useBoardFold(element: RefObject<HTMLElement | null>, token: string): boolean {
-  const [folded, setFolded] = useState(false);
-  useLayoutEffect(() => {
-    const board = element.current?.closest<HTMLElement>('.board');
-    if (board === null || board === undefined) return;
-    const update = () => setFolded((board.dataset.folds ?? '').split(' ').includes(token));
-    update();
-    const observer = new MutationObserver(update);
-    observer.observe(board, { attributes: true, attributeFilter: ['data-folds'] });
-    return () => observer.disconnect();
-  }, [element, token]);
-  return folded;
-}
-
 /** The tools the Draw menu arms, so its button shows pressed while one is. */
 const DRAW_TOOLS: ReadonlySet<ArmedTool> = new Set(['text', 'shape', 'zone']);
 
@@ -201,7 +172,7 @@ const DRAW_TOOLS: ReadonlySet<ArmedTool> = new Set(['text', 'shape', 'zone']);
  * and the tour stay with the tools.
  */
 function DrawMenu({ tool, onTool, onSticky, onSteps, onQueue, onTodo, onSimulator, shown = true }: Pick<CreateToolbarProps, 'tool' | 'onTool' | 'onSticky' | 'onSteps' | 'onQueue' | 'onTodo' | 'onSimulator'> & { shown?: boolean }) {
-  const shapes = useShapePicker(tool === 'shape' && shown, onTool);
+  const shapes = useShapePicker({ armed: tool === 'shape' && shown, onTool });
   const entries: MenuEntry[] = [
     { label: 'Sticky note', icon: <StickyNote />, shortcut: keyText('make.note'), onSelect: onSticky },
     { label: 'Text', icon: <Type />, shortcut: keyText('make.text'), onSelect: () => onTool('text') },
@@ -229,90 +200,6 @@ function DrawMenu({ tool, onTool, onSticky, onSteps, onQueue, onTodo, onSimulato
       {shapes.picker}
     </AnchoredPopover>
   );
-}
-
-/**
- * The Shape tool: its button draws the shape picked last, which a drag on the board then draws. Arming
- * it, from the button or S, opens the shape picker under it, its search focused. A pick arms that shape and closes
- * the picker; a press on the board closes it too and draws, while Esc or the button again puts the tool down.
- */
-function ShapeTool({ armed, onTool }: { armed: boolean; onTool(tool: ArmedTool | undefined): void }) {
-  const { last, popover, picker } = useShapePicker(armed, onTool);
-  return (
-    <Popover {...popover} content={picker}>
-      <ToolButton
-        label="Shape"
-        className="create-toolbar-shape"
-        icon={
-          <>
-            <ShapeIcon shape={last} room={{ width: 20, height: 16 }} />
-            <ChevronDown className="create-toolbar-shape-more" aria-hidden />
-          </>
-        }
-        shortcut={keyText('make.shape')}
-        hint="Add a shape, then drag on the board"
-        pressed={armed}
-      />
-    </Popover>
-  );
-}
-
-/**
- * The shape picker's state, for whichever button it opens under: open whenever the Shape tool is armed, until it is
- * picked from or the board is pressed. A pick arms that shape and closes it; a press on the board closes it too and
- * draws, while Esc or a press elsewhere puts the tool down.
- */
-function useShapePicker(armed: boolean, onTool: (tool: ArmedTool | undefined) => void) {
-  const last = useRecentShapes()[0] ?? 'rectangle';
-  const [closed, setClosed] = useState(false);
-  const [wasArmed, setWasArmed] = useState(armed);
-  if (wasArmed !== armed) {
-    setWasArmed(armed);
-    setClosed(false);
-  }
-  /** Closed by a pick or a press on the board: the tool stays armed, and focus stays off the button. */
-  const keepArmed = useRef(false);
-  const close = () => {
-    keepArmed.current = true;
-    setClosed(true);
-  };
-  return {
-    last,
-    popover: {
-      'aria-label': 'Shapes',
-      className: 'shape-picker-popover',
-      open: armed && !closed,
-      onOpenChange: (open: boolean) => {
-        if (open) {
-          setClosed(false);
-          onTool('shape');
-        } else if (keepArmed.current) setClosed(true);
-        else onTool(undefined);
-      },
-      onPointerDownOutside: (event: Event) => {
-        if ((event.target as Element | null)?.closest('[data-testid="board-tool"]')) keepArmed.current = true;
-      },
-      onCloseAutoFocus: (event: Event) => {
-        if (keepArmed.current) event.preventDefault();
-        keepArmed.current = false;
-      },
-    },
-    picker: (
-      <ShapePicker
-        current={last}
-        hint={
-          <>
-            <span>Click, then drag on the board</span>·<span>↵ the first match</span>
-          </>
-        }
-        onEscape={() => onTool(undefined)}
-        onPick={(shape) => {
-          noteShapeUsed(shape);
-          close();
-        }}
-      />
-    ),
-  };
 }
 
 /**
@@ -350,4 +237,19 @@ function useToolDrag(onDrop: (tool: DraggedTool, at: { x: number; y: number }) =
     return was;
   };
   return { ghost, start, consumeClick };
+}
+
+/** Whether the board this element is on has the fold `token` in its `data-folds` now, kept up to date as it changes. */
+function useBoardFold(element: RefObject<HTMLElement | null>, token: string): boolean {
+  const [folded, setFolded] = useState(false);
+  useLayoutEffect(() => {
+    const board = element.current?.closest<HTMLElement>('.board');
+    if (board === null || board === undefined) return;
+    const update = () => setFolded((board.dataset.folds ?? '').split(' ').includes(token));
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(board, { attributes: true, attributeFilter: ['data-folds'] });
+    return () => observer.disconnect();
+  }, [element, token]);
+  return folded;
 }

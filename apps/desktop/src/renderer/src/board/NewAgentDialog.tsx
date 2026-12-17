@@ -1,31 +1,30 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { isOrchestratorRole, ORCHESTRATOR_ROLE, shortIssueId, type Agent, type LibraryPrefab, type Zone } from '@agent-board/daemon/protocol';
-import { TriangleAlert } from 'lucide-react';
-import { errorMessage } from '../../../shared/errors';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { isOrchestratorRole, ORCHESTRATOR_ROLE, type Agent, type LibraryPrefab, type Zone } from '@agent-board/daemon/protocol';
+import { PencilLine, TriangleAlert } from 'lucide-react';
 import { CrewFaces } from '../crews/icons';
 import { prefabWeight } from '../crews/prefab-flow';
-import { usePrefabs, usePrefabsFailed } from '../crews/prefab-store';
+import { shortCrewList, usePrefabs, usePrefabsFailed } from '../crews/prefab-store';
 import { HARNESSES } from '../harness';
-import { Button, Checkbox, Dialog, ErrorText, Field, Fieldset, Hint, Input, Kbd, Segmented, Select, Textarea, Truncate } from '../ui';
+import { Button, Checkbox, Dialog, Hint, Input, Kbd, Segmented, Textarea, Truncate } from '../ui';
 import { ZoneName } from './ZoneName';
-import type { SegmentedOption } from '../ui';
-import { AgentSetupChips, DEFAULT_SETUP, reviews, roleNote, type AgentSetup } from './AgentSetup';
+import { DEFAULT_SETUP, reviews, roleNote, type AgentSetup } from './AgentSetup';
 import { bypassNoticeSeen, CodexBypassExplanation, markBypassNoticeSeen } from './codex-notice';
 import { NEW_AGENT_SIZE } from '@agent-board/daemon/board-layout';
-import { IssuePicker, type PickedIssue } from './IssuePicker';
-import { reviewable, reviewSpawn } from './review-target';
-import { repoName } from './tiles';
-import { RepoField, repoParam, type RepoValue } from './RepoField';
+import { SelectedIssue, type PickedIssue } from './IssuePicker';
+import { BranchChip, CheckoutChip, IssueChip, LaunchChip, ReviewsChip, type Branches } from './NewAgentChips';
+import { namePlaceholder, reviewNote, type Checkout } from './new-agent-text';
+import { lastUsedRepo, pickPlace, reviewable, reviewSpawn, startPlace, type PlacePick, type PlacePicks } from './review-target';
+import { SetupPickers } from './SetupPickers';
+import { StartError } from './StartError';
+import { ChipLock } from './chip-lock';
+import { ChipRow } from './ChipRow';
+import { RepoChip, repoParam, type RepoValue } from './RepoField';
 import { useCheckoutWarning } from './checkout-warning';
 import { keyText } from '../keys/registry';
 import { useTechnicalDetails } from '../technical';
+import { useAction } from '../use-action';
 import { parseEnvLines } from './launch-env';
-import { huddleParams, kindHint, kindOptions, kindToRemember, rememberedKindFrom, type SheetKind } from './new-agent-kind';
-
-const CHECKOUTS: readonly SegmentedOption<'main' | 'worktree'>[] = [
-  { id: 'main', label: 'Main checkout' },
-  { id: 'worktree', label: 'New worktree' },
-];
+import { huddleParams, kindOptions, kindToRemember, rememberedKindFrom, type SheetKind } from './new-agent-kind';
 
 interface NewAgentDialogProps {
   /** The zone it starts in; none for an agent loose on the board, which needs a `position`. */
@@ -68,8 +67,6 @@ const rememberKind = (kind: SheetKind) => {
     // It only remembers: the sheet opens on Huddle next time.
   }
 };
-/** The most prefabs Crew lists before All prefabs…: yours first. */
-const SHEET_PREFABS = 4;
 
 /**
  * What the dialog shows: the form, or the one-time explanation of Codex's hook-trust bypass, before the first Codex
@@ -78,10 +75,10 @@ const SHEET_PREFABS = 4;
 type Step = { kind: 'form' } | { kind: 'bypass-notice' };
 
 /**
- * Asks for a new agent's task and name (optional), with its harness, model and role in the footer's chips
- *, then starts it in the zone. Where the zone has no repo of its own (a group, or no zone at all) a Repo field
- * comes first: which repo it works in, with its base and new branch folded under it. A reviewer picks the agent whose branch it reviews. In a zone with a
- * tracker it can start from an issue instead: the issue becomes its prompt (the task, if any, follows it) and names
+ * Asks for a new agent's name (optional) and task, with its agent and model, reasoning and role along the task box's
+ * foot, then starts it in the zone. Under the box are chips: where the zone has no repo of its own (a group, or no zone
+ * at all), which repo it works in and its branch; what a reviewer reviews, or where an orchestrator works; + Issue, in
+ * a zone with a tracker, and + Launch settings. An issue picked becomes its prompt (the task, if any, follows it) and names
  * its branch. The zone's Codex setting is saved only when a Codex agent starts, so Cancel leaves it as it was. Start
  * closes it as soon as the agent's tile is on the board: what fails after that stays on the tile.
  */
@@ -102,11 +99,6 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
       options={kindOptions(crewable)}
     />
   );
-  const kindLine = (
-    <Hint data-testid="new-agent-kind-hint">
-      {kindHint(kind)}
-    </Hint>
-  );
   // Under the Simplified design the model, reasoning and role chips go with Show technical details: switching it off puts
   // them back to their defaults, so nothing they set stays on the dialog with no chip to change it.
   const technicalShown = useTechnicalDetails();
@@ -114,8 +106,6 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
     if (!technicalShown) setSetup((current) => ({ ...current, model: '', effort: '', role: null }));
   }, [technicalShown]);
   const candidates = reviewable(zone, agents);
-  /** The agent whose branch a reviewer reviews, by session id: '' for the zone's repo's checked-out branch. */
-  const [reviewed, setReviewed] = useState(candidates[0]?.sessionId ?? '');
   /** A group (a zone with no repo of its own) asks which repo the agent works in; a repo zone's agent works in its own. */
   const group = zone === undefined || zone.repoRoot === null;
   // With no zone, the board's default place stands in for a group's default repo.
@@ -123,10 +113,12 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
   /** Where its agent runs given no repo: the group's own folder, while the group has no default repo. */
   const groupFolder = group && defaultRepo === null ? (zone?.groupFolder ?? null) : null;
   // A group added for a folder of the user's outside git starts its agents in that folder.
-  const [pickedRepo, setRepo] = useState<RepoValue>(
-    defaultRepo !== null ? { kind: 'folder', path: defaultRepo, branch: null } : zone?.userFolder === true ? { kind: 'none' } : { kind: 'scratch' },
-  );
-  const [baseBranch, setBaseBranch] = useState('');
+  const [picks, setPicks] = useState<PlacePicks>(() => ({
+    repo: defaultRepo !== null ? { kind: 'folder', path: defaultRepo, branch: null } : zone?.userFolder === true ? { kind: 'none' } : { kind: 'scratch' },
+    base: '',
+    review: candidates[0]?.sessionId ?? '',
+  }));
+  const pick = (next: PlacePick) => setPicks((current) => pickPlace(current, next, { group, candidates }));
   /** The new branch as typed: '' takes the one made from the agent's name (or its issue's). */
   const [newBranch, setNewBranch] = useState('');
   /** Whether the user has picked a repo, which the last used must not then replace as it loads. */
@@ -136,18 +128,17 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
   const pickRepo = (next: RepoValue, byUser = true) => {
     userPicked.current ||= byUser;
     if (byUser) setRepoChosen(true);
-    setRepo(next);
-    setBaseBranch(next.kind === 'folder' ? (next.branch ?? '') : '');
+    pick({ repo: next });
     setError(undefined);
   };
   const [prompt, setPrompt] = useState('');
   /** An orchestrator works in the repo's own checkout by default, or in a worktree like any agent. */
   const orchestrator = isOrchestratorRole(role);
   // An orchestrator in a group with no repo works in the group's own folder, its agents each picking their repo.
-  const repo: RepoValue = orchestrator && groupFolder !== null && !repoChosen ? { kind: 'none' } : pickedRepo;
-  /** A group with no repo of its own to review has no checked-out branch to offer. */
-  const ownBranch = !group || repo.kind === 'folder';
-  const [checkout, setCheckout] = useState<'main' | 'worktree'>('main');
+  const place = startPlace(picks, { reviewing: reviews(role), group, candidates });
+  const { ownBranch, reviewed } = place;
+  const repo: RepoValue = orchestrator && groupFolder !== null && !repoChosen ? { kind: 'none' } : place.repo;
+  const [checkout, setCheckout] = useState<Checkout>('main');
   /** The orchestrator template the task was filled with, while it is still what the task says. */
   const [template, setTemplate] = useState<string>();
   const hasRepoCheckout = !group || repo.kind === 'folder';
@@ -184,60 +175,66 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
   const [bypass, setBypass] = useState(zone?.codexBypassHookTrust ?? true);
   /** Its launch settings as typed: env vars, one NAME=value a line, under the technical details. */
   const [envText, setEnvText] = useState('');
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string>();
+  const [launchOpen, setLaunchOpen] = useState(false);
+  /** What can't be read in them, once Start has tried: it keeps the agent from starting. */
+  const [launchError, setLaunchError] = useState<string>();
+  const launchEnv = technicalShown ? parseEnvLines(envText) : { env: {} };
+  const task = useRef<HTMLTextAreaElement>(null);
+  const { busy, error, setError, run } = useAction();
   const [step, setStep] = useState<Step>({ kind: 'form' });
 
-  const start = async (options: { bypassNoticeShown?: boolean } = {}) => {
-    const launchEnv = technicalShown ? parseEnvLines(envText) : { env: {} };
-    if ('error' in launchEnv) return setError(launchEnv.error);
+  const start = (options: { bypassNoticeShown?: boolean } = {}) => {
+    if ('error' in launchEnv) return;
     setStep({ kind: 'form' });
-    setStarting(true);
-    setError(undefined);
-    try {
-      // The daemon reads the setting from the zone when it spawns.
-      if (zone !== undefined && harness === 'codex' && bypass !== zone.codexBypassHookTrust) {
-        onZoneChanged(await window.agentBoard.zones.configure(zone.id, { codexBypassHookTrust: bypass }));
-      }
-      const sessionId = await window.agentBoard.agents.start({
-        zoneId: zone?.id ?? null,
-        harness,
-        model: model || undefined,
-        effort: effort || undefined,
-        role: role ?? undefined,
-        ...huddleParams(kind),
-        ...(Object.keys(launchEnv.env).length > 0 ? { launchSettings: { env: launchEnv.env } } : {}),
-        ...(group
-          ? {
-              repo: repoParam(repo),
-              baseBranch: repo.kind === 'folder' && !inMain ? baseBranch.trim() || undefined : undefined,
-              branch: repo.kind === 'folder' && !reviews(role) && !inMain ? newBranch.trim() || undefined : undefined,
-            }
-          : {}),
-        ...(reviews(role) ? reviewSpawn(zone, candidates.find((agent) => agent.sessionId === reviewed)) : {}),
-        prompt,
-        ...(inMain ? { checkout: 'main' as const } : {}),
-        // The task holds the template, if it still does: then the daemon doesn't add it again.
-        ...(template !== undefined && prompt.includes(template) ? { noTemplate: true } : {}),
-        name: name.trim() || undefined,
-        issueId: issue?.id,
-        issueZoneId: issue === undefined ? undefined : issueZoneId,
-        position,
-        ...NEW_AGENT_SIZE,
-      });
-      if (options.bypassNoticeShown) markBypassNoticeSeen();
-      if (crewable) rememberKind(kindToRemember(kind));
-      onStarted(sessionId, issue !== undefined);
-    } catch (failure) {
-      setError(errorMessage(failure));
-      setStarting(false);
-    }
+    run(
+      async () => {
+        // The daemon reads the setting from the zone when it spawns.
+        if (zone !== undefined && harness === 'codex' && bypass !== zone.codexBypassHookTrust) {
+          onZoneChanged(await window.agentBoard.zones.configure(zone.id, { codexBypassHookTrust: bypass }));
+        }
+        return window.agentBoard.agents.start({
+          zoneId: zone?.id ?? null,
+          harness,
+          model: model || undefined,
+          effort: effort || undefined,
+          role: role ?? undefined,
+          ...huddleParams(kind),
+          ...(Object.keys(launchEnv.env).length > 0 ? { launchSettings: { env: launchEnv.env } } : {}),
+          ...(group
+            ? {
+                repo: repoParam(repo),
+                baseBranch: repo.kind === 'folder' && !inMain ? picks.base.trim() || undefined : undefined,
+                branch: repo.kind === 'folder' && !reviews(role) && !inMain ? newBranch.trim() || undefined : undefined,
+              }
+            : {}),
+          ...(reviews(role) ? reviewSpawn(zone, reviewed) : {}),
+          prompt,
+          ...(inMain ? { checkout: 'main' as const } : {}),
+          // The task holds the template, if it still does: then the daemon doesn't add it again.
+          ...(template !== undefined && prompt.includes(template) ? { noTemplate: true } : {}),
+          name: name.trim() || undefined,
+          issueId: issue?.id,
+          issueZoneId: issue === undefined ? undefined : issueZoneId,
+          position,
+          ...NEW_AGENT_SIZE,
+        });
+      },
+      (sessionId) => {
+        if (options.bypassNoticeShown) markBypassNoticeSeen();
+        if (crewable) rememberKind(kindToRemember(kind));
+        onStarted(sessionId, issue !== undefined);
+      },
+    );
   };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (harness === 'codex' && bypass && !bypassNoticeSeen()) setStep({ kind: 'bypass-notice' });
-    else void start();
+    if (busy) return;
+    if ('error' in launchEnv) {
+      setLaunchError(launchEnv.error);
+      setLaunchOpen(true);
+    } else if (harness === 'codex' && bypass && !bypassNoticeSeen()) setStep({ kind: 'bypass-notice' });
+    else start();
   };
 
   const back = (
@@ -255,7 +252,7 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
         footer={
           <>
             {back}
-            <Button variant="primary" autoFocus onClick={() => void start({ bypassNoticeShown: true })}>
+            <Button variant="primary" autoFocus onClick={() => start({ bypassNoticeShown: true })}>
               Start
             </Button>
           </>
@@ -298,9 +295,8 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
           </Button>
         }
       >
-        {kindLine}
         <ul className="new-crew-list" aria-label="Crew prefabs">
-          {prefabs.slice(0, SHEET_PREFABS).map((prefab, index) => (
+          {shortCrewList(prefabs).map((prefab, index) => (
             <li key={prefab.name}>
               <CrewSheetRow
                 prefab={prefab}
@@ -318,6 +314,31 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
     );
   }
 
+  const branches: Branches = { base: picks.base, onBase: (base) => pick({ base }), branch: newBranch, onBranch: setNewBranch };
+  /** The branches can be named in a group's repo alone: a repo zone's agent takes its own from its name. */
+  const groupBranches = group && repo.kind === 'folder' ? branches : undefined;
+  let placeChip: ReactNode = null;
+  if (reviews(role) && (candidates.length > 0 || ownBranch)) {
+    placeChip = <ReviewsChip zone={zone} candidates={candidates} reviewed={reviewed} onReviewed={(review) => pick({ review })} branches={groupBranches} />;
+  } else if (orchestrator && hasRepoCheckout) {
+    placeChip = <CheckoutChip checkout={checkout} onCheckout={setCheckout} branches={groupBranches} />;
+  } else if (groupBranches !== undefined) {
+    placeChip = <BranchChip {...groupBranches} />;
+  } else if (orchestrator && repo.kind === 'none') {
+    placeChip = (
+      <Hint className="new-agent-place" data-testid="checkout-no-repo">
+        No repo: runs in {groupFolder}. Agents it starts pick their repo per task.
+      </Hint>
+    );
+  } else if (group) {
+    placeChip = (
+      <Hint className="new-agent-place">
+        {repo.kind === 'scratch' ? 'A new git repo, made for this agent' : "The group's own folder, outside git: no worktree or branch"}
+      </Hint>
+    );
+  }
+  const tracked = zone?.tracker != null && (issueZoneId === undefined || issueZoneId === zone.id) ? zone : undefined;
+
   return (
     <Dialog
       aria-label="New agent"
@@ -331,127 +352,109 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
       headEnd={kindSwitch}
       onClose={onCancel}
       onSubmit={submit}
-      footerStart={<AgentSetupChips setup={setup} onChange={setSetup} technical reasoning />}
+      submitKey
       footer={
         <>
           <Button variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" loading={starting}>
-            {starting ? 'Starting…' : 'Start'}
+          <Button type="submit" variant="primary" loading={busy}>
+            {busy ? 'Starting…' : 'Start'}
             <Kbd aria-hidden>{keyText('dialog.submit')}</Kbd>
           </Button>
         </>
       }
     >
-      {kindLine}
-      {group && (
-        <RepoField
-          value={repo}
-          defaultRepo={defaultRepo}
-          defaultFrom={zone === undefined ? 'board' : 'group'}
-          groupFolder={groupFolder}
-          baseBranch={baseBranch}
-          branch={newBranch}
-          reviewer={reviews(role)}
-          inPlace={inMain}
-          reviewsPicked={reviews(role) && reviewed !== ''}
-          onRecents={(found) => {
-            // The last used is the repo to start with, unless the group names one, or a folder of the user's, or the user has picked.
-            if (found[0] !== undefined && defaultRepo === null && zone?.userFolder !== true && !userPicked.current) pickRepo({ kind: 'folder', path: found[0].path, branch: found[0].branch }, false);
-          }}
-          onPick={pickRepo}
-          onBaseBranch={setBaseBranch}
-          onBranch={setNewBranch}
-          onError={setError}
-        />
-      )}
-      {orchestrator && repo.kind === 'none' && (
-        <div className="ui-field">
-          <span className="ui-field-name">Checkout</span>
-          <Hint data-testid="checkout-no-repo">
-            No repo: runs in {groupFolder}. Agents it starts pick their repo per task.
-          </Hint>
-        </div>
-      )}
-      {orchestrator && hasRepoCheckout && (
-        <div className="ui-field">
-          <span className="ui-field-name">Checkout</span>
-          <Segmented<'main' | 'worktree'>
-            aria-label="Checkout"
-            value={checkout}
-            onChange={setCheckout}
-            options={CHECKOUTS}
-          />
-          <Hint>
-            {checkout === 'main'
-              ? "Works in the repo's own folder, on the branch checked out there. Agents it starts get worktrees of their own."
-              : 'Works in a worktree and branch of its own, as any agent does.'}
-          </Hint>
-          {checkoutWarning !== undefined && (
-            <Hint className="ui-hint-warning" data-testid="checkout-warning">
-              <TriangleAlert aria-hidden /> {checkoutWarning}
-            </Hint>
+      <Input
+        icon={<PencilLine />}
+        aria-label="Name (optional)"
+        value={name}
+        placeholder={namePlaceholder({ kind, role, issue })}
+        onChange={(event) => setName(event.target.value)}
+      />
+      <ChipLock locked={busy}>
+        <div className="new-agent-task">
+          {issue !== undefined && (
+            <SelectedIssue
+              issue={issue}
+              onClear={
+                initialIssue === undefined
+                  ? () => {
+                      setIssue(undefined);
+                      task.current?.focus();
+                    }
+                  : undefined
+              }
+            />
           )}
+          <Textarea
+            ref={task}
+            rows={5}
+            aria-label="Task"
+            value={prompt}
+            placeholder={issue === undefined ? 'What should it do? Or leave it empty and type in the terminal' : 'Anything to add to the issue?'}
+            autoFocus
+            onChange={(event) => setPrompt(event.target.value)}
+          />
+          <SetupPickers setup={setup} onChange={setSetup} />
         </div>
-      )}
-      {zone?.tracker != null && (issueZoneId === undefined || issueZoneId === zone.id) ? (
-        <Fieldset legend="Start from an issue (optional)">
-          <IssuePicker zone={zone} selected={issue} onSelect={setIssue} />
-        </Fieldset>
-      ) : (
-        issue !== undefined && (
-          <Hint>
-            Starts from {shortIssueId(issue)}: {issue.title}
-          </Hint>
-        )
-      )}
-      <Field label="Task">
-        <Textarea
-          rows={3}
-          value={prompt}
-          placeholder={issue === undefined ? 'Task (optional)… or type it in the terminal' : 'Task (optional, after the issue)…'}
-          autoFocus={zone?.tracker == null}
-          onChange={(event) => setPrompt(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) event.currentTarget.form?.requestSubmit();
-          }}
-        />
-      </Field>
-      <Field label="Name (optional)">
-        <Input
-          value={name}
-          placeholder={issue === undefined ? 'From the task' : `${shortIssueId(issue)}: ${issue.title}`}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </Field>
-      {technicalShown && (
-        <Field label="Launch settings (optional)" hint="Env vars it starts with, kept through restarts. Only their names are shown.">
-          <Textarea rows={2} value={envText} spellCheck={false} placeholder="NAME=value, one a line" onChange={(event) => setEnvText(event.target.value)} />
-        </Field>
-      )}
-      {reviews(role) && (
-        <Field label="Reviews">
-          <Select value={reviewed} onChange={(event) => setReviewed(event.target.value)}>
-            {candidates.map((agent) => (
-              <option key={agent.sessionId} value={agent.sessionId}>
-                {agent.name} · {agent.branch}
-                {agent.repoRoot === zone?.repoRoot ? '' : ` (${repoName(agent.repoRoot)})`}
-              </option>
-            ))}
-            {ownBranch && <option value="">The repo&apos;s checked-out branch</option>}
-          </Select>
-        </Field>
+        {placeChip !== null && (
+          <ChipRow>
+            {group && (
+              <RepoChip
+                value={repo}
+                reviewedRepo={reviewed?.repoRoot}
+                defaultRepo={defaultRepo}
+                defaultFrom={zone === undefined ? 'board' : 'group'}
+                groupFolder={groupFolder}
+                onRecents={(found) => {
+                  const last = lastUsedRepo(found[0], {
+                    starting: busy,
+                    byUser: userPicked.current,
+                    byGroup: defaultRepo !== null || zone?.userFolder === true,
+                    byReview: picks.branchRepo !== undefined,
+                  });
+                  if (last !== undefined) pickRepo(last, false);
+                }}
+                onPick={pickRepo}
+                onError={setError}
+              />
+            )}
+            {placeChip}
+          </ChipRow>
+        )}
+        {((tracked !== undefined && issue === undefined) || technicalShown) && (
+          <ChipRow>
+            {tracked !== undefined && issue === undefined && <IssueChip zone={tracked} task={task} onPick={setIssue} />}
+            {technicalShown && (
+              <LaunchChip
+                open={launchOpen}
+                onOpenChange={setLaunchOpen}
+                value={envText}
+                error={launchError}
+                onChange={(text) => {
+                  setEnvText(text);
+                  setLaunchError(undefined);
+                }}
+              />
+            )}
+          </ChipRow>
+        )}
+      </ChipLock>
+      {checkoutWarning !== undefined && (
+        <Hint className="ui-hint-warning" data-testid="checkout-warning">
+          <TriangleAlert aria-hidden /> {checkoutWarning}
+        </Hint>
       )}
       {role !== null && (
         <Hint>
           {roleNote(role, zone === undefined ? "the repo's" : `${zone.name}'s`)}{template !== undefined && ' The task is filled in from it.'}
-          {reviews(role) && ' It starts on a detached checkout of that branch, in a worktree of its own.'}
+          {reviews(role) && ` ${reviewNote(reviewed, group ? reviewed?.repoRoot : zone.repoRoot)}`}
         </Hint>
       )}
       {harness === 'codex' && zone !== undefined && (
         <>
-          <Checkbox label="Skip Codex's hook review in this zone" checked={bypass} onChange={(event) => setBypass(event.target.checked)} />
+          <Checkbox label="Skip Codex's hook review in this zone" checked={bypass} disabled={busy} onChange={(event) => setBypass(event.target.checked)} />
           {!bypass && (
             <Hint>
               Codex asks you to review agent-board&apos;s hooks in the agent&apos;s terminal. Until you trust them, the
@@ -460,22 +463,21 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
           )}
         </>
       )}
-      {error && <ErrorText>{error}</ErrorText>}
+      <StartError error={error} />
     </Dialog>
   );
 }
 
-/** A crew prefab on the New sheet: its faces, its name and how heavy it is; its purpose on hover. */
+/** A crew prefab on the New sheet: its faces, its name, what it is for and how heavy it is. */
 export function CrewSheetRow({ prefab, autoFocus = false, onPick }: { prefab: LibraryPrefab; autoFocus?: boolean; onPick(): void }) {
   return (
-    <button type="button" className="ui-row new-crew-row" title={prefab.purpose} autoFocus={autoFocus} onClick={onPick}>
+    <button type="button" className="ui-row new-crew-row" autoFocus={autoFocus} onClick={onPick}>
       <CrewFaces members={prefab.members} />
       <span className="new-crew-row-text">
         <Truncate text={prefab.name} className="new-crew-row-name" />
-        <span>
-          {prefab.builtIn ? 'built in' : 'yours'} · {prefabWeight(prefab)}
-        </span>
+        <span>{[prefab.builtIn ? '' : 'yours', prefab.purpose].filter((part) => part !== '').join(' · ')}</span>
       </span>
+      <span className="new-crew-row-weight">{prefabWeight(prefab)}</span>
     </button>
   );
 }

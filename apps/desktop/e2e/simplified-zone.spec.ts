@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { launch, sessionWindow, SHELL_ENV, zones } from './agent-helpers.ts';
+import { boardZoom, settledBox, zoomUntil } from './board-helpers.ts';
 import { test, removeDataDir, tempDataDir } from './launch.ts';
 
 // A zone under the Simplified design is a project: a neutral well with a heading of its dot and name, and no tab of
@@ -108,6 +109,36 @@ test("a project's right-click menu makes terminals in it, tidies, renames, recol
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(project(window)).toHaveCount(0);
     await expect(window.getByTestId('shell-tile')).toHaveCount(2);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test("a project's right-click menu opens at the pointer on a zoomed board", async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, SHELL_ENV, [], { design: 'simplified' });
+  try {
+    await window.evaluate(() => globalThis.window.agentBoard.zones.addUnbound({ name: 'Kobo', x: 0, y: 0, width: 720, height: 320 }));
+    await expect(project(window)).toHaveCount(1);
+    await zoomUntil(window, project(window), 'Zoom Out', (zoom) => zoom < 0.75);
+    expect(await boardZoom(window)).toBeGreaterThan(0.4);
+
+    const well = await settledBox(project(window));
+    // Two places, so the menu follows the pointer rather than being near it once.
+    for (const across of [0.1, 0.4]) {
+      const at = { x: Math.round(well.x + well.width * across), y: Math.round(well.y + well.height * 0.4) };
+      await window.mouse.click(at.x, at.y, { button: 'right' });
+      await expect(projectMenu(window)).toBeVisible();
+      const menu = await settledBox(projectMenu(window));
+      const room = await window.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+      expect(at.x + menu.width, 'the click leaves the menu room across').toBeLessThan(room.width - 16);
+      expect(at.y + menu.height, 'the click leaves the menu room down').toBeLessThan(room.height - 16);
+      expect(Math.abs(menu.x - at.x), "the menu's left edge is at the pointer").toBeLessThanOrEqual(1);
+      expect(Math.abs(menu.y - at.y), "the menu's top edge is at the pointer").toBeLessThanOrEqual(1);
+      await window.keyboard.press('Escape');
+      await expect(window.getByRole('menu')).toHaveCount(0);
+    }
   } finally {
     await app.close();
     await removeDataDir(dataDir);

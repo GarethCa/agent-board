@@ -1,3 +1,4 @@
+import { changeOf, inAndOut } from '../../../shared/asked-change';
 import type { Agent, AgentState, ChatEntry, MessageSender, PressMessage, TranscriptChunk } from '@agent-board/daemon/protocol';
 
 /** The most entries the chat view shows: the latest. Earlier ones are only in the terminal. */
@@ -285,14 +286,17 @@ function execCommand(script: string): string {
   return firstLine(script);
 }
 
-function toolOutcome({ name, input, at, result }: ToolCall): ToolOutcome {
+function toolOutcome({ name, input, result }: ToolCall): ToolOutcome {
   if (result === undefined) return { text: 'running…', tone: 'pending' };
-  if (result.isError) return { text: 'failed', tone: 'bad' };
+  if (result.isError) {
+    const exit = /^(?:Exit code|Process exited with code) (\d+)/.exec(result.output)?.[1];
+    return { text: exit === undefined ? 'failed' : `failed, exit ${exit}`, tone: 'bad' };
+  }
   const fields = isRecord(input) ? input : {};
   const kind = toolKind(name);
   if (kind === 'edit' && name !== 'NotebookEdit') {
-    const { added, removed } = editCounts(input);
-    return { text: `+${added} −${removed}`, tone: 'diff' };
+    const change = changeOf(name, input)?.change;
+    return change === undefined ? { text: 'done', tone: 'muted' } : { text: inAndOut(change.lines), tone: 'diff' };
   }
   if (kind === 'write') return { text: `+${lineCount(stringField(fields, 'content'))}`, tone: 'diff' };
   if (name === 'Read') {
@@ -305,23 +309,11 @@ function toolOutcome({ name, input, at, result }: ToolCall): ToolOutcome {
   }
   if (kind === 'shell') {
     const last = shellOutput(result.output).split('\n').map((line) => line.trim()).filter(Boolean).at(-1);
-    const ms = msBetween(at, result.at);
-    const took = ms === undefined ? '' : ` · ${duration(ms)}`;
-    if (last !== undefined) return { text: `${last.length > 48 ? `${last.slice(0, 47)}…` : last}${took}`, tone: 'muted' };
-    if (took !== '') return { text: `done${took}`, tone: 'muted' };
+    if (last !== undefined) return { text: last.length > 48 ? `${last.slice(0, 47)}…` : last, tone: 'muted' };
+    return { text: 'done', tone: 'muted' };
   }
   if (kind === 'web' || kind === 'mcp') return { text: '✓', tone: 'ok' };
   return { text: 'done', tone: 'muted' };
-}
-
-/** The lines an Edit (or a MultiEdit's edits) took out and put in. */
-export function editCounts(input: unknown): { added: number; removed: number } {
-  const fields = isRecord(input) ? input : {};
-  const edits = Array.isArray(fields.edits) ? fields.edits.filter(isRecord) : [fields];
-  return {
-    added: edits.reduce((sum, edit) => sum + lineCount(stringField(edit, 'new_string')), 0),
-    removed: edits.reduce((sum, edit) => sum + lineCount(stringField(edit, 'old_string')), 0),
-  };
 }
 
 /**

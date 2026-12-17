@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { agents, launch, screen, sessionWindow, setClickOpens, spawnAgent, tile } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
@@ -13,6 +13,12 @@ const terminalKey = process.platform === 'darwin' ? 'Meta+Alt+t' : 'Control+Shif
 
 const header = (window: Page) => sessionWindow(window).locator('.session-window-head');
 const view = (window: Page) => header(window).getByRole('group', { name: 'View' });
+/** Picks View › Show Technical Details in the menu bar. */
+const toggleTechnicalDetails = (app: ElectronApplication) =>
+  app.evaluate(({ Menu }) => {
+    const view = Menu.getApplicationMenu()!.items.find((item) => item.label === 'View')!;
+    view.submenu!.items.find((entry) => entry.label === 'Show Technical Details')!.click();
+  });
 const picked = (window: Page, name: 'Chat' | 'Timeline' | 'Terminal') => expect(view(window).getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
 
 test("an agent's window opens on its chat, and the header's switch and ⌥⌘T reach its live terminal and back", async () => {
@@ -34,7 +40,7 @@ test("an agent's window opens on its chat, and the header's switch and ⌥⌘T r
     for (const shown of ['Minimise session window', 'Restore session window', 'Close session window']) {
       await expect(header(window).getByRole('button', { name: shown })).toBeVisible();
     }
-    for (const gone of ['Pop out session window', 'Delete session']) {
+    for (const gone of ['Pop out session window', /^Delete/]) {
       await expect(header(window).getByRole('button', { name: gone })).toHaveCount(0);
     }
     // The switch is the header's alone: the pane's strip has none.
@@ -43,7 +49,7 @@ test("an agent's window opens on its chat, and the header's switch and ⌥⌘T r
     // It opens on the chat, read from its transcript.
     await picked(window, 'Chat');
     await expect(chat.getByTestId('chat-assistant')).toHaveText(['Which database should I use, Postgres or SQLite?']);
-    await expect(chat).toHaveAttribute('data-style', 'cards');
+    await expect(chat).toHaveAttribute('data-style', 'column');
 
     // Terminal: the harness's own screen, live, in the chat's place, with the keyboard.
     await view(window).getByRole('button', { name: 'Terminal' }).click();
@@ -203,6 +209,83 @@ test("the header's one action stops a step with ⌘. and wakes a paused agent, a
     await more.click();
     await expect(menu.getByRole('menuitem', { name: /^Wake/ }).first()).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: /^Stop session/ })).toHaveCount(0);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the header's thin rule shows only with work to set apart: none while the agent asks, a merge gate hidden as a technical detail not counting", async () => {
+  const { dir, repo, env } = scratch('permission');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, env, [], { design: 'simplified' });
+  const rule = header(window).locator('.ui-island-separator');
+  const runGate = header(window).getByTestId('header-run-gate');
+  try {
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await spawnAgent(window, 'monorepo', 'Clean up');
+    await tile(window).dblclick();
+    await view(window).getByRole('button', { name: 'Terminal' }).click();
+
+    // Asking, it has no Stop, Pause or Wake, and its zone no gate: nothing to set apart.
+    await expect(tile(window)).toHaveAttribute('data-state', 'needs-permission');
+    await expect(header(window).getByRole('button', { name: /^(Stop|Pause|Wake)$/ })).toHaveCount(0);
+    await expect(rule).toHaveCount(1);
+    await expect(rule).toBeHidden();
+
+    // A gate is drawn but hidden here, so still no rule; with technical details shown, it and the rule show.
+    const [agent] = await agents(window);
+    await window.evaluate((id) => globalThis.window.agentBoard.zones.configure(id, { gateCommand: 'true' }), agent!.zoneId!);
+    // A window reads its zone's gate as it opens.
+    await header(window).getByRole('button', { name: 'Close session window' }).click();
+    await expect(sessionWindow(window)).toHaveCount(0);
+    await tile(window).dblclick();
+    await expect(runGate).toHaveCount(1);
+    await expect(runGate).toBeHidden();
+    await expect(rule).toBeHidden();
+    await toggleTechnicalDetails(app);
+    await expect(runGate).toBeVisible();
+    await expect(rule).toBeVisible();
+
+    // Run, and the window narrow, its result folds to an icon: still named, still the way to its tab, and still work.
+    await runGate.click();
+    const badge = header(window).getByTestId('header-gate');
+    await expect(badge).toHaveAttribute('data-status', 'passed');
+    const wide = window.viewportSize() ?? (await window.evaluate(() => ({ width: innerWidth, height: innerHeight })));
+    await window.setViewportSize({ width: 660, height: wide.height });
+    await expect(badge).toBeVisible();
+    await expect(badge.locator('svg')).toBeVisible();
+    await expect(badge).toHaveAccessibleName(/gate/);
+    await expect(rule).toBeVisible();
+    const gateTab = sessionWindow(window).getByRole('tab', { name: 'Gate' });
+    await sessionWindow(window).getByRole('button', { name: 'Close Gate' }).click();
+    await expect(gateTab).toHaveCount(0);
+    await badge.click();
+    await expect(gateTab).toHaveAttribute('aria-selected', 'true');
+    await sessionWindow(window).getByRole('button', { name: 'Close Gate' }).click();
+    await window.setViewportSize(wide);
+
+    await toggleTechnicalDetails(app);
+    await expect(runGate).toBeHidden();
+    await expect(rule).toBeHidden();
+
+    // Answered and at its prompt, its Pause is work: the rule shows.
+    await sessionWindow(window).getByRole('button', { name: 'Show prompt' }).click();
+    await expect(sessionWindow(window).locator('.xterm-helper-textarea')).toBeFocused();
+    await window.keyboard.type('y');
+    await window.keyboard.press('Enter');
+    const pause = header(window).getByRole('button', { name: 'Pause', exact: true });
+    await expect(pause).toBeVisible();
+    await expect(rule).toBeVisible();
+
+    // At 1,000 px a gate that shows folds the words to icons; one that is hidden leaves them.
+    await window.setViewportSize({ width: 1048, height: wide.height });
+    const word = () => pause.locator('.agent-popup-work-word').evaluate((el) => el.getBoundingClientRect().width);
+    await expect.poll(word).toBeGreaterThan(10);
+    await toggleTechnicalDetails(app);
+    await expect.poll(word).toBeLessThanOrEqual(1);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

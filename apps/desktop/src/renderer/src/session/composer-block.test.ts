@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AGENT_STATES } from '@agent-board/daemon/protocol';
-import { composerBlock, composerPlaceholder, wakesAtText } from './composer-block';
+import { askInTerminal, composerBlock, composerPlaceholder, wakesAtText } from './composer-block';
 
 const live = { endedAt: null, state: 'idle', reviewOf: null } as const;
 
@@ -14,6 +14,16 @@ describe('composerBlock', () => {
 
   it('points at the terminal while a permission prompt waits', () => {
     expect(composerBlock({ ...live, state: 'needs-permission' })).toEqual({ reason: 'Waiting on a permission prompt', action: 'show-prompt' });
+  });
+
+  it('says a prompt held until it is answered waits in Needs you, as its terminal shows none, and offers to answer there', () => {
+    const held = { id: 'p', toolName: 'Bash', toolInput: {}, subagent: null, requestedAt: '2026-10-11T10:00:00Z', heldUntil: '2026-10-12T10:00:00Z', asksInTerminal: false, untilAnswered: true as const, sessionGrant: null, dialog: null, plan: null, questions: null };
+    const blockOf = (...permissions: (typeof held | (Omit<typeof held, 'heldUntil'> & { heldUntil: null }))[]) => composerBlock({ ...live, state: 'needs-permission', permissions });
+    expect(blockOf(held)).toEqual({ reason: 'Waiting for your answer in Needs you', action: 'answer-in-terminal' });
+    // Let go, it is asking in the terminal now.
+    expect(blockOf({ ...held, heldUntil: null })).toEqual({ reason: 'Waiting on a permission prompt', action: 'show-prompt' });
+    // A rate limit or a failure shows over the prompt as the agent's state, and the prompt waits all the same.
+    for (const state of ['rate-limited', 'failed'] as const) expect(composerBlock({ ...live, state, permissions: [held] })?.action).toBe('answer-in-terminal');
   });
 
   it("points at the terminal while Claude's question dialog is up, so nothing typed lands in it", () => {
@@ -41,6 +51,23 @@ describe('composerBlock', () => {
   it('offers a reviewer, whose round ended with it, and a harness running in its shell, no way to wake', () => {
     expect(composerBlock({ ...live, endedAt: '2026-10-11T10:00:00Z', state: 'done', reviewOf: 'impl-1' })).toEqual({ reason: 'The agent has ended' });
     expect(composerBlock({ ...live, endedAt: '2026-10-11T10:00:00Z', state: 'done', shellHarness: 'claude' })).toEqual({ reason: 'The agent has ended' });
+  });
+});
+
+describe('askInTerminal', () => {
+  const prompt = (id: string, untilAnswered?: true) => ({ id, toolName: 'Bash', toolInput: {}, subagent: null, requestedAt: '2026-10-11T10:00:00Z', heldUntil: '2026-10-12T10:00:00Z', asksInTerminal: false, untilAnswered, sessionGrant: null, dialog: null, plan: null, questions: null });
+  const gone = new Error('That prompt is no longer held');
+
+  it('lets go of every prompt only the board asks, and of no other', async () => {
+    const release = vi.fn(() => Promise.resolve());
+    await askInTerminal([prompt('a', true), prompt('b'), prompt('c', true)], release);
+    expect(release.mock.calls).toEqual([['a'], ['c']]);
+  });
+
+  it('carries on past one that was just answered, and fails only when none was let go', async () => {
+    const prompts = [prompt('a', true), prompt('b', true)];
+    await expect(askInTerminal(prompts, (id) => (id === 'a' ? Promise.reject(gone) : Promise.resolve()))).resolves.toBeUndefined();
+    await expect(askInTerminal(prompts, () => Promise.reject(gone))).rejects.toBe(gone);
   });
 });
 

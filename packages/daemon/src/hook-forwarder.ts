@@ -1,6 +1,7 @@
 // The forwarder for harnesses without `http` hooks (Codex, ADR-0004): a `command` hook that posts its stdin to the
 // daemon's hook ingress. Kept free of the daemon's own imports, since it starts once per hook call.
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { dirname } from 'node:path';
 
 /** What the hook env vars start with, which Codex keeps from the model's shell commands. */
@@ -25,8 +26,14 @@ export interface CliLauncher {
 }
 
 /**
+ * The timeout in seconds of the hook that carries a permission request: just past the daemon's longest hold
+ * (`ASKING_PERMISSION_HOLD_MS`, a day), so that hold ends first. Codex caps no timeout but `SessionEnd`'s and `Interrupt`'s.
+ */
+const PERMISSION_REQUEST_TIMEOUT_S = 24 * 60 * 60 + 10;
+
+/**
  * The Codex hook events the daemon listens to (ADR-0004), each with the timeout in seconds Codex gives its hook: long
- * for `PermissionRequest` (an inbox answer may be held), Codex's cap for `SessionEnd`/`Interrupt`. Part of the hook
+ * for `PermissionRequest` (held until the user answers), Codex's cap for `SessionEnd`/`Interrupt`. Part of the hook
  * definition Codex's trust covers, so changing one means re-trusting.
  */
 export const CODEX_HOOK_TIMEOUTS = {
@@ -34,7 +41,7 @@ export const CODEX_HOOK_TIMEOUTS = {
   SessionEnd: 3,
   UserPromptSubmit: 5,
   PreToolUse: 5,
-  PermissionRequest: 600,
+  PermissionRequest: PERMISSION_REQUEST_TIMEOUT_S,
   PostToolUse: 5,
   SubagentStart: 5,
   SubagentStop: 5,
@@ -69,21 +76,29 @@ async function forwardHook(input: string, env: NodeJS.ProcessEnv): Promise<strin
 
 /**
  * Posts a hook payload to the daemon and resolves with its answer: the body of a 2xx, else ''. Never rejects: no
- * daemon, a refusal or a timeout all come out as ''.
+ * daemon, a refusal, a timeout, or an answer cut short all come out as ''. Not `fetch`, which gives up on an answer that
+ * takes over five minutes, whatever its signal says: a permission request is held for as long as the user takes.
  */
-async function postHook(url: string, token: string, input: string, timeoutMs: number): Promise<string> {
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: input,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const body = await response.text();
-    return response.ok ? body : '';
-  } catch {
-    return '';
-  }
+function postHook(url: string, token: string, input: string, timeoutMs: number): Promise<string> {
+  return new Promise((resolve) => {
+    const nothing = () => resolve('');
+    try {
+      const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(input) };
+      const post = request(url, { method: 'POST', headers, agent: false, signal: AbortSignal.timeout(timeoutMs) }, (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('error', nothing);
+        response.on('end', () => {
+          const status = response.statusCode ?? 0;
+          resolve(response.complete && status >= 200 && status < 300 ? Buffer.concat(chunks).toString('utf8') : '');
+        });
+      });
+      post.on('error', nothing);
+      post.end(input);
+    } catch {
+      nothing();
+    }
+  });
 }
 
 /** Where the running daemon takes external sessions' hooks, and the token it takes them with. */

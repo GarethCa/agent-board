@@ -12,6 +12,8 @@ import { isSimplified, observeRoot } from '../design';
 import { extendedShortcuts, onExtendedShortcuts } from './extended-shortcuts';
 import { menuBarKeys, menuBarRows, pressOf, runRow, type MenuBarWhere, type WindowKeys } from './menu-bar';
 import { chordsOf, chordPressed, KEYS, type KeyBinding } from './registry';
+import { isTyping } from './typing';
+import { inOverlay } from '.';
 
 /** How long apart the window's keydown and the menu's accelerator for the same key are one press, not two. */
 const SAME_PRESS_MS = 1000;
@@ -27,10 +29,11 @@ export interface MenuBarWindow {
   keys(where: MenuBarWhere, runnable: ReadonlySet<string>): Record<string, MenuBarKey>;
   /** Whether the focus is in a session window, or the window is one. */
   inSession(): boolean;
+  /** Whether the focus is in a field, a terminal, a dialog or a menu, whose undo is not the board's. */
+  typing(): boolean;
   /** Tells main the window's state. */
   report(state: MenuBarState): void;
-  /** Presses a binding's key, where its handler hears it. */
-  /** `byKey`: its accelerator was pressed, and the menu had it first; else its item was clicked. */
+  /** Presses a binding's key, where its handler hears it. `byKey`: its accelerator was pressed, and the menu had it first; else its item was clicked. */
   press(entry: KeyBinding, byKey: boolean): void;
   now(): number;
   /** Calls `run` soon, once however often it is asked before then. */
@@ -39,16 +42,16 @@ export interface MenuBarWindow {
 
 /**
  * What a part of the window says it has, for the menu bar's items to follow: the board, a selection, an arrow selected,
- * a session window shown on the board.
+ * a session window shown on the board, a flow board and something picked on it, a board with an undo history.
  */
-export type MenuBarCondition = 'board' | 'selection' | 'arrows' | 'sessionWindow';
+export type MenuBarCondition = 'board' | 'selection' | 'arrows' | 'sessionWindow' | 'flowBoard' | 'flowPicked' | 'history';
 
 export function createMenuBarBridge(window: MenuBarWindow) {
   const sections: Record<MenuBarSection, Map<symbol, { entries: readonly ModelEntry[]; rows: string }>> = { agent: new Map(), project: new Map() };
   const actions = new Map<MenuBarAction, { owner: symbol; run(): void; checked?: boolean }>();
   // A key's own action, run when its item is clicked, by the part that has it; the newest is the one run.
   const runners = new Map<string, Map<symbol, () => void>>();
-  const conditions: Record<MenuBarCondition, Set<symbol>> = { board: new Set(), selection: new Set(), arrows: new Set(), sessionWindow: new Set() };
+  const conditions: Record<MenuBarCondition, Set<symbol>> = { board: new Set(), selection: new Set(), arrows: new Set(), sessionWindow: new Set(), flowBoard: new Set(), flowPicked: new Set(), history: new Set() };
   // The last key press the window had from the user, and the last accelerator the menu ran before the window had it.
   let lastPress: { at: number; press: Press } | undefined;
   let menuPress: { at: number; entry: KeyBinding } | undefined;
@@ -68,6 +71,10 @@ export function createMenuBarBridge(window: MenuBarWindow) {
     arrows: conditions.arrows.size > 0,
     session: window.inSession(),
     sessionWindow: conditions.sessionWindow.size > 0,
+    flowBoard: conditions.flowBoard.size > 0,
+    flowPicked: conditions.flowPicked.size > 0,
+    history: conditions.history.size > 0,
+    typing: window.typing(),
   });
 
   const state = (): MenuBarState => ({
@@ -211,6 +218,11 @@ export function startMenuBar(handles: WindowKeys): void {
     handles,
     keys: (where, runnable) => menuBarKeys(isMac, extendedShortcuts(), isSimplified(), where, runnable),
     inSession: () => document.activeElement?.closest(SESSION_WINDOW) != null || document.querySelector(OWN_SESSION_WINDOW) !== null,
+    typing: () => {
+      const active = document.activeElement;
+      // A select has no undo of its own, and keeps the focus after a pick.
+      return inOverlay() || (active !== null && active.tagName !== 'SELECT' && isTyping({ target: active }));
+    },
     report: (state) => api.report(state),
     press: (entry, byKey) => {
       menuKeyDown = byKey;

@@ -83,6 +83,12 @@ describe('what is true now', () => {
     expect(now('needs-you', { status: null, lastMessage: 'Postgres or SQLite for the local cache?' })).toBe('Postgres or SQLite for the local cache?');
   });
 
+  it('says a prompt held until it is answered waits in Needs you, over the last thing it said', () => {
+    const held = { id: 'p', toolName: 'Bash', toolInput: { command: 'npm test' }, subagent: null, requestedAt: AT, heldUntil: AT, asksInTerminal: false, untilAnswered: true, sessionGrant: null, dialog: null, plan: null, questions: null } as Agent['permissions'][number];
+    expect(now('needs-you', { lastMessage: 'Running the tests', permissions: [held] })).toBe('Bash waits for your answer in Needs you');
+    expect(now('needs-you', { lastMessage: 'Running the tests', permissions: [{ ...held, heldUntil: null }] })).toBe('Running the tests');
+  });
+
   it('names a plan waiting for the user', () => {
     expect(now('needs-you', { plan: { title: 'Move the dock', decision: null } as unknown as Agent['plan'] })).toBe('Plan to review: Move the dock');
   });

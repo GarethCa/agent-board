@@ -337,7 +337,7 @@ const nothing = () => {};
 
 /**
  * A huddle pop-up's one row of tabs: its Board, its chat, then a tab for each helper, the live ones first with no × and
- * the ended designer last; the reviewer's on, the chat underlined as the one it came from, the builder
+ * the ended designer last; the reviewer's on, the chat marked as the one it came from, the builder
  * amber as it asks; then the same row folded into "+n".
  */
 export function HuddlePopupRowGallery() {

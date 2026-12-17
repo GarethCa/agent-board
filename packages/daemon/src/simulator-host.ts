@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import type { SimulatorStreamState } from './protocol.ts';
+
+type SimulatorHostState = 'off' | 'starting' | 'live' | 'broken';
 
 /**
  * The simulator stream host: one child process for the whole app, running serve-sim's middleware on 127.0.0.1, port
@@ -17,7 +18,7 @@ import type { SimulatorStreamState } from './protocol.ts';
  */
 export interface SimulatorHost {
   /** `off` until started; `starting`, `live` once it listens, and `broken` after its second failure. */
-  readonly state: SimulatorStreamState;
+  readonly state: SimulatorHostState;
   /** The port it listens on while `live`, else null. */
   readonly port: number | null;
   /** The child's PID while it runs, else null. */
@@ -103,7 +104,7 @@ export function createSimulatorHost(options: SimulatorHostOptions): SimulatorHos
   const env = { ...passedEnv(), ...options.env };
   const listeners: Array<() => void> = [];
 
-  let state: SimulatorStreamState = 'off';
+  let state: SimulatorHostState = 'off';
   let port: number | null = null;
   let child: ChildProcess | null = null;
   /** The PID the running child was started with: the only process `stop` ever signals. */
@@ -114,7 +115,7 @@ export function createSimulatorHost(options: SimulatorHostOptions): SimulatorHos
   let run = 0;
   let waiting: Array<(port: number | null) => void> = [];
 
-  const set = (next: SimulatorStreamState, nextPort: number | null) => {
+  const set = (next: SimulatorHostState, nextPort: number | null) => {
     if (next === state && nextPort === port) return;
     state = next;
     port = nextPort;

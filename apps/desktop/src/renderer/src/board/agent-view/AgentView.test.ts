@@ -25,7 +25,7 @@ const draw = (helpers: readonly ReturnType<typeof galleryAgent>[] | undefined, g
         root: createRef<HTMLElement>(),
         splitting: { split: undefined, onSplit: () => {}, agents: [] },
         frame: {
-          buttons: createElement('button', { type: 'button' }, 'Collapse'),
+          closer: createElement('button', { type: 'button' }, 'Collapse'),
           menuEnd: [],
           drops: [],
           notice: undefined,
@@ -106,6 +106,19 @@ describe("an open agent's view", () => {
     expect(draw(undefined, { agent: { huddleChat: true, chatKind: 'implementer' } })).not.toContain('huddle-builds');
   });
 
+  it("leaves merging to the gate beside it only where that gate's pull request is the huddle's", () => {
+    const workCategory = { category: 'ready-for-review', label: null, waitingOn: null } as unknown as Agent['workCategory'];
+    const pullRequests: Agent['pullRequests'] = [{ number: 214, title: 'Lock out', url: '', state: 'open', checks: 'passing' }];
+    const own = draw([], { board, agent: { pullRequests, workCategory } });
+    expect(own).toContain('data-testid="agent-popup-merge"');
+    expect(own).toContain('data-gate-merges="true"');
+    // A helper's pull request: the window's gate is the chat's, so the huddle's Merge is the only way to it.
+    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix', pullRequests };
+    const helpers = draw([helper], { board, agent: { pullRequests: [], workCategory } });
+    expect(helpers).toContain('data-testid="agent-popup-merge"');
+    expect(helpers).not.toContain('data-gate-merges');
+  });
+
   it('keeps the same header, buttons and body for either', () => {
     for (const html of [draw(undefined), draw([])]) {
       expect(html).toMatch(/<header class="session-window-head agent-popup-head expanded-tile-head"/);
@@ -168,9 +181,34 @@ describe("an open agent's view", () => {
 });
 
 describe("a frame's own parts of the header", () => {
-  it('draws what the frame starts its header with before the mark, and its lead before ⋯', () => {
-    const html = draw(undefined, {}, { start: createElement('span', { 'data-testid': 'frame-start' }), lead: createElement('span', { 'data-testid': 'frame-lead' }) });
-    expect(html).toMatch(/data-testid="frame-start".*session-window-mark.*data-testid="frame-lead".*aria-label="More"/s);
+  it("draws an agent's tab with no status dot, and says its status and since when in the tab's tooltip", () => {
+    const helper = { ...galleryAgent('running'), sessionId: 'helper-1', name: 'Build the fix', stateSince: new Date(2020, 2, 4, 9, 5).toISOString() };
+    const html = draw([helper], { board, on: 'helper-1' });
+    expect(html).not.toContain('agent-popup-tab-dot');
+    expect(html).toMatch(/<button[^>]*role="tab"[^>]*title="Build the fix: Working since 4 Mar 2020 09:05"/);
+  });
+
+  it('draws what the frame starts its header with before the mark', () => {
+    const html = draw(undefined, {}, { start: createElement('span', { 'data-testid': 'frame-start' }) });
+    expect(html).toMatch(/data-testid="frame-start".*session-window-mark/s);
+  });
+
+  it("keeps the view switch with the name, then the work at the right, then past a thin rule the window's own buttons, ⋯ and its closer last", () => {
+    const part = (id: string) => createElement('button', { type: 'button', 'data-testid': id });
+    const html = draw([], { board, agent: { state: 'running' } }, { work: part('frame-gate'), buttons: part('frame-window') });
+    const order = ['session-window-name', 'data-testid="agent-popup-switch"', 'session-window-head-fill', '>Stop<', 'data-testid="frame-gate"', 'class="ui-island-separator"', 'data-testid="frame-window"', 'aria-label="More"', '>Collapse<'].map((text) => {
+      const at = html.indexOf(text);
+      expect(at, text).toBeGreaterThan(-1);
+      return at;
+    });
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("keeps its work's words apart from their icons, so a narrow header folds them and each button keeps its name", () => {
+    for (const [state, word] of [['running', 'Stop'], ['idle', 'Pause'], ['hibernated', 'Wake']] as const) {
+      const html = draw([], { board, agent: { state } });
+      expect(html, word).toMatch(new RegExp(`<button[^>]*class="ui-button"[^>]*><svg.*?</svg><span class="agent-popup-work-word">${word}</span></button>`, 's'));
+    }
   });
 
   it("gives the header the frame's focus", () => {
@@ -178,7 +216,7 @@ describe("a frame's own parts of the header", () => {
   });
 
   it('drags the OS window from the header of a window of its own only and says where its Stop acts', () => {
-    const own: AgentViewFrame = { buttons: null, menuEnd: [], drops: [], notice: undefined, onAttachState: () => {} };
+    const own: AgentViewFrame = { closer: null, menuEnd: [], drops: [], notice: undefined, onAttachState: () => {} };
     expect(framePlace(undefined)).toEqual({ dragsWindow: false, placement: 'board' });
     expect(framePlace(own)).toEqual({ dragsWindow: true, placement: 'own-window' });
     expect(framePlace({ ...own, onBoard: true })).toEqual({ dragsWindow: false, placement: 'board' });

@@ -118,7 +118,9 @@ describe('a crew prefab file', () => {
   it('checks each member’s harness, reasoning and role', () => {
     const member = (fields: object) => ({ ...pairFile(), members: [{ ...pairFile().members[0], ...fields }] });
     expect(refusal(member({ harness: 'gemini' }))).toMatch(/harness is claude or codex/);
-    expect(refusal(member({ harness: 'codex', effort: 'max' }))).toMatch(/Codex takes a reasoning effort of low, medium, high or xhigh/);
+    expect(refusal(member({ harness: 'claude', effort: 'ultra' }))).toMatch(/reasoning effort is low, medium, high, xhigh or max/);
+    // Whichever models Codex lists today: its start lowers one its model doesn't take.
+    expect(parsePrefab(JSON.stringify(member({ harness: 'codex', effort: 'ultra' }))).members[0]).toMatchObject({ effort: 'ultra' });
     expect(refusal(member({ role: 'de\u202esigner' }))).toMatch(/control characters/);
     expect(refusal(member({ model: 'opus;$(touch${IFS}/tmp/pwned)' }))).toMatch(/model is a model's name/);
     expect(refusal(member({ model: '--dangerously-skip-permissions' }))).toMatch(/model is a model's name/);

@@ -2,8 +2,9 @@ import { useMemo, type ReactNode } from 'react';
 import { Markdown } from './Markdown';
 import { HiddenAgents } from './AgentMessage';
 import { toolLine, type ChatItem, type ToolCall } from './chat';
-import { callStatus, CallOutcome, LiveActions, LiveGlyph, hasTime, LineTime, liveLine, useChatSetting, useOpen, type StateTone } from './chat-parts';
-import { CallBody, callTone, COMPACTED, SaidMessage, stoppedText, SubagentMessageRow, thoughtFor, type LiveProps } from './ChatStreams';
+import { asksToRun, callStatus, CallOutcome, LiveActions, LiveGlyph, hasTime, LineTime, liveLine, useChatSetting, useOpen, type StateTone } from './chat-parts';
+import { AnswerBelow, AskedCall, type LiveProps } from './ChatLive';
+import { CallDetail, callTone, COMPACTED, SaidMessage, stoppedText, SubagentMessageRow, thoughtFor } from './ChatStream';
 import { railTurns, type RailStep } from './timeline-rail';
 import { shortWhen } from '../when';
 
@@ -136,7 +137,7 @@ function CallStep({ call, going, at }: { call: ToolCall; going: boolean; at?: st
       </button>
       {open && (
         <div className="chat-pop" data-testid="chat-tool">
-          <CallBody call={call} />
+          <CallDetail call={call} whole />
         </div>
       )}
     </Row>
@@ -145,26 +146,40 @@ function CallStep({ call, going, at }: { call: ToolCall; going: boolean; at?: st
 
 /**
  * The live state, the rail's last step: its glyph and words in its state's colour, how long, and its actions. Not for
- * an interruption, which the rail already shows as a step.
+ * an interruption, which the rail already shows as a step. With `asksBelow` the pane under it has the answers, so it says
+ * only that its agent waits.
  */
-export function TimelineLive({ agent, live, onOpenPlan, onShowTerminal }: LiveProps) {
+export function TimelineLive({ agent, live, asksBelow = false, onOpenPlan, onShowTerminal }: LiveProps & { asksBelow?: boolean }) {
   const line = liveLine(live);
   return (
     <Row tone={line.tone} data-testid="chat-live" data-live={live.kind}>
       <p className="timeline-line timeline-live">
         <LiveGlyph line={line} />
-        <span>
-          {line.label}
-          {line.detail !== undefined && <span className="timeline-detail"> {line.detail}</span>}
-          {hasTime(line) && (
-            <span data-testid="chat-time">
-              {' · '}
-              <LineTime line={line} />
-            </span>
-          )}
-        </span>
+        {asksBelow ? (
+          <span>
+            <AnswerBelow />
+          </span>
+        ) : (
+          <span>
+            {line.label}
+            {asksToRun(live) ? (
+              <>
+                {' '}
+                <AskedCall prompt={live.prompt} className="timeline-asked" />
+              </>
+            ) : (
+              line.detail !== undefined && <span className="timeline-detail"> {line.detail}</span>
+            )}
+            {hasTime(line) && (
+              <span data-testid="chat-time">
+                {' · '}
+                <LineTime line={line} />
+              </span>
+            )}
+          </span>
+        )}
       </p>
-      <LiveActions agent={agent} live={live} onOpenPlan={onOpenPlan} onShowTerminal={onShowTerminal} />
+      {!asksBelow && <LiveActions agent={agent} live={live} onOpenPlan={onOpenPlan} onShowTerminal={onShowTerminal} />}
     </Row>
   );
 }

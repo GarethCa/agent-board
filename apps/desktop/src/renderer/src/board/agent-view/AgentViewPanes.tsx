@@ -1,6 +1,7 @@
 import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { useSimplified } from '../../design';
 import { SessionBody } from '../../session/SessionBody';
+import type { ChatHead } from '../../session/ChatControls';
 import { useSessionView } from '../../session/session-view';
 import { ROW_TAB_TYPE } from '../../session/TabStrip';
 import { Dividers, useDividerDrag } from '../../session/use-divider-drag';
@@ -17,10 +18,11 @@ const percent = (fraction: number) => `${fraction * 100}%`;
 
 /**
  * The body's panes: the row's own pane (`children`), and split, the agent beside it on the right, its chat or terminal
- * as the header's switch has it, with no sidebar, strip or controls of its own; a divider between them drags. A tab
- * dropped on a pane shows there; one dropped at the right edge of a body not split opens beside.
+ * as the header's switch has it, with no sidebar or strip of its own (`onBesideChat` hears its chat, whose controls are in
+ * the header); a divider between them drags. A tab dropped on a pane shows there; one dropped at the right edge of a body
+ * not split opens beside.
  */
-export function PopupPanes({ split, viewKey, children, className, id, role }: { split: PopUpSplitControl; viewKey: string; children: ReactNode; className: string; id: string; role: string | undefined }) {
+export function PopupPanes({ split, viewKey, onBesideChat, children, className, id, role }: { split: PopUpSplitControl; viewKey: string; onBesideChat(chat: ChatHead | undefined): void; children: ReactNode; className: string; id: string; role: string | undefined }) {
   const box = useRef<HTMLDivElement>(null);
   const [view] = useSessionView(viewKey);
   // Its second pane shows the first's view, Timeline too under the Simplified design.
@@ -94,6 +96,7 @@ export function PopupPanes({ split, viewKey, children, className, id, role }: { 
             ownStrip={false}
             viewKey={viewKey}
             autoFocus={false}
+            onChat={onBesideChat}
           />
         </div>
       )}

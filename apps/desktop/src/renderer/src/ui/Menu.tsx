@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import * as RadixMenu from '@radix-ui/react-dropdown-menu';
 import { ChevronRight, Circle, CircleDot, GripHorizontal } from 'lucide-react';
 import { Swatch } from './Field';
@@ -10,6 +11,8 @@ import { useFitInWindow } from './use-fit-in-window';
 /** A row that does something. */
 export interface MenuAction {
   label: string;
+  /** Tells it from another row with the same label. */
+  id?: string;
   onSelect(): void;
   /** An icon before the label, from lucide-react. */
   icon?: ReactNode;
@@ -197,11 +200,14 @@ interface MenuProps {
 
 /** The rows of a menu, its submenus' too. */
 function Entries({ entries }: { entries: MenuEntry[] }) {
+  // A label is a row's key, under its heading's: two headings may each have a Default.
+  let under = '';
   return entries.map((entry, index) => {
     if (entry === 'separator') return <RadixMenu.Separator key={`separator-${index}`} className="ui-menu-separator" />;
     if (isHeading(entry)) {
+      under = `${entry.heading}/`;
       return (
-        <RadixMenu.Label key={`heading-${entry.heading}`} className="ui-section-label ui-menu-heading">
+        <RadixMenu.Label key={`heading-${entry.heading}`} className="ui-menu-heading">
           {entry.heading}
         </RadixMenu.Label>
       );
@@ -239,7 +245,7 @@ function Entries({ entries }: { entries: MenuEntry[] }) {
     }
     const item = (
       <RadixMenu.Item
-        key={entry.label}
+        key={`${under}${entry.id ?? entry.label}`}
         className="ui-menu-item"
         data-danger={entry.danger || undefined}
         data-hinted={entry.hint === undefined ? undefined : true}
@@ -355,13 +361,18 @@ function MenuHead({ head, fit }: { head: string | undefined; fit: ReturnType<typ
 /**
  * A menu opened at a point on the screen, as a right-click opens one, with the keys of `Menu`. It closes on Esc, a
  * click elsewhere or a pick, calling `onClose`.
+ *
+ * Its anchor is drawn in the body: inside anything on the board, the board's zoom would place and scale the point.
  */
 export function ContextMenu({ at, entries, label, head, onClose }: { at: { x: number; y: number }; entries: MenuEntry[]; label: string; head?: string; onClose(): void }) {
   return (
     <RadixMenu.Root modal={false} open onOpenChange={(open) => !open && onClose()}>
-      <RadixMenu.Trigger asChild>
-        <span className="ui-context-anchor" aria-hidden="true" style={{ '--anchor-x': `${at.x}px`, '--anchor-y': `${at.y}px` } as CSSProperties} />
-      </RadixMenu.Trigger>
+      {createPortal(
+        <RadixMenu.Trigger asChild>
+          <span className="ui-context-anchor" aria-hidden="true" style={{ '--anchor-x': `${at.x}px`, '--anchor-y': `${at.y}px` } as CSSProperties} />
+        </RadixMenu.Trigger>,
+        document.body,
+      )}
       <RadixMenu.Portal>
         <ContextCard entries={entries} label={label} head={head} />
       </RadixMenu.Portal>
@@ -389,7 +400,7 @@ export function MenuPreview({ entries, active }: { entries: MenuEntry[]; active?
         if (entry === 'separator') return <div key={`separator-${index}`} role="separator" className="ui-menu-separator" />;
         if (isHeading(entry)) {
           return (
-            <div key={`heading-${entry.heading}`} className="ui-section-label ui-menu-heading">
+            <div key={`heading-${entry.heading}`} className="ui-menu-heading">
               {entry.heading}
             </div>
           );

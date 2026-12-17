@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { agents, clickPopOut, launch, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile } from './agent-helpers.ts';
 import { pan } from './bench-helpers.ts';
-import { boardZoom, expectSharp, run, settledBox, viewSettled, withDaemon } from './board-helpers.ts';
+import { boardZoom, expectSharp, run, settledBox, viewSettled, withDaemon, zoomUntil } from './board-helpers.ts';
 import { browseForZone, connectedDaemonPid, newShell, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings } from './settings-helpers.ts';
@@ -385,8 +385,27 @@ test("with the setting on, an agent's chat panned out of view and back is the sa
     await listenForTerminals(window);
     await chat.evaluate((element) => void ((element as HTMLElement).dataset.mark = 'kept'));
 
-    // Scrolled up part way, to read the task.
-    await chat.evaluate((log) => void (log.scrollTop = Math.round((log.scrollHeight - log.clientHeight) / 3)));
+    // The task is folded, being long. Opened at the chat's end, it keeps its first lines where they were, not going on to the new end.
+    const more = chat.getByTestId('chat-user-more');
+    await expect(more).toHaveText('Show all');
+    const task = chat.locator('.chat-user-text');
+    const taskTop = (await task.boundingBox())!.y;
+    await more.click();
+    await expect(more).toHaveText('Show less');
+    await expect.poll(async () => {
+      const { top, bottom } = await logScroll(chat);
+      return bottom - top > 200;
+    }).toBe(true);
+    expect(Math.abs((await task.boundingBox())!.y - taskTop)).toBeLessThanOrEqual(2);
+    // Scrolled up part way to read it, in a frame of its own: the chat tells a scroll up from where its last one left it.
+    await chat.evaluate(async (log) => {
+      const frame = () => new Promise((done) => requestAnimationFrame(done));
+      await frame();
+      await frame();
+      log.scrollTop = Math.round((log.scrollHeight - log.clientHeight) / 3);
+      await frame();
+      await frame();
+    });
     const before = await logScroll(chat);
     expect(before.top).toBeGreaterThan(100);
     expect(before.bottom - before.top).toBeGreaterThan(100);
@@ -395,8 +414,10 @@ test("with the setting on, an agent's chat panned out of view and back is the sa
     await expect.poll(() => seen(window, 'chat.parked')).toEqual([{ count: 1 }]);
     await panBack(window, steps, chat);
 
-    // The same chat, its element kept, not one built again and its transcript read and drawn again; and where it was.
+    // The same chat, its element kept, not one built again and its transcript read and drawn again; its task still open; and where it was.
     await expect(chat).toHaveAttribute('data-mark', 'kept');
+    await expect(more).toHaveText('Show less');
+    await expect(chat.locator('.chat-user-text')).toHaveAttribute('data-collapsed', 'false');
     const { sessionId } = (await agents(window))[0]!;
     expect(await seen(window, 'chat.mount')).toEqual([{ sessionId, kept: true }]);
     await expect.poll(async () => Math.abs((await logScroll(chat)).top - before.top)).toBeLessThanOrEqual(2);
@@ -417,6 +438,28 @@ test("with the setting on, an agent's chat panned out of view and back is the sa
     await chat.getByTestId('chat-tool').getByTestId('chat-tool-line').click();
     await expect(chat.getByTestId('chat-tool').getByTestId('chat-tool-line')).toHaveAttribute('aria-expanded', 'true');
     await expect(expanded).toHaveCount(1);
+
+    // With the board at half size, closing the task from its last lines keeps the button where it was on screen. The chat
+    // is made short enough to scroll with the task folded too.
+    await chat.getByTestId('chat-tool').getByTestId('chat-tool-line').click();
+    await more.click();
+    await expect(more).toHaveText('Show all');
+    await window.addStyleTag({ content: '.expanded-tile .chat-view { max-height: 200px; }' });
+    await zoomUntil(window, expanded, 'Zoom Out', (zoom) => zoom <= 0.55);
+    const zoom = await boardZoom(window);
+    expect(zoom).toBeGreaterThan(0.3);
+    const buttonTop = async () => (await more.boundingBox())!.y;
+    await more.scrollIntoViewIfNeeded();
+    const foldedTop = await buttonTop();
+    await more.click();
+    await expect(more).toHaveText('Show less');
+    await expect.poll(async () => (await buttonTop()) - foldedTop).toBeGreaterThan(100);
+    await chat.evaluate((log, by) => void (log.scrollTop += by), ((await buttonTop()) - foldedTop) / zoom);
+    await expect.poll(async () => Math.abs((await buttonTop()) - foldedTop)).toBeLessThanOrEqual(2);
+    const openTop = await buttonTop();
+    await more.click();
+    await expect(more).toHaveText('Show all');
+    await expect.poll(async () => Math.abs((await buttonTop()) - openTop)).toBeLessThanOrEqual(2);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

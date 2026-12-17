@@ -260,17 +260,16 @@ describe('a huddle’s band, in the footer', () => {
   const fixed = (width: number): FooterItem => ({ kind: 'fixed', width });
   const plus = (width: number): FooterItem => ({ kind: 'plus', width });
 
-  it("folds a huddle band's issue chip, then its age, then its pull request", () => {
-    // A Porthole or Shelf band: its state word, its issue and pull request chips, the "+N", then its age (285 wide with
-    // nothing folded).
-    const band = [fixed(110), badge(70, GLANCE_FOLD_RANK.issue), badge(50, GLANCE_FOLD_RANK.pr), plus(25), badge(40, GLANCE_FOLD_RANK.age)];
+  it("folds a huddle band's issue chip, then its pull request, and never its age", () => {
+    // A Porthole or Shelf band: its state word, its issue and pull request chips, the "+N", then its age, which never
+    // folds (285 wide with nothing folded).
+    const band = [fixed(110), badge(70, GLANCE_FOLD_RANK.issue), badge(50, GLANCE_FOLD_RANK.pr), plus(25), fixed(40)];
     const fit = (available: number) => footerFold({ items: band, available, gap: 5, maxLines: 1, plusShown: false, plusFrom: GLANCE_FOLD_RANK.pr });
     expect(fit(285)).toEqual({ hoverHidden: false, folded: 0 });
-    // The issue and the age fold quietly: no "+N" takes room for them.
+    // The issue folds quietly: no "+N" takes room for it.
     expect(fit(210)).toEqual({ hoverHidden: false, folded: 1 });
+    // The pull request goes last, and leaves a "+1" in its place.
     expect(fit(205)).toEqual({ hoverHidden: false, folded: 2 });
-    // The pull request, which a ready-to-merge huddle is opened for, goes last, and leaves a "+1" in its place.
-    expect(fit(140)).toEqual({ hoverHidden: false, folded: 3 });
   });
 
   it('keeps Classic\'s "+N" for every badge: one folded below `plusFrom` takes its room too', () => {

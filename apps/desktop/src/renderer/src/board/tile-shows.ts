@@ -122,18 +122,24 @@ export function stateAge(since: string, now: number, words = false): string | un
   return `${n}${unit}`;
 }
 
+/** A tile's times in words: how long it has been in its state, its next run, and the two joined by " · ". */
+export interface TileTimes {
+  age: string | undefined;
+  nextRun: string | undefined;
+  text: string;
+}
+
 /**
- * The Simplified tile's times, in words, for the start of its grey line: how long it has been in its state ("12 min")
- * and, while its schedule is on, its next run ("next run in 2 h"), joined by " · ". Undefined when neither applies.
+ * The times of a Simplified, Porthole or Shelf tile, in words: how long it has been in its state ("12 min") and, while its
+ * schedule is on, its next run ("next run in 2 h"). Undefined when neither applies.
  */
-export function calmTimes(agent: Pick<Agent, 'state' | 'stateSince' | 'schedule'>, now: number, shows: Pick<TileShows, 'stateTime' | 'wakeInWords'>): string | undefined {
-  const parts: string[] = [];
+export function calmTimes(agent: Pick<Agent, 'state' | 'stateSince' | 'schedule'>, now: number, shows: Pick<TileShows, 'stateTime' | 'wakeInWords'>): TileTimes | undefined {
   const age = shows.stateTime && pillShowsAge(agent.state) ? stateAge(agent.stateSince, now, true) : undefined;
-  if (age !== undefined) parts.push(age);
   // An ended agent's schedule still runs: it relaunches it.
   const next = agent.schedule?.enabled === true ? agent.schedule.nextRunAt : null;
-  if (shows.wakeInWords && next !== null) parts.push(`next run ${timeToGo(new Date(next), new Date(now))}`);
-  return parts.length === 0 ? undefined : parts.join(' · ');
+  const nextRun = shows.wakeInWords && next !== null ? `next run ${timeToGo(new Date(next), new Date(now))}` : undefined;
+  if (age === undefined && nextRun === undefined) return undefined;
+  return { age, nextRun, text: [age, nextRun].filter((part) => part !== undefined).join(' · ') };
 }
 
 /**

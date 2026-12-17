@@ -8,10 +8,10 @@ import { ROW_TAB_TYPE, TabStrip, type StripTab } from '../../session/TabStrip';
 import { useNeedsYouShows } from '../../needs-you-setting';
 import { agentPill } from '../../states';
 import { EditableName, Menu, useRenaming, type MenuEntry } from '../../ui';
-import { BOARD_TAB, type PopUpRowTab, type PopUpView } from '../agent-popup';
+import { alwaysOpen, BOARD_TAB, whiteboardOfTab, type PopUpRowTab, type PopUpView } from '../agent-popup';
 import { foldRow, loneShell, rowShellIndex, shellDragOf } from '../popup-tab-row';
 import { useCharacterStyle } from '../characters';
-import { useNowForSince } from '../../inbox/use-now';
+import { useMinute } from '../../inbox/use-minute';
 import { HarnessMark } from '../HarnessMark';
 import type { BesideChoice } from '../menu-model';
 import { nameTarget } from '../rename';
@@ -21,6 +21,7 @@ import { TileCharacter } from '../TileCharacter';
 import { TileActionsContext } from '../tile';
 import { PopupPlus } from './AgentViewHeader';
 import { type PopUpMenuHooks, NO_MENU_HOOKS, TabMoreMenu, TabContextMenu } from './AgentViewMenu';
+import { WritingDot, type WhiteboardAdds } from '../../whiteboard/whiteboards';
 import { viewIcon } from './view-icon';
 
 /** The height of an agent's character on its tab, in px. */
@@ -37,9 +38,16 @@ const TAB_GUESS = 140;
 /** The room a tab's ⋯ or × takes, kept on each tab that isn't on, so the row holds still as the tab that is on moves. */
 const TabEndSlot = () => <span className="agent-popup-tab-end-slot" aria-hidden />;
 
+/** A whiteboard's tab's, which holds its dot while an agent writes on it. */
+const WhiteboardMark = ({ id }: { id: string }) => (
+  <span className="agent-popup-tab-end-slot">
+    <WritingDot ids={[id]} />
+  </span>
+);
+
 /**
- * The row of tabs: the Board, then each agent with its character, its name, "chat" on the chat's, and its status dot,
- * whose tooltip says since when, then the shown agent's shells. The tab that is on ends in ⋯ (its agent's menu, which a
+ * The row of tabs: the Board, then each agent with its character, its name, "chat" on the chat's, and a tooltip
+ * with its status and since when, then the shown agent's shells. The tab that is on ends in ⋯ (its agent's menu, which a
  * right-click on any agent's tab opens too) or, on a view or a shell, ×. The views and agents drag along it into any
  * order. What doesn't fit folds into "+n ▾", from the right, the tabs that ask last and never the tab that is on; + ends the
  * row: a new shell, the views to open, and Open beside….
@@ -52,6 +60,7 @@ export function AgentViewTabs({
   nodeId,
   views,
   open,
+  whiteboards,
   ownLabel,
   paneRow,
   menuOf = NO_MENU_HOOKS,
@@ -91,6 +100,8 @@ export function AgentViewTabs({
   /** The views it has, which + offers: opening one, or going to its tab when it is open (`open`). */
   views: readonly PopUpView[];
   open: readonly string[];
+  /** What its + offers for a huddle's whiteboards. */
+  whiteboards?: WhiteboardAdds | undefined;
   /** What one agent alone calls its own tab ("Chat" or "Terminal"), with no ⋯ of its own: its header's is the same menu. */
   ownLabel?: string | undefined;
   /** What the row is, as a screen reader says it. */
@@ -103,18 +114,22 @@ export function AgentViewTabs({
 }) {
   const shows = useNeedsYouShows();
   const style = useCharacterStyle();
+  // For the day a tab's tooltip says its status is since.
+  const now = useMinute().getTime();
   const tabs: StripTab[] = row.map(({ key, agent, view, chat: isChat, helper, kept }) => {
-    if (agent === undefined)
+    if (agent === undefined) {
+      const whiteboard = whiteboardOfTab(key);
       return {
         id: key,
         label: view?.label ?? key,
         icon: viewIcon(view?.key ?? BOARD_TAB),
-        // A huddle's Board stays: its helpers are opened from it.
-        closable: key === active && key !== BOARD_TAB,
+        // A huddle's Board stays, as its helpers are opened from it, and so do its whiteboards.
+        closable: key === active && !alwaysOpen(key),
         closeHint: `Close ${view?.label ?? key}`,
         // Its slot exactly while no × is drawn.
-        ...(key === active && key !== BOARD_TAB ? {} : { mark: <TabEndSlot /> }),
+        ...(whiteboard !== undefined ? { mark: <WhiteboardMark id={whiteboard} /> } : key === active && !alwaysOpen(key) ? {} : { mark: <TabEndSlot /> }),
       };
+    }
     // Its own tab is named for its view, under one agent alone and in a huddle's row; a helper's keeps its name.
     if (ownLabel !== undefined && !helper)
       return { id: key, label: ownLabel, icon: ownLabel === 'Chat' ? <MessageSquare /> : <SquareTerminal />, title: agent.name, closable: false, closeHint: '' };
@@ -123,6 +138,7 @@ export function AgentViewTabs({
     return {
       id: key,
       label: agent.name,
+      title: `${agent.name}: ${HUMAN_STATUS_LABELS[status]} ${sinceLabel(agent.stateSince, now)}`,
       beside: side !== undefined,
       // A huddle's helper, opened from its Board, closes again with × while it is on; one kept in the row has none.
       closable: helper && kept !== true && key === active,
@@ -136,7 +152,6 @@ export function AgentViewTabs({
       ...(side !== undefined ? { pill: side } : isChat ? { pill: 'chat' } : {}),
       mark: (
         <>
-          <TabDot status={status} since={agent.stateSince} />
           {key === active || side !== undefined ? <TabMoreMenu agent={agent} nodeId={nodeId} menu={menuOf(agent)} /> : <TabEndSlot />}
           {/* A helper's × slot while it is off, so turning it on moves no tab. */}
           {helper && kept !== true && key !== active ? <TabEndSlot /> : null}
@@ -228,7 +243,7 @@ export function AgentViewTabs({
                 </button>
               </Menu>
             )}
-            <PopupPlus paneRow={paneRow} views={views} open={open} beside={beside} onSelect={onSelect} />
+            <PopupPlus paneRow={paneRow} views={views} open={open} whiteboards={whiteboards} beside={beside} onSelect={onSelect} />
           </span>
         }
       />
@@ -274,12 +289,6 @@ function useFold(row: RefObject<HTMLElement | null>, tabs: readonly StripTab[], 
     if (next.folded.join('\n') !== fold.folded.join('\n') || next.asking !== fold.asking) setFold({ folded: next.folded, asking: next.asking });
   });
   return fold;
-}
-
-/** A tab's status dot; its tooltip says since when, kept current as the time goes by. */
-function TabDot({ status, since }: { status: keyof typeof HUMAN_STATUS_LABELS; since: string }) {
-  const now = useNowForSince(since);
-  return <span className="agent-popup-tab-dot" data-testid="agent-popup-tab-dot" data-status={status} title={`${HUMAN_STATUS_LABELS[status]} ${sinceLabel(since, now)}`} />;
 }
 
 /** An agent's name, in place of its tab's label while it is renamed from its menu; `onDone` once the field closes. */

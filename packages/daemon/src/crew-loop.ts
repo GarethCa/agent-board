@@ -1957,7 +1957,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
         delete run.held;
         if (held !== undefined) {
           if (run.conflicts?.[held.to] !== undefined) run.conflicts[held.to] = 1;
-          // At its loop gate's limit, the try is one more round of it: else it would stop again at once.
+          // At its loop gate's limit, the try is another round of it: else it would stop again at once.
           const head = plan.heads(held.to)[0];
           const state = head === undefined ? undefined : run.gates[head];
           if (state !== undefined && state.limit !== null && state.round >= state.limit) state.limit = state.round + 1;
@@ -2429,7 +2429,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
               ask(crew.id, { kind: 'more' });
             } else {
               throw invalidParams(
-                `crew:${crew.id} ${crew.stopped === null ? 'is still running' : `stopped ${crew.stopped}`}: crew round gives one more round to a crew stopped at its round limit, or starts again a round that failed to start`,
+                `crew:${crew.id} ${crew.stopped === null ? 'is still running' : `stopped ${crew.stopped}`}: crew round gives another round to a crew stopped at its round limit, or starts again a round that failed to start`,
               );
             }
             await move(crew.id);

@@ -1,5 +1,5 @@
 import { memo, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type Ref } from 'react';
-import { NodeResizer, NodeToolbar, Position, useReactFlow, useStore, type NodeProps } from '@xyflow/react';
+import { NodeToolbar, Position, useReactFlow, useStore, type NodeProps } from '@xyflow/react';
 import { MAX_AGENT_NOTE_HEIGHT, MAX_STICKY_TEXT, MAX_AGENT_NOTE_SIZE, MIN_AGENT_NOTE_SIZE, type BoardItem } from '@agent-board/daemon/protocol';
 import { Trash2 } from 'lucide-react';
 import { useBoardCommands } from '../commands';
@@ -7,6 +7,7 @@ import { HarnessMark } from '../HarnessMark';
 import { tileNodeId } from '../tiles';
 import { IconButton, Kbd } from '../../ui';
 import { HARNESSES } from '../../harness';
+import { ItemResizer } from './ItemHandles';
 import { acceptLabel, agentNoteData, agentNoteFooter, lineBudget, noteStamp, noteStampFull } from './agent-note';
 import { useMinute } from '../../inbox/use-minute';
 import { useSuggestionActions } from '../ask/SuggestionGhosts';
@@ -180,7 +181,7 @@ export const AgentNoteNode = memo(function AgentNoteNode({ id, data, selected: p
         )
       }
     >
-      <NodeResizer
+      <ItemResizer
         isVisible={selected && !editing}
         color="var(--sticky-resizer)"
         minWidth={MIN_AGENT_NOTE_SIZE.width}

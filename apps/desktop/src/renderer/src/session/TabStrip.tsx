@@ -18,7 +18,7 @@ export interface StripTab {
   dot?: AttachState | ShellState | GateDot;
   /** An icon in place of its dot, for a tab that shows no session: a pull request's. */
   icon?: ReactNode;
-  /** What its tooltip names it, where its label alone may not tell it apart: a pull request's `owner/repo#N`. */
+  /** What its tooltip says, where its label alone doesn't say it: a pull request's `owner/repo#N`, an agent's status and since when. */
   title?: string;
   /** A tab can be closed (its ×, a middle-click, ⌘W): every one but an agent's own. */
   closable: boolean;
@@ -30,7 +30,7 @@ export interface StripTab {
   pill?: string;
   /** On as well as the tab that is, in the other pane of a split. */
   beside?: boolean;
-  /** What ends it, after its label: an agent's status dot, with a tooltip of its own. */
+  /** What ends it, after its label: an agent's ⋯, or a whiteboard's mark. */
   mark?: ReactNode;
   /** Whether its agent asks for the user, which colours it as an ask. */
   ask?: boolean;
@@ -68,7 +68,7 @@ interface TabStripProps {
    * out of the strip or along it (where `drop` takes it): an agent view's row has all three, its shells dragging so.
    */
   reorder?(id: string, index: number): void;
-  /** The tab the user came from, underlined so one click (or ⌘[) goes back to it. */
+  /** The tab the user came from, marked with a quiet line so one click (or ⌘[) goes back to it. */
   from?: string | undefined;
   /** What a right-click on a tab opens at the pointer, its menu; undefined for a tab with none, and where tabs have none. */
   onContextMenu?(id: string, at: { x: number; y: number }): boolean;

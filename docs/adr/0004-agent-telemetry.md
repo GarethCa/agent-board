@@ -28,7 +28,7 @@ Its final message is not handed on, as no hook carried it. A hook or output whil
   - **Forwarder.** Codex has no `http` hook type, so the hook is a forwarder that reads the payload on stdin and POSTs it to the daemon.
   - **Stable launcher.** The command is a shim the daemon (re)writes at `~/.agent-board/bin/agent-board-hook`, which execs whatever app binary is current. The command string never changes across app moves and updates. That matters because Codex's hook trust hash covers the command string (see Trust). Only the installed app writes the shim there. A dev build, a test or any daemon that honours test overrides writes it in its own data dir (`<dataDir>/bin/agent-board-hook`) unless told otherwise, so it never points the live board's hooks at a build that may be removed; its Codex agents trust that path's command string instead. Nor does such a build turn the global hooks on or off in the user's own `~/.claude/settings.json` and `~/.codex/hooks.json`: it refuses, because those would then name its data dir, which the installed app never rewrites.
   - **Tile identity.** The tile id and daemon token travel in `AGENT_BOARD_*` env vars on the `codex` process. Hooks inherit them; the `exclude` policy hides the hook URL and token (`AGENT_BOARD_HOOK_*`) from the model's shell commands (both verified). The board env, a separate board token among it, is meant for the model (ADR-0010). Treat the token as readable by the agent anyway (e.g. via the parent process's env): per ADR-0002 it can only forge events for its own tile.
-  - **Timeouts.** `T` = 600 for `PermissionRequest` (the forwarder may hold it open for an inbox answer; see State mapping), 3 for `SessionEnd`/`Interrupt` (Codex's cap), and 5 for the rest. The forwarder never blocks on any other event, and exits at once with no output if the daemon is unreachable. The `T` values are part of the trusted hook definition, so changing them means re-trusting.
+  - **Timeouts.** `T` = 86,410 for `PermissionRequest`, a day and 10 s (the forwarder holds it open until the user answers; see "Codex's prompts held until answered"; it was 600 before), 3 for `SessionEnd`/`Interrupt` (Codex's cap), and 5 for the rest. The forwarder never blocks on any other event, and exits at once with no output if the daemon is unreachable. The `T` values are part of the trusted hook definition, so changing them means re-trusting.
 - **Trust (decided by the maintainer).** Codex runs non-managed hooks only once they're trusted.
   - **Default: bypass flag.** The app launches every Codex agent it spawns with `--dangerously-bypass-hook-trust`. Accepted trade-off: for that session the flag also skips review for every *other* enabled hook (user, plugin, project). The first time a Codex agent is spawned, the app shows a one-time notice explaining the flag and the opt-out.
   - **Opt-out: trust once.** A per-zone setting drops the flag. Codex then shows its "Hooks need review" modal in the tile's terminal on the first launch; after "Trust all" our hooks run in every later session with no prompt (verified). That relies on the stable command string above.
@@ -39,7 +39,7 @@ Its final message is not handed on, as no hook carried it. A hook or output whil
 - **Folder trust is separate.** The first TUI session in a git repo the user has never trusted in Codex shows a blocking "Trust this folder?" screen in the tile's terminal. `-c projects.…trust_level` can't suppress it. Worktrees (ADR-0007) inherit their main repo's trust, so the user answers at most once per repo, and Codex writes the answer to its own config.
 - **State mapping** (matching the Claude mapping above):
   - `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse` → running/thinking.
-  - `PermissionRequest` → needs-permission. Verified: a hook that blocks (15s tested, `timeout=600`) and then returns `hookSpecificOutput.decision.behavior` allow or deny is honoured, and the TUI shows "Running hook" instead of its own prompt. So the inbox *can* answer, by holding the request open, but then the user can't answer in the terminal. A later decision settles whether to hold, or to return no decision at once so the TUI prompts. Not verified: the maximum timeout and what happens on timeout. The state leaves needs-permission on the next `PostToolUse`, `Stop` or `Interrupt` (a denied call gets no `PostToolUse`).
+  - `PermissionRequest` → needs-permission. Verified: a hook that blocks (15s tested, `timeout=600`) and then returns `hookSpecificOutput.decision.behavior` allow or deny is honoured, and the TUI shows "Running hook" instead of its own prompt. So the inbox *can* answer, by holding the request open, but then the user can't answer in the terminal. A later decision settles whether to hold, or to return no decision at once so the TUI prompts. Read from Codex's source since: there is no maximum, and a timeout gives no decision ("Codex's prompts held until answered"). The state leaves needs-permission on the next `PostToolUse`, `Stop` or `Interrupt` (a denied call gets no `PostToolUse`).
   - `Stop` → idle/done, with `last_assistant_message` as the edge payload.
   - `Interrupt` → idle (no `Stop` follows).
   - `PreCompact` → running; `PostCompact` → idle when `trigger` is `manual` (no `Stop` follows `/compact`), and stays running when `auto` (mid-turn).
@@ -215,7 +215,7 @@ PTY.
   - Codex's `Interrupt` also settles a prompt, since it ends a turn with no `Stop`.
   - The hold is verified for Codex (a blocking hook's decision is honoured and the TUI shows "Running hook"),
     so its terminal is blocked while a prompt is held. This is the same case as the fake claude, with the same 20 s
-    cap.
+    cap. Superseded by "Codex's prompts held until answered" below: it is held until the user answers.
 - **Allowing for the session.** A request from Claude carries `permission_suggestions`, the rules its menu's "don't ask
   again" would add. An allow with `scope: 'session'` (`agent.decidePermission`) replies with them as the decision's
   `updatedPermissions`, each with its `destination` set to `session`, so the grant ends with the run and nothing is written
@@ -597,7 +597,7 @@ PTY.
   answer in the terminal settles it by the rules above, which releases the hook: its `PostToolUse`, its
   `PostToolUseFailure` (now subscribed: a call that ran and failed fires no `PostToolUse`), or the turn ending.
 - Codex and Claude subagents keep the short hold (`DEFAULT_PERMISSION_HOLD_MS`, `--permission-hold-ms`), as their
-  terminals show nothing until it lapses.
+  terminals show nothing until it lapses. Codex no longer does (next section).
 - The inbox and the pane show no countdown for such a prompt (the pane says "Its terminal asks too"), and the session
   window's held notice leaves it out, as its terminal is asking.
 - External sessions never hold (their hooks only report), so none of their prompts is marked so.
@@ -619,14 +619,54 @@ PTY.
   request Claude sends with no suggestions for another reason (a call a mod judged, say) is no longer answerable from
   the inbox, only in the terminal.
 
+**Codex's prompts held until answered**, as built (`permissions.ts`, `hook-states.ts`, `hook-forwarder.ts`,
+`codex-reviewer.ts`):
+
+- **Why.** 20 s is too short for a user who is away: the card left Needs you, and only the terminal could answer. Codex's
+  terminal can't ask at the same time, so there are two ways out: hold the hook for longer and say so, or let it go and
+  press keys in Codex's own approval box from the card. The first is built, as it reads no screen.
+- **Codex puts no limit on it.** Read from Codex's source (`openai/codex`, tags `rust-v0.162.0` and `rust-v0.178.0`), no
+  CLI run and no tokens spent:
+  - `codex-rs/hooks/src/engine/discovery.rs`, `normalize_command_hook`: a hook's `timeout` is in whole seconds, 600 when
+    left out, at least 1. Only `SessionEnd` and `Interrupt` are capped, at 3. `PermissionRequest` has no maximum.
+  - `codex-rs/hooks/src/engine/command_runner.rs`: past its timeout the hook and its children are killed.
+  - `codex-rs/hooks/src/events/permission_request.rs`: a hook that timed out, failed, or printed nothing gives no
+    decision. `codex-rs/core/src/tools/approvals.rs` then asks the user in the terminal. None of them allows.
+- **The hold.** A Codex agent's request, its subagents' too, is held for `ASKING_PERMISSION_HOLD_MS`, the day Claude's own
+  is, and its prompt is marked `untilAnswered`. The hook's timeout is that plus 10 s, so the daemon's cap ends first. The
+  forwarder makes its request with `node:http`: `fetch` gives up on an answer after five minutes.
+- **The user is told, as the terminal shows nothing.** The tile and the line over the agent's terminal or chat say it waits
+  for an answer in Needs you. Both the line and the card have **Answer in the terminal** (Review… on a destructive call),
+  which lets go of the hook (`agent.releasePermission`), so Codex asks there. The card has no countdown.
+- **Nothing is allowed but by a click on Allow.** Each of these ends the hold with no decision, so Codex asks in its
+  terminal: the cap, a daemon that stops or restarts, a lost connection, a reply cut short. A second answer to a card is
+  refused. A closed app changes nothing: the daemon keeps the hold, and the card is there when the app opens.
+- **Where Codex reviews for itself, the hold stays short.** With `approvals_reviewer` set to `auto_review` (or its older
+  name, `guardian_subagent`), a request no hook decides goes to Codex's own reviewer, not to the user. A hold of a day
+  would stall an agent that needed nobody, so it keeps 20 s, and then Codex's reviewer decides, as the user set it up to.
+  The hook doesn't say who reviews, so the daemon reads it from the latest `turn_context` of the agent's rollout. One
+  that can't be read gets the long hold. A reviewer set for one app's tools alone isn't seen.
+- **Trust.** The timeout is part of the hook definition Codex's trust covers, so a user who trusts hooks once, without the
+  bypass flag, is asked to review them once more.
+- An agent started before this keeps its 600 s timeout: Codex then kills the hook, the hold ends, and Codex asks in its
+  terminal, until the agent is restarted.
+
 **Reasoning effort**, as built (`packages/daemon/src/agent-spawns.ts` `launch` and `codexLaunch`, `agents.ts`
 `setEffort`, `deliveries.ts` `typeCommand`):
 
 - **At launch.** Checked against each CLI's own `--help` and bundle, no tokens spent (Claude Code 2.1.317, codex-cli
   0.162.0-alpha.17.2). Claude takes `--effort low|medium|high|xhigh|max`. Codex has no flag: it takes
-  `-c model_reasoning_effort="<level>"` (`minimal|low|medium|high|xhigh`, no `max`). The board offers `low` to `max`,
-  refuses `max` for Codex rather than passing it, and leaves Codex's `minimal` out. The level is the agent's column
-  `effort`, so every launch, a restart or a resume included, passes it again.
+  `-c model_reasoning_effort="<level>"`, and its levels depend on the model: `low` to `max` on some, `ultra` too on
+  others. The level is the agent's column `effort`, so every launch, a restart or a resume included, passes it again.
+- **Which models, and which levels.** Codex keeps the list behind its own model picker in `~/.codex/models_cache.json`
+  (`CODEX_HOME` moves it). The daemon reads it (`codex-models.ts`, served as `harness.models`) and the app, the CLI and
+  the MCP tools all offer what it says: the models marked `list`, in Codex's order, each with its own levels out of the
+  board's `low` to `ultra`. A model typed by name, or none, takes the levels every listed model takes. A level the model
+  doesn't take is refused where one is asked for; one that comes from Settings, a prefab or the huddle's
+  chat a builder is started for is lowered to the highest the model does take. The file is Codex's, not an interface it promises, so a missing, broken, huge or oddly shaped one
+  gives a fixed list (`gpt-5-codex` and `gpt-5`, `low` to `xhigh`) and never an error; one caught half-written leaves
+  the list as last read. Claude Code keeps no such list:
+  its models and levels are fixed.
 - **Live, Claude only.** Claude Code's `/effort <level>` sets it at its prompt. The ⋯ menu's Reasoning types exactly
   that, as the user would, and presses Enter once: only between turns, at a prompt holding nothing (no unsent message,
   nothing the user typed, no question or permission prompt up), after whatever else is being typed at the agent. One

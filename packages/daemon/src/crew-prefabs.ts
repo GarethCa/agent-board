@@ -26,8 +26,7 @@ import {
   MAX_ROLE_TEMPLATE_LENGTH,
   MODEL_NAME,
   DEFAULT_PREFAB_ROUND_LIMIT,
-  EFFORTS,
-  effortRefusal,
+  possibleEfforts,
   PREFAB_STARTS,
   PREFAB_SUBAGENT_MODELS,
   REVIEWER_ROLES,
@@ -270,9 +269,8 @@ function readMember(value: unknown, index: number, version: number): PrefabMembe
     named = parsed.name;
   }
   const harness = choice(fields, 'harness', `${what}'s harness`, HARNESSES, 'claude');
-  const effort = fields.effort === undefined || fields.effort === null ? null : choice(fields, 'effort', `${what}'s reasoning effort`, EFFORTS);
-  const refused = effort === null ? undefined : effortRefusal(harness, effort);
-  if (refused !== undefined) throw invalidParams(`${what}: ${refused}`);
+  // Any its harness may take: Codex's models change, and a saved prefab stays good. Its start lowers one its model doesn't take.
+  const effort = fields.effort === undefined || fields.effort === null ? null : choice(fields, 'effort', `${what}'s reasoning effort`, possibleEfforts(harness));
   let template: string | null = null;
   if (fields.template !== undefined && fields.template !== null) {
     if (named === null) throw invalidParams(`${what}: only a named role carries a template of its own; a built-in role's is each zone's`);
@@ -289,7 +287,7 @@ function readMember(value: unknown, index: number, version: number): PrefabMembe
   const twice = checks.find((each, n) => checks.findIndex((other) => other.name.toLowerCase() === each.name.toLowerCase()) !== n);
   if (twice !== undefined) throw invalidParams(`${what} has two subagents named ${twice.name}`);
   const model = optionalLine(fields, 'model', `${what}'s model`, 64);
-  if (model !== null && !MODEL_NAME.test(model)) throw invalidParams(`${what}'s model is a model's name, such as opus or gpt-5-codex`);
+  if (model !== null && !MODEL_NAME.test(model)) throw invalidParams(`${what}'s model is a model's name, such as opus`);
   const read: PrefabMember = {
     id,
     role,

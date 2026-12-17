@@ -146,6 +146,8 @@ for (const { theme, suffix } of THEMES) {
         })
         .toBe(true);
       await pinRandomText(window);
+      // Off the header, which shows the chat's Expand all while the pointer is on it.
+      await window.mouse.move(2, 2);
       const restorePointer = await ignorePointer(window);
       await settle(window);
       await expect.soft(window.locator('.board')).toHaveScreenshot(`simplified-expanded-tile${suffix}.png`, { ...SHOT, mask: [screen(window)] });

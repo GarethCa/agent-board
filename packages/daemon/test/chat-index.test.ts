@@ -1,7 +1,8 @@
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { createChatIndex, ftsQuery, messageOf, snippetOf, type ChatIndex } from '../src/chat-index.ts';
 
 const VERSION = '2.1.296';
@@ -278,8 +279,43 @@ describe('searching', () => {
 });
 
 describe('speed', () => {
-  test('a search stays quick in an index the size of a busy board, for a word nearly every message holds too', async () => {
-    // Words as prose has them: a few very common, most rare (Zipf). 40 sessions of 1,500 messages, about 17 MB.
+  // Typing waits on a search. What it asks of the database is counted, not timed: a time says how busy the computer is.
+  test('a search goes through its matches once, and reads the words of only the messages it shows', async () => {
+    const asked: { sql: string; plan: string[]; idsOnly: boolean; rows: number }[] = [];
+    const prepare = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql) {
+      const statement = prepare.call(this, sql);
+      const ask = () => {
+        const plan = (prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((step) => step.detail);
+        const entry = { sql, plan, idsOnly: statement.columns().every(({ column }) => column === 'rowid'), rows: 0 };
+        asked.push(entry);
+        return entry;
+      };
+      const methods = statement as unknown as Record<'all' | 'get' | 'run' | 'iterate', (...values: SQLInputValue[]) => unknown>;
+      for (const name of ['all', 'get', 'run'] as const) {
+        const real = methods[name].bind(statement);
+        methods[name] = (...values) => {
+          const entry = ask();
+          const result = real(...values);
+          entry.rows = Array.isArray(result) ? result.length : 1;
+          return result;
+        };
+      }
+      const iterate = methods.iterate.bind(statement);
+      methods.iterate = function* (...values) {
+        const entry = ask();
+        for (const row of iterate(...values) as Iterable<unknown>) {
+          entry.rows++;
+          yield row;
+        }
+      };
+      return statement;
+    });
+    onTestFinished(() => spy.mockRestore());
+    const busy = createChatIndex({ path: join(dir, 'busy.db'), log: (line) => logged.push(line) });
+    onTestFinished(() => busy.close());
+
+    // Words as prose has them: a few very common, most rare (Zipf). 40 sessions of 100 messages.
     const vocabulary = ['the', 'gate', 'retry', 'spotlight', ...Array.from({ length: 4000 }, (_, n) => `w${n.toString(36)}x`)];
     let seed = 7;
     const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
@@ -287,19 +323,26 @@ describe('speed', () => {
     const sentence = () => Array.from({ length: 45 }, word).join(' ');
     for (let session = 0; session < 40; session++) {
       const path = join(dir, `s${session}.jsonl`);
-      writeFileSync(path, lines(...Array.from({ length: 1500 }, () => user(sentence()))));
-      await index.catchUp(`s${session}`, 'claude', path);
+      writeFileSync(path, lines(...Array.from({ length: 100 }, () => user(sentence()))));
+      await busy.catchUp(`s${session}`, 'claude', path);
     }
-    const queries = ['the', 'gat', 'gate', 'gate r', 'gate ret', 'spotl', 'w1x', 'w1x w2x'];
-    for (const query of queries) index.search(query);
-    const times = queries.map((query) => {
-      const started = performance.now();
-      index.search(query);
-      return performance.now() - started;
-    });
-    expect(index.search('the').sessions.length).toBe(40);
-    // Typing waits on it: the slowest query too, not just most of them.
-    expect(times.sort((a, b) => a - b)[Math.floor(times.length / 2)]).toBeLessThan(50);
-    expect(Math.max(...times)).toBeLessThan(100);
-  }, 120_000);
+    const shown = 40 * 10;
+    for (const query of ['the', 'gat', 'gate', 'gate r', 'gate ret', 'spotl', 'w1x', 'w1x w2x']) {
+      asked.length = 0;
+      const { sessions } = busy.search(query);
+      expect(sessions.length, query).toBeGreaterThan(0);
+      // As many statements for 40 sessions as for one: none for each session or each hit.
+      expect(asked.length, query).toBeLessThanOrEqual(5);
+      // A match held to some rows as well ("=" or "><" beside the "M" of MATCH) finds the query's place again for each.
+      expect(asked.flatMap(({ plan }) => plan).filter((step) => /VIRTUAL TABLE INDEX \d+:(?=.*M)(?=.*[=<>])/.test(step)), query).toEqual([]);
+      // Every match is gone through for its id alone.
+      for (const { sql, rows } of asked.filter(({ idsOnly }) => !idsOnly)) expect(rows, `${query}: ${sql}`).toBeLessThanOrEqual(shown);
+      // One statement looks for the words, and its plan reads as the check above takes it to.
+      const matching = asked.filter(({ sql }) => /\bchat_text MATCH/.test(sql));
+      expect(matching.map(({ sql, idsOnly }) => idsOnly && sql.startsWith('SELECT')), query).toEqual([true]);
+      expect(matching[0]!.plan.join(), query).toMatch(/VIRTUAL TABLE INDEX \d+:.*M/);
+      // With far more matches than it shows, so reading the words of them all would be seen.
+      if (query === 'the') expect(Math.max(...asked.map(({ rows }) => rows))).toBeGreaterThan(shown * 5);
+    }
+  });
 });

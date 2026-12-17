@@ -28,7 +28,7 @@ test('the Reasoning chip with a level picked, and a running agent’s Reasoning 
     const form = window.getByRole('dialog', { name: 'New agent' });
     await expect(form.getByRole('button', { name: 'Reasoning: Default' })).toHaveText('Reasoning');
     await pickInChip(form, 'Reasoning', 'High');
-    await expect(form.getByRole('button', { name: 'Reasoning: High' })).toHaveText('High reasoning');
+    await expect(form.getByRole('button', { name: 'Reasoning: High' })).toHaveText('High');
     let restorePointer = await ignorePointer(window);
     await settle(window);
     await expect.soft(form).toHaveScreenshot('new-agent-reasoning.png', SHOT);

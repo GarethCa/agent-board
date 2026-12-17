@@ -88,7 +88,10 @@ function ZonePicture() {
   return (
     <>
       <span className="pic-zone-outline" />
-      <span className="pic-zone-tab">New zone</span>
+      <span className="pic-zone-tab">
+        <span className="zone-tab-dot" />
+        New zone
+      </span>
       <span className="onboarding-mini pic-zone-menu">
         <span className="pic-zone-row" data-on>
           Repo…
@@ -104,7 +107,10 @@ function SamplePicture() {
   return (
     <>
       <span className="onboarding-mini-zone pic-sample-zone" />
-      <span className="pic-sample-tab">sample-repo</span>
+      <span className="pic-sample-tab">
+        <span className="zone-tab-dot" />
+        sample-repo
+      </span>
       <span className="onboarding-mini-zone pic-sample-zone-b" />
       <span className="onboarding-mini pic-sample-a">
         <span className="onboarding-mini-bar" />

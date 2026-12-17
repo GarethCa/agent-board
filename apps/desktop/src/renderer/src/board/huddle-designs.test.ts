@@ -55,10 +55,11 @@ describe.each(DESIGNS.slice(1))('a huddle’s band in %s', (_, Tile) => {
     expect(html).toMatch(/data-folded-chip=""[^>]*aria-label="1 more: #647 [^"]*: open, /);
   });
 
-  it('folds its age even where it shares its cell with Merge, so the "+1" never squeezes it to a stub', () => {
+  it('never folds its age, which shares its cell with Merge: the chips fold around it', () => {
     const html = draw(Tile, HUDDLES['ready-to-merge']!);
     expect(act(html)).toBe('Merge');
-    expect(html).toMatch(/class="(porthole|shelf-tile)-corner" data-fold-rank="1"/);
+    expect(html).toMatch(/class="(porthole|shelf-tile)-corner">/);
+    expect(html).toMatch(/class="glance-age">[^<]+</);
   });
 
   it('keeps its corner whole while selected shows Merge in it, so the band folds the rest around Merge’s full width', () => {

@@ -24,6 +24,8 @@ import { prefabDraftOfLink } from '@agent-board/daemon/protocol';
 import type { Nodes as MdastNodes, PhrasingContent, Root as MdastRoot } from 'mdast';
 import { remarkFindings } from '../doc/remark-findings';
 import { FindingsTools } from '../doc/FindingsTools';
+import { ChatCode } from './ChatCode';
+import { ChatTable } from './ChatTable';
 
 /**
  * The languages a code block is highlighted in: what agents mostly write here, bundled with the app (each grammar is a
@@ -58,10 +60,11 @@ function languageOf(code: Element): string | undefined {
 interface MarkdownProps {
   text: string;
   /**
-   * `chat` (the default) is a message's density. `read` is a document's: headings get ids and findings fold (see
+   * `chat` (the default) is a message's density. `message` is an agent's message in a conversation: the same, with tables
+   * that sort and copy and code blocks that name their language and copy. `read` is a document's: headings get ids and findings fold (see
    * remarkFindings), styled as `.doc-read`. `card` is the reading styles alone, for text lifted from a document.
    */
-  variant?: 'chat' | 'read' | 'card';
+  variant?: 'chat' | 'message' | 'read' | 'card';
   /** Opens an https link in the OS browser. */
   onOpenLink(url: string): void;
 }
@@ -78,13 +81,13 @@ export const Markdown = memo(function Markdown({ text, onOpenLink, variant = 'ch
   // refold) every finding whenever the text changed.
   return (
     <OpenLink.Provider value={onOpenLink}>
-      <div className={variant === 'chat' ? 'chat-md' : variant === 'read' ? 'doc-read' : 'doc-read doc-read-card'}>
+      <div className={variant === 'chat' ? 'chat-md' : variant === 'message' ? 'chat-md chat-words' : variant === 'read' ? 'doc-read' : 'doc-read doc-read-card'}>
         <ReactMarkdown
           remarkPlugins={variant === 'read' ? READ_PLUGINS : CHAT_PLUGINS}
           rehypePlugins={[rehypeHighlight]}
           skipHtml
           urlTransform={keepDraftLinks}
-          components={variant === 'read' ? READ_COMPONENTS : CHAT_COMPONENTS}
+          components={variant === 'read' ? READ_COMPONENTS : variant === 'message' ? MESSAGE_COMPONENTS : CHAT_COMPONENTS}
         >
           {text}
         </ReactMarkdown>
@@ -102,6 +105,12 @@ const CHAT_COMPONENTS: Components = {
   pre: ({ children }) => <pre className="chat-md-code">{children}</pre>,
   // A task list's boxes show what is done; they aren't for ticking here.
   input: ({ type, checked }) => (type === 'checkbox' ? <input type="checkbox" disabled checked={checked} /> : null),
+};
+
+const MESSAGE_COMPONENTS: Components = {
+  ...CHAT_COMPONENTS,
+  pre: ({ node, children }) => <ChatCode node={node}>{children}</ChatCode>,
+  table: ({ children }) => <ChatTable>{children}</ChatTable>,
 };
 
 const READ_COMPONENTS: Components = {

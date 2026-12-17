@@ -255,15 +255,15 @@ describe('inTopRow', () => {
 });
 
 describe('rowItemsOf', () => {
-  it("lists a zone's row items in the order they were made, then by id", () => {
+  it("lists a zone's row items in the order they were made, two of the same millisecond by z, not by their random ids", () => {
     const items = [
-      item({ id: 'late', createdAt: '2026-12-01T12:00:00.000Z' }),
-      item({ id: 'b', createdAt: '2026-12-01T10:00:00.000Z' }),
-      item({ id: 'a', createdAt: '2026-12-01T10:00:00.000Z' }),
+      item({ id: 'late', z: 3, createdAt: '2026-12-01T12:00:00.000Z' }),
+      item({ id: 'a-second', z: 2, createdAt: '2026-12-01T10:00:00.000Z' }),
+      item({ id: 'b-first', z: 1, createdAt: '2026-12-01T10:00:00.000Z' }),
       item({ id: 'other-zone', zoneId: 'y' }),
       item({ id: 'note', kind: 'sticky' }),
     ];
-    expect(rowItemsOf(ZONE, items).map((each) => each.id)).toEqual(['a', 'b', 'late']);
+    expect(rowItemsOf(ZONE, items).map((each) => each.id)).toEqual(['b-first', 'a-second', 'late']);
   });
 
   it('takes the ones dragged out of the row back for a Tidy', () => {

@@ -33,6 +33,18 @@ describe('scrollIntoTrack', () => {
     expect(track.scrollLeft).toBe(250);
   });
 
+  it('keeps the child clear of both edges, where they fade', () => {
+    const before = placed({ width: 300, scrollLeft: 120, left: 10, right: 32 });
+    scrollIntoTrack(before.track, before.child, 24);
+    expect(before.track.scrollLeft).toBe(106);
+    const after = placed({ width: 300, scrollLeft: 120, left: 270, right: 292 });
+    scrollIntoTrack(after.track, after.child, 24);
+    expect(after.track.scrollLeft).toBe(136);
+    const clear = placed({ width: 300, scrollLeft: 120, left: 24, right: 276 });
+    scrollIntoTrack(clear.track, clear.child, 24);
+    expect(clear.track.scrollLeft).toBe(120);
+  });
+
   it('does nothing without a child', () => {
     const { track } = placed({ width: 300, scrollLeft: 40, left: 0, right: 0 });
     scrollIntoTrack(track, undefined);

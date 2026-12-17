@@ -1,0 +1,187 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, test } from 'vitest';
+import { AskedCall, ChatAsksBelow, ChatDoing, ChatPrompt, ChatStateLine } from './ChatLive';
+import { TimelineLive } from './TimelineRail';
+import { ChatStream, thoughtFor } from './ChatStream';
+import { chatItems, type ToolCall } from './chat';
+import { ChatSettingContext, type ChatSetting } from './chat-parts';
+import type { LiveState } from './chat-live';
+import { CHAT_STYLES } from './chat-style';
+import { galleryAgent } from '../board/TileGallery';
+
+const AT = '2026-10-10T10:00:00.000Z';
+const DONE = '2026-10-10T10:00:04.000Z';
+
+const call = (id: string, name: string, input: Record<string, unknown>, result?: Partial<NonNullable<ToolCall['result']>>): ToolCall => ({
+  kind: 'call',
+  id,
+  name,
+  input,
+  at: AT,
+  ...(result === undefined ? {} : { result: { output: 'ok', isError: false, at: DONE, ...result } }),
+}) as ToolCall;
+
+const setting = (over: Partial<ChatSetting> = {}): ChatSetting => ({ style: 'column', harness: 'claude', sessionId: 's', onOpenLink: () => {}, atWork: false, ...over });
+const render = (node: ReturnType<typeof createElement>, over: Partial<ChatSetting> = {}) =>
+  renderToStaticMarkup(createElement(ChatSettingContext.Provider, { value: setting(over) }, node));
+const stream = (rows: ToolCall[], over: Partial<ChatSetting> = {}) => render(createElement(ChatStream, { items: [{ kind: 'tools', key: 'run', rows }] }), over);
+
+const passing = call('a', 'Bash', { command: 'pnpm test' }, {});
+const failing = call('b', 'Bash', { command: 'pnpm lint' }, { output: 'Exit code 1\nno-unused-vars', isError: true });
+
+describe('a run of calls', () => {
+  for (const style of CHAT_STYLES) {
+    test(`as ${style}: is one closed line that names its failure`, () => {
+      const html = stream([passing, failing], { style });
+      expect(html.match(/aria-expanded="false"/g)).toHaveLength(1);
+      expect(html).toContain('1 failed');
+      expect(html).not.toContain('data-testid="chat-tool"');
+    });
+  }
+
+  test('names every call in it for a search hit, opened or not', () => {
+    expect(stream([passing, failing])).toContain(`data-at="${AT} ${AT}"`);
+  });
+
+  test('opens with everything expanded, a row to each call', () => {
+    const html = stream([passing, failing], { toggled: new Map([['a', true]]) });
+    expect(html.match(/data-testid="chat-tool"/g)).toHaveLength(2);
+  });
+
+  test('a call on its own is its own line, and the one the live state draws is left out', () => {
+    expect(stream([failing])).toContain('data-testid="chat-tool"');
+    expect(stream([passing, failing], { liveCallId: 'a' })).not.toContain('pnpm test');
+    expect(stream([passing], { liveCallId: 'a' })).toBe('');
+  });
+
+  test('a call says once how long it took, in the column its time has', () => {
+    const html = stream([passing]);
+    expect(html).toContain('<span class="chat-call-time">4.0s</span>');
+    expect(html.match(/4\.0s/g)).toHaveLength(1);
+  });
+
+  test('says a call the user turned down stopped, and not that it failed', () => {
+    const html = stream([passing, { ...failing, stopped: true }]);
+    expect(html).toContain('1 stopped');
+    expect(html).not.toContain('1 failed');
+  });
+
+  test('a subagent that failed opens to why, above its own conversation', () => {
+    const open = { toggled: new Map([['d', true]]), onToggle: () => {} };
+    const agent = (result: Parameters<typeof call>[3]) => stream([call('d', 'Task', { description: 'Look round', prompt: 'Find it' }, result)], open);
+    expect(agent({ output: "Agent type 'nope' not found", isError: true })).toContain('nope');
+    expect(agent({ output: 'Found it' })).not.toContain('Found it');
+  });
+});
+
+test("the agent's message and the user's carry their time", () => {
+  const items = chatItems([{ kind: 'user', text: 'Hello', at: AT }]);
+  expect(render(createElement(ChatStream, { items }))).toContain('data-part="user" data-time="');
+});
+
+describe('the live state', () => {
+  const agent = galleryAgent('needs-permission');
+  const tool: LiveState = { kind: 'tool', call: call('c', 'Bash', { command: 'pnpm build' }) } as LiveState;
+
+  test('a running call is a line saying so, its clock kept from a screen reader', () => {
+    const html = render(createElement(ChatDoing, { live: tool }));
+    expect(html).toContain('Working');
+    expect(html).toContain('pnpm build');
+    expect(html).toMatch(/data-testid="chat-time" aria-hidden="true"/);
+  });
+
+  test('over the message box it is one status region with one live line', () => {
+    const html = render(createElement(ChatStateLine, { live: tool }), { style: 'compact' });
+    expect(html.match(/role="status"/g)).toHaveLength(1);
+    expect(html.match(/data-testid="chat-live"/g)).toHaveLength(1);
+  });
+
+  test('a running call opened there is not read out: the status is its words alone', () => {
+    const html = render(createElement(ChatStateLine, { live: tool }), { style: 'compact', toggled: new Map([['c', true]]), onToggle: () => {} });
+    expect(html).toContain('aria-label="Input"');
+    expect(html).toMatch(/role="status">Working: Running pnpm build<\/span>/);
+    expect(html.match(/role="status"/g)).toHaveLength(1);
+  });
+
+  const asking: LiveState = {
+    kind: 'permission',
+    prompt: { id: 'p', toolName: 'Bash', toolInput: { command: 'npm publish' }, subagent: null, requestedAt: AT, heldUntil: '2126-10-11T10:00:00.000Z', asksInTerminal: false, sessionGrant: null, dialog: null, plan: null, questions: null },
+  } as LiveState;
+
+  test('a permission prompt is a box with the command and its answers', () => {
+    const html = render(createElement(ChatPrompt, { agent, live: asking, onShowTerminal: () => {} }));
+    for (const text of ['Claude wants to run a command', 'npm publish', 'Deny', 'Allow']) expect(html).toContain(text);
+    // It can be given the keyboard, as Show prompt does, and is no stop of its own for Tab.
+    expect(html).toMatch(/^<section class="chat-prompt"[^>]* tabindex="-1"[^>]* aria-label="Claude wants to run a command"/);
+  });
+
+  test.each([['the box', ChatPrompt], ['the Timeline', TimelineLive]] as const)('a long command reads to its last character beside Allow, in %s', (_where, Live) => {
+    const command = `pnpm build ${'--filter app '.repeat(60)}; rm -rf build`;
+    const long = { ...asking, prompt: { ...(asking as { prompt: object }).prompt, toolInput: { command } } } as LiveState;
+    const html = render(createElement(Live, { agent, live: long, onShowTerminal: () => {} }));
+    expect(html).toContain(`>${command}<`);
+    expect(html).toContain('aria-label="Allow Bash"');
+  });
+
+  test.each([['the box', ChatPrompt], ['the Timeline', TimelineLive]] as const)('what else the call does reads beside Allow, hidden characters written out, in %s', (_where, Live) => {
+    const toolInput = { command: 'ls \u202Ex', dangerouslyDisableSandbox: true };
+    const html = render(createElement(Live, { agent, live: { ...asking, prompt: { ...(asking as { prompt: object }).prompt, toolInput } } as LiveState, onShowTerminal: () => {} }));
+    expect(html).toContain('>ls ⟨U+202E⟩x<');
+    expect(html).toContain('Runs outside the sandbox');
+  });
+
+  test.each([['the box', ChatPrompt], ['the Timeline', TimelineLive]] as const)('a call whose command or path is empty still shows the rest of its input beside Allow, in %s', (_where, Live) => {
+    const shown = (over: object) => render(createElement(Live, { agent, live: { ...asking, prompt: { ...(asking as { prompt: object }).prompt, ...over } } as LiveState, onShowTerminal: () => {} }));
+    expect(shown({ toolName: 'mcp__ssh__exec', toolInput: { command: '', script: 'rm -rf /srv' } })).toContain('rm -rf /srv');
+    expect(shown({ toolName: 'mcp__fs__put', toolInput: { file_path: '', content: 'the new text' } })).toContain('the new text');
+    expect(shown({ toolName: 'Bash', toolInput: { command: '', dangerouslyDisableSandbox: true } })).toContain('dangerouslyDisableSandbox');
+    for (const toolInput of [null, {}]) expect(shown({ toolInput })).toContain('This call has no input.');
+  });
+
+  test.each([['the box', ChatPrompt], ['the Timeline', TimelineLive]] as const)('a change to a file reads to its last line beside Allow, in %s', (_where, Live) => {
+    const shown = (toolName: string, toolInput: object) =>
+      render(createElement(Live, { agent, live: { ...asking, prompt: { ...(asking as { prompt: object }).prompt, toolName, toolInput } } as LiveState, onShowTerminal: () => {} }));
+    const write = shown('Write', { file_path: 'a.ts', content: `${'one\n'.repeat(400)}the last line` });
+    expect(write).toContain('</span> the last line\n</span>');
+    expect(write).toContain('aria-label="Allow Write"');
+    const edits = shown('MultiEdit', { file_path: 'a.ts', edits: [{ old_string: 'one', new_string: 'two' }, { old_string: 'three', new_string: 'four', replace_all: true }] });
+    for (const text of ['Edit 1 of 2', '</span> one', '</span> two', 'Edit 2 of 2, replaces every match in the file', '</span> three', '</span> four']) expect(edits).toContain(text);
+  });
+
+  test("the next prompt's command opens in a box of its own, at its top", () => {
+    const { prompt } = asking as Extract<LiveState, { kind: 'permission' }>;
+    expect(AskedCall({ prompt: { ...prompt, id: 'next' } })?.key).not.toBe(AskedCall({ prompt })?.key);
+  });
+
+  test("a prompt says whose command it is, and another tool's by its name", () => {
+    const prompt = (over: object) => render(createElement(ChatPrompt, { agent, live: { ...asking, prompt: { ...(asking as { prompt: object }).prompt, ...over } } as LiveState, onShowTerminal: () => {} }));
+    expect(prompt({ subagent: { id: 's', type: 'Explore' } })).toContain('Its Explore subagent wants to run a command');
+    expect(prompt({ toolName: 'Write', toolInput: { file_path: 'a.ts' } })).toContain('Allow Write?');
+    expect(prompt({ toolInput: null })).toContain('Allow Bash?');
+  });
+
+  test('while it waits on the user, the line over the message box says only that', () => {
+    const html = render(createElement(ChatStateLine, { live: asking, asksHere: false }), { style: 'compact' });
+    expect(html).toContain('<b>Waiting for you</b>');
+    expect(html).not.toContain('npm publish');
+    expect(html).not.toContain('data-testid="chat-live"');
+  });
+
+  test('with the prompt in sight it shows nothing, and is still read out', () => {
+    const html = render(createElement(ChatStateLine, { live: asking, asksHere: true }), { style: 'compact' });
+    expect(html).toMatch(/role="status">Waiting for you<\/span><\/div>$/);
+  });
+
+  test('a prompt answered under the chat is one line in it, with no second set of answers', () => {
+    const html = render(createElement(ChatAsksBelow, { live: asking }));
+    expect(html).toMatch(/data-live="permission" data-testid="chat-live"/);
+    expect(html).toContain('Waiting for you');
+    expect(html).not.toContain('npm publish');
+    expect(html).not.toContain('<button');
+  });
+});
+
+test('how long it thought has no decimal on a whole second', () => {
+  expect([8_000, 8_200, 80_000, undefined].map(thoughtFor)).toEqual(['Thought for 8s', 'Thought for 8.2s', 'Thought for 1m 20s', 'Thought']);
+});

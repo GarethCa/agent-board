@@ -945,7 +945,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
     // Config the disk opens by a name git doesn't check (`.CLAUDE/…` on macOS) refuses every role: none is put back.
     const spelledAsGit = async (ref: string, name: string) => {
       const why = await configSpellingRefusal(repoRoot, [head, ref]);
-      if (why !== undefined) throw outOfScope(`${name} can't be checked for project config: ${why}. Ask the user to start it.`);
+      if (why !== undefined) throw outOfScope(`${name} can't be checked for project config: ${why}. Only the user can start it, with New agent.`);
     };
     if (reviewer && repoHead.ok) {
       const name = await localBaseBranch(repoRoot, asked, spelledAsGit).catch((error: unknown) => {
@@ -963,7 +963,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
       if (diff.stdout.trim() !== '') {
         throw outOfScope(
           `${name}'s project config differs from the repo's HEAD (${diff.stdout.trim().split('\n').join(', ')}): an agent ` +
-            'started from it would run under settings you chose. Ask the user to start it.',
+            "started from it would run under that branch's settings. Only the user can start it, with New agent.",
         );
       }
     };
@@ -1371,7 +1371,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           });
         },
 
-        // Its own tile too: pinning changes only how the board shows it, as the user's Pin expanded does.
+        // Its own tile too: pinning changes only how the board shows it, as the user's Keep open does.
         'orchestrator.pinExpanded': (params, connection) => {
           const p = paramsObject(params);
           const me = orchestrator('orchestrator.pinExpanded', p, connection);

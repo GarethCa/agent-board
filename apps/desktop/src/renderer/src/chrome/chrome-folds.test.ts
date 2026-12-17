@@ -81,7 +81,7 @@ describe('which folds the top row takes', () => {
 
   it('takes as few fit folds as let the toolbar fit', () => {
     const picked = pickFolds('', measuring({ left: 320, toolbar: 330, right: 160 }), 14);
-    expect(picked).toEqual({ folds: 'repo hint mark name title caret draw', shift: 0 });
+    expect(picked).toEqual({ folds: 'repo hint mark name title caret usage draw', shift: 0 });
   });
 
   it("moves the toolbar off the board's middle before the island gives anything up", () => {
@@ -104,7 +104,7 @@ describe('which folds the top row takes', () => {
 
   it('keeps the caret beside the dot until the drawing tools are the next to go', () => {
     expect(pickFolds('', measuring({ left: 350, toolbar: 260, right: 160 }), 14).folds).toBe('repo hint mark name title caret');
-    expect(pickFolds('', measuring({ left: 360, toolbar: 260, right: 160 }), 14).folds).toBe('repo hint mark name title caret draw');
+    expect(pickFolds('', measuring({ left: 360, toolbar: 260, right: 160 }), 14).folds).toBe('repo hint mark name title caret usage draw');
   });
 
   it('keeps the toolbar where the right island at its widest puts it, so it stays put as something comes to need you', () => {
@@ -133,7 +133,7 @@ describe('which folds the top row takes', () => {
       return { leftEnd, rightStart, toolbar, centre: 550, start: 0, end: 1100 };
     };
     // Measured with the right island at its widest, as before, the caret went with room to spare: the bare dot.
-    expect(pickFolds('1240', at1100(760), 14).folds).toBe('1240 repo hint mark name title caret draw');
+    expect(pickFolds('1240', at1100(760), 14).folds).toBe('1240 repo hint mark name title caret usage draw');
     // As it is, the toolbar keeps its tools and moves left of the middle, clear of the right island; "(M) ▾" stays.
     expect(pickFolds('1240', at1100(807), 14, at1100(760))).toEqual({ folds: '1240 repo hint mark name title', shift: 807 - 14 - 525 - (550 - 262.5) });
   });
@@ -150,7 +150,7 @@ describe('which folds the top row takes', () => {
     const picked = pickFolds('', measuring({ left: 500, toolbar: 700, right: 300 }), 14);
     // The menu's own folds leave the islands 330 and 340, closer than 14; Find's clears them. 700 is wider than the
     // board less its gaps (612), and Draw's fold brings it to 580.
-    expect(picked.folds).toBe('repo hint mark name title caret find draw row');
+    expect(picked.folds).toBe('repo hint mark name title caret usage find draw row');
     expect(picked.shift).toBe(0);
   });
 

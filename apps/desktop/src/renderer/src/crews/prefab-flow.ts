@@ -462,17 +462,17 @@ export function graphSentence(prefab: GraphPrefab): Words[] {
       // Members already said, by another line in, are said again only as going on from the OK too.
       const again = out(input.id).map((line) => line.to).filter((to) => members.has(to) && said.has(to));
       const next = out(input.id).filter((line) => !again.includes(line.to));
-      if (!also) say(' Then the crew ', { text: 'waits for your OK', bold: true }, '.');
-      else if (next.some((line) => inputs.get(line.to)?.kind !== 'end')) say(' After ', { text: 'your OK', bold: true }, ',');
+      if (!also) say(' Then the crew ', { text: 'waits for your approval', bold: true }, '.');
+      else if (next.some((line) => inputs.get(line.to)?.kind !== 'end')) say(' After ', { text: 'your approval', bold: true }, ',');
       for (const line of next) gets(line.to, true);
-      if (again.length > 0) say(' ', { text: 'Your OK', bold: true }, ' goes on to ', ...listed(again.map(name)), ' too.');
+      if (again.length > 0) say(' ', { text: 'Your approval', bold: true }, ' goes on to ', ...listed(again.map(name)), ' too.');
     }
     if (input.kind === 'end') stops.push(input);
   };
   const ends = (id: string) => {
     for (const line of out(id)) reach(line.to);
   };
-  // `past`: it is reached past your OK, where no `work goes to` line has said its join yet.
+  // `past`: it is reached past your approval, where no `work goes to` line has said its join yet.
   const gets = (id: string, past = false) => {
     if (gates.has(id)) return;
     if (!members.has(id)) {
@@ -547,14 +547,14 @@ export function graphSentence(prefab: GraphPrefab): Words[] {
     const branches = unique(to.map((id) => memberBranch(prefab.members, id)));
     const branch = to.length > 0 && branches.length === 1 ? branches[0]! : null;
     const only = branch === null ? '' : branch === 'crew' ? ' on the crew branch' : to.length === 1 ? ' on its own branch' : ' each on its own branch';
-    // Work that goes first to a pill (your OK, an end) starts there: the pill says what comes next.
+    // Work that goes first to a pill (your approval, an end) starts there: the pill says what comes next.
     if (to.length === 0) say(' ', { text: SOURCE_NAMES[source.kind]!, bold: true }, ' starts it.');
     else {
       // Its pills too, but for the end, which is said last.
       const asks = out(source.id).some((line) => inputs.get(line.to)?.kind === 'user');
       say(' ', { text: SOURCE_NAMES[source.kind]!, bold: true }, ' goes to ', ...listed(to.map(name)), only === '' ? '' : `,${only}`);
       subject = to.length === 1 ? to[0]! : null;
-      say(...(asks ? [', and to ', { text: 'your OK', bold: true }, '.'] : ['.']));
+      say(...(asks ? [', and to ', { text: 'your approval', bold: true }, '.'] : ['.']));
     }
   }
   for (const source of sources) {
@@ -563,7 +563,7 @@ export function graphSentence(prefab: GraphPrefab): Words[] {
       to.forEach((id) => said.add(id));
       walk(to);
     }
-    // Its agents' work, then what comes after your OK straight from the source; the ends wait for the last word.
+    // Its agents' work, then what comes after your approval straight from the source; the ends wait for the last word.
     for (const id of to) follow(id);
     for (const line of out(source.id)) if (!members.has(line.to)) reach(line.to, to.length > 0);
   }

@@ -3,7 +3,7 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { BellOff, FolderCheck, Power, SendHorizontal, SquareTerminal } from 'lucide-react';
 import { permissionPrompt, planPending, questionPrompt, type Agent, type UndeliveredMessage } from '@agent-board/daemon/protocol';
-import { stepsWaitLine, toolSummary } from '../../../shared/needs-you';
+import { stepsWaitLine, toolSummary, WAITS_IN_NEEDS_YOU, waitsOnBoard } from '../../../shared/needs-you';
 import { Button, IconButton, usePendingAction, type IconButtonProps, type MenuEntry } from '../ui';
 import { cx } from '../ui/cx';
 import { MoreMenu } from './MoreMenu';
@@ -43,9 +43,10 @@ export function lastMessageCard(agent: Agent): { text: string; label: string } |
 /**
  * What a tile waiting for you asks, in place of its task: the tool it wants to use, the question it asks through the
  * board with its options, or the plan it waits on. An ask on its steps card isn't repeated: the tile points
- * at it, the question in its tooltip. Its last message is on its hover card instead.
+ * at it, the question in its tooltip. `where` says a prompt only the board asks waits in Needs you. Its last message is
+ * on its hover card instead.
  */
-export function askOf(agent: Agent): { tool?: string; text: string; title?: string; question?: true } | undefined {
+export function askOf(agent: Agent): { where?: string; tool?: string; text: string; title?: string; question?: true } | undefined {
   // A permission comes before questions: it is what Needs you lists the agent for.
   const prompt = permissionPrompt(agent) ?? questionPrompt(agent);
   // Claude's question tool's call shows as its questions with their options, as a question through the board does.
@@ -54,7 +55,12 @@ export function askOf(agent: Agent): { tool?: string; text: string; title?: stri
     const where = tileDialogOf(agent) !== undefined ? 'Answer from its chip, or in its terminal.' : 'Open the agent to answer.';
     return { text, title: `${text}\n\n${where}`, question: true };
   }
-  if (prompt !== undefined) return { tool: prompt.toolName, text: toolSummary(prompt) };
+  if (prompt !== undefined) {
+    const wants = { tool: prompt.toolName, text: toolSummary(prompt) };
+    if (!waitsOnBoard(prompt)) return wants;
+    const where = `Waits ${WAITS_IN_NEEDS_YOU}`;
+    return { where, ...wants, title: `${where}\n${wants.tool} ${wants.text}` };
+  }
   if (agent.ask !== null && agent.ask.card !== null) return { text: 'Asking you on a steps card', title: agent.ask.question, question: true };
   if (agent.ask !== null && agent.ask.questions.length > 1) return { text: agent.ask.question, title: askTitle(agent.name, agent.ask), question: true };
   if (agent.ask !== null) return { text: agent.ask.options.length === 0 ? agent.ask.question : `${agent.ask.question}\n${agent.ask.options.join(' · ')}`, question: true };
@@ -329,19 +335,37 @@ type TileHeadProps = {
   name: ReactNode;
   /** The marks after its name: frozen, muted, placed by hand and the like. */
   children?: ReactNode;
-} & (
-  | {
-      look?: 'classic' | 'calm';
-      /** Its buttons: Expand and ⋯, and the like. Classic lays them in the corner over the head's end; the calm tile in its controls. */
-      controls?: ReactNode;
-    }
-  /** A glance design's buttons sit elsewhere on its tile. */
-  | { look: 'porthole' | 'shelf'; controls?: never }
-);
+  look?: TileHeadLook;
+  /**
+   * Its buttons: Expand and ⋯, and the like. Classic lays them in the corner over the head's end; the calm tile in its
+   * controls; a glance design in a tray that takes its room in the row while it shows, so the name ends before it.
+   */
+  controls?: ReactNode;
+};
+
+/** The class of a glance design's tray of buttons, beside the one both share. */
+const TRAY_CLASS = { porthole: 'porthole-tools', shelf: 'shelf-tile-tools' } as const;
+
+/** A head's buttons, held as its design holds them. */
+function HeadControls({ look, children }: { look: TileHeadLook; children: ReactNode }) {
+  if (look === 'classic') {
+    return (
+      <span className="hybrid-tile-corner">
+        <span className="hybrid-tile-actions">{children}</span>
+      </span>
+    );
+  }
+  return (
+    <span className={look === 'calm' ? 'calm-tile-controls' : `glance-tools ${TRAY_CLASS[look]}`} data-testid="tile-controls">
+      {children}
+    </span>
+  );
+}
 
 /**
  * A tile's head row, the same on every tile design: its mark, its name, the marks after it, then its buttons. On a tile
- * whose corner shows on hover the buttons are hidden at rest, and only their opacity changes, so nothing moves.
+ * whose corner shows on hover the buttons are hidden at rest; Classic and Simplified change only their opacity, so nothing
+ * moves, and on a glance design the name shortens to give them its room.
  */
 export function TileHead({ look = 'classic', mark, name, children, controls }: TileHeadProps) {
   return (
@@ -349,16 +373,7 @@ export function TileHead({ look = 'classic', mark, name, children, controls }: T
       {mark}
       {name}
       {children}
-      {controls !== undefined &&
-        (look === 'calm' ? (
-          <span className="calm-tile-controls" data-testid="tile-controls">
-            {controls}
-          </span>
-        ) : (
-          <span className="hybrid-tile-corner">
-            <span className="hybrid-tile-actions">{controls}</span>
-          </span>
-        ))}
+      {controls !== undefined && <HeadControls look={look}>{controls}</HeadControls>}
     </div>
   );
 }

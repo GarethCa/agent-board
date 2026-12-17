@@ -1,14 +1,14 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { UsageReading } from '@agent-board/daemon/protocol';
 import { Button, IslandSeparator, Popover, Tooltip } from '../ui';
 import { cx } from '../ui/cx';
-import { usageIslandText, usageMeter, type UsageMeter } from './usage-view';
+import { usageIslandText, usageMeters, usagePillLabel, type UsageMeter, type UsageMeterWindow } from './usage-view';
 
 /** How often the pill's "read N min ago" is worked out again. */
 const TICK_MS = 30_000;
 
-/** The newest plan usage reading, kept up to date, and the time now, moving on every `TICK_MS`. */
-export function useUsage(): { reading: UsageReading | undefined; now: number } {
+/** The newest plan usage as a meter per harness, kept up to date, its ages worked out again every `TICK_MS`. */
+export function useUsageMeters(): UsageMeter[] {
   const [reading, setReading] = useState<UsageReading>();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -28,36 +28,43 @@ export function useUsage(): { reading: UsageReading | undefined; now: number } {
       clearInterval(timer);
     };
   }, []);
-  return { reading, now };
+  return reading === undefined ? [] : usageMeters(reading, now);
 }
 
 /**
- * The 5-hour and weekly usage beside the zoom controls, when Settings › Usage turns it on: a small meter for each, with when each resets and how old
- * the reading is on hover. Nothing shows before a Claude agent's status line has posted a reading; a stale one is
- * hatched and says so. `separated` draws the island's divider after it, only when it draws itself.
+ * The plan usage beside the zoom controls, when Settings › Usage turns it on: a small meter for each window, with when
+ * each resets and how old the reading is on hover. Claude and Codex sit side by side, named, once both have a reading;
+ * nothing shows before either has. A nearly full window's figure is coloured, a full one says `full · 14:00`, when it resets, and a
+ * ring goes round that harness's. A stale one is hatched and says so, only on hover while it is full, as that holds until
+ * the reset. `separated` draws the island's divider after it,
+ * only when it draws itself.
  */
 export function UsagePill({ separated = false }: { separated?: boolean }) {
-  const { reading, now } = useUsage();
-  const meter = reading === undefined ? undefined : usageMeter(reading, now);
-  if (meter === undefined || meter.windows.length === 0) return null;
-  const detail = <UsageDetail meter={meter} />;
+  const meters = useUsageMeters();
+  if (meters.length === 0) return null;
+  const allStale = meters.every((meter) => meter.stale);
   return (
     <>
-      <Tooltip content={detail} side="top">
+      <Tooltip content={<UsageDetails meters={meters} />} side="top">
         <button
           type="button"
-          className={cx('usage-pill', meter.hot && 'is-hot', meter.stale && 'is-stale')}
-          aria-label={`Plan usage: ${meter.windows.map((window) => `${window.label} ${window.used}%`).join(', ')}${meter.stale ? ', stale' : ''}`}
+          className={cx('usage-pill', meters.length === 1 && meters[0]!.hot && 'is-hot', allStale && 'is-stale')}
+          aria-label={usagePillLabel(meters)}
           data-testid="usage-pill"
         >
-          {meter.windows.map((window) => (
-            <span key={window.short} className="usage-pill-window">
-              <em>{window.short}</em>
-              <UsageBar used={window.used} window={window.short} />
-              {window.used}%
+          {meters.map((meter) => (
+            <span key={meter.harness} className={cx('usage-pill-harness', meters.length > 1 && meter.hot && 'is-hot', meter.full && 'is-full', meter.stale && 'is-stale')}>
+              {meter.name !== undefined && <span className="usage-harness-name">{meter.name}</span>}
+              {meter.windows.map((window) => (
+                <span key={window.short} className={cx('usage-pill-window', windowMarks(window))}>
+                  <em>{window.short}</em>
+                  {!window.full && <UsageBar used={window.used} window={window.short} />}
+                  <UsageFigure window={window} />
+                </span>
+              ))}
+              {meter.stale && !meter.full && <span className="usage-pill-stale">stale</span>}
             </span>
           ))}
-          {meter.stale && <span className="usage-pill-stale">stale</span>}
         </button>
       </Tooltip>
       {separated && <IslandSeparator />}
@@ -67,14 +74,15 @@ export function UsagePill({ separated = false }: { separated?: boolean }) {
 
 /**
  * The usage as figures in the Simplified toolbar, before Needs you, when Settings › Usage turns it on: `5h 86% · wk 41%`,
- * and a click opens the popover of bars with each window's % used, % left and refill time. Nothing shows before a
- * reading, as in the pill; a stale one is muted and the popover says so. `separated` draws the island's divider after it.
+ * a full window as `5h full · 14:00`, when it resets. Beside another harness's, only each one's fullest window shows.
+ * A click opens the popover of bars with each window's % used, % left and refill time. Nothing shows before a reading,
+ * as in the pill; a stale one is muted and the popover says so. `separated` draws the island's divider after it.
  */
 export function UsageIsland({ separated = false }: { separated?: boolean }) {
-  const { reading, now } = useUsage();
+  const meters = useUsageMeters();
   const [open, setOpen] = useState(false);
-  const meter = reading === undefined ? undefined : usageMeter(reading, now);
-  if (meter === undefined || meter.windows.length === 0) return null;
+  if (meters.length === 0) return null;
+  const allStale = meters.every((meter) => meter.stale);
   return (
     <>
       <Popover
@@ -84,24 +92,29 @@ export function UsageIsland({ separated = false }: { separated?: boolean }) {
         align="end"
         className="usage-popover"
         content={
-          <div className={cx('usage-allowance', meter.stale && 'is-stale')} data-testid="usage-popover">
+          <div className="usage-allowance" data-testid="usage-popover">
             <span className="usage-allowance-title">Allowance</span>
-            {meter.windows.map((each) => (
-              <div key={each.short} className="usage-allowance-window">
-                <span className="usage-allowance-head">
-                  <span>{each.name}</span>
-                  <span className="usage-allowance-refills">{each.refills}</span>
-                </span>
-                <UsageBar used={each.used} window={each.short} wide />
-                <span className="usage-allowance-foot">
-                  <span>
-                    <b>{each.used}%</b> used
-                  </span>
-                  <span>{each.left}% left</span>
-                </span>
+            {meters.map((meter) => (
+              <div key={meter.harness} className={cx('usage-allowance-harness', meter.stale && 'is-stale')}>
+                {meter.name !== undefined && <span className="usage-harness-name">{meter.name}</span>}
+                {meter.windows.map((each) => (
+                  <div key={each.short} className="usage-allowance-window">
+                    <span className="usage-allowance-head">
+                      <span>{each.name}</span>
+                      <span className="usage-allowance-refills">{each.refills}</span>
+                    </span>
+                    <UsageBar used={each.used} window={each.short} wide />
+                    <span className="usage-allowance-foot">
+                      <span>
+                        <b>{each.used}%</b> used
+                      </span>
+                      <span>{each.left}% left</span>
+                    </span>
+                  </div>
+                ))}
+                <p className="usage-allowance-fresh">{meter.fresh}</p>
               </div>
             ))}
-            <p className="usage-allowance-fresh">{meter.fresh}</p>
             <Button
               size="sm"
               variant="ghost"
@@ -119,11 +132,23 @@ export function UsageIsland({ separated = false }: { separated?: boolean }) {
         <Button
           size="md"
           variant="ghost"
-          className={cx('usage-island', meter.stale && 'is-stale')}
-          aria-label={`${usageIslandText(meter)}, plan usage${meter.stale ? ', stale' : ''}`}
+          className={cx('usage-island', allStale && 'is-stale')}
+          aria-label={`${meters.map((meter) => `${usageIslandText(meter)}${meters.length > 1 && meter.stale ? ' stale' : ''}`).join(', ')}, plan usage${allStale ? ', stale' : ''}`}
           data-testid="usage-island"
         >
-          {usageIslandText(meter)}
+          {meters.map((meter) => (
+            <span key={meter.harness} className={cx('usage-island-harness', meter.stale && 'is-stale')}>
+              {meter.name !== undefined && <span className="usage-island-name">{meter.name} </span>}
+              {meter.windows.map((each, index) => (
+                <Fragment key={each.short}>
+                  {index > 0 && <span className="usage-island-dot"> · </span>}
+                  <span className={cx('usage-island-window', windowMarks(each))}>
+                    <em>{each.figure}</em> <UsageFigure window={each} />
+                  </span>
+                </Fragment>
+              ))}
+            </span>
+          ))}
         </Button>
       </Popover>
       {separated && <IslandSeparator />}
@@ -131,10 +156,34 @@ export function UsageIsland({ separated = false }: { separated?: boolean }) {
   );
 }
 
-/** The meter's figures: each window's use, what is left and when it resets, and how old the reading is. */
-export function UsageDetail({ meter }: { meter: UsageMeter }) {
+const windowMarks = (window: UsageMeterWindow) => cx(window.hot && 'is-hot', window.lesser && 'is-lesser', window.hottest && 'is-hottest');
+
+/** How much of a window is used, `86%` or `full · 14:00`, with when a full one resets apart, as that gives way. */
+function UsageFigure({ window }: { window: UsageMeterWindow }) {
+  if (!window.full) return <span>{window.used}%</span>;
+  return (
+    <span>
+      full{window.fullUntil !== '' && <span className="usage-full-until"> · {window.fullUntil}</span>}
+    </span>
+  );
+}
+
+/** Every harness's figures, one under the other. */
+export function UsageDetails({ meters }: { meters: readonly UsageMeter[] }) {
+  return (
+    <span className="usage-details">
+      {meters.map((meter) => (
+        <UsageDetail key={meter.harness} meter={meter} />
+      ))}
+    </span>
+  );
+}
+
+/** One meter's figures: each window's use, what is left and when it resets, and how old the reading is. */
+function UsageDetail({ meter }: { meter: UsageMeter }) {
   return (
     <span className={cx('usage-detail', meter.stale && 'is-stale')}>
+      {meter.name !== undefined && <span className="usage-harness-name">{meter.name}</span>}
       {meter.windows.map((window) => (
         <span key={window.short} className="usage-detail-window">
           <span className="usage-detail-head">

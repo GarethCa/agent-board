@@ -36,6 +36,20 @@ export function lineDashes(length: number, start: number, end: number, dashed: b
   return parts.map(round).join(' ');
 }
 
+/** How far a ring round a line is kept from what the line joins, clear of a ring round that; and how thick it is. On screen. */
+const RING_CLEAR = 6.5;
+const RING = 2.5;
+
+/**
+ * The dashes that draw a ring round a line `length` long at `zoom`: its `edge`, stopping short of the line's ends, and
+ * the `inside` left clear in it. One round a very short line keeps its middle.
+ */
+export function ringDashes(length: number, zoom: number): { edge: string; inside: string } {
+  const from = Math.min(RING_CLEAR / zoom, length / 4);
+  const inside = Math.min(from + RING / zoom, length / 2);
+  return { edge: lineDashes(length, from, from, false)!, inside: lineDashes(length, inside, inside, false)! };
+}
+
 /** How near one of its ends, along it, a double-click on a line types that end's label: at most this… */
 const END_LABEL_REACH = 40;
 /** …and at most this share of the line, so a short line keeps a middle that types its middle label. */

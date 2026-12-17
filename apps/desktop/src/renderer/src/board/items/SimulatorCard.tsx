@@ -1,8 +1,9 @@
-import type { MouseEvent, ReactNode } from 'react';
+import { useState, type MouseEvent, type ReactNode } from 'react';
 import { Camera, Check, Eye, House, Keyboard, LoaderCircle, Maximize2, Power, RefreshCw, RotateCw, Smartphone, TriangleAlert } from 'lucide-react';
 import { Button, IconButton, Select } from '../../ui';
 import { cx } from '../../ui/cx';
-import { notBootedNote, notBootedTitle, simulatorFace, type SimulatorTileState } from './simulator-tile';
+import { useNow } from '../../inbox/use-now';
+import { notBootedNote, notBootedTitle, simulatorFace, stillAge, type SimulatorTileState } from './simulator-tile';
 import type { PhoneView } from './use-phone';
 
 /** What a simulator tile's controls do. */
@@ -13,6 +14,8 @@ export interface SimulatorCardActions {
   boot(udid: string): void;
   /** Asks for the screen again, after it couldn't be shown. */
   retry(): void;
+  /** Tries a view-only device's live screen again; resolves once it is live, or still isn't. */
+  tryLive(): Promise<void>;
 }
 
 /**
@@ -81,6 +84,43 @@ function PhoneArea({ phone, live, children }: { phone?: PhoneView; live: boolean
       <div className="simulator-well">{children}</div>
       {phone.focused && <PhoneControls phone={phone} />}
       {phone.deviceHub && <DeviceHubNote />}
+    </div>
+  );
+}
+
+/** A view-only device's newest screenshot, greyed, with its age. */
+function Still({ still, name }: { still: { url: string; at: number }; name: string }) {
+  const now = useNow(true);
+  return (
+    <div className="simulator-still">
+      <img className="simulator-screen" src={still.url} alt={`${name}'s screen, a screenshot`} draggable={false} />
+      <span className="simulator-still-age">screenshot · {stillAge(still.at, now)}</span>
+    </div>
+  );
+}
+
+const WHY_VIEW_ONLY: Record<Extract<SimulatorTileState, { kind: 'view-only' }>['why'], string> = {
+  stopped: 'The live screen stopped working after an Xcode update, so taps are off.',
+  intel: 'The live screen hasn’t been tried on Intel Macs, so taps are off.',
+  'intel-failed': 'The live screen didn’t work on this Intel Mac, so taps are off.',
+};
+
+/** Why a tile is view only, and the way back, in place of its foot. */
+function ViewOnlyNotice({ state, actions }: { state: SimulatorTileState; actions: SimulatorCardActions }) {
+  const [trying, setTrying] = useState(false);
+  if (state.kind !== 'view-only') return null;
+  const tryLive = () => {
+    setTrying(true);
+    void actions.tryLive().finally(() => setTrying(false));
+  };
+  return (
+    <div className="simulator-view-only" role="note">
+      <span>
+        <b>View only: screenshots.</b> {WHY_VIEW_ONLY[state.why]}
+      </span>
+      <Button className="nodrag" size="sm" icon={<RefreshCw />} disabled={trying} onClick={tryLive}>
+        {trying ? 'Trying…' : state.why === 'intel' ? 'Try live' : 'Try live again'}
+      </Button>
     </div>
   );
 }
@@ -160,6 +200,8 @@ function SimulatorBody({ state, actions, screen, phone }: { state: SimulatorTile
       return <Steps state={state} />;
     case 'live':
       return screen ? <Screen url={state.url} name={state.device.name} phone={phone} /> : <Smartphone aria-hidden className="simulator-empty-icon" />;
+    case 'view-only':
+      return screen && state.still !== null ? <Still still={state.still} name={state.device.name} /> : <Smartphone aria-hidden className="simulator-empty-icon" />;
     case 'broken':
       return (
         <div className="simulator-empty">
@@ -181,6 +223,7 @@ export function SimulatorWell({ state, actions, screen, phone }: { state: Simula
       <PhoneArea phone={phone} live={state.kind === 'live' && screen}>
         <SimulatorBody state={state} actions={actions} screen={screen} phone={phone} />
       </PhoneArea>
+      <ViewOnlyNotice state={state} actions={actions} />
       {phone?.focused === true && state.kind === 'live' && <div className="simulator-foot">{focusedFoot(phone)}</div>}
     </div>
   );
@@ -219,6 +262,7 @@ export function SimulatorCardView({
         {face.status !== undefined && (
           <span className="simulator-status" data-tone={face.status.tone}>
             {face.status.tone === 'live' && <i aria-hidden />}
+            {state.kind === 'view-only' && <Eye aria-hidden />}
             {face.status.label}
           </span>
         )}
@@ -227,6 +271,7 @@ export function SimulatorCardView({
       <PhoneArea phone={phone} live={live}>
         <SimulatorBody state={state} actions={actions} screen={screen} phone={phone} />
       </PhoneArea>
+      <ViewOnlyNotice state={state} actions={actions} />
       {foot !== '' && <div className="simulator-foot">{foot}</div>}
     </div>
   );

@@ -1,5 +1,5 @@
-// When the chat's Expand all / Collapse all show: always, by default, or only while the pointer or the focus is in the
-// line at the chat's top that holds them (Settings › Board › Agent tiles).
+// When the chat's Expand all / Collapse all show: always, by default, or only while the pointer is over the chat or its
+// header, or the focus is in the header (Settings › Board › Agent tiles).
 
 export type ChatRunsShow = 'always' | 'hover';
 

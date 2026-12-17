@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GateRun, GateStep } from '@agent-board/daemon/protocol';
+import { Shield, ShieldCheck, ShieldX } from 'lucide-react';
+import { gateIcon } from './gate-icon';
 import { gateHeadline, gateTone, mergedText, mergePlanText, shownStep, staleNote, withGateChange } from './gate-view';
 
 const HEAD = '9b41e07'.padEnd(40, '0');
@@ -23,6 +25,14 @@ const run = (fields: Partial<GateRun> = {}): GateRun => ({
   exitCode: 0,
   steps: [step('lint', 'passed'), step('e2e', 'passed')],
   ...fields,
+});
+
+describe("a gate's icon", () => {
+  it("is a shield with a tick for a pass and a cross for a failure, and a plain one for any other, so it never reads as Approve or Close", () => {
+    expect(gateIcon(run({ status: 'passed' }))).toBe(ShieldCheck);
+    expect(gateIcon(run({ status: 'failed' }))).toBe(ShieldX);
+    for (const other of [undefined, run({ status: 'running' }), run({ status: 'stopped' })]) expect(gateIcon(other)).toBe(Shield);
+  });
 });
 
 describe('the gate tab', () => {

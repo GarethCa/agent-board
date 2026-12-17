@@ -48,7 +48,7 @@ test('a 40-line prompt never pushes what a tile is for or its state off its bott
 const savedSizes = (page: Page) => page.evaluate(async () => JSON.stringify(await window.agentBoard.view.get('tileSizes')));
 
 /** The selected tile's resize handle at `corner`. */
-const handle = (page: Page, corner: string) => page.locator(`.react-flow__node.selected .tile-resize.${corner}`);
+const handle = (page: Page, corner: string) => page.locator(`.item-handles .tile-resize.${corner}`);
 
 /** The node size of `of` (the agent tile unless told) on the board, unscaled by the zoom. */
 const sizeOf = (page: Page, of: Locator = tile(page)) =>
@@ -56,7 +56,7 @@ const sizeOf = (page: Page, of: Locator = tile(page)) =>
 
 /** Selects the tile `of` with a click on its body and drags its bottom-right handle by (dx, dy) on the screen. */
 async function resizeBy(page: Page, of: Locator, dx: number, dy: number): Promise<void> {
-  if ((await page.locator('.react-flow__node.selected .tile-resize').count()) === 0) {
+  if ((await page.locator('.item-handles .tile-resize').count()) === 0) {
     const box = await settledBox(of);
     await page.mouse.click(box.x + box.width - 12, box.y + box.height / 2);
   }

@@ -9,7 +9,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LibraryPrefab } from '@agent-board/daemon/protocol';
 import { run, tokenOf, withDaemon } from './board-helpers.ts';
-import { agents, launch, screen, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction, TURN_MS, windowKey, zoneNamed, zones } from './agent-helpers.ts';
+import { agents, launch, pickZone, screen, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction, TURN_MS, windowKey, zoneNamed, zones } from './agent-helpers.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { openSettings } from './settings-helpers.ts';
 import { scratch } from './scratch.ts';
@@ -233,7 +233,8 @@ test('a crew starts in the right zone from every entry point, through one prompt
     await library(window).getByRole('button', { name: 'Done' }).click();
     await sheet.getByRole('button', { name: 'Cancel' }).click();
 
-    // A zone's ⋯ › New crew names that zone.
+    // A zone's ⋯ › New crew names that zone. Starting the crew moved the board to its tile, so this zone is brought back first.
+    await window.getByRole('button', { name: /^Fit view/ }).click();
     await web.getByRole('button', { name: 'Zone options' }).click();
     await window.getByRole('menuitem', { name: 'New crew' }).click();
     await window.getByRole('menuitem', { name: /^Spike \+ reviewer/ }).press('Enter');
@@ -246,8 +247,7 @@ test('a crew starts in the right zone from every entry point, through one prompt
     await window.getByRole('dialog', { name: 'Jump to a session, zone or setting' }).getByRole('combobox', { name: 'Jump to a session, zone or setting' }).fill('spike');
     await window.keyboard.press('Enter');
     await expect(box).toContainText('Spike + reviewer');
-    await expect(box.getByRole('combobox', { name: 'Zone' })).toBeVisible();
-    await box.getByRole('combobox', { name: 'Zone' }).selectOption(idOf('monorepo'));
+    await pickZone(box, 'monorepo');
     expect(await agents(window)).toHaveLength(before);
     await box.getByRole('button', { name: 'Cancel' }).click();
 
@@ -257,7 +257,7 @@ test('a crew starts in the right zone from every entry point, through one prompt
     await window.locator('.react-flow__pane').click({ button: 'right', position: { x: apiBox.x + apiBox.width / 2, y: apiBox.y + apiBox.height + 24 } });
     await window.getByRole('menuitem', { name: 'New crew' }).press('ArrowRight');
     await window.getByRole('menuitem', { name: /^Plain agent/ }).press('Enter');
-    await expect(box.getByRole('combobox', { name: 'Zone' })).toHaveValue(idOf(nearest));
+    await expect(box.getByRole('button', { name: `Zone: ${nearest}`, exact: true })).toBeVisible();
     await expect(box.getByRole('button', { name: /^Start/ })).toHaveText(/^Start(?! crew)/);
     await box.getByRole('textbox', { name: 'Prompt' }).fill('Tidy up');
     await box.getByRole('button', { name: /^Start/ }).click();

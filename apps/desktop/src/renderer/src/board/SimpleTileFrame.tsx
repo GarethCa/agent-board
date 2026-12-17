@@ -1,6 +1,6 @@
 import { useContext, type CSSProperties, type ReactNode, type RefCallback } from 'react';
 import { Expand } from 'lucide-react';
-import { needsYouNow, shortIssueId, TRACKER_PROVIDERS, waitsForYou, type Agent, type Harness, type NeedsYouShows, type PullRequest } from '@agent-board/daemon/protocol';
+import { needsYouNow, shortIssueId, TRACKER_PROVIDERS, waitsForYou, type Agent, type Harness, type NeedsYouShows, type PullRequest, type Whiteboard } from '@agent-board/daemon/protocol';
 import type { HumanStatus, ImplementerFacts } from '@agent-board/daemon/human-status';
 import { lookShown, type CharacterLook } from '@agent-board/daemon/character';
 import { Button, Chip, EditableName, HoverCard, Spinner, usePendingAction } from '../ui';
@@ -9,8 +9,9 @@ import { dropKey, dropOver as dropOverValue } from '../session/shell-moves';
 import type { CalmAction } from './calm-tile';
 import { TileRobot } from './CommandFigure';
 import { HandoffsContext } from './flow-edges';
-import { helperIcon, huddleHead, huddleAsk, type HuddleButton, type HuddleAsk } from './huddle';
+import { helperIcon, huddleHead, huddleAsk, namedAsIssue, type HuddleButton, type HuddleAsk } from './huddle';
 import { OneButton as HuddleOneButton } from './huddle-parts';
+import { useHuddleWhiteboards, WhiteboardChip } from '../whiteboard/whiteboards';
 import { badgeLine, GLANCE_FOLD_RANK } from './tile-footer';
 import { useFooterFold } from './use-footer-fold';
 import { useHuddleTileMenu } from './use-huddle-chat-menu';
@@ -19,7 +20,7 @@ import { useJobDropOver } from './items/queue-board';
 import { useBoardCommands } from './commands';
 import { useAgentTileMenu } from './agent-tile-menu';
 import { useNowForSince, useNowToward } from '../inbox/use-now';
-import { calmTimes, QUIET_TILE, tileProgress } from './tile-shows';
+import { calmTimes, QUIET_TILE, tileProgress, type TileTimes } from './tile-shows';
 import { ReviewerMark } from './ReviewerMark';
 import { poseOfStatus } from './tile-pose';
 import { PullRequestChip } from './PullRequestChip';
@@ -72,8 +73,8 @@ export interface SimpleTileParts<F extends SimpleFace> {
   look: CharacterLook & { harness: Harness };
   /**
    * Its head row: its name (a reviewer's without its round), which a slow click renames, with its starting spinner and
-   * its marks (frost, muted bell, hand-placed; on Porthole and Shelf a reviewer's mark first). Simplified's carries
-   * Expand and ⋯ too.
+   * its marks (frost, muted bell, hand-placed; on Porthole and Shelf a reviewer's mark first), then Expand and
+   * ⋯, shown on hover.
    */
   head: ReactNode;
   /**
@@ -82,15 +83,12 @@ export interface SimpleTileParts<F extends SimpleFace> {
    * builder, whose name it shares.
    */
   reviewer: ReactNode;
-  /** Its ⋯ menu. */
-  menu: ReactNode;
-  expand(): void;
   /** What waits on the user's click to reach the agent, with its own buttons, drawn in its line's place; null for none. */
   prompt: ReactNode;
   /** Its one action: its ask's chip, else its button; null for none. */
   action: ReactNode;
   /** How long it has been in its state, and its next run, in words. */
-  times: string | undefined;
+  times: TileTimes | undefined;
   /** Its repo, when it works outside every zone of it. */
   repo: ReactNode;
   /** Its issue and its pull request (the open one, else the latest), each a chip that opens it. */
@@ -106,11 +104,6 @@ export interface SimpleTileParts<F extends SimpleFace> {
    * pull request chips fold, so the row stays inside the card. Undefined on any other tile.
    */
   band: RefCallback<HTMLElement> | undefined;
-  /**
-   * Whether its age folds out of the band's corner (`GLANCE_FOLD_RANK.age`): on a huddle's band, unless selection shows its
-   * action in that cell, which then holds the action's whole width whatever the fold, so the band folds the rest round it.
-   */
-  ageFolds: boolean;
 }
 
 /** Each design's own class names: its root's, and the prefix its repo, crew flags and more-jobs count take. */
@@ -226,12 +219,15 @@ export function SimpleTileFrame<F extends SimpleFace>({
       <HuddleAskButton nodeId={id} chat={agent} own={own} button={own.button} actions={tileActions} className={`${classes.part}-action`} />
     ) : null;
   const pr = shownPullRequest(agent);
-  // A huddle's Porthole or Shelf band folds its chips, then its age, when they don't fit. Calm's foot wraps instead.
+  // A huddle's Porthole or Shelf band folds its chips when they don't fit. Calm's foot wraps instead.
   const folds = helpers !== undefined && design !== 'calm';
+  // Its name is its ticket: a Porthole or Shelf foot leaves the ticket out, as it would say it again.
+  const named = agent.issue !== null && namedAsIssue(shown, agent.issue);
   // Selected, its action shows in the corner at its whole width, and the band folds again round it.
   const actionShown = selected && action !== null;
+  const whiteboards = useHuddleWhiteboards(helpers === undefined ? undefined : agent.sessionId);
   const band = useFooterFold({
-    key: JSON.stringify([face.word, times, action !== null, actionShown, agent.issue?.id, pr?.number, pr?.state, pr?.checks, helpers?.map((each) => `${each.sessionId} ${helperIcon(each, shows).state}`)]),
+    key: JSON.stringify([face.word, times?.text, action !== null, actionShown, named, agent.issue?.id, pr?.number, pr?.state, pr?.checks, helpers?.map((each) => `${each.sessionId} ${helperIcon(each, shows).state}`), whiteboards.map((each) => each.title)]),
     badges: 0,
     ranking: [],
     plusShown: false,
@@ -243,30 +239,23 @@ export function SimpleTileFrame<F extends SimpleFace>({
     status,
     ask: askColour(own),
     look: { harness: speaker.harness, ...(sending ? { pose: 'handing-off' } : lookShown(poseOfStatus(status, speaker), speaker)) },
-    head:
-      design === 'calm' ? (
-        <TileHead
-          look="calm"
-          mark={mark}
-          name={name}
-          // The same corner on every tile: Expand and ⋯, which holds the rest (Pop out, Fold, Rename, Stop and the like).
-          controls={
-            <>
-              <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={() => expand(id)} />
-              {menuButton}
-            </>
-          }
-        >
-          {marks}
-        </TileHead>
-      ) : (
-        <TileHead look={design} mark={mark} name={name}>
-          {marks}
-        </TileHead>
-      ),
+    head: (
+      <TileHead
+        look={design}
+        mark={mark}
+        name={name}
+        // The same buttons on every tile: Expand and ⋯, which holds the rest (Pop out, Fold, Rename, Stop and the like).
+        controls={
+          <>
+            <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={() => expand(id)} />
+            {menuButton}
+          </>
+        }
+      >
+        {marks}
+      </TileHead>
+    ),
     reviewer: design === 'calm' ? reviewer : null,
-    menu: menuButton,
-    expand: () => expand(id),
     prompt:
       agent.undelivered.length > 0 ? (
         <UndeliveredRow fitted={fitted} items={agent.undelivered} onResend={() => resendUndelivered(agent.sessionId)} onClear={() => clearUndelivered(agent.sessionId)} />
@@ -279,9 +268,8 @@ export function SimpleTileFrame<F extends SimpleFace>({
       ) : null,
     action,
     times,
-    tags: <SimpleTileTags agent={agent} pr={pr} folds={folds} />,
+    tags: <SimpleTileTags agent={agent} whiteboards={whiteboards} pr={pr} folds={folds} named={named} />,
     band: folds ? band.ref : undefined,
-    ageFolds: folds && !actionShown,
     fitted,
     repo: repo !== undefined && (
       // Outside every zone of its repo, the tile says which repo it works in.
@@ -364,16 +352,17 @@ function shownPullRequest(agent: Agent): PullRequest | undefined {
 }
 
 /**
- * Its issue and pull request chips; on a huddle's Porthole or Shelf tile (`folds`) they fold, in `GLANCE_FOLD_RANK`'s
- * order, when its band is full. The issue folds quietly (its id is the tile's name); a folded pull request leaves a "+1"
+ * Its issue, whiteboard and pull request chips; on a huddle's Porthole or Shelf tile (`folds`) they fold, in `GLANCE_FOLD_RANK`'s
+ * order, when its band is full. A tile named as its issue (`named`) has no issue chip. The issue folds quietly, and so do
+ * the whiteboards (its pop-up's tabs); a folded pull request leaves a "+1"
  * that lists and opens it.
  */
-function SimpleTileTags({ agent, pr, folds }: { agent: Agent; pr: PullRequest | undefined; folds: boolean }) {
-  const { openLink, openPullRequest } = useContext(TileActionsContext);
+function SimpleTileTags({ agent, whiteboards, pr, folds, named }: { agent: Agent; whiteboards: readonly Whiteboard[]; pr: PullRequest | undefined; folds: boolean; named: boolean }) {
+  const { openLink, openPullRequest, openWhiteboard } = useContext(TileActionsContext);
   const { issue } = agent;
   return (
     <>
-      {issue !== null && (
+      {issue !== null && !named && (
         <Chip
           tone="accent"
           mono
@@ -384,9 +373,10 @@ function SimpleTileTags({ agent, pr, folds }: { agent: Agent; pr: PullRequest | 
           onClick={() => openLink(issue.url)}
           onDoubleClick={stopPropagation}
         >
-          {shortIssueId(issue)}
+          <span className="hybrid-tile-badge-text">{shortIssueId(issue)}</span>
         </Chip>
       )}
+      {whiteboards.length > 0 && <WhiteboardChip list={whiteboards} open={(id) => openWhiteboard(agent, id)} foldRank={folds ? GLANCE_FOLD_RANK.whiteboards : undefined} compact={folds} />}
       {pr !== undefined && <PullRequestChip pr={pr} open={() => openPullRequest(agent, pr)} foldRank={folds ? GLANCE_FOLD_RANK.pr : undefined} />}
       {pr !== undefined && folds && <PlusChip items={[{ line: badgeLine({ kind: 'pr', pr }, 0), open: () => openPullRequest(agent, pr) }]} name={agent.name} />}
     </>

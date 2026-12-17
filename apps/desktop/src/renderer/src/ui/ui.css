@@ -1089,9 +1089,12 @@
   font-weight: var(--weight-semibold);
 }
 
-/* A heading over a group of a menu's rows, lined up with their labels. */
+/* A heading over a group of a menu's rows, lined up with their labels and in their sentence case. */
 .ui-menu-heading {
   padding: var(--space-1-5) var(--space-2) var(--space-0-5);
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-semibold);
   /* A heading can be a repo's path: it wraps where it must. */
   overflow-wrap: anywhere;
 }
@@ -1207,8 +1210,25 @@
   animation: ui-fade var(--motion-fast) var(--ease-out);
 }
 
-.ui-tooltip:not(:has(.ui-kbd)) {
+.ui-tooltip:not(:has(> .ui-kbd)) {
   padding-right: var(--space-2-25);
+}
+
+/* A tool's: its name and key, and how to use it under them. */
+.ui-tool-tip {
+  display: grid;
+  gap: var(--space-0-5);
+}
+
+.ui-tool-tip-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-75);
+}
+
+.ui-tool-tip-hint {
+  color: var(--on-inverse-soft);
+  font-weight: var(--weight-regular);
 }
 
 .ui-tooltip .ui-kbd,
@@ -1603,7 +1623,7 @@
   background: var(--border);
 }
 
-/* A square tool: an icon, and its key in the corner. */
+/* A square tool: an icon alone, its name and key in its tooltip. */
 .ui-tool {
   position: relative;
   display: inline-flex;
@@ -1638,11 +1658,11 @@
   height: var(--icon-md);
 }
 
-.ui-tool:is(:hover, [data-preview='hover']) {
+.ui-tool:is(:hover, [data-preview='hover']):not([aria-disabled='true']) {
   background: var(--hover);
 }
 
-.ui-tool:is(:active, [data-preview='active']) {
+.ui-tool:is(:active, [data-preview='active']):not([aria-disabled='true']) {
   background: var(--pressed);
 }
 
@@ -1657,19 +1677,9 @@
   color: var(--toggle-on-ink);
 }
 
-.ui-tool-key {
-  position: absolute;
-  right: var(--space-0-5);
-  bottom: var(--space-0-5);
-  color: var(--key-hint);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-3xs);
-  font-weight: var(--weight-semibold);
-  line-height: var(--leading-none);
-}
-
-.ui-tool[aria-pressed='true'] .ui-tool-key {
-  color: var(--toggle-on-ink);
+.ui-tool[aria-disabled='true'] {
+  color: var(--disabled-ink);
+  cursor: not-allowed;
 }
 
 /* Sections: a titled group in a side panel, open or closed */

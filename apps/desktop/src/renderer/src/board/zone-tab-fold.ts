@@ -47,17 +47,32 @@ export function foldedNext(folded: ReadonlySet<string>, room: number, rest: numb
 
 const sameKeys = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((key) => b.has(key));
 
+/**
+ * Calls `onChange` whenever the tab may have to fold again: its `strip`, the room it may take, changes size, or anything on
+ * the `tab` changes, whoever draws it (its text, the to-do badge, the field its name is renamed in). Not when the tab itself
+ * changes size, as it does on every hover when its tools show. Returns the stop.
+ */
+export function watchTab(strip: Element, tab: Element, onChange: () => void): () => void {
+  const room = new ResizeObserver(onChange);
+  room.observe(strip);
+  const content = new MutationObserver(onChange);
+  content.observe(tab, { childList: true, characterData: true, subtree: true });
+  return () => {
+    room.disconnect();
+    content.disconnect();
+  };
+}
+
 /** What on a zone's tab gives way, cut short, once its chips have all folded: its name, and a clone's progress. */
 const SHRINKS = '.zone-tab-name, .zone-clone-text';
 
 /**
  * Folds the chips of a zone's tab into its ⋯ menu as the zone gets too narrow for them, and back as it widens.
  * `order` names the chips on the tab now, the least needed first; each is drawn in an element with `data-fold` set to
- * its key while it isn't folded. `content` changes whenever the tab's text does. The strip is the room the tab may take.
+ * its key while it isn't folded. The strip is the room the tab may take.
  */
 export function useZoneTabFold<Key extends string>(
   order: readonly Key[],
-  content: string,
 ): {
   stripRef: RefObject<HTMLDivElement | null>;
   tabRef: RefObject<HTMLDivElement | null>;
@@ -69,28 +84,30 @@ export function useZoneTabFold<Key extends string>(
   // A folded chip isn't drawn, so it can't be measured: it keeps the width it had when it was last on the tab. If its
   // text changes meanwhile it may unfold a step early or late, and folds again at once when measured.
   const widths = useRef(new Map<string, number>());
-  const [resized, setResized] = useState(0);
+  const [changed, setChanged] = useState(0);
 
   useLayoutEffect(() => {
-    const strip = stripRef.current;
-    if (strip === null) return;
-    const observer = new ResizeObserver(() => setResized((count) => count + 1));
-    observer.observe(strip);
-    return () => observer.disconnect();
+    const [strip, tab] = [stripRef.current, tabRef.current];
+    if (strip === null || tab === null) return;
+    return watchTab(strip, tab, () => setChanged((count) => count + 1));
   }, []);
 
   const orderKey = order.join(' ');
   // The Simplified design sets the chips in another font, so their widths change with it.
   const simplified = useSimplified();
-  // Measured only when the zone's width, the chips, the text or the design change: never as the zone is merely dragged.
+  // Measured only when the zone's width, the chips, what is on the tab or the design change: never as the zone is merely dragged.
   useLayoutEffect(() => {
     const [strip, tab] = [stripRef.current, tabRef.current];
     if (strip === null || tab === null) return;
     const gap = parseFloat(getComputedStyle(tab).columnGap) || 0;
+    // At rest the tools take no room on the tab, so their chips aren't in its width. They are counted as if shown either way,
+    // so none folds or unfolds on hover.
+    const tools = tab.querySelector<HTMLElement>('.zone-tab-tools');
+    const atRest = tools !== null && tools.offsetWidth === 0;
     let shown = 0;
     for (const chip of tab.querySelectorAll<HTMLElement>('[data-fold]')) {
       widths.current.set(chip.dataset.fold!, chip.offsetWidth);
-      shown += chip.offsetWidth + gap;
+      if (!atRest || !tools.contains(chip)) shown += chip.offsetWidth + gap;
     }
     let cut = 0;
     for (const text of tab.querySelectorAll<HTMLElement>(SHRINKS)) cut += text.scrollWidth - text.clientWidth;
@@ -100,7 +117,7 @@ export function useZoneTabFold<Key extends string>(
     const next = foldedNext(folded, strip.clientWidth, rest, chips, gap) as ReadonlySet<Key>;
     if (!sameKeys(next, folded)) setFolded(next);
     // `order` is read through `orderKey`, so a new array with the same chips measures nothing.
-  }, [orderKey, content, folded, resized, simplified]);
+  }, [orderKey, folded, changed, simplified]);
 
   return { stripRef, tabRef, folded };
 }

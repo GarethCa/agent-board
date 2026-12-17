@@ -100,7 +100,7 @@ describe('the frozen chip', () => {
 
   it('says Paused or Stopped for one asleep, and nothing while it is live', () => {
     expect(frozenChip(agent({ state: 'hibernated', endedAt: ENDED }), 'explicit', NOW)).toBe('Paused');
-    expect(frozenChip(agent({ state: 'stopped-by-restart', endedAt: ENDED }), 'explicit', NOW)).toBe('Stopped by a restart');
+    expect(frozenChip(agent({ state: 'stopped-by-restart', endedAt: ENDED }), 'explicit', NOW)).toBe('Stopped · by a restart');
     expect(frozenChip(agent({ state: 'running' }), 'explicit', NOW)).toBeUndefined();
   });
 });

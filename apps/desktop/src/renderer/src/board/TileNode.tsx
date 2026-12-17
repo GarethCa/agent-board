@@ -4,6 +4,7 @@ import { ExpandedTile } from './ExpandedTile';
 import { FoldedChip } from './FoldedChip';
 import { parentKindOf, resizeAllowed } from './expanded';
 import { RepresentationContext, tileComponentFor } from './representations';
+import { ItemHandles } from './items/ItemHandles';
 import { useOnlySelected } from './items/items';
 import { TileActionsContext, type TileNodeType } from './tile';
 import { TILE_MAX_SIZE, TILE_MIN_SIZE } from './tile-size';
@@ -37,38 +38,40 @@ export const TileNode = memo(function TileNode({ id, data, parentId, selected: p
         <Tile id={id} tile={data} selected={only} />
       )}
       {resizable && (
-        // A double-click on any handle puts the tile back to its default size, and opens nothing.
-        <span
-          style={{ display: 'contents' }}
-          onDoubleClick={(event) => {
-            if (!(event.target as Element).closest(RESIZE_HANDLE)) return;
-            event.stopPropagation();
-            resizeTile(id, undefined);
-          }}
-        >
-          {[...EDGES, ...CORNERS].map((position) => {
-            const corner = CORNERS.includes(position);
-            return (
-              <NodeResizeControl
-                key={position}
-                position={position}
-                variant={corner ? ResizeControlVariant.Handle : ResizeControlVariant.Line}
-                minWidth={TILE_MIN_SIZE.width}
-                minHeight={TILE_MIN_SIZE.height}
-                maxWidth={TILE_MAX_SIZE.width}
-                maxHeight={TILE_MAX_SIZE.height}
-                className={corner ? 'item-resize-handle tile-resize' : 'item-resize-line tile-resize'}
-                onResizeStart={(_event, { x, y }) => {
-                  resizeStart.current = { x, y };
-                }}
-                // In a zone, not past its padding on the left or top, where the zone can't grow to hold it.
-                shouldResize={(_event, next) => resizeAllowed(next, resizeStart.current, parentKindOf(parentId))}
-                // Where it is drawn as it is let go, relative to its parent: saved if resized from the left or top.
-                onResizeEnd={(_event, { x, y, width, height }) => resizeTile(id, { width, height }, { x, y })}
-              />
-            );
-          })}
-        </span>
+        <ItemHandles>
+          {/* A double-click on any handle puts the tile back to its default size, and opens nothing. */}
+          <span
+            style={{ display: 'contents' }}
+            onDoubleClick={(event) => {
+              if (!(event.target as Element).closest(RESIZE_HANDLE)) return;
+              event.stopPropagation();
+              resizeTile(id, undefined);
+            }}
+          >
+            {[...EDGES, ...CORNERS].map((position) => {
+              const corner = CORNERS.includes(position);
+              return (
+                <NodeResizeControl
+                  key={position}
+                  position={position}
+                  variant={corner ? ResizeControlVariant.Handle : ResizeControlVariant.Line}
+                  minWidth={TILE_MIN_SIZE.width}
+                  minHeight={TILE_MIN_SIZE.height}
+                  maxWidth={TILE_MAX_SIZE.width}
+                  maxHeight={TILE_MAX_SIZE.height}
+                  className={corner ? 'item-resize-handle tile-resize' : 'item-resize-line tile-resize'}
+                  onResizeStart={(_event, { x, y }) => {
+                    resizeStart.current = { x, y };
+                  }}
+                  // In a zone, not past its padding on the left or top, where the zone can't grow to hold it.
+                  shouldResize={(_event, next) => resizeAllowed(next, resizeStart.current, parentKindOf(parentId))}
+                  // Where it is drawn as it is let go, relative to its parent: saved if resized from the left or top.
+                  onResizeEnd={(_event, { x, y, width, height }) => resizeTile(id, { width, height }, { x, y })}
+                />
+              );
+            })}
+          </span>
+        </ItemHandles>
       )}
     </>
   );

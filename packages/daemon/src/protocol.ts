@@ -695,12 +695,47 @@ export interface UsageWindow {
   resetsAt: string | null;
 }
 
+/** A window of a harness's plan, named by its length: which windows there are is the plan's to say. */
+export interface HarnessUsageWindow extends UsageWindow {
+  minutes: number;
+}
+
+/** The newest plan usage reading of one harness, its windows the shortest first. */
+export interface HarnessUsage {
+  harness: Harness;
+  windows: HarnessUsageWindow[];
+  readAt: string;
+  /** Whether it is too old, or one of its windows has reset since, to go by. */
+  stale: boolean;
+}
+
+/** The length of Claude's two windows, in minutes. */
+export const FIVE_HOUR_MINUTES = 5 * 60;
+export const SEVEN_DAY_MINUTES = 7 * 24 * 60;
+
 /**
- * The newest plan usage reading: the 5-hour and weekly windows, as Claude Code passes them to its status line. Read
- * from what Claude agents' status lines post, never by asking anyone, so it is only as new as the last Claude agent's
- * status line. A window is null when no reading carried it, and both are with no reading yet.
+ * A window's length as people say it: 300 minutes are 5 hours, 10080 are 7 days. Rounded, as Codex may give one a minute
+ * short.
+ */
+export function usageWindowLength(minutes: number): { count: number; unit: 'minute' | 'hour' | 'day' } {
+  if (minutes < 59) return { count: Math.max(1, Math.round(minutes)), unit: 'minute' };
+  const hours = Math.round(minutes / 60);
+  if (hours >= 24) return { count: Math.round(minutes / (24 * 60)), unit: 'day' };
+  return { count: hours, unit: 'hour' };
+}
+
+/**
+ * The newest plan usage readings, one per harness. Read from what agents' harnesses say as they run (Claude's status
+ * line, Codex's rollout), never by asking anyone, so each is only as new as the last agent of its harness. The fields
+ * beside `harnesses` are Claude's reading by itself: a window is null when no reading carried it, and both are with no
+ * reading yet.
  */
 export interface UsageReading {
+  /**
+   * Each harness with a reading, Claude first; empty with none yet. One with no agent on any board is left out while
+   * another has some, so a board of one harness shows just that one.
+   */
+  harnesses: HarnessUsage[];
   fiveHour: UsageWindow | null;
   sevenDay: UsageWindow | null;
   /** When it was read; null with no reading yet. */
@@ -802,9 +837,9 @@ export interface ZoneLayout {
 /**
  * The kinds of board item. Each is drawn by its own node type on the board. An `agent-note` is a note an agent wrote
  * never one of the user's stickies. A `clock` is a schedule (`ClockData`). A `crew` is a running crew's card (`CrewCardData`),
- * which the board keeps. A `simulator` shows an Xcode simulator's live screen (`SimulatorItemData`).
+ * which the board keeps. A `whiteboard` shows a whiteboard (`WhiteboardObjectData`). A `simulator` shows an Xcode simulator's live screen (`SimulatorItemData`).
  */
-export const BOARD_ITEM_KINDS = ['sticky', 'text', 'shape', 'image', 'link', 'issue', 'agent-note', 'clock', 'document', 'plan', 'steps', 'queue', 'crew', 'todo', 'stages', 'done-line', 'simulator'] as const;
+export const BOARD_ITEM_KINDS = ['sticky', 'text', 'shape', 'image', 'link', 'issue', 'agent-note', 'clock', 'document', 'plan', 'steps', 'queue', 'crew', 'todo', 'stages', 'done-line', 'simulator', 'whiteboard'] as const;
 export type BoardItemKind = (typeof BOARD_ITEM_KINDS)[number];
 
 /**
@@ -897,6 +932,232 @@ export interface AgentNoteAuthor {
   harness: Harness;
   /** What its badge calls it, as `orchestrator` or `reviewer`; null for nothing. */
   role: string | null;
+}
+
+/**
+ * The kinds of item on a whiteboard (ADR-0035). The first four have the board item's own `data`; a `connector` joins two
+ * others (`WhiteboardConnectorData`), a `pen` is a stroke (`WhiteboardPenData`), a `section` a titled frame, an `agent` a
+ * chip naming one, and the last three are blocks kept as their source (`WhiteboardBlockData`).
+ */
+export const WHITEBOARD_ITEM_KINDS = ['shape', 'sticky', 'text', 'image', 'connector', 'pen', 'section', 'agent', 'mermaid', 'markdown', 'code'] as const;
+export type WhiteboardItemKind = (typeof WHITEBOARD_ITEM_KINDS)[number];
+/** The kinds that keep a source, and may be the `parent` of the shapes made from it. */
+export const WHITEBOARD_BLOCK_KINDS = ['mermaid', 'markdown', 'code'] as const satisfies readonly WhiteboardItemKind[];
+
+/** A whiteboard's limits: all of them checked before any of a change is applied. An item's data has `MAX_ITEM_DATA_BYTES`. */
+export const MAX_WHITEBOARDS = 1_000;
+export const MAX_WHITEBOARD_ITEMS = 2_000;
+export const MAX_WHITEBOARD_BYTES = 8 * 1024 * 1024;
+export const MAX_WHITEBOARD_OPS = 1_000;
+export const MAX_PEN_POINTS = 2_000;
+export const MAX_PEN_THICKNESS = 64;
+export const MAX_WHITEBOARD_TITLE = 200;
+/** The most bytes an image an agent puts on a whiteboard may have: its base64 goes in one message. */
+export const MAX_WHITEBOARD_IMAGE_BYTES = 10 * 1024 * 1024;
+/** The most the image files of one whiteboard may come to, each counted once, with those its history could bring back. */
+export const MAX_WHITEBOARD_IMAGES_BYTES = 100 * 1024 * 1024;
+/** How long a whiteboard that is neither a huddle's tab nor on the board is kept. */
+export const WHITEBOARD_KEPT_DAYS = 30;
+/** The size a whiteboard's object on the board starts at. */
+export const WHITEBOARD_OBJECT_SIZE = { width: 640, height: 400 } as const;
+
+/** The `data` of a whiteboard's object on the board: the whiteboard is its own, kept apart. */
+export interface WhiteboardObjectData {
+  whiteboardId: string;
+}
+
+/** Who wrote something on a whiteboard: the user, or an agent as it was then. The daemon says, never the caller. */
+export type WhiteboardWho = { kind: 'user' } | ({ kind: 'agent' } & AgentNoteAuthor);
+
+/** One end of a whiteboard's connector: an item of the same whiteboard, and the side of it. */
+export interface WhiteboardConnectorEnd {
+  id: string;
+  side: ConnectorSide;
+}
+export interface WhiteboardConnectorData extends ConnectorLook {
+  from: WhiteboardConnectorEnd;
+  to: WhiteboardConnectorEnd;
+}
+export interface WhiteboardPenData {
+  /** The stroke's points, each `[x, y]` from its item's top left corner. */
+  points: [number, number][];
+  /** `#rrggbb`, or null for the theme's ink. */
+  color: string | null;
+  thickness: number;
+}
+export interface WhiteboardSectionData {
+  title: string;
+  color: string | null;
+}
+export interface WhiteboardAgentData {
+  sessionId: string;
+  /** Its name; once it has gone, the one it had when its chip was made. */
+  name: string;
+}
+/** A block's source, kept as text: whatever draws it treats it as hostile. */
+export interface WhiteboardBlockData {
+  source: string;
+  /** A code block's: its language, the path it came from (a label, never opened), and its first line's number there. */
+  language?: string;
+  path?: string;
+  startLine?: number;
+}
+
+/**
+ * Left on an item that one writer removed, or tried to, while another was editing it: it was kept. The next change to it
+ * by anyone who has read change `change` clears it.
+ */
+export interface WhiteboardMark {
+  /** `removed` when it had gone and the edit put it back; `kept` when the remove was not done. */
+  what: 'removed' | 'kept';
+  /** Who removed it, or tried to, and when. */
+  by: WhiteboardWho;
+  at: string;
+  /** The change that marked it. */
+  change: number;
+}
+
+export interface WhiteboardItem {
+  id: string;
+  kind: WhiteboardItemKind;
+  /** Its unrotated box on the whiteboard; a connector's is all 0, as its ends place it. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  z: number;
+  rotation: number;
+  /** The block it was made from, if any. One that has since gone counts as none. */
+  parent: string | null;
+  data: Record<string, unknown>;
+  madeBy: WhiteboardWho;
+  madeAt: string;
+  changedBy: WhiteboardWho;
+  changedAt: string;
+  /** The last change to it. */
+  changed: number;
+  mark: WhiteboardMark | null;
+}
+
+/** A sheet agents and the user draw on together: a tab in a huddle, an object on the board, or both. */
+export interface Whiteboard {
+  id: string;
+  title: string;
+  /** The session id of the huddle chat it is a tab of, if any. */
+  huddle: string | null;
+  /** Its object on the board, if it has one. */
+  itemId: string | null;
+  /** How many items it holds, connectors included. */
+  items: number;
+  /** Its last change's number; 0 for none yet. */
+  change: number;
+  madeBy: WhiteboardWho;
+  createdAt: string;
+  updatedAt: string;
+  /** Since when it has been in no huddle and not on the board: `WHITEBOARD_KEPT_DAYS` later it goes. Null while it is. */
+  unplacedAt: string | null;
+}
+
+/** A whiteboard as read: everything on it, lowest first. */
+export interface WhiteboardView {
+  whiteboard: Whiteboard;
+  items: WhiteboardItem[];
+}
+
+/** The fields an add or an edit gives an item; an edit only those it changes, `data` merged into the item's. */
+export interface WhiteboardItemFields {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  z?: number;
+  rotation?: number;
+  parent?: string | null;
+  data?: Record<string, unknown>;
+}
+
+/**
+ * One step of a change. An add without a place goes below everything, and without a size takes its kind's. `as` names an
+ * added item for the later steps of the same change, as a connector's end. `rename` sets the whiteboard's title.
+ */
+export type WhiteboardOp =
+  | ({ op: 'add'; kind: WhiteboardItemKind; id?: string; as?: string } & WhiteboardItemFields)
+  | ({ op: 'edit'; id: string } & WhiteboardItemFields)
+  | { op: 'remove'; id: string }
+  | { op: 'rename'; title: string };
+
+/** The most items a change in the history names as touched: its counts say how many there were. */
+export const MAX_WHITEBOARD_TOUCHED = 50;
+/** How many changes `whiteboard.history` gives at once: fewer, and there are none before them. */
+export const WHITEBOARD_HISTORY_PAGE = 100;
+
+/** An item a change added, edited or removed. */
+export interface WhiteboardTouched {
+  id: string;
+  what: 'added' | 'edited' | 'removed';
+  kind: WhiteboardItemKind;
+  /** The first line of what it says now, or said as it was last removed, cut short; empty for one with no words. */
+  name: string;
+}
+
+/** A change in a whiteboard's history. */
+export interface WhiteboardChange {
+  change: number;
+  by: WhiteboardWho;
+  at: string;
+  /** The title it gave the whiteboard; null if it gave none. */
+  title: string | null;
+  /** How many items it added, edited and removed. */
+  added: number;
+  edited: number;
+  removed: number;
+  /** The first MAX_WHITEBOARD_TOUCHED of those items; none once the history has let go of what the change did. */
+  touched: WhiteboardTouched[];
+  /** How many items it was to remove were kept, as someone else had changed them. */
+  kept: number;
+  /** The change it undid, and the one that undid it, leaving nothing of it. */
+  undoes: number | null;
+  undoneBy: number | null;
+  /** Whether undoing it would do anything, as the whiteboard is now: false for one undone, too old, or all changed since. */
+  undoable: boolean;
+}
+
+/** What someone else did to an item since the writer last read. */
+export interface WhiteboardOther {
+  id: string;
+  /** The item now; null once it has gone. */
+  item: WhiteboardItem | null;
+  by: WhiteboardWho;
+  change: number;
+}
+
+/** What a change, or an undo, did. */
+export interface WhiteboardChanged {
+  whiteboard: Whiteboard;
+  /** Its number; null when there was nothing to do, as when every item it removed had gone. */
+  change: number | null;
+  /** The last change its writer has now read, to give as `seen` next; null when it must read first. */
+  seen: number | null;
+  /** The items it added or changed, as they are now. */
+  items: WhiteboardItem[];
+  removed: string[];
+  /** The ids of the items added with `as`, by that name. */
+  names: Record<string, string>;
+  /** The items it was to remove that were kept, as someone else changed them since `seen`. */
+  kept: WhiteboardOther[];
+  /** The items it edited that someone else had removed since `seen`: put back, and marked. */
+  putBack: string[];
+  /** What others changed since `seen`. */
+  others: WhiteboardOther[];
+  /** The title someone else gave it since `seen`, if any did. */
+  retitledBy: WhiteboardWho | null;
+  /** What an undo left as it is, each with why. */
+  left: { id: string | null; why: string }[];
+  /**
+   * What the undo history let go of to make room for it: every change up to `changes`, if any, which can't be undone now,
+   * and the pictures that the changes in `pictures` removed, which their undo no longer brings back.
+   */
+  dropped: { changes: number | null; pictures: number[] };
 }
 
 /** An agent note's `data`. Keys a later use adds, such as the question an answer answers, are kept. */
@@ -1977,9 +2238,10 @@ export const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', codex
 
 /**
  * How hard an agent's model thinks before it answers: its reasoning effort, lowest first. Claude Code takes every
- * level (`--effort`, and `/effort` at its prompt); Codex all but `max` (`model_reasoning_effort`).
+ * level but `ultra` (`--effort`, and `/effort` at its prompt); a Codex model the ones Codex lists for it
+ * (`model_reasoning_effort`).
  */
-export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
 export type Effort = (typeof EFFORTS)[number];
 
 /** When an agent takes a reasoning effort it is set to (`agent.setEffort`): now, once its turn ends, or when next started. */
@@ -2025,23 +2287,55 @@ export function launchSettingNames(keys: LaunchSettingKeys | null): string | und
   return parts.length === 0 ? undefined : parts.join('; ');
 }
 
-/** The reasoning efforts each harness takes. */
-export const HARNESS_EFFORTS: Record<Harness, readonly Effort[]> = { claude: EFFORTS, codex: ['low', 'medium', 'high', 'xhigh'] };
-
-/** The reasoning efforts a `harness` agent takes; with no harness (agents of each), the ones every harness takes. */
-export const effortsFor = (harness: Harness | null): readonly Effort[] =>
-  harness === null ? EFFORTS.filter((effort) => HARNESSES.every((each) => HARNESS_EFFORTS[each].includes(effort))) : HARNESS_EFFORTS[harness];
-
-/** `effort` as a `harness` agent runs it: itself where it takes it, else the highest it takes (Codex reasons at `xhigh` for `max`). */
-export const effortOn = (harness: Harness, effort: Effort | null): Effort | null =>
-  effort === null || HARNESS_EFFORTS[harness].includes(effort) ? effort : HARNESS_EFFORTS[harness].at(-1)!;
-
-/** Why the `harness` agent can't run at `effort`, or undefined when it can. */
-export function effortRefusal(harness: Harness, effort: unknown): string | undefined {
-  const takes = HARNESS_EFFORTS[harness];
-  if (takes.includes(effort as Effort)) return undefined;
-  return `${HARNESS_LABELS[harness]} takes a reasoning effort of ${takes.slice(0, -1).join(', ')} or ${takes.at(-1)}`;
+/** A model the board offers for a harness, by the name its harness takes, with the reasoning efforts it takes, lowest first. */
+export interface HarnessModel {
+  name: string;
+  efforts: readonly Effort[];
 }
+
+/** The models offered for one harness, and the efforts taken with its default model or one typed by name (`efforts`). */
+export interface HarnessModelList {
+  models: readonly HarnessModel[];
+  efforts: readonly Effort[];
+}
+
+/** The models offered for each harness (`harness.models`). Any other can be typed by name. */
+export type HarnessModels = Record<Harness, HarnessModelList>;
+
+const CLAUDE_EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** What a Codex model takes when Codex doesn't say. */
+export const CODEX_EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh'];
+
+const modelList = (names: string[], efforts: readonly Effort[]): HarnessModelList => ({ models: names.map((name) => ({ name, efforts })), efforts });
+
+/** The models offered when Codex's own list can't be read. Claude Code keeps none, so its are always these. */
+export const FIXED_MODELS: HarnessModels = {
+  claude: modelList(['opus', 'sonnet', 'haiku'], CLAUDE_EFFORTS),
+  codex: modelList(['gpt-5-codex', 'gpt-5'], CODEX_EFFORTS),
+};
+
+/** The reasoning efforts a `harness` agent on `model` takes: null, and a model that isn't listed, take the list's own. */
+export const effortsFor = (models: HarnessModels, harness: Harness, model: string | null): readonly Effort[] =>
+  models[harness].models.find((each) => each.name === model)?.efforts ?? models[harness].efforts;
+
+/** `effort` as `model` runs it: itself where it takes it, else the highest it takes below it, else its lowest; null for a model that takes none. */
+export function effortOn(models: HarnessModels, harness: Harness, model: string | null, effort: Effort | null): Effort | null {
+  if (effort === null) return null;
+  const takes = effortsFor(models, harness, model);
+  return takes.findLast((each) => EFFORTS.indexOf(each) <= EFFORTS.indexOf(effort)) ?? takes[0] ?? null;
+}
+
+/** Why a `harness` agent on `model` can't run at `effort`, or undefined when it can. */
+export function effortRefusal(models: HarnessModels, harness: Harness, model: string | null, effort: unknown): string | undefined {
+  const takes = effortsFor(models, harness, model);
+  if (takes.includes(effort as Effort)) return undefined;
+  const who = models[harness].models.some((each) => each.name === model) ? `${HARNESS_LABELS[harness]}'s ${model}` : HARNESS_LABELS[harness];
+  if (takes.length === 0) return `${who} takes no reasoning effort`;
+  return `${who} takes a reasoning effort of ${takes.length === 1 ? takes[0] : `${takes.slice(0, -1).join(', ')} or ${takes.at(-1)}`}`;
+}
+
+/** The efforts any `harness` model may take, now or once its list changes: what a saved prefab may ask for. */
+export const possibleEfforts = (harness: Harness): readonly Effort[] => (harness === 'claude' ? CLAUDE_EFFORTS : EFFORTS);
 
 /** A session as clients see it. Shell sessions have no harness. */
 export interface SessionInfo {
@@ -3312,6 +3606,11 @@ export interface PermissionPrompt {
    * answer, rather than waiting on the hold to lapse first (Codex, a Claude subagent).
    */
   asksInTerminal: boolean;
+  /**
+   * Set where the harness's terminal waits on the hook and it is held until the user answers on the board (Codex), or
+   * asks to answer in the terminal (`agent.releasePermission`): `heldUntil` is then only a safety cap, not a countdown.
+   */
+  untilAnswered?: true;
   /**
    * What an allow for the session would grant, in words ("npm run:*", "all edits"): the rule the harness suggested with
    * the request (Claude does). Null where it suggested none, or none that can be worded; then it can't be offered.
@@ -6151,7 +6450,7 @@ export type SpawnAgentParams = TerminalSize & {
   /** The harness's model (`--model` for Claude, `-m` for Codex): its own default without. A name, never an option. */
   model?: string;
   /**
-   * Its reasoning effort (`--effort` for Claude, `model_reasoning_effort` for Codex, which takes no `max`). Without,
+   * Its reasoning effort (`--effort` for Claude, `model_reasoning_effort` for Codex), one its model takes. Without,
    * the Settings default for its role, else for every new agent, else the harness's own.
    */
   effort?: Effort;
@@ -7327,7 +7626,7 @@ export interface DaemonMethods {
    * Ends the shell its pane dropped into first: while that shell runs something it fails with `shellBusy`, unless
    * `force`. Resolves with it live, `idle` until its SessionStart. Fails with `invalidParams` for a running or unknown
    * agent, or when its worktree is gone.
-   * With `fresh` (Wake fresh) it starts a new conversation instead, on its task, the old one kept in
+   * With `fresh` (Wake in a new conversation) it starts a new conversation instead, on its task, the old one kept in
    * `Agent.earlierConversations`; a live agent waiting for its next scheduled run (`scheduled`) is ended first, and
    * `force` is ignored. An agent leading a crew keeps it, and is pointed at its handover file if it has one.
    */
@@ -7427,7 +7726,8 @@ export interface DaemonMethods {
    * Switches a huddle's chat (`sessionId`, the chat) to `kind`, at a hand-off, never mid-edit. To the lead: once the
    * chat is between turns, a builder helper starts on its branch, in its worktree, and the chat stays on to talk. To the
    * implementer: before a builder starts, or once it hands off, the chat takes its branch over and the builder closes.
-   * Until then it waits (`Agent.chatSwitch`); asking for the kind it is cancels a switch waiting. Answers the chat.
+   * Until then it waits (`Agent.chatSwitch`); asking for the kind it is cancels a switch waiting. One whose
+   * builder then can't start goes on waiting, and flags the chat with why. Answers the chat.
    */
   'huddle.setChat': { params: SessionRef & { kind: HuddleChatKind }; result: { agent: Agent } };
   /**
@@ -7540,7 +7840,7 @@ export interface DaemonMethods {
    * takes it: now, once its turn ends, or when next started.
    */
   'orchestrator.setEffort': { params: { token?: string; sessionId: string; effort: Effort }; result: { agent: Agent; applies: EffortApplies } };
-  /** Pins the agent's tile expanded, or unpins it (`agent.setPinnedExpanded`, as the tile's Pin expanded does). Logged as `pin-expanded` or `unpin-expanded`. */
+  /** Pins the agent's tile expanded, or unpins it (`agent.setPinnedExpanded`, as the tile's Keep open does). Logged as `pin-expanded` or `unpin-expanded`. */
   'orchestrator.pinExpanded': { params: { token?: string; sessionId: string; pinned: boolean }; result: Agent };
   /** Sets a huddle's watches (`huddle.setWatches`): of the huddle its chat or a helper `sessionId` names. */
   'orchestrator.setWatches': { params: { token?: string; sessionId: string } & HuddleWatchChange; result: { agent: Agent } };
@@ -7947,6 +8247,8 @@ export interface DaemonMethods {
       agentName?: string;
       /** The branch that member works on, as `orchestrator.spawn`'s `branch`. */
       branch?: string;
+      /** The branch that one is cut from, as `orchestrator.spawn`'s `baseBranch`: the repo's HEAD without. */
+      baseBranch?: string;
       roundLimit?: number;
       /** For a `huddle` prefab, the kind of chat this huddle starts with, in place of the prefab's (`CrewPrefab.huddleChat`). */
       huddleChat?: HuddleChatKind;
@@ -7963,7 +8265,7 @@ export interface DaemonMethods {
   /** Stops a crew's loop: no more reviewers start and no reviews go back. Its agents are left as they are. */
   'orchestrator.stopCrew': { params: { token?: string; crewId: string }; result: Crew };
   /**
-   * One more round for a crew stopped at its round limit: its limit goes up by one and the round's reviews go back to
+   * Another round for a crew stopped at its round limit: its limit goes up by one and the round's reviews go back to
    * its builder, as any other round's.
    */
   'orchestrator.crewRound': { params: { token?: string; crewId: string }; result: Crew };
@@ -8215,6 +8517,40 @@ export interface DaemonMethods {
   'board.readTodos': { params: { token: string; mine?: boolean }; result: BoardItem[] };
   /** The caller ticks, unticks or takes off a line it wrote on its own list. */
   'board.changeTodo': { params: { token: string; change: AgentTodoChange }; result: BoardItem };
+  /**
+   * The live agent holding `token` makes a whiteboard: a tab in its own huddle (its chat's, for a helper), and on the
+   * board too with `onBoard`. One in no huddle has it put on the board beside its tile. Its `itemId` and `huddle` say which.
+   */
+  'board.newWhiteboard': { params: { token: string; title: string; onBoard?: boolean }; result: Whiteboard };
+  /** Every whiteboard, newest change first: those with no place left (`unplacedAt`) too, until they go. */
+  'board.listWhiteboards': { params: { token: string }; result: Whiteboard[] };
+  /** A whiteboard and everything on it. `id` is its id, `whiteboard:<id>`, either cut short while unique, or its object's `item:<id>`. */
+  'board.readWhiteboard': { params: { token: string; id: string }; result: WhiteboardView };
+  /**
+   * Writes on a whiteboard: `ops` applied whole or not at all, as one change. An edit, a remove or a rename needs `seen`,
+   * the last change the writer read. Fails with `conflict` when it edits what someone else changed since.
+   */
+  'board.changeWhiteboard': { params: { token: string; id: string; seen?: number; ops: WhiteboardOp[] }; result: WhiteboardChanged };
+  /** Stores an image (`data`, its bytes in base64) for the `data` of an image to add. One not added soon goes. */
+  'board.addWhiteboardImage': { params: { token: string; data: string }; result: ImageRef };
+  /**
+   * Gives a whiteboard places, or takes one: `tab` in the caller's own huddle (from any other's), `onBoard` beside its
+   * tile. What is left out stays. An agent can't leave it with neither.
+   */
+  'board.placeWhiteboard': { params: { token: string; id: string; tab?: boolean; onBoard?: boolean }; result: Whiteboard };
+  /** Undoes a change, leaving alone what was changed since. Fails with `conflict` when that is all of it. */
+  'board.undoWhiteboard': { params: { token: string; id: string; change: number }; result: WhiteboardChanged };
+  /** A whiteboard's changes, newest first: 100, from before change `before` if given. */
+  'board.whiteboardHistory': { params: { token: string; id: string; before?: number }; result: WhiteboardChange[] };
+  /** The user makes a whiteboard: a tab of `huddle`, an object at `place`, both or neither. */
+  'whiteboard.new': { params: { title: string; huddle?: string; place?: BoardPlace }; result: Whiteboard };
+  'whiteboard.list': { params: undefined; result: Whiteboard[] };
+  'whiteboard.read': { params: { id: string }; result: WhiteboardView };
+  'whiteboard.change': { params: { id: string; seen?: number; ops: WhiteboardOp[] }; result: WhiteboardChanged };
+  /** Moves a whiteboard: `huddle` to that huddle's tab (null for none), `place` onto the board there (null for off it). */
+  'whiteboard.place': { params: { id: string; huddle?: string | null; place?: BoardPlace | null }; result: Whiteboard };
+  'whiteboard.undo': { params: { id: string; change: number }; result: WhiteboardChanged };
+  'whiteboard.history': { params: { id: string; before?: number }; result: WhiteboardChange[] };
   /** The queue `id` with its jobs, for the user. */
   'queue.read': { params: { id: string }; result: QueueView };
   /** The user changes the queue `id`: as an agent does, except that the user takes nothing, and drops or finishes any job. */
@@ -8447,6 +8783,8 @@ export interface DaemonMethods {
   'settings.set': { params: Partial<DaemonSettings>; result: DaemonSettings };
   /** The newest plan usage reading. */
   'usage.get': { params: { token?: string } | undefined; result: UsageReading };
+  /** The models offered for each harness now, and the reasoning efforts each takes: Codex's from its own list. */
+  'harness.models': { params: undefined; result: HarnessModels };
   /**
    * Xcode's simulators, from `simctl list`, booted ones first. On a Mac without Xcode (or not a Mac) `xcode` is
    * `missing` and the list is empty: nothing fails.
@@ -8467,10 +8805,15 @@ export interface DaemonMethods {
    * `holder` (a tile, say) on this connection wants a booted simulator's screen: the stream host starts with the first
    * such want and stops when the last is let go (`simulators.release`, a shutdown, or the connection closing). Wants
    * are held by connection and holder, so two tiles on one connection are two wants; the same holder asking again is
-   * no second want. Refused (`notBooted`) for a device that isn't booted. `url` is its MJPEG stream while the host is
-   * up, null while it starts again or once it is `broken`.
+   * no second want. Refused (`notBooted`) for a device that isn't booted. `url` is its MJPEG stream while it is
+   * `live`, else null.
    */
   'simulators.stream': { params: { udid: string; holder: string }; result: SimulatorStream };
+  /**
+   * Tries a view-only device's live screen again: starts the stream host afresh, once, and goes back to `live` if a
+   * frame arrives. Until then, and if none does, its screenshots go on. Asked again meanwhile, it joins the first.
+   */
+  'simulators.tryLive': { params: { udid: string }; result: SimulatorStream };
   /** `holder` on this connection no longer wants the simulator's screen. Letting go of one never asked for is no error. */
   'simulators.release': { params: { udid: string; holder: string }; result: null };
   /**
@@ -8692,6 +9035,8 @@ export const BOARD_ERROR = {
   notAllowed: -32021,
   /** An agent acted on itself, or did what only the user may (removing a tile it didn't start, unasked). */
   outOfScope: -32022,
+  /** What a whiteboard's writer would change was changed by someone else since it last read it: read it again. */
+  conflict: -32023,
 } as const;
 
 /**
@@ -8743,6 +9088,14 @@ export const BOARD_CALLER_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'board.readQueue',
   'board.changeQueue',
   'board.queueHistory',
+  'board.newWhiteboard',
+  'board.listWhiteboards',
+  'board.readWhiteboard',
+  'board.changeWhiteboard',
+  'board.addWhiteboardImage',
+  'board.placeWhiteboard',
+  'board.undoWhiteboard',
+  'board.whiteboardHistory',
   'board.remind',
   'board.readTodos',
   'board.changeTodo',
@@ -8764,6 +9117,7 @@ export const BOARD_CALLER_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'board.setIntake',
   'orchestrator.activity',
   'usage.get',
+  'harness.models',
 ]);
 
 /**
@@ -8997,10 +9351,29 @@ export type SimulatorDeviceState = 'booted' | 'booting' | 'shutting-down' | 'shu
 
 /**
  * Where a simulator's stream stands: `off` while no one wants it; `starting` while the stream host starts (or starts
- * again after a crash); `live` once it serves the screen; `broken` once the host has crashed twice, until every
- * connection lets go of it.
+ * again after a crash); `live` once it serves the screen; `view-only` once the live screen has stopped working, when the
+ * daemon takes screenshots in its place and the simulator takes no input (see `SimulatorViewOnly`).
  */
-export type SimulatorStreamState = 'off' | 'starting' | 'live' | 'broken';
+export type SimulatorStreamState = 'off' | 'starting' | 'live' | 'view-only';
+
+/**
+ * A simulator shown by screenshots, about one a second while anyone wants its screen, till `simulators.tryLive` brings
+ * its live screen back or it shuts down.
+ */
+export interface SimulatorViewOnly {
+  /**
+   * `stopped`: the live screen broke, or sent no frame. `intel`: live screens aren't tried on an Intel Mac till the user
+   * asks. `intel-failed`: they asked, and no frame came.
+   */
+  why: 'stopped' | 'intel' | 'intel-failed';
+  /** When its newest screenshot was taken (ms since the epoch), null before the first. The file is `simulatorStillFile`. */
+  stillAt: number | null;
+}
+
+/** Where view-only screenshots are, in the data dir: one file a device, replaced by each newer one. */
+export const SIMULATOR_STILLS_FOLDER = 'simulator-stills';
+/** A device's screenshot in that folder: lowercase, as the host of a URL is. */
+export const simulatorStillFile = (udid: string): string => `${udid.toLowerCase()}.jpg`;
 
 export const SIMULATOR_ORIENTATIONS = ['portrait', 'portrait_upside_down', 'landscape_left', 'landscape_right'] as const;
 export type SimulatorOrientation = (typeof SIMULATOR_ORIENTATIONS)[number];
@@ -9019,6 +9392,8 @@ export interface SimulatorDevice {
   stream: SimulatorStreamState;
   /** Its MJPEG stream (on 127.0.0.1) while `stream` is `live`, else null. */
   streamUrl: string | null;
+  /** Why it is view only, and from when its picture is, or null. Kept while no one wants its screen (`stream` is then `off`). */
+  viewOnly: SimulatorViewOnly | null;
   /**
    * Whether Xcode's Device Hub owns its input (`com.apple.coredevice.dtuhidd.active`), when typing and perhaps taps may
    * not reach it. Read only, never repaired. Null when unknown: not booted, or a runtime that doesn't say.
@@ -9181,6 +9556,27 @@ export interface ConnectorUpdatedEvent {
  */
 export interface ConnectorRemovedEvent {
   type: 'connector.removed';
+  id: string;
+}
+
+/** Sent to every client when a whiteboard is made, or its places change. */
+export interface WhiteboardUpdatedEvent {
+  type: 'whiteboard.updated';
+  whiteboard: Whiteboard;
+}
+
+/** Sent to every client for each change to a whiteboard, an undo included: its items that changed, as they are now. */
+export interface WhiteboardChangedEvent {
+  type: 'whiteboard.changed';
+  whiteboard: Whiteboard;
+  change: WhiteboardChange;
+  items: WhiteboardItem[];
+  removed: string[];
+}
+
+/** Sent to every client when a whiteboard is deleted, with all that was on it. */
+export interface WhiteboardRemovedEvent {
+  type: 'whiteboard.removed';
   id: string;
 }
 
@@ -9347,6 +9743,9 @@ export type DaemonEvent =
   | ClockTemplateRemovedEvent
   | ConnectorUpdatedEvent
   | ConnectorRemovedEvent
+  | WhiteboardUpdatedEvent
+  | WhiteboardChangedEvent
+  | WhiteboardRemovedEvent
   | FlowEdgeUpdatedEvent
   | FlowEdgeRemovedEvent
   | ReviewUpdatedEvent

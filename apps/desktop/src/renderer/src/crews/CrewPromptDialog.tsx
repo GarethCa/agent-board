@@ -1,17 +1,23 @@
-import { Users } from 'lucide-react';
-import { useRef, useState, type KeyboardEvent } from 'react';
-import { isOrchestratorRole, MAX_REVIEW_CAP, type BoardItem, type LibraryPrefab, type Zone } from '@agent-board/daemon/protocol';
-import { Button, Dialog, ErrorText, Field, Hint, Input, Kbd, Select, Tag, Textarea, Truncate } from '../ui';
+import { PencilLine, SquareDashed, Ticket, Users } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { isOrchestratorRole, MAX_REVIEW_CAP, type BoardItem, type LibraryPrefab, type RecentFolder, type Zone } from '@agent-board/daemon/protocol';
+import { Button, Dialog, Field, Hint, Input, Kbd, Select, Tag, Textarea, Truncate } from '../ui';
 import { ZoneName } from '../board/ZoneName';
 import { keyText } from '../keys/registry';
 import { useAction } from '../use-action';
 import { bypassNoticeSeen, CodexBypassExplanation, markBypassNoticeSeen } from '../board/codex-notice';
-import { useRecentFolders } from '../board/RecentFolders';
+import { choice, reviews } from '../board/AgentSetup';
+import { BranchChip } from '../board/NewAgentChips';
+import { ChipLock, ChipMenu } from '../board/chip-lock';
+import { ChipRow } from '../board/ChipRow';
+import { crewNamePlaceholder } from '../board/new-agent-text';
+import { PickerChip } from '../board/PickerChip';
+import { RepoChip } from '../board/RepoField';
+import { StartError } from '../board/StartError';
 import { useTechnicalDetails } from '../technical';
 import { RoleIcon } from './icons';
 import { memberLabel, memberRun, promptMember } from './prefab-flow';
-import { RepoField } from './RepoField';
-import { crewQueues, crewStartBlock, needsRepo, runsAgain, takesQueue, takesTicket, ticketLookupHint, type StartBox } from './start-checks';
+import { crewPlace, crewQueues, crewStartBlock, runsAgain, takesQueue, takesTicket, ticketLookupHint, type StartBox } from './start-checks';
 
 interface CrewPromptDialogProps {
   prefab: LibraryPrefab;
@@ -31,9 +37,10 @@ interface CrewPromptDialogProps {
 }
 
 /**
- * The one prompt box a crew starts from, wherever it was picked: who is in the crew and when each starts, how many
- * rounds this crew runs (the prefab keeps its own), and the prompt, which its first member gets. Nothing runs until
- * Start crew, and only that first member starts then.
+ * The one prompt box a crew starts from, wherever it was picked, laid out as New agent is and made of its parts: its
+ * name and the prompt, which its first member gets; its zone, queue, repo and branch as chips; who is in the crew and
+ * when each starts; and how many rounds this crew runs (the prefab keeps its own). Nothing runs until Start crew, and
+ * only that first member starts then.
  */
 export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, queues = [], onAddZone, onStarted, onCancel, inline = false }: CrewPromptDialogProps) {
   const technical = useTechnicalDetails();
@@ -41,24 +48,42 @@ export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, queues
   const [issue, setIssue] = useState('');
   const [zoneId, setZoneId] = useState(asked?.id ?? suggested?.id ?? zones[0]?.id);
   const [roundLimit, setRoundLimit] = useState(prefab.roundLimit);
-  const [repo, setRepo] = useState<string>();
-  const { busy, error, run } = useAction();
+  const [name, setName] = useState('');
+  const [recentRepo, setRecentRepo] = useState<RecentFolder>();
+  const [pickedRepo, setPickedRepo] = useState<Pick<RecentFolder, 'path' | 'branch'>>();
+  const [base, setBase] = useState<string>();
+  const [branch, setBranch] = useState('');
+  const { busy, error, setError, run } = useAction();
   const zone = zones.find((each) => each.id === zoneId);
-  const { folders = [] } = useRecentFolders((found) => setRepo((current) => current ?? found[0]?.path));
-  const repoWanted = needsRepo(zone);
   const looping = prefab.members.length > 1;
   const first = promptMember(prefab);
+  const takesBranch = !reviews(first?.role ?? null);
+  const place = crewPlace(zone, { recent: recentRepo, picked: pickedRepo, base, branch, takesBranch });
+  /** Its base branch, and why the last start failed, were about the repo picked before. */
+  const pickRepo = (repo: typeof pickedRepo) => {
+    setPickedRepo(repo);
+    setBase(undefined);
+    setError(undefined);
+  };
+  /** What is picked in one zone is no guide to another. */
+  const pickZone = (id: string) => {
+    if (id === zoneId) return;
+    setZoneId(id);
+    pickRepo(undefined);
+    setBranch('');
+  };
   // A prefab drafted with a ticket input asks for its ticket, which may stand in for the prompt.
   const ticketWanted = takesTicket(prefab);
   // A prefab with a queue input asks which of its zone's queues it takes jobs from: the first, unless another is picked.
   const queueWanted = takesQueue(prefab);
   const queueChoices = crewQueues(queues, zoneId);
   const [pickedQueue, setQueue] = useState<string>();
-  const queueId = queueChoices.find((each) => each.id === pickedQueue)?.id ?? queueChoices[0]?.id ?? null;
+  const queue = queueChoices.find((each) => each.id === pickedQueue) ?? queueChoices[0];
+  const queueId = queue?.id ?? null;
   const blocked = crewStartBlock({
     zones,
     zone,
-    repo: repoWanted ? repo : undefined,
+    repo: place.repo,
     prompt,
     ticket: ticketWanted ? issue : undefined,
     ...(queueWanted ? { queue: queueId } : {}),
@@ -85,7 +110,8 @@ export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, queues
             zoneId: zone.id,
             ...(ticketWanted && issue.trim() !== '' ? { issueId: issue.trim() } : {}),
             ...(queueWanted && queueId !== null ? { queueId } : {}),
-            ...(repoWanted && repo !== undefined ? { repo } : {}),
+            ...(name.trim() === '' ? {} : { agentName: name.trim() }),
+            ...place.start,
             ...(roundLimit === prefab.roundLimit ? {} : { roundLimit }),
           })
           .finally(() => {
@@ -100,12 +126,6 @@ export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, queues
   // A start under way can't be called back, and leaving would look as if nothing had started: it stays until it is done.
   const leave = () => {
     if (!busy) onCancel();
-  };
-  const submitOnKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      submit();
-    }
   };
   /** As New agent does: before the first Codex agent that would skip hook review, it says so, and Back is still there. */
   const submit = () => {
@@ -166,9 +186,10 @@ export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, queues
         event.preventDefault();
         submit();
       }}
+      submitKey
       footerStart={
         looping ? (
-          <label className="crew-prompt-rounds" onKeyDown={submitOnKey}>
+          <label className="crew-prompt-rounds">
             {led ? 'Lead stops after' : 'Stop after'}
             <Select aria-label="Round limit" size="sm" value={roundLimit} onChange={(event) => setRoundLimit(Number(event.target.value))}>
               {Array.from({ length: MAX_REVIEW_CAP }, (_, n) => n + 1).map((n) => (
@@ -192,88 +213,105 @@ export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, queues
         </>
       }
     >
-      <div className="crew-prompt" onKeyDown={submitOnKey}>
-        {zones.length === 0 && (
-          <div className="crew-prompt-no-zone">
-            <Hint>A crew starts in a zone, and the board has none yet.</Hint>
-            <Button autoFocus onClick={onAddZone}>
-              Add a zone
-            </Button>
-          </div>
-        )}
-        {asked === undefined && zones.length > 0 && (
-          <Field label="Zone">
-            <Select aria-label="Zone" value={zoneId ?? ''} onChange={(event) => setZoneId(event.target.value)}>
-              {zones.map((each) => (
-                <option key={each.id} value={each.id}>
-                  {each.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-        {zones.length > 0 && why('zone')}
-        {repoWanted && <RepoField repo={repo} folders={folders} onRepo={setRepo} browseTitle="Choose the repo for this crew" />}
-        {why('repo')}
-        {ticketWanted && (
-          <Field label="Ticket">
-            <Input aria-label="Ticket" placeholder="Its issue or its link, such as ABC-12" value={issue} disabled={zones.length === 0} onChange={(event) => setIssue(event.target.value)} />
-          </Field>
-        )}
-        {lookup !== undefined && <Hint>{lookup}</Hint>}
-        {queueWanted && queueChoices.length > 0 && (
-          <Field label="Queue">
-            <Select aria-label="Queue" value={queueId ?? ''} onChange={(event) => setQueue(event.target.value)}>
-              {queueChoices.map((each) => (
-                <option key={each.id} value={each.id}>
-                  {each.title}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-        {zones.length > 0 && why('queue')}
+      {zones.length === 0 && (
+        <div className="crew-prompt-no-zone">
+          <Hint>A crew starts in a zone, and the board has none yet.</Hint>
+          <Button autoFocus onClick={onAddZone}>
+            Add a zone
+          </Button>
+        </div>
+      )}
+      {/* With no zone there is nothing to start: anything typed now would be lost on the way to adding one. */}
+      <Input
+        icon={<PencilLine />}
+        aria-label="Name (optional)"
+        value={name}
+        disabled={zones.length === 0}
+        placeholder={crewNamePlaceholder(first, ticketWanted ? issue : '')}
+        onChange={(event) => setName(event.target.value)}
+      />
+      <div className="new-agent-task">
         <Textarea
           aria-label="Prompt"
-          rows={4}
-          // With no zone there is nothing to start: a prompt typed now would be lost on the way to adding one.
+          rows={5}
           autoFocus={zones.length > 0}
           disabled={zones.length === 0}
           placeholder={looping ? 'What should the crew do?' : 'What should it do?'}
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
         />
-        {zones.length > 0 && why('work')}
-        {looping && first !== undefined && (
-          <Hint>
-            {led
-              ? `One prompt for the crew. ${memberLabel(first)} gets it, and starts the others when it has work for them.`
-              : `One prompt for the crew. ${memberLabel(first)} gets it; the others get ${memberLabel(first)}'s work.`}
-          </Hint>
-        )}
-        <ul className="crew-prompt-members" aria-label="Who is in the crew">
-          {prefab.members.map((member) => {
-            const { does, detail, when } = memberRun(member, prefab, technical);
-            return (
-              <li key={member.id} className="crew-prompt-member">
-                <span className="prefab-node-bubble small" aria-hidden>
-                  <RoleIcon member={member} />
-                </span>
-                <span className="crew-prompt-member-text">
-                  <span>
-                    <b>{memberLabel(member)}</b> {does}
-                  </span>
-                  <span className="crew-prompt-member-detail">{detail}</span>
-                </span>
-                <Tag title={when}>
-                  <Truncate text={when} title={null} />
-                </Tag>
-              </li>
-            );
-          })}
-        </ul>
-        {error && <ErrorText>{error}</ErrorText>}
       </div>
+      {ticketWanted && (
+        <Field label="Ticket">
+          <Input aria-label="Ticket" placeholder="Its issue or its link, such as ABC-12" value={issue} disabled={zones.length === 0} onChange={(event) => setIssue(event.target.value)} />
+        </Field>
+      )}
+      {lookup !== undefined && <Hint>{lookup}</Hint>}
+      {zones.length > 0 && ticketWanted && why('work')}
+      <ChipLock locked={busy}>
+        {((asked === undefined && zones.length > 0) || (queueWanted && queueChoices.length > 0)) && (
+          <ChipRow>
+            {asked === undefined && zones.length > 0 && (
+              <ChipMenu entries={zones.map((each) => ({ ...choice(each.name, each.id === zoneId, () => pickZone(each.id)), id: each.id }))}>
+                <PickerChip gives icon={<SquareDashed />} text={zone?.name ?? 'Pick a zone'} aria-label={`Zone: ${zone?.name ?? 'none'}`} />
+              </ChipMenu>
+            )}
+            {queueWanted && queueChoices.length > 0 && (
+              <ChipMenu entries={queueChoices.map((each) => ({ ...choice(each.title, each.id === queueId, () => setQueue(each.id)), id: each.id }))}>
+                <PickerChip gives icon={<Ticket />} text={queue?.title ?? ''} aria-label={`Queue: ${queue?.title ?? ''}`} />
+              </ChipMenu>
+            )}
+          </ChipRow>
+        )}
+        {zones.length > 0 && why('zone')}
+        {zones.length > 0 && why('queue')}
+        {zone !== undefined && zone.repoRoot === null && (
+          <ChipRow>
+            <RepoChip
+              value={place.repo === undefined ? { kind: 'none' } : { kind: 'folder', path: place.repo, branch: null }}
+              needed="Choose the repo for this crew"
+              defaultRepo={zone.defaultRepo}
+              groupFolder={null}
+              onRecents={(found) => setRecentRepo(found[0])}
+              onPick={(repo) => repo.kind === 'folder' && pickRepo(repo)}
+              onError={setError}
+            />
+            {place.repo !== undefined && takesBranch && <BranchChip base={place.base} onBase={setBase} branch={branch} onBranch={setBranch} />}
+          </ChipRow>
+        )}
+      </ChipLock>
+      {why('repo')}
+      {/* Under the chips, so they keep their place when it goes at the first letter typed. A ticket's is by its field. */}
+      {zones.length > 0 && !ticketWanted && why('work')}
+      {looping && first !== undefined && (
+        <Hint>
+          {led
+            ? `One prompt for the crew. ${memberLabel(first)} gets it, and starts the others when it has work for them.`
+            : `One prompt for the crew. ${memberLabel(first)} gets it; the others get ${memberLabel(first)}'s work.`}
+        </Hint>
+      )}
+      <ul className="crew-prompt-members" aria-label="Who is in the crew">
+        {prefab.members.map((member) => {
+          const { does, detail, when } = memberRun(member, prefab, technical);
+          return (
+            <li key={member.id} className="crew-prompt-member">
+              <span className="prefab-node-bubble small" aria-hidden>
+                <RoleIcon member={member} />
+              </span>
+              <span className="crew-prompt-member-text">
+                <span>
+                  <b>{memberLabel(member)}</b> {does}
+                </span>
+                <span className="crew-prompt-member-detail">{detail}</span>
+              </span>
+              <Tag title={when}>
+                <Truncate text={when} title={null} />
+              </Tag>
+            </li>
+          );
+        })}
+      </ul>
+      <StartError error={error} />
     </Dialog>
   );
 }

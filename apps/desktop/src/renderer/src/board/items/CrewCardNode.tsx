@@ -25,7 +25,7 @@ export const CrewCardBoardContext = createContext<CrewCardBoard>({ agents: [], o
 /**
  * A running crew's card on the board (`CrewCardView`), drawn from what the daemon wrote of its crew and the agents as
  * they are now. Its buttons are the user's own steps: opening an agent or a pull request, asking the
- * daemon for one more round, and stopping the crew, each checked and logged there. Taking a running crew's card off
+ * daemon for another round, and stopping the crew, each checked and logged there. Taking a running crew's card off
  * the board asks to stop the crew first, as the daemon keeps a running crew's card.
  */
 export const CrewCardNode = memo(function CrewCardNode({ data, selected: picked, dragging }: NodeProps<ItemNodeType>) {

@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { createContext, useRef, useState, type ReactNode } from 'react';
 import { TEXT_FONT_SIZES, type ColorSlot, type FillSlot } from '@agent-board/daemon/protocol';
-import { Minus, Plus } from 'lucide-react';
+import { ChevronDown, Minus, Plus } from 'lucide-react';
 import { stepFontSize } from './text-style';
 import { NodeToolbar, Position } from '@xyflow/react';
 import { Button, Input, Popover, Swatch } from '../../ui';
@@ -20,6 +20,31 @@ export function ItemStyleBar({ label, visible, children }: { label: string; visi
 
 /** One row of the bar: a bar with a lot to say has more than one. */
 export const BarRow = ({ children }: { children: ReactNode }) => <div className="item-bar-row">{children}</div>;
+
+/** Whether a bar has little room, as on a narrow sheet: it is then one row, its choices in cards that open from it. */
+export const CompactBarContext = createContext(false);
+
+/** A compact bar's button for a group of choices, in a card that opens away from the thing they are for. */
+export function BarGroup({ label, children }: { label: string; children: ReactNode }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [side, setSide] = useState<'top' | 'bottom'>('top');
+  return (
+    <Popover
+      aria-label={label}
+      className="item-bar-group"
+      side={side}
+      onOpenChange={(open) => {
+        const picked = button.current?.closest('.react-flow')?.querySelector('.react-flow__node.selected');
+        if (open && button.current !== null && picked != null) setSide(button.current.getBoundingClientRect().top > picked.getBoundingClientRect().top ? 'bottom' : 'top');
+      }}
+      content={children}
+    >
+      <Button ref={button} variant="ghost" size="sm" className="item-bar-button" trailingIcon={<ChevronDown />}>
+        {label}
+      </Button>
+    </Popover>
+  );
+}
 
 export const BarSeparator = () => <span className="item-bar-sep" aria-hidden="true" />;
 

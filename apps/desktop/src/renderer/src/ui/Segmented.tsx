@@ -1,10 +1,13 @@
 import type { ReactNode } from 'react';
 import { cx } from './cx';
+import { Tooltip } from './Tooltip';
 
 export interface SegmentedOption<T extends string> {
   id: T;
   label: string;
   icon?: ReactNode;
+  /** A hint shown in a Tooltip on hover and focus: what picking it does. */
+  tooltip?: ReactNode;
   /** Holds it in a pointer or focus state, for the component gallery. */
   preview?: 'hover' | 'focus';
 }
@@ -26,19 +29,28 @@ interface SegmentedProps<T extends string> {
 export function Segmented<T extends string>({ options, value, onChange, className, disabled, 'aria-label': label }: SegmentedProps<T>) {
   return (
     <div className={cx('ui-segmented', className)} role="group" aria-label={label}>
-      {options.map((option) => (
-        <button
-          key={option.id}
-          type="button"
-          disabled={disabled}
-          aria-pressed={option.id === value}
-          data-preview={option.preview}
-          onClick={() => option.id !== value && onChange(option.id)}
-        >
-          {option.icon}
-          <span className="ui-segmented-label">{option.label}</span>
-        </button>
-      ))}
+      {options.map((option) => {
+        const button = (
+          <button
+            key={option.id}
+            type="button"
+            disabled={disabled}
+            aria-pressed={option.id === value}
+            data-preview={option.preview}
+            onClick={() => option.id !== value && onChange(option.id)}
+          >
+            {option.icon}
+            <span className="ui-segmented-label">{option.label}</span>
+          </button>
+        );
+        return option.tooltip === undefined ? (
+          button
+        ) : (
+          <Tooltip key={option.id} content={option.tooltip}>
+            {button}
+          </Tooltip>
+        );
+      })}
     </div>
   );
 }

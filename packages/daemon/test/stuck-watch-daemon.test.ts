@@ -1,8 +1,8 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { DEFAULT_STUCK_WATCH, type Agent, type AgentUpdatedEvent, type DaemonEvent } from '../src/protocol.ts';
+import { DEFAULT_STUCK_WATCH, type Agent, type AgentUpdatedEvent, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
 import { CREW_FLAG_GATHER_MS } from '../src/crew-flags.ts';
 import { STUCK_SWEEP_MS } from '../src/stuck-watch.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
@@ -38,6 +38,19 @@ async function untilAgent(setup: Setup, sessionId: string, match: (agent: Agent)
 /** It shows as working: a turn under way. */
 const atWork = (agent: Agent) => agent.state === 'running' || agent.state === 'thinking';
 
+/**
+ * Waits until an agent on `Work until interrupted` has gone still: its turn under way, and all it has to say in its chat.
+ * It shows as working before that line is written, and the watch takes the line for a move, so a test that moved the
+ * clock on at once would start the stall over.
+ */
+async function untilStill(setup: Setup, sessionId: string) {
+  await untilAgent(setup, sessionId, atWork);
+  const { payload } = await setup.recorder.waitFor(
+    (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && typeof e.payload.transcript_path === 'string',
+  );
+  await vi.waitFor(() => expect(readFileSync(String(payload.transcript_path), 'utf8')).toContain('Working until interrupted.'), { timeout: 10_000 });
+}
+
 const listed = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).find((each) => each.sessionId === sessionId)!;
 
 /** Moves the fake clock on by `ms`, a sweep at a time, letting each settle as real time passes. */
@@ -65,7 +78,7 @@ describe('the stuck watch, on a running daemon', () => {
   it('flags a crew member working but not moving to its lead, once, and lowers it once the member moves', async () => {
     const setup = await stuckDaemon();
     const { lead, member } = await crewMember(setup, 'Work until interrupted');
-    await untilAgent(setup, member.sessionId, atWork);
+    await untilStill(setup, member.sessionId);
     await pass(setup.clock, 19 * MIN);
     expect((await listed(setup, member.sessionId)).flag).toBeNull();
     await pass(setup.clock, 2 * MIN);
@@ -87,7 +100,7 @@ describe('the stuck watch, on a running daemon', () => {
   it('flags an agent with no lead to the user', async () => {
     const setup = await stuckDaemon();
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Work until interrupted', ...SIZE });
-    await untilAgent(setup, agent.sessionId, atWork);
+    await untilStill(setup, agent.sessionId);
     await pass(setup.clock, 21 * MIN);
     const flagged = await untilAgent(setup, agent.sessionId, (seen) => seen.flag !== null);
     expect(flagged.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/Look at its terminal, or interrupt it\.$/) });
@@ -96,7 +109,7 @@ describe('the stuck watch, on a running daemon', () => {
   it('keeps its flag when the user opens its session, drops it when they dismiss it, and raises none again for that stall', async () => {
     const setup = await stuckDaemon();
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Work until interrupted', ...SIZE });
-    await untilAgent(setup, agent.sessionId, atWork);
+    await untilStill(setup, agent.sessionId);
     await pass(setup.clock, 21 * MIN);
     const flagged = await untilAgent(setup, agent.sessionId, (seen) => seen.flag !== null);
     expect((await setup.client.call('agent.markSeen', { sessionId: agent.sessionId, opened: true })).flag).toEqual(flagged.flag);
@@ -122,7 +135,7 @@ describe('the stuck watch, on a running daemon', () => {
     const setup = await stuckDaemon();
     await setup.client.call('settings.set', { stuckWatch: { ...DEFAULT_STUCK_WATCH, notMoving: { on: false, minutes: 20 } } });
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Work until interrupted', ...SIZE });
-    await untilAgent(setup, agent.sessionId, atWork);
+    await untilStill(setup, agent.sessionId);
     await pass(setup.clock, 60 * MIN);
     expect((await listed(setup, agent.sessionId)).flag).toBeNull();
   });

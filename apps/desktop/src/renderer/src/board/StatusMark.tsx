@@ -68,6 +68,7 @@ export const StatusMark = memo(function StatusMark({
   character,
   word,
   ask,
+  title,
 }: {
   status: HumanStatus;
   character?: CharacterLook & { harness: Harness };
@@ -75,11 +76,13 @@ export const StatusMark = memo(function StatusMark({
   word?: string | undefined;
   /** A huddle's ask that stands up in its own colour: green to merge, blue for a new review. */
   ask?: 'merge' | 'new';
+  /** Its words on hover, where a narrow place hides its word. */
+  title?: string;
 }) {
   const style = useCharacterStyle();
   const drawn = character !== undefined && style !== 'off' ? style : undefined;
   return (
-    <span className="status-mark" data-testid="status-mark" data-status={status} data-ask={ask} data-look={drawn ?? 'icons'}>
+    <span className="status-mark" data-testid="status-mark" data-status={status} data-ask={ask} data-look={drawn ?? 'icons'} title={title}>
       {drawn === undefined ? <StatusGlyph status={status} className="status-mark-glyph" /> : <TileCharacter {...character!} style={drawn} height={MARK_CHARACTER_HEIGHT} />}
       <span className="status-mark-word">{word ?? HUMAN_STATUS_LABELS[status]}</span>
     </span>

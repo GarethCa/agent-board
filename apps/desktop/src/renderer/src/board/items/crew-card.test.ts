@@ -187,7 +187,7 @@ describe('a crew card', () => {
     expect(solo.actions).toEqual([{ id: 'agent', label: 'Open Builder', primary: true, sessionId: 'b1' }]);
   });
 
-  it('stops at its round limit saying who still asks for what, with one more round or taking over', () => {
+  it('stops at its round limit saying who still asks for what, with another round or taking over', () => {
     const last = [reviewer('code-review', 3, { verdict: 'changes-requested', blockers: 1 }), reviewer('design-review', 3, { verdict: 'approve', blockers: 0 })];
     const model = crewCardModel(card({ round: 3, phase: 'stopped', stopped: 'round-limit', reviewers: last }), [agent('b1', { state: 'idle' })], 'explicit');
 
@@ -195,7 +195,7 @@ describe('a crew card', () => {
     expect(model.why).toBe('Code review still has 1 blocker open. Nothing more was sent.');
     expect(model.rounds.map((chip) => chip.state)).toEqual(['done', 'done', 'done']);
     expect(model.actions).toEqual([
-      { id: 'round', label: 'One more round', primary: true },
+      { id: 'round', label: 'Another round', primary: true },
       { id: 'agent', label: 'Take over', primary: false, sessionId: 'b1' },
     ]);
     expect(rowsOf(model)).toEqual(['Builder: idle', 'Code review: changes · r3 · 1 blocker', 'Design review: approved · r3']);

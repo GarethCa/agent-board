@@ -228,7 +228,7 @@ describe('a crew’s card', () => {
     expect(await crewCards(setup.client)).toEqual([]);
   });
 
-  it('comes back, if removed at the round limit, once the crew is given one more round', async () => {
+  it('comes back, if removed at the round limit, once the crew is given another round', async () => {
     const setup = await crewDaemon();
     const started = await start(setup, 'Add a footer', { roundLimit: 1 });
     const impl = started.started[0]!;

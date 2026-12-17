@@ -1,5 +1,51 @@
 # Changelog
 
+## v0.12.0 (2026-12-17)
+
+**Rolling back:** this release changes the database in a way older versions can't read (`0133_whiteboards`). It backs the database up first. To go back to an older version afterwards, restore that backup: see [Rolling back](https://github.com/GarethCa/agent-board/blob/main/docs/rolling-back.md).
+
+- Keyboard focus is clear in every dark theme and on every control
+- When the simulator's live screen breaks, the tile falls back to screenshots and says so
+- A whiteboard's sheet: undo only for a picked change, lines ringed along their way, and a calmer narrow sheet
+- A tile at the top of its zone leaves the tab's buttons free
+- A fake agent no longer freezes on its first hook post, so the split chat test gets its reply
+- Onboarding's pictures show the quiet zone tab, and two picture tests hold still
+- Dark's focus colour shows on every dark card
+- Opening something in the chat keeps your place, and two controls read clearly
+- A permission prompt for a file edit shows every line it would change
+- Side notes and Document looks for the chat, long messages fold, and one prompt in Simplified
+- A Simulator tile no longer stays on Connecting or Booting when Xcode's tools fail once
+- Wherever Allow is offered, the whole command can be read
+- A hidden terminal draws nothing until it shows, so opening a tab no longer freezes the window
+- The chat has two new looks, Column and Compact, with one View button
+- The pop-up header sets the work apart, tabs lose the status dot and mark the open one, and the session window's Delete is in its ⋯
+- A whiteboard's sections stepped like slides, who drew what, and its history with undo of any one change
+- A picked shape's turn and resize handles draw above the things beside it
+- The usage meter's fit test tries the longest reset time, and the Classic meter hides it sooner
+- Simulators: a slow answer from Xcode's tools isn't taken for "Xcode isn't installed"
+- The repo chip's tooltip says when the repo is the group's default and its tag is hidden
+- Move undici 7 to 7.30.5, past the advisories of 4 December
+- New agent and the crew box: long names on chips stay readable, and the chips lock while a start is under way
+- Porthole and Shelf tiles: the foot says each thing once and keeps its age; the hover buttons keep off the name
+- Draw on a whiteboard by hand
+- Codex permission prompts stay in Needs you until they are answered
+- A paused agent's window shows the resume line once
+- Board chrome: the prefab menu lines up, one loud colour at the top right, a see-through minimap, and tool keys in the tooltip
+- An open menu stays inside the window, and the measured sizes tests wait for the app's first report
+- Codex's usage and rate limits show on the board, beside Claude's
+- A huddle's whiteboards as tabs, with a live sheet to look at
+- Main's full test run passes again
+- A quiet zone tab, its tools on hover, focus or selection
+- Whiteboards that agents draw on together: the data, the commands and the tools
+- Tests that failed only on a busy machine wait for the right thing, and top-row items keep the order they were made
+- The box after picking a crew matches the New agent pop-up
+- Codex's models and reasoning levels come from its own list, so max and ultra work
+- New agent puts the task first, with its pickers as chips that never overlap
+- The flow board's top bar matches the main board's, and redo and a half-failed join are fixed
+- Plainer names for seven menu and crew actions
+- Patch tar, cross-spawn and minimatch in build tooling
+- Search rows stay on one line, and New agent's two branch fields share theirs equally
+
 ## v0.11.1 (2026-12-15)
 
 - Flow board steps drag anywhere, add with no flow, and loose steps stay unwired

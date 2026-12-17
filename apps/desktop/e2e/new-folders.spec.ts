@@ -43,7 +43,7 @@ test('a zone for a new folder outside git starts agents in the folder, and a zon
     const group = zoneNamed(window, 'notes');
     await expect(group).toHaveAttribute('data-kind', 'unbound');
     await group.getByRole('button', { name: 'New agent' }).click();
-    await expect(picker(window).getByRole('group', { name: 'Repo' }).getByRole('button', { name: /^Repo:/ })).toHaveText('No repo');
+    await expect(picker(window).getByRole('button', { name: /^Repo:/ })).toHaveText('No repo');
     await picker(window).getByRole('button', { name: /^Start/ }).click();
     await expect(picker(window)).toHaveCount(0);
     await expect.poll(async () => (await stored(dataDir)).agents.length).toBe(1);

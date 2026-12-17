@@ -12,7 +12,7 @@ A backup holds no agent's launch-settings values either, only their names: the v
 
 ## Opening the database with an older build
 
-Each migration says whether it is **backward-safe**: whether an older daemon can open the database after it and carry on. A migration that only adds a table, or a column with a default, is backward-safe. One that drops, renames or rewrites anything an older daemon reads is not. The daemon records each migration it applies, and whether it was backward-safe, in the database's `schema_migrations` table.
+Each migration says whether it is **backward-safe**: whether an older daemon can open the database after it and carry on. A migration that only adds a table, or a column with a default, is backward-safe. One that drops, renames or rewrites anything an older daemon reads is not. There is one exception: SQLite can't change a column's `CHECK` in place, so a migration may make a column again under the same name, with its values kept, only to allow more values. That is backward-safe if an older daemon copes with the new values; its first line says why it does. The daemon records each migration it applies, and whether it was backward-safe, in the database's `schema_migrations` table.
 
 When an older build starts on a newer database:
 

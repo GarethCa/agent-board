@@ -1,0 +1,361 @@
+import { memo, useMemo, type MouseEvent, type ReactNode } from 'react';
+import { Bot, ChevronRight, CircleX, RefreshCw, Square } from 'lucide-react';
+import { Button } from '../ui';
+import { shortWhen } from '../when';
+import { AgentMessage, HiddenAgents } from './AgentMessage';
+import { PressMessage } from './PressMessage';
+import { Markdown } from './Markdown';
+import { chatItems, duration, msBetween, runOpen, toolKind, toolLine, type ChatItem, type SubagentMessage, type ToolCall } from './chat';
+import { CHAT_LOOKS } from './chat-looks';
+import { callName, callStatus, CallOutcome, ChatSettingContext, ToolBody, ToolIcon, useChatSetting, useOpen, type CallStatus, type StateTone } from './chat-parts';
+import { outOfSight } from './chat-place';
+import { LongText } from './LongText';
+import { isShort, OWN_LINES } from './long-text';
+import { runParts, runSummary } from './run-summary';
+import { useTranscript } from './use-transcript';
+
+/**
+ * The conversation's items in turn, the same for every look: the user's messages, the agent's as Markdown, and between
+ * them its thinking and runs of calls, each folded to a quiet line. The looks restyle it (`chat-looks.css`). Memoised:
+ * it changes only with the transcript, not with every hook the agent hears.
+ */
+export const ChatStream = memo(function ChatStream({ items }: { items: ChatItem[] }) {
+  return items.map((item, index) => <StreamItem key={item.key} item={item} last={index === items.length - 1} />);
+});
+
+/** What a piece of the stream is, which says how much air is round it. */
+type Part = 'user' | 'agent' | 'said' | 'act' | 'note' | 'live';
+
+/** One piece of the stream, with the time a look can show down its side. */
+export function Beat({ part, at, children }: { part: Part; at?: string; children: ReactNode }) {
+  return (
+    <div className="chat-beat" data-part={part} data-time={at === undefined ? undefined : shortWhen(at)}>
+      {children}
+    </div>
+  );
+}
+
+/** One item. `last`: the conversation's newest, whose calls can still be running. */
+export function StreamItem({ item, last }: { item: ChatItem; last: boolean }) {
+  const { atWork } = useChatSetting();
+  switch (item.kind) {
+    case 'user':
+      return (
+        <Beat part={item.from === undefined ? 'user' : 'agent'} at={item.at}>
+          <SaidMessage item={item} />
+        </Beat>
+      );
+    case 'agents-hidden':
+      return (
+        <Beat part="note">
+          <HiddenAgents count={item.count} notAgents={item.notAgents} />
+        </Beat>
+      );
+    case 'assistant':
+      return (
+        <Beat part="said" at={item.at}>
+          <AssistantMessage text={item.text} at={item.at} />
+        </Beat>
+      );
+    case 'notice':
+      return (
+        <Beat part="note" at={item.at}>
+          <p className="chat-turn-notice">{item.text}</p>
+        </Beat>
+      );
+    case 'thinking':
+      return (
+        <Beat part="act" at={item.at}>
+          <Thinking item={item} />
+        </Beat>
+      );
+    case 'compacted':
+      return (
+        <Beat part="note" at={item.at}>
+          <p className="chat-note" data-testid="chat-compacted">
+            <RefreshCw aria-hidden />
+            Compacted · {COMPACTED}
+          </p>
+        </Beat>
+      );
+    case 'interrupted':
+      return (
+        <Beat part="note" at={item.at}>
+          <p className="chat-note" data-testid="chat-interrupted">
+            <Square aria-hidden />
+            Interrupted · {stoppedText(item.stopped)}
+          </p>
+        </Beat>
+      );
+    case 'tools':
+      return <Run rows={item.rows} going={atWork && last} />;
+  }
+}
+
+// Each message and call carries its `at` as `data-at`, which a search hit names it by (`findJumpTarget`).
+
+function UserMessage({ text, at }: { text: string; at?: string }) {
+  return (
+    <div className="chat-user" data-testid="chat-user" data-short={isShort(text)} data-at={at}>
+      <OwnWords text={text} />
+    </div>
+  );
+}
+
+/** What a message of the user's own says: under their name where the look puts it, and folded past a few lines. */
+export function OwnWords({ text }: { text: string }) {
+  const { style, rail, subagent } = useChatSetting();
+  const { names } = CHAT_LOOKS[style];
+  const named = !rail && !subagent && (names === 'turns' || (names === 'long' && !isShort(text)));
+  return (
+    <>
+      {named && <p className="chat-who">You</p>}
+      <LongText of="user" text={text} lines={OWN_LINES} />
+    </>
+  );
+}
+
+/** A message the user typed, or one another agent sent, drawn apart. */
+export function SaidMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }) {
+  if (item.from !== undefined) return <AgentMessage text={item.text} from={item.from} at={item.at} />;
+  return item.press === undefined ? <UserMessage text={item.text} at={item.at} /> : <PressMessage press={item.press} at={item.at} />;
+}
+
+function AssistantMessage({ text, at }: { text: string; at?: string }) {
+  const { onOpenLink } = useChatSetting();
+  return (
+    <div className="chat-assistant" data-testid="chat-assistant" data-at={at}>
+      <Markdown text={text} variant="message" onOpenLink={onOpenLink} />
+    </div>
+  );
+}
+
+/** How long the model thought, as its item says it: "Thought for 12s", or just "Thought" untimed. */
+export const thoughtFor = (ms: number | undefined) => (ms === undefined ? 'Thought' : `Thought for ${duration(ms).replace('.0s', 's')}`);
+
+/** What a compaction left, in a few words. */
+export const COMPACTED = 'earlier turns summarised';
+
+/** What an interruption stopped, if it cut a call short. */
+export const stoppedText = (stopped: ToolCall | undefined) => (stopped === undefined ? 'what should it do instead?' : `${toolLine(stopped).detail || stopped.name} stopped`);
+
+function Thinking({ item }: { item: Extract<ChatItem, { kind: 'thinking' }> }) {
+  const [open, setOpen] = useOpen(item.key, false);
+  if (item.text === '')
+    return (
+      <p className="chat-fold" data-testid="chat-thinking">
+        {thoughtFor(item.ms)}
+      </p>
+    );
+  return (
+    <div data-testid="chat-thinking">
+      <button type="button" className="chat-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <ChevronRight aria-hidden />
+        {thoughtFor(item.ms)}
+      </button>
+      {open && <p className="chat-thought">{item.text}</p>}
+    </div>
+  );
+}
+
+/** The tone of a call's dot on the Simplified rail: as it went. */
+export const callTone = (status: CallStatus): StateTone => (status === 'failed' || status === 'stopped' ? 'danger' : 'run');
+
+/** The times of the calls, for one element that stands for them all: `data-at~=` finds any. */
+export const timesOf = (calls: readonly ToolCall[]) => calls.flatMap((call) => (call.at === undefined ? [] : [call.at])).join(' ') || undefined;
+
+type Row = ToolCall | SubagentMessage;
+
+/** A run's parts without the call the live state draws, which is left to it. */
+const partsOf = (rows: readonly Row[], liveCallId: string | undefined) => runParts(rows.filter((row) => row.kind !== 'call' || row.id !== liveCallId));
+
+/** Whether a click opened one of a run's calls: one opened on its own stays in sight once others join it. */
+const holdsOpened = (rows: readonly Row[], toggled: ReadonlyMap<string, boolean> | undefined) => rows.some((row) => row.kind === 'call' && toggled?.get(row.id) === true);
+
+/** The calls of a run that are open, in a line that is open. */
+export function useOpenCalls(rows: readonly Row[]): ToolCall[] {
+  const { liveCallId, runs = 'auto', toggled } = useChatSetting();
+  const isOpen = (key: string, running: boolean) => runOpen(runs, toggled?.get(key), running);
+  return partsOf(rows, liveCallId).flatMap((part) => {
+    if (part.kind === 'fold' && !isOpen(part.key, holdsOpened(part.rows, toggled))) return [];
+    const shown = part.kind === 'fold' ? part.rows : [part.row];
+    return shown.filter((row) => row.kind === 'call').filter((call) => isOpen(call.id, false));
+  });
+}
+
+/** A run of calls: folded to a line, its plans and questions each in full beside it. The call the live state draws is left to it. */
+function Run({ rows, going }: { rows: readonly Row[]; going: boolean }) {
+  const { liveCallId } = useChatSetting();
+  return partsOf(rows, liveCallId).map((part) => (
+    <Beat key={part.key} part="act" at={part.kind === 'fold' ? part.rows.find((row) => row.kind === 'call')?.at : part.row.kind === 'call' ? part.row.at : undefined}>
+      {part.kind === 'fold' ? <RunFold id={part.key} rows={part.rows} going={going} /> : <RunRow row={part.row} going={going} />}
+    </Beat>
+  ));
+}
+
+function RunRow({ row, going }: { row: Row; going: boolean }) {
+  return row.kind === 'call' ? <CallRow call={row} status={callStatus(row, going)} /> : <SubagentMessageRow message={row} />;
+}
+
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+/** The line some work folds to: what was done, always how many failed, and how long it took. */
+export function FoldLine({ open, onOpen, said, statuses, ms }: { open: boolean; onOpen(open: boolean): void; said: string; statuses: readonly CallStatus[]; ms: number | undefined }) {
+  const count = (wanted: CallStatus) => statuses.filter((status) => status === wanted).length;
+  const [failed, stopped, running] = [count('failed'), count('stopped'), count('running')];
+  return (
+    <button type="button" className="chat-fold" aria-expanded={open} onClick={() => onOpen(!open)}>
+      <ChevronRight aria-hidden />
+      <span className="chat-fold-said">{said}</span>
+      {failed > 0 && (
+        <span className="chat-fold-failed">
+          <CircleX aria-hidden />
+          {failed} failed
+        </span>
+      )}
+      {stopped > 0 && <span className="chat-fold-failed">{stopped} stopped</span>}
+      {running > 0 ? (
+        <span className="chat-fold-running">
+          <span className="chat-pulse" aria-hidden />
+          {running} running
+        </span>
+      ) : (
+        ms !== undefined && <span className="chat-fold-time">{duration(ms)}</span>
+      )}
+    </button>
+  );
+}
+
+/** A run of calls as one line: what was done, always how many failed, and how long it took. Open, each call has its own. */
+function RunFold({ id, rows, going }: { id: string; rows: readonly Row[]; going: boolean }) {
+  const { style, toggled } = useChatSetting();
+  const calls = rows.filter((row) => row.kind === 'call');
+  const messages = rows.length - calls.length;
+  const statuses = calls.map((call) => callStatus(call, going));
+  const [open, setOpen] = useOpen(id, holdsOpened(rows, toggled));
+  const summary = runSummary(calls);
+  const said = [calls.length > 0 && summary[CHAT_LOOKS[style].runs], messages > 0 && `${counted(messages, 'message')} between agents`].filter(Boolean).join(', ');
+  return (
+    // The `at` of each call: the one a hit names is in it.
+    <div data-testid="chat-tool-run" data-at={timesOf(calls)}>
+      <FoldLine open={open} onOpen={setOpen} said={said} statuses={statuses} ms={summary.ms} />
+      {open && (
+        <ul className="chat-calls">
+          {rows.map((row) => (
+            <li key={row.kind === 'call' ? row.id : row.key}>
+              <RunRow row={row} going={going} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A call as its line, opening on a click to what went in and came out, or a subagent's own conversation. In a margin
+ * that opens beside it, over the reply (`ChatTurns.tsx`): the line stays put, unless none of what it opened is in sight.
+ */
+function CallRow({ call, status }: { call: ToolCall; status: CallStatus }) {
+  const { onOpenPlan, lanes } = useChatSetting();
+  const [open, setOpen] = useOpen(call.id, false);
+  const kind = toolKind(call.name);
+  const toggle = (event: MouseEvent<HTMLElement>) => {
+    if (!lanes || open) return setOpen(!open);
+    const step = event.currentTarget.closest('.chat-step');
+    setOpen(true);
+    // Once the chat has put the line back where it was pressed.
+    requestAnimationFrame(() => {
+      const opened = step?.querySelector(`[data-opened="${CSS.escape(call.id)}"]`);
+      const log = opened?.closest('.chat-view');
+      if (opened && log && outOfSight(opened.getBoundingClientRect(), log.getBoundingClientRect())) opened.scrollIntoView({ block: 'nearest' });
+    });
+  };
+  const took = msBetween(call.at, call.result?.at);
+  const { detail } = toolLine(call);
+  return (
+    <div className="chat-call" data-testid="chat-tool" data-kind={kind} data-status={status} data-open={open} data-call={call.id} data-at={call.at}>
+      <div className="chat-call-head">
+        <button type="button" className="chat-call-line" aria-expanded={open} data-testid="chat-tool-line" onClick={toggle}>
+          <ToolIcon name={call.name} />
+          <b>{callName(call)}</b>
+          <span className="chat-call-target" title={detail || undefined}>
+            {detail}
+          </span>
+          {status === 'failed' && <CircleX className="chat-call-failed" aria-hidden />}
+          <CallOutcome call={call} status={status} />
+          <span className="chat-call-time">{took === undefined ? '' : duration(took)}</span>
+        </button>
+        {kind === 'plan' && onOpenPlan && (
+          <Button size="xs" onClick={onOpenPlan}>
+            Open plan
+          </Button>
+        )}
+      </div>
+      {open && !lanes && (
+        <div className="chat-call-body">
+          <CallDetail call={call} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What a call opens to: what went in and came out, or a Claude subagent's own conversation. A subagent that failed says
+ * why above its conversation, as it may never have started one; `whole` has what went in and came out there always.
+ */
+export function CallDetail({ call, whole = false }: { call: ToolCall; whole?: boolean }) {
+  const { harness } = useChatSetting();
+  if (toolKind(call.name) !== 'subagent' || harness !== 'claude') return <ToolBody call={call} />;
+  const detailed = whole || call.result?.isError === true;
+  return (
+    <>
+      {detailed && <ToolBody call={call} />}
+      <SubagentThread call={call} detailed={detailed} />
+    </>
+  );
+}
+
+/**
+ * A Claude subagent's own conversation, read as its call opens and followed until the call has its result. With none to
+ * read, what went in and came out stands in for it, unless that is shown already (`detailed`).
+ */
+function SubagentThread({ call, detailed }: { call: ToolCall; detailed: boolean }) {
+  const setting = useChatSetting();
+  const agentId = call.result?.agentId;
+  const transcript = useTranscript(true, () => window.agentBoard.agents.subagentTranscript(setting.sessionId, call.id, agentId), { follow: call.result === undefined });
+  const items = useMemo(() => (transcript?.status === 'ok' ? chatItems(transcript.entries) : []), [transcript]);
+  const inner = useMemo(
+    () => ({ style: setting.style, harness: 'claude' as const, sessionId: setting.sessionId, onOpenLink: setting.onOpenLink, atWork: call.result === undefined, subagent: true }),
+    [setting.style, setting.sessionId, setting.onOpenLink, call.result],
+  );
+  if (transcript === undefined) return null;
+  if (items.length === 0) {
+    return (
+      <>
+        {!detailed && <ToolBody call={call} />}
+        <p className="chat-turn-notice">Its own conversation isn't in a transcript the chat can read.</p>
+      </>
+    );
+  }
+  return (
+    <div className="chat-subagent" data-style={setting.style} aria-label="Subagent conversation" data-testid="chat-subagent">
+      {transcript.earlier && <p className="chat-turn-notice">Its earlier messages are in the terminal.</p>}
+      <ChatSettingContext.Provider value={inner}>
+        <ChatStream items={items} />
+      </ChatSettingContext.Provider>
+    </div>
+  );
+}
+
+/** A message between Codex agents: a task handed on (encrypted in the rollout) or an answer. */
+export function SubagentMessageRow({ message }: { message: SubagentMessage }) {
+  return (
+    <p className="chat-subagent-message" data-testid="chat-subagent-message">
+      <Bot className="chat-tool-icon" aria-hidden />
+      <b>{message.from}</b>
+      <span className="chat-tool-detail">{message.text === '' ? `handed a task to ${message.to}` : message.text}</span>
+    </p>
+  );
+}

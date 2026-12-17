@@ -1688,7 +1688,7 @@ describe('an orchestrator agent, over the board MCP and CLI', () => {
 describe('agent-board mcp for an orchestrator', () => {
   /** What the board MCP offers an agent's live session: every tool, the control tools among them. */
   const ALL_TOOLS = [
-    'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'set_review', 'review_reply', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template', 'new_agent', 'send', 'wait', 'read', 'interrupt', 'set_effort', 'rename', 'pin_expanded', 'huddle_watches', 'new_agents_on', 'give_role', 'continue_on_credits', 'restart', 'pause', 'wake', 'add_edge', 'list_edges', 'remove_edge', 'move', 'arrange', 'zone_layout', 'map', 'zone_screenshot', 'add_note',
+    'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'whiteboard_new', 'whiteboard_read', 'whiteboard_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'set_review', 'review_reply', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template', 'new_agent', 'send', 'wait', 'read', 'interrupt', 'set_effort', 'rename', 'pin_expanded', 'huddle_watches', 'new_agents_on', 'give_role', 'continue_on_credits', 'restart', 'pause', 'wake', 'add_edge', 'list_edges', 'remove_edge', 'move', 'arrange', 'zone_layout', 'map', 'zone_screenshot', 'add_note',
     'edit_note', 'remove_note', 'delete_item', 'pass_note', 'add_shape', 'add_diagram', 'export_diagram', 'edit_shape', 'remove_shape', 'connect', 'edit_connector', 'remove_connector', 'add_schedule', 'list_schedules', 'remove_schedule', 'prefabs', 'prefab_draft', 'intake_read', 'intake_draft', 'intake_set', 'intake_test_fire', 'roles', 'set_role', 'remove_role', 'close', 'ask_to_remove', 'handover',
   ];
 
@@ -3326,10 +3326,14 @@ describe('agents setting their characters’ poses', () => {
       await updateAfter(setup, since, agent.sessionId, (seen) => seen.permissions.length > 0);
       expect(await connection.call('board.setStatus', { token, character: { pose } })).toMatchObject({ state: 'needs-permission', character: { pose } });
 
+      const pressed = setup.recorder.events.length;
       const interrupted = await setup.client.call('agent.interrupt', { sessionId: agent.sessionId });
       expect(interrupted.state).toBe('idle');
       expect(interrupted.character).toEqual(left === null ? null : expect.objectContaining(left));
       expect((await listed(setup, agent.sessionId)).character).toEqual(interrupted.character);
+      // The app has it idle at once, its harness only once it has read the Ctrl-C: until it says it is at its prompt, what
+      // is typed next would answer the permission it still asks for.
+      await updateAfter(setup, pressed, agent.sessionId, (seen) => seen.state === 'waiting');
     }
   });
 

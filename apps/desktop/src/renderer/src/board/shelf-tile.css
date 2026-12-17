@@ -76,7 +76,7 @@
 .shelf-tile-head {
   display: flex;
   flex: none;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-1);
   min-width: 0;
 }
@@ -97,7 +97,7 @@
 }
 
 /* Its ticket, pull request and repo ride in the band, after its word: the chips shorten before the word does, never past
-   a few characters, clipped at their edge so they never run under the next, and the repo gives way first. */
+   a few characters, their text ending in an ellipsis: the repo first, then the ticket, then the pull request. */
 .shelf-tile-band .ui-chip {
   flex: 0 1 auto;
   min-width: var(--space-7);
@@ -166,23 +166,15 @@
   flex: none;
 }
 
-/* Its word always shows whole; its age shortens with an ellipsis only once the chips and the repo have given way. */
+/* Its word and its age always show whole; only its next run gives way. */
 .shelf-tile-age {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
-/* Expand and ⋯, in a small tray laid over the name's end on hover, its own fill hiding what it covers. */
+/* Expand and ⋯, in a small tray (.glance-tools places and shows it). */
 .shelf-tile-tools {
-  position: absolute;
-  top: var(--space-2);
-  right: var(--space-1-75);
-  display: flex;
   gap: var(--space-1);
   padding: var(--space-0-5);
   border: 1px solid var(--border);
@@ -223,18 +215,17 @@
   font-weight: var(--weight-bold);
 }
 
-/* The tools and the action show on hover, focus, selection or with an ask or the menu open; hidden, they take no clicks
-   but stay in the tab order, so Tab onto one shows them. */
-.shelf-tile-tools,
+/* The action shows on hover, focus, selection or with an ask open; hidden, it takes no clicks but stays in the tab order,
+   so Tab onto it shows it. */
 .shelf-tile-act {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
-.shelf-tile:is(:hover, :focus-within) :is(.shelf-tile-tools, .shelf-tile-act),
-.react-flow__node.selected .shelf-tile :is(.shelf-tile-tools, .shelf-tile-act),
-:is(.shelf-tile-tools, .shelf-tile-act):has([data-state='open']) {
+.shelf-tile:is(:hover, :focus-within) .shelf-tile-act,
+.react-flow__node.selected .shelf-tile .shelf-tile-act,
+.shelf-tile-act:has([data-state='open']) {
   opacity: 1;
   pointer-events: auto;
 }
@@ -244,13 +235,7 @@
   opacity: 0;
 }
 
-/* While its name is being typed, the tray gives the field the head. */
-.shelf-tile:has(.editable-name-field) .shelf-tile-tools {
-  visibility: hidden;
-}
-
 @media (hover: none) {
-  .shelf-tile-tools,
   .shelf-tile-act {
     opacity: 1;
     pointer-events: auto;
@@ -262,7 +247,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shelf-tile-tools,
   .shelf-tile-act,
   .shelf-tile-age {
     transition: none;

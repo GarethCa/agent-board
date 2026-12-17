@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentAsk, PermissionPrompt, PlanSummary } from '@agent-board/daemon/protocol';
-import { decisionId, deferDecision, deferredDecision, deferredDecisions, inPane, paneDecision, showsStepsStrip, subscribeDeferred } from './pane-decision';
+import { decisionId, deferDecision, deferredDecision, deferredDecisions, inPane, paneAnswers, paneAsksFirst, paneDecision, showsStepsStrip, subscribeDeferred } from './pane-decision';
 
 const ask: AgentAsk = {
   id: 'ask-1',
@@ -148,5 +148,31 @@ describe("the strip of the steps card an agent waits on, above its composer", ()
     // Classic has no pane: the strip shows beside the question.
     expect(showsStepsStrip(asking, { simplified: false, chat: true })).toBe(true);
     expect(showsStepsStrip(asking, { simplified: true, chat: true }, new Set([ask.id]))).toBe(true);
+  });
+});
+
+describe('a prompt with one place to answer it', () => {
+  it('is answered in the pane when the board holds it, and for a question or a plan', () => {
+    expect(paneAnswers({ kind: 'permission', prompt: prompt('p1') })).toBe(true);
+    expect(paneAnswers({ kind: 'ask', ask })).toBe(true);
+    expect(paneAnswers({ kind: 'plan', plan })).toBe(true);
+  });
+
+  it('is answered in the chat when the terminal asks, and for a limit or a failure', () => {
+    expect(paneAnswers({ kind: 'permission', prompt: prompt('p1', null) })).toBe(false);
+    expect(paneAnswers({ kind: 'rate-limited' })).toBe(false);
+    expect(paneAnswers({ kind: 'failed', text: 'It failed.' })).toBe(false);
+  });
+
+  it('needs no bar over the chat while the pane has it, put off or not', () => {
+    const held = { ask: null, plan: null, permissions: [prompt('p1')] };
+    expect(paneAsksFirst(held)).toBe(true);
+    expect(paneAsksFirst(held, new Set(['p1']))).toBe(true);
+  });
+
+  it('needs the bar when the terminal asks, when the pane shows a question before it, and when nothing is asked', () => {
+    expect(paneAsksFirst({ ask: null, plan: null, permissions: [prompt('p1'), prompt('p2', null)] })).toBe(false);
+    expect(paneAsksFirst({ ask, plan: null, permissions: [prompt('p1')] }, new Set(['p1']))).toBe(false);
+    expect(paneAsksFirst({ ask: null, plan: null, permissions: [] })).toBe(false);
   });
 });

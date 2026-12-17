@@ -92,6 +92,8 @@
   --agent-note-paper: var(--border);
   --agent-note-ink-muted: #5d6073;
   --sticky-link: #1d64f0;
+  --whiteboard-paper: #eff1f5;
+  --whiteboard-dot: #d5d7df;
   --sticky-yellow: #f4d9b2;
   --sticky-yellow-ink: #4c4f69;
   --sticky-orange: #ffcaac;
@@ -231,6 +233,7 @@
   --disabled-edge: #3f4458;
   --disabled-ink: #707791;
   --check-edge: #5d637b;
+  --focus: #8caaee;
   --focus-edge: #6375a2;
   --inverse-raised: #b1badd;
   --inverse-edge: #9fa7c8;
@@ -294,14 +297,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 41%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #292c3c;
   --sticky-link: #315bb9;
+  --whiteboard-paper: #303446;
+  --whiteboard-dot: #42475b;
   --sticky-yellow: #d9cbb6;
   --sticky-yellow-ink: #292c3c;
   --sticky-orange: #dfb2a6;
@@ -407,6 +412,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='catppuccin-frappe'] .ui-toast {
+  --focus: #345fc2;
+}
 /* Catppuccin Macchiato: Catppuccin · MIT · github.com/catppuccin/catppuccin */
 :root[data-theme='catppuccin-macchiato'] {
   color-scheme: dark;
@@ -442,6 +450,7 @@
   --disabled-edge: #35384d;
   --disabled-ink: #6b718a;
   --check-edge: #565b72;
+  --focus: #8aadf4;
   --focus-edge: #5c71a0;
   --inverse-raised: #b3bbdb;
   --inverse-edge: #9fa6c4;
@@ -505,14 +514,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #1e2030;
   --sticky-link: #285bc2;
+  --whiteboard-paper: #24273a;
+  --whiteboard-dot: #383c50;
   --sticky-yellow: #e0d4c0;
   --sticky-yellow-ink: #1e2030;
   --sticky-orange: #e5b9ac;
@@ -618,6 +629,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='catppuccin-macchiato'] .ui-toast {
+  --focus: #2a5fcb;
+}
 /* Catppuccin Mocha: Catppuccin · MIT · github.com/catppuccin/catppuccin */
 :root[data-theme='catppuccin-mocha'] {
   color-scheme: dark;
@@ -653,6 +667,7 @@
   --disabled-edge: #303042;
   --disabled-ink: #696d83;
   --check-edge: #535569;
+  --focus: #89b4fa;
   --focus-edge: #59719e;
   --inverse-raised: #b5bcd8;
   --inverse-edge: #a0a6c1;
@@ -716,14 +731,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #181825;
   --sticky-link: #145bce;
+  --whiteboard-paper: #1e1e2e;
+  --whiteboard-dot: #333446;
   --sticky-yellow: #e8ddc9;
   --sticky-yellow-ink: #181825;
   --sticky-orange: #e9c0b0;
@@ -829,6 +846,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='catppuccin-mocha'] .ui-toast {
+  --focus: #155fd8;
+}
 /* Rosé Pine Dawn: Rosé Pine · MIT · rosepinetheme.com */
 :root[data-theme='rose-pine-dawn'] {
   color-scheme: light;
@@ -921,6 +941,8 @@
   --agent-note-ink-muted: #66637c;
   --agent-note-ink-link: #6e5e82;
   --sticky-link: #7b6595;
+  --whiteboard-paper: #fffaf3;
+  --whiteboard-dot: #e4dfdf;
   --sticky-yellow: #f8deba;
   --sticky-yellow-ink: #575279;
   --sticky-orange: #f8deba;
@@ -1060,6 +1082,7 @@
   --disabled-edge: #323042;
   --disabled-ink: #5d5a72;
   --check-edge: #595769;
+  --focus: #c4a7e7;
   --focus-edge: #7a6994;
   --inverse-raised: #c5c3d8;
   --inverse-edge: #aeacc1;
@@ -1123,14 +1146,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #191724;
   --sticky-link: #5a3882;
+  --whiteboard-paper: #1f1d2e;
+  --whiteboard-dot: #363446;
   --sticky-yellow: #eecca7;
   --sticky-yellow-ink: #191724;
   --sticky-orange: #eecca7;
@@ -1236,6 +1261,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='rose-pine'] .ui-toast {
+  --focus: #8554c1;
+}
 /* Alucard: Dracula Theme · MIT · draculatheme.com (OSS palette) */
 :root[data-theme='alucard'] {
   color-scheme: light;
@@ -1326,6 +1354,8 @@
   --agent-note-paper: var(--border);
   --agent-note-ink-muted: #6a644a;
   --sticky-link: #644ac9;
+  --whiteboard-paper: #fffbeb;
+  --whiteboard-dot: #dbd8ca;
   --sticky-yellow: #d5ceaf;
   --sticky-yellow-ink: #1f1f1f;
   --sticky-orange: #e0c2af;
@@ -1465,6 +1495,7 @@
   --disabled-edge: #3d3f49;
   --disabled-ink: #485273;
   --check-edge: #66686e;
+  --focus: #bd93f9;
   --focus-edge: #7a64a1;
   --inverse-raised: #dbdbd8;
   --inverse-edge: #c2c2c1;
@@ -1528,14 +1559,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #21222c;
   --sticky-link: #6836b0;
+  --whiteboard-paper: #282a36;
+  --whiteboard-dot: #41434d;
   --sticky-yellow: #fcd09f;
   --sticky-yellow-ink: #21222c;
   --sticky-orange: #fcd09f;
@@ -1641,6 +1674,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='dracula'] .ui-toast {
+  --focus: #914bf5;
+}
 /* Nord: Nord by Sven Greb · MIT · nordtheme.com */
 :root[data-theme='nord'] {
   color-scheme: dark;
@@ -1676,6 +1712,7 @@
   --disabled-edge: #4d5362;
   --disabled-ink: #9198a5;
   --check-edge: #707683;
+  --focus: #88c0d0;
   --focus-edge: #658797;
   --inverse-raised: #d3d7dd;
   --inverse-edge: #bec2ca;
@@ -1739,14 +1776,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 41%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #2e3440;
   --sticky-link: #2b5f6d;
+  --whiteboard-paper: #3b4252;
+  --whiteboard-dot: #505765;
   --sticky-yellow: #ebd9b3;
   --sticky-yellow-ink: #2e3440;
   --sticky-orange: #dbafa2;
@@ -1852,6 +1891,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='nord'] .ui-toast {
+  --focus: #397d90;
+}
 /* Gruvbox Light: Gruvbox by morhetz · MIT/X11 · github.com/morhetz/gruvbox */
 :root[data-theme='gruvbox-light'] {
   color-scheme: light;
@@ -1942,6 +1984,8 @@
   --agent-note-paper: var(--border);
   --agent-note-ink-muted: #655a51;
   --sticky-link: #076678;
+  --whiteboard-paper: #fbf1c7;
+  --whiteboard-dot: #dcd3b0;
   --sticky-yellow: #e6d0af;
   --sticky-yellow-ink: #3c3836;
   --sticky-orange: #e4bca9;
@@ -2081,6 +2125,7 @@
   --disabled-edge: #3c3a36;
   --disabled-ink: #6e665b;
   --check-edge: #635e51;
+  --focus: #83a598;
   --focus-edge: #5a6d66;
   --inverse-raised: #d0c29f;
   --inverse-edge: #b8ac8e;
@@ -2144,14 +2189,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 40%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #1d2021;
   --sticky-link: #4a665b;
+  --whiteboard-paper: #282828;
+  --whiteboard-dot: #3f3d39;
   --sticky-yellow: #f4c861;
   --sticky-yellow-ink: #1d2021;
   --sticky-orange: #f7a353;
@@ -2257,6 +2304,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='gruvbox-dark'] .ui-toast {
+  --focus: #517064;
+}
 /* Solarized Light: Solarized by Ethan Schoonover · MIT */
 :root[data-theme='solarized-light'] {
   color-scheme: light;
@@ -2343,12 +2393,15 @@
   --ask-ink: #7b6458;
   --pr-merged: #5b5fa5;
   --pr-merged-soft: #e9e3df;
+  --zone-tab-mix: 13%;
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --agent-note-ink: #38464b;
   --agent-note-ink-muted: #445358;
   --agent-note-ink-link: #175580;
   --sticky-link: #2075b1;
+  --whiteboard-paper: #fdf6e3;
+  --whiteboard-dot: #e3e0d1;
   --sticky-yellow: #e6d7a8;
   --sticky-yellow-ink: #4d6167;
   --sticky-orange: #edc2b0;
@@ -2488,6 +2541,7 @@
   --disabled-edge: #15414c;
   --disabled-ink: #4b6a70;
   --check-edge: #31565f;
+  --focus: #3794d6;
   --focus-edge: #186591;
   --inverse-raised: #7f9294;
   --inverse-edge: #6f8588;
@@ -2551,14 +2605,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 11%;
+  --zone-dot-edge-mix: 49%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 0%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #00171d;
   --sticky-link: #0f3651;
+  --whiteboard-paper: #073642;
+  --whiteboard-dot: #18434d;
   --sticky-yellow: #a8923d;
   --sticky-yellow-ink: #002b36;
   --sticky-orange: #b66c4b;
@@ -2664,6 +2720,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='solarized-dark'] .ui-toast {
+  --focus: #13476b;
+}
 /* Tokyo Night Light: Tokyo Night by enkia · MIT */
 :root[data-theme='tokyo-night-light'] {
   color-scheme: light;
@@ -2755,6 +2814,8 @@
   --agent-note-fill-mix: 55%;
   --agent-note-ink-muted: #5b5d63;
   --sticky-link: #2959aa;
+  --whiteboard-paper: #e6e7ed;
+  --whiteboard-dot: #cacbd5;
   --sticky-yellow: #d9c8af;
   --sticky-yellow-ink: #343b58;
   --sticky-orange: #dbc4b6;
@@ -2894,6 +2955,7 @@
   --disabled-edge: #2b2d3b;
   --disabled-ink: #606782;
   --check-edge: #4c5064;
+  --focus: #7aa2f7;
   --focus-edge: #4f6599;
   --inverse-raised: #a9b2d8;
   --inverse-edge: #959dbf;
@@ -2957,14 +3019,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #16161e;
   --sticky-link: #2354bd;
+  --whiteboard-paper: #1a1b26;
+  --whiteboard-dot: #2e303f;
   --sticky-yellow: #d4b99e;
   --sticky-yellow-ink: #16161e;
   --sticky-orange: #e7af9b;
@@ -3070,6 +3134,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='tokyo-night'] .ui-toast {
+  --focus: #2559c6;
+}
 /* One Light: One Dark / One Light, Atom project · MIT */
 :root[data-theme='one-light'] {
   color-scheme: light;
@@ -3162,6 +3229,8 @@
   --agent-note-ink-muted: #636670;
   --agent-note-ink-link: #3360c2;
   --sticky-link: #2d63d9;
+  --whiteboard-paper: #fafafa;
+  --whiteboard-dot: #dbdbdd;
   --sticky-yellow: #ead5a9;
   --sticky-yellow-ink: #383a42;
   --sticky-orange: #dccca9;
@@ -3301,6 +3370,7 @@
   --disabled-edge: #353942;
   --disabled-ink: #5a5f6a;
   --check-edge: #4f545e;
+  --focus: #61afef;
   --focus-edge: #47749b;
   --inverse-raised: #999fac;
   --inverse-edge: #898f9b;
@@ -3364,8 +3434,8 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 12%;
+  --zone-dot-edge-mix: 42%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 75%;
@@ -3373,6 +3443,8 @@
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #21252b;
   --sticky-link: #0d4d82;
+  --whiteboard-paper: #282c34;
+  --whiteboard-dot: #383c45;
   --sticky-yellow: #cfbb95;
   --sticky-yellow-ink: #21252b;
   --sticky-orange: #c3a388;
@@ -3478,6 +3550,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='one-dark'] .ui-toast {
+  --focus: #0e528a;
+}
 /* Everforest Light: Everforest by sainnhe · MIT */
 :root[data-theme='everforest-light'] {
   color-scheme: light;
@@ -3564,12 +3639,15 @@
   --ask-ink: #7f6754;
   --pr-merged: #9c4a82;
   --pr-merged-soft: #f9e2dd;
+  --zone-tab-mix: 13%;
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --agent-note-fill-mix: 55%;
   --agent-note-ink: #4f5c62;
   --agent-note-ink-muted: #5e695d;
   --sticky-link: #317ca5;
+  --whiteboard-paper: #fdf6e3;
+  --whiteboard-dot: #e3e0d1;
   --sticky-yellow: #f4dfa8;
   --sticky-yellow-ink: #58666d;
   --sticky-orange: #fcd3b5;
@@ -3709,6 +3787,7 @@
   --disabled-edge: #3e4446;
   --disabled-ink: #6b7573;
   --check-edge: #5f615c;
+  --focus: #7fbbb3;
   --focus-edge: #5a7f7d;
   --inverse-raised: #bcb29a;
   --inverse-edge: #a8a08d;
@@ -3772,14 +3851,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 19%;
+  --zone-dot-edge-mix: 43%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 20%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #232a2e;
   --sticky-link: #34615b;
+  --whiteboard-paper: #2d353b;
+  --whiteboard-dot: #414648;
   --sticky-yellow: #d8c08f;
   --sticky-yellow-ink: #232a2e;
   --sticky-orange: #dfa989;
@@ -3885,6 +3966,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='everforest-dark'] .ui-toast {
+  --focus: #366660;
+}
 /* Kanagawa Lotus: Kanagawa by rebelot · MIT */
 :root[data-theme='kanagawa-lotus'] {
   color-scheme: light;
@@ -3977,6 +4061,8 @@
   --agent-note-ink-muted: #5d5b50;
   --agent-note-ink-link: #425b86;
   --sticky-link: #4d699b;
+  --whiteboard-paper: #f2ecbc;
+  --whiteboard-dot: #d9d4ae;
   --sticky-yellow: #f4dca8;
   --sticky-yellow-ink: #545464;
   --sticky-orange: #eecda8;
@@ -4116,6 +4202,7 @@
   --disabled-edge: #323137;
   --disabled-ink: #7c7863;
   --check-edge: #585654;
+  --focus: #7e9cd8;
   --focus-edge: #536489;
   --inverse-raised: #c2bda6;
   --inverse-edge: #aba794;
@@ -4179,14 +4266,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #16161d;
   --sticky-link: #355493;
+  --whiteboard-paper: #1f1f28;
+  --whiteboard-dot: #36353a;
   --sticky-yellow: #e2cb99;
   --sticky-yellow-ink: #16161d;
   --sticky-orange: #f2b586;
@@ -4292,6 +4381,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='kanagawa-wave'] .ui-toast {
+  --focus: #3e64af;
+}
 /* Clear Sight Light: Colours: Okabe–Ito palette (Okabe & Ito, Color Universal Design) */
 :root[data-theme='clear-sight-light'] {
   color-scheme: light;
@@ -4381,6 +4473,8 @@
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --sticky-link: #0072b2;
+  --whiteboard-paper: #ffffff;
+  --whiteboard-dot: #dadada;
   --sticky-yellow: #f7dea8;
   --sticky-yellow-ink: #1a1a1a;
   --sticky-orange: #f7dea8;
@@ -4520,6 +4614,7 @@
   --disabled-edge: #333333;
   --disabled-ink: #6a6a6a;
   --check-edge: #5c5c5c;
+  --focus: #56b4e9;
   --focus-edge: #3d718e;
   --inverse-raised: #d1d1d1;
   --inverse-edge: #b8b8b8;
@@ -4583,14 +4678,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #141414;
   --sticky-link: #125f8b;
+  --whiteboard-paper: #1e1e1e;
+  --whiteboard-dot: #373737;
   --sticky-yellow: #e9bd5a;
   --sticky-yellow-ink: #141414;
   --sticky-orange: #e9bd5a;
@@ -4696,6 +4793,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='clear-sight-dark'] .ui-toast {
+  --focus: #177ab2;
+}
 /* Sand & Indigo Light: Built on Radix Colors · MIT */
 :root[data-theme='sand-indigo-light'] {
   color-scheme: light;
@@ -4785,6 +4885,8 @@
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --sticky-link: #3e63dd;
+  --whiteboard-paper: #fdfdfc;
+  --whiteboard-dot: #dadad8;
   --sticky-yellow: #ffebbd;
   --sticky-yellow-ink: #21201c;
   --sticky-orange: #fccdaf;
@@ -4924,6 +5026,7 @@
   --disabled-edge: #2e2e2d;
   --disabled-ink: #6f6e6a;
   --check-edge: #595958;
+  --focus: #9eb1ff;
   --focus-edge: #626d97;
   --inverse-raised: #d0d0ce;
   --inverse-edge: #b7b7b5;
@@ -4987,14 +5090,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #111110;
   --sticky-link: #2b459b;
+  --whiteboard-paper: #191918;
+  --whiteboard-dot: #333331;
   --sticky-yellow: #f9d580;
   --sticky-yellow-ink: #111110;
   --sticky-orange: #f49d67;
@@ -5100,6 +5205,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='sand-indigo-dark'] .ui-toast {
+  --focus: #3e63dd;
+}
 /* Steel Light: Colours from IBM Carbon · Apache-2.0 */
 :root[data-theme='steel-light'] {
   color-scheme: light;
@@ -5189,6 +5297,8 @@
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --sticky-link: #0e5ef4;
+  --whiteboard-paper: #ffffff;
+  --whiteboard-dot: #dadada;
   --sticky-yellow: #e5d6a8;
   --sticky-yellow-ink: #161616;
   --sticky-orange: #e8c3a8;
@@ -5328,6 +5438,7 @@
   --disabled-edge: #3b3b3b;
   --disabled-ink: #7e7e7e;
   --check-edge: #646464;
+  --focus: #78a9ff;
   --focus-edge: #536e9d;
   --inverse-raised: #d7d7d7;
   --inverse-edge: #bebebe;
@@ -5391,14 +5502,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #161616;
   --sticky-link: #0c50d0;
+  --whiteboard-paper: #262626;
+  --whiteboard-dot: #3f3f3f;
   --sticky-yellow: #f2d56d;
   --sticky-yellow-ink: #161616;
   --sticky-orange: #fbae77;
@@ -5504,6 +5617,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='steel-dark'] .ui-toast {
+  --focus: #0f62fe;
+}
 /* Lighthouse Light: agent-board's own · colour-blind safe (red–green) · hues after Paul Tol's vibrant scheme */
 :root[data-theme='lighthouse-light'] {
   color-scheme: light;
@@ -5596,6 +5712,8 @@
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --sticky-link: #0b5fc4;
+  --whiteboard-paper: #ffffff;
+  --whiteboard-dot: #d9dbdd;
   --sticky-yellow: #fff1a6;
   --sticky-yellow-ink: #121c2a;
   --sticky-orange: #f0c9ad;
@@ -5735,6 +5853,7 @@
   --disabled-edge: #2b3541;
   --disabled-ink: #637080;
   --check-edge: #555e69;
+  --focus: #5aa9ff;
   --focus-edge: #3b6ba1;
   --inverse-raised: #cbd1d9;
   --inverse-edge: #b1b8c1;
@@ -5801,14 +5920,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #0e151f;
   --sticky-link: #0064d1;
+  --whiteboard-paper: #16202d;
+  --whiteboard-dot: #2f3945;
   --sticky-yellow: #ece08c;
   --sticky-yellow-ink: #0e151f;
   --sticky-orange: #f6c196;
@@ -5914,6 +6035,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='lighthouse-dark'] .ui-toast {
+  --focus: #0070e9;
+}
 /* Reef Light: agent-board's own · colour-blind safe (blue–yellow) */
 :root[data-theme='reef-light'] {
   color-scheme: light;
@@ -6006,6 +6130,8 @@
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --sticky-link: #007078;
+  --whiteboard-paper: #ffffff;
+  --whiteboard-dot: #dbdadb;
   --sticky-yellow: #ffe9b8;
   --sticky-yellow-ink: #1f1a1b;
   --sticky-orange: #f3bdb5;
@@ -6145,6 +6271,7 @@
   --disabled-edge: #2f3435;
   --disabled-ink: #687070;
   --check-edge: #595e5e;
+  --focus: #4fd0c6;
   --focus-edge: #37807b;
   --inverse-raised: #ced3d2;
   --inverse-edge: #b5bab9;
@@ -6211,14 +6338,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #121516;
   --sticky-link: #185854;
+  --whiteboard-paper: #1a1f20;
+  --whiteboard-dot: #333839;
   --sticky-yellow: #eed9a8;
   --sticky-yellow-ink: #121516;
   --sticky-orange: #f7a08e;
@@ -6324,6 +6453,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='reef-dark'] .ui-toast {
+  --focus: #23827b;
+}
 /* Sage Light: agent-board's own · calm */
 :root[data-theme='sage-light'] {
   color-scheme: light;
@@ -6416,6 +6548,8 @@
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --sticky-link: #47715a;
+  --whiteboard-paper: #f9faf6;
+  --whiteboard-dot: #d7dad5;
   --sticky-yellow: #f3ecbf;
   --sticky-yellow-ink: #273025;
   --sticky-orange: #e7cfbc;
@@ -6555,6 +6689,7 @@
   --disabled-edge: #333934;
   --disabled-ink: #676f65;
   --check-edge: #595f58;
+  --focus: #8fbb9f;
   --focus-edge: #5d7866;
   --inverse-raised: #c3c9c0;
   --inverse-edge: #acb2aa;
@@ -6621,14 +6756,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #181c19;
   --sticky-link: #436f53;
+  --whiteboard-paper: #202621;
+  --whiteboard-dot: #373d37;
   --sticky-yellow: #ddd5a5;
   --sticky-yellow-ink: #181c19;
   --sticky-orange: #dbb995;
@@ -6734,6 +6871,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='sage-dark'] .ui-toast {
+  --focus: #487759;
+}
 /* Dusk Light: agent-board's own · calm */
 :root[data-theme='dusk-light'] {
   color-scheme: light;
@@ -6826,6 +6966,8 @@
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --sticky-link: #5a5fa6;
+  --whiteboard-paper: #fafbfd;
+  --whiteboard-dot: #d8dade;
   --sticky-yellow: #f1ead0;
   --sticky-yellow-ink: #262a3a;
   --sticky-orange: #e7d0c6;
@@ -6965,6 +7107,7 @@
   --disabled-edge: #353744;
   --disabled-ink: #676b7c;
   --check-edge: #5a5c69;
+  --focus: #a3a8e6;
   --focus-edge: #696d95;
   --inverse-raised: #c2c5d1;
   --inverse-edge: #acaebb;
@@ -7031,14 +7174,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #1a1c26;
   --sticky-link: #555cb7;
+  --whiteboard-paper: #222431;
+  --whiteboard-dot: #383a47;
   --sticky-yellow: #dad3b8;
   --sticky-yellow-ink: #1a1c26;
   --sticky-orange: #debab0;
@@ -7144,6 +7289,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='dusk-dark'] .ui-toast {
+  --focus: #5b62c4;
+}
 /* Fog Light: agent-board's own · low contrast */
 :root[data-theme='fog-light'] {
   color-scheme: light;
@@ -7239,6 +7387,8 @@
   --agent-note-ink: #575650;
   --agent-note-ink-muted: #64625c;
   --sticky-link: #566b92;
+  --whiteboard-paper: #efeeea;
+  --whiteboard-dot: #d8d7d2;
   --sticky-yellow: #ece6c8;
   --sticky-yellow-ink: #5f5d57;
   --sticky-orange: #e3d1c1;
@@ -7378,6 +7528,7 @@
   --disabled-edge: #3d3e42;
   --disabled-ink: #6e6f73;
   --check-edge: #55565a;
+  --focus: #97a8c8;
   --focus-edge: #697386;
   --inverse-raised: #98999d;
   --inverse-edge: #8a8b8f;
@@ -7444,8 +7595,8 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 11%;
+  --zone-dot-edge-mix: 49%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 75%;
@@ -7454,6 +7605,8 @@
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #2a2b2e;
   --sticky-link: #374765;
+  --whiteboard-paper: #313236;
+  --whiteboard-dot: #3f4044;
   --sticky-yellow: #cfc9ad;
   --sticky-yellow-ink: #2a2b2e;
   --sticky-orange: #bca490;
@@ -7559,6 +7712,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='fog-dark'] .ui-toast {
+  --focus: #3a4c6c;
+}
 /* Beacon Light: agent-board's own · high contrast */
 :root[data-theme='beacon-light'] {
   color-scheme: light;
@@ -7655,6 +7811,8 @@
   --agent-note-ink-muted: #292929;
   --agent-note-ink-link: #00236c;
   --sticky-link: #0036a8;
+  --whiteboard-paper: #ffffff;
+  --whiteboard-dot: #d6d6d6;
   --sticky-yellow: #fff36b;
   --sticky-yellow-ink: #000000;
   --sticky-orange: #e7bda8;
@@ -7861,14 +8019,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #000000;
   --sticky-link: #006eea;
+  --whiteboard-paper: #0b0b0b;
+  --whiteboard-dot: #282828;
   --sticky-yellow: #fff36b;
   --sticky-yellow-ink: #000000;
   --sticky-orange: #ffc491;
@@ -7974,6 +8134,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='beacon-dark'] .ui-toast {
+  --focus: #0070ef;
+}
 /* Zine Light: agent-board's own · fluoro pink and blue on newsprint */
 :root[data-theme='zine-light'] {
   color-scheme: light;
@@ -8066,6 +8229,8 @@
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --sticky-link: #cf0076;
+  --whiteboard-paper: #fbf8f0;
+  --whiteboard-dot: #d7d4d2;
   --sticky-yellow: #ffe94f;
   --sticky-yellow-ink: #1d1a33;
   --sticky-orange: #f4c5b1;
@@ -8205,6 +8370,7 @@
   --disabled-edge: #322f34;
   --disabled-ink: #6f6a76;
   --check-edge: #5d5a5b;
+  --focus: #ff6cc0;
   --focus-edge: #994778;
   --inverse-raised: #d6d1c8;
   --inverse-edge: #bcb8b1;
@@ -8271,14 +8437,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #141218;
   --sticky-link: #c2006e;
+  --whiteboard-paper: #1c1a21;
+  --whiteboard-dot: #363438;
   --sticky-yellow: #ffe94f;
   --sticky-yellow-ink: #141218;
   --sticky-orange: #fba67c;
@@ -8384,6 +8552,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='zine-dark'] .ui-toast {
+  --focus: #e10080;
+}
 /* Blueprint Light: agent-board's own · a drawing office */
 :root[data-theme='blueprint-light'] {
   color-scheme: light;
@@ -8476,6 +8647,8 @@
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --sticky-link: #1557b0;
+  --whiteboard-paper: #ffffff;
+  --whiteboard-dot: #d8dce2;
   --sticky-yellow: #fff3b0;
   --sticky-yellow-ink: #0c2747;
   --sticky-orange: #edc7af;
@@ -8615,6 +8788,7 @@
   --disabled-edge: #28476a;
   --disabled-ink: #6885a8;
   --check-edge: #546e8b;
+  --focus: #7fd6ff;
   --focus-edge: #4e8db4;
   --inverse-raised: #cfdae8;
   --inverse-edge: #b5c3d4;
@@ -8681,14 +8855,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #0d2a4a;
   --sticky-link: #0077b0;
+  --whiteboard-paper: #123459;
+  --whiteboard-dot: #2c4b6d;
   --sticky-yellow: #f0e3a0;
   --sticky-yellow-ink: #0d2a4a;
   --sticky-orange: #f9ca9a;
@@ -8794,6 +8970,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='blueprint-dark'] .ui-toast {
+  --focus: #007cb7;
+}
 /* Night Shift: agent-board's own · amber, no blue */
 :root[data-theme='night-shift'] {
   color-scheme: dark;
@@ -8829,6 +9008,7 @@
   --disabled-edge: #352e27;
   --disabled-ink: #756654;
   --check-edge: #5f554a;
+  --focus: #f0a84b;
   --focus-edge: #926833;
   --inverse-raised: #d5c3ac;
   --inverse-edge: #bbac97;
@@ -8895,14 +9075,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #16120e;
   --sticky-link: #8d550c;
+  --whiteboard-paper: #201a15;
+  --whiteboard-dot: #39322a;
   --sticky-yellow: #e8cf8a;
   --sticky-yellow-ink: #16120e;
   --sticky-orange: #faa37d;
@@ -9008,6 +9190,9 @@
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
 }
+:root[data-theme='night-shift'] .ui-toast {
+  --focus: #9b5d0d;
+}
 /* Kiln Light: agent-board's own · fired clay */
 :root[data-theme='kiln-light'] {
   color-scheme: light;
@@ -9100,6 +9285,8 @@
   --sticky-swatch-edge: rgb(0 0 0 / 18%);
   --agent-note-paper: var(--border);
   --sticky-link: #a5462a;
+  --whiteboard-paper: #fdf9f4;
+  --whiteboard-dot: #dcd6d1;
   --sticky-yellow: #f6e3a6;
   --sticky-yellow-ink: #2d1f18;
   --sticky-orange: #eec9b2;
@@ -9239,6 +9426,7 @@
   --disabled-edge: #3b322d;
   --disabled-ink: #78695d;
   --check-edge: #635953;
+  --focus: #e8875e;
   --focus-edge: #91583f;
   --inverse-raised: #d4c8bd;
   --inverse-edge: #bcb1a7;
@@ -9305,14 +9493,16 @@
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --agent-note-paper: var(--pressed);
   --agent-note-fill-mix: 70%;
   --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
   --sticky-other-ink: #1d1613;
   --sticky-link: #b0461a;
+  --whiteboard-paper: #271e1a;
+  --whiteboard-dot: #3f3631;
   --sticky-yellow: #e2cf98;
   --sticky-yellow-ink: #1d1613;
   --sticky-orange: #f1b683;
@@ -9417,6 +9607,9 @@
   --shadow-sheet: 0 1px 0 rgb(0 0 0 / 30%), 0 30px 60px -20px rgb(0 0 0 / 75%), 0 8px 18px -10px rgb(0 0 0 / 40%);
   --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
   --tour-scrim: rgb(0 0 0 / 62%);
+}
+:root[data-theme='kiln-dark'] .ui-toast {
+  --focus: #bc4b1b;
 }
 /*
  * The Simplified design over each pack (docs/adr/0022-simplified-design.md): its shapes, type and shadows, over the

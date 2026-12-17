@@ -9,12 +9,13 @@ import { useAddEntries, type TabAdds } from '../../session/TabStrip';
 import { useSimplified } from '../../design';
 import { AgentStatus, IssueChip, WindowHead } from '../../session/WindowHead';
 import { IconButton, Kbd, Menu, Segmented, type MenuEntry, type SegmentedOption } from '../../ui';
-import type { PopUpView } from '../agent-popup';
+import { whiteboardOfTab, type PopUpView } from '../agent-popup';
 import { setPopupFill, usePopupFill } from '../popup-fill';
 import { POPUP_CAP } from '../popup-size';
 import type { PopupSplit } from '../popup-split';
 import type { BesideChoice } from '../menu-model';
 import type { AgentViewTile } from './AgentView';
+import type { WhiteboardAdds } from '../../whiteboard/whiteboards';
 import { viewIcon } from './view-icon';
 
 const CHAT: SegmentedOption<SessionView> = { id: 'chat', label: 'Chat', icon: <MessageSquare /> };
@@ -101,33 +102,45 @@ export function SplitButton({ split, beside, onEnd }: { split: PopupSplit | unde
 
 /**
  * A pop-up's + (its tooltip says ⌘T): what Today's strip's + offered for the agent's pane (shells here or at a
- * folder, web pages, scripts, other sessions, pull requests, the to-do list), then the views, then Open beside….
+ * folder, web pages, scripts, other sessions, pull requests, the to-do list), then the views, then a huddle's whiteboards, then Open beside….
  * Nothing while it has neither a pane nor a view to offer.
  */
 export function PopupPlus({
   paneRow,
   views,
   open,
+  whiteboards,
   beside,
   onSelect,
 }: {
   paneRow: PaneRow | undefined;
   views: readonly PopUpView[];
   open: readonly string[];
+  whiteboards?: WhiteboardAdds | undefined;
   /** The agents it can open beside the one shown; none while split. */
   beside: readonly BesideChoice[];
   onSelect(key: string): void;
 }) {
   const pane = useAddEntries(paneRow?.adds() ?? NOTHING_TO_ADD, { split: false });
+  // Its whiteboards are in the row already.
+  const offered = views.filter((view) => whiteboardOfTab(view.key) === undefined);
   const viewRows: MenuEntry[] = [
-    ...(views.length === 0 ? [] : [{ heading: 'Views' }]),
-    ...views.map((view) => ({ label: view.label, icon: viewIcon(view.key), hint: open.includes(view.key) ? 'open' : undefined, onSelect: () => onSelect(view.key) })),
+    ...(offered.length === 0 ? [] : [{ heading: 'Views' }]),
+    ...offered.map((view) => ({ label: view.label, icon: viewIcon(view.key), hint: open.includes(view.key) ? 'open' : undefined, onSelect: () => onSelect(view.key) })),
+    ...(whiteboards === undefined ? [] : [...(offered.length > 0 ? ['separator' as const] : []), ...whiteboards.entries]),
   ];
   const before: MenuEntry[] = [...(paneRow === undefined ? [] : [{ heading: 'New tab' }, ...pane.entries, ...(viewRows.length > 0 ? ['separator' as const] : [])]), ...viewRows];
   const entries: MenuEntry[] = [...before, ...(beside.length === 0 ? [] : [...(before.length > 0 ? ['separator' as const] : []), besideMenu(beside)])];
   if (entries.length === 0) return null;
   return (
-    <Menu align="end" entries={entries} open={pane.menuOpen} onOpenChange={pane.onOpenChange}>
+    <Menu
+      align="end"
+      entries={entries}
+      open={pane.menuOpen}
+      onOpenChange={pane.onOpenChange}
+      // This comes a moment after the menu has gone: what was picked may be open by then, with the keys its own.
+      onCloseFocus={(event) => document.activeElement !== document.body && event.preventDefault()}
+    >
       <IconButton
         className="agent-popup-plus"
         data-testid="agent-popup-plus"
@@ -149,8 +162,8 @@ export function PopupPlus({
 const NOTHING_TO_ADD: TabAdds = { here: '', onNewShell: () => {}, onNewShellAt: () => {}, onRunScript: () => {}, scripts: () => Promise.resolve({ runner: 'npm', scripts: [] }), sessions: [], named: false, shells: false, onSplit: () => {} };
 
 /**
- * The header: the agent's mark, name and status, a huddle's issue id (`issue`) and its other facts (`facts`) after them, then `children`, its buttons,
- * at the end. `renameAsk` going up opens the agent's name field. In a window of its own (`dragsWindow`), it drags the
+ * The header: the agent's mark, name and status, a huddle's issue id (`issue`) and its other facts (`facts`) after them,
+ * then how it is looked at (`views`), and at the end `children`: the work, a thin rule, then the window's own buttons. `renameAsk` going up opens the agent's name field. In a window of its own (`dragsWindow`), it drags the
  * window, as a window's title bar; in its expanded tile, the board drags the tile by it.
  */
 export function AgentViewHeader({
@@ -165,6 +178,7 @@ export function AgentViewHeader({
   start,
   tabIndex,
   onDoubleClick,
+  views,
   children,
 }: {
   agent: Agent;
@@ -187,6 +201,8 @@ export function AgentViewHeader({
   /** Its focus, which ⌘J gives it with the extended keys on. */
   tabIndex?: number | undefined;
   onDoubleClick?(event: MouseEvent): void;
+  /** Its Chat | Terminal switch, and the split and + beside it, on the left with what it is. */
+  views?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -207,12 +223,11 @@ export function AgentViewHeader({
         status: tile !== undefined && !other ? tile.status : <AgentStatus agent={agent} frost={frost || tile !== undefined} />,
       }}
       facts={
-        (issue !== undefined || facts !== undefined) && (
-          <>
-            {issue !== undefined && <IssueChip id={issue} />}
-            {facts}
-          </>
-        )
+        <>
+          {issue !== undefined && <IssueChip id={issue} />}
+          {facts}
+          {views}
+        </>
       }
     >
       {children}

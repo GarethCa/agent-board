@@ -13,7 +13,7 @@
   --surface: #f6f4ef; /* the desk */
   --surface-dot: #cfc9bb; /* the desk's dots */
   --raised: #ffffff; /* tiles, dialogs, inputs: anything that sits on the desk */
-  --raised-edge: #d8d2c4; /* outline of a raised thing on the minimap */
+  --raised-edge: #d8d2c4; /* a raised thing's outline */
   --sunken: var(--surface); /* a well inside a raised thing: a quoted tool input */
   --code-chip: var(--sunken); /* `code` and a code block on the board's own surfaces (the Captain's panel), not a session window's */
   --code-chip-edge: var(--border);
@@ -26,11 +26,15 @@
   --pressed: #e5e1d8; /* a control while it is pressed */
   --tag: var(--hover); /* a tag's fill */
   --scrim: color-mix(in srgb, var(--text) 24%, transparent); /* behind a modal dialog */
-  --minimap-mask: color-mix(in srgb, var(--surface) 60%, transparent); /* the minimap outside the view */
+  --minimap-glass: color-mix(in srgb, var(--raised) 55%, transparent); /* the minimap, which the board shows through */
+  --minimap-zone-fill: 20%; /* how much of a zone's own colour its body on the minimap takes */
+  --minimap-zone-edge: 55%;
+  --minimap-tile-mix: 46%; /* how much ink a tile at rest takes: enough to show on any zone's wash */
+  --minimap-tile: color-mix(in srgb, var(--text) var(--minimap-tile-mix), transparent);
   --board-map-tile: var(--raised); /* a tile on a board's small map, on the Boards home */
   --board-map-tile-edge: var(--control-edge);
   --island: color-mix(in srgb, var(--raised) 96%, transparent); /* a floating island of controls over the board */
-  --key-hint: #9a9488; /* a tool's key in its corner: a decoration, as its tooltip names the key too */
+  --key-hint: #9a9488; /* a key named beside what it does: a decoration, never the only place that says it */
   --shadow-usage-hot: 0 0 0 1.5px var(--warning-edge), var(--shadow-island); /* the usage pill past 80% of a window */
   --shadow-attention-ring: color-mix(in srgb, var(--state-waiting) 14%, transparent); /* round the Needs-you pill while something waits */
   --scrim-window: color-mix(in srgb, var(--text) 42%, transparent); /* behind a session window shown on the board */
@@ -301,16 +305,15 @@
   --zone-edge-base: 30%;
   --zone-edge-slope: 1.875;
   --project-heading-backing: 94%; /* the desk's share behind a Simplified project's heading, over its tinted well */
-  --zone-tab-mix: 50%; /* a zone's tab: its colour, half shaded */
-  --zone-tab-shade: var(--text);
-  --on-zone: #ffffff; /* text on a zone's tab */
-  --on-zone-soft: color-mix(in srgb, var(--on-zone) 18%, transparent); /* a chip on a zone's tab */
+  --zone-tab-mix: 14%; /* a zone's tab: its colour, lightly mixed into the tile's fill */
+  --zone-tab-edge-mix: 40%; /* the hairline round it */
+  --zone-dot-edge-mix: 0%; /* the ink in the outline of the colour square on it: none on a light tab */
   --zone-drop-mix: 18%; /* a zone's fill while a dragged tile or note would drop into it */
   --zone-outline-edge: var(--accent); /* the dashed outline of a zone being added */
   --zone-outline-fill: color-mix(in srgb, var(--accent) 4%, transparent);
   --zone-outline-dash: 2px; /* its dashed edge's width */
-  --clone-track: var(--on-zone-soft); /* a cloning zone's progress bar, on its tab */
-  --clone-fill: var(--on-zone);
+  --clone-track: color-mix(in srgb, var(--text) 18%, transparent); /* a cloning zone's progress bar, on its tab */
+  --clone-fill: var(--text);
 
   /*
    * Sticky notes. A note's own colour is its data (STICKY_COLORS in the protocol), set as --sticky-color; a swatch's
@@ -462,6 +465,11 @@
   --sticky-other-ink: var(--text);
   --sticky-link: var(--accent); /* a link written on a note: on paper in every theme */
   --sticky-shadow: var(--shadow-tile); /* a note's lift off the board */
+  /* A whiteboard's sheet: warm paper with its dots, whatever desk it is opened over. */
+  --whiteboard-paper: #fffdf6;
+  --whiteboard-dot: #ece5d1;
+  --whiteboard-section-edge: var(--muted); /* a section's frame with no colour of its own */
+  --whiteboard-item-edge: color-mix(in srgb, var(--muted) 45%, var(--whiteboard-paper)); /* a block's or an agent's, whose ground is near the paper's */
   --sticky-yellow: #fff3a3;
   --sticky-yellow-ink: var(--sticky-other-ink);
   --sticky-orange: #ffd8a8;
@@ -659,6 +667,7 @@
   /* Session window: a terminal is dark whatever the theme */
   --window-bg: #1b1a18; /* the terminal */
   --window-chrome: #22211e; /* the strip over the terminal */
+  --window-panel: var(--window-chrome); /* what sits in a panel in the chat: code, a table's head, a call's detail */
   --window-composer: #1f1e1b; /* the composer's well under it */
   --window-field: #262521; /* the composer's field */
   --window-ink: #e6e1d6;
@@ -731,12 +740,12 @@
   --shadow-attention: 0 0 0 3px var(--shadow-attention-ring);
   --shadow-tab-picked: 0 0 0 1px var(--border); /* the picked tab of a row of tabs */
   --shadow-row-picked: inset 0 0 0 1.5px var(--accent); /* the picked row of a list to pick from (Add zone) */
-  --shadow-chat-dot: 0 0 0 3px var(--window-bg); /* a dot on the chat's timeline rail, cut out of the rail */
   --shadow-chat-pop: 0 8px 20px -10px rgb(0 0 0 / 70%); /* an event opened beside the rail */
   --shadow-rail-token-selected: 0 0 0 3px var(--connector-halo); /* round a selected rail's token */
   --shadow-loose-dot: inset 0 0 0 1.5px var(--muted); /* the hollow dot for the board's loose sessions */
   --shadow-pane-focused: inset 0 -2px 0 var(--window-focus); /* under the strip of a session window's focused pane, of several */
-  --shadow-tab-from: inset 0 -2px 0 var(--accent); /* under the tab of a pop-up's row the user came from */
+  --shadow-tab-open: inset 0 -2px 0 var(--accent); /* under the open tab of a pop-up's row */
+  --shadow-tab-from: inset 0 -2px 0 color-mix(in srgb, var(--muted) 45%, transparent); /* under the tab of that row the user came from */
   --shadow-window-tab-picked: 0 0 0 1px var(--window-line); /* the picked tab in a session window's strip, under the Simplified design */
   --shadow-island: 0 1px 0 rgb(43 42 39 / 5%), 0 12px 32px -8px rgb(43 42 39 / 28%), 0 2px 6px rgb(43 42 39 / 8%);
   --shadow-tooltip: 0 6px 16px -6px rgb(0 0 0 / 40%);
@@ -759,6 +768,8 @@
 
   /* Layers: what stacks over what, lowest first. The board's own nodes and panels stack below all of these. */
   --layer-raised: 2; /* over a sibling: a split shell's divider */
+  --layer-board-label: 3; /* what floats over the board's things and is pressed there, a selection's label and a suggestion's chip: over a zone's tab, which is raised, and under an expanded tile (4) */
+  --layer-item-handles: 100; /* a picked thing's handles: among what is drawn on the board and zooms with it, over every thing there; never over the rest */
   --layer-tool: 4; /* an armed tool's overlay: over the board's items, under React Flow's panels (5) */
   --layer-connector-label: 4; /* a connector's label and style bar: over the lines, which are over the objects they join */
   --layer-level: 6; /* a huddle's own board, zoomed into: over the main board and its panels (5), under the chrome */
@@ -824,6 +835,7 @@
   /* Type: body text is --font-size-md; dense chrome (tiles, badges) steps down the scale, headings up it. */
   --font-sans: 'Manrope Variable', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, Menlo, monospace; /* branches, paths, keys and the terminal */
+  --font-serif: 'Source Serif 4 Variable', 'Iowan Old Style', Georgia, serif; /* an agent's reply in the Document look */
   --font-hand: Caveat, cursive; /* a sticky note's handwriting */
   --font-size-2xs: 10.5px; /* a key cap, a section's caps label */
   --font-size-3xs: 8.5px; /* a tool's key in its corner */
@@ -865,6 +877,7 @@
   --font-size-read-h3: 16px;
   --font-size-read-code: 13px;
   --font-size-read-table: 13.5px;
+  --leading-table-row: round(1.45em, 1px); /* a whole pixel: the held column and the rest round their row lines alike */
   --leading-read: 1.6;
   --leading-read-heading: 1.25;
   --leading-read-card: 1.55; /* the decision card's points, a finding's headline */
@@ -934,7 +947,7 @@
   --size-crew-prompt: 560px; /* a crew's prompt box */
   --size-crew-face: 18px; /* a member's face in a row that names a crew */
   --size-spotlight-faces: calc(var(--size-crew-face) * 3 + var(--space-0-5) * 3 + var(--space-5)); /* ⌘K's crew rows: three faces and a +N */
-  --size-menu-crew-faces: calc(var(--size-crew-face) * 4 + var(--space-0-5) * 4 + var(--space-5)); /* a menu row's crew: four faces and a +N */
+  --size-menu-crew-faces: calc(var(--size-crew-face) * 4 - var(--space-0-5) * 3 + var(--space-1) + var(--space-5)); /* a menu row's crew: four stacked faces and a +N */
   --sheet-top: 14vh; /* New agent's top edge, fixed so its Agent | Crew switch stays put */
   --size-prefab-bubble: 44px; /* a member's bubble in the diagram */
   --size-prefab-bubble-small: 28px; /* the same, at the inspector's head */
@@ -985,6 +998,31 @@
   --size-details: 316px; /* a session window's details strip */
   --size-details-min: 200px; /* the least it is dragged to, before it collapses to the rail */
   --size-chat-io: 240px; /* the most of a tool call's input or output the chat view shows before it scrolls */
+  --size-chat-measure: 720px; /* the Column look's one column */
+  --size-chat-notes: 700px; /* the Side notes look's words, and the margin beside them */
+  --size-chat-margin: 280px;
+  --size-chat-page: 680px; /* the Document look's words, and the most its tables and code take */
+  --size-chat-wide: 860px;
+  --size-chat-times: 58px; /* the Compact look's times, down its side */
+  --size-chat-held: 118px; /* a wide table's first column, held in a narrow chat */
+  --size-chat-cell: 320px; /* the most a table's long cell takes before it wraps */
+  --size-chat-fade: 36px; /* a table's edge that has more behind it */
+  --size-chat-look: 150px; /* a look's preview in Settings */
+  --font-size-chat-h2: 18px; /* a heading in an agent's message */
+  --font-size-chat-h3: 15.5px;
+  --font-size-chat-page: 17px; /* the Document look's body */
+  --font-size-chat-ask: 23px; /* and your message over it */
+  --font-size-chat-inline: 0.84em; /* code in a line of it */
+  --space-chat-block: 0.8em; /* between the blocks of an agent's message, and round its headings */
+  --space-chat-block-tight: 0.5em;
+  --space-chat-page: 1em; /* between two replies on the Document look's page */
+  --space-chat-figure: 1.4em; /* round its tables and code */
+  --space-chat-h2: 1.6em;
+  --space-chat-h3: 1.5em;
+  --space-chat-after-heading: 0.45em;
+  --space-chat-item: 0.35em; /* between a list's items */
+  --space-chat-indent: 1.45em;
+  --radius-chat-you-roomy: 16px 16px 5px 16px; /* your message in the Column look */
   --size-rail: 54px; /* the details collapsed to an icon rail */
   --size-composer: 42px; /* the composer's field, one line high */
   --size-composer-max: 200px; /* the most the composer's field grows to with the lines typed, before it scrolls */
@@ -1041,11 +1079,16 @@
   --size-paused-bar: calc(var(--control-sm) + var(--space-3)); /* a paused board's bar, one line; the restart banner sits under it */
   --size-menu: 214px; /* a menu's narrowest */
   --size-menu-max: 400px; /* a menu's widest: a longer row's label ends in an ellipsis */
+  --size-menu-crew-max: 520px; /* the widest of one that lists crews */
   --size-menu-detail: 180px; /* the widest a menu row's muted words grow, such as a path to copy, before they are cut */
   --size-popover-wide: 420px; /* the widest a list popover grows, long lines cut with an ellipsis */
   --size-empty-body: 200px; /* an empty state's text, widest */
+  --size-whiteboard-history: 52px; /* the history along a whiteboard's foot */
   --size-simulator-empty-icon: 34px; /* the phone over a simulator tile's words while nothing shows on it */
   --size-dialog: 440px; /* a dialog's width */
+  --size-new-agent-task-min: 100px; /* New agent's task box at its least: two lines over its pickers */
+  --size-new-agent-task-min-issue: 138px; /* the same, with an issue on top */
+  --size-new-agent-named-role-max: 144px; /* New agent's role chip at its widest for a role the user named; the app's own are shown whole */
   --size-flow-sheet: 430px; /* a flow step's sheet, at the flow board's right */
   --size-dialog-wide: 560px; /* a dialog whose footer holds three actions in a row */
   --size-view-popover: 260px; /* the zoom bar's View popover */
@@ -1065,6 +1108,7 @@
   --shadow-tour-ring: 0 0 0 5px color-mix(in srgb, var(--accent) 45%, transparent), 0 0 24px 4px color-mix(in srgb, var(--step-done) 45%, transparent), 0 0 0 100vmax var(--tour-scrim);
   --onboarding-veil: color-mix(in srgb, var(--surface) 50%, transparent); /* over the board, under a step's card */
   --blur-veil: 6px;
+  --blur-glass: 2px; /* behind the minimap: a zone's edge and a tile keep their shape, their words don't */
   --blur-popup: 10px; /* the frost on the board behind an agent's pop-up: enough to quiet it, small enough to stay cheap */
   --blur-popup-heavy: 24px; /* the same frost at its heaviest, the slider's far end */
   --tour-scrim: rgb(36 35 32 / 56%); /* the tour's dimming, round its spotlight */
@@ -1231,6 +1275,7 @@
   color-scheme: light;
   --window-bg: #ffffff;
   --window-chrome: #f6f4ef;
+  --window-panel: var(--window-chrome);
   --window-composer: #f6f4ef;
   --window-field: #ffffff;
   --window-ink: #2b2a27;
@@ -1275,6 +1320,7 @@
 [data-chat-theme='match'] {
   --window-bg: var(--app-raised);
   --window-chrome: var(--app-raised);
+  --window-panel: color-mix(in srgb, var(--app-surface) 70%, var(--app-raised));
   --window-composer: var(--app-surface);
   --window-field: var(--app-raised);
   --window-ink: var(--app-text);
@@ -1355,6 +1401,8 @@
   --board-map-tile-edge: color-mix(in srgb, var(--muted) 45%, var(--raised));
   --separator: #2c2a28;
   --hover: #2f2d2a;
+  --whiteboard-paper: #2a2723;
+  --whiteboard-dot: #3a362f;
   --panel: #201f1e;
   --agent-note-paper: var(--pressed); /* a step lighter than a tile, so a note is never a tile's colour */
   --agent-note-fill-mix: 70%;
@@ -1387,6 +1435,7 @@
 
   /* Checks and focus */
   --check-edge: #5a5650;
+  --focus: #6c8cff; /* lifted, as the session window's is: the accent is too deep to show as a line on a dark card */
   --focus-edge: #5c7cfa;
 
   /* Inverse: a light chip on the dark desk */
@@ -1456,14 +1505,14 @@
   --badge: #c2410c; /* a count under white: the waiting ink is too light for it */
   --rail-token-send: var(--badge);
 
-  /* Zones: a lighter tint on the dark desk, and the tab shaded towards the desk rather than the (light) text */
+  /* Zones: a lighter tint on the dark desk, and a stronger one on the tab, whose tile is dark too */
   --zone-fill-mix: 6%;
   --zone-edge-mix: 40%;
   --zone-fill-default: 6;
   --zone-edge-base: 28%;
   --zone-edge-slope: 2;
-  --zone-tab-mix: 55%;
-  --zone-tab-shade: var(--surface);
+  --zone-tab-mix: 22%;
+  --zone-dot-edge-mix: 40%;
 
   /* Sticky notes: each pastel dimmed to about 82% so it doesn't glare, with a dark ink of its own */
   --sticky-swatch-edge: rgb(255 255 255 / 22%);
@@ -1617,6 +1666,11 @@
   --shadow-overlay: 0 0 0 0.5px rgb(255 255 255 / 14%), 0 8px 24px -8px rgb(0 0 0 / 60%);
   --scrim: rgb(0 0 0 / 45%);
   --zone-fill-mix: 4%; /* Classic's dark tint is 6% */
+}
+
+/* A toast is a light chip on the dark desk, where the lifted blue would fade: its focus stays the accent. A dark pack sets its own (theme-packs.css). */
+:root[data-theme='dark'] .ui-toast {
+  --focus: var(--accent);
 }
 
 /*

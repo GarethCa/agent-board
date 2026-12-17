@@ -91,7 +91,7 @@ export function codexInvocation(argv: string[], env: NodeJS.ProcessEnv, processC
         defaultTimeoutSeconds: 600,
         eventTimeouts: { SessionEnd: { defaultSeconds: 1, maxSeconds: 3 }, Interrupt: { defaultSeconds: 1, maxSeconds: 3 } },
       },
-      transcript: new CodexRollout(codexHome, sessionId, cwd, model, resumeId !== undefined),
+      transcript: new CodexRollout(codexHome, sessionId, cwd, model, resumeId !== undefined, codexRateLimits(env), env.FAKE_HARNESS_CODEX_APPROVALS_REVIEWER || 'user'),
       sessionStartWithFirstPrompt: true,
       notificationEvents: false,
       interruptEvent: true,
@@ -107,6 +107,11 @@ export function codexInvocation(argv: string[], env: NodeJS.ProcessEnv, processC
       sessionEndReason: 'other',
     },
   };
+}
+
+/** The plan usage `FAKE_HARNESS_CODEX_RATE_LIMITS` gives its rollout's `token_count` events, if any. */
+function codexRateLimits(env: NodeJS.ProcessEnv): Record<string, unknown> | undefined {
+  return env.FAKE_HARNESS_CODEX_RATE_LIMITS ? (JSON.parse(env.FAKE_HARNESS_CODEX_RATE_LIMITS) as Record<string, unknown>) : undefined;
 }
 
 /** The reasoning effort a `model_reasoning_effort` override sets, the last one winning, as Codex reads them. */
@@ -179,14 +184,18 @@ class CodexRollout implements Transcript {
   private readonly codexHome: string;
   private readonly cwd: string;
   private readonly model: string;
+  private readonly rateLimits: Record<string, unknown> | undefined;
+  private readonly approvalsReviewer: string;
   /** The calls run through `exec`, whose results are the script's report. */
   private readonly execCalls = new Set<string>();
 
   /** A resumed session carries on in the rollout it resumes; throws if there is none. */
-  constructor(codexHome: string, sessionId: string, cwd: string, model: string, resume: boolean) {
+  constructor(codexHome: string, sessionId: string, cwd: string, model: string, resume: boolean, rateLimits?: Record<string, unknown>, approvalsReviewer = 'user') {
     this.codexHome = codexHome;
     this.cwd = cwd;
     this.model = model;
+    this.rateLimits = rateLimits;
+    this.approvalsReviewer = approvalsReviewer;
     if (resume) {
       const existing = findRollout(join(codexHome, 'sessions'), sessionId);
       // Like Codex: nothing to resume is an error, not a new session.
@@ -222,7 +231,7 @@ class CodexRollout implements Transcript {
 
   userPrompt(text: string, turnId: string): void {
     this.append('event_msg', { type: 'task_started', turn_id: turnId });
-    this.append('turn_context', { turn_id: turnId, cwd: this.cwd, model: this.model, approval_policy: 'on-request' });
+    this.append('turn_context', { turn_id: turnId, cwd: this.cwd, model: this.model, approval_policy: 'on-request', approvals_reviewer: this.approvalsReviewer });
     this.append('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
     this.append('event_msg', { type: 'user_message', message: text, images: [] });
   }
@@ -249,6 +258,11 @@ class CodexRollout implements Transcript {
 
   /** An `exec` call's result is the script's report, as Codex writes it: completed with the exit code, or failed. */
   toolResult(id: string, response: unknown, isError: boolean): void {
+    this.writeResult(id, response, isError);
+    this.replied();
+  }
+
+  private writeResult(id: string, response: unknown, isError: boolean): void {
     if (!this.execCalls.delete(id)) {
       this.append('response_item', { type: 'function_call_output', call_id: id, output: toolOutput(response) });
       return;
@@ -272,8 +286,26 @@ class CodexRollout implements Transcript {
     return path;
   }
 
+  /** Like Codex, which writes a reply's usage after the result of the tool it called, or as the turn ends. */
+  replied(): void {
+    if (this.rateLimits !== undefined) this.tokenCount(this.rateLimits);
+  }
+
   turnComplete(turnId: string, lastMessage: string): void {
     this.append('event_msg', { type: 'task_complete', turn_id: turnId, last_agent_message: lastMessage });
+  }
+
+  /** The plan's limit stopped the turn: its usage, with the limit it reached, and no `Stop` hook after it. */
+  rateLimited(turnId: string): void {
+    const resetsAt = Math.round(Date.now() / 1000) + 3600;
+    const full = { limit_id: 'codex', primary: { used_percent: 100, window_minutes: 300, resets_at: resetsAt }, secondary: null };
+    this.tokenCount({ ...(this.rateLimits ?? full), rate_limit_reached_type: 'rate_limit_reached' });
+    this.append('event_msg', { type: 'task_complete', turn_id: turnId, last_agent_message: null });
+  }
+
+  /** What Codex writes after each reply: the tokens used, and how much of the plan's limits. */
+  private tokenCount(rateLimits: Record<string, unknown>): void {
+    this.append('event_msg', { type: 'token_count', info: null, rate_limits: rateLimits });
   }
 
   private append(type: string, payload: unknown): void {

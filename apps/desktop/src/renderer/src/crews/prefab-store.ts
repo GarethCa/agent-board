@@ -53,6 +53,12 @@ export const yoursFirst = (prefabs: readonly LibraryPrefab[]): LibraryPrefab[] =
 /** Prefabs as a menu lists them, each group on its way: yours, then the built-ins, leaving out one that is empty. */
 export const prefabGroups = (prefabs: readonly LibraryPrefab[]): LibraryPrefab[][] => [prefabs.filter((prefab) => !prefab.builtIn), prefabs.filter((prefab) => prefab.builtIn)].filter((group) => group.length > 0);
 
+/** The most crews New agent lists before All prefabs…. */
+const SHORT_LIST = 4;
+
+/** The crews New agent lists, from the library yours first: those of one agent are left to All prefabs…. */
+export const shortCrewList = (prefabs: readonly LibraryPrefab[]): LibraryPrefab[] => prefabs.filter((prefab) => prefab.members.length > 1).slice(0, SHORT_LIST);
+
 /** The heading over a group of `prefabGroups`. */
 export const prefabGroupHeading = (group: readonly LibraryPrefab[]): string => (group[0]?.builtIn === true ? 'Built in' : 'Your prefabs');
 

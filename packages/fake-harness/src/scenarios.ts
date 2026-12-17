@@ -5,7 +5,7 @@ import { selectionOf } from './selection.ts';
 import { PLAN_TOOL, type FakeSession } from './session.ts';
 
 /** The scripted runs every fake harness can replay. Pick one with FAKE_HARNESS_SCENARIO. */
-export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'background', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex', 'demo-migration', 'demo-ask'] as const;
+export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'edit-permission', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'background', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex', 'demo-migration', 'demo-ask'] as const;
 export type FakeScenario = (typeof SCENARIOS)[number];
 
 export function isScenario(name: string): name is FakeScenario {
@@ -204,6 +204,21 @@ const scripts: Record<FakeScenario, Script> = {
     await session.submit(prompt);
     await session.say('I need to run a long command.');
     await session.runTool(session.shellTool, { command: prompt, description: 'Run it' }, { stdout: '', stderr: '', interrupted: false }, true);
+    await session.stop();
+  },
+
+  /** Needs permission for an edit of every match in a file, two lines out and forty in, the last of which is what matters. */
+  async 'edit-permission'(session, prompt) {
+    await session.submit(prompt);
+    await session.say('I need to change a file.');
+    const checks = Array.from({ length: 38 }, (_, index) => `  check(${index + 1});`);
+    const input = {
+      file_path: 'src/deploy.ts',
+      old_string: 'function deploy() {\n}',
+      new_string: ['function deploy() {', ...checks, "} publish('everything');"].join('\n'),
+      replace_all: true,
+    };
+    await session.runTool('Edit', input, { filePath: input.file_path }, true);
     await session.stop();
   },
 
@@ -828,7 +843,7 @@ const scripts: Record<FakeScenario, Script> = {
 
   ...demoScripts,
 
-  /** The turn fails on a rate limit (Claude's StopFailure; Codex prints the error only). */
+  /** The turn fails on a rate limit (Claude's StopFailure; Codex fires no hook, and its rollout names the limit). */
   async 'rate-limit'(session, prompt) {
     await session.submit(prompt);
     await session.failTurn('rate_limit', '429 Too Many Requests');

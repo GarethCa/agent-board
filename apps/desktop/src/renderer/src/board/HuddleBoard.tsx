@@ -12,6 +12,7 @@ import { isTyping } from '../keys/typing';
 import { Button, ContextMenu, Island } from '../ui';
 import { Composer } from '../session/Composer';
 import { BoardBackdrop } from './BoardBackdrop';
+import { minimapLook } from './minimap';
 import { patched } from './editing/use-history';
 import { itemKind, ITEM_KINDS, ITEM_NODE_TYPES } from './items/kinds';
 import { ItemActionsContext, isItemNode, withItem, withItemChange, withoutItem, type ItemActions, type ItemNodeType } from './items/items';
@@ -60,7 +61,7 @@ export function useBoardLevel(loaded: boolean, agents: readonly Agent[]) {
 
 
 type MemberData = { agent: Agent } & ({ kind: 'chat'; face: HuddleFace; team: readonly Agent[] } | { kind: 'helper'; helper: HelperIcon });
-type MemberNode = Node<MemberData, 'member'>;
+export type MemberNode = Node<MemberData, 'member'>;
 type HuddleBoardNode = MemberNode | ItemNodeType;
 
 /** How much room a tile or item shown from ⌘K or Needs you keeps round it, as a share of the view. */
@@ -156,6 +157,7 @@ export function ClickOpensFromSettings({ children }: { children: ReactNode }) {
 
 function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onError, desk, focus, shownItems, inPopUp = false, expanded: expandedAtFirst, expandedMember }: HuddleBoardProps) {
   const shows = useNeedsYouShows();
+  const look = useMemo(() => minimapLook(shows), [shows]);
   const { screenToFlowPosition, getInternalNode, setViewport } = useReactFlow();
   const flowStore = useStoreApi();
   const members = useMemo(() => huddleMembers(chatId, agents), [chatId, agents]);
@@ -477,7 +479,7 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
               proOptions={{ hideAttribution: true }}
             >
               <BoardBackdrop gap={desk.gap} size={desk.size} />
-              {(minimap || still) && <BoardMinimap nodeColor={minimapColor} label="Minimap of the huddle’s board" />}
+              {(minimap || still) && <BoardMinimap look={look} label="Minimap of the huddle’s board" />}
             </ReactFlow>
           </ItemActionsContext>
           </MemberExpandContext>
@@ -493,14 +495,6 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
       )}
     </div>
   );
-}
-
-/** A node's colour on the huddle board's minimap: a note's own, a helper that needs you in the needs-you orange, else a tile's. */
-function minimapColor(node: Node): string {
-  const shown = node as HuddleBoardNode;
-  if (isItemNode(shown)) return itemKind(shown.data.item.kind).minimapColor(shown.data.item.data);
-  if (isMemberNode(shown) && shown.data.kind === 'helper' && shown.data.helper.state === 'you') return 'var(--state-waiting)';
-  return 'var(--raised)';
 }
 
 const ignore = () => {};

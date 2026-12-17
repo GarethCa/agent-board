@@ -16,6 +16,13 @@ describe("an open agent's view keys", () => {
     expect(agentViewKey(gate, { gated: false, ...MAC })).toBeUndefined();
   });
 
+  it('takes ⌥⌘W to make a whiteboard in a huddle, and leaves it alone for one agent', () => {
+    const key = press('KeyW', { metaKey: true, altKey: true });
+    expect(agentViewKey(key, { gated: false, huddle: true, ...MAC })).toBe('new-whiteboard');
+    expect(agentViewKey(key, { gated: false, ...MAC })).toBeUndefined();
+    expect(agentViewKey(press('KeyW', { metaKey: true }), { gated: false, huddle: true, ...MAC })).toBeUndefined();
+  });
+
   it('leaves every other key to what has the focus', () => {
     expect(agentViewKey(press('KeyI'), { gated: true, ...MAC })).toBeUndefined();
     expect(agentViewKey(press('KeyG', { metaKey: true }), { gated: true, ...MAC })).toBeUndefined();

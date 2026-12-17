@@ -658,7 +658,7 @@ describe('what a clock does with its agent after each run', () => {
     expect(clock.data).not.toHaveProperty('startsFresh');
   }, 20_000);
 
-  it('never passes a wake its clock races off as a fresh start: Wake fresh is refused, or it is a new conversation', async () => {
+  it('never passes a wake its clock races off as a fresh start: Wake in a new conversation is refused, or it is a new conversation', async () => {
     for (const freshFirst of [true, false]) {
       const setup = await watchDaemon();
       const { agent, made } = await watched(setup, { hibernate: true });

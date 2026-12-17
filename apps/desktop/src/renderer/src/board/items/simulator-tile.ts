@@ -1,5 +1,6 @@
 // What a simulator tile shows, from Xcode's simulators as the daemon lists them: pure, so each state is tested.
-import type { BoardItem, SimulatorDevice, SimulatorItemData, SimulatorsState } from '@agent-board/daemon/protocol';
+import type { BoardItem, SimulatorDevice, SimulatorItemData, SimulatorsState, SimulatorViewOnly } from '@agent-board/daemon/protocol';
+import { stillUrl } from '../../../../shared/image-url';
 
 /** One line of a starting tile: what has happened, ticked, or what is under way. */
 export interface StartStep {
@@ -23,7 +24,9 @@ export type SimulatorTileState =
   | { kind: 'starting'; device: SimulatorDevice; steps: StartStep[] }
   /** Its screen, live at `url`. */
   | { kind: 'live'; device: SimulatorDevice; url: string }
-  /** Booted, but its screen couldn't be started. */
+  /** Its live screen doesn't work, for `why`: its newest screenshot, or none before the first. */
+  | { kind: 'view-only'; device: SimulatorDevice; why: SimulatorViewOnly['why']; still: { url: string; at: number } | null }
+  /** Booted, but the ask for its screen failed (see `afterAsk`), or an older daemon's stream host gave up. */
   | { kind: 'broken'; device: SimulatorDevice };
 
 /**
@@ -41,9 +44,28 @@ export function simulatorTile({ simulators, udid, taken = [] }: { simulators: Si
   }
   const found: StartStep = { label: `Found it · ${own.runtime}`, done: true };
   if (own.state === 'booting') return { kind: 'starting', device: own, steps: [found, { label: 'Booting…', done: false }] };
-  if (own.stream === 'broken') return { kind: 'broken', device: own };
+  // `?? null`: a device from an older daemon has no `viewOnly`; its `broken` is the one that says no screen is coming.
+  const viewOnly = own.viewOnly ?? null;
+  if (viewOnly !== null) {
+    const { why, stillAt } = viewOnly;
+    return { kind: 'view-only', device: own, why, still: stillAt === null ? null : { url: stillUrl(own.udid, stillAt), at: stillAt } };
+  }
+  if ((own.stream as string) === 'broken') return { kind: 'broken', device: own };
   if (own.stream === 'live' && own.streamUrl !== null) return { kind: 'live', device: own, url: own.streamUrl };
   return { kind: 'starting', device: own, steps: [found, { label: 'Booted', done: true }, { label: 'Connecting to its screen…', done: false }] };
+}
+
+/**
+ * `state`, given whether the tile's ask for its screen failed: then no screen is on its way, and the tile says so in place
+ * of connecting to it. A screen that is live anyway (another window holds it) still shows.
+ */
+export function afterAsk(state: SimulatorTileState, failed: boolean): SimulatorTileState {
+  return failed && state.kind === 'starting' && state.device.state === 'booted' ? { kind: 'broken', device: state.device } : state;
+}
+
+/** A tile whose device has booted or is booting: there is a device to shut down, and a screen to want once it is up. */
+export function hasDeviceOn(state: SimulatorTileState): state is Extract<SimulatorTileState, { kind: 'starting' | 'live' | 'view-only' | 'broken' }> {
+  return state.kind === 'starting' || state.kind === 'live' || state.kind === 'view-only' || state.kind === 'broken';
 }
 
 /** Where a simulator tile is: on the screen (in view, its window shown), folded, and open full screen. */
@@ -58,7 +80,7 @@ export interface SimulatorSeen {
  * while it boots is refused, and the ask is made as it finishes), and only while the screen can be seen.
  */
 export function wantsScreen(state: SimulatorTileState, { onScreen, folded, full }: SimulatorSeen): boolean {
-  if (state.kind !== 'starting' && state.kind !== 'live' && state.kind !== 'broken') return false;
+  if (!hasDeviceOn(state)) return false;
   return state.device.state === 'booted' && ((onScreen && !folded) || full);
 }
 
@@ -122,9 +144,18 @@ export function simulatorFace(state: SimulatorTileState, deviceName: string): Si
       return { name: state.device.name, status: undefined, foot: '' };
     case 'live':
       return { name: state.device.name, status: { tone: 'live', label: 'Live' }, foot: state.device.runtime };
+    case 'view-only':
+      // Its notice, in the foot's place, says why.
+      return { name: state.device.name, status: { tone: 'problem', label: 'View only' }, foot: '' };
     case 'broken':
       return { name: state.device.name, status: { tone: 'problem', label: 'No screen' }, foot: state.device.runtime };
   }
+}
+
+/** How long ago a screenshot taken `at` was, to the second: a new one comes about once a second. */
+export function stillAge(at: number, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - at) / 1_000));
+  return seconds < 60 ? `${seconds} s ago` : `${Math.floor(seconds / 60)} min ago`;
 }
 
 /** What a tile with no device booted says: that Xcode has none, that its own device is shut down, or that none is booted. */

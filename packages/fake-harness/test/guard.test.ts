@@ -1,10 +1,11 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { exec, execFile, execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { chmodSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fakeBinDir, fakeHarnessEnv, type HarnessName } from '../src/index.ts';
-import { boundSync, SYNC_LAUNCH_TIMEOUT_ENV } from '../src/guard.ts';
+import { boundSync, installHarnessGuard, SYNC_LAUNCH_TIMEOUT_ENV } from '../src/guard.ts';
 import { removeTempDirs, tempDir } from './run-fake.ts';
 
 afterAll(removeTempDirs);
@@ -94,6 +95,39 @@ describe('harness guard', () => {
 
     expect(() => execFileSync('/usr/bin/env', [`PATH=${realDir}`, 'claude'])).toThrow(/real claude/);
     expect(() => execSync(`env PATH=${realDir} claude`)).toThrow(/real claude/);
+  });
+
+  it('names who ran a real binary: the folder it ran in and the commands above it', () => {
+    // A guard of its own, so the hit it expects doesn't fail this run.
+    const own = installHarnessGuard({});
+    try {
+      const cwd = realpathSync(tempDir('caller-'));
+      const script = join(cwd, 'leaky-start.sh');
+      writeFileSync(script, `'${join(own.tripwireDir, 'claude')}' --model opus 'a\\cb tail'\ntrue\n`);
+
+      execFileSync('/bin/sh', [script], { cwd, stdio: 'ignore' });
+
+      const [hit, caller] = own.hits();
+      expect(hit).toBe(`claude (cwd ${cwd}) --model opus a\\cb tail`);
+      expect(caller).toContain(`/bin/sh ${script} < `);
+    } finally {
+      rmSync(own.tripwireDir, { recursive: true, force: true });
+    }
+  });
+
+  it('still names the commands above a real binary whose terminal closes as it runs', async () => {
+    const own = installHarnessGuard({});
+    try {
+      const child = spawn('/bin/sh', [join(own.tripwireDir, 'claude')], { stdio: 'ignore' });
+      const exited = once(child, 'exit');
+      await expect.poll(() => own.hits().length, { interval: 1, timeout: 10_000 }).toBeGreaterThan(0);
+      child.kill('SIGHUP');
+
+      expect(await exited).toEqual([127, null]);
+      expect(own.hits()[1]).toMatch(/^ {2}started by: \S/);
+    } finally {
+      rmSync(own.tripwireDir, { recursive: true, force: true });
+    }
   });
 
   it('fails the whole run when a real binary is reached where child_process cannot see it (inside a script file)', () => {

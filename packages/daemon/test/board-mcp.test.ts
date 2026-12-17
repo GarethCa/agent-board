@@ -5,7 +5,7 @@ import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { COMMAND_HELP, COMMAND_OPTIONS, runBoardCommand, TOOL_COMMANDS } from '../src/board-cli.ts';
 import { waitForAgents } from '../src/board-ops.ts';
 import { boardMcpHandlers, BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, CREW_HELP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_MCP_TOOLS } from '../src/board-mcp.ts';
-import { DEFAULT_ORCHESTRATOR_WAIT_MS, PAGE_ICONS, type Agent, type AgentUpdatedEvent, type DaemonEvent, type Harness } from '../src/protocol.ts';
+import { DEFAULT_ORCHESTRATOR_WAIT_MS, FIXED_MODELS, PAGE_ICONS, type Agent, type AgentUpdatedEvent, type DaemonEvent, type Harness } from '../src/protocol.ts';
 import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
@@ -204,6 +204,26 @@ describe("the board MCP server's instructions", () => {
     expect(waits().at(-1)).toBe(50_000);
   });
 
+  it('name the models and efforts offered now in new_agent, and the fixed ones when the daemon can’t say', async () => {
+    const codex = { models: [{ name: 'gpt-deep', efforts: ['low', 'high', 'ultra'] }, { name: 'gpt-quick', efforts: ['low', 'high'] }], efforts: ['low', 'high'] };
+    const listed = async (models: () => unknown) => {
+      const client = { call: async (method: string) => (method === 'harness.models' ? models() : []) };
+      const session = { client, caller: { orchestrates: true, leads: false }, token: 'tok', close: () => {} } as never;
+      const { tools } = await boardMcpHandlers({ openSession: async () => session, cwd: () => process.cwd() })['tools/list'](undefined as never, undefined as never);
+      return tools.find((tool) => tool.name === 'new_agent')!.inputSchema.properties as Record<'model' | 'effort', { description: string }>;
+    };
+
+    const now = await listed(() => ({ ...FIXED_MODELS, codex }));
+    expect(now.model.description).toContain('Codex: gpt-deep, gpt-quick');
+    expect(now.effort.description).toContain('Codex: low, high (gpt-deep: low, high, ultra)');
+
+    const unsaid = await listed(() => {
+      throw new Error('method not found: harness.models');
+    });
+    expect(unsaid.model.description).toContain('Codex: gpt-5-codex, gpt-5');
+    expect(unsaid.effort.description).toContain('Codex: low, medium, high, xhigh.');
+  });
+
   it("list a page's icons once, on its tab's icon", () => {
     const page = JSON.stringify(BOARD_MCP_TOOLS.find((tool) => tool.name === 'set_page'));
     expect(page.split('"enum":["').filter((after) => after.startsWith(String(PAGE_ICONS[0]))).length).toBe(1);
@@ -332,6 +352,10 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'queue_read', command: 'queue', positional: ['queue', 'job', 'whole'], options: ['done', 'all'] },
     // A headline is the CLI's line, given with --body.
     { tool: 'queue_update', command: 'queue', positional: ['queue', 'action', 'job', 'text', 'headline', 'version', 'to', 'on'], options: ['kind', 'front', 'link', 'most', 'body', 'result'] },
+    { tool: 'whiteboard_new', command: 'whiteboard', positional: ['title'], renamed: { on_board: 'on-board' }, options: ['on-board'] },
+    { tool: 'whiteboard_read', command: 'whiteboard', positional: ['whiteboard', 'history'], options: ['all', 'item', 'from', 'before'] },
+    // The CLI takes the steps from a --file too.
+    { tool: 'whiteboard_update', command: 'whiteboard', positional: ['whiteboard', 'ops', 'undo', 'place'], options: ['seen'] },
     { tool: 'remind', command: 'remind', positional: ['text'], options: [] },
     { tool: 'remind_read', command: 'remind', options: ['mine'] },
     { tool: 'remind_update', command: 'remind', positional: ['action', 'line'], options: [] },
@@ -353,7 +377,8 @@ describe('the board MCP tools and the agent-board CLI', () => {
   // A question and a plan wait minutes for the user: longer than a harness lets a shell command run.
   const MCP_ONLY = ['connections', 'ask'];
   // `watch` prints as things happen, as no tool call can: the wait tool with since is one round of it.
-  const CLI_ONLY = ['zones', 'agents', 'shells', 'show', 'mcp', 'activity', 'rpc', 'watch', 'crew'];
+  // `models` prints what new_agent's own description lists.
+  const CLI_ONLY = ['models', 'zones', 'agents', 'shells', 'show', 'mcp', 'activity', 'rpc', 'watch', 'crew'];
 
   const tools = [...BOARD_MCP_TOOLS, ...ORCHESTRATOR_MCP_TOOLS];
   const toolProperties = (name: string) => Object.keys((tools.find((t) => t.name === name)!.inputSchema.properties as object | undefined) ?? {});

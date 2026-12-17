@@ -1,3 +1,4 @@
+import { getHashes } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import { flushCompileCache } from 'node:module';
 import { homedir } from 'node:os';
@@ -15,6 +16,10 @@ import { FakeSession, type Invocation } from '../session.ts';
 export async function runFakeCli(harness: HarnessName, invoke: () => Invocation): Promise<void> {
   // Node writes its compile cache at a clean exit, and a test's fake usually ends by a signal (compile-cache.ts).
   flushCompileCache();
+  // A process's first `fetch` lists OpenSSL's hash algorithms while a thread it starts parses the root certificates. Both
+  // want one lock, and on macOS a signal then (a terminal's resize) can leave both waiting for ever: no timeout fires, as
+  // the main thread is one of them. Listed here, before that thread exists, they are cached and `fetch` takes no lock.
+  getHashes();
   let invocation: Invocation;
   try {
     invocation = invoke();

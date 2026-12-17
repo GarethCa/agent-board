@@ -1,6 +1,6 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, launch, sessionWindow, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
+import { agents, closeChatView, launch, openChatView, pickChatLook, sessionWindow, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
@@ -15,7 +15,25 @@ const LONG = 'Two things to fix before merge. '.repeat(9).trim();
 
 const join = (page: Page, from: string, to: string) => page.evaluate(([a, b]) => window.agentBoard.flowEdges.create({ from: a!, to: b! }), [from, to]);
 
-test("an agent's hand-off is its own bubble in the receiver's chat, in all three styles, and the chat can show only the user's messages", async () => {
+/** In the View menu, whether the chat shows what other agents sent. */
+const agentsSwitch = (menu: Locator) => menu.getByRole('switch', { name: /^Messages from other agents/ });
+
+/** Leaves other agents' messages out of the chat in `scope`, from View over it. */
+async function leaveOutAgents(scope: Locator): Promise<void> {
+  const menu = await openChatView(scope);
+  await expect(agentsSwitch(menu)).toBeChecked();
+  await agentsSwitch(menu).uncheck();
+  await closeChatView(menu);
+}
+
+/** View over the chat in `scope` offers to leave other agents' messages out: it does only once the chat holds one. */
+async function expectAgentsChoice(scope: Locator): Promise<void> {
+  const menu = await openChatView(scope);
+  await expect(agentsSwitch(menu)).toBeVisible();
+  await closeChatView(menu);
+}
+
+test("an agent's hand-off is its own bubble in the receiver's chat, in both looks, and the chat can show only the user's messages", async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -63,25 +81,23 @@ test("an agent's hand-off is its own bubble in the receiver's chat, in all three
     await bubble.getByTestId('chat-agent-info').click();
     await expect(bubble.getByTestId('chat-agent-aside')).toHaveText('Hand-off from Write the code (its final message)');
 
-    // The same bubble in the other two styles.
-    const styles = sessionWindow(window).getByRole('group', { name: 'Chat style' });
-    for (const style of ['Timeline', 'Status line', 'Cards']) {
-      await styles.getByRole('button', { name: style }).click();
+    // The same message in every other look, then back in Column.
+    for (const look of ['Side notes', 'Compact', 'Document', 'Column'] as const) {
+      await pickChatLook(sessionWindow(window), look);
       await expect(bubble).toHaveCount(1);
       await expect(bubble).toContainText('From Write the code');
     }
 
-    // Only my messages (one button, pressed while it shows only the user's own) folds it into one line, which can show it again.
-    const only = sessionWindow(window).getByRole('button', { name: 'Only my messages' });
-    await expect(only).toHaveAttribute('aria-pressed', 'false');
-    await only.click();
-    await expect(only).toHaveAttribute('aria-pressed', 'true');
+    // Left out from View, it folds into one line, which can show it again.
+    await leaveOutAgents(sessionWindow(window));
     await expect(bubble).toHaveCount(0);
     await expect(chat.getByTestId('chat-user')).toHaveText(['Review the code']);
     await expect(chat.getByTestId('chat-agents-hidden')).toContainText('1 agent message hidden');
     await chat.getByTestId('chat-agents-hidden').getByRole('button', { name: 'Show' }).click();
     await expect(bubble).toHaveCount(1);
-    await expect(only).toHaveAttribute('aria-pressed', 'false');
+    const menu = await openChatView(sessionWindow(window));
+    await expect(agentsSwitch(menu)).toBeChecked();
+    await closeChatView(menu);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -89,7 +105,7 @@ test("an agent's hand-off is its own bubble in the receiver's chat, in all three
   }
 });
 
-test("the Captain's panel shows a message an agent sent as a bubble, has its filter in its header, and the session window's button stays when the panel closes", async () => {
+test("the Captain's panel shows a message an agent sent as a bubble, has its filter under View, and the session window's choice stays when the panel closes", async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -110,24 +126,25 @@ test("the Captain's panel shows a message an agent sent as a bubble, has its fil
     await expect(bubble).toHaveCount(1, { timeout: TURN_MS });
     await expect(bubble).toContainText('From Write the code');
 
-    // Its header has the filter, as one button.
-    const only = panel.getByRole('button', { name: 'Only my messages' });
-    await only.click();
+    // View in its header has the filter, and no colours: the panel follows the app's.
+    await leaveOutAgents(panel);
     await expect(bubble).toHaveCount(0);
     await expect(panel.getByTestId('chat-agents-hidden')).toContainText('1 agent message hidden');
-    await expect(only).toHaveAttribute('aria-pressed', 'true');
-    await only.click();
+    const panelMenu = await openChatView(panel);
+    await expect(panelMenu.getByRole('group', { name: 'Chat colours' })).toHaveCount(0);
+    await agentsSwitch(panelMenu).check();
+    await closeChatView(panelMenu);
     await expect(bubble).toHaveCount(1);
 
     // The Captain's session window holds the same chat as the panel.
     await panel.getByRole('button', { name: 'Open', exact: true }).click();
     await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
-    await expect(sessionWindow(window).getByRole('button', { name: 'Only my messages' })).toBeVisible();
+    await expectAgentsChoice(sessionWindow(window));
     // The window covers the board, so the panel's Close is reached by its label, not through the page's roles.
     await panel.locator('button[aria-label="Close"]').dispatchEvent('click');
-    // With the panel's chat gone, the session window's button stays.
+    // With the panel's chat gone, the session window's choice stays.
     await expect(panel).toHaveCount(0);
-    await expect(sessionWindow(window).getByRole('button', { name: 'Only my messages' })).toBeVisible();
+    await expectAgentsChoice(sessionWindow(window));
     await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
   } finally {
     await app.close();

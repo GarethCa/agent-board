@@ -89,6 +89,11 @@ interface HookStateOptions<Row extends HookStateRow> {
   recordFinal(sessionId: string, finalMessage: string): void;
   /** The agent's own turn ended with `finalMessage`, saved and announced: hands it off. */
   finished(sessionId: string, finalMessage: string): void;
+  /**
+   * Whether the harness has a reviewer of its own answer this permission request when the board doesn't, not the user
+   * (`reviewsItself`, Codex). Asked only as Codex asks to run something.
+   */
+  reviewsItself?(sessionId: string, payload: Record<string, unknown>): boolean | undefined;
   /** Writes a line to the daemon's log: why an agent went waiting. */
   log?(message: string): void;
 }
@@ -421,7 +426,10 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       const personOnly = asksInTerminal && onlyAPersonAllows(payload);
       if (personOnly) options.log?.(`agent ${sessionId}: Claude asks a person, not the board, to allow ${String(payload.tool_name)} (no suggestions came with its request)`);
       const held = payload.hook_event_name === 'PermissionRequest' && !personOnly;
-      const reply = held ? permissions.hold(sessionId, payload, signal, asksInTerminal) : undefined;
+      // Codex's terminal asks nothing while its hook is held, so the board is the one place to answer, for as long as it
+      // takes. Where Codex's own reviewer would answer next, a long hold would only stall an agent nobody has to wait on.
+      const untilAnswered = held && row.harness === 'codex' && options.reviewsItself?.(sessionId, payload) !== true;
+      const reply = held ? permissions.hold(sessionId, payload, signal, asksInTerminal, untilAnswered) : undefined;
       if (payload.hook_event_name === 'PermissionRequest') {
         // A new ask, held or not: a permission notification after it is its dialog's, no late echo of an earlier one.
         permissionSettled.delete(sessionId);

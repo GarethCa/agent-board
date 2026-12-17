@@ -103,7 +103,7 @@ const noop = () => {};
 /**
  * A crew card in each of its looks: just started, its reviewers at work, its builder fixing what they found; a member
  * asking the user, a round that could not start with why, and ready to merge; ready to merge with its pull request's
- * checks failing, at its round limit, and there with one more round asked for; merged, stopped and its builder gone; and
+ * checks failing, at its round limit, and there with another round asked for; merged, stopped and its builder gone; and
  * a crew of ten. Its rows read agents as the window's design does: by status under Simplified, by state under Classic.
  */
 export function CrewCardGallery() {

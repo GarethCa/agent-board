@@ -17,12 +17,12 @@ const draw = (tile?: Partial<AgentViewTile>) =>
       root: createRef<HTMLElement>(),
       splitting: { split: undefined, onSplit: () => {}, agents: [] },
       frame: {
-        buttons: createElement('button', { type: 'button' }, 'Collapse'),
+        closer: createElement('button', { type: 'button' }, 'Collapse'),
         menuEnd: [],
         drops: [],
         notice: undefined,
         onAttachState: () => {},
-        lead: createElement('button', { type: 'button' }, 'Pop out'),
+        buttons: createElement('button', { type: 'button' }, 'Pop out'),
         tile: {
           nodeId: 'agent:a1',
           headClassName: 'expanded-tile-head',

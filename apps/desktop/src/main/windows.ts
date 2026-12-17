@@ -135,11 +135,11 @@ export function registerWindowIpc({ open, view, board, openBoard }: WindowIpcOpt
 
   ipcMain.handle(WINDOW_IPC.close, (_event, id: string) => popped.get(id)?.window.close());
 
-  ipcMain.handle(WINDOW_IPC.askReview, (_event, id: string) => {
+  ipcMain.handle(WINDOW_IPC.askReview, (_event, id: string, tab?: string) => {
     const entry = popped.get(id);
     if (entry === undefined) return;
     revealWindow(entry.window);
-    entry.window.webContents.send(WINDOW_IPC.reviewAsked);
+    entry.window.webContents.send(WINDOW_IPC.reviewAsked, tab);
   });
 
   ipcMain.handle(WINDOW_IPC.poppedOut, () => [...popped.keys()]);

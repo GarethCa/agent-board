@@ -5,6 +5,7 @@ import { useStore, useUpdateNodeInternals, type NodeProps } from '@xyflow/react'
 import { RotateCw } from 'lucide-react';
 import { Kbd, Tooltip } from '../../ui';
 import { centreOf, type Point } from '../../geometry';
+import { ItemAngleContext, ItemHandles } from './ItemHandles';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 import { angleAt, ROTATION_SNAP, rotatedBy } from './rotation';
 import { keyText } from '../../keys/registry';
@@ -117,15 +118,19 @@ export function RotateGrip(props: ComponentProps<'div'> & { 'data-preview'?: 'ho
   );
 }
 
-/** The middle of the board node holding `handle`, on screen: an item's centre, however it is turned. */
-function nodeCentre(handle: Element): Point {
-  return centreOf(handle.closest('.react-flow__node')!.getBoundingClientRect());
+/** The middle of the item `handle` is drawn round, on screen, however it is turned. */
+function itemCentre(handle: Element): Point {
+  return centreOf(handle.closest('.item-handles')!.getBoundingClientRect());
 }
 
 /** The handle under one item selected on its own. */
 function ItemRotateHandle({ id, rotation }: Turning) {
-  const turn = useTurn(() => [{ id, rotation }], nodeCentre);
-  return <RotateHandle turn={turn} testId="rotate-handle" />;
+  const turn = useTurn(() => [{ id, rotation }], itemCentre);
+  return (
+    <ItemHandles>
+      <RotateHandle turn={turn} testId="rotate-handle" />
+    </ItemHandles>
+  );
 }
 
 /**
@@ -151,8 +156,10 @@ export function withRotation(Node: ComponentType<NodeProps<ItemNodeType>>): Comp
 
     return (
       <div className="item-rotor" data-rotated={rotation !== 0 ? '' : undefined} data-rotation={rotation} style={{ rotate: `${rotation}deg` }}>
-        <Node {...props} />
-        {only && dragging !== true && data.editing !== true && <ItemRotateHandle id={item.id} rotation={item.rotation} />}
+        <ItemAngleContext value={rotation}>
+          <Node {...props} />
+          {only && dragging !== true && data.editing !== true && <ItemRotateHandle id={item.id} rotation={item.rotation} />}
+        </ItemAngleContext>
       </div>
     );
   });

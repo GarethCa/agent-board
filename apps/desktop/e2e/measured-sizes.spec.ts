@@ -12,8 +12,8 @@ import { scratch } from './scratch.ts';
 const fitView = (window: Page) => window.getByRole('button', { name: /^Fit view/ }).click();
 
 /**
- * An orchestrator with a worker, arranged once, on a board in front: its token, its zone, and the lane's note as saved
- * now (`noteOf`).
+ * An orchestrator with a worker, arranged once, on a board in front that the app has measured: its token, its zone,
+ * and the lane's note as saved now (`noteOf`).
  */
 async function arrangedCrew(dataDir: string, window: Page, app: Parameters<typeof pickFolderNext>[0], repo: string) {
   await pickFolderNext(app, repo);
@@ -27,6 +27,9 @@ async function arrangedCrew(dataDir: string, window: Page, app: Parameters<typeo
     await client.call('orchestrator.spawn', { token, name: 'worker', prompt: 'Do the work' });
     await client.call('orchestrator.arrange', { token });
   });
+  // The app first says how it draws the board once that holds still a moment, and an arrange asked for sooner waits on no
+  // measure from it.
+  await expect.poll(() => withDaemon(dataDir, async (client) => (await client.call('orchestrator.map', { zoneId: zone!.id })).unmeasured)).toBe(false);
   await fitView(window);
   const noteOf = () => window.evaluate(async () => (await globalThis.window.agentBoard.items.list()).find((item: BoardItem) => item.kind === 'agent-note')!);
   return { token, zone: zone!, noteOf };

@@ -169,8 +169,11 @@ for (const design of ['classic', 'simplified'] as const) {
       const dataDir = tempDataDir();
       const { app, window } = await launch(dataDir, SHELL_ENV, [], { design });
       try {
-        // Classic shows the minimap and Simplified hides it until the View menu turns it on; set the one wanted.
-        const shown = (await window.locator('.board-minimap').count()) > 0;
+        // Classic shows the minimap and Simplified hides it until the View menu turns it on. The window opens before its
+        // board draws: wait for the controls the minimap is drawn with, then set the one wanted.
+        const shown = design === 'classic';
+        await expect(window.getByRole('button', { name: 'View', exact: true })).toBeVisible();
+        await expect(window.locator('.board-minimap')).toHaveCount(shown ? 1 : 0);
         if (shown !== minimap) {
           if (design === 'simplified') {
             await window.getByRole('button', { name: 'View', exact: true }).click();

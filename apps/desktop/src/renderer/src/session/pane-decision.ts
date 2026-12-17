@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { planPending, type Agent, type AgentAsk, type PermissionPrompt, type PlanSummary } from '@agent-board/daemon/protocol';
 import { dialogStatus } from '../board/quick-ask';
+import type { LiveState } from './chat-live';
 
 /** A decision the agent waits on the user for, shown above the pane's composer under the Simplified design. */
 export type PaneDecision = { kind: 'permission'; prompt: PermissionPrompt } | { kind: 'ask'; ask: AgentAsk } | { kind: 'plan'; plan: PlanSummary };
@@ -36,6 +37,18 @@ function pendingDecisions(agent: Waiting): PaneDecision[] {
  */
 export function paneDecision(agent: Waiting, deferred: ReadonlySet<string> = new Set()): PaneDecision | undefined {
   return pendingDecisions(agent).find((decision) => !deferred.has(decisionId(decision)));
+}
+
+/** Whether what a chat ends on is answered in the pane, from its card or the line that brings that back, and not in the chat. */
+export const paneAnswers = (live: LiveState): boolean => (live.kind === 'permission' ? inPane(live.prompt) : live.kind === 'ask' || live.kind === 'plan');
+
+/**
+ * Whether the pane has every permission prompt of `agent`, and shows the first or the line that brings it back: the bar
+ * that says the agent waits on one has nothing to add.
+ */
+export function paneAsksFirst(agent: Waiting, deferred: ReadonlySet<string> = new Set()): boolean {
+  const permissions = agent.permissions ?? [];
+  return permissions.length > 0 && permissions.every(inPane) && (paneDecision(agent, deferred)?.kind ?? 'permission') === 'permission';
 }
 
 /**

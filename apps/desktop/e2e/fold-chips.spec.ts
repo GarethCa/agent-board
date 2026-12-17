@@ -71,7 +71,7 @@ test('a closed agent folds to a chip that keeps its edge, unfolds on click, fold
     await expect.poll(() => node.evaluate((element) => (element as HTMLElement).offsetHeight)).toBeGreaterThan(100);
 
     // From its tile menu it folds back, and undo unfolds it again.
-    await tileAction(window.locator(`[data-testid="agent-tile"][data-session-id="${fixer!.sessionId}"]`), 'Fold to a chip', 'Arrange');
+    await tileAction(window.locator(`[data-testid="agent-tile"][data-session-id="${fixer!.sessionId}"]`), 'Fold', 'Arrange');
     await expect(chip(window)).toHaveCount(1);
     await expect.poll(() => saved(window)).toBe('[]');
     await window.keyboard.press('ControlOrMeta+z');

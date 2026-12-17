@@ -642,7 +642,9 @@ describe('the drop-pacing migration', () => {
     expect(columns('agents')).not.toContain('hibernated_reason');
     expect(db.prepare('SELECT name FROM zones').all()).toEqual([{ name: 'app' }]);
     expect(db.prepare('SELECT state, hibernated_at FROM agents').all()).toEqual([{ state: 'idle', hibernated_at: '2026-10-28T10:00:00Z' }]);
-    expect(db.prepare('SELECT five_hour_used FROM usage_reading').all()).toEqual([{ five_hour_used: 72 }]);
+    expect(db.prepare('SELECT harness, windows, read_at FROM usage_readings').all()).toEqual([
+      { harness: 'claude', windows: '[{"minutes":300,"used":72.0,"resetsAt":null}]', read_at: '2026-10-28T10:00:00Z' },
+    ]);
     expect(db.prepare('SELECT key FROM settings').all()).toEqual([{ key: 'arrangeSpacing' }]);
   });
 });

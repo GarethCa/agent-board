@@ -4,7 +4,7 @@
 import { needsYouKind, needsYouReading, planPending, statusLine, type Agent, type AgentState, type NeedsYouReadingFacts, type NeedsYouShows, type WorkCategory } from '@agent-board/daemon/protocol';
 import { WORKING_STATES } from '@agent-board/daemon/human-status';
 import { agentPill, TILE_STATE_LABELS } from '../states';
-import { sinceText } from '../../../shared/needs-you';
+import { sinceText, WAITS_IN_NEEDS_YOU, waitsOnBoard } from '../../../shared/needs-you';
 import { clockWakes, clockWakesHow, endedAs, exitedLine, wakeAct } from './paused';
 import { clockTime } from './items/agent-note';
 import { whenLabel } from './schedule';
@@ -95,9 +95,12 @@ export function tileNow(agent: Agent, state: TileState, now: number = Date.now()
     case 'thinking':
       // Its last message is its last turn's: not what it is doing now.
       return status;
-    case 'needs-you':
+    case 'needs-you': {
+      const held = agent.permissions.find(waitsOnBoard);
+      if (held !== undefined) return `${held.toolName} waits ${WAITS_IN_NEEDS_YOU}`;
       if (planPending(agent)) return `Plan to review: ${agent.plan.title}`;
       return lastLine(agent.lastMessage) ?? status;
+    }
     case 'idle':
       // Its status line first, then its last line: a line it set says what it is doing more surely than the last thing it
       // said, which its hover card holds (the design said its last line; this keeps the status line the board has shown).

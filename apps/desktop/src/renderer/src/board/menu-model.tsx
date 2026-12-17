@@ -87,7 +87,7 @@ import {
   ZONE_COLOR_NAMES,
   ZONE_COLORS,
   ZONE_FILL_OPACITY,
-  HARNESS_EFFORTS,
+  effortsFor,
   ZONE_LAYOUT_CHOICES,
   zoneLayoutChoiceOf,
   ARRANGE_ITEM_KINDS,
@@ -115,7 +115,8 @@ import { WORKING_STATES } from '@agent-board/daemon/human-status';
 import { isClosed, SPACING_GAPS } from '@agent-board/daemon/board-layout';
 import { startBlocked } from '@agent-board/daemon/review-doc';
 import type { MenuAction, MenuHeading, SliderRow, Submenu, SwatchRow } from '../ui/Menu';
-import { EFFORT_HINTS, EFFORT_LABELS, ROLE_LABELS, roleText } from './AgentSetup';
+import { currentHarnessModels } from '../harness-models';
+import { effortHint, EFFORT_LABELS, ROLE_LABELS, roleText } from './AgentSetup';
 import { gated } from '../gate/gate-view';
 import { runGateShortcut } from '../session/window-keys';
 import { keyText } from '../keys/registry';
@@ -221,7 +222,7 @@ function reviewEntries({ agent, rounds, actions }: AgentMenuInput): ModelEntry[]
 
 /**
  * Wake for the agent, by what it does (`wakeAct`): Wake for one asleep, done or exited, Wake now for one its clock wakes;
- * none for one at work, or a reviewer whose round ended. Wake fresh, when there is one, goes under it.
+ * none for one at work, or a reviewer whose round ended. Wake in a new conversation, when there is one, goes under it.
  */
 function wakeEntries(agent: Agent, actions: Pick<AgentMenuActions, 'wakeAgent' | 'wakeFresh'>): ModelEntry[] {
   const act = wakeAct(agent);
@@ -231,14 +232,14 @@ function wakeEntries(agent: Agent, actions: Pick<AgentMenuActions, 'wakeAgent' |
 }
 
 /**
- * Wake fresh, under Wake or Wake now on every frozen agent (paused, stopped by a restart, scheduled, done or exited):
+ * Wake in a new conversation, under Wake or Wake now on every frozen agent (paused, stopped by a restart, scheduled, done or exited):
  * once, a new conversation in the same tile, worktree and branch, its clock's setting left as it is. In menus only,
  * never on a tile's face; none for a reviewer whose round ended, which gets no Wake either, nor for one in its round on
  * a clock, which a fresh start would end.
  */
 function wakeFreshEntries(agent: Agent, actions: Pick<AgentMenuActions, 'wakeFresh'>): ModelEntry[] {
   if (wakeAct(agent) === undefined || (agent.reviewOf !== null && agent.endedAt === null)) return [];
-  return [{ id: 'wake-fresh', label: 'Wake fresh', icon: <Play />, hint: 'new conversation', onSelect: () => void actions.wakeFresh(agent) }];
+  return [{ id: 'wake-fresh', label: 'Wake in a new conversation', icon: <Play />, onSelect: () => void actions.wakeFresh(agent) }];
 }
 
 /** Its clock's rows: Schedule… while it has none, else Edit its clock… and, while the clock is on, Turn its clock off. */
@@ -257,7 +258,7 @@ export function agentMenu(input: AgentMenuInput): ModelEntry[] {
   return [
     agentOpen(input),
     { id: 'pop-out', label: 'Pop out', icon: <SquareArrowOutUpRight />, onSelect: () => actions.popOutAgent(agent) },
-    ...(isClosed(agent) ? [{ id: 'fold', label: 'Fold to a chip', icon: <FoldVertical />, onSelect: () => actions.setFolded(nodeId, true) }] : []),
+    ...(isClosed(agent) ? [{ id: 'fold', label: 'Fold', icon: <FoldVertical />, onSelect: () => actions.setFolded(nodeId, true) }] : []),
     ...(wakeAct(agent) === 'restart' ? wakeEntries(agent, actions) : []),
     ...(continuesOnCredits(agent) ? [{ id: 'continue-on-credits', label: 'Continue on credits', icon: <Coins />, onSelect: () => void actions.continueOnCredits(agent.sessionId) }] : []),
     ...(pause === undefined
@@ -267,7 +268,7 @@ export function agentMenu(input: AgentMenuInput): ModelEntry[] {
             ? { id: 'wake', label: 'Wake', icon: <Play />, hint: pause.hint, onSelect: () => void actions.resumeAgent(agent.sessionId) }
             : { id: 'pause', label: 'Pause', icon: <Pause />, disabled: !pause.enabled, hint: pause.hint, onSelect: () => void actions.pauseAgent(agent.sessionId) },
         ]),
-    // Under that Wake: one its clock wakes has Wake fresh under Wake now, below.
+    // Under that Wake: one its clock wakes has Wake in a new conversation under Wake now, below.
     ...(pause?.action === 'wake' && wakeAct(agent) === 'resume' ? wakeFreshEntries(agent, actions) : []),
     'separator',
     { id: 'rename', label: 'Rename', icon: <Pencil />, shortcut: keyText('tile.rename'), onSelect: rename },
@@ -319,7 +320,7 @@ const POP_UP_RUN = ['pause', 'wake', 'continue-on-credits', 'run-gate', 'open-re
 
 /**
  * An agent's menu in its pop-up, on its tab's ⋯ (or a right-click on the tab) and on a lone agent's header ⋯: its name,
- * then what it runs (Pause, Run gate, Open beside…, Open review, Pop out, Fold to a chip), its session (Interrupt, Rename,
+ * then what it runs (Pause, Run gate, Open beside…, Open review, Pop out, Fold), its session (Interrupt, Rename,
  * Restart agent, Restart with…, Stop session), the rest of its menu, and Delete agent last. Open stays out: the pop-up is it.
  */
 export function popUpAgentMenu(input: PopUpAgentMenuInput): ModelEntry[] {
@@ -329,7 +330,7 @@ export function popUpAgentMenu(input: PopUpAgentMenuInput): ModelEntry[] {
   const controls = sessionControls({ agent, live: true });
   const interrupt = controls.find((each) => each.id === 'interrupt');
   const stop = controls.find((each) => each.id === 'stop');
-  // Wake fresh goes under Wake; under Wake now, one its clock wakes keeps it in the rest, as its menu has it.
+  // Wake in a new conversation goes under Wake; under Wake now, one its clock wakes keeps it in the rest, as its menu has it.
   const freshUnderWake = byId('wake').length > 0;
   const run: ModelEntry[] = [
     ...byId('wake'),
@@ -502,20 +503,20 @@ function reviewGateEntries(input: AgentTileMenuInput): ModelEntry[] {
   return [...checks, ...(checks.length > 0 && gates.length > 0 ? ['separator' as const] : []), ...gates];
 }
 
-/** Pin expanded, or Unpin: pinned, it stays open where it is, at its size. A closed agent has none to pin. */
+/** Keep open, or Unpin: pinned, it stays open where it is, at its size. A closed agent has none to pin. */
 function pinExpandedEntry(agent: Agent, actions: AgentTileMenuActions): ModelEntry[] {
   if (agent.pinnedExpanded) {
     return [{ id: 'pin-expanded', label: 'Unpin', icon: <PinOff />, hint: 'Then it can be collapsed, moved and resized', onSelect: () => actions.setPinnedExpanded(agent.sessionId, false) }];
   }
   if (isClosed(agent)) return [];
-  return [{ id: 'pin-expanded', label: 'Pin expanded', icon: <Pin />, hint: 'It stays open where it is, at its size', onSelect: () => actions.setPinnedExpanded(agent.sessionId, true) }];
+  return [{ id: 'pin-expanded', label: 'Keep open', icon: <Pin />, hint: 'It stays open where it is, at its size', onSelect: () => actions.setPinnedExpanded(agent.sessionId, true) }];
 }
 
 /** Arrange ▸: the tile's z-order (its keys still work), Align, which takes two or more, and its place on the board. */
 function arrangeEntries({ nodeId, agent, board, actions }: AgentTileMenuInput): ModelEntry[] {
   const place: ModelEntry[] = [
     ...pinExpandedEntry(agent, actions),
-    ...(isClosed(agent) ? [{ id: 'fold', label: 'Fold to a chip', icon: <FoldVertical />, onSelect: () => actions.setFolded(nodeId, true) }] : []),
+    ...(isClosed(agent) ? [{ id: 'fold', label: 'Fold', icon: <FoldVertical />, onSelect: () => actions.setFolded(nodeId, true) }] : []),
     ...(board.leadPin === undefined
       ? []
       : [
@@ -523,7 +524,7 @@ function arrangeEntries({ nodeId, agent, board, actions }: AgentTileMenuInput): 
             ? { id: 'lead-pin', label: 'Free from top-left', icon: <PinOff />, hint: 'It goes on the shelves as a stack of its own', onSelect: board.leadPin.toggle }
             : { id: 'lead-pin', label: 'Pin top-left', icon: <Pin />, hint: "Back in the zone's head row, above the shelves", onSelect: board.leadPin.toggle },
         ]),
-    ...(board.backUnderRule === undefined ? [] : [{ id: 'follow-rule', label: 'Put back under the rule', icon: <Rows3 />, hint: "The zone's rule lays it out again", onSelect: board.backUnderRule }]),
+    ...(board.backUnderRule === undefined ? [] : [{ id: 'follow-rule', label: 'Put back in place', icon: <Rows3 />, hint: "The zone's rule lays it out again", onSelect: board.backUnderRule }]),
     ...(board.moveToDone === undefined ? [] : [{ id: 'move-to-done', label: 'Move to Done', icon: <CheckCheck />, hint: "Folds its finished ticket into the zone's Done line", onSelect: board.moveToDone }]),
     ...(board.connect === undefined ? [] : [{ id: 'connect', label: 'Connect to…', icon: <Spline />, hint: 'Then click what to join it to', onSelect: board.connect }]),
     ...(board.moveToBoard === undefined ? [] : [board.moveToBoard]),
@@ -584,13 +585,13 @@ function savePrefabEntry({ agent, actions }: AgentTileMenuInput): ModelEntry {
 
 /**
  * An agent tile's menu, from its ⋯ and a right-click alike: its next step first when it has one, how to open it, then
- * its rows in groups (Run, with Wake fresh first for a frozen agent; Settings, Review & gate, Arrange), Ask Claude, Copy
+ * its rows in groups (Run, with Wake in a new conversation first for a frozen agent; Settings, Review & gate, Arrange), Ask Claude, Copy
  * and Delete. Ten rows at most, so it fits
  * beside a tile. No row answers, approves or nudges the agent: each does only what is pressed.
  */
 export function agentTileMenu(input: AgentTileMenuInput): ModelEntry[] {
   const { agent, rename, actions, board } = input;
-  // Wake fresh heads Run ▸ here, not the top block under Wake, so the menu keeps to ten rows.
+  // Wake in a new conversation heads Run ▸ here, not the top block under Wake, so the menu keeps to ten rows.
   const step = nextStep(input);
   const fresh = rowsWithId(step, 'wake-fresh');
   const own = runEntries(agent, actions);
@@ -779,13 +780,14 @@ export function stateTileMenu(input: AgentTileMenuInput): ModelEntry[] {
 }
 
 /**
- * An agent's Reasoning ▸: Default (its harness's own) and the levels its harness takes, its own ticked, the outer ones
+ * An agent's Reasoning ▸: Default (its harness's own) and the levels its model takes, its own ticked, the outer ones
  * saying what they cost. A live Claude agent has a level typed at its prompt between turns; anything else, and Default
  * (no harness can be told it live), applies when the agent restarts, which the submenu says.
  */
 function reasoningEntry(agent: Agent, actions: Pick<AgentMenuActions, 'setEffort'>): ModelEntry {
   const live = agent.endedAt === null;
   const typed = live && agent.harness === 'claude';
+  const levels = effortsFor(currentHarnessModels(), agent.harness, agent.model);
   const row = (id: string, label: string, effort: Effort | null, hint?: string): ModelEntry => ({
     id,
     label,
@@ -801,7 +803,7 @@ function reasoningEntry(agent: Agent, actions: Pick<AgentMenuActions, 'setEffort
     entries: [
       { heading: typed ? 'Typed at its prompt between turns' : 'Applies when the agent restarts' },
       row('default', 'Default', null, typed ? 'Applies when the agent restarts' : undefined),
-      ...HARNESS_EFFORTS[agent.harness].map((effort) => row(effort, EFFORT_LABELS[effort], effort, EFFORT_HINTS[effort])),
+      ...levels.map((effort) => row(effort, EFFORT_LABELS[effort], effort, effortHint(effort, levels))),
     ],
   };
 }
@@ -997,7 +999,7 @@ function foldRows(zone: Zone, actions: Pick<ZoneMenuActions, 'fold' | 'unfold'>)
     return [
       {
         id: 'fold',
-        label: 'Fold to a chip',
+        label: 'Fold',
         icon: <FoldVertical />,
         hint: 'Pauses the agents that can pause and lets their terminals go, to free memory. The chip keeps a count and anything that needs you',
         onSelect: () => actions.fold(zone),
@@ -1006,7 +1008,7 @@ function foldRows(zone: Zone, actions: Pick<ZoneMenuActions, 'fold' | 'unfold'>)
   }
   return [
     { id: 'unfold', label: 'Unfold', icon: <UnfoldVertical />, hint: 'Its agents stay paused until you wake them', onSelect: () => actions.unfold(zone, false) },
-    { id: 'unfold-wake', label: 'Unfold and wake its agents', icon: <UnfoldVertical />, hint: 'Wakes the agents that folding paused. One paused before the fold stays paused', onSelect: () => actions.unfold(zone, true) },
+    { id: 'unfold-wake', label: 'Unfold and wake agents', icon: <UnfoldVertical />, hint: 'Wakes the agents that folding paused. One paused before the fold stays paused', onSelect: () => actions.unfold(zone, true) },
   ];
 }
 
@@ -1187,16 +1189,31 @@ export interface ZoneTabActions {
   tidy(zone: Zone): void;
 }
 
+/** The tab's chips, the first to fold into ⋯ first when the zone is too narrow for them all. */
+export const TAB_FOLD_ORDER: readonly ZoneTabChip[] = ['fold', 'tidy', 'issue', 'tracker', 'bind', 'default-repo', 'shell', 'agent', 'cancel-clone'];
+
+/** The chips a zone's tab shows at rest. The others are its tools: shown on hover, on focus and while it is selected. */
+export const TAB_AT_REST: ReadonlySet<ZoneTabChip> = new Set<ZoneTabChip>(['agent', 'cancel-clone']);
+
+/** The rows ⋯ has for the tab's chips, the most needed first: each tool's always, and one shown at rest once it folds. */
+export function zoneTabRows(entries: Record<ZoneTabChip, ModelEntry | undefined>, folded: ReadonlySet<ZoneTabChip>): ModelEntry[] {
+  return TAB_FOLD_ORDER.toReversed().flatMap((chip) => {
+    const entry = folded.has(chip) || !TAB_AT_REST.has(chip) ? entries[chip] : undefined;
+    return entry === undefined ? [] : [entry];
+  });
+}
+
 /**
- * What ⋯ offers in place of each chip on the zone's tab once it folds: undefined for a chip the tab doesn't show, or
+ * What ⋯ offers for each chip on the zone's tab (`zoneTabRows`): undefined for a chip the tab doesn't show, or
  * whose row ⋯ has already. Each row's id is its chip's with `tab-` before it, so none is mistaken for a row of the
  * zone's own ⋯. `noAgents` is why it can't start agents, if it can't. The tab draws a chip under the same rule.
  */
 export function zoneTabEntries(zone: Zone, noAgents: string | undefined, actions: ZoneTabActions): Record<ZoneTabChip, ModelEntry | undefined> {
   const { clone } = zone;
   return {
+    // The zone's own ⋯ changes the default repo already, but not while it clones.
     'default-repo':
-      zone.defaultRepo === null
+      zone.defaultRepo === null || clone === null
         ? undefined
         : {
             id: 'tab-default-repo',
@@ -1216,18 +1233,18 @@ export function zoneTabEntries(zone: Zone, noAgents: string | undefined, actions
     bind: zone.repoRoot === null && clone === null ? { id: 'tab-bind', label: 'Bind…', icon: <Link2 />, entries: bindEntries(zone, actions) } : undefined,
     agent: { id: 'tab-new-agent', label: 'New agent', icon: <Plus />, disabled: noAgents !== undefined, hint: noAgents, onSelect: () => actions.newAgent(zone) },
     shell: { id: 'tab-new-shell', label: 'New shell', icon: <Plus />, onSelect: () => actions.newShell(zone) },
-    // The zone's own ⋯ has Clean up already; while it clones, ⋯ holds only what folded.
+    // The zone's own ⋯ has Clean up already; while it clones, ⋯ holds only the tab's rows.
     tidy: clone === null ? undefined : cleanUpRow(zone, actions, 'tab-tidy', 'Clean up'),
-    // ⋯ has Fold to a chip already, and a zone still cloning has no Fold button.
+    // ⋯ has Fold already, and a zone still cloning has no Fold button.
     fold: undefined,
   };
 }
 
-/** What a zone's ⋯ menu is drawn from: its folded chips' rows, the theme's fill when it has none of its own, and rename. */
+/** What a zone's ⋯ menu is drawn from: its tab's rows, the theme's fill when it has none of its own, and rename. */
 export interface ZoneMenuInput {
   zone: Zone;
-  /** The rows of the chips folded off its tab, the most needed first. */
-  folded: readonly ModelEntry[];
+  /** The rows for its tab's chips (`zoneTabRows`), the most needed first. */
+  tabRows: readonly ModelEntry[];
   /** The fill opacity the theme gives it while it has none of its own, in percent. */
   themeFill: number;
   /** Starts renaming it in place. */
@@ -1242,22 +1259,22 @@ export interface ZoneMenuInput {
 }
 
 /**
- * A zone's ⋯ menu: its folded chips, then Tidy, spacing, rename, colour, fill, its binding, its agents' settings, and
- * Delete. While it clones, it holds only what folded.
+ * A zone's ⋯ menu: its tab's rows, then Tidy, spacing, rename, colour, fill, its binding, its agents' settings, and
+ * Delete. While it clones, it holds only its tab's rows.
  */
-export function zoneMenu({ zone, folded, themeFill, rename, stageBoard = false, moveToBoard, simulators = null, actions }: ZoneMenuInput): ModelEntry[] {
-  if (zone.clone !== null) return [...folded];
+export function zoneMenu({ zone, tabRows, themeFill, rename, stageBoard = false, moveToBoard, simulators = null, actions }: ZoneMenuInput): ModelEntry[] {
+  if (zone.clone !== null) return [...tabRows];
   const unbound = zone.repoRoot === null;
-  // A crew is one more way to start something: under what starts an agent or a shell, where those folded onto this menu.
-  const afterStarts = folded.findLastIndex((entry) => entry !== 'separator' && 'id' in entry && (entry.id === 'tab-new-agent' || entry.id === 'tab-new-shell')) + 1;
+  // A crew is one more way to start something: under what starts an agent or a shell.
+  const afterStarts = tabRows.findLastIndex((entry) => entry !== 'separator' && 'id' in entry && (entry.id === 'tab-new-agent' || entry.id === 'tab-new-shell')) + 1;
   return [
     cleanUpRow(zone, actions, 'tidy', 'Clean up'),
     ...undoCleanUpRows(zone, actions),
     'separator',
-    ...folded.slice(0, afterStarts),
+    ...tabRows.slice(0, afterStarts),
     crewRow(zone, actions, 'New crew'),
     simulatorRow(zone, simulators, actions),
-    ...folded.slice(afterStarts),
+    ...tabRows.slice(afterStarts),
     'separator',
     // One row for both, so ⋯ grows no taller for the layout.
     {
@@ -1404,16 +1421,14 @@ const NEW_FOR_MS = 24 * 60 * 60 * 1000;
 export const isNewPrefab = (prefab: LibraryPrefab, now: number): boolean =>
   !prefab.builtIn && prefab.editedAt !== null && now - Date.parse(prefab.editedAt) < NEW_FOR_MS;
 
-/** A prefab in a few words: how many agents, and the model of the one your prompt starts ("2 · opus"). */
-const prefabShape = (prefab: LibraryPrefab): string => {
-  const first = prefab.members.find((member) => member.starts === 'prompt') ?? prefab.members[0];
-  return [String(prefab.members.length), first?.model ?? first?.harness].filter((part) => part !== undefined).join(' · ');
-};
+/** How many agents a prefab starts, at its row's end. */
+const agentCount = ({ members }: LibraryPrefab): string => `${members.length} agent${members.length === 1 ? '' : 's'}`;
 
 /**
  * Every New crew's rows: a crew from each prefab, each group under its heading (yours first), then the library itself.
- * `why`, if set, says why no crew can start here, on each prefab's row. With `picks.edit`, yours are newest first, each
- * with its shape under it and new for a day, and Make a prefab… sits beside the library.
+ * Each is one line: its faces, its name and how many agents it starts. `why`, if set, says why no crew can start here,
+ * on each prefab's row in place of the count. With `picks.edit`, yours are newest first, marked new for a day, and Make
+ * a prefab… sits beside the library.
  */
 const prefabEntries = (prefabs: readonly LibraryPrefab[], picks: CrewPicks, why?: string, now = Date.now()): ModelEntry[] => {
   const { edit } = picks;
@@ -1427,7 +1442,7 @@ const prefabEntries = (prefabs: readonly LibraryPrefab[], picks: CrewPicks, why?
           id: `crew-${prefab.name}`,
           label: prefab.name,
           icon: <CrewFaces members={prefab.members} />,
-          ...(why === undefined ? (edit === undefined ? {} : { hint: prefabShape(prefab) }) : { disabled: true, hint: why }),
+          ...(why === undefined ? { detail: agentCount(prefab) } : { disabled: true, hint: why }),
           ...(edit !== undefined && isNewPrefab(prefab, now) ? { badge: 'new' } : {}),
           ...(edit === undefined
             ? {}

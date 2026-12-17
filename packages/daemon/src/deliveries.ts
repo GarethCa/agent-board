@@ -325,7 +325,7 @@ interface DeliveryOptions<Row extends DeliveryRow> {
   write(sessionId: string, data: string): void;
   getRow(sessionId: string): Row | undefined;
   /** The agent, or an invalid-params error if there is none. */
-  requireAgent(sessionId: string): Pick<Agent, 'name' | 'endedAt' | 'state' | 'lastMessage' | 'permissions'>;
+  requireAgent(sessionId: string): Pick<Agent, 'name' | 'harness' | 'endedAt' | 'state' | 'lastMessage' | 'permissions'>;
   /** Why a run can't start in the live agent now, or undefined if it can (`evenAsking` as for a hand-off). */
   whyNotReady(row: Row, evenAsking?: boolean, lapsedDrafts?: boolean): string | undefined;
   /**
@@ -865,14 +865,14 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
    */
   const whyNotAnswer = (sessionId: string): string | undefined => {
     const agent = requireAgent(sessionId);
-    const { name, endedAt, state, lastMessage } = agent;
+    const { name, endedAt, harness, state, lastMessage } = agent;
     if (endedAt !== null) return `${name} has ended`;
     if (options.promptNow(sessionId) !== 'moved-on') return undefined;
     if (state === 'needs-permission') return `${name} needs permission first`;
     const asking = questionPrompt(agent);
     if (asking !== undefined) return askingQuestions(name, asking);
     // Its harness may show a menu of what to do about it, where Enter would pick one.
-    if (state === 'rate-limited') return `${name} is rate-limited: answer it in its terminal, or Continue on credits`;
+    if (state === 'rate-limited') return `${name} is rate-limited: answer it in its terminal${harness === 'claude' ? ', or Continue on credits' : ''}`;
     // Claude asked for input (`agent_needs_input`): a question of its turn, or a dialog of its own, which Enter would answer.
     const question = lastMessage === null ? '' : `, "${cutText(oneLine(lastMessage), 120)}"`;
     return `${name} is waiting on a question or dialog of its own${question}: answer it in its terminal`;

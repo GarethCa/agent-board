@@ -1,5 +1,5 @@
 // A flow step opened: its sheet at the flow board's right, to set a limit's caps, a router's rows, a rule's tests or an
-// agent rule's question, with what the step has done lately. Each change saves a new version of the step's flow
+// quick agent's question, with what the step has done lately. Each change saves a new version of the step's flow
 // through the board's edit path, as the toolbar's do.
 import { useEffect, useState } from 'react';
 import { Gauge, Signpost, Sparkles, Split, type LucideIcon } from 'lucide-react';
@@ -13,7 +13,7 @@ import { RouterSheet, RuleSheet } from './RuleSheets';
 import type { SheetReads } from './sheet-parts';
 
 
-/** How many of its last answers an agent rule's sheet shows. */
+/** How many of its last answers a quick agent's sheet shows. */
 const LAST_ANSWERS = 10;
 
 /** The window's intake calls, as a sheet reads them. */
@@ -40,10 +40,10 @@ const SHEET_KINDS: Record<string, { icon: LucideIcon; label: string }> = {
   limit: { icon: Gauge, label: 'Limit' },
   router: { icon: Signpost, label: 'Router' },
   rule: { icon: Split, label: 'Rule · plain text' },
-  quickAgent: { icon: Sparkles, label: 'Agent assesses' },
+  quickAgent: { icon: Sparkles, label: 'Quick agent' },
 };
 
-/** Whether a step opens a sheet: a limit, a router, a rule or an agent rule. */
+/** Whether a step opens a sheet: a limit, a router, a rule or a quick agent. */
 export const opensSheet = (node: { kind: string }) => node.kind in SHEET_KINDS;
 
 

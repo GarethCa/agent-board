@@ -75,27 +75,46 @@ export const BOARD_TAB = 'board';
 export const ACTIVITY_TAB = 'activity';
 /** The key of a pop-up's Review tab: the latest round of the review of its work. */
 export const REVIEW_TAB = 'review';
+/** What the key of a huddle's whiteboard's tab starts with, its id after it. */
+const WHITEBOARD_TAB = 'whiteboard:';
+export const whiteboardTab = (id: string) => `${WHITEBOARD_TAB}${id}` as const;
+/** The whiteboard whose tab `key` names, if it names one. */
+export const whiteboardOfTab = (key: string | undefined): string | undefined => (key?.startsWith(WHITEBOARD_TAB) === true ? key.slice(WHITEBOARD_TAB.length) : undefined);
 
 /** A view a pop-up can open as a tab, from its sidebar: its key and its name. */
 export interface PopUpView {
-  key: typeof BOARD_TAB | typeof ACTIVITY_TAB | typeof REVIEW_TAB;
+  key: typeof BOARD_TAB | typeof ACTIVITY_TAB | typeof REVIEW_TAB | ReturnType<typeof whiteboardTab>;
   label: string;
 }
 
 /**
  * The views a pop-up's sidebar lists, in their order: a huddle's Board first, its overview; Activity for an agent with
- * an activity log; then "Review · round n" once a review of its work has begun.
+ * an activity log; then "Review · round n" once a review of its work has begun; then a huddle's whiteboards.
  */
-export function popUpViews({ board, activity, reviewRound }: { board: boolean; activity: boolean; reviewRound: number | undefined }): PopUpView[] {
+export function popUpViews({
+  board,
+  activity,
+  reviewRound,
+  whiteboards = [],
+}: {
+  board: boolean;
+  activity: boolean;
+  reviewRound: number | undefined;
+  whiteboards?: readonly { id: string; title: string }[];
+}): PopUpView[] {
   return [
     ...(board ? [{ key: BOARD_TAB, label: 'Board' } as const] : []),
     ...(activity ? [{ key: ACTIVITY_TAB, label: 'Activity' } as const] : []),
     ...(reviewRound === undefined ? [] : [{ key: REVIEW_TAB, label: `Review · round ${reviewRound}` } as const]),
+    ...whiteboards.map(({ id, title }) => ({ key: whiteboardTab(id), label: title })),
   ];
 }
 
-/** The views its sidebar lists: the Board, a tab that never closes, is left out, so it is never offered twice. */
-export const sidebarViews = (views: readonly PopUpView[]): PopUpView[] => views.filter((view) => view.key !== BOARD_TAB);
+/** Whether a view's tab is always in the row, with no ×: a huddle's Board, and its whiteboards. */
+export const alwaysOpen = (key: string): boolean => key === BOARD_TAB || whiteboardOfTab(key) !== undefined;
+
+/** The views its sidebar lists: one whose tab never closes is left out, so it is never offered twice. */
+export const sidebarViews = (views: readonly PopUpView[]): PopUpView[] => views.filter((view) => !alwaysOpen(view.key));
 
 /** The views open as a pop-up opens: its overview, a huddle's Board; the others open from the sidebar. */
 export const viewsOpenAtFirst = (views: readonly PopUpView[]): string[] => views.filter((view) => view.key === BOARD_TAB).map((view) => view.key);
@@ -114,7 +133,7 @@ export interface PopUpRowTab extends RowTab {
 /**
  * A pop-up's row of tabs, before any is dragged: the views open (`views`), then its own agent (a huddle's chat, or one
  * agent alone, with `huddle` false), then each helper opened (`opened`; every helper when it is not given), in the
- * huddle's order. With `everyHelper`, a huddle's full view, every helper has a tab: the live ones first, kept with no ×,
+ * huddle's order, then its whiteboards. With `everyHelper`, a huddle's full view, every helper has a tab: the live ones first, kept with no ×,
  * then the ended ones, each with its × until closed (`closed`); one closed comes back if it runs again.
  */
 export function popUpRow(
@@ -130,11 +149,9 @@ export function popUpRow(
         ...helpers.filter((agent) => endedAs(agent) !== undefined && !closed.includes(agent.sessionId)).map((agent) => tab(agent, false)),
       ]
     : (opened === undefined ? helpers : helpers.filter((agent) => opened.includes(agent.sessionId))).map((agent) => tab(agent, false));
-  return [
-    ...views.map((view) => ({ key: view.key, kind: 'view' as const, view, chat: false, helper: false })),
-    { key: own.sessionId, kind: 'agent', agent: own, chat: huddle, helper: false },
-    ...helperTabs,
-  ];
+  const viewTabs = (whiteboards: boolean) =>
+    views.filter((view) => (whiteboardOfTab(view.key) !== undefined) === whiteboards).map((view) => ({ key: view.key, kind: 'view' as const, view, chat: false, helper: false }));
+  return [...viewTabs(false), { key: own.sessionId, kind: 'agent', agent: own, chat: huddle, helper: false }, ...helperTabs, ...viewTabs(true)];
 }
 
 /**
@@ -154,11 +171,11 @@ export const helpersKeptKey = (chat: Agent) => `${popUpRowOwner(chat)}:helpers`;
 export const popUpRowOwner = (chat: Agent) => `huddle:${chat.sessionId}`;
 
 // A Record, so a new view's key can't be left out.
-const VIEW_KEY: Record<PopUpView['key'], true> = { [BOARD_TAB]: true, [ACTIVITY_TAB]: true, [REVIEW_TAB]: true };
+const VIEW_KEY: Record<Exclude<PopUpView['key'], ReturnType<typeof whiteboardTab>>, true> = { [BOARD_TAB]: true, [ACTIVITY_TAB]: true, [REVIEW_TAB]: true };
 const VIEW_KEYS_ALL: readonly string[] = Object.keys(VIEW_KEY);
 
 /** Whether a tab's key names a view rather than an agent. */
-export const isViewKey = (key: string | undefined): key is PopUpView['key'] => key !== undefined && VIEW_KEYS_ALL.includes(key);
+export const isViewKey = (key: string | undefined): key is PopUpView['key'] => key !== undefined && (VIEW_KEYS_ALL.includes(key) || whiteboardOfTab(key) !== undefined);
 
 /**
  * What a pop-up shows for the tab `tab` names: a view while its tab is open (`open`); else the agent `popUpTabShown`

@@ -102,3 +102,45 @@ describe('a document as Markdown, to read', () => {
     expect(html).not.toMatch(/id=|details/);
   });
 });
+
+describe("an agent's message in a conversation", () => {
+  const message = (text: string) => renderToStaticMarkup(createElement(Markdown, { text, variant: 'message', onOpenLink: () => {} }));
+
+  test('a table sorts from its headings, names its rows and scrolls in a box the keyboard reaches', () => {
+    const html = message('| Tool | Runs |\n| --- | --- |\n| Read `a` | 3 |\n| Bash | 12 |');
+    expect(html).toContain('<span>2 rows</span>');
+    expect(html).toMatch(/<div class="chat-table-box" role="region" aria-label="Table: Tool, Runs" tabindex="0">/i);
+    expect(html).toMatch(/<th scope="col" aria-sort="none"><button type="button" aria-label="Sort by Tool">/);
+    expect(html).toContain('<th scope="row">Read <code>a</code></th>');
+    // Figures line up on the right, though the agent didn't ask.
+    expect(html).toContain('<td data-align="right">12</td>');
+  });
+
+  test('a table of one row has nothing to sort, and one of many columns counts them', () => {
+    const one = message('| A | B |\n| --- | --- |\n| x | y |');
+    expect(one).not.toContain('Sort by');
+    // With no button to space it, a heading still has the wrapper that does.
+    expect(one).toContain('<th scope="col"><span class="chat-table-heading"><span>A</span></span></th>');
+    const cells = (text: string): string => `|${` ${text} |`.repeat(7)}`;
+    expect(message(`${cells('x')}\n${cells('---')}\n${cells('y')}`)).toContain('1 row, 7 columns');
+  });
+
+  test('a heading with a link in it keeps the link out of the button that sorts', () => {
+    const html = message('| [Tool](https://example.com) | Runs |\n| --- | --- |\n| Read | 3 |\n| Bash | 12 |');
+    const [first] = html.match(/<th scope="col".*?<\/th>/)!;
+    expect(first).toMatch(/<a [^>]*href="https:\/\/example.com"[^>]*>Tool<\/a>/);
+    expect(first).toMatch(/<button type="button" aria-label="Sort by Tool">(?!.*<a )/);
+  });
+
+  test('a table half streamed in, its body still to come, is drawn', () => {
+    expect(message('| A | B |\n| --- | --- |')).toContain('0 rows');
+  });
+
+  test('a code block names its language, known or not, and copies', () => {
+    const known = message('```ts\nconst answer = 42;\n```');
+    expect(known).toContain('<figcaption><span>ts</span>');
+    expect(known).toContain('class="hljs-keyword">const</span>');
+    expect(message('```cobol\nDISPLAY "HI".\n```')).toContain('<span>cobol</span>');
+    expect(message('```\nplain\n```')).toContain('<span>text</span>');
+  });
+});

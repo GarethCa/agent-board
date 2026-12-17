@@ -20,24 +20,7 @@
   fill: var(--muted);
 }
 
-/* The bar along the top: the board's kind, what waits at Your OK, a chip per lane; while edited, its toolbar. */
-.flow-board-bar {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.flow-board-head {
-  box-sizing: border-box;
-  height: 100%;
-  gap: var(--space-1-5);
-  padding: 0 var(--space-1-5) 0 var(--space-1);
-}
-
-.flow-board-tag svg {
-  width: var(--icon-xs);
-  height: var(--icon-xs);
-}
-
+/* What waits at Your OK, on the button that lists the flows. */
 .flow-board-held {
   color: var(--warning-ink);
   font-size: var(--font-size-sm);
@@ -48,25 +31,6 @@
 .flow-board-held[data-quiet] {
   color: var(--muted);
   font-weight: var(--weight-regular);
-}
-
-.flow-board-lane-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-0-5) var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--raised);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--font-size-sm);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.flow-board-lane-chip:hover {
-  border-color: var(--lane-color);
 }
 
 .flow-board-lane-dot {
@@ -380,10 +344,26 @@
   font-size: var(--font-size-xs);
 }
 
-/* The legend, bottom left: one mark for each kind of thing a lane holds. */
+/* Bottom left, as far as the zoom island: the flows, then the legend, one mark for each kind of thing a lane holds. */
+.flow-board-foot {
+  box-sizing: border-box;
+  max-width: calc(100% - var(--captain-push, 0px) - 2 * var(--space-24) - 2 * var(--island-inset));
+  min-height: calc(var(--control-sm) + 2 * var(--space-1) + 2px); /* the zoom island's, with no flows to list too */
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-3);
+}
+
+/* The button has padding of its own. */
+.flow-board-foot:has(.flow-board-flows) {
+  padding-left: var(--space-1);
+}
+
+.flow-board-foot > :not(.flow-board-legend) {
+  flex: none;
+}
+
 .flow-board-legend {
   gap: var(--space-3);
-  padding: var(--space-1-5) var(--space-3);
 }
 
 .flow-board-legend-row {
@@ -438,48 +418,14 @@
   text-align: center;
 }
 
-/* Editing: the toolbar beside the head adds a flow or a step to the flow picked last. */
-.flow-board-tools {
-  box-sizing: border-box;
-  height: 100%;
-  gap: var(--space-0-5);
-  padding: 0 var(--space-1-5);
+/* The hand pans from anywhere, a line too. */
+.flow-board[data-hand] .react-flow__edge {
+  pointer-events: none;
 }
 
-.flow-board-add {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 100%;
-  max-height: var(--space-8);
-  padding: 0 var(--space-1-5);
-  border: none;
-  border-radius: var(--radius-md);
-  background: none;
-  color: var(--text-soft);
-  font-size: var(--font-size-xs);
-  font-weight: var(--weight-semibold);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.flow-board-add:hover:not(:disabled) {
-  background: var(--sunken);
-  color: var(--text);
-}
-
-.flow-board-add:disabled {
-  color: var(--muted);
-  cursor: default;
-}
-
-.flow-board-add svg {
-  width: var(--icon-xs);
-  height: var(--icon-xs);
-}
-
-.flow-board-add[data-kind='quickAgent'] svg {
-  color: var(--shape-ink-violet);
+/* A flow board has no box select: a press on its canvas pans it, as in Select. */
+.board[data-mode='box'] .flow-board .react-flow__pane {
+  cursor: grab;
 }
 
 /* While edited, a step's ends show as it is hovered, to draw a line from one to the next. */

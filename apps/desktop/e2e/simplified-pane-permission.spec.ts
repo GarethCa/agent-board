@@ -35,7 +35,7 @@ async function withApp(scenario: FakeScenario, body: (window: Page, app: Electro
   }
 }
 
-const openTerminal = (window: Page) => sessionWindow(window).getByRole('button', { name: 'Terminal' }).click();
+const openTerminal = (window: Page) => sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Terminal' }).click();
 
 test('a command to run reads as a sentence, and Allow once runs it', async () => {
   await withApp('long-permission', async (window) => {
@@ -119,6 +119,19 @@ test('Esc puts a permission off without answering it, and a line brings it back'
     expect((await latest(window, agent)).permissions).toHaveLength(1);
     await sessionWindow(window).getByTestId('pane-decision-later').getByRole('button', { name: 'Review' }).click();
     await expect(decision(window)).toBeVisible();
+    // The card has the only buttons: the chat over it says the agent waits, and there is no bar over the chat.
+    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    const live = sessionWindow(window).getByTestId('chat-live');
+    await expect(live).toHaveAttribute('data-live', 'permission');
+    await expect(live).toContainText('Waiting for you to answer below');
+    await expect(live.getByRole('button')).toHaveCount(0);
+    await expect(sessionWindow(window).getByTestId('agent-blocked-banner')).toHaveCount(0);
+    // So does the Timeline.
+    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Timeline' }).click();
+    await expect(sessionWindow(window).getByTestId('timeline-rail')).toBeVisible();
+    await expect(decision(window)).toBeVisible();
+    await expect(live).toContainText('Waiting for you to answer below');
+    await expect(live.getByRole('button')).toHaveCount(0);
   });
 });
 
@@ -129,8 +142,8 @@ test('under Codex, Allow once and Deny reach the harness and there is no Allow f
     await tile(window).and(window.locator(`[data-session-id="${allowed.sessionId}"]`)).dblclick();
     const frame = decision(window);
     await expect(frame.getByTestId('permission-sentence')).toHaveText('Run a command: run it');
-    await expect(frame.getByRole('button')).toHaveText([/^Decide later/, 'Deny', 'Allow once']);
-    await expect(frame.getByTestId('permission-countdown')).toContainText("If you don't answer within");
+    await expect(frame.getByRole('button')).toHaveText([/^Decide later/, 'Answer in the terminal', 'Deny', 'Allow once']);
+    await expect(frame.getByTestId('permission-countdown')).toHaveText('It waits here for your answer. Its terminal shows no prompt.');
     await frame.getByRole('button', { name: 'Allow once' }).click();
     await expect.poll(async () => (await latest(window, allowed)).permissions).toHaveLength(0);
     await openTerminal(window);
@@ -143,6 +156,23 @@ test('under Codex, Allow once and Deny reach the harness and there is no Allow f
     await expect.poll(async () => (await latest(window, denied)).permissions).toHaveLength(0);
     await openTerminal(window);
     await expect(sessionWindow(window).getByTestId('session-terminal')).toContainText('Denied');
+  });
+});
+
+test('under Codex the terminal says the prompt waits in Needs you, and Answer in the terminal has it ask there', async () => {
+  await withApp('long-permission', async (window) => {
+    const agent = await spawn(window, 'pnpm lint', 'Codex');
+    await tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`)).dblclick();
+    await expect(decision(window)).toBeVisible();
+    await openTerminal(window);
+    const banner = sessionWindow(window).getByTestId('agent-blocked-banner');
+    await expect(banner).toContainText('Waiting for your answer in Needs you');
+    await expect(sessionWindow(window).getByTestId('session-terminal')).not.toContainText('(y/n)');
+    await banner.getByRole('button', { name: 'Answer in the terminal' }).click();
+    await expect(sessionWindow(window).getByTestId('session-terminal')).toContainText('(y/n)');
+    // Nothing was answered: it asks in its terminal now.
+    expect((await latest(window, agent)).permissions).toMatchObject([{ heldUntil: null }]);
+    await expect(banner).toContainText('Waiting on a permission prompt');
   });
 });
 

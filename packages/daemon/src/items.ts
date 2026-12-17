@@ -108,6 +108,10 @@ function checkBoolean(owner: string, data: Record<string, unknown>, key: string)
  * new kind adds its own here. Keys a kind doesn't know are kept, within the size cap.
  */
 const KIND_DATA: Record<BoardItemKind, (data: Record<string, unknown>) => void> = {
+  whiteboard: (data) => {
+    if (typeof data.whiteboardId !== 'string') throw invalidParams("a whiteboard's whiteboardId must be its id");
+    if (Object.keys(data).length > 1) throw invalidParams("a whiteboard's object holds only its whiteboardId: what is on it is in the whiteboard");
+  },
   sticky: (data) => {
     if (typeof data.text !== 'string') throw invalidParams("a sticky note's text must be a string");
     if (data.text.length > MAX_STICKY_TEXT) {

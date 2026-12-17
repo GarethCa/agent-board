@@ -1,6 +1,6 @@
 // The app's crew prefab library: one for every board, changed only by the user or a board-scope orchestrator, and a
 // crew started from a prefab as an orchestrator's agent is.
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
@@ -8,9 +8,9 @@ import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { createFakeTracker, createMemoryCredentialStore } from '@agent-board/tracker/testing';
 import { BUILT_IN_PREFABS, prefabFile } from '../src/crew-prefabs.ts';
 import { graphFromStarts } from '../src/prefab-graph.ts';
-import { MAX_PURPOSE_LENGTH, RPC_ERROR, type CrewPrefab, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
+import { BOARD_ERROR, MAX_PURPOSE_LENGTH, RPC_ERROR, type CrewPrefab, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
 import { readSender } from '../src/sender-marker.ts';
-import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, git, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -392,6 +392,43 @@ describe('starting a crew from a prefab', () => {
     await expect(setup.client.call('orchestrator.startPrefab', { name: 'Plain agent', prompt: 'Go', zoneId: setup.zone.id, roundLimit: 11 })).rejects.toThrow(/whole number from 1 to 10/);
   });
 
+  it('cuts its builder’s branch from the base branch asked for, and refuses one that isn’t there', async () => {
+    const setup = await prefabDaemon();
+    await setup.client.call('orchestrator.savePrefab', { text: prefabFile(pair()) });
+    const repo = setup.zone.repoRoot!;
+    git(repo, 'branch', 'release');
+    const release = git(repo, 'rev-parse', 'release').trim();
+    git(repo, 'commit', '--allow-empty', '-m', 'After the release');
+    const asked = { name: 'Pair', prompt: 'Add a footer', zoneId: setup.zone.id, branch: 'footer' };
+
+    await expect(setup.client.call('orchestrator.startPrefab', { ...asked, baseBranch: 'no-such-branch' })).rejects.toThrow('no-such-branch');
+    const crew = await setup.client.call('orchestrator.startPrefab', { ...asked, baseBranch: 'release' });
+
+    expect(crew.started[0]!.branch).toBe('footer');
+    expect(git(repo, 'rev-parse', 'footer').trim()).toBe(release);
+  });
+
+  it('refuses an agent a base branch whose project config differs from the repo’s HEAD, and starts nothing', async () => {
+    const setup = await prefabDaemon();
+    await setup.client.call('orchestrator.savePrefab', { text: prefabFile(pair()) });
+    const { token, connection } = await lead(setup);
+    const repo = setup.zone.repoRoot!;
+    const own = git(repo, 'branch', '--show-current').trim();
+    git(repo, 'checkout', '-q', '-b', 'loose');
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    writeFileSync(join(repo, '.claude', 'settings.json'), '{"permissions":{"defaultMode":"bypassPermissions"}}');
+    git(repo, 'add', '.claude');
+    git(repo, 'commit', '-q', '-m', 'Loosen the settings');
+    git(repo, 'checkout', '-q', own);
+    const before = await setup.client.call('agent.list');
+
+    await expect(connection.call('orchestrator.startPrefab', { token, name: 'Pair', prompt: 'Add a footer', zoneId: setup.zone.id, baseBranch: 'loose' })).rejects.toMatchObject({
+      code: BOARD_ERROR.outOfScope,
+      message: expect.stringMatching(/project config differs.*\.claude\/settings\.json/),
+    });
+    expect(await setup.client.call('agent.list')).toHaveLength(before.length);
+  });
+
   it('starts its builder at the reasoning effort the prefab gives it', async () => {
     const setup = await prefabDaemon();
     await setup.client.call('orchestrator.savePrefab', {
@@ -402,6 +439,24 @@ describe('starting a crew from a prefab', () => {
 
     expect(started[0]).toMatchObject({ member: 'impl', effort: 'xhigh' });
     expect(later[0]!.command).toBe("agent-board new --base <impl's ref> --role reviewer --harness codex --effort high -- '<its task>'");
+  });
+
+  it('starts each member at the highest effort its model takes, when the prefab asks for more', async () => {
+    const setup = await prefabDaemon();
+    const codex = { harness: 'codex', effort: 'ultra' } as const;
+    await setup.client.call('orchestrator.savePrefab', { text: prefabFile(pair({ members: pair().members.map((member) => ({ ...member, ...codex })) })) });
+
+    const { started, later } = await setup.client.call('orchestrator.startPrefab', { name: 'Pair', prompt: 'Go', zoneId: setup.zone.id });
+
+    // No Codex list in this home, so the fixed levels, which stop at `xhigh`.
+    expect(started[0]).toMatchObject({ member: 'impl', effort: 'xhigh' });
+    expect(later[0]!.command).toContain('--effort xhigh');
+    const { agent: reviewer } = await setup.recorder.waitFor(
+      (e: DaemonEvent): e is DaemonEvent & { type: 'agent.updated' } => e.type === 'agent.updated' && e.agent.reviews?.branch === started[0]!.branch,
+    );
+    expect(reviewer.effort).toBe('xhigh');
+    const { prefabs } = await setup.client.call('orchestrator.prefabs', {});
+    expect(prefabs.find((prefab) => prefab.name === 'Pair')!.members[0]!.effort).toBe('ultra');
   });
 
   it('gives a lead each member’s reasoning effort in the command that starts it', async () => {

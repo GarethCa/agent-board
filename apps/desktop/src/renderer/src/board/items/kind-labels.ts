@@ -20,6 +20,7 @@ export const ITEM_KIND_LABELS: Record<BoardItemKind, string> = {
   crew: 'crew card',
   stages: 'stage board',
   'done-line': 'Done line',
+  whiteboard: 'whiteboard',
 };
 
 /** The kind's name as a sentence uses it; a kind this app doesn't know (a newer app's) by its own word: "mod item". */

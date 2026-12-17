@@ -666,8 +666,13 @@
   cursor: pointer;
 }
 
-.onboarding-choice:is(:hover, :focus-visible) {
+.onboarding-choice:hover {
   border-color: var(--accent);
+  box-shadow: var(--shadow-picked);
+}
+
+.onboarding-choice:focus-visible {
+  border-color: var(--focus);
   outline: none;
   box-shadow: var(--shadow-picked);
 }
@@ -734,16 +739,22 @@
   background: color-mix(in srgb, var(--accent) var(--zone-fill-mix), transparent);
 }
 
+/* A zone's tab as the board draws it (.zone-tab), at the picture's size. */
 .pic-zone-tab,
 .pic-sample-tab {
+  --zone-color: var(--accent);
   position: absolute;
+  box-sizing: border-box;
   display: inline-flex;
+  gap: var(--space-1-5);
   align-items: center;
   height: var(--size-tag);
   padding: 0 var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--zone-color) var(--zone-tab-edge-mix), transparent);
   border-radius: var(--radius-md);
-  background: var(--accent);
-  color: var(--on-zone);
+  background: color-mix(in srgb, var(--zone-color) var(--zone-tab-mix), var(--raised));
+  box-shadow: var(--shadow-control);
+  color: var(--text);
   font-size: var(--font-size-badge);
   font-weight: var(--weight-bold);
 }
@@ -1053,19 +1064,9 @@
   background: color-mix(in srgb, var(--zone-color) var(--zone-fill-mix), transparent);
 }
 
-.sample-zone-tab {
-  position: absolute;
-  top: calc(var(--size-zone-tab) / -2);
-  left: var(--space-3-5);
-  display: inline-flex;
-  align-items: center;
-  height: var(--size-zone-tab);
-  padding: 0 var(--space-2-5);
-  border-radius: var(--radius-lg);
-  background: var(--zone-color);
-  color: var(--on-zone);
-  font-size: var(--font-size-md);
-  font-weight: var(--weight-bold);
+/* The board's own tab, with no button at its end to leave less room for. */
+.sample-zone .zone-tab {
+  padding-right: var(--space-2-5);
 }
 
 .sample-zone-tiles {

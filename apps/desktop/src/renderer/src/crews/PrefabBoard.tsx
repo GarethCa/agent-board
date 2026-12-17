@@ -74,7 +74,8 @@ import {
 import { lineKey } from '@agent-board/daemon/prefab-graph-checks';
 import type { CharacterPose } from '@agent-board/daemon/character';
 import { errorMessage } from '../../../shared/errors';
-import { EFFORT_LABELS, MODELS } from '../board/AgentSetup';
+import { EFFORT_LABELS } from '../board/AgentSetup';
+import { modelNames, useHarnessModels } from '../harness-models';
 import { BoardBackdrop } from '../board/BoardBackdrop';
 import { GlanceLine } from '../board/GlanceLine';
 import { useCharacterStyle } from '../board/characters';
@@ -83,6 +84,7 @@ import { useTileDesign } from '../board/tile-design';
 import { stopPropagation, TileHead } from '../board/tile-parts';
 import { historyStep, inOverlay } from '../keys';
 import { useEscStep } from '../keys/esc-ladder';
+import { useMenuBarWhen } from '../keys/menu-bar-bridge';
 import { pressed } from '../keys/registry';
 import { isTyping } from '../keys/typing';
 import { Button, Checkbox, Dialog, IconButton, Input, Island, IslandSeparator, Kbd, Menu, Segmented, Select, Tag, Textarea, useToast, type MenuEntry } from '../ui';
@@ -218,7 +220,7 @@ const NUDGE_FAR = 10;
 /** Each input's pill: its words and its icon. */
 const INPUT_FACES: Record<PrefabInputKind, { label: string; Icon: LucideIcon }> = {
   prompt: { label: 'Your prompt', Icon: Play },
-  user: { label: 'Your OK', Icon: UserCheck },
+  user: { label: 'Your approval', Icon: UserCheck },
   queue: { label: 'The queue', Icon: Inbox },
   ticket: { label: 'The ticket', Icon: Ticket },
   clock: { label: 'The clock', Icon: Clock },
@@ -228,7 +230,7 @@ const inputFace = (input: PrefabInput) => (input.kind === 'end' && input.as === 
 
 /** What the dock adds after + Agent, in its order. */
 const DOCK_INPUTS: { kind: PrefabInputKind; label: string }[] = [
-  { kind: 'user', label: 'Your OK' },
+  { kind: 'user', label: 'Your approval' },
   { kind: 'queue', label: 'Queue' },
   { kind: 'ticket', label: 'Ticket' },
   { kind: 'clock', label: 'Clock' },
@@ -323,7 +325,7 @@ function changedMember(member: PrefabMember, fields: MemberFields): PrefabMember
 
 /**
  * A crew prefab as a board of its own, zoomed into over the main one as a huddle's board is: its graph, with a pill for
- * each input (Your prompt, Your OK, a queue, a ticket, a clock, an end), an agent's tile for each member, a loop gate
+ * each input (Your prompt, Your approval, a queue, a ticket, a clock, an end), an agent's tile for each member, a loop gate
  * for each loop, and the lines between them that say where work goes. Selecting one changes it in the panel on the
  * right; nothing selected changes the prefab. Its keys are the main board's: undo, copy and paste, duplicate, nudge and
  * delete. A line the file can't hold is drawn all the same, and Save lists what to change. Esc or ◂ Board steps out,
@@ -516,6 +518,7 @@ function PrefabBoardShown({ start, desk, onEdited, onLeave, onStart, takesFocus 
   );
 
   // The board's keys, as the main board has them, which is off while this one is open. Never while typing, nor in a menu or dialog.
+  useMenuBarWhen('history', true);
   const keys = useRef<(event: KeyboardEvent) => void>(undefined);
   keys.current = (event) => {
     const step = historyStep(event);
@@ -799,7 +802,7 @@ function KindFace({ kind }: { kind: AgentKind }) {
   );
 }
 
-/** An input's pill: where work comes from (a dot on its right), Your OK (a dot each side), or an end (a dot on its left). */
+/** An input's pill: where work comes from (a dot on its right), Your approval (a dot each side), or an end (a dot on its left). */
 function InputPill({ data: { input, warn }, selected }: NodeProps<InputNode>) {
   const { label, Icon } = inputFace(input);
   return (
@@ -1074,6 +1077,7 @@ function PrefabPanel({ draft, problems, onChange, onGate }: { draft: BoardDraft;
 }
 
 function ModelSelect({ value, harness, model, onChange, mixed = false }: { value: string; harness: Harness; model: string | null; mixed?: boolean; onChange(harness: Harness, model: string | null): void }) {
+  const models = useHarnessModels();
   return (
     <span className="prefab-ai">
       <span className="prefab-harness-mark" data-harness={mixed ? undefined : harness} aria-hidden />
@@ -1093,7 +1097,7 @@ function ModelSelect({ value, harness, model, onChange, mixed = false }: { value
         {(['claude', 'codex'] as const).map((each) => (
           <optgroup key={each} label={HARNESS_LABELS[each]}>
             <option value={modelChoice(each, null)}>{HARNESS_LABELS[each]} · its default</option>
-            {[...MODELS[each], ...(each === harness && model !== null && !MODELS[each].includes(model) ? [model] : [])].map((name) => (
+            {modelNames(models, each, each === harness ? model : null).map((name) => (
               <option key={name} value={modelChoice(each, name)}>
                 {HARNESS_LABELS[each]} · {name}
               </option>
@@ -1106,11 +1110,13 @@ function ModelSelect({ value, harness, model, onChange, mixed = false }: { value
 }
 
 function EffortRow({ value, members, onChange }: { value: Effort | null; members: readonly PrefabMember[]; onChange(effort: Effort): void }) {
-  return <Segmented<Effort> className="prefab-efforts" aria-label="Reasoning" value={value ?? ('' as Effort)} onChange={onChange} options={sharedEfforts(members).map((effort) => ({ id: effort, label: EFFORT_SHORT[effort] }))} />;
+  const models = useHarnessModels();
+  return <Segmented<Effort> className="prefab-efforts" aria-label="Reasoning" value={value ?? ('' as Effort)} onChange={onChange} options={sharedEfforts(models, members).map((effort) => ({ id: effort, label: EFFORT_SHORT[effort] }))} />;
 }
 
 function AgentPanel({ agent, draft, onChange, onDuplicate, onDelete }: { agent: BoardAgent; draft: BoardDraft; onChange(fields: MemberFields, field: string): void; onDuplicate(): void; onDelete(): void }) {
   const { member } = agent;
+  const models = useHarnessModels();
   const style = useCharacterStyle();
   const own = !listedRole(member.role);
   const lead = fromPrompt(draft, member.id);
@@ -1147,7 +1153,7 @@ function AgentPanel({ agent, draft, onChange, onDuplicate, onDelete }: { agent: 
         {own && <Input aria-label="Role name" placeholder="designer" value={member.role ?? ''} maxLength={24} onChange={(event) => onChange({ role: event.target.value.toLowerCase() }, 'role-name')} />}
       </Field>
       <Field label="AI and model">
-        <ModelSelect value={modelChoice(member.harness, member.model)} harness={member.harness} model={member.model} onChange={(harness, model) => onChange({ harness, model, effort: effortOn(harness, member.effort) }, 'model')} />
+        <ModelSelect value={modelChoice(member.harness, member.model)} harness={member.harness} model={member.model} onChange={(harness, model) => onChange({ harness, model, effort: effortOn(models, harness, model, member.effort) }, 'model')} />
       </Field>
       <Field label="Reasoning">
         <EffortRow value={member.effort} members={[member]} onChange={(effort) => onChange({ effort }, 'effort')} />
@@ -1234,6 +1240,7 @@ function AgentsPanel({ agents, onChange, onDuplicate, onDelete }: { agents: read
   const choices = new Set(members.map((member) => modelChoice(member.harness, member.model)));
   const efforts = new Set(members.map((member) => member.effort));
   const first = members[0]!;
+  const models = useHarnessModels();
   return (
     <>
       <h2 className="prefab-side-title">{members.length} agents</h2>
@@ -1247,11 +1254,11 @@ function AgentsPanel({ agents, onChange, onDuplicate, onDelete }: { agents: read
           mixed={choices.size > 1}
           harness={first.harness}
           model={first.model}
-          onChange={(harness, model) => onChange((member) => ({ harness, model, effort: effortOn(harness, member.effort) }))}
+          onChange={(harness, model) => onChange((member) => ({ harness, model, effort: effortOn(models, harness, model, member.effort) }))}
         />
       </Field>
       <Field label="Reasoning">
-        <EffortRow value={efforts.size === 1 ? first.effort : null} members={members} onChange={(effort) => onChange((member) => ({ effort: effortOn(member.harness, effort) }))} />
+        <EffortRow value={efforts.size === 1 ? first.effort : null} members={members} onChange={(effort) => onChange((member) => ({ effort: effortOn(models, member.harness, member.model, effort) }))} />
       </Field>
       <div className="prefab-side-actions">
         <Button size="sm" variant="secondary" icon={<Copy />} onClick={onDuplicate}>
@@ -1386,7 +1393,7 @@ function GatePanel({ draft, gate, onChange, onDelete }: { draft: BoardDraft; gat
                   { id: 'on', label: 'Go on out' },
                 ]}
               />
-              <span className="prefab-side-hint">Stop and ask is today’s round limit: One more round, Take over or Stop crew.</span>
+              <span className="prefab-side-hint">Stop and ask is today’s round limit: Another round, Take over or Stop crew.</span>
             </Field>
           )}
         </>

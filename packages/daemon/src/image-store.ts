@@ -40,6 +40,8 @@ export interface ImageStore {
   pasteFile(path: string): string;
   /** Whether the image is stored. */
   has(ref: ImageRef): boolean;
+  /** How big the image's file is, in bytes: 0 if it isn't stored. */
+  size(ref: ImageRef): number;
   /**
    * Spares the image, if stored, from sweeps for the grace period from now, as if just stored: for one whose item was
    * just deleted, so undoing that can make the item again.
@@ -115,6 +117,7 @@ export function createImageStore(dataDir: string, options: { graceMs?: number } 
     put,
     filePath,
     has: (ref) => existsSync(filePath(ref)),
+    size: (ref) => statSync(filePath(ref), { throwIfNoEntry: false })?.size ?? 0,
     spare(sha256) {
       if (!existsSync(root)) return;
       const name = readdirSync(root).find((file) => STORED_NAME.test(file) && file.startsWith(`${sha256}.`));

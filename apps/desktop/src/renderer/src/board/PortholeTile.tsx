@@ -1,12 +1,10 @@
-import { Expand } from 'lucide-react';
 import { useCharacterStyle } from './characters';
 import { GlanceLine } from './GlanceLine';
+import { GlanceTimes } from './GlanceTimes';
 import { GLANCE_READER, glanceLine, type GlanceFace } from './glance-tile';
 import { SimpleTileFrame, type SimpleTileParts, type SimpleTileProps } from './SimpleTileFrame';
-import { GLANCE_FOLD_RANK } from './tile-footer';
 import { portholeRing, portholeWordTone } from './porthole';
 import { StatusGlyph } from './StatusMark';
-import { TileButton } from './tile-parts';
 import { TileCharacter } from './TileCharacter';
 
 /** The height of an agent's character in its porthole, in px: about 78% of `--porthole-size` (32px), standing on its rim. Change them together. */
@@ -27,7 +25,7 @@ export function PortholeTile(props: SimpleTileProps) {
   );
 }
 
-function PortholeFace({ face, status, ask, look, head, menu, expand, prompt, action, times, repo, tags, extras, band, ageFolds }: SimpleTileParts<GlanceFace>) {
+function PortholeFace({ face, status, ask, look, head, prompt, action, times, repo, tags, extras, band }: SimpleTileParts<GlanceFace>) {
   const style = useCharacterStyle();
   const tone = portholeWordTone(face);
   const line = glanceLine(face.line, face.state);
@@ -39,7 +37,7 @@ function PortholeFace({ face, status, ask, look, head, menu, expand, prompt, act
   );
   return (
     <>
-      {/* Its name, on a row of its own: the tray its buttons take on hover lies over the row's end only. */}
+      {/* Its name, on a row of its own, which its buttons join on hover. */}
       {head}
       {/* Its robot beside the line it speaks, like a chat's avatar: the line's box keeps its size with no line yet. What
           waits on the user's click to reach the agent takes the whole row, with its own buttons. */}
@@ -60,16 +58,11 @@ function PortholeFace({ face, status, ask, look, head, menu, expand, prompt, act
         {tags}
         {extras}
         {repo}
-        {/* Its age, and its one action in the age's place: shown, the action takes the cell's room, so the chips give way
-            before they reach it. On a huddle's band, the age folds after the issue, and leaves the action its cell
-            (`ageFolds`). */}
+        {/* Its age, always whole, and its one action in the age's place: shown, the action takes the cell's room, so the
+            chips give way before they reach it. */}
         {(times !== undefined || action !== null) && (
-          <span className="porthole-corner" data-fold-rank={ageFolds && times !== undefined ? GLANCE_FOLD_RANK.age : undefined}>
-            {times !== undefined && (
-              <span className="porthole-age" data-testid="tile-times">
-                {times}
-              </span>
-            )}
+          <span className="porthole-corner">
+            {times !== undefined && <GlanceTimes times={times} className="porthole-age" hides={action !== null} />}
             {action !== null && (
               <span className="porthole-action" data-level={face.level}>
                 {action}
@@ -77,10 +70,6 @@ function PortholeFace({ face, status, ask, look, head, menu, expand, prompt, act
             )}
           </span>
         )}
-      </span>
-      <span className="porthole-tools" data-testid="tile-controls">
-        <TileButton icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={expand} />
-        {menu}
       </span>
     </>
   );

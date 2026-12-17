@@ -19,7 +19,6 @@ export function BackToTileButton({ from, leave, label, tooltip = BACK_TO_TILE_TI
     <IconButton
       icon={<Minus />}
       size="sm"
-      variant="secondary"
       className="back-to-tile"
       data-testid="back-to-tile"
       aria-label={label}

@@ -1,5 +1,5 @@
 // What a step's sheet changes in its flow's graph: a limit's caps and what frees a slot, a rule's tests, a router's
-// field, rows and where each goes, an agent rule's question, model and caps. Pure, so the rules are unit-tested; the
+// field, rows and where each goes, a quick agent's question, model and caps. Pure, so the rules are unit-tested; the
 // sheet saves each change as a new version of its flow, through the board's edit path.
 import { QUICK_AGENT_DEFAULTS, type IntakeGraph, type IntakeLimitConfig, type IntakeNode } from '@agent-board/daemon/protocol';
 import { freshId } from '../flow-board-edit';
@@ -209,7 +209,7 @@ export function removeRouterRow(graph: IntakeGraph, id: string, answer: string):
   };
 }
 
-// An agent rule
+// A quick agent
 
 export interface QuickAgentPatch {
   question?: string;
@@ -218,7 +218,7 @@ export interface QuickAgentPatch {
   timeoutSeconds?: number;
 }
 
-/** An agent rule's config with `patch`: a model or cap set back to its default is dropped, so the default can change. */
+/** A quick agent's config with `patch`: a model or cap set back to its default is dropped, so the default can change. */
 export function withQuickAgent(config: Record<string, unknown>, patch: QuickAgentPatch): Record<string, unknown> {
   const next: Record<string, unknown> = { ...config, ...patch };
   for (const key of ['model', 'maxCost', 'timeoutSeconds'] as const) if (next[key] === QUICK_AGENT_DEFAULTS[key]) delete next[key];

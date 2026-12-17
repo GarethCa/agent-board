@@ -66,6 +66,29 @@ export function useSimulators(): SimulatorsState | null {
 }
 
 /**
+ * One tile's asks for its device's screen, each answering how to let that screen go. `failed` is called if the ask fails
+ * before it is let go of. Each ask and release waits for the one before: the daemon lists the device before it holds, so
+ * a release sent meanwhile would find nothing to let go, and the hold that came after would keep the screen streaming
+ * with no tile showing it.
+ */
+export function createScreenAsks(): (udid: string, holder: string, failed: () => void) => () => void {
+  let last: Promise<unknown> = Promise.resolve();
+  return (udid, holder, failed) => {
+    const { simulators } = window.agentBoard;
+    let over = false;
+    last = last
+      .then(() => simulators.stream(udid, holder))
+      .catch(() => {
+        if (!over) failed();
+      });
+    return () => {
+      over = true;
+      last = last.then(() => simulators.release(udid, holder)).catch(() => {});
+    };
+  };
+}
+
+/**
  * Whether `element` is on the screen now: in the window's view (not panned or zoomed off it) and the window not hidden.
  * A screen streamed while nobody can see it costs a core and a busy network, so a tile asks for it only while this holds.
  */

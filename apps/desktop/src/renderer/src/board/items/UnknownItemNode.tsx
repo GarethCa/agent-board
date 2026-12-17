@@ -1,10 +1,11 @@
 import { memo, useContext } from 'react';
-import { NodeResizer, NodeToolbar, Position, type NodeProps } from '@xyflow/react';
+import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
 import { Trash2 } from 'lucide-react';
 import { IconButton, Kbd } from '../../ui';
 import { keyText } from '../../keys/registry';
+import { ItemResizer } from './ItemHandles';
 import { itemKindTitle } from './kind-labels';
-import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
+import { isKnownItemKind, ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 
 const MIN_SIZE = { width: 120, height: 56 };
 
@@ -23,17 +24,17 @@ export function UnknownItemCard({ kind, zoneId }: { kind: string; zoneId: string
 /**
  * An item of a kind this app doesn't know, such as a newer app's: a plain card naming the kind. It moves, resizes and
  * deletes like any item (for good: this version can't make one again), but nothing edits it, so its data stays as the
- * newer app left it.
+ * newer app left it. A whiteboard's object is drawn so too, for now; its delete can be undone, as the app knows the kind.
  */
 export const UnknownItemNode = memo(function UnknownItemNode({ data, selected: picked, dragging }: NodeProps<ItemNodeType>) {
   const selected = useOnlySelected(picked);
   const { update, remove } = useContext(ItemActionsContext);
   const { item } = data;
-  // This version can't make one again, so undo can't bring it back.
-  const deleteLabel = `Delete ${itemKindTitle(item.kind).toLowerCase()}: this version can't undo it`;
+  // This version can't make one of a kind it doesn't know again, so undo can't bring it back.
+  const deleteLabel = `Delete ${itemKindTitle(item.kind).toLowerCase()}${isKnownItemKind(item.kind) ? '' : ": this version can't undo it"}`;
   return (
     <>
-      <NodeResizer
+      <ItemResizer
         isVisible={selected}
         color="var(--sticky-resizer)"
         minWidth={MIN_SIZE.width}

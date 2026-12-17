@@ -424,3 +424,16 @@ export function insertFlowBoard(db: DatabaseSync, id = 'fb', name = 'Intake'): s
   ).run(id, name);
   return id;
 }
+
+/** A model as Codex's own cache lists it, with the reasoning levels it takes. */
+export function codexModel(slug: string, levels: string[], fields: Record<string, unknown> = {}): Record<string, unknown> {
+  return { slug, visibility: 'list', priority: 1, supported_reasoning_levels: levels.map((effort) => ({ effort, description: effort })), ...fields };
+}
+
+/** Writes Codex's cache of its models in the temp home `home`: text as it is, anything else as JSON. Returns its path. */
+export function writeCodexModels(home: string, content: unknown): string {
+  const file = join(home, '.codex', 'models_cache.json');
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
+  return file;
+}

@@ -3,7 +3,7 @@ import { isOpenPullRequest } from '@agent-board/daemon/gate-rules';
 import { ago } from '@agent-board/daemon/text-words';
 import { planTitle } from './claude-plan';
 
-/** Longest tool summary shown; the full input is in the agent's terminal. */
+/** Longest tool summary shown. */
 const MAX_SUMMARY_LENGTH = 300;
 
 /** An agent in the needs-you inbox, and why it is there. */
@@ -191,6 +191,15 @@ export function heldPrompts(agent: Agent): PermissionPrompt[] {
 }
 
 /**
+ * Whether a prompt waits for the user on the board alone: its harness's terminal shows no prompt until the user answers
+ * here or asks to answer there. It has no countdown.
+ */
+export const waitsOnBoard = (prompt: PermissionPrompt): boolean => prompt.untilAnswered === true && prompt.heldUntil !== null;
+
+/** What a tile and a terminal say of an agent one of whose prompts waits on the board alone (`waitsOnBoard`). */
+export const WAITS_IN_NEEDS_YOU = 'for your answer in Needs you';
+
+/**
  * Whether the inbox's row for the agent shows a time that moves on: a held prompt's countdown, a wait's "since", a
  * flag's age, or how long a remove ask still waits (one no call waits on too, though the agent isn't waiting for it).
  */
@@ -232,17 +241,23 @@ export function askAnsweredElsewhere(ask: Pick<AgentAsk, 'card' | 'questions'>):
   return undefined;
 }
 
-/** What a permission prompt asks to do, in a line: a shell call's command, a file tool's path, or else its input. */
+/**
+ * What a permission prompt asks to do, in a line's worth, for a place that offers no Allow (a notification, a tile): a
+ * shell call's command, a file tool's path, or else its input. Beside an Allow, `permissionSentence` has all of it.
+ */
 export function toolSummary(prompt: PermissionPrompt): string {
-  const input = prompt.toolInput;
-  let summary: string;
-  if (prompt.questions !== null) summary = questionsLine(prompt.questions);
-  else if (prompt.plan !== null) summary = planTitle(prompt.plan);
-  else if (input === null || input === undefined) summary = '';
-  else if (typeof input === 'object' && 'command' in input && typeof input.command === 'string') summary = input.command;
-  else if (typeof input === 'object' && 'file_path' in input && typeof input.file_path === 'string') summary = input.file_path;
-  else summary = JSON.stringify(input);
+  const summary = shortInput(prompt);
   return summary.length <= MAX_SUMMARY_LENGTH ? summary : `${summary.slice(0, MAX_SUMMARY_LENGTH - 1)}…`;
+}
+
+function shortInput(prompt: PermissionPrompt): string {
+  const input = prompt.toolInput;
+  if (prompt.questions !== null) return questionsLine(prompt.questions);
+  if (prompt.plan !== null) return planTitle(prompt.plan);
+  if (input === null || input === undefined) return '';
+  if (typeof input === 'object' && 'command' in input && typeof input.command === 'string') return input.command;
+  if (typeof input === 'object' && 'file_path' in input && typeof input.file_path === 'string') return input.file_path;
+  return JSON.stringify(input);
 }
 
 /** A question tool's questions in a line: each question with its options after it, "Which cache? (Redis · In memory)". */
@@ -253,10 +268,12 @@ function questionsLine(questions: readonly PromptQuestion[]): string {
 /**
  * A held permission prompt's one timer line in the Simplified list: how long it has before the agent asks in its own
  * window instead, or that it does now, or, where the harness asks in its terminal while the hold lasts, that it asks
- * there too. It says no seconds countdown but the last minute's.
+ * there too, or, where the hold lasts until the answer, that only the board asks. It says no seconds countdown but the
+ * last minute's.
  */
 export function permissionWaitLine(prompt: PermissionPrompt, agentName: string, now: number): string {
   if (prompt.asksInTerminal) return 'Its terminal asks too.';
+  if (waitsOnBoard(prompt)) return 'It waits here for your answer. Its terminal shows no prompt.';
   const seconds = secondsLeft(prompt, now);
   if (seconds <= 0) return `It waits for you in ${agentName}.`;
   const minutes = Math.ceil(seconds / 60);

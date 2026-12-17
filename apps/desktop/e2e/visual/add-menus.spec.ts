@@ -1,7 +1,7 @@
 import { launch } from '../agent-helpers.ts';
 import { removeDataDir, tempDataDir, test } from '../launch.ts';
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, needsBaselines } from './shared.ts';
+import { SHOT, THEMES, needsBaselines } from './shared.ts';
 import { expect } from '@playwright/test';
 
 test.use({ viewport: null });
@@ -32,6 +32,34 @@ for (const { design, opener, shot, narrow } of DESIGNS) {
         await settle(window);
         await expect.soft(window).toHaveScreenshot(`${shot}${suffix}.png`, { ...SHOT, clip: { x: 0, y: 0, width, height: 300 } });
         await restorePointer();
+      } finally {
+        await app.close();
+        await removeDataDir(dataDir);
+      }
+    });
+  }
+}
+
+// A tool's tooltip, reached from the keyboard: the only place on the toolbar that shows the tool's key.
+for (const design of ['classic', 'simplified'] as const) {
+  for (const { theme, suffix } of THEMES) {
+    test(`a tool's tooltip names it and its key, ${design}, ${theme}`, async () => {
+      const shot = `tool-tooltip-${design}${suffix}`;
+      needsBaselines(shot);
+      const dataDir = tempDataDir();
+      const { app, window } = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { design });
+      try {
+        await window.setViewportSize(VIEWPORT);
+        await window.emulateMedia({ colorScheme: theme });
+        await pinFonts(window);
+        await ignorePointer(window);
+        const toolbar = window.getByRole('toolbar', { name: 'Create' });
+        await toolbar.getByRole('button', { name: 'Box select' }).focus();
+        await window.keyboard.press('Tab');
+        await expect(toolbar.getByRole('button', { name: 'Hand' })).toBeFocused();
+        await expect(window.getByRole('tooltip')).toContainText('Hand');
+        await settle(window);
+        await expect.soft(window).toHaveScreenshot(`${shot}.png`, { ...SHOT, clip: { x: 0, y: 0, width: VIEWPORT.width, height: 160 } });
       } finally {
         await app.close();
         await removeDataDir(dataDir);

@@ -20,6 +20,8 @@ interface PopoverProps {
   onPointerDownOutside?(event: Event): void;
   /** Hears a press or a focus outside it, which closes it, before it closes: `preventDefault()` keeps it open. */
   onInteractOutside?(event: Event): void;
+  /** As it opens and focuses its first control: `preventDefault()` leaves focus to what it shows. */
+  onOpenAutoFocus?(event: Event): void;
   /** As it closes and gives focus back to its button: `preventDefault()` keeps focus where it went instead. */
   onCloseAutoFocus?(event: Event): void;
   /** Hears Esc before it closes: `preventDefault()` keeps it open, for a field inside that takes Esc itself. */
@@ -40,6 +42,7 @@ export function Popover({
   className,
   onPointerDownOutside,
   onInteractOutside,
+  onOpenAutoFocus,
   onCloseAutoFocus,
   onEscapeKeyDown,
   ...rest
@@ -57,6 +60,7 @@ export function Popover({
           onKeyDown={(event) => event.stopPropagation()}
           onPointerDownOutside={onPointerDownOutside}
           onInteractOutside={onInteractOutside}
+          onOpenAutoFocus={onOpenAutoFocus}
           onCloseAutoFocus={onCloseAutoFocus}
           onEscapeKeyDown={onEscapeKeyDown}
         >

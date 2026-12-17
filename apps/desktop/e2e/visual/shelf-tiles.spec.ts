@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { GLANCE_STATES } from '../../src/renderer/src/board/glance-tile.ts';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, expectCaptainClear, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
+import { SHOT, expectAgeWhole, expectCaptainClear, expectControlsClear, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -88,13 +88,11 @@ for (const { theme, suffix } of THEMES) {
       expect(await line.evaluate((each) => ({ length: each.textContent!.length, over: each.hasAttribute('data-over'), spills: each.scrollHeight - each.clientHeight <= 2 }))).toEqual({ length: 120, over: false, spills: true });
       await expect(long.getByTestId('tile-band').getByTestId('tile-pr')).toBeVisible();
       await expect.soft(long).toHaveScreenshot(`shelf-tile-long${suffix}.png`, SHOT);
-      // The fullest band: a ticket, a PR, a repo and a schedule, its reviewer's mark in the head. Its times shorten with an ellipsis, inside the band.
+      await expectAgeWhole(long);
+      // The fullest band: a ticket, a PR, a repo and a schedule, its reviewer's mark in the head. Its chips and its next run give way, and its age stays whole.
       const full = window.getByTestId('shelf-tile-scheduled-full');
-      const times = await full.getByTestId('tile-band').evaluate((band) => {
-        const age = band.querySelector<HTMLElement>('[data-testid="tile-times"]')!;
-        return { inside: age.getBoundingClientRect().right <= band.getBoundingClientRect().right + 0.5, ellipsis: getComputedStyle(age).textOverflow, text: age.textContent };
-      });
-      expect(times).toMatchObject({ inside: true, ellipsis: 'ellipsis', text: expect.stringContaining('next run') });
+      await expect(full.getByTestId('tile-times')).toContainText('next run');
+      await expectAgeWhole(full);
       // At rest its action, hidden, stands out of the band's way, and all the band shows ends inside it.
       expect(await full.getByTestId('tile-band').evaluate(inside)).toBe(true);
       await expect.soft(full).toHaveScreenshot(`shelf-tile-scheduled-full${suffix}.png`, SHOT);
@@ -108,6 +106,7 @@ for (const { theme, suffix } of THEMES) {
         await tile.scrollIntoViewIfNeeded();
         await tile.getByTestId('tile-band').hover();
         await expect(tile.getByTestId('tile-controls')).toHaveCSS('opacity', '1');
+        await expectControlsClear(tile);
         // Its action keeps its own room in the band: nothing shown there runs under it.
         expect(await tile.getByTestId('tile-band').evaluate(clearOfAction)).toBe(true);
         await expect.soft(tile).toHaveScreenshot(`shelf-tile-${state}-hover${suffix}.png`, SHOT);
@@ -116,6 +115,7 @@ for (const { theme, suffix } of THEMES) {
       await full.scrollIntoViewIfNeeded();
       await full.getByTestId('tile-band').hover();
       await expect(full.getByTestId('tile-controls')).toHaveCSS('opacity', '1');
+      await expectControlsClear(full);
       expect(await full.getByTestId('tile-band').evaluate(clearOfAction)).toBe(true);
       await window.evaluate(() => {
         localStorage.setItem('agent-board.character-style', 'off');

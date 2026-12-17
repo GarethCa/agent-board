@@ -10,27 +10,27 @@ import { ItemActionsContext, isItemNode, useOnlySelected, type ItemNodeType } fr
 import { ListCardToolbar, useFullKey, why } from './ListCardNodeParts';
 import { FullScreen } from './FullScreen';
 import { SimulatorCardView, SimulatorPillView, SimulatorWell, type SimulatorCardActions } from './SimulatorCard';
-import { simulatorData, simulatorFace, simulatorItemData, simulatorsElsewhere, simulatorTile, wantsScreen, type SimulatorTileState } from './simulator-tile';
-import { useOnScreen, useSimulators } from './use-simulators';
+import { afterAsk, hasDeviceOn, simulatorData, simulatorFace, simulatorItemData, simulatorsElsewhere, simulatorTile, wantsScreen } from './simulator-tile';
+import { createScreenAsks, useOnScreen, useSimulators } from './use-simulators';
 import { usePhone } from './use-phone';
 
 /**
  * Holds the device's screen while `wanted` (see `wantsScreen`), letting it go otherwise: the daemon streams a screen only
- * while some tile holds it. `tries` asks again, after a screen that couldn't be shown. Each ask and release waits for the
- * one before: the daemon lists the device before it holds, so a release sent meanwhile would find nothing to let go,
- * and the hold that came after would keep the screen streaming with no tile showing it.
+ * while some tile holds it. `tries` asks again, after a screen that couldn't be shown. Returns whether the latest ask
+ * failed, until the next one or until the screen isn't wanted.
  */
-function useScreenWant(udid: string, holder: string, wanted: boolean, tries: number): void {
-  const calls = useRef<Promise<unknown>>(Promise.resolve());
+function useScreenWant(udid: string, holder: string, wanted: boolean, tries: number): boolean {
+  const [ask] = useState(createScreenAsks);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!wanted || udid === '') return;
-    const { simulators } = window.agentBoard;
-    const next = (call: () => Promise<unknown>) => {
-      calls.current = calls.current.then(call).catch(() => {});
+    const letGo = ask(udid, holder, () => setFailed(true));
+    return () => {
+      letGo();
+      setFailed(false);
     };
-    next(() => simulators.stream(udid, holder));
-    return () => next(() => simulators.release(udid, holder));
-  }, [udid, holder, wanted, tries]);
+  }, [ask, udid, holder, wanted, tries]);
+  return failed;
 }
 
 /** The devices the board's other simulator tiles show, kept as one string so the board's other changes don't redraw it. */
@@ -38,8 +38,6 @@ function useTaken(id: string): readonly string[] {
   const taken = useStore((store) => simulatorsElsewhere(store.nodes.filter(isItemNode).map((node) => node.data.item), id).join('\n'));
   return useMemo(() => (taken === '' ? [] : taken.split('\n')), [taken]);
 }
-
-const booted = (state: SimulatorTileState) => state.kind === 'starting' || state.kind === 'live' || state.kind === 'broken';
 
 const nodeElement = (nodeId: string) => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`);
 
@@ -59,15 +57,15 @@ export const SimulatorNode = memo(function SimulatorNode({ id: nodeId, data, sel
   const folded = item.data.folded === true;
   const simulators = useSimulators();
   const taken = useTaken(item.id);
-  const state = simulatorTile({ simulators, udid, taken });
+  const heard = simulatorTile({ simulators, udid, taken });
   const devices = simulators?.devices ?? [];
 
   const element = useRef<HTMLDivElement>(null);
   const onScreen = useOnScreen(element);
   const [full, setFull] = useState(false);
   const [tries, setTries] = useState(0);
-  const wanted = wantsScreen(state, { onScreen, folded, full });
-  useScreenWant(udid, item.id, wanted, tries);
+  const wanted = wantsScreen(heard, { onScreen, folded, full });
+  const state = afterAsk(heard, useScreenWant(udid, item.id, wanted, tries));
 
   const openFull = useCallback(() => setFull(true), []);
   useFullKey(selected, full, openFull);
@@ -103,9 +101,10 @@ export const SimulatorNode = memo(function SimulatorNode({ id: nodeId, data, sel
         if (device.udid !== udid) show(device);
         window.agentBoard.simulators.boot(device.udid).catch(failed(`boot ${device.name}`));
       },
-      // Lets the screen go and asks again. The stream host starts afresh only once no tile holds any device's screen, so
-      // while another device's tile streams, a screen that couldn't start stays so.
       retry: () => setTries((count) => count + 1),
+      tryLive: async () => {
+        await window.agentBoard.simulators.tryLive(udid).catch(failed('try its live screen'));
+      },
     }),
     [devices, failed, show, taken, udid],
   );
@@ -137,7 +136,7 @@ export const SimulatorNode = memo(function SimulatorNode({ id: nodeId, data, sel
       {
         label: 'Shut down',
         icon: <Power />,
-        disabled: !booted(state),
+        disabled: !hasDeviceOn(state),
         onSelect: () => void window.agentBoard.simulators.shutdown(udid).catch(failed(`shut down ${name}`)),
       },
       {

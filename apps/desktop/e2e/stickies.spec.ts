@@ -99,7 +99,7 @@ test('makes a sticky note, types and recolours it, moves it into a zone that the
     await expect.poll(async () => (await stored(dataDir)).zones[0]!.x).not.toBe(zoneXBefore);
 
     // Backspace with the zone selected deletes nothing: not the zone, and not the note inside it.
-    await window.getByTestId('zone-tab').click();
+    await window.getByTestId('zone-tab').click({ position: { x: 12, y: 12 } });
     await expect(window.locator('.react-flow__node.selected').getByTestId('zone')).toHaveCount(1);
     await window.keyboard.press('Backspace');
     await expect(zone).toHaveCount(1);

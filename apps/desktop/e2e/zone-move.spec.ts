@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { TODO_PILL_SIZE } from '@agent-board/daemon/protocol';
 import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testing';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -241,9 +242,223 @@ test('a repo zone drags by its header with an expanded tile in it, which moves w
   }
 });
 
+test("a zone's tab shows only New agent and ⋯ at rest, and its tools on hover, keyboard focus and selection, with nothing on it moving", async () => {
+  const dataDir = tempDataDir();
+  const { app, window: page } = await launch(dataDir, SHELL_ENV);
+  try {
+    await addEmptyZone(page, 'Quiet');
+    const zone = zoneNamed(page, 'Quiet');
+    await page.getByRole('button', { name: 'Fit View' }).click();
+    await page.getByRole('button', { name: 'Zoom Out' }).click();
+    await settledBox(zone);
+    const tab = zone.getByTestId('zone-tab');
+    const tools = tab.locator('.zone-tab-tools');
+    const options = tab.getByRole('button', { name: 'Zone options' });
+    const rest = async () => {
+      await page.locator('.react-flow__pane').click({ position: { x: 20, y: 300 } });
+      await expect.poll(() => isSelected(zone)).toBe(false);
+      await expect(tools).toHaveCSS('opacity', '0');
+    };
+
+    await rest();
+    await expect(tab.locator('[data-fold]:not(.zone-tab-tools *)')).toHaveCount(1);
+    await expect(tools.getByRole('button', { name: 'New shell in zone' })).toHaveCount(1);
+    // Where the tab starts, and where ⋯ and a tool sit: the tab itself only widens, round the tools.
+    const shell = tools.getByRole('button', { name: 'New shell in zone' });
+    const places = async () => {
+      const { x, y, height } = await settledBox(tab);
+      return [{ x, y, height }, await settledBox(options), await settledBox(shell)];
+    };
+    const atRest = await places();
+    const shows = async () => {
+      await expect(tools).toHaveCSS('opacity', '1');
+      expect(await places()).toEqual(atRest);
+      const [tabBox, toolsBox] = [await settledBox(tab), await settledBox(tools)];
+      expect(tabBox.x + tabBox.width, 'the tab reaches round its tools').toBeGreaterThan(toolsBox.x + toolsBox.width);
+    };
+
+    await tab.locator('.zone-tab-name').hover();
+    await shows();
+
+    await rest();
+    await options.focus();
+    await page.keyboard.press('Tab');
+    await expect(tools.getByRole('button', { name: 'New shell in zone' })).toBeFocused();
+    await shows();
+
+    await rest();
+    await tab.locator('.zone-tab-name').click();
+    await expect.poll(() => isSelected(zone)).toBe(true);
+    await page.mouse.move(20, 300);
+    await shows();
+
+    // From rest, the pointer comes to where a tool sits, which shows it, and a press there works.
+    await rest();
+    const at = centreOf(await settledBox(shell));
+    await page.mouse.move(at.x, at.y);
+    await shows();
+    await page.mouse.click(at.x, at.y);
+    await expect(sessionWindow(page)).toHaveAttribute('data-state', 'attached');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test("a tile dragged to the top left of its zone leaves the tab's buttons free, and keeps the presses on its own header", async () => {
+  const dataDir = tempDataDir();
+  const { app, window: page } = await launch(dataDir, SHELL_ENV);
+  try {
+    await setClickOpens(page, 'Expand in place');
+    const zone = await zoneWithShellAndNote(page, 'Corner');
+    const shell = page.getByTestId('shell-tile');
+    const tab = zone.getByTestId('zone-tab');
+    const newAgent = tab.locator('[data-fold]:not(.zone-tab-tools *)').getByRole('button').first();
+    const options = tab.getByRole('button', { name: 'Zone options' });
+    const scale = await scaleOf(zone);
+
+    const from = (await firstShellPlace(page))!;
+    await dragFrom(page, shell, { x: -from.x, y: -from.y }, scale);
+    await expect.poll(async () => (await firstShellPlace(page))!.y).toBeLessThan(10);
+    const [zoneBox, tile, optionsBox] = [await settledBox(zone), await settledBox(shell), await settledBox(options)];
+    expect(tile.y, 'the tile lies under the lower half of the tab').toBeLessThan(optionsBox.y + optionsBox.height);
+    expect(tile.x + tile.width, 'and reaches past its buttons').toBeGreaterThan(optionsBox.x + optionsBox.width);
+
+    /** Whether a press on the lower part of `what`, the part inside the zone, lands on it. */
+    const lowerPartFree = (what: Locator) =>
+      what.evaluate((element) => {
+        const { x, width, bottom } = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(x + width / 2, bottom - 2));
+      });
+
+    // Just dropped, then selected, then with nothing selected: the buttons are over the tile each time.
+    const buttonsFree = async () => {
+      await expect.poll(() => lowerPartFree(newAgent)).toBe(true);
+      await expect.poll(() => lowerPartFree(options)).toBe(true);
+    };
+    await buttonsFree();
+    await page.mouse.click(tile.x + tile.width / 2, tile.y + tile.height - 8);
+    await expect.poll(() => isSelected(shell)).toBe(true);
+    await buttonsFree();
+    await page.locator('.react-flow__pane').click({ position: { x: 20, y: 300 } });
+    await expect.poll(() => isSelected(shell)).toBe(false);
+    await buttonsFree();
+
+    // The tab's tools, unseen at rest, take no press on the tile under them.
+    const tool = centreOf(await settledBox(tab.locator('.zone-tab-tools').getByRole('button', { name: 'New shell in zone' })));
+    expect(tool.x).toBeLessThan(tile.x + tile.width);
+    expect(await shell.evaluate((element, at) => element.closest('.react-flow__node')!.contains(document.elementFromPoint(at.x, at.y)), { x: tool.x, y: zoneBox.y + 8 * scale })).toBe(true);
+
+    // A real press there opens the zone's menu.
+    await page.mouse.click(optionsBox.x + optionsBox.width / 2, optionsBox.y + optionsBox.height - 2);
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+
+    // Expanded, the tile is over the tab, so its own header has every press on it.
+    await page.mouse.dblclick(tile.x + tile.width / 2, tile.y + tile.height - 8);
+    const head = page.getByTestId('expanded-tile').locator('.expanded-tile-head');
+    await settledBox(head);
+    const covered = await head.evaluate((element) => {
+      const { x, y, width } = element.getBoundingClientRect();
+      return [0.05, 0.2, 0.4, 0.6].filter((part) => !element.contains(document.elementFromPoint(x + width * part, y + 4)));
+    });
+    expect(covered).toEqual([]);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test("a selection's Ask Claude… button is over a zone's tab where they meet", async () => {
+  const dataDir = tempDataDir();
+  const { app, window: page } = await launch(dataDir, SHELL_ENV);
+  try {
+    const zone = await zoneWithShellAndNote(page, 'A crew with a name long enough to reach Ask Claude');
+    const shell = page.getByTestId('shell-tile');
+    const scale = await scaleOf(zone);
+    const from = (await firstShellPlace(page))!;
+    await dragFrom(page, shell, { x: 0, y: 20 - from.y }, scale);
+    await settledBox(shell);
+
+    await shell.click({ position: { x: 20, y: (await settledBox(shell)).height - 8 } });
+    await page.getByTestId('sticky').click({ modifiers: ['Shift'] });
+    const ask = page.getByTestId('selection-box').getByRole('button', { name: /Ask Claude…/ });
+    const at = centreOf(await settledBox(ask));
+    const tabUnder = await page.evaluate(({ x, y }) => document.elementsFromPoint(x, y).some((one) => one.closest('[data-testid="zone-tab"]') !== null), at);
+    expect(tabUnder, 'the tab lies where the button is').toBe(true);
+    expect(await ask.evaluate((element, { x, y }) => element.contains(document.elementFromPoint(x, y)), at)).toBe(true);
+
+    await page.mouse.click(at.x, at.y);
+    await expect(page.getByRole('dialog', { name: 'Ask Claude' })).toBeVisible();
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
 /** The right edge of everything on the zone's tab, the tab's own box too, on screen. */
 const tabRight = (zone: Locator) =>
   zone.getByTestId('zone-tab').evaluate((tab) => Math.max(...[tab, ...tab.querySelectorAll('*')].map((one) => one.getBoundingClientRect().right)));
+
+test("a zone's tab whose tools just fit folds some when a to-do badge or the rename field comes onto it, and shows them again after", async () => {
+  const dataDir = tempDataDir();
+  const { app, window: page } = await launch(dataDir, SHELL_ENV);
+  try {
+    await addEmptyZone(page, 'Quiet');
+    // The board's only zone, not found by its name: that is a field's value while it is renamed.
+    const zone = page.getByTestId('zone');
+    const tab = zone.getByTestId('zone-tab');
+    await resizeZone(page, 'Quiet', 900);
+    await expect(zone).toHaveAttribute('data-width', '900');
+    await tab.locator('.zone-tab-name').click();
+    await expect.poll(() => isSelected(zone)).toBe(true);
+    await expect(tab.locator('.zone-tab-tools')).toHaveCSS('opacity', '1');
+    const chips = tab.locator('[data-fold]');
+    const all = await chips.count();
+
+    // As narrow as still holds every tool, with the few pixels a chip needs to spare to come back.
+    const width = await tab.evaluate((tab) => {
+      const strip = tab.parentElement!;
+      return (tab as HTMLElement).offsetWidth + (900 - strip.clientWidth) + 6;
+    });
+    await resizeZone(page, 'Quiet', width);
+    await expect(zone).toHaveAttribute('data-width', String(width));
+    await page.getByRole('button', { name: 'Fit View' }).click();
+    const fits = async () => {
+      const box = await settledBox(zone);
+      await expect.poll(() => tabRight(zone)).toBeLessThanOrEqual(box.x + box.width + 0.5);
+    };
+    await expect(chips).toHaveCount(all);
+    await fits();
+
+    await tab.locator('.zone-tab-name').dblclick();
+    await expect(tab.getByTestId('rename-field')).toBeVisible();
+    await expect.poll(() => chips.count()).toBeLessThan(all);
+    await fits();
+    await page.keyboard.press('Escape');
+    await expect(chips).toHaveCount(all);
+
+    const todo = await page.evaluate(async (size) => {
+      const zoneId = (await window.agentBoard.zones.list())[0]!.id;
+      const by = { kind: 'user' as const };
+      const line = { id: 't1', text: 'A line', by, at: new Date().toISOString(), done: null };
+      return (await window.agentBoard.items.create({ kind: 'todo', zoneId, x: 24, y: 60, ...size, data: { owner: by, folded: true, lines: [line] } } as never)).id;
+    }, TODO_PILL_SIZE);
+    await expect(tab.getByTestId('zone-todo-badge')).toBeVisible();
+    await expect.poll(() => chips.count()).toBeLessThan(all);
+    await expect(zone).toHaveAttribute('data-width', String(width));
+    await expect.poll(() => isSelected(zone)).toBe(true);
+    await fits();
+
+    await page.evaluate((id) => window.agentBoard.items.delete(id), todo);
+    await expect(tab.getByTestId('zone-todo-badge')).toBeHidden();
+    await expect(chips).toHaveCount(all);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
 
 /** Checks the zone's tab ends inside it at this zoom, then one step in and two out, measured after each. */
 async function expectTabFits(page: Page, zone: Locator): Promise<void> {
@@ -260,7 +475,7 @@ const FOLDED_ENTRY: Record<string, RegExp> = {
   issue: /^Add issue…/,
   tracker: /^Issues from acme\//,
   bind: /^Bind…/,
-  'default-repo': /^monorepo/,
+  'default-repo': /^Change the default repo…/,
   shell: /^New shell/,
   agent: /^New agent/,
   'cancel-clone': /^Cancel clone/,

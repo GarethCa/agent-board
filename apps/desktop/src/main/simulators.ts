@@ -16,6 +16,7 @@ export function registerSimulatorIpc(daemon: DaemonLink): void {
   passthrough(daemon, SIMULATOR_IPC.list, 'simulators.list');
   passthrough(daemon, SIMULATOR_IPC.boot, 'simulators.boot', (udid: string) => ({ udid }));
   passthrough(daemon, SIMULATOR_IPC.shutdown, 'simulators.shutdown', (udid: string) => ({ udid }));
+  passthrough(daemon, SIMULATOR_IPC.tryLive, 'simulators.tryLive', (udid: string) => ({ udid }));
   // The daemon checks the input; the renderer never opens the stream host's socket itself.
   passthrough(daemon, SIMULATOR_IPC.input, 'simulators.input', (udid: string, input: SimulatorInput) => ({ udid, input }));
   passthrough(daemon, SIMULATOR_IPC.screenshot, 'simulators.screenshot', (udid: string) => ({ udid }));

@@ -1,5 +1,5 @@
 import { memo, useContext, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { NodeResizer, useReactFlow, type NodeProps } from '@xyflow/react';
+import { useReactFlow, type NodeProps } from '@xyflow/react';
 import {
   MAX_TEXT_LENGTH,
   TEXT_ALIGNS,
@@ -9,7 +9,8 @@ import {
   type TextSize,
 } from '@agent-board/daemon/protocol';
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Trash2 } from 'lucide-react';
-import { BarButton, BarRow, BarSeparator, FontSizeControl, ItemStyleBar, SlotSwatches } from './ItemStyleBar';
+import { ItemResizer } from './ItemHandles';
+import { BarButton, BarGroup, BarRow, BarSeparator, CompactBarContext, FontSizeControl, ItemStyleBar, SlotSwatches } from './ItemStyleBar';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 import { clampTextHeight, resizedText, textItemSize } from './text-layout';
 import { clampFontSize, fixedColor, inSlot, textData, textMetrics } from './text-style';
@@ -88,6 +89,7 @@ export function DeleteButton({ onClick }: { onClick: () => void }) {
  */
 export const TextNode = memo(function TextNode({ id, data, selected, dragging, width }: NodeProps<ItemNodeType>) {
   const alone = useOnlySelected(selected);
+  const compact = useContext(CompactBarContext);
   const { update, remove } = useContext(ItemActionsContext);
   const { updateNode } = useReactFlow<ItemNodeType>();
   const { item } = data;
@@ -126,6 +128,54 @@ export const TextNode = memo(function TextNode({ id, data, selected, dragging, w
 
   const finish = () => (draft.trim() === '' ? remove(item.id, { abandoned: true }) : finishEditing());
 
+  // The bar's choices, laid out in rows or, where there is little room, in cards.
+  const words = (
+    <>
+      {TEXT_SIZES.map((option) => (
+        <BarButton
+          key={option}
+          name={SIZE_LABELS[option]}
+          pressed={style.fontSize === TEXT_PRESET_FONT_SIZES[option]}
+          // A heading comes bold and body text plain, as in a document; bold is then the user's to toggle.
+          onClick={() => restyle({ size: option, fontSize: TEXT_PRESET_FONT_SIZES[option], bold: option !== 'body' })}
+        >
+          {SIZE_SHORT[option]}
+        </BarButton>
+      ))}
+      <BarSeparator />
+      <FontSizeControl px={style.fontSize} onChange={(fontSize) => restyle({ fontSize })} />
+      <BarSeparator />
+      <BarButton name="Bold" pressed={style.bold} onClick={() => restyle({ bold: !style.bold })}>
+        <Bold />
+      </BarButton>
+      <BarButton name="Italic" pressed={style.italic} onClick={() => restyle({ italic: !style.italic })}>
+        <Italic />
+      </BarButton>
+      <BarSeparator />
+      {TEXT_ALIGNS.map((align) => (
+        <BarButton
+          key={align}
+          name={`Align ${align}`}
+          pressed={style.align === align}
+          onClick={() => restyle({ align })}
+        >
+          {ALIGN_ICONS[align]}
+        </BarButton>
+      ))}
+    </>
+  );
+  const colours = (
+    <>
+      <SlotSwatches
+        label="Text"
+        slot={style.colorSlot}
+        color={style.color}
+        onPick={(slot) => restyle(inSlot('color', slot))}
+        onFixed={(hex) => restyle(fixedColor('color', hex))}
+      />
+    </>
+  );
+
   return (
     <div
       className="text-item"
@@ -145,7 +195,7 @@ export const TextNode = memo(function TextNode({ id, data, selected, dragging, w
       }}
     >
       {alone && !editing && (
-        <NodeResizer
+        <ItemResizer
           color="var(--item-handle)"
           handleClassName="item-resize-handle nokey"
           lineClassName="item-resize-line"
@@ -183,50 +233,27 @@ export const TextNode = memo(function TextNode({ id, data, selected, dragging, w
         />
       )}
       <ItemStyleBar label="Text style" visible={alone && !dragging}>
-        <BarRow>
-          {TEXT_SIZES.map((option) => (
-            <BarButton
-              key={option}
-              name={SIZE_LABELS[option]}
-              pressed={style.fontSize === TEXT_PRESET_FONT_SIZES[option]}
-              // A heading comes bold and body text plain, as in a document; bold is then the user's to toggle.
-              onClick={() => restyle({ size: option, fontSize: TEXT_PRESET_FONT_SIZES[option], bold: option !== 'body' })}
-            >
-              {SIZE_SHORT[option]}
-            </BarButton>
-          ))}
-          <BarSeparator />
-          <FontSizeControl px={style.fontSize} onChange={(fontSize) => restyle({ fontSize })} />
-          <BarSeparator />
-          <BarButton name="Bold" pressed={style.bold} onClick={() => restyle({ bold: !style.bold })}>
-            <Bold />
-          </BarButton>
-          <BarButton name="Italic" pressed={style.italic} onClick={() => restyle({ italic: !style.italic })}>
-            <Italic />
-          </BarButton>
-          <BarSeparator />
-          {TEXT_ALIGNS.map((align) => (
-            <BarButton
-              key={align}
-              name={`Align ${align}`}
-              pressed={style.align === align}
-              onClick={() => restyle({ align })}
-            >
-              {ALIGN_ICONS[align]}
-            </BarButton>
-          ))}
-          <BarSeparator />
-          <DeleteButton onClick={() => remove(item.id)} />
-        </BarRow>
-        <BarRow>
-          <SlotSwatches
-            label="Text"
-            slot={style.colorSlot}
-            color={style.color}
-            onPick={(slot) => restyle(inSlot('color', slot))}
-            onFixed={(hex) => restyle(fixedColor('color', hex))}
-          />
-        </BarRow>
+        {compact ? (
+          <BarRow>
+            <BarGroup label="Text">
+              <BarRow>{words}</BarRow>
+            </BarGroup>
+            <BarGroup label="Colour">
+              <BarRow>{colours}</BarRow>
+            </BarGroup>
+            <BarSeparator />
+            <DeleteButton onClick={() => remove(item.id)} />
+          </BarRow>
+        ) : (
+          <>
+            <BarRow>
+              {words}
+              <BarSeparator />
+              <DeleteButton onClick={() => remove(item.id)} />
+            </BarRow>
+            <BarRow>{colours}</BarRow>
+          </>
+        )}
       </ItemStyleBar>
       {editing ? (
         <textarea

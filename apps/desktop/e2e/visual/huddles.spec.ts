@@ -88,6 +88,8 @@ for (const { design, prefix, tileDesign } of TILE_SHOTS) {
         const asks = needsYou.getByText(/Retry the flaky check for two minutes or five\?/);
         await expect(asks).toBeVisible();
         if (classic) {
+          // The word saying who needs you is whole: its age gives way first.
+          expect(await needsYou.locator('.hybrid-tile-word').evaluate((word) => word.scrollWidth <= word.clientWidth)).toBe(true);
           const line = (await asks.boundingBox())!;
           const mark = (await needsYou.getByTestId('tile-mark').boundingBox())!;
           const act = (await needsYou.getByTestId('tile-act').boundingBox())!;
@@ -196,6 +198,9 @@ for (const { theme, suffix } of THEMES) {
       await expect(tab(wide, 'huddle-you-review').getByTestId('agent-popup-tab-more')).toBeVisible();
       await expect(tab(wide, 'huddle-you')).toHaveAttribute('data-from', 'true');
       await expect(tab(wide, 'huddle-you-build')).toHaveAttribute('data-ask', 'true');
+      // Every label on one line, the Board's with no character beside it too.
+      const middles = await wide.locator('.session-tab-label').evaluateAll((labels) => labels.map((label) => label.getBoundingClientRect()).map(({ top, height }) => top + height / 2));
+      expect(Math.max(...middles) - Math.min(...middles)).toBeLessThan(0.75);
       await expect(wide.getByTestId('agent-popup-more')).toHaveCount(0);
       // Folded from the right: the Board, the tab that's on and the amber one stay, and none is clipped.
       await expect(narrow.getByTestId('agent-popup-more')).toHaveText(/^\+\d/);

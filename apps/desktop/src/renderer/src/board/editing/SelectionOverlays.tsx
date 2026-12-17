@@ -1,7 +1,8 @@
-import { memo, type CSSProperties } from 'react';
+import { memo, type CSSProperties, type ReactNode } from 'react';
 import { Sparkles } from 'lucide-react';
-import { useStore, useStoreApi, ViewportPortal, type ReactFlowState } from '@xyflow/react';
+import { useStore, useStoreApi, type ReactFlowState } from '@xyflow/react';
 import type { BoardItemKind } from '@agent-board/daemon/protocol';
+import { CanvasLayer } from '../items/CanvasLayer';
 import { boundsOnBoard, isItemNode, isKnownItemKind, ITEM_NODE_PREFIX } from '../items/items';
 import { SelectionRotateHandle } from '../items/Rotatable';
 import { AGENT_NODE_PREFIX, EXTERNAL_NODE_PREFIX, SHELL_NODE_PREFIX } from '../tiles';
@@ -12,7 +13,7 @@ import { keyText } from '../../keys/registry';
 import { Kbd } from '../../ui';
 
 /** What the selection box calls each kind of object, one and many. */
-const NAMES: Record<BoardItemKind | 'item' | 'zone' | 'agent' | 'shell' | 'external', [string, string]> = {
+const NAMES: Record<BoardItemKind | 'item' | 'zone' | 'agent' | 'shell' | 'external' | 'line' | 'pen' | 'section' | 'chip' | 'block', [string, string]> = {
   sticky: ['note', 'notes'],
   text: ['text', 'texts'],
   shape: ['shape', 'shapes'],
@@ -29,6 +30,7 @@ const NAMES: Record<BoardItemKind | 'item' | 'zone' | 'agent' | 'shell' | 'exter
   crew: ['crew card', 'crew cards'],
   stages: ['stage board', 'stage boards'],
   'done-line': ['Done line', 'Done lines'],
+  whiteboard: ['whiteboard', 'whiteboards'],
   clock: ['clock', 'clocks'],
   zone: ['zone', 'zones'],
   agent: ['agent', 'agents'],
@@ -36,10 +38,17 @@ const NAMES: Record<BoardItemKind | 'item' | 'zone' | 'agent' | 'shell' | 'exter
   external: ['session', 'sessions'],
   // An item of a kind this app doesn't know.
   item: ['item', 'items'],
+  // What only a whiteboard has, or only its selection counts.
+  line: ['line', 'lines'],
+  pen: ['pen stroke', 'pen strokes'],
+  section: ['section', 'sections'],
+  chip: ['agent chip', 'agent chips'],
+  block: ['block', 'blocks'],
 };
+export type SelectedKind = keyof typeof NAMES;
 
 /** The kind of object a node is, by its id and type. */
-export function kindOf(id: string, type: string | undefined): keyof typeof NAMES | undefined {
+export function kindOf(id: string, type: string | undefined): SelectedKind | undefined {
   if (type === 'zone') return 'zone';
   if (id.startsWith(ITEM_NODE_PREFIX)) {
     const kind = type?.slice(ITEM_NODE_PREFIX.length) ?? '';
@@ -52,8 +61,8 @@ export function kindOf(id: string, type: string | undefined): keyof typeof NAMES
 }
 
 /** "4 selected · 3 notes, 1 agent". */
-export function selectionLabel(kinds: readonly (keyof typeof NAMES)[]): string {
-  const counts = new Map<keyof typeof NAMES, number>();
+export function selectionLabel(kinds: readonly SelectedKind[]): string {
+  const counts = new Map<SelectedKind, number>();
   for (const kind of kinds) counts.set(kind, (counts.get(kind) ?? 0) + 1);
   const parts = [...counts].map(([kind, count]) => `${count} ${NAMES[kind][count === 1 ? 0 : 1]}`);
   return `${kinds.length} selected · ${parts.join(', ')}`;
@@ -87,33 +96,48 @@ function selectedItems(state: ReactFlowState) {
     .map((node) => ({ id: node.data.item.id, rotation: node.data.item.rotation }));
 }
 
-/**
- * One box round a selection of several, labelled with what is in it (WbTools), with Ask Claude… beside the label (CM)
- * and a handle under it that turns each item in it about its own centre.
- */
-export const SelectionBox = memo(function SelectionBox({ onAsk }: { onAsk(): void }) {
-  const box = useStore(selectedBox, sameBox);
+/** A box round several selected things, keeping its lines and its label the same size at any zoom. */
+export function SelectionFrame({ box, label, actions, children }: { box: Rect; label: string; actions?: ReactNode; children?: ReactNode }) {
   const zoom = useStore((state) => state.transform[2]);
-  const store = useStoreApi();
-  if (box === undefined) return null;
   return (
-    <ViewportPortal>
+    <CanvasLayer>
       <div
         className="selection-box"
         data-testid="selection-box"
         style={{ '--box-x': `${box.x}px`, '--box-y': `${box.y}px`, '--box-width': `${box.width}px`, '--box-height': `${box.height}px`, '--zoom': zoom } as CSSProperties}
       >
         <span className="selection-box-head">
-          <span className="selection-box-label" data-testid="selection-label">{box.label}</span>
-          <button type="button" className="selection-box-ask nodrag nopan" onClick={onAsk}>
-            <Sparkles aria-hidden />
-            Ask Claude…
-            <Kbd>{keyText('make.askClaude')}</Kbd>
-          </button>
+          <span className="selection-box-label" data-testid="selection-label">{label}</span>
+          {actions}
         </span>
-        {box.rotatable && <SelectionRotateHandle items={() => selectedItems(store.getState())} />}
+        {children}
       </div>
-    </ViewportPortal>
+    </CanvasLayer>
+  );
+}
+
+/**
+ * One box round a selection of several, labelled with what is in it (WbTools), with Ask Claude… beside the label (CM)
+ * and a handle under it that turns each item in it about its own centre.
+ */
+export const SelectionBox = memo(function SelectionBox({ onAsk }: { onAsk(): void }) {
+  const box = useStore(selectedBox, sameBox);
+  const store = useStoreApi();
+  if (box === undefined) return null;
+  return (
+    <SelectionFrame
+      box={box}
+      label={box.label}
+      actions={
+        <button type="button" className="selection-box-ask nodrag nopan" onClick={onAsk}>
+          <Sparkles aria-hidden />
+          Ask Claude…
+          <Kbd>{keyText('make.askClaude')}</Kbd>
+        </button>
+      }
+    >
+      {box.rotatable && <SelectionRotateHandle items={() => selectedItems(store.getState())} />}
+    </SelectionFrame>
   );
 });
 
@@ -121,7 +145,7 @@ export const SelectionBox = memo(function SelectionBox({ onAsk }: { onAsk(): voi
 export function SnapGuides({ guides }: { guides: readonly Guide[] }) {
   if (guides.length === 0) return null;
   return (
-    <ViewportPortal>
+    <CanvasLayer>
       <svg className="snap-guides" data-testid="snap-guides" aria-hidden="true">
         {guides.map((guide) =>
           guide.axis === 'x' ? (
@@ -131,6 +155,6 @@ export function SnapGuides({ guides }: { guides: readonly Guide[] }) {
           ),
         )}
       </svg>
-    </ViewportPortal>
+    </CanvasLayer>
   );
 }

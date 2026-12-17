@@ -433,7 +433,8 @@ test("an expanded tile shows the shelves under Simplified: icons only when narro
     await tileRail(window).getByRole('button', { name: 'Show the shelves' }).click();
     await expect(tileShelves(window)).toBeVisible();
     await expect.poll(() => tileWidth(window)).toBe(200);
-    const head = await settledBox(expanded(window).locator('.expanded-tile-head'));
+    // By its empty space: the header's middle is whichever button falls there.
+    const head = await settledBox(expanded(window).locator('.session-window-head-fill'));
     await window.mouse.move(head.x + head.width / 2, head.y + head.height / 2);
     await window.mouse.down();
     await window.mouse.move(head.x + head.width / 2 + 40, head.y + head.height / 2 + 20, { steps: 6 });

@@ -247,6 +247,8 @@ for (const { theme, suffix } of THEMES) {
       const masks = [open.locator('.xterm-rows')];
       await pinRandomText(window);
       await pinChatTimes(window);
+      // Off the header, which shows the chat's Expand all while the pointer is on it.
+      await window.mouse.move(2, 2);
       let restorePointer = await ignorePointer(window);
       await settle(window);
       await expect.soft(open).toHaveScreenshot(`simplified-tabs${suffix}.png`, { ...SHOT, mask: masks });
@@ -256,6 +258,8 @@ for (const { theme, suffix } of THEMES) {
       // Each pane's tab shows its state: no bar above the tabs says it again.
       await expect(open.locator('.session-window-strip')).toHaveCount(0);
       await pinRandomText(window);
+      // Off the header, which shows the chat's Expand all while the pointer is on it.
+      await window.mouse.move(2, 2);
       restorePointer = await ignorePointer(window);
       await settle(window);
       await expect.soft(open).toHaveScreenshot(`simplified-tabs-split${suffix}.png`, { ...SHOT, mask: masks });
@@ -376,9 +380,9 @@ async function shootSimplifiedSessionWindow(scheme: 'light' | 'dark', appearance
     await expect(sessionWindow(window).getByTestId('chat-live')).toHaveAttribute('data-live', 'done');
     await pinRandomText(window);
     await pinChatTimes(window);
-    // Expand all and Collapse all always show by default, at the chat's top, not in the header.
-    await expect(sessionWindow(window).locator('.session-chat-top').getByRole('button', { name: 'Expand all' })).toBeVisible();
-    await expect(sessionWindow(window).locator('.session-window-head').getByRole('button', { name: 'Expand all' })).toHaveCount(0);
+    // Expand all always shows by default, in the header.
+    await expect(sessionWindow(window).locator('.session-window-head').getByRole('button', { name: 'Expand all' })).toBeVisible();
+    await window.mouse.move(2, 2);
     let restorePointer = await ignorePointer(window);
     await settle(window);
     await expect.soft(window.locator('body')).toHaveScreenshot(`${chatShot}.png`, SHOT);

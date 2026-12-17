@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { agents, launch, sessionWindow, spawnAgent, tile, tileAction, windowKey, zoneNamed } from './agent-helpers.ts';
+import { agents, launch, sessionWindow, spawnAgent, tile, tileAction, TURN_MS, windowKey, zoneNamed } from './agent-helpers.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings } from './settings-helpers.ts';
@@ -63,7 +63,7 @@ test("a double-click opens the agent's pop-up over the dimmed board; Esc, – an
     // Pinned expanded, a double-click on its header opens the pop-up too: the tile hands its session over, so it is
     // drawn once, and Esc gives the tile back, still pinned, where it was and at its size.
     const expanded = window.getByTestId('expanded-tile');
-    await tileAction(agentTile, 'Pin expanded', 'Arrange');
+    await tileAction(agentTile, 'Keep open', 'Arrange');
     await expect(expanded).toHaveAttribute('data-pinned', 'true');
     await expect.poll(async () => (await agents(window))[0]!.pinnedExpanded).toBe(true);
     const expandedNode = window.locator('.react-flow__node').filter({ has: expanded });
@@ -91,6 +91,55 @@ const start = (window: Page, params: { zoneId: string; prompt: string; huddleCha
     if (result.status !== 'started') throw new Error(result.message);
     return result.agent;
   }, params);
+
+test("split, the header's Expand all opens the calls of the chat on the side last used, and leaves the other's", async () => {
+  const { repo, env } = scratch('markdown');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
+  try {
+    await window.emulateMedia({ reducedMotion: 'reduce' });
+    const zone = await window.evaluate(async (path) => {
+      const result = await globalThis.window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
+      if (result.status !== 'added') throw new Error(result.message);
+      return result.zone;
+    }, repo);
+    const settings = await openSettings(window, 'board.tiles');
+    await settings.getByRole('group', { name: 'Huddles open as' }).getByRole('button', { name: 'Card' }).click();
+    await settings.close();
+    const chat = await start(window, { zoneId: zone.id, prompt: 'Find the TODOs', huddleChat: true });
+    const helper = await start(window, { zoneId: zone.id, prompt: 'Find the TODOs', huddle: chat.sessionId, role: 'implementer' });
+    await window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`).dblclick({ timeout: 30_000 });
+    const popup = window.getByTestId('agent-popup');
+    await popup.getByTestId('agent-popup-split').click();
+    await window.getByRole('menu').last().getByRole('menuitem').first().click();
+    const [left, right] = [popup.getByTestId('agent-popup-pane-left'), popup.getByTestId('agent-popup-pane-right')];
+    await expect(right).toBeVisible();
+    const head = popup.locator('.agent-popup-head');
+    await head.getByRole('group', { name: /^View/ }).getByRole('button', { name: 'Chat', exact: true }).click();
+    for (const side of [left, right]) {
+      await expect(side.getByTestId('chat-assistant').last()).toContainText('Found one TODO', { timeout: TURN_MS });
+      await expect(side.getByTestId('chat-tool')).toHaveCount(0);
+    }
+    const tab = (sessionId: string) => popup.getByTestId('agent-popup-tabs').locator(`[data-testid="session-tab"][data-tab="${sessionId}"]`).getByRole('tab');
+
+    await tab(helper.sessionId).click();
+    await expect(right).toHaveAttribute('data-focused', 'true');
+    await head.getByRole('button', { name: 'Expand all' }).click();
+    await expect(right.getByTestId('chat-tool')).toHaveCount(4);
+    await expect(left.getByTestId('chat-tool')).toHaveCount(0);
+    await expect(head.getByRole('button', { name: 'Collapse all' })).toHaveCount(1);
+
+    await tab(chat.sessionId).click();
+    await expect(left).toHaveAttribute('data-focused', 'true');
+    await expect(head.getByRole('button', { name: 'Collapse all' })).toHaveCount(0);
+    await head.getByRole('button', { name: 'Expand all' }).click();
+    await expect(left.getByTestId('chat-tool')).toHaveCount(4);
+    await expect(right.getByTestId('chat-tool')).toHaveCount(4);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
 
 test("a huddle's pop-up has one row of tabs, its Board, its chat and a tab for its helper from the start; its sidebar lists its views, a click opening one or going to its tab; a click, ⌃Tab, ⌘1–9 and ⌘[ move along it, a drag reorders it and the order stays", async () => {
   const { repo, env } = scratch('output');
@@ -128,7 +177,8 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and a tab for i
     await tab(helper.sessionId).getByRole('tab').click();
     await expect(popup.getByRole('button', { name: 'Close Build the watch settings' })).toHaveCount(0);
     await tab(chat.sessionId).getByRole('tab').click();
-    await expect(popup.getByTestId('agent-popup-tab-dot')).toHaveCount(2);
+    // An agent's status, and since when, is its tab's tooltip.
+    await expect(tab(helper.sessionId).getByRole('tab')).toHaveAttribute('title', /^Build the watch settings: .+ since \d\d:\d\d$/);
     await expect(popup.getByTestId('agent-popup-plus')).toBeVisible();
     // The tab that is on has its ⋯; one row of tabs, the session under it drawing no strip of its own: its one + is the
     // row's, and there is no Split.

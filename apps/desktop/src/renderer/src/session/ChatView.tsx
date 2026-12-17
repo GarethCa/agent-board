@@ -7,15 +7,22 @@ import { foldAgentMessages, senderLook, type SenderLook } from './agent-message'
 import { agentAtWork, chatItems, type RunsChoice } from './chat';
 import { holdAgentMessages, setIncludeAgents, useIncludeAgents } from './chat-filter';
 import { liveCallId, liveState } from './chat-live';
-import { stillFollowing } from './chat-follow';
-import { ChatSettingContext, MessageText, useChatSetting, type ChatSetting } from './chat-parts';
-import { useChatStyle, type ChatStyle } from './chat-style';
-import { ChatLiveLine, ChatStream, LiveCard, RailLive } from './ChatStreams';
+import { ChatPlace, heldStill, onceDrawn } from './chat-place';
+import { ChatSettingContext, useChatSetting, type ChatSetting } from './chat-parts';
+import { useChatStyle } from './chat-style';
+import { ChatAsksBelow, ChatDoing, ChatPrompt, ChatStateLine, isPrompt } from './ChatLive';
+import { CHAT_LOOKS } from './chat-looks';
+import { Beat, ChatStream, OwnWords } from './ChatStream';
+import { ChatTurns } from './ChatTurns';
+import { isShort } from './long-text';
 import { useReviewPages } from './PressMessage';
 import { TimelineLive, TimelineRail } from './TimelineRail';
 import { sentLabel, sentMessages, settle, useSentMessages, type SentMessage } from './sent-messages';
 import { useLiveAgents } from './use-live-board';
 import { useTranscript } from './use-transcript';
+import { composerBlock } from './composer-block';
+import { paneAnswers } from './pane-decision';
+import { usePromptSeen, type PromptSeen } from './prompt-seen';
 import { chatJumpDone, findJumpTarget, jumpNeedles, useChatJump } from './chat-jump';
 
 export interface ChatViewProps {
@@ -30,22 +37,25 @@ export interface ChatViewProps {
   onOpenLink(url: string): void;
   /** Opens the agent's plans, from a plan's card or line; without it they have no Open plan. */
   onOpenPlan?(): void;
-  /** Drawn as the Simplified design's Timeline view, the rail with the time down the side, over the style picked for every chat. */
+  /** Drawn as the Simplified design's Timeline view, the rail with the time down the side, over the look picked for every chat. */
   rail?: boolean;
+  /** Told whether the prompt it draws is in sight, while its agent can take no message for one. */
+  onPromptSeen?(seen: PromptSeen): void;
+  /** The pane has a card of its own under the chat for a question, plan or permission prompt, with its answers. */
+  asksBelow?: boolean;
 }
 
 /**
  * The chat view of a session window: the agent's conversation read from its harness's transcript as it grows,
- * its messages in turn (the agent's as Markdown), and its calls, thinking and live state in the style picked for every
- * chat (`useChatStyle`): cards, a timeline rail, or chips and one status line over the message box. What the agent
- * waits on you for is answered where it shows. A transcript its adapter can't read leaves only the terminal, saying
+ * its messages in turn (the agent's as Markdown), its calls and thinking folded between them, and its live state at the
+ * end, in the look picked for every chat (`useChatStyle`). What the agent waits on you for is answered where it shows. A transcript its adapter can't read leaves only the terminal, saying
  * so. It shows the latest messages of a long one; the earlier ones are in the terminal.
  *
  * With the keep-sessions setting on, it is drawn in a React root of its own (`KeptChatView.tsx`), which has the app's
  * strict mode and tooltips and nothing else: its tree reads no other context from around it (no toasts), or it fails
  * only there.
  */
-export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOpenPlan, rail = false }: ChatViewProps) {
+export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOpenPlan, rail = false, onPromptSeen, asksBelow = false }: ChatViewProps) {
   const { sessionId, harness, name } = agent;
   const transcript = useTranscript(active, (since, generation) => window.agentBoard.agents.transcript(sessionId, since, generation), {
     // The daemon says when the transcript changes; a change of state (its hooks) may come before it can watch the file.
@@ -57,9 +67,7 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
   });
   // The conversation's scroller, once it shows.
   const [log, setLog] = useState<HTMLDivElement | null>(null);
-  const atBottom = useRef(true);
-  // Where the last scroll left it: a scroll up from there is the reader's.
-  const lastTop = useRef(0);
+  const [place] = useState(() => new ChatPlace());
   // The agent re-renders this on every hook; the items change only with the transcript.
   const items = useMemo(() => (transcript?.status === 'ok' ? chatItems(transcript.entries) : []), [transcript]);
   // What was sent from the message box, shown until the transcript shows it, then swapped for its copy in one render.
@@ -87,13 +95,14 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
     [runs.at],
   );
 
-  const picked = useChatStyle();
-  // The rail's subagents' conversations, opened from a call, are drawn as the classic rail.
-  const style: ChatStyle = rail ? 'timeline' : picked;
+  // Under the Simplified rail too, where its subagents' conversations, opened from a call, are drawn in it.
+  const style = useChatStyle();
+  const look = CHAT_LOOKS[style];
   const drawnAs = rail ? 'rail' : style;
   // What the agent is doing now, from its hooks and its transcript, at the end of the chat.
   const live = useMemo(() => liveState(agent, items, transcript?.status === 'ok' ? transcript.entries : []), [agent, items, transcript]);
-  const standsAt = liveCallId(live);
+  // The call the live state stands for is drawn there; a running one too, but for the rail, which keeps it in its row.
+  const standsAt = liveCallId(live) ?? (!rail && live?.kind === 'tool' ? live.call.id : undefined);
   // Who the messages other agents sent are from, as far as the board still has them; and whether to show them.
   const includeAgents = useIncludeAgents(sessionId);
   const shown = useMemo(() => foldAgentMessages(items, includeAgents), [items, includeAgents]);
@@ -105,22 +114,21 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
   // What its presses of review page buttons were on: the pages are read only once the chat shows one.
   const holdsPresses = useMemo(() => items.some((item) => item.kind === 'user' && item.press !== undefined), [items]);
   const reviewPages = useReviewPages(sessionId, holdsPresses);
+  const lanes = useLanes(log, look.work === 'margin' && !rail);
   const setting = useMemo<ChatSetting>(
-    () => ({ style, harness, sessionId, onOpenLink, onOpenPlan, runs: runs.mode, toggled, onToggle, atWork, liveCallId: standsAt, captainHat, onShowAgents, reviewPages }),
-    [style, harness, sessionId, onOpenLink, onOpenPlan, runs.mode, toggled, onToggle, atWork, standsAt, captainHat, onShowAgents, reviewPages],
+    () => ({ style, rail, harness, sessionId, onOpenLink, onOpenPlan, runs: runs.mode, toggled, onToggle, atWork, liveCallId: standsAt, lanes, captainHat, onShowAgents, reviewPages }),
+    [style, rail, harness, sessionId, onOpenLink, onOpenPlan, runs.mode, toggled, onToggle, atWork, standsAt, lanes, captainHat, onShowAgents, reviewPages],
   );
 
   // Follows the conversation while the reader is at its end; leaves them be while they read back.
   useLayoutEffect(() => {
-    if (log && atBottom.current) log.scrollTop = log.scrollHeight;
-  }, [log, transcript, waiting, active, live?.kind, style, rail]);
+    if (log) place.gained(log);
+  }, [log, place, transcript, waiting, active, live?.kind, style, rail]);
   // And while it shrinks, as when the Captain's For you is dragged taller, or what it holds grows after it is drawn, as
   // when a live row gains its button: a resize moves no scroll position.
   useEffect(() => {
     if (!log) return;
-    const follow = () => {
-      if (atBottom.current) log.scrollTop = log.scrollHeight;
-    };
+    const follow = () => place.resized(log);
     const sizes = new ResizeObserver(follow);
     sizes.observe(log);
     for (const child of log.children) sizes.observe(child);
@@ -144,7 +152,7 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
       sizes.disconnect();
       children.disconnect();
     };
-  }, [log]);
+  }, [log, place]);
   // A message ⌘K found, asked for with ⌘↵: shown in the middle and flashed, and the chat stops following its end. Looked
   // for again as the transcript is read, until it is found or the ask goes stale.
   const jump = useChatJump(active ? sessionId : undefined);
@@ -153,13 +161,30 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
     const target = findJumpTarget(log, jump.messageAt, jumpNeedles(jump.text, jump.marks));
     if (target === undefined) return;
     chatJumpDone();
-    atBottom.current = false;
+    place.leave();
     target.scrollIntoView?.({ block: 'center' });
     target.removeAttribute('data-chat-jumped');
     // Read between the two, for the flash to start again on a second jump to the same message.
     void (target as HTMLElement).offsetWidth;
     target.setAttribute('data-chat-jumped', '');
-  }, [log, jump, items]);
+  }, [log, place, jump, items]);
+
+  // The rail has its prompts over the message box, or in a row of its own.
+  const asks = active && transcript !== undefined && composerBlock(agent) !== undefined;
+  const answersBelow = asksBelow && live !== undefined && paneAnswers(live);
+  const drawsPrompt = !rail && log !== null && live !== undefined && isPrompt(live) && !answersBelow;
+  const [promptSeen, setPromptSeen] = useState<PromptSeen>();
+  const onSeen = useCallback(
+    (seen: PromptSeen) => {
+      setPromptSeen(seen);
+      if (asks) onPromptSeen?.(seen);
+    },
+    [asks, onPromptSeen],
+  );
+  usePromptSeen(log, active && drawsPrompt, onSeen);
+  useLayoutEffect(() => {
+    if (asks && !drawsPrompt) onPromptSeen?.('none');
+  }, [asks, drawsPrompt, onPromptSeen]);
 
   if (transcript?.status === 'unsupported') {
     return (
@@ -187,23 +212,37 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
   }
   const liveProps = live && { agent, live, onOpenPlan, onShowTerminal };
   const sentBubbles = waiting.map((message) => (
-    <SentBubble key={message.id} message={message} label={sentLabel(message, agent)} onRetry={() => void sentMessages.retry(sessionId, message.id, atWork)} onDrop={() => sentMessages.drop(sessionId, message.id)} />
+    <Beat key={message.id} part="user">
+      <SentBubble message={message} label={sentLabel(message, agent)} onRetry={() => void sentMessages.retry(sessionId, message.id, atWork)} onDrop={() => sentMessages.drop(sessionId, message.id)} />
+    </Beat>
   ));
   const said = (children: ReactNode) => (senderRefs.length === 0 ? children : <WithSenders refs={senderRefs}>{children}</WithSenders>);
   const stream = rail ? (
     <ChatSettingContext.Provider value={setting}>
-      {said(<TimelineRail items={shown} after={sentBubbles} foot={liveProps && live?.kind !== 'interrupted' ? <TimelineLive {...liveProps} /> : undefined} />)}
+      {said(<TimelineRail items={shown} after={sentBubbles} foot={liveProps && live?.kind !== 'interrupted' ? <TimelineLive {...liveProps} asksBelow={answersBelow} /> : undefined} />)}
     </ChatSettingContext.Provider>
   ) : (
     <>
-      <ChatSettingContext.Provider value={setting}>{said(<ChatStream items={shown} />)}</ChatSettingContext.Provider>
-      {sentBubbles}
-      {liveProps && style === 'cards' && <LiveCard {...liveProps} />}
-      {liveProps && style === 'timeline' && <RailLive {...liveProps} />}
+      <ChatSettingContext.Provider value={setting}>
+        {said(look.work === 'stream' ? <ChatStream items={shown} /> : <ChatTurns items={shown} work={look.work} />)}
+        {sentBubbles}
+      </ChatSettingContext.Provider>
+      {liveProps && isPrompt(liveProps.live) && (
+        <Beat part="live">
+          {answersBelow ? <ChatAsksBelow live={liveProps.live} /> : <ChatPrompt {...liveProps} />}
+        </Beat>
+      )}
+      {liveProps && !isPrompt(liveProps.live) && liveProps.live.kind !== 'interrupted' && look.doing === 'stream' && (
+        <Beat part="live">
+          <ChatSettingContext.Provider value={setting}>
+            <ChatDoing live={liveProps.live} />
+          </ChatSettingContext.Provider>
+        </Beat>
+      )}
     </>
   );
   return (
-    <div className="chat-frame" data-style={drawnAs} data-testid="chat-frame">
+    <div className="chat-frame" data-style={drawnAs} data-lanes={lanes || undefined} data-testid="chat-frame">
       <div
         ref={setLog}
         className="chat-view"
@@ -211,10 +250,10 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
         data-style={drawnAs}
         role="log"
         aria-label={`Conversation with ${name}`}
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          atBottom.current = stillFollowing(atBottom.current, element, lastTop.current);
-          lastTop.current = element.scrollTop;
+        onScroll={(event) => place.scrolled(event.currentTarget)}
+        onClickCapture={(event) => {
+          const held = event.target instanceof Element ? heldStill(event.target) : undefined;
+          if (held) onceDrawn(event.currentTarget, place.pressed(event.currentTarget, held.still, held.opens));
         }}
       >
         {transcript?.notice !== undefined && (
@@ -223,9 +262,13 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
           </p>
         )}
         {transcript?.earlier && <p className="chat-turn-notice">Earlier messages are in the terminal.</p>}
-        {style === 'timeline' && !rail ? <div className="chat-rail">{stream}</div> : stream}
+        {stream}
       </div>
-      {liveProps && style === 'status-line' && <ChatLiveLine {...liveProps} />}
+      {liveProps && !rail && look.doing === 'box' && (
+        <ChatSettingContext.Provider value={setting}>
+          <ChatStateLine live={liveProps.live} asksHere={answersBelow || promptSeen !== 'out'} />
+        </ChatSettingContext.Provider>
+      )}
     </div>
   );
 }
@@ -260,8 +303,8 @@ function WithSenders({ refs, children }: { refs: string[]; children: ReactNode }
 function SentBubble({ message, label, onRetry, onDrop }: { message: SentMessage; label: string; onRetry(): void; onDrop(): void }) {
   const failed = message.status === 'failed';
   return (
-    <div className="chat-user chat-sent" data-testid="chat-sent" data-failed={failed}>
-      <MessageText text={message.text} />
+    <div className="chat-user chat-sent" data-testid="chat-sent" data-short={isShort(message.text)} data-failed={failed}>
+      <OwnWords text={message.text} />
       <span className="chat-sent-status">
         {failed && <CircleAlert className="chat-tool-icon" aria-hidden />}
         <span data-testid="chat-sent-status">{label}</span>
@@ -278,6 +321,25 @@ function SentBubble({ message, label, onRetry, onDrop }: { message: SentMessage;
       </span>
     </div>
   );
+}
+
+/** How wide a chat is before Side notes has room for its margin. */
+const LANES_FROM = 900;
+
+/** Whether the chat drawn in `log` has room for the work in a margin beside its words, where its look `wants` that. */
+function useLanes(log: HTMLElement | null, wants: boolean): boolean {
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    if (!log || !wants) return;
+    // A chat that is hidden, or parked out of its pane, has no width: it keeps what it had.
+    const measure = () => log.offsetWidth > 0 && setWide(log.offsetWidth >= LANES_FROM);
+    measure();
+    const sizes = new ResizeObserver(measure);
+    // With its padding: without the margin the words stay as wide as they were, however wide the chat gets.
+    sizes.observe(log, { box: 'border-box' });
+    return () => sizes.disconnect();
+  }, [log, wants]);
+  return wants && wide;
 }
 
 const NO_TOGGLES: ReadonlyMap<string, boolean> = new Map();

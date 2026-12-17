@@ -97,7 +97,8 @@ test("a shell tile's window has tabs and panes as an agent's does (⌘T, + menu,
     const ownPane = await shown(again).getByTestId('shell-pane').getAttribute('data-session-id');
     await run(again, 'exit');
     await expect.poll(async () => (await liveSessions(again)).some((session) => session.id === ownPane)).toBe(false);
-    await sessionWindow(again).getByRole('button', { name: 'Delete session' }).click();
+    await sessionWindow(again).locator('.session-window-head').getByRole('button', { name: 'More', exact: true }).click();
+    await again.getByRole('menuitem', { name: 'Delete shell' }).click();
     const confirm = again.getByRole('alertdialog', { name: 'Delete shell?' });
     await expect(confirm).toContainText('still has running shells');
     await confirm.getByRole('button', { name: 'Cancel' }).click();

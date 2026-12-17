@@ -83,17 +83,18 @@ describe('the Captain', () => {
 
   it('loads a master tile still named from before the Captain as the same Captain, and leaves a name the user chose', async () => {
     const dataDir = tempDataDir();
+    const options = { dataDir, worktreesDir: tempDataDir(), agentEnv: fakeHarnessEnv({ scenario: 'waiting', home: tempDataDir() }) };
     const rename = (sessionId: string, name: string) => {
       const db = new DatabaseSync(daemonPaths(dataDir).database);
       db.prepare('UPDATE agents SET name = ? WHERE session_id = ?').run(name, sessionId);
       db.close();
     };
-    const first = await startTestDaemon({ dataDir, worktreesDir: tempDataDir() });
+    const first = await startTestDaemon(options);
     const master = await (await connectTestClient(first)).call('master.start', SIZE);
     await first.stop();
     rename(master.sessionId, 'Board master');
 
-    const second = await startTestDaemon({ dataDir, worktreesDir: tempDataDir() });
+    const second = await startTestDaemon(options);
     const client = await connectTestClient(second);
     const renamed = (await client.call('agent.list')).filter((agent) => agent.master);
     expect(renamed.map((agent) => [agent.sessionId, agent.name])).toEqual([[master.sessionId, 'Captain']]);
@@ -101,7 +102,7 @@ describe('the Captain', () => {
     await second.stop();
     rename(master.sessionId, 'Chief');
 
-    const third = await startTestDaemon({ dataDir, worktreesDir: tempDataDir() });
+    const third = await startTestDaemon(options);
     const kept = (await (await connectTestClient(third)).call('agent.list')).find((agent) => agent.master);
     expect(kept).toMatchObject({ sessionId: master.sessionId, name: 'Chief' });
   });

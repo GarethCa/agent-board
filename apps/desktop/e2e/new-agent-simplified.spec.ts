@@ -8,7 +8,7 @@ import { scratch } from './scratch.ts';
 // name. The model and role are technical details, so they come back with Show technical details and not before.
 
 for (const technical of [false, true]) {
-  test(`New agent under the Simplified design ${technical ? 'adds' : 'leaves out'} the model and role chips, ${technical ? 'with' : 'without'} Show technical details`, async () => {
+  test(`New agent under the Simplified design ${technical ? 'adds' : 'leaves out'} the model, reasoning, role and launch settings, ${technical ? 'with' : 'without'} Show technical details`, async () => {
     const { dir, repo, env } = scratch('output');
     const dataDir = tempDataDir();
     const { app, window } = await launch(dataDir, env, [], { design: 'simplified', technical });
@@ -17,11 +17,11 @@ for (const technical of [false, true]) {
       await browseForZone(window);
       await zoneControl(window, 'monorepo', 'New agent', 'New agent');
       const form = window.getByRole('dialog', { name: 'New agent' });
-      await expect(form.getByRole('button', { name: /^Harness:/ })).toBeVisible();
+      await expect(form.getByRole('button', { name: technical ? /^Agent and model:/ : /^Agent:/ })).toBeVisible();
       await expect(form.getByLabel('Task')).toBeVisible();
       await expect(form.getByLabel('Name (optional)')).toBeVisible();
-      for (const chip of ['Model', 'Role']) {
-        const button = form.getByRole('button', { name: new RegExp(`^${chip}:`) });
+      for (const name of [/^Reasoning:/, /^Role:/, /^Launch settings/]) {
+        const button = form.getByRole('button', { name });
         if (technical) await expect(button).toBeVisible();
         else await expect(button).toBeHidden();
       }
@@ -52,7 +52,7 @@ test('New agent under the Simplified design still starts an agent from its task,
     });
     await expect(form.getByRole('button', { name: /^Role:/ })).toBeHidden();
     await expect(form).not.toContainText('Reviewer template');
-    await expect(form.getByRole('group', { name: 'Harness' })).toBeVisible();
+    await expect(form.getByRole('group', { name: 'Agent', exact: true })).toBeVisible();
     await form.getByLabel('Task').fill('Build it');
     await form.getByRole('button', { name: 'Start' }).click();
     await expect(form).toBeHidden();

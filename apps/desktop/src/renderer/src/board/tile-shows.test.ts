@@ -65,16 +65,20 @@ describe("the Simplified tile's times", () => {
   const calm = (fields: Partial<Agent>) => ({ state: 'running', stateSince: ago(12 * MIN), schedule: null, ...fields }) as Agent;
 
   it('says how long it has been in its state, in words', () => {
-    expect(calmTimes(calm({}), NOW, QUIET_TILE)).toBe('12 min');
-    expect(calmTimes(calm({ stateSince: ago(3 * 60 * MIN) }), NOW, QUIET_TILE)).toBe('3 h');
+    expect(calmTimes(calm({}), NOW, QUIET_TILE)?.text).toBe('12 min');
+    expect(calmTimes(calm({ stateSince: ago(3 * 60 * MIN) }), NOW, QUIET_TILE)?.text).toBe('3 h');
     expect(calmTimes(calm({ stateSince: ago(30_000) }), NOW, QUIET_TILE)).toBeUndefined();
     expect(calmTimes(calm({ state: 'hibernated' }), NOW, QUIET_TILE)).toBeUndefined();
   });
 
   it('adds its next run while its schedule is on', () => {
-    expect(calmTimes(calm({ schedule: schedule() }), NOW, QUIET_TILE)).toBe('12 min · next run in 2 h 10 m');
-    expect(calmTimes(calm({ state: 'hibernated', schedule: schedule() }), NOW, QUIET_TILE)).toBe('next run in 2 h 10 m');
-    expect(calmTimes(calm({ schedule: schedule({ enabled: false, nextRunAt: null }) }), NOW, QUIET_TILE)).toBe('12 min');
+    expect(calmTimes(calm({ schedule: schedule() }), NOW, QUIET_TILE)?.text).toBe('12 min · next run in 2 h 10 m');
+    expect(calmTimes(calm({ state: 'hibernated', schedule: schedule() }), NOW, QUIET_TILE)?.text).toBe('next run in 2 h 10 m');
+    expect(calmTimes(calm({ schedule: schedule({ enabled: false, nextRunAt: null }) }), NOW, QUIET_TILE)?.text).toBe('12 min');
+  });
+
+  it('gives each time apart, so a full row can drop the next run and keep the age', () => {
+    expect(calmTimes(calm({ schedule: schedule() }), NOW, QUIET_TILE)).toEqual({ age: '12 min', nextRun: 'next run in 2 h 10 m', text: '12 min · next run in 2 h 10 m' });
   });
 
   it('says neither with every part shown as before', () => {

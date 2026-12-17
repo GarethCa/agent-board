@@ -169,7 +169,8 @@ export function frostedClasses(base: string, agent: FrostFacts, shows: NeedsYouS
 
 /**
  * A frozen agent's chip in its expanded tile's and its window's head: its kind and the one time that matters, as of
- * `now` ("Scheduled · wakes 22:30", "Done · finished 18:02", "Exited · error 17:48"). Undefined while it is live.
+ * `now` ("Scheduled · wakes 22:30", "Done · finished 18:02", "Exited · error 17:48"). A narrow header shows only
+ * what is before the first " · ". Undefined while it is live.
  */
 export function frozenChip(agent: FrostFacts, shows: NeedsYouShows, now: number = Date.now()): string | undefined {
   const at = agent.endedAt === null ? '' : clockTime(agent.endedAt);
@@ -177,7 +178,7 @@ export function frozenChip(agent: FrostFacts, shows: NeedsYouShows, now: number 
     case 'scheduled':
       return `Scheduled · wakes ${whenLabel(new Date(agent.schedule?.nextRunAt ?? now), new Date(now))} · ${clockWakesHow(agent.schedule)}`;
     case 'paused':
-      return agent.state === 'stopped-by-restart' ? 'Stopped by a restart' : 'Paused';
+      return agent.state === 'stopped-by-restart' ? 'Stopped · by a restart' : 'Paused';
     case 'done':
       return at === '' ? 'Done' : `Done · finished ${at}`;
     case 'exited':

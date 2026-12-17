@@ -38,6 +38,9 @@ async function putCards(page: Page): Promise<{ queue: BoardItem; steps: BoardIte
 
 const node = (page: Page, item: BoardItem) => page.locator(`.react-flow__node[data-id="item:${item.id}"]`);
 
+/** The item's handles, drawn over the board rather than in its node. */
+const handles = (page: Page, item: BoardItem) => page.locator(`.item-handles[data-node="item:${item.id}"]`);
+
 /** The item's saved size, as the daemon has it. */
 const savedSize = (page: Page, id: string) =>
   page.evaluate((id) => window.agentBoard.items.list().then((all) => all.find((item) => item.id === id)).then((item) => item && { width: item.width, height: item.height }), id);
@@ -50,7 +53,7 @@ async function resizeBy(page: Page, item: BoardItem, by: { x: number; y: number 
   await node(page, item).locator('[data-testid$="-card"]').first().click({ position: { x: 40, y: 12 } });
   await settledBox(node(page, item));
   const before = await node(page, item).evaluate((element: HTMLElement) => ({ width: element.offsetWidth, height: element.offsetHeight }));
-  const handle = node(page, item).locator('.react-flow__resize-control.handle.bottom.right');
+  const handle = handles(page, item).locator('.react-flow__resize-control.handle.bottom.right');
   await expect(handle, `the ${item.kind}'s corner handle, once it is selected`).toBeVisible();
   const corner = centreOf(await settledBox(handle));
   await drag(page, corner, { x: corner.x + by.x, y: corner.y + by.y });
@@ -81,7 +84,7 @@ test('a queue, a steps card and a to-do list resize from a corner, keep their si
     // its frame grew round its rows while it was selected.
     await test.step('widen the steps card', async () => {
       await node(window, steps).getByTestId('steps-card').click({ position: { x: 40, y: 12 } });
-      const edge = node(window, steps).locator('.react-flow__resize-control.line.right');
+      const edge = handles(window, steps).locator('.react-flow__resize-control.line.right');
       await expect(edge).toBeVisible();
       const from = centreOf(await settledBox(edge));
       await drag(window, from, { x: from.x + 60, y: from.y });
@@ -234,7 +237,7 @@ test('a folded queue is a picture on the board: it zooms with the board, resizes
     // Selected, it has the handles a note has; its corner scales it as a picture, its shape kept, its face with it.
     const face = await faceOnBoard(window, queue);
     await icon.locator('.listcard-icon-name').click();
-    const handle = node(window, queue).locator('.react-flow__resize-control.handle.bottom.right');
+    const handle = handles(window, queue).locator('.react-flow__resize-control.handle.bottom.right');
     await expect(handle).toBeVisible();
     const corner = centreOf(await settledBox(handle));
     const by = LIST_CARD_FOLDED_SIZE.width * (await boardZoom(window));
@@ -247,7 +250,7 @@ test('a folded queue is a picture on the board: it zooms with the board, resizes
 
     // A folded steps card, whose open card grows round its rows, is resized as a picture too: square, and kept.
     await node(window, steps).getByTestId('steps-card').click();
-    const stepsCorner = centreOf(await settledBox(node(window, steps).locator('.react-flow__resize-control.handle.bottom.right')));
+    const stepsCorner = centreOf(await settledBox(handles(window, steps).locator('.react-flow__resize-control.handle.bottom.right')));
     await drag(window, stepsCorner, { x: stepsCorner.x + by / 2, y: stepsCorner.y + by / 4 });
     await expect.poll(async () => (await savedSize(window, steps.id))!.width).toBeGreaterThan(STEPS_ICON_SIZE.width * 1.2);
     const stepsFolded = (await savedSize(window, steps.id))!;

@@ -110,7 +110,7 @@ describe('the huddles migration', () => {
     populated(db);
     migrate(db);
     const indexes = all<{ name: string }>(db, "SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE '%huddle%' ORDER BY name").map((row) => row.name);
-    expect(indexes).toEqual(['agents_huddle', 'board_items_huddle', 'intake_items_huddle_starts']);
+    expect(indexes).toEqual(['agents_huddle', 'board_items_huddle', 'intake_items_huddle_starts', 'whiteboards_huddle']);
     expect(all(db, "SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE '%ticket%'")).toEqual([]);
     const plan = all<{ detail: string }>(db, "EXPLAIN QUERY PLAN SELECT session_id FROM agents WHERE huddle = 'chat'").map((row) => row.detail).join('\n');
     expect(plan).toContain('agents_huddle');

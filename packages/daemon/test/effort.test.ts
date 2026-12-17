@@ -4,14 +4,14 @@ import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { codexModel, connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, writeCodexModels } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
 
-async function effortDaemon(stepDelayMs = 0, env: Record<string, string> = {}) {
+async function effortDaemon(stepDelayMs = 0, env: Record<string, string> = {}, home = tempDataDir()) {
   const daemon = await startTestDaemon({
     worktreesDir: tempDataDir(),
-    agentEnv: { ...fakeHarnessEnv({ scenario: 'output', home: tempDataDir(), idleNotifyMs: 200, stepDelayMs }), ...env },
+    agentEnv: { ...fakeHarnessEnv({ scenario: 'output', home, idleNotifyMs: 200, stepDelayMs }), ...env },
   });
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
@@ -159,5 +159,59 @@ describe("changing a running agent's reasoning effort", () => {
       message: 'Codex takes a reasoning effort of low, medium, high or xhigh',
     });
     expect((await setup.client.call('agent.list'))[0]!.effort).toBeNull();
+  });
+});
+
+/** A daemon whose Codex lists two models: one that goes up to `ultra`, and one that stops at `max`. */
+async function catalogDaemon() {
+  const home = tempDataDir();
+  writeCodexModels(home, {
+    models: [codexModel('gpt-deep', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']), codexModel('gpt-quick', ['low', 'medium', 'high', 'xhigh', 'max'], { priority: 2 })],
+  });
+  return effortDaemon(0, {}, home);
+}
+
+describe("a Codex agent's reasoning effort, by the model Codex lists", () => {
+  it('reaches Codex unchanged where its model takes it, at a restart too', async () => {
+    const setup = await catalogDaemon();
+    const start = (model: string | undefined, effort: 'max' | 'ultra') => setup.client.call('agent.spawn', { zoneId: setup.zone.id, harness: 'codex', model, effort, prompt: 'Go', ...SIZE });
+
+    const deep = await start('gpt-deep', 'ultra');
+    expect(deep.effort).toBe('ultra');
+    expect(await commandOf(setup, deep.sessionId)).toContain('model_reasoning_effort="ultra"');
+    await restart(setup, deep.sessionId);
+    expect(await commandOf(setup, deep.sessionId)).toContain('model_reasoning_effort="ultra"');
+
+    const unnamed = await start(undefined, 'max');
+    expect(await commandOf(setup, unnamed.sessionId)).toContain('model_reasoning_effort="max"');
+  });
+
+  it('is refused where its model does not take it, as it starts and once it runs', async () => {
+    const setup = await catalogDaemon();
+    const refusal = { code: RPC_ERROR.invalidParams, message: "Codex's gpt-quick takes a reasoning effort of low, medium, high, xhigh or max" };
+    const params = { zoneId: setup.zone.id, harness: 'codex', model: 'gpt-quick', prompt: 'Go', ...SIZE } as const;
+
+    await expect(setup.client.call('agent.spawn', { ...params, effort: 'ultra' })).rejects.toMatchObject(refusal);
+    const agent = await setup.client.call('agent.spawn', { ...params, effort: 'max' });
+    await expect(setup.client.call('agent.setEffort', { sessionId: agent.sessionId, effort: 'ultra' })).rejects.toMatchObject(refusal);
+    expect((await setup.client.call('agent.list'))[0]!.effort).toBe('max');
+  });
+
+  it('from Settings is the highest the model takes, when it takes less', async () => {
+    const setup = await catalogDaemon();
+    await setup.client.call('settings.set', { defaultEffort: 'ultra' });
+    const start = (harness: Harness, model?: string) => setup.client.call('agent.spawn', { zoneId: setup.zone.id, harness, model, prompt: 'Go', ...SIZE });
+
+    expect((await start('codex', 'gpt-deep')).effort).toBe('ultra');
+    expect((await start('codex', 'gpt-quick')).effort).toBe('max');
+    expect((await start('claude', 'opus')).effort).toBe('max');
+  });
+
+  it('serves the lists it checks against', async () => {
+    const setup = await catalogDaemon();
+    const { claude, codex } = await setup.client.call('harness.models');
+    expect(codex.models.map((model) => model.name)).toEqual(['gpt-deep', 'gpt-quick']);
+    expect(codex.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(claude.models.map((model) => model.name)).toEqual(['opus', 'sonnet', 'haiku']);
   });
 });

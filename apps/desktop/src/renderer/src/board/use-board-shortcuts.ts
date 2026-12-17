@@ -1,6 +1,6 @@
 import { useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import type { BoardItemKind } from '@agent-board/daemon/protocol';
-import type { PointerMode } from '../chrome/CreateToolbar';
+import type { PointerMode } from '../chrome/toolbar-parts';
 import { inOverlay } from '../keys';
 import { useEscStep, type EscPress } from '../keys/esc-ladder';
 import { pressed } from '../keys/registry';
