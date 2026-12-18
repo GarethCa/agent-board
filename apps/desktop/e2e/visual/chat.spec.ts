@@ -1,7 +1,7 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, ALL_CHAT_LOOKS, ENVELOPE, launch, listFinishedTurns, pickChatLook, sessionWindow, spawnAgent, tile, tileAction, transcriptIn, TURN_MS } from '../agent-helpers.ts';
+import { agents, CHAT_LOOKS, closeChatView, ENVELOPE, launch, listFinishedTurns, openChatView, pickChatLook, sessionWindow, spawnAgent, tile, tileAction, transcriptIn, TURN_MS } from '../agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from '../launch.ts';
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
@@ -95,12 +95,14 @@ for (const { theme, scheme } of [{ theme: 'light', scheme: 'light' }, { theme: '
   });
 }
 
-for (const look of ALL_CHAT_LOOKS) {
+for (const look of CHAT_LOOKS) {
   for (const theme of ['light', 'dark'] as const) {
     test(`the chat's states in the ${look} look in the ${theme} theme, in a session window and in the Captain's panel`, async () => {
       const slug = slugOf(look);
       const prefix = theme === 'light' ? '' : 'dark-';
-      const shots = [`${prefix}chat-states-${slug}`, `${prefix}chat-states-${slug}-panel`];
+      // Hover is also shot with the pointer over its latest run of actions, open to their full detail.
+      const pointed = `${prefix}chat-states-${slug}-pointed`;
+      const shots = [`${prefix}chat-states-${slug}`, `${prefix}chat-states-${slug}-panel`, ...(look === 'Hover' ? [pointed] : [])];
       needsBaselines(...shots);
       const { dir, repo, env } = scratch('orchestrate');
       const dataDir = tempDataDir();
@@ -135,6 +137,15 @@ for (const look of ALL_CHAT_LOOKS) {
         await settle(window);
         await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shots[0]}.png`, SHOT);
         await restorePointer();
+        if (look === 'Hover') {
+          // The pointer is the point here, so it is not ignored: on the run, the shot shows what it opens.
+          const run = chat.getByTestId('chat-ruled').last();
+          await run.hover();
+          await expect(run.locator('.chat-call-time').first()).toHaveCSS('opacity', '1');
+          await settle(window);
+          await expect.soft(sessionWindow(window)).toHaveScreenshot(`${pointed}.png`, SHOT);
+          await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2);
+        }
         // Denied from the chat, so nothing waits in the Captain's For you.
         await chat.getByTestId('chat-live').getByRole('button', { name: 'Deny Bash' }).click();
         await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
@@ -170,8 +181,8 @@ for (const look of ALL_CHAT_LOOKS) {
   }
 }
 
-test("a failed call opened in Document, the bar over a chat scrolled away from its prompt, and a plan in Side notes and Document", async () => {
-  const shots = ['chat-failed-document', 'chat-prompt-bar', 'chat-plan-side-notes', 'chat-plan-document'];
+test("a failed call opened in Thread, the bar over a chat scrolled away from its prompt, a plan in Thread and Folded, and Column's words Narrow and Full", async () => {
+  const shots = ['chat-failed-thread', 'chat-prompt-bar', 'chat-plan-thread', 'chat-plan-folded', 'chat-width-narrow', 'chat-width-full'];
   needsBaselines(...shots);
   const { dir, repo, env } = scratch('orchestrate');
   const dataDir = tempDataDir();
@@ -214,14 +225,13 @@ test("a failed call opened in Document, the bar over a chat scrolled away from i
     ];
     appendFileSync(transcriptIn(join(dir, 'home'), 'Claude'), turn.map((line) => `${JSON.stringify(line)}\n`).join(''));
     await expect(chat.getByTestId('chat-assistant').last()).toContainText('812 rows');
-    await pickChatLook(session, 'Document');
+    await pickChatLook(session, 'Thread');
     await leaveView(window);
-    const work = chat.getByTestId('chat-work').last();
-    await work.getByRole('button').first().click();
+    const work = chat.getByTestId('chat-ruled').last();
     await work.getByTestId('chat-tool').filter({ hasText: 'pnpm import' }).getByTestId('chat-tool-line').click();
     await expect(work).toContainText('error: the feed closed the connection');
     await scrolledToEnd(chat.getByTestId('chat-view'));
-    await shoot('chat-failed-document');
+    await shoot('chat-failed-thread');
 
     // A prompt, and the chat scrolled away from it: the bar says what waits.
     await pickChatLook(session, 'Column');
@@ -246,11 +256,25 @@ test("a failed call opened in Document, the bar over a chat scrolled away from i
     await box.fill('Plan: Cache the product pages');
     await box.press('Enter');
     await expect(live).toHaveAttribute('data-live', 'plan', { timeout: TURN_MS });
-    for (const look of ['Side notes', 'Document'] as const) {
+    for (const look of ['Thread', 'Folded'] as const) {
       await pickChatLook(session, look);
       await leaveView(window);
       await scrolledToEnd(chat.getByTestId('chat-view'));
       await shoot(`chat-plan-${slugOf(look)}`);
+    }
+
+    // Column's words at the width its slider in the View menu sets: Narrow, then Full, the whole pane.
+    await pickChatLook(session, 'Column');
+    for (const [value, words, shot] of [['480', 'Narrow', 'chat-width-narrow'], ['1220', 'Full', 'chat-width-full']] as const) {
+      const menu = await openChatView(session);
+      const width = menu.getByRole('slider', { name: 'Column width' });
+      await width.fill(value);
+      await expect(width).toHaveAttribute('aria-valuetext', words);
+      await closeChatView(menu);
+      await leaveView(window);
+      await expect(chat.getByTestId('chat-view')).toHaveAttribute('data-width', '');
+      await scrolledToEnd(chat.getByTestId('chat-view'));
+      await shoot(shot);
     }
   } finally {
     await app.close();
@@ -298,9 +322,9 @@ for (const theme of ['light', 'dark'] as const) {
   test(`an agent's message in the chat in each look in the ${theme} theme, and folded in a narrow chat`, async () => {
     const shotOf = (look: string, narrow: boolean) =>
       `${theme === 'light' ? '' : 'dark-'}chat-agent-message-${slugOf(look)}${narrow ? '-folded' : ''}`;
-    // Past four lines it folds, shown last, in Column, in a chat narrow enough for the message to wrap that far.
+    // Past six lines it folds, shown last, in Column, in a chat narrow enough for the message to wrap that far.
     const shots = [
-      ...ALL_CHAT_LOOKS.map((look) => ({ look, narrow: false })),
+      ...CHAT_LOOKS.map((look) => ({ look, narrow: false })),
       { look: 'Column' as const, narrow: true },
     ];
     needsBaselines(...shots.map(({ look, narrow }) => shotOf(look, narrow)));
@@ -318,7 +342,7 @@ for (const theme of ['light', 'dark'] as const) {
         await pickChatLook(sessionWindow(window), look);
         await expect(sessionWindow(window).getByTestId('chat-frame').getByTestId('chat-agent-message')).toHaveCount(1);
         await leaveView(window);
-        if (narrow) await window.addStyleTag({ content: '.session-chat-view .chat-view { max-width: 440px; }' });
+        if (narrow) await window.addStyleTag({ content: '.session-chat-view .chat-view { max-width: 300px; }' });
         await pinRandomText(window);
         await pinChatTimes(window);
         // Off the header, which shows the chat's Expand all while the pointer is on it.
@@ -326,6 +350,70 @@ for (const theme of ['light', 'dark'] as const) {
         const restorePointer = await ignorePointer(window);
         await settle(window);
         await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shotOf(look, narrow)}.png`, SHOT);
+        await restorePointer();
+      }
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+// A narrow table keeps the words' width; a wide one grows past them, out to the pane's padding, in a look with a measure.
+for (const theme of ['light', 'dark'] as const) {
+  test(`a narrow and a wide table in an agent's reply, in Column and Thread, in the ${theme} theme`, async () => {
+    const looks = ['Column', 'Thread'] as const;
+    const shotOf = (look: string) => `${theme === 'light' ? '' : 'dark-'}chat-tables-${slugOf(look)}`;
+    needsBaselines(...looks.map(shotOf));
+    const { dir, repo, env } = scratch('output');
+    const dataDir = tempDataDir();
+    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+    try {
+      await listFinishedTurns(window);
+      await window.setViewportSize(VIEWPORT);
+      await window.emulateMedia({ colorScheme: theme });
+      await pinFonts(window);
+      await hideChatScrollbar(window);
+      await pickFolderNext(app, repo);
+      await browseForZone(window);
+      await spawnAgent(window, 'monorepo', 'Count the runs');
+      const runner = tile(window).filter({ hasText: 'Count the runs' });
+      await expect(runner).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
+      await runner.dblclick();
+      await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+      const chat = sessionWindow(window).getByTestId('chat-frame');
+      await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
+      const narrow = ['| Tool | Runs |', '| --- | --- |', '| Bash | 12 |', '| Read | 3 |'];
+      const heads = ['Package', 'Tests', 'Passed', 'Failed', 'Skipped', 'Retried', 'Coverage', 'Owner', 'Last run'];
+      const wide = [
+        `| ${heads.join(' | ')} |`,
+        `|${' --- |'.repeat(heads.length)}`,
+        '| packages/daemon | 1,204 | 1,198 | 4 | 2 | 3 | 91% | runtime | this morning |',
+        '| apps/desktop | 3,310 | 3,309 | 0 | 1 | 0 | 84% | interface | this morning |',
+      ];
+      const text = ['The two runs:', '', ...narrow, '', 'And every package:', '', ...wide].join('\n');
+      const reply = { id: 'msg_tables', type: 'message', role: 'assistant', model: 'fake', content: [{ type: 'text', text }], stop_reason: 'end_turn' };
+      appendFileSync(transcriptIn(join(dir, 'home'), 'Claude'), `${JSON.stringify({ ...ENVELOPE, type: 'assistant', message: reply })}\n`);
+      await expect(chat.getByTestId('chat-table')).toHaveCount(2, { timeout: TURN_MS });
+      for (const look of looks) {
+        await pickChatLook(sessionWindow(window), look);
+        await leaveView(window);
+        const [small, big] = [chat.getByTestId('chat-table').first(), chat.getByTestId('chat-table').last()];
+        const words = (await chat.getByTestId('chat-assistant').last().locator('.chat-words').boundingBox())!;
+        // The narrow one is as wide as the words; the wide one is wider, and centred on them.
+        expect((await small.boundingBox())!.width).toBeCloseTo(words.width, 0);
+        const grown = (await big.boundingBox())!;
+        expect(grown.width).toBeGreaterThan(words.width);
+        expect(Math.abs(grown.x + grown.width / 2 - (words.x + words.width / 2))).toBeLessThanOrEqual(1);
+        await scrolledToEnd(chat.getByTestId('chat-view'));
+        await pinRandomText(window);
+        await pinChatTimes(window);
+        // Off the header, which shows the chat's Expand all while the pointer is on it.
+        await window.mouse.move(2, 2);
+        const restorePointer = await ignorePointer(window);
+        await settle(window);
+        await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shotOf(look)}.png`, SHOT);
         await restorePointer();
       }
     } finally {

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.13.0 (2026-12-18)
+
+- Six chat looks, with Thread and Hover, and Folded by default
+- A slider for how wide each chat look's words run
+- Chips and Folded chat looks
+- Show long chat messages in full before folding them
+- Copy gives a chat table as Markdown, and a wide table grows to the pane
+- Chat action lines muted in every look, Compact's times clear of the text, and a full-width message box
+
 ## v0.12.2 (2026-12-17)
 
 - Bring back Cards, the chat as it was before 0.12, as a fifth look

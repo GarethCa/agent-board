@@ -1,11 +1,18 @@
 import { describe, expect, test } from 'vitest';
-import { hidesLines, isLong, isShort } from './long-text';
+import { CLAMP_LINES } from './agent-message';
+import { hidesLines, isLong, isShort, OWN_LINES } from './long-text';
 
 describe('when a message is long', () => {
   test('it has more lines than the fold shows', () => {
     expect(isLong('a\nb\nc\nd', 4)).toBe(false);
     expect(isLong('a\nb\nc\nd\ne', 4)).toBe(true);
-    expect(isLong('a\nb\nc\nd\ne', 8)).toBe(false);
+    expect(isLong('a\nb\nc\nd\ne', OWN_LINES)).toBe(false);
+  });
+
+  test('just over the limit, not at it', () => {
+    const lines = (count: number) => Array.from({ length: count }, () => 'x').join('\n');
+    expect([isLong(lines(OWN_LINES), OWN_LINES), isLong(lines(OWN_LINES + 1), OWN_LINES)]).toEqual([false, true]);
+    expect([isLong(lines(CLAMP_LINES), CLAMP_LINES), isLong(lines(CLAMP_LINES + 1), CLAMP_LINES)]).toEqual([false, true]);
   });
 
   test('or one line long enough to wrap past them', () => {

@@ -6,13 +6,15 @@ import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from 
 import { scratch } from './scratch.ts';
 import { STICK_DISTANCE } from '../src/renderer/src/session/chat-follow.ts';
 
-// What Side notes and Document do that the other two looks don't, and what the chat does with a long message and with a
-// prompt scrolled out of sight. `chat-states.spec.ts` plays the live states.
+// What Thread and Hover do with a run of actions, and what the chat does with a long message and with a prompt
+// scrolled out of sight. `chat-states.spec.ts` plays the live states.
 
-/** Wide enough for Side notes to have its margin. */
 const WIDE = { width: 1280, height: 800 };
 
-test('Side notes sets the calls in a margin beside the reply, and in the text once the chat is narrow; Document keeps them under the answer', async () => {
+/** Looks whose calls open in the stream itself, a run of them folded to a line in Column. */
+const OPENING = ['Thread', 'Hover', 'Column'] as const;
+
+test('Thread and Hover set each run of actions on a rule, and Hover shows a run in full while it is pointed at or in focus', async () => {
   const { dir, repo, env } = scratch('markdown');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -27,72 +29,56 @@ test('Side notes sets the calls in a margin beside the reply, and in the text on
     const answer = chat.getByTestId('chat-assistant').last();
     await expect(answer).toContainText('Found one TODO', { timeout: TURN_MS });
 
-    await pickChatLook(sessionWindow(window), 'Side notes');
-    await expect(chat).toHaveAttribute('data-style', 'notes');
-    await expect(chat).toHaveAttribute('data-lanes', 'true');
-    const run = chat.getByTestId('chat-tool-run');
-    const left = async (part: typeof run) => (await part.boundingBox())!.x;
-    const right = async (part: typeof run) => (await part.boundingBox())!.x + (await part.boundingBox())!.width;
-    expect(await left(run)).toBeGreaterThan(await right(answer));
+    // Thread: a thin rule with no fill, each line with its result and time.
+    await pickChatLook(sessionWindow(window), 'Thread');
+    await expect(chat).toHaveAttribute('data-style', 'thread');
+    const run = chat.getByTestId('chat-ruled').filter({ hasText: 'pnpm test' });
+    await expect(run).toHaveCount(1);
+    await expect(run.getByTestId('chat-tool')).toHaveCount(4);
+    await expect(run).toHaveCSS('border-left-width', '2px');
+    await expect(run).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const time = run.getByTestId('chat-tool').filter({ hasText: 'pnpm test' }).locator('.chat-call-time');
+    await expect(time).toHaveCSS('opacity', '1');
+    const read = run.getByTestId('chat-tool').filter({ hasText: 'Read' }).first();
+    // Its path is short enough to show whole already, so it has no longer one beside it to swap in.
+    await expect(read.locator('.chat-call-whole')).toHaveCount(0);
+    const outcome = read.locator('.chat-tool-outcome');
+    await expect(outcome).toHaveCSS('opacity', '1');
 
-    // A call opened in the margin shows what it holds over the reply, where there is room for it, and closes from there.
-    await run.getByRole('button').first().click();
-    const call = chat.getByTestId('chat-tool').filter({ hasText: 'pnpm test' });
-    await call.getByTestId('chat-tool-line').click();
-    const opened = chat.getByTestId('chat-opened');
-    await expect(opened).toContainText('12 passed');
-    // The command stands once: in what it holds, not in its heading too.
-    expect((await opened.innerText()).split('pnpm test')).toHaveLength(2);
-    expect(await right(opened)).toBeLessThanOrEqual(await left(run));
-    await opened.getByRole('button', { name: 'Close Bash' }).click();
-    await expect(opened).toHaveCount(0);
-    await expect(call.getByTestId('chat-tool-line')).toBeFocused();
+    // Hover: quiet until the run is pointed at, then lit, with each action's whole path, result and time.
+    await pickChatLook(sessionWindow(window), 'Hover');
+    await expect(chat).toHaveAttribute('data-style', 'hover');
+    await window.mouse.move(1, 1);
+    await expect(time).toHaveCSS('opacity', '0');
+    const quiet = await run.evaluate((each) => getComputedStyle(each).backgroundColor);
+    await run.hover();
+    await expect(time).toHaveCSS('opacity', '1');
+    await expect(outcome).toHaveCSS('opacity', '1');
+    await expect(read.locator('.chat-call-target')).toHaveText('src/cli.ts');
+    await expect(run).not.toHaveCSS('background-color', quiet);
+    await window.mouse.move(1, 1);
+    await expect(time).toHaveCSS('opacity', '0');
+    await expect(outcome).toHaveCSS('opacity', '0');
+    // A line clicked open and shut keeps its focus, but the run goes quiet once the pointer leaves.
+    const line = read.getByTestId('chat-tool-line');
+    await line.click();
+    await line.click();
+    await expect(line).toBeFocused();
+    await window.mouse.move(1, 1);
+    await expect(time).toHaveCSS('opacity', '0');
+    await expect(outcome).toHaveCSS('opacity', '0');
+    // The keyboard reaches the same, and leaving takes it away again.
+    await window.keyboard.press('Shift+Tab');
+    await window.keyboard.press('Tab');
+    await expect(line).toBeFocused();
+    await expect(time).toHaveCSS('opacity', '1');
+    await expect(outcome).toHaveCSS('opacity', '1');
+    await line.blur();
+    await expect(time).toHaveCSS('opacity', '0');
 
-    // Too narrow for a margin, the calls stand in the text, and one opens in place.
-    const narrow = await window.addStyleTag({ content: '.session-chat-view .chat-frame { max-width: 880px; }' });
-    await expect(chat).not.toHaveAttribute('data-lanes');
-    expect(await left(run)).toBeLessThan(await right(answer));
-    await call.getByTestId('chat-tool-line').click();
-    await expect(call).toContainText('12 passed');
-    await expect(opened).toHaveCount(0);
-    await call.getByTestId('chat-tool-line').click();
-    await narrow.evaluate((style) => (style as unknown as HTMLElement).remove());
-    await expect(chat).toHaveAttribute('data-lanes', 'true');
-
-    // Document: the answer in the serif the app bundles, and one line under it that opens to how it got there.
-    await pickChatLook(sessionWindow(window), 'Document');
-    await expect(chat).toHaveAttribute('data-style', 'document');
-    await expect(answer.locator('p').first()).toHaveCSS('font-family', /Source Serif 4/);
-    await expect.poll(() => window.evaluate(() => [...document.fonts].some((face) => face.family.includes('Source Serif 4') && face.status === 'loaded'))).toBe(true);
-    const work = chat.getByTestId('chat-work');
-    await expect(work).toHaveCount(1);
-    await expect(work).toContainText('How it got there: 4 steps');
-    expect((await work.boundingBox())!.y).toBeGreaterThan((await answer.boundingBox())!.y);
-    await expect(chat.getByTestId('chat-tool')).toHaveCount(0);
-    await work.getByRole('button').first().click();
-    await expect(work).toContainText('pnpm test');
-    // Shut again: what is opened stays open in every look, and each look below opens it afresh.
-    await work.locator('.chat-fold').first().click();
-    await expect(work.locator('.chat-fold').first()).toHaveAttribute('aria-expanded', 'false');
-
-    // Side notes again: a reply that is all one wide table takes the margin's width too, under the call beside it.
-    await pickChatLook(sessionWindow(window), 'Side notes');
     const message = (id: string, content: object) => ({ ...ENVELOPE, type: 'assistant', message: { id, type: 'message', role: 'assistant', model: 'fake', content: [content], stop_reason: 'end_turn' } });
-    const row = (cell: string) => `|${` ${cell} |`.repeat(7)}`;
-    const lines = [
-      message('msg_count', { type: 'tool_use', id: 'toolu_count', name: 'Bash', input: { command: 'pnpm count' } }),
-      { ...ENVELOPE, type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_count', content: 'counted' }] } },
-      message('msg_wide', { type: 'text', text: [row('Runs'), row('---'), row('3')].join('\n') }),
-    ];
-    appendFileSync(transcriptIn(join(dir, 'home'), 'Claude'), lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
-    const wide = chat.getByTestId('chat-table');
-    await expect(wide).toHaveAttribute('data-wide', 'true');
-    const count = (await chat.getByTestId('chat-tool').filter({ hasText: 'pnpm count' }).boundingBox())!;
-    const box = (await wide.boundingBox())!;
-    expect(box.x + box.width).toBeGreaterThan(count.x);
-    expect(box.y).toBeGreaterThanOrEqual(count.y + count.height);
 
-    // In every look, opening and closing a run of calls and a call at the chat's end keeps the pressed line where it was.
+    // Where calls open in the stream, opening and closing a run of them and a call at the chat's end keeps the pressed line where it was.
     const output = Array.from({ length: 40 }, (_, line) => `checked ${line + 1}`).join('\n');
     const last = ['lint', 'build'].flatMap((name) => [
       message(`msg_${name}`, { type: 'tool_use', id: `toolu_${name}`, name: 'Bash', input: { command: `pnpm ${name}` } }),
@@ -113,11 +99,10 @@ test('Side notes sets the calls in a margin beside the reply, and in the text on
       await frames();
       return Math.abs((await control.boundingBox())!.y - before);
     };
-    for (const look of CHAT_LOOKS) {
+    for (const look of OPENING) {
       await pickChatLook(sessionWindow(window), look);
       await expect.poll(toEnd, look).toBeLessThanOrEqual(2);
-      // Document tucks the run in its turn's one line of work.
-      const folds = [...(look === 'Document' ? [chat.getByTestId('chat-work').last().locator('.chat-fold').first()] : []), chat.getByTestId('chat-tool-run').last().locator('.chat-fold')];
+      const folds = look === 'Column' ? [chat.getByTestId('chat-tool-run').last().locator('.chat-fold')] : [];
       for (const fold of folds) {
         expect(await press(fold), `${look}: a fold, opened`).toBeLessThanOrEqual(2);
         await expect(fold).toHaveAttribute('aria-expanded', 'true');
@@ -125,19 +110,16 @@ test('Side notes sets the calls in a margin beside the reply, and in the text on
       const line = chat.getByTestId('chat-tool').filter({ hasText: 'pnpm build' }).getByTestId('chat-tool-line');
       expect(await press(line), `${look}: a call, opened`).toBeLessThanOrEqual(2);
       await expect(chat.getByText('checked 1', { exact: false }).first()).toBeAttached();
-      // A message that arrives then leaves the reader with what they opened. Side notes may open it over the reply, with
-      // the chat's end still in reach: there the chat goes on to its end.
+      // A message that arrives then leaves the reader with what they opened.
       const away = await toEnd();
-      if (look !== 'Side notes') expect(away, `${look}: the end, out of reach`).toBeGreaterThanOrEqual(STICK_DISTANCE);
+      expect(away, `${look}: the end, out of reach`).toBeGreaterThanOrEqual(STICK_DISTANCE);
       const lineTop = (await line.boundingBox())!.y;
       const next = { ...ENVELOPE, type: 'user', message: { role: 'user', content: `Next after ${look}` } };
       appendFileSync(transcriptIn(join(dir, 'home'), 'Claude'), `${JSON.stringify(next)}\n`);
       await expect(chat.getByTestId('chat-user').last()).toContainText(`Next after ${look}`);
       await frames();
-      if (away >= STICK_DISTANCE) expect(Math.abs((await line.boundingBox())!.y - lineTop), `${look}: a call, as a message arrives`).toBeLessThanOrEqual(2);
-      else expect(await toEnd(), `${look}: the end, as a message arrives`).toBeLessThanOrEqual(2);
-      if (look === 'Side notes') await opened.getByRole('button', { name: 'Close Bash' }).click();
-      else expect(await press(line), `${look}: a call, closed`).toBeLessThanOrEqual(2);
+      expect(Math.abs((await line.boundingBox())!.y - lineTop), `${look}: a call, as a message arrives`).toBeLessThanOrEqual(2);
+      expect(await press(line), `${look}: a call, closed`).toBeLessThanOrEqual(2);
       await expect(line).toHaveAttribute('aria-expanded', 'false');
       for (const fold of folds.reverse()) await fold.click();
       await log.evaluate((each) => void (each.scrollTop = each.scrollHeight));
@@ -177,7 +159,8 @@ test('a long message of yours folds until Show all, and a prompt scrolled out of
     const folded = (await mine.boundingBox())!.height;
     await more.click();
     await expect(more).toHaveText('Show less');
-    expect((await mine.boundingBox())!.height).toBeGreaterThan(folded * 3);
+    // Forty lines open against the sixteen it folds to: well over twice its height.
+    expect((await mine.boundingBox())!.height).toBeGreaterThan(folded * 2);
     await more.click();
     await expect(more).toHaveText('Show all');
 
@@ -189,7 +172,7 @@ test('a long message of yours folds until Show all, and a prompt scrolled out of
     const text = mine.locator('.chat-user-text');
     // Short enough that the chat scrolls with the message folded too, so it has somewhere to go back to.
     const short = await window.addStyleTag({ content: '.session-chat-view .chat-view { max-height: 300px; }' });
-    for (const look of CHAT_LOOKS) {
+    for (const look of ['Thread', 'Hover', 'Folded', 'Column'] as const) {
       await pickChatLook(sessionWindow(window), look);
       await expect(more).toHaveText('Show all');
       await expect.poll(toEnd, look).toBeLessThanOrEqual(2);
@@ -226,6 +209,108 @@ test('a long message of yours folds until Show all, and a prompt scrolled out of
     await expect(bar).toHaveCount(0);
     // The keyboard goes with it, to the prompt's box and not to Allow.
     await expect(live).toBeFocused();
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an action's line is quieter than the prose, and the message box spans the pane, in every look", async () => {
+  const { dir, repo, env } = scratch('markdown');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, env);
+  try {
+    await window.setViewportSize(WIDE);
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await spawnAgent(window, 'monorepo', 'Find the TODOs');
+    await tile(window).dblclick();
+    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    const chat = sessionWindow(window).getByTestId('chat-frame');
+    await expect(chat.getByTestId('chat-assistant').last()).toContainText('Found one TODO', { timeout: TURN_MS });
+
+    // In every look an action's word and what it acted on read lighter than the prose.
+    const ink = (part: string) => chat.locator(part).first().evaluate((each) => getComputedStyle(each).color);
+    for (const look of CHAT_LOOKS) {
+      await pickChatLook(sessionWindow(window), look);
+      // A chip is the action and what it acted on in one, its label, and always shows: nothing to open.
+      const word = look === 'Cards' ? '.chat-card-head b' : look === 'Chips' ? '.chat-chip-label' : '.chat-call-line b';
+      const target = look === 'Cards' ? '.chat-tool-detail' : look === 'Chips' ? '.chat-chip-label' : '.chat-call-target';
+      // Open what folds the calls away, a run or a turn's work, until one shows.
+      for (let folds = 0; folds < 3 && (await chat.locator(word).count()) === 0; folds++) await chat.locator('.chat-fold[aria-expanded="false"]').first().click();
+      const prose = await ink('[data-testid="chat-assistant"] p');
+      expect(await ink(word), `${look}: the action's word`).not.toBe(prose);
+      expect(await ink(target), `${look}: what it acted on`).not.toBe(prose);
+      // The message box spans the pane, the same inset each side, not the width of the words.
+      const pane = (await sessionWindow(window).locator('.composer').boundingBox())!;
+      const field = (await sessionWindow(window).locator('.composer-field').boundingBox())!;
+      expect(field.width, `${look}: the message box`).toBeGreaterThanOrEqual(pane.width - 2 * 14 - 1);
+    }
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Chips opens one chip of a row at a time, by click and by key, and Folded opens and shuts its steps the same ways', async () => {
+  const { dir, repo, env } = scratch('markdown');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, env);
+  try {
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await spawnAgent(window, 'monorepo', 'Find the TODOs');
+    await tile(window).dblclick();
+    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    const chat = sessionWindow(window).getByTestId('chat-frame');
+    await expect(chat.getByTestId('chat-assistant').last()).toContainText('Found one TODO', { timeout: TURN_MS });
+
+    await pickChatLook(sessionWindow(window), 'Chips');
+    await expect(chat).toHaveAttribute('data-style', 'chips');
+    const chips = chat.getByTestId('chat-chip');
+    await expect(chips).toHaveCount(4);
+    // Read, Read, the tests, Grep.
+    const tests = chips.nth(2);
+    const read = chips.first();
+    const opened = chat.locator('.chat-chip-detail');
+    await expect(opened).toHaveCount(0);
+    // Opening a second chip of the row shuts the first: one detail under a row, as in the mockup.
+    await read.click();
+    await expect(read).toHaveAttribute('aria-expanded', 'true');
+    await expect(opened).toHaveCount(1);
+    await tests.click();
+    await expect(read).toHaveAttribute('aria-expanded', 'false');
+    await expect(tests).toHaveAttribute('aria-expanded', 'true');
+    await expect(opened).toHaveCount(1);
+    await expect(opened).toContainText('12 passed');
+    await tests.click();
+    await expect(opened).toHaveCount(0);
+    // From the keyboard: Enter opens the focused chip, Space shuts it.
+    await read.focus();
+    await window.keyboard.press('Enter');
+    await expect(read).toHaveAttribute('aria-expanded', 'true');
+    await window.keyboard.press('Space');
+    await expect(read).toHaveAttribute('aria-expanded', 'false');
+
+    await pickChatLook(sessionWindow(window), 'Folded');
+    await expect(chat).toHaveAttribute('data-style', 'folded');
+    const fold = chat.getByTestId('chat-work').locator('.chat-fold').first();
+    const steps = chat.locator('.chat-folded-steps');
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(fold).toContainText('4 steps');
+    await expect(steps).toHaveCount(0);
+    await fold.click();
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect(steps).toContainText('pnpm test');
+    await fold.click();
+    await expect(steps).toHaveCount(0);
+    await fold.focus();
+    await window.keyboard.press('Enter');
+    await expect(steps).toBeVisible();
+    await window.keyboard.press('Space');
+    await expect(steps).toHaveCount(0);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

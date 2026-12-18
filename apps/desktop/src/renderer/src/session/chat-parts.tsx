@@ -51,8 +51,6 @@ export interface ChatSetting {
   liveCallId?: string;
   /** A subagent's own conversation, drawn inside its call. */
   subagent?: boolean;
-  /** Whether the work shows in a margin beside the words, which has no room for what a call opens to. */
-  lanes?: boolean;
   /** Who a message's sender is (its ref), if the board still has them: what its bubble's character looks like. */
   senderLook?(ref: string): SenderLook | undefined;
   /** Whether the Captain stands in its tricorn, as it does under the Simplified design. */

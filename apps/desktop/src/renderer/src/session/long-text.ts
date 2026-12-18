@@ -1,7 +1,7 @@
 // How long a message is, guessed from its text: before it is drawn, and for what depends on its length and not its width.
 
 /** Past this many lines a message of the user's own folds, with Show all. */
-export const OWN_LINES = 8;
+export const OWN_LINES = 16;
 
 /** About how many characters fill a line of a chat, for a long line to count as the lines it wraps to. */
 const LINE_CHARS = 56;

@@ -5,8 +5,6 @@ import '@fontsource-variable/bricolage-grotesque/opsz.css';
 import '@fontsource-variable/manrope/index.css';
 import '@fontsource-variable/inter/index.css';
 import '@fontsource-variable/jetbrains-mono/index.css';
-import '@fontsource-variable/source-serif-4/index.css';
-import '@fontsource-variable/source-serif-4/wght-italic.css';
 // Every subset (Latin Extended, Cyrillic): each loads only when a note uses its letters.
 import '@fontsource/caveat/600.css';
 import '@xyflow/react/dist/style.css';

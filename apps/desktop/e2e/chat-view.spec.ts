@@ -168,7 +168,7 @@ test("the chat's message box sends a message of several lines, and the agent's M
     await expect(reply.locator('pre code')).toHaveText('const answer: number = 42;');
     await expect(reply.locator('pre .hljs-keyword').first()).toHaveText('const');
 
-    // A table sorts from its headings, and Copy takes it as it is sorted.
+    // A table sorts from its headings, and both copies take it as it is sorted.
     const table = { id: 'msg_table', type: 'message', role: 'assistant', model: 'fake', content: [{ type: 'text', text: '| Tool | Runs |\n| --- | --- |\n| Read | 3 |\n| Bash | 12 |\n| Grep | 7 |' }], stop_reason: 'end_turn' };
     appendFileSync(transcriptIn(join(dir, 'home'), 'Claude'), `${JSON.stringify({ ...ENVELOPE, type: 'assistant', message: table })}\n`);
     const drawn = chat.getByTestId('chat-table');
@@ -186,7 +186,12 @@ test("the chat's message box sends a message of several lines, and the agent's M
     await expect(names).toHaveText(['Bash', 'Grep', 'Read']);
     await drawn.getByRole('button', { name: 'Copy table' }).click();
     await expect(drawn.getByRole('button', { name: 'Copied' })).toBeVisible();
-    expect(await window.evaluate(() => (globalThis as { copied?: string[] }).copied)).toEqual(['Tool\tRuns\nBash\t12\nGrep\t7\nRead\t3']);
+    // As a Markdown table, the figures right-aligned; Copy for spreadsheet keeps it tab-separated.
+    await drawn.getByRole('button', { name: 'Copy for spreadsheet' }).click();
+    expect(await window.evaluate(() => (globalThis as { copied?: string[] }).copied)).toEqual([
+      ['| Tool | Runs |', '| ---- | ---: |', '| Bash |   12 |', '| Grep |    7 |', '| Read |    3 |'].join('\n'),
+      'Tool\tRuns\nBash\t12\nGrep\t7\nRead\t3',
+    ]);
     await runs.getByRole('button', { name: 'Sort by Runs' }).click();
     await expect(runs).toHaveAttribute('aria-sort', 'ascending');
     await expect(names).toHaveText(['Read', 'Grep', 'Bash']);
@@ -500,7 +505,7 @@ test("a long message from the chat's message box folds, opens in full and reache
     await expect(chat.getByTestId('chat-assistant')).toHaveText(['Which database should I use, Postgres or SQLite?']);
 
     // Over 800 characters and many lines: as one paste, the fake claude folds it, as Claude does.
-    const lines = Array.from({ length: 12 }, (_, index) => `Point ${index}: keep the words of this long message as they were written.`);
+    const lines = Array.from({ length: 20 }, (_, index) => `Point ${index}: keep the words of this long message as they were written.`);
     const message = lines.join('\n');
     expect(message.length).toBeGreaterThan(800);
     const composer = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
@@ -508,7 +513,7 @@ test("a long message from the chat's message box folds, opens in full and reache
     await composer.press('Enter');
 
     const sent = chat.getByTestId('chat-user').last();
-    await expect(sent).toContainText('Point 11', { timeout: TURN_MS });
+    await expect(sent).toContainText('Point 19', { timeout: TURN_MS });
     await expect(chat.getByTestId('chat-pasted')).toHaveCount(0);
     await expect(chat.getByTestId('chat-sent')).toHaveCount(0);
     // It folds, as any long message does, and opens to every word.
@@ -523,10 +528,11 @@ test("a long message from the chat's message box folds, opens in full and reache
     const fromAgent = `⟨send from Lead · agent:ab12cd34⟩ ${lines.join('\n')}`;
     await answer(window, (await agents(window))[0]!.sessionId, fromAgent);
     const bubble = chat.getByTestId('chat-agent-message');
-    await expect(bubble).toHaveCount(1, { timeout: TURN_MS });
+    // The agent takes it once its turn on the long message ends, which echoes all twenty lines: allow for that.
+    await expect(bubble).toHaveCount(1, { timeout: 3 * TURN_MS });
     await expect(bubble).toContainText('From Lead');
     await bubble.getByTestId('chat-agent-more').click();
-    await expect(bubble).toContainText('Point 11');
+    await expect(bubble).toContainText('Point 19');
     await expect(chat.getByTestId('chat-user')).toHaveCount(users);
   } finally {
     await app.close();

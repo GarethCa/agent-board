@@ -195,6 +195,9 @@ export function launchApp(dataDir: string, env: Record<string, string> = {}, arg
       // Agents' tiles draw today's design, as the specs and baselines written before Porthole was the default expect,
       // until one is picked. A spec about the default passes `AGENT_BOARD_TILE_DESIGN: ''` for the app's own.
       AGENT_BOARD_TILE_DESIGN: 'current',
+      // Chats draw Column, as the specs and baselines written before Folded was the default expect, until a look is
+      // picked. A spec about the default passes `AGENT_BOARD_CHAT_LOOK: ''` for the app's own.
+      AGENT_BOARD_CHAT_LOOK: 'column',
       // What a restart stopped stays stopped, as the specs of the restart banner, Wake and Wake all expect: a spec of
       // the daemon's start bringing it back passes `AGENT_BOARD_RESUME_AFTER_RESTART: '1'`.
       AGENT_BOARD_RESUME_AFTER_RESTART: '0',

@@ -1,7 +1,9 @@
 import { Children, isValidElement, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
+import type { Element } from 'hast';
 import { CopyText } from './CopyText';
-import { isNumberColumn, nextSort, sortedRows, tableText, type TableSort } from './table-sort';
+import { escapedText, tableMarkdownCells } from './table-markdown';
+import { isNumberColumn, markdownTable, nextSort, sortedRows, tableText, type ColumnSide, type TableSort } from './table-sort';
 import { useEdges } from './use-edges';
 
 /** A cell as react-markdown drew it: its words with their markup, and as plain text to sort and copy by. */
@@ -21,11 +23,12 @@ const LONG_CELL = 44;
 const LONG_NAME = 16;
 
 /**
- * A table in a message. A press on a heading sorts by it, again the other way, and again back to the agent's order; Copy
- * takes it as it is sorted. One wider than the chat scrolls in its own box, which the keyboard reaches, with its first
- * column held.
+ * A table in a message. A press on a heading sorts by it, again the other way, and again back to the agent's order. Copy
+ * takes it as it is sorted, as a Markdown table; Copy for spreadsheet, as tab-separated text. One wider than the words
+ * may grow past them up to the pane's width (each look's CSS), and one wider still scrolls in its own box, which the
+ * keyboard reaches, with its first column held.
  */
-export function ChatTable({ children }: { children?: ReactNode }) {
+export function ChatTable({ node, children }: { node?: Element; children?: ReactNode }) {
   const { head, rows } = useMemo(() => tableCells(children), [children]);
   const texts = useMemo(() => rows.map((cells) => cells.map(({ text }) => text)), [rows]);
   const [sort, setSort] = useState<TableSort>();
@@ -43,7 +46,7 @@ export function ChatTable({ children }: { children?: ReactNode }) {
     setSort(next);
     setSaid(next === undefined ? "Back to the agent's order" : `Sorted by ${names[column]}, ${next.direction}`);
   };
-  const side = (column: number): string | undefined => (figures[column] || head[column]?.align === 'right' ? 'right' : head[column]?.align === 'center' ? 'center' : undefined);
+  const side = (column: number): ColumnSide => (figures[column] || head[column]?.align === 'right' ? 'right' : head[column]?.align === 'center' ? 'center' : undefined);
 
   return (
     <div className="chat-table" data-testid="chat-table" data-wide={wide || undefined}>
@@ -52,7 +55,22 @@ export function ChatTable({ children }: { children?: ReactNode }) {
         <span className="visually-hidden" role="status">
           {said}
         </span>
-        <CopyText name="table" text={() => tableText(head.map(({ text }) => text), order.map((row) => texts[row]!))} />
+        <span className="chat-table-copy">
+          <CopyText
+            name="table"
+            text={() => {
+              // Each cell's own Markdown, from the tree it was drawn from; without one, its words escaped.
+              const source = node === undefined ? undefined : tableMarkdownCells(node);
+              const heads = source?.head ?? head.map(({ text }) => escapedText(text).trim());
+              const cells = order.map((row) => source?.rows[row] ?? texts[row]!.map((text) => escapedText(text).trim()));
+              return markdownTable(heads, cells, heads.map((_, column) => side(column)));
+            }}
+          />
+          <CopyText
+            label="Copy for spreadsheet"
+            text={() => tableText(head.map(({ text }) => text), order.map((row) => texts[row]!))}
+          />
+        </span>
       </div>
       {/* Focusable, so the keyboard can scroll it. */}
       <div ref={box} className="chat-table-box" role="region" aria-label={`Table: ${names.join(', ')}`} tabIndex={0}>

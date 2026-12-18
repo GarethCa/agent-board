@@ -90,6 +90,8 @@ describe('the Settings window’s groups', () => {
       'stuckWatch',
       // Added since: whether ⌘K finds agents by what was said in their conversations.
       'searchChats',
+      // Added since: how wide each chat look's words run.
+      'chatWidth',
     ];
     const ids = SETTINGS_CONTROLS.map((control) => control.id);
     expect(new Set(ids).size).toBe(ids.length);

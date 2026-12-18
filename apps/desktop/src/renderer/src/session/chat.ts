@@ -195,6 +195,19 @@ export function toolLine(call: ToolCall): { label: string; detail: string; outco
   return { label: toolLabel(call.name), detail: toolDetail(call.name, call.input), outcome: toolOutcome(call) };
 }
 
+/** The whole of what a call ran or opened, where its line shortens it: a file's full path, or every line of a command. */
+export function toolWhole(call: ToolCall): string {
+  const fields = isRecord(call.input) ? call.input : {};
+  const kind = toolKind(call.name);
+  if (kind === 'read' || kind === 'edit' || kind === 'write') {
+    const path = stringField(fields, 'file_path') ?? stringField(fields, 'notebook_path');
+    if (path !== undefined) return path;
+  }
+  if (kind === 'shell' && call.name !== 'exec' && typeof fields.command === 'string') return fields.command;
+  if (kind === 'shell' && typeof fields.cmd === 'string') return fields.cmd;
+  return toolLine(call).detail;
+}
+
 /** What a tool does, as the chat draws and sums it up. */
 export type ToolKind = 'read' | 'edit' | 'write' | 'shell' | 'subagent' | 'search' | 'web' | 'mcp' | 'plan' | 'ask' | 'other';
 

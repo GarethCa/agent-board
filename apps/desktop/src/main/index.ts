@@ -214,6 +214,9 @@ function openWindow(
     // The tile design before one is picked (board/tile-design.ts): specs written for today's tile keep it. Never in a
     // packaged build.
     ...(!app.isPackaged && process.env.AGENT_BOARD_TILE_DESIGN ? { tileDesign: process.env.AGENT_BOARD_TILE_DESIGN } : {}),
+    // The chat's look before one is picked (renderer/src/session/chat-style.ts): specs written for Column keep it. Never
+    // in a packaged build.
+    ...(!app.isPackaged && process.env.AGENT_BOARD_CHAT_LOOK ? { chatLook: process.env.AGENT_BOARD_CHAT_LOOK } : {}),
   };
   if (devServerUrl) {
     void window.loadURL(`${devServerUrl}?${new URLSearchParams(withAppearance)}`);

@@ -4,14 +4,17 @@ import type { Agent } from '@agent-board/daemon/protocol';
 import { Button, EmptyState } from '../ui';
 import { useSimplified } from '../design';
 import { foldAgentMessages, senderLook, type SenderLook } from './agent-message';
-import { agentAtWork, chatItems, type RunsChoice } from './chat';
+import { agentAtWork, chatItems, type ChatItem, type RunsChoice } from './chat';
 import { holdAgentMessages, setIncludeAgents, useIncludeAgents } from './chat-filter';
 import { liveCallId, liveState } from './chat-live';
 import { ChatPlace, heldStill, onceDrawn } from './chat-place';
 import { ChatSettingContext, useChatSetting, type ChatSetting } from './chat-parts';
 import { useChatStyle } from './chat-style';
-import { ChatAsksBelow, ChatDoing, ChatPrompt, ChatStateLine, isPrompt, LiveCard } from './ChatLive';
-import { CHAT_LOOKS } from './chat-looks';
+import { chatWidthStyle, drawnChatWidth, useChatWidths } from './chat-width';
+import { ChatAsksBelow, ChatDoing, ChatPrompt, isPrompt, LiveCard } from './ChatLive';
+import { CHAT_LOOKS, type ChatLook } from './chat-looks';
+import { ChipsStream } from './ChatChips';
+import { RuledStream } from './ChatRuled';
 import { Beat, ChatStream, OwnWords } from './ChatStream';
 import { ChatTurns } from './ChatTurns';
 import { isShort } from './long-text';
@@ -99,6 +102,8 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
   const style = useChatStyle();
   const look = CHAT_LOOKS[style];
   const drawnAs = rail ? 'rail' : style;
+  // How wide its words run, when a width is set for its look (or the one width set stands for it); the message box keeps its own.
+  const width = drawnChatWidth(style, useChatWidths(), rail);
   // What the agent is doing now, from its hooks and its transcript, at the end of the chat.
   const live = useMemo(() => liveState(agent, items, transcript?.status === 'ok' ? transcript.entries : []), [agent, items, transcript]);
   // The call the live state stands for is drawn there; a running one too, but for the rail, which keeps it in its row.
@@ -116,10 +121,9 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
   // What its presses of review page buttons were on: the pages are read only once the chat shows one.
   const holdsPresses = useMemo(() => items.some((item) => item.kind === 'user' && item.press !== undefined), [items]);
   const reviewPages = useReviewPages(sessionId, holdsPresses);
-  const lanes = useLanes(log, look.work === 'margin' && !rail);
   const setting = useMemo<ChatSetting>(
-    () => ({ style, rail, harness, sessionId, onOpenLink, onOpenPlan, runs: runs.mode, toggled, onToggle, atWork, liveCallId: standsAt, lanes, captainHat, onShowAgents, reviewPages }),
-    [style, rail, harness, sessionId, onOpenLink, onOpenPlan, runs.mode, toggled, onToggle, atWork, standsAt, lanes, captainHat, onShowAgents, reviewPages],
+    () => ({ style, rail, harness, sessionId, onOpenLink, onOpenPlan, runs: runs.mode, toggled, onToggle, atWork, liveCallId: standsAt, captainHat, onShowAgents, reviewPages }),
+    [style, rail, harness, sessionId, onOpenLink, onOpenPlan, runs.mode, toggled, onToggle, atWork, standsAt, captainHat, onShowAgents, reviewPages],
   );
 
   // Follows the conversation while the reader is at its end; leaves them be while they read back.
@@ -175,10 +179,8 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
   const asks = active && transcript !== undefined && composerBlock(agent) !== undefined;
   const answersBelow = asksBelow && live !== undefined && paneAnswers(live);
   const drawsPrompt = !rail && log !== null && live !== undefined && isPrompt(live) && !answersBelow;
-  const [promptSeen, setPromptSeen] = useState<PromptSeen>();
   const onSeen = useCallback(
     (seen: PromptSeen) => {
-      setPromptSeen(seen);
       if (asks) onPromptSeen?.(seen);
     },
     [asks, onPromptSeen],
@@ -226,7 +228,7 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
   ) : (
     <>
       <ChatSettingContext.Provider value={setting}>
-        {said(look.work === 'stream' || look.work === 'cards' ? <ChatStream items={shown} /> : <ChatTurns items={shown} work={look.work} />)}
+        {said(<LookStream work={look.work} items={shown} />)}
         {sentBubbles}
       </ChatSettingContext.Provider>
       {liveProps && cards && !answersBelow && <LiveCard {...liveProps} />}
@@ -235,7 +237,7 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
           {answersBelow ? <ChatAsksBelow live={liveProps.live} /> : <ChatPrompt {...liveProps} />}
         </Beat>
       )}
-      {liveProps && !isPrompt(liveProps.live) && liveProps.live.kind !== 'interrupted' && look.doing === 'stream' && !cards && (
+      {liveProps && !isPrompt(liveProps.live) && liveProps.live.kind !== 'interrupted' && !cards && (
         <Beat part="live">
           <ChatSettingContext.Provider value={setting}>
             <ChatDoing live={liveProps.live} />
@@ -245,12 +247,14 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
     </>
   );
   return (
-    <div className="chat-frame" data-style={drawnAs} data-lanes={lanes || undefined} data-testid="chat-frame">
+    <div className="chat-frame" data-style={drawnAs} data-testid="chat-frame">
       <div
         ref={setLog}
         className="chat-view"
         data-testid="chat-view"
         data-style={drawnAs}
+        data-width={width === undefined ? undefined : ''}
+        style={chatWidthStyle(width)}
         role="log"
         aria-label={`Conversation with ${name}`}
         onScroll={(event) => place.scrolled(event.currentTarget)}
@@ -267,11 +271,6 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
         {transcript?.earlier && <p className="chat-turn-notice">Earlier messages are in the terminal.</p>}
         {stream}
       </div>
-      {liveProps && !rail && look.doing === 'box' && (
-        <ChatSettingContext.Provider value={setting}>
-          <ChatStateLine live={liveProps.live} asksHere={answersBelow || promptSeen !== 'out'} />
-        </ChatSettingContext.Provider>
-      )}
     </div>
   );
 }
@@ -326,23 +325,18 @@ function SentBubble({ message, label, onRetry, onDrop }: { message: SentMessage;
   );
 }
 
-/** How wide a chat is before Side notes has room for its margin. */
-const LANES_FROM = 900;
-
-/** Whether the chat drawn in `log` has room for the work in a margin beside its words, where its look `wants` that. */
-function useLanes(log: HTMLElement | null, wants: boolean): boolean {
-  const [wide, setWide] = useState(false);
-  useLayoutEffect(() => {
-    if (!log || !wants) return;
-    // A chat that is hidden, or parked out of its pane, has no width: it keeps what it had.
-    const measure = () => log.offsetWidth > 0 && setWide(log.offsetWidth >= LANES_FROM);
-    measure();
-    const sizes = new ResizeObserver(measure);
-    // With its padding: without the margin the words stay as wide as they were, however wide the chat gets.
-    sizes.observe(log, { box: 'border-box' });
-    return () => sizes.disconnect();
-  }, [log, wants]);
-  return wants && wide;
+/** The conversation drawn the way its look puts the agent's work. */
+function LookStream({ work, items }: { work: ChatLook['work']; items: ChatItem[] }) {
+  switch (work) {
+    case 'ruled':
+      return <RuledStream items={items} />;
+    case 'chips':
+      return <ChipsStream items={items} />;
+    case 'top':
+      return <ChatTurns items={items} />;
+    default:
+      return <ChatStream items={items} />;
+  }
 }
 
 const NO_TOGGLES: ReadonlyMap<string, boolean> = new Map();

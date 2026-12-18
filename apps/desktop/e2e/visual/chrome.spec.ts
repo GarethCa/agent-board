@@ -1103,11 +1103,28 @@ test('the compact window setting: Off by default, then a custom window with its 
     await expect(refused).toBeVisible();
     await refused.getByRole('button', { name: 'Dismiss' }).click();
     await expect(refused).toHaveCount(0);
-    await select.scrollIntoViewIfNeeded();
     const restorePointer = await ignorePointer(settings);
     await settle(settings);
-    await expect.soft(menu.locator('.ui-field', { hasText: "Compact agents' context at" })).toHaveScreenshot('settings-compact-window.png', SHOT);
-    await expect.soft(menu.locator('.ui-field', { hasText: 'Custom window, in tokens' })).toHaveScreenshot('settings-compact-window-custom.png', SHOT);
+    // The hints above wrap to fractional line heights, so where a field lands in the page (and so how its text is snapped to pixels) depends
+    // on layout and scroll that differ from run to run: the label drifts a row, the box is one pixel taller. Lift the field out of the flow
+    // to a whole pixel, as wide as it was and on the colour it sat on, and shoot it there.
+    const wholePixelShot = async (field: Locator, name: string) => {
+      await field.scrollIntoViewIfNeeded();
+      const lift = await field.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        let behind = 'transparent';
+        for (let node = element.parentElement; node !== null && behind === 'transparent'; node = node.parentElement) {
+          behind = getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)' ? 'transparent' : getComputedStyle(node).backgroundColor;
+        }
+        const before = element.getAttribute('style');
+        element.setAttribute('style', `${before ?? ''};position:fixed;top:40px;left:40px;width:${box.width}px;margin:0;z-index:9999;background:${behind}`);
+        return before;
+      });
+      await expect.soft(field).toHaveScreenshot(name, SHOT);
+      await field.evaluate((element, before) => (before === null ? element.removeAttribute('style') : element.setAttribute('style', before)), lift);
+    };
+    await wholePixelShot(menu.locator('.ui-field', { hasText: "Compact agents' context at" }), 'settings-compact-window.png');
+    await wholePixelShot(menu.locator('.ui-field', { hasText: 'Custom window, in tokens' }), 'settings-compact-window-custom.png');
     await restorePointer();
   } finally {
     await app.close().catch(() => {});

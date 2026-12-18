@@ -6,8 +6,6 @@ import { msBetween, toolKind, toolLine, type SubagentMessage, type ToolCall, typ
 export interface RunSummary {
   /** In words: `Read 4 files, searched once, ran 1 command`. */
   sentence: string;
-  /** For a dense look: `6 calls: 4 read, 1 search, 1 run`. */
-  short: string;
   /** From the first call to the last result. */
   ms: number | undefined;
 }
@@ -19,17 +17,17 @@ const DEED: Partial<Record<ToolKind, Deed>> = { mcp: 'tool', other: 'tool' };
 const some = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const times = (count: number): string => (count === 1 ? 'once' : count === 2 ? 'twice' : `${count} times`);
 
-const WORDS: Record<Deed, { sentence: (count: number) => string; short: string }> = {
-  read: { sentence: (count) => `read ${some(count, 'file')}`, short: 'read' },
-  edit: { sentence: (count) => `edited ${some(count, 'file')}`, short: 'edit' },
-  write: { sentence: (count) => `wrote ${some(count, 'file')}`, short: 'write' },
-  shell: { sentence: (count) => `ran ${some(count, 'command')}`, short: 'run' },
-  search: { sentence: (count) => `searched ${times(count)}`, short: 'search' },
-  web: { sentence: (count) => `looked on the web ${times(count)}`, short: 'web' },
-  subagent: { sentence: (count) => `started ${some(count, 'agent')}`, short: 'agent' },
-  tool: { sentence: (count) => `used ${some(count, 'tool')}`, short: 'tool' },
-  plan: { sentence: (count) => `wrote ${some(count, 'plan')}`, short: 'plan' },
-  ask: { sentence: (count) => `asked ${some(count, 'question')}`, short: 'question' },
+const WORDS: Record<Deed, (count: number) => string> = {
+  read: (count) => `read ${some(count, 'file')}`,
+  edit: (count) => `edited ${some(count, 'file')}`,
+  write: (count) => `wrote ${some(count, 'file')}`,
+  shell: (count) => `ran ${some(count, 'command')}`,
+  search: (count) => `searched ${times(count)}`,
+  web: (count) => `looked on the web ${times(count)}`,
+  subagent: (count) => `started ${some(count, 'agent')}`,
+  tool: (count) => `used ${some(count, 'tool')}`,
+  plan: (count) => `wrote ${some(count, 'plan')}`,
+  ask: (count) => `asked ${some(count, 'question')}`,
 };
 
 export function runSummary(calls: readonly ToolCall[]): RunSummary {
@@ -39,10 +37,9 @@ export function runSummary(calls: readonly ToolCall[]): RunSummary {
     const deed = DEED[kind] ?? (kind as Deed);
     deeds.set(deed, [...(deeds.get(deed) ?? []), call]);
   }
-  const sentence = [...deeds].map(([deed, done]) => WORDS[deed].sentence(countOf(deed, done))).join(', ');
+  const sentence = [...deeds].map(([deed, done]) => WORDS[deed](countOf(deed, done))).join(', ');
   return {
     sentence: sentence.charAt(0).toUpperCase() + sentence.slice(1),
-    short: `${some(calls.length, 'call')}: ${[...deeds].map(([deed, done]) => `${done.length} ${WORDS[deed].short}`).join(', ')}`,
     ms: msBetween(calls[0]?.at, lastResult(calls)),
   };
 }
@@ -53,7 +50,8 @@ function countOf(deed: Deed, calls: readonly ToolCall[]): number {
   return new Set(calls.map((call) => fileOf(call.input) ?? call.id)).size;
 }
 
-function fileOf(input: unknown): string | undefined {
+/** The file a call read, edited or wrote, if it names one. */
+export function fileOf(input: unknown): string | undefined {
   if (typeof input !== 'object' || input === null) return undefined;
   const { file_path: file, notebook_path: notebook } = input as Record<string, unknown>;
   return typeof file === 'string' ? file : typeof notebook === 'string' ? notebook : undefined;
