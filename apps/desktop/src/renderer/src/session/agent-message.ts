@@ -5,7 +5,7 @@ import { agentRefOf, HAND_OFF_HEAD, SEND_TRAILER, type Agent, type Harness, type
 import type { ChatItem } from './chat';
 
 /** Past this many lines an agent's message folds, with Show all. */
-export const CLAMP_LINES = 4;
+export const CLAMP_LINES = 6;
 
 export interface AgentMessageParts {
   /** What the sender wrote. */

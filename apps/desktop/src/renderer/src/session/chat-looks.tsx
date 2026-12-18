@@ -1,39 +1,36 @@
 // The chat's looks: one entry here and one block in `chat-looks.css` each. A look restyles the items every chat
-// draws (`ChatStream.tsx`, or a turn at a time in `ChatTurns.tsx`), and says here what it words or places its own way.
+// draws (`ChatStream.tsx`, as a row of chips in `ChatChips.tsx`, ruled in `ChatRuled.tsx`, or a turn at a time in
+// `ChatTurns.tsx`), and says here where it puts the agent's work.
 
 import type { ChatStyle } from './chat-style';
-import type { RunSummary } from './run-summary';
 
 export interface ChatLook {
   name: string;
   /** What it is like, under its preview in Settings. */
   about: string;
-  /** How a folded run of calls is worded. */
-  runs: keyof Pick<RunSummary, 'sentence' | 'short'>;
   /**
-   * Where the agent's work goes: between its words, in a margin beside them, in one line at the foot of each turn, or as
-   * a card per call, thinking and live state between its words (`CardItem`, the chat as it was before 0.12).
+   * Where the agent's work goes: folded to a line between its words, as its own small lines hung off a rule between them
+   * (`RuledStream`), as a row of small chips between them (`ChipsStream`), in one summary at the top of each turn, or as
+   * a card per call, thinking and live state between them (`CardItem`, the chat as it was before 0.12).
    */
-  work: 'stream' | 'margin' | 'foot' | 'cards';
-  /** Whose name is over what they say: both sides' in each turn, or the user's over a message too long to be a heading. */
-  names?: 'turns' | 'long';
-  /** What its message box says in place of "Message <agent>…". */
-  placeholder?: string;
-  /** Where the line saying what the agent is doing sits: at the end of the stream, or held over the message box. */
-  doing: 'stream' | 'box';
+  work: 'stream' | 'ruled' | 'chips' | 'top' | 'cards';
   preview: readonly Mark[];
 }
 
 /** One bar of a preview: where, how big, what it stands for and how round. */
-type Mark = readonly [x: number, y: number, width: number, height: number, part?: 'text' | 'head' | 'quiet' | 'you' | 'field' | 'table', round?: number];
+type Mark = readonly [x: number, y: number, width: number, height: number, part?: 'text' | 'head' | 'quiet' | 'rule' | 'you' | 'field' | 'table', round?: number];
+
+/** A run of actions in a ruled look's preview: a rule down its left, and a small line for each, starting at `y`. */
+const ruledRun = (y: number, widths: readonly number[], rule: 'quiet' | 'rule'): Mark[] => [
+  [62, y - 1.5, 1.5, widths.length * 6 + 1, rule, 0],
+  ...widths.map((width, row): Mark => [67, y + row * 6, width, 2.5, 'quiet']),
+];
 
 export const CHAT_LOOKS: Record<ChatStyle, ChatLook> = {
   column: {
     name: 'Column',
     about: 'One centred column with plenty of air. Work folds to a quiet line between paragraphs.',
-    runs: 'sentence',
     work: 'stream',
-    doing: 'stream',
     preview: [
       [98, 12, 60, 16, 'you', 6],
       [62, 38, 40, 3, 'quiet'],
@@ -47,82 +44,74 @@ export const CHAT_LOOKS: Record<ChatStyle, ChatLook> = {
       [62, 117, 96, 13, 'field', 6],
     ],
   },
-  notes: {
-    name: 'Side notes',
-    about: 'The reply on the left, and what the agent did beside it in a margin.',
-    runs: 'sentence',
-    work: 'margin',
-    names: 'turns',
-    doing: 'stream',
+  thread: {
+    name: 'Thread',
+    about: 'Each run of actions hangs off a thin grey rule, its lines small and muted just inside the text.',
+    work: 'ruled',
     preview: [
-      [22, 12, 176, 13, 'you', 2],
-      [22, 35, 48, 5, 'head'],
-      [22, 46, 106, 3],
-      [22, 53, 100, 3],
-      [22, 60, 82, 3],
-      ...[44, 34, 40, 28].flatMap((width, row): Mark[] => {
-        const y = 35 + row * 8;
-        return [
-          [144, y - 0.5, 4, 4, 'quiet', 2],
-          [152, y, width, 3, 'quiet'],
-        ];
-      }),
-      [22, 74, 176, 1, 'text', 0],
-      [22, 84, 176, 0.8, 'quiet', 0],
-      [22, 94, 176, 0.8, 'quiet', 0],
-      [22, 104, 176, 1, 'text', 0],
-      [22, 117, 106, 13, 'field', 2],
+      [98, 12, 60, 16, 'you', 6],
+      [62, 38, 96, 3],
+      [62, 45, 80, 3],
+      ...ruledRun(55, [70, 56, 84], 'quiet'),
+      [62, 80, 96, 3],
+      [62, 87, 88, 3],
+      ...ruledRun(97, [62, 48], 'quiet'),
+      [62, 117, 96, 13, 'field', 6],
     ],
   },
-  compact: {
-    name: 'Compact',
-    about: 'A dense log with times down the side, and the live state held over the message box.',
-    runs: 'short',
-    work: 'stream',
-    doing: 'box',
+  hover: {
+    name: 'Hover',
+    about: 'A faint rule in the margin and quiet lines. Point at a run of actions to light it up with its results and times.',
+    work: 'ruled',
     preview: [
-      [0, 8, 220, 10, 'you', 0],
-      ...[120, 168, 150, 96, 60, 172, 140, 178, 178, 178, 120, 84].flatMap((width, row): Mark[] => {
-        const y = [11, 22, 29, 36, 43, 53, 60, 70, 77, 84, 91, 101][row]!;
-        return [
-          [8, y, 12, 2.5, 'quiet'],
-          [28, y, width, 2.5, row === 4 || row === 11 ? 'head' : row === 1 || row === 6 ? 'quiet' : 'text'],
-        ];
-      }),
-      [0, 112, 220, 9, 'field', 0],
-      [8, 115, 60, 2.5, 'quiet'],
-      [8, 127, 90, 2.5, 'quiet'],
+      [98, 12, 60, 16, 'you', 6],
+      [62, 38, 96, 3],
+      [62, 45, 80, 3],
+      ...ruledRun(55, [56, 44, 64], 'rule'),
+      [62, 80, 96, 3],
+      [62, 87, 88, 3],
+      ...ruledRun(97, [50, 38], 'rule'),
+      [62, 117, 96, 13, 'field', 6],
     ],
   },
-  document: {
-    name: 'Document',
-    about: 'Reads like a page. Your question is the heading, and the work is tucked under the answer.',
-    runs: 'sentence',
-    work: 'foot',
-    names: 'long',
-    placeholder: 'Ask a follow-up…',
-    doing: 'stream',
+  chips: {
+    name: 'Chips',
+    about: 'Each thing the agent did is a small muted chip, a run of them one row. Click a chip to see what it did.',
+    work: 'chips',
     preview: [
-      [50, 12, 112, 8, 'head'],
-      [50, 24, 66, 8, 'head'],
-      [50, 42, 120, 4],
-      [50, 50, 116, 4],
-      [50, 58, 120, 4],
-      [50, 66, 74, 4],
-      [30, 79, 160, 1, 'text', 0],
-      [30, 88, 160, 0.8, 'quiet', 0],
-      [30, 97, 160, 1, 'text', 0],
-      [50, 107, 64, 3, 'quiet'],
-      [50, 120, 120, 0.8, 'text', 0],
-      [50, 126, 44, 4, 'quiet'],
+      [98, 12, 60, 16, 'you', 6],
+      [62, 38, 96, 3],
+      [62, 45, 80, 3],
+      ...[22, 30, 18, 26].map((width, index, all): Mark => [62 + all.slice(0, index).reduce((sum, each) => sum + each + 3, 0), 55, width, 7, 'quiet', 2]),
+      [62, 70, 96, 3],
+      [62, 77, 88, 3],
+      [62, 84, 60, 3],
+      ...[28, 20].map((width, index): Mark => [62 + index * 31, 94, width, 7, 'quiet', 2]),
+      [62, 108, 72, 3],
+      [62, 117, 96, 13, 'field', 6],
+    ],
+  },
+  folded: {
+    name: 'Folded',
+    about: "All of a reply's work folds into one summary at its top, counting its steps and failures. It opens to the full list.",
+    work: 'top',
+    preview: [
+      [98, 12, 60, 16, 'you', 6],
+      [62, 36, 76, 9, 'quiet', 4.5],
+      [62, 53, 96, 3],
+      [62, 60, 90, 3],
+      [62, 67, 70, 3],
+      [62, 79, 96, 3],
+      [62, 86, 84, 3],
+      [62, 93, 92, 3],
+      [62, 100, 50, 3],
+      [62, 117, 96, 13, 'field', 6],
     ],
   },
   cards: {
     name: 'Cards',
     about: 'The chat as it was before 0.12: each call, thought and question a card between the messages.',
-    runs: 'sentence',
     work: 'cards',
-    doing: 'stream',
     preview: [
       [110, 10, 100, 14, 'you', 4],
       [10, 32, 8, 8, 'head', 4],

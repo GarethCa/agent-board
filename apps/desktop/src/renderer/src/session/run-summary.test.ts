@@ -10,17 +10,16 @@ function call(name: string, input: unknown = {}, result: ToolCall['result'] | nu
 describe('a run of tool calls as one line', () => {
   test('says what was done, kind by kind in the order each first came', () => {
     const run = [call('Read', { file_path: '/a' }), call('Grep'), call('Read', { file_path: '/b' }), call('Bash')];
-    expect(runSummary(run)).toMatchObject({ sentence: 'Read 2 files, searched once, ran 1 command', short: '4 calls: 2 read, 1 search, 1 run' });
+    expect(runSummary(run)).toMatchObject({ sentence: 'Read 2 files, searched once, ran 1 command' });
   });
 
   test('counts a file once however often it was read or edited', () => {
     const run = [call('Edit', { file_path: '/a' }), call('Edit', { file_path: '/a' }), call('MultiEdit', { file_path: '/b' })];
     expect(runSummary(run).sentence).toBe('Edited 2 files');
-    expect(runSummary(run).short).toBe('3 calls: 3 edit');
   });
 
   test('names one call in the singular', () => {
-    expect(runSummary([call('Bash')])).toMatchObject({ sentence: 'Ran 1 command', short: '1 call: 1 run' });
+    expect(runSummary([call('Bash')])).toMatchObject({ sentence: 'Ran 1 command' });
   });
 
   test('has words for every kind of call', () => {

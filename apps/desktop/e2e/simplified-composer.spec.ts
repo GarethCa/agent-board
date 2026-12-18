@@ -76,7 +76,7 @@ test('the + menu attaches an image from a picker, and types a command for the us
   }
 });
 
-test('under Classic the composer has its Send label and no + menu, with a hint in the Column look and a prompt in Compact', async () => {
+test('under Classic the composer has its Send label and no + menu, with a hint in the Column look and a prompt in Cards', async () => {
   const { repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -98,10 +98,9 @@ test('under Classic the composer has its Send label and no + menu, with a hint i
     await expect(composer.locator('.composer-hint')).toContainText('paste an image to attach it');
     await expect(composer.locator('.composer-prompt')).toBeHidden();
 
-    // Compact: the prompt, and no hint.
-    await pickChatLook(sessionWindow(window), 'Compact');
+    // Cards, the box as it was before the looks: the prompt.
+    await pickChatLook(sessionWindow(window), 'Cards');
     await expect(composer.locator('.composer-prompt')).toBeVisible();
-    await expect(composer.locator('.composer-hint')).toBeHidden();
     await expect(composer.getByRole('button', { name: /^Send/ })).toBeVisible();
   } finally {
     await app.close();

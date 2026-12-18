@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { ChatEntry } from '@agent-board/daemon/protocol';
-import { agentAtWork, chatItems, duration, MAX_SHOWN_ENTRIES, mergeChunk, pastedParts, runOpen, toolKind, toolLine, type ToolCall } from './chat';
+import { agentAtWork, chatItems, duration, MAX_SHOWN_ENTRIES, mergeChunk, pastedParts, runOpen, toolKind, toolLine, toolWhole, type ToolCall } from './chat';
 
 const call = (id: string, name: string, input: unknown): ChatEntry => ({ kind: 'tool-call', id, name, input });
 const result = (id: string, output: string, isError = false): ChatEntry => ({ kind: 'tool-result', id, output, isError });
@@ -197,6 +197,23 @@ describe('one line per tool call', () => {
     expect(['Agent', 'Task', 'spawn_agent'].map(toolKind)).toEqual(['subagent', 'subagent', 'subagent']);
     expect(['Read', 'Edit', 'Write', 'Grep', 'Mystery'].map(toolKind)).toEqual(['read', 'edit', 'write', 'search', 'other']);
     expect(['WebFetch', 'mcp__linear__get_issue', 'ExitPlanMode', 'mcp__agent-board__present_plan', 'AskUserQuestion', 'mcp__agent-board__ask'].map(toolKind)).toEqual(['web', 'mcp', 'plan', 'plan', 'ask', 'ask']);
+  });
+});
+
+describe('the whole of what a call ran or opened', () => {
+  const whole = (name: string, input: unknown) => toolWhole({ kind: 'call', id: 'x', name, input } as ToolCall);
+
+  test('is the full path of a file its line shortens', () => {
+    expect(whole('Edit', { file_path: '/Users/me/code/app/src/deep/folder/file.ts' })).toBe('/Users/me/code/app/src/deep/folder/file.ts');
+  });
+
+  test('is every line of a command its line cuts to the first', () => {
+    expect(whole('Bash', { command: 'cd app &&\n  pnpm test' })).toBe('cd app &&\n  pnpm test');
+    expect(whole('shell', { command: ['git', 'status'] })).toBe('git status');
+  });
+
+  test('is the line itself for any other call', () => {
+    expect(whole('Grep', { pattern: 'TODO' })).toBe('TODO');
   });
 });
 

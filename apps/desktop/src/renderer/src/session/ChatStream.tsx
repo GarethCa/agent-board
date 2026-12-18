@@ -1,15 +1,14 @@
-import { memo, useMemo, type MouseEvent, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import { Asterisk, Bot, ChevronRight, CircleX, RefreshCw, Square } from 'lucide-react';
 import { HarnessMark } from '../board/HarnessMark';
 import { Button } from '../ui';
-import { shortWhen } from '../when';
 import { AgentMessage, HiddenAgents } from './AgentMessage';
 import { PressMessage } from './PressMessage';
 import { Markdown } from './Markdown';
-import { chatItems, duration, msBetween, runOpen, toolKind, toolLine, type ChatItem, type SubagentMessage, type ToolCall } from './chat';
+import { chatItems, duration, msBetween, toolKind, toolLine, toolWhole, type ChatItem, type SubagentMessage, type ToolCall } from './chat';
 import { CHAT_LOOKS } from './chat-looks';
 import { callName, callStatus, CallOutcome, ChatSettingContext, ToolBody, ToolIcon, useChatSetting, useOpen, type CallStatus, type StateTone } from './chat-parts';
-import { outOfSight } from './chat-place';
+import { counted } from './chat-turns';
 import { LongText } from './LongText';
 import { isShort, OWN_LINES } from './long-text';
 import { runParts, runSummary } from './run-summary';
@@ -29,10 +28,10 @@ export const ChatStream = memo(function ChatStream({ items }: { items: ChatItem[
 /** What a piece of the stream is, which says how much air is round it. */
 type Part = 'user' | 'agent' | 'said' | 'act' | 'note' | 'live';
 
-/** One piece of the stream, with the time a look can show down its side. */
-export function Beat({ part, at, children }: { part: Part; at?: string; children: ReactNode }) {
+/** One piece of the stream. */
+export function Beat({ part, children }: { part: Part; children: ReactNode }) {
   return (
-    <div className="chat-beat" data-part={part} data-time={at === undefined ? undefined : shortWhen(at)}>
+    <div className="chat-beat" data-part={part}>
       {children}
     </div>
   );
@@ -44,7 +43,7 @@ export function StreamItem({ item, last }: { item: ChatItem; last: boolean }) {
   switch (item.kind) {
     case 'user':
       return (
-        <Beat part={item.from === undefined ? 'user' : 'agent'} at={item.at}>
+        <Beat part={item.from === undefined ? 'user' : 'agent'}>
           <SaidMessage item={item} />
         </Beat>
       );
@@ -56,25 +55,25 @@ export function StreamItem({ item, last }: { item: ChatItem; last: boolean }) {
       );
     case 'assistant':
       return (
-        <Beat part="said" at={item.at}>
+        <Beat part="said">
           <AssistantMessage text={item.text} at={item.at} />
         </Beat>
       );
     case 'notice':
       return (
-        <Beat part="note" at={item.at}>
+        <Beat part="note">
           <p className="chat-turn-notice">{item.text}</p>
         </Beat>
       );
     case 'thinking':
       return (
-        <Beat part="act" at={item.at}>
+        <Beat part="act">
           <Thinking item={item} />
         </Beat>
       );
     case 'compacted':
       return (
-        <Beat part="note" at={item.at}>
+        <Beat part="note">
           <p className="chat-note" data-testid="chat-compacted">
             <RefreshCw aria-hidden />
             Compacted · {COMPACTED}
@@ -83,7 +82,7 @@ export function StreamItem({ item, last }: { item: ChatItem; last: boolean }) {
       );
     case 'interrupted':
       return (
-        <Beat part="note" at={item.at}>
+        <Beat part="note">
           <p className="chat-note" data-testid="chat-interrupted">
             <Square aria-hidden />
             Interrupted · {stoppedText(item.stopped)}
@@ -105,17 +104,9 @@ function UserMessage({ text, at }: { text: string; at?: string }) {
   );
 }
 
-/** What a message of the user's own says: under their name where the look puts it, and folded past a few lines. */
+/** What a message of the user's own says, folded past a few lines. */
 export function OwnWords({ text }: { text: string }) {
-  const { style, rail, subagent } = useChatSetting();
-  const { names } = CHAT_LOOKS[style];
-  const named = !rail && !subagent && (names === 'turns' || (names === 'long' && !isShort(text)));
-  return (
-    <>
-      {named && <p className="chat-who">You</p>}
-      <LongText of="user" text={text} lines={OWN_LINES} />
-    </>
-  );
+  return <LongText of="user" text={text} lines={OWN_LINES} />;
 }
 
 /** A message the user typed, or one another agent sent, drawn apart. */
@@ -142,7 +133,7 @@ export const COMPACTED = 'earlier turns summarised';
 /** What an interruption stopped, if it cut a call short. */
 export const stoppedText = (stopped: ToolCall | undefined) => (stopped === undefined ? 'what should it do instead?' : `${toolLine(stopped).detail || stopped.name} stopped`);
 
-function Thinking({ item }: { item: Extract<ChatItem, { kind: 'thinking' }> }) {
+export function Thinking({ item }: { item: Extract<ChatItem, { kind: 'thinking' }> }) {
   const [open, setOpen] = useOpen(item.key, false);
   if (item.text === '')
     return (
@@ -175,35 +166,22 @@ const partsOf = (rows: readonly Row[], liveCallId: string | undefined) => runPar
 /** Whether a click opened one of a run's calls: one opened on its own stays in sight once others join it. */
 const holdsOpened = (rows: readonly Row[], toggled: ReadonlyMap<string, boolean> | undefined) => rows.some((row) => row.kind === 'call' && toggled?.get(row.id) === true);
 
-/** The calls of a run that are open, in a line that is open. */
-export function useOpenCalls(rows: readonly Row[]): ToolCall[] {
-  const { liveCallId, runs = 'auto', toggled } = useChatSetting();
-  const isOpen = (key: string, running: boolean) => runOpen(runs, toggled?.get(key), running);
-  return partsOf(rows, liveCallId).flatMap((part) => {
-    if (part.kind === 'fold' && !isOpen(part.key, holdsOpened(part.rows, toggled))) return [];
-    const shown = part.kind === 'fold' ? part.rows : [part.row];
-    return shown.filter((row) => row.kind === 'call').filter((call) => isOpen(call.id, false));
-  });
-}
-
 /** A run of calls: folded to a line, its plans and questions each in full beside it. The call the live state draws is left to it. */
 function Run({ rows, going }: { rows: readonly Row[]; going: boolean }) {
   const { liveCallId } = useChatSetting();
   return partsOf(rows, liveCallId).map((part) => (
-    <Beat key={part.key} part="act" at={part.kind === 'fold' ? part.rows.find((row) => row.kind === 'call')?.at : part.row.kind === 'call' ? part.row.at : undefined}>
+    <Beat key={part.key} part="act">
       {part.kind === 'fold' ? <RunFold id={part.key} rows={part.rows} going={going} /> : <RunRow row={part.row} going={going} />}
     </Beat>
   ));
 }
 
-function RunRow({ row, going }: { row: Row; going: boolean }) {
+export function RunRow({ row, going }: { row: Row; going: boolean }) {
   return row.kind === 'call' ? <CallRow call={row} status={callStatus(row, going)} /> : <SubagentMessageRow message={row} />;
 }
 
-const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
-
 /** The line some work folds to: what was done, always how many failed, and how long it took. */
-export function FoldLine({ open, onOpen, said, statuses, ms }: { open: boolean; onOpen(open: boolean): void; said: string; statuses: readonly CallStatus[]; ms: number | undefined }) {
+export function FoldLine({ open, onOpen, said, statuses, ms }: { open: boolean; onOpen(open: boolean): void; said: ReactNode; statuses: readonly CallStatus[]; ms: number | undefined }) {
   const count = (wanted: CallStatus) => statuses.filter((status) => status === wanted).length;
   const [failed, stopped, running] = [count('failed'), count('stopped'), count('running')];
   return (
@@ -231,13 +209,13 @@ export function FoldLine({ open, onOpen, said, statuses, ms }: { open: boolean; 
 
 /** A run of calls as one line: what was done, always how many failed, and how long it took. Open, each call has its own. */
 function RunFold({ id, rows, going }: { id: string; rows: readonly Row[]; going: boolean }) {
-  const { style, toggled } = useChatSetting();
+  const { toggled } = useChatSetting();
   const calls = rows.filter((row) => row.kind === 'call');
   const messages = rows.length - calls.length;
   const statuses = calls.map((call) => callStatus(call, going));
   const [open, setOpen] = useOpen(id, holdsOpened(rows, toggled));
   const summary = runSummary(calls);
-  const said = [calls.length > 0 && summary[CHAT_LOOKS[style].runs], messages > 0 && `${counted(messages, 'message')} between agents`].filter(Boolean).join(', ');
+  const said = [calls.length > 0 && summary.sentence, messages > 0 && `${counted(messages, 'message')} between agents`].filter(Boolean).join(', ');
   return (
     // The `at` of each call: the one a hit names is in it.
     <div data-testid="chat-tool-run" data-at={timesOf(calls)}>
@@ -256,35 +234,31 @@ function RunFold({ id, rows, going }: { id: string; rows: readonly Row[]; going:
 }
 
 /**
- * A call as its line, opening on a click to what went in and came out, or a subagent's own conversation. In a margin
- * that opens beside it, over the reply (`ChatTurns.tsx`): the line stays put, unless none of what it opened is in sight.
+ * A call as its line, opening on a click to what went in and came out, or a subagent's own conversation. A ruled look
+ * has the whole of a command or path it shortens beside it too, for Hover to show in its place.
  */
 function CallRow({ call, status }: { call: ToolCall; status: CallStatus }) {
-  const { onOpenPlan, lanes } = useChatSetting();
+  const { onOpenPlan, style } = useChatSetting();
   const [open, setOpen] = useOpen(call.id, false);
   const kind = toolKind(call.name);
-  const toggle = (event: MouseEvent<HTMLElement>) => {
-    if (!lanes || open) return setOpen(!open);
-    const step = event.currentTarget.closest('.chat-step');
-    setOpen(true);
-    // Once the chat has put the line back where it was pressed.
-    requestAnimationFrame(() => {
-      const opened = step?.querySelector(`[data-opened="${CSS.escape(call.id)}"]`);
-      const log = opened?.closest('.chat-view');
-      if (opened && log && outOfSight(opened.getBoundingClientRect(), log.getBoundingClientRect())) opened.scrollIntoView({ block: 'nearest' });
-    });
-  };
   const took = msBetween(call.at, call.result?.at);
   const { detail } = toolLine(call);
+  const whole = toolWhole(call);
+  const unshortened = CHAT_LOOKS[style].work === 'ruled' && whole !== detail;
   return (
     <div className="chat-call" data-testid="chat-tool" data-kind={kind} data-status={status} data-open={open} data-call={call.id} data-at={call.at}>
       <div className="chat-call-head">
-        <button type="button" className="chat-call-line" aria-expanded={open} data-testid="chat-tool-line" onClick={toggle}>
+        <button type="button" className="chat-call-line" aria-expanded={open} data-testid="chat-tool-line" onClick={() => setOpen(!open)}>
           <ToolIcon name={call.name} />
           <b>{callName(call)}</b>
-          <span className="chat-call-target" title={detail || undefined}>
+          <span className="chat-call-target" title={whole || undefined}>
             {detail}
           </span>
+          {unshortened && (
+            <span className="chat-call-whole">
+              {whole}
+            </span>
+          )}
           {status === 'failed' && <CircleX className="chat-call-failed" aria-hidden />}
           <CallOutcome call={call} status={status} />
           <span className="chat-call-time">{took === undefined ? '' : duration(took)}</span>
@@ -295,7 +269,7 @@ function CallRow({ call, status }: { call: ToolCall; status: CallStatus }) {
           </Button>
         )}
       </div>
-      {open && !lanes && (
+      {open && (
         <div className="chat-call-body">
           <CallDetail call={call} />
         </div>

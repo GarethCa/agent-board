@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { ChatItem, ToolCall } from './chat';
-import { chatTurns, turnWork } from './chat-turns';
+import { chatTurns, tallyWords, turnWork, workTally } from './chat-turns';
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 9, 0, second)).toISOString();
 const you = (key: string): ChatItem => ({ kind: 'user', key, text: key });
@@ -70,5 +70,36 @@ describe('turnWork', () => {
 
   test('the call the live state stands for is not a step yet', () => {
     expect(turnWork(chatTurns([you('u1'), ran('r1', call('c1'), call('c2'))])[0]!, 'c2').steps).toBe(1);
+  });
+
+  test('kept apart, its plans and questions are out of its calls and steps', () => {
+    const turn = chatTurns([you('u1'), ran('r1', call('c1'), call('p1', { name: 'ExitPlanMode' }), call('q1', { name: 'AskUserQuestion' })), said('a1')])[0]!;
+    const apart = turnWork(turn, undefined, true);
+    expect(apart.apart.map((row) => row.id)).toEqual(['p1', 'q1']);
+    expect(apart.calls.map((row) => row.id)).toEqual(['c1']);
+    expect(apart.steps).toBe(1);
+    // Not kept apart, they are work like any other.
+    expect(turnWork(turn).apart).toEqual([]);
+    expect(turnWork(turn).steps).toBe(3);
+  });
+
+  test('the live call is not set apart, even a plan', () => {
+    const turn = chatTurns([you('u1'), ran('r1', call('p1', { name: 'ExitPlanMode' }))])[0]!;
+    expect(turnWork(turn, 'p1', true).apart).toEqual([]);
+  });
+});
+
+describe('workTally', () => {
+  const edit = (id: string, file: string, name = 'Edit') => call(id, { name, input: { file_path: file } });
+  const shell = (id: string) => call(id, { name: 'Bash', input: { command: 'pnpm test' } });
+
+  test('counts the edits, the files they were in and the commands run', () => {
+    expect(workTally([edit('e1', '/a.ts'), edit('e2', '/b.ts'), edit('e3', '/a.ts', 'Write'), shell('s1'), call('r1')])).toEqual({ edits: 3, files: 2, runs: 1 });
+  });
+
+  test('in words, leaving out what it did none of', () => {
+    expect(tallyWords({ edits: 3, files: 2, runs: 1 })).toEqual(['3 edits in 2 files', '1 run']);
+    expect(tallyWords({ edits: 1, files: 1, runs: 0 })).toEqual(['1 edit in 1 file']);
+    expect(tallyWords({ edits: 0, files: 0, runs: 2 })).toEqual(['2 runs']);
   });
 });

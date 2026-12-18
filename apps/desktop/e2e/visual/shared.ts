@@ -134,8 +134,6 @@ export async function pinChatTimes(page: Page) {
       if (node.parentElement?.closest('.chat-frame') == null) continue;
       node.data = node.data.replace(/\b(?:\d+h )?(?:\d+m )?\d+(?:\.\d)?s\b/g, '4.1s');
     }
-    // The clock times down the side of the Compact look.
-    for (const row of document.querySelectorAll('.chat-frame [data-time]')) row.setAttribute('data-time', '09:14');
     // The clock times down the side of the Simplified design's Timeline rail: each turn's first, as a run that crosses a
     // minute shows another (the time column keeps its width without them).
     for (const turn of document.querySelectorAll('[data-testid="timeline-turn"]')) {

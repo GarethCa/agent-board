@@ -8,10 +8,10 @@ import { scratch } from './scratch.ts';
 
 const answer = (page: Page, sessionId: string, text: string) => page.evaluate(([id, typed]) => window.agentBoard.agents.answer(id!, typed!), [sessionId, text]);
 /**
- * Wraps past four lines in a narrow chat but not in a wide one, and short enough (under four lines of the line-count
+ * Wraps past six lines in a narrow chat but not in a wide one, and short enough (six lines or fewer of the line-count
  * guess) that only measuring it at the chat's width says it is long.
  */
-const LONG = 'Two things to fix before merge. '.repeat(9).trim();
+const LONG = 'Two things to fix before merge. '.repeat(10).trim();
 
 const join = (page: Page, from: string, to: string) => page.evaluate(([a, b]) => window.agentBoard.flowEdges.create({ from: a!, to: b! }), [from, to]);
 
@@ -65,10 +65,10 @@ test("an agent's hand-off is its own bubble in the receiver's chat, in both look
     await expect(bubble).toContainText('From Write the code');
     await expect(bubble).toContainText('Hand-off · final message');
     await expect(bubble).toContainText('Two things to fix before merge.');
-    // It fits in a few lines at this width, so it offers no fold; in a chat narrow enough for it to wrap past four it folds.
+    // It fits in a few lines at this width, so it offers no fold; in a chat narrow enough for it to wrap past six it folds.
     const text = bubble.getByTestId('chat-agent-more');
     await expect(text).toHaveCount(0);
-    await window.addStyleTag({ content: '.session-chat-view .chat-view { max-width: 360px; }' });
+    await window.addStyleTag({ content: '.session-chat-view .chat-view { max-width: 300px; }' });
     await expect(text).toHaveText('Show all');
     await expect(bubble.locator('.chat-agent-text')).toHaveAttribute('data-collapsed', 'true');
     await text.click();
@@ -82,7 +82,7 @@ test("an agent's hand-off is its own bubble in the receiver's chat, in both look
     await expect(bubble.getByTestId('chat-agent-aside')).toHaveText('Hand-off from Write the code (its final message)');
 
     // The same message in every other look, then back in Column.
-    for (const look of ['Side notes', 'Compact', 'Document', 'Column'] as const) {
+    for (const look of ['Thread', 'Hover', 'Chips', 'Folded', 'Column'] as const) {
       await pickChatLook(sessionWindow(window), look);
       await expect(bubble).toHaveCount(1);
       await expect(bubble).toContainText('From Write the code');

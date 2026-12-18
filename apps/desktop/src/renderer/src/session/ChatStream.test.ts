@@ -1,10 +1,11 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test } from 'vitest';
-import { AskedCall, ChatAsksBelow, ChatDoing, ChatPrompt, ChatStateLine, LiveCard } from './ChatLive';
+import { AskedCall, ChatAsksBelow, ChatDoing, ChatPrompt, LiveCard } from './ChatLive';
 import { TimelineLive } from './TimelineRail';
 import { ChatStream, thoughtFor } from './ChatStream';
-import { chatItems, type ToolCall } from './chat';
+import type { ToolCall } from './chat';
+import { OWN_LINES } from './long-text';
 import { ChatSettingContext, type ChatSetting } from './chat-parts';
 import type { LiveState } from './chat-live';
 import { CHAT_STYLES } from './chat-style';
@@ -31,8 +32,8 @@ const stream = (rows: ToolCall[], over: Partial<ChatSetting> = {}) => render(cre
 const passing = call('a', 'Bash', { command: 'pnpm test' }, {});
 const failing = call('b', 'Bash', { command: 'pnpm lint' }, { output: 'Exit code 1\nno-unused-vars', isError: true });
 
-/** The looks that fold a run of calls to a line; Cards draws a card for each. */
-const FOLDING = CHAT_STYLES.filter((style) => CHAT_LOOKS[style].work !== 'cards');
+/** The looks this stream folds a run of calls to a line for; Cards draws a card for each. */
+const FOLDING = CHAT_STYLES.filter((style) => CHAT_LOOKS[style].work === 'stream');
 
 describe('a run of calls', () => {
   for (const style of FOLDING) {
@@ -79,11 +80,6 @@ describe('a run of calls', () => {
   });
 });
 
-test("the agent's message and the user's carry their time", () => {
-  const items = chatItems([{ kind: 'user', text: 'Hello', at: AT }]);
-  expect(render(createElement(ChatStream, { items }))).toContain('data-part="user" data-time="');
-});
-
 describe('the live state', () => {
   const agent = galleryAgent('needs-permission');
   const tool: LiveState = { kind: 'tool', call: call('c', 'Bash', { command: 'pnpm build' }) } as LiveState;
@@ -93,19 +89,6 @@ describe('the live state', () => {
     expect(html).toContain('Working');
     expect(html).toContain('pnpm build');
     expect(html).toMatch(/data-testid="chat-time" aria-hidden="true"/);
-  });
-
-  test('over the message box it is one status region with one live line', () => {
-    const html = render(createElement(ChatStateLine, { live: tool }), { style: 'compact' });
-    expect(html.match(/role="status"/g)).toHaveLength(1);
-    expect(html.match(/data-testid="chat-live"/g)).toHaveLength(1);
-  });
-
-  test('a running call opened there is not read out: the status is its words alone', () => {
-    const html = render(createElement(ChatStateLine, { live: tool }), { style: 'compact', toggled: new Map([['c', true]]), onToggle: () => {} });
-    expect(html).toContain('aria-label="Input"');
-    expect(html).toMatch(/role="status">Working: Running pnpm build<\/span>/);
-    expect(html.match(/role="status"/g)).toHaveLength(1);
   });
 
   const asking: LiveState = {
@@ -165,18 +148,6 @@ describe('the live state', () => {
     expect(prompt({ toolInput: null })).toContain('Allow Bash?');
   });
 
-  test('while it waits on the user, the line over the message box says only that', () => {
-    const html = render(createElement(ChatStateLine, { live: asking, asksHere: false }), { style: 'compact' });
-    expect(html).toContain('<b>Waiting for you</b>');
-    expect(html).not.toContain('npm publish');
-    expect(html).not.toContain('data-testid="chat-live"');
-  });
-
-  test('with the prompt in sight it shows nothing, and is still read out', () => {
-    const html = render(createElement(ChatStateLine, { live: asking, asksHere: true }), { style: 'compact' });
-    expect(html).toMatch(/role="status">Waiting for you<\/span><\/div>$/);
-  });
-
   test('a prompt answered under the chat is one line in it, with no second set of answers', () => {
     const html = render(createElement(ChatAsksBelow, { live: asking }));
     expect(html).toMatch(/data-live="permission" data-testid="chat-live"/);
@@ -213,10 +184,13 @@ describe('the Cards look', () => {
     expect(html).toContain('data-testid="chat-table"');
   });
 
-  test('folds a message of yours past eight lines, as the other looks do', () => {
-    const text = Array.from({ length: 12 }, (_, line) => `line ${line}`).join('\n');
-    const html = render(createElement(ChatStream, { items: [{ kind: 'user', key: 'u', text }] }), cards);
-    expect(html).toContain('chat-long');
+  test('folds a message of yours past sixteen lines, as the other looks do', () => {
+    const folds = (count: number) => {
+      const text = Array.from({ length: count }, (_, line) => `line ${line}`).join('\n');
+      return render(createElement(ChatStream, { items: [{ kind: 'user', key: 'u', text }] }), cards).includes('chat-user-more');
+    };
+    expect(folds(OWN_LINES)).toBe(false);
+    expect(folds(OWN_LINES + 1)).toBe(true);
   });
 
   test('draws thinking, a compaction and an interruption as cards', () => {

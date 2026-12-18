@@ -111,7 +111,7 @@ const CHAT_COMPONENTS: Components = {
 const MESSAGE_COMPONENTS: Components = {
   ...CHAT_COMPONENTS,
   pre: ({ node, children }) => <ChatCode node={node}>{children}</ChatCode>,
-  table: ({ children }) => <ChatTable>{children}</ChatTable>,
+  table: ({ node, children }) => <ChatTable node={node}>{children}</ChatTable>,
 };
 
 const CARDS_COMPONENTS: Components = {

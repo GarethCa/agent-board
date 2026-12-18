@@ -55,3 +55,40 @@ export function sortedRows(rows: readonly (readonly string[])[], sort: TableSort
 export function tableText(head: readonly string[], rows: readonly (readonly string[])[]): string {
   return [head, ...rows].map((cells) => cells.map((text) => text.replace(/\s+/g, ' ').trim()).join('\t')).join('\n');
 }
+
+/** How a column lines up: as its separator row marks it in a Markdown table. */
+export type ColumnSide = 'right' | 'center' | undefined;
+
+const RULE: Record<NonNullable<ColumnSide> | 'left', (width: number) => string> = {
+  left: (width) => '-'.repeat(width),
+  right: (width) => `${'-'.repeat(width - 1)}:`,
+  center: (width) => `:${'-'.repeat(width - 2)}:`,
+};
+
+/** The narrowest a column's rule can be: three dashes, and its colons. */
+const NARROWEST = { left: 3, right: 4, center: 5 } as const;
+
+/** Characters drawn two columns wide in a monospaced font: East Asian wide letters and emoji. */
+const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]|\p{Extended_Pictographic}/u;
+
+/** How many columns a line of text takes in a monospaced font, a wide letter or an emoji two. */
+const columnsOf = (text: string): number => [...text].reduce((sum, character) => sum + (WIDE.test(character) ? 2 : 1), 0);
+
+/**
+ * The table as Markdown: a header row, a separator row that marks how each column lines up, and a row a line, each
+ * cell padded to its column, so the text reads as a table before it is drawn. The cells come as Markdown already, on
+ * one line with their pipes escaped (`cellMarkdown`).
+ */
+export function markdownTable(head: readonly string[], rows: readonly (readonly string[])[], sides: readonly ColumnSide[]): string {
+  const lines = [head, ...rows].map((cells) => head.map((_, column) => cells[column] ?? ''));
+  const side = (column: number) => sides[column] ?? 'left';
+  const widths = head.map((_, column) => Math.max(NARROWEST[side(column)], ...lines.map((cells) => columnsOf(cells[column]!))));
+  const fit = (text: string, column: number): string => {
+    const room = widths[column]! - columnsOf(text);
+    const [before, after] = side(column) === 'right' ? [room, 0] : side(column) === 'center' ? [Math.floor(room / 2), Math.ceil(room / 2)] : [0, room];
+    return `${' '.repeat(before)}${text}${' '.repeat(after)}`;
+  };
+  const row = (cells: readonly string[]): string => `| ${cells.join(' | ')} |`;
+  const [heads, ...body] = lines;
+  return [row(heads!.map(fit)), row(widths.map((width, column) => RULE[side(column)](width))), ...body.map((cells) => row(cells.map(fit)))].join('\n');
+}

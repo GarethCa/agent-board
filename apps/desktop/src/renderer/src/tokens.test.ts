@@ -173,6 +173,8 @@ const LOCAL = [
   '--chat-leading',
   '--chat-code-leading',
   '--chat-gap',
+  // How wide a look's words run, when a width is picked for it: the chat sets it from the setting.
+  '--chat-width',
   '--chat-turn',
   '--chat-act',
   '--chat-small',
@@ -186,9 +188,10 @@ const LOCAL = [
   '--chat-side',
   '--chat-measure',
   '--chat-out',
+  '--chat-table-out', // how far a wide table may grow past the words, to the pane's padding
   '--chat-lines',
   '--chat-pad',
-  '--chat-times',
+  '--chat-rule',
   // The edge of a prompt in the chat, in the tone of what it asks.
   '--prompt-edge',
   // An author's ink, and what undoes the sheet's zoom, set on the outline of what they drew (`AuthorOutlines`).

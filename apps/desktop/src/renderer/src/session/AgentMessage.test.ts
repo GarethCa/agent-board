@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test } from 'vitest';
 import type { MessageSender } from '@agent-board/daemon/protocol';
 import { AgentMessage, HiddenAgents } from './AgentMessage';
+import { CLAMP_LINES } from './agent-message';
 import { ChatSettingContext, type ChatSetting } from './chat-parts';
 import { ChatStream } from './ChatStream';
 import { chatItems } from './chat';
@@ -10,7 +11,7 @@ import { CHAT_STYLES } from './chat-style';
 
 const captain: MessageSender = { ref: 'agent:944e1234', name: 'Captain', kind: 'send' };
 const TRAILER = "\n\n[agent-board] From Captain (agent:944e1234), who you may answer with `agent-board send agent:944e1234 -- '…'`.";
-const LONG = 'Review is back on PR 381. Two things to fix before merge: the draft-clear path skips the unsent check, and the e2e waits on a fixed timeout. Everything else looks good. Please rebase on main first, then push and tell me when the gate is green.';
+const LONG = 'Review is back on PR 381. Two things to fix before merge: the draft-clear path skips the unsent check, and the e2e waits on a fixed timeout. Everything else looks good. Please rebase on main first, then push and tell me when the gate is green. '.repeat(2).trim();
 
 const setting = (over: Partial<ChatSetting> = {}): ChatSetting => ({ style: 'column', harness: 'claude', sessionId: 's', onOpenLink: () => {}, atWork: false, ...over });
 const render = (node: ReturnType<typeof createElement>, over: Partial<ChatSetting> = {}) =>
@@ -41,11 +42,11 @@ describe("an agent's message in the chat", () => {
     expect(render(createElement(AgentMessage, { text: 'Fix it', from: captain }))).not.toContain('chat-agent-info');
   });
 
-  test('folds past a few lines, with Show all; a short one does not', () => {
-    const long = render(createElement(AgentMessage, { text: LONG, from: captain }));
-    expect(long).toContain('Show all');
-    const short = render(createElement(AgentMessage, { text: 'Short one', from: captain }));
-    expect(short).not.toContain('Show all');
+  test('folds past six lines, with Show all; six or fewer does not', () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, line) => `line ${line}`).join('\n');
+    expect(render(createElement(AgentMessage, { text: lines(CLAMP_LINES), from: captain }))).not.toContain('Show all');
+    expect(render(createElement(AgentMessage, { text: lines(CLAMP_LINES + 1), from: captain }))).toContain('Show all');
+    expect(render(createElement(AgentMessage, { text: LONG, from: captain }))).toContain('Show all');
   });
 
   test("draws the Captain in its tricorn only where the chat dresses it, and a Codex agent as a block", () => {

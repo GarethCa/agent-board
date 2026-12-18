@@ -51,6 +51,12 @@ export const SCANNERS: ReadonlyArray<{ tests: readonly string[]; globs: readonly
     globs: ['apps/desktop/src/renderer/**/*.{css,ts,tsx}', 'apps/desktop/src/shared/{themes,theme-pack-tokens,design,colour}.ts'],
     why: 'stylesheets and theme sources',
   },
+  { tests: ['apps/desktop/src/renderer/src/session/chat-look-lines.test.ts'], globs: ['apps/desktop/src/renderer/src/session/chat-*.css'], why: "the chat looks' stylesheets" },
+  {
+    tests: ['apps/desktop/src/renderer/src/session/chat-width.test.ts'],
+    globs: ['apps/desktop/src/renderer/src/session/chat-*.css', 'apps/desktop/src/renderer/src/tokens.css'],
+    why: "the chat looks' stylesheets and the widths in the tokens",
+  },
   { tests: ['scripts/release-public/public-config.test.ts'], globs: 'release', why: 'release rules and the files they name' },
   { tests: ['scripts/release-public/leak-rules.test.ts'], globs: 'always', why: 'the release leak rules' },
   { tests: ['packages/daemon/src/import-meta-glob.test.ts'], globs: ['{apps,packages}/*/src/**/*.{ts,tsx}'], why: 'source files' },

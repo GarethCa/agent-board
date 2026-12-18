@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { STICK_DISTANCE } from './chat-follow';
-import { ChatPlace, heldStill, onceDrawn, outOfSight } from './chat-place';
+import { ChatPlace, heldStill, onceDrawn } from './chat-place';
 
 /** A chat's scroller, which clamps where it is scrolled to as a browser does, 400 tall, and rows in it. */
 class Log {
@@ -331,17 +331,6 @@ describe('onceDrawn', () => {
   });
 });
 
-describe('outOfSight', () => {
-  const log = { top: 100, bottom: 500 };
-
-  it('is so for a part wholly above or below what shows, not one partly in it', () => {
-    expect(outOfSight({ top: 0, bottom: 100 }, log)).toBe(true);
-    expect(outOfSight({ top: 500, bottom: 700 }, log)).toBe(true);
-    expect(outOfSight({ top: 0, bottom: 101 }, log)).toBe(false);
-    expect(outOfSight({ top: 499, bottom: 900 }, log)).toBe(false);
-  });
-});
-
 /** An element as far as `closest` and `matches` go: a tag, classes and attributes, inside another. */
 class Part {
   readonly name: string;
@@ -414,9 +403,7 @@ describe('heldStill', () => {
     expect(held(line)).toEqual({ still: line, opens: false });
   });
 
-  it('holds the Close of a call opened beside a reply, and the Show of hidden messages', () => {
-    const close = button('chat-opened-close');
-    expect(held(close)).toEqual({ still: close, opens: false });
+  it('holds the Show of hidden messages', () => {
     const show = new Part('button', {}, new Part('div', { class: 'chat-agents-hidden' }));
     expect(held(show)).toEqual({ still: show, opens: true });
   });

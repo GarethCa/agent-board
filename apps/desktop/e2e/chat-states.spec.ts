@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { ALL_CHAT_LOOKS, closeChatView, launch, openChatView, sessionWindow, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
+import { CHAT_LOOKS, closeChatView, launch, openChatView, sessionWindow, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
 import { openSettings, settingsSection } from './settings-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
@@ -21,29 +21,32 @@ async function closeChat(window: Page): Promise<void> {
   await expect(sessionWindow(window)).toBeHidden();
 }
 
-/** Picks Compact in Settings › Agents › Chat, with no window open: Column is what a chat starts as. */
-async function pickCompactInSettings(window: Page): Promise<void> {
+/** Picks Hover in Settings › Agents › Chat, with no window open: the six looks in order, Folded the app's own. */
+async function pickHoverInSettings(window: Page): Promise<void> {
   const settings = await openSettings(window, 'agents.chat');
   const choices = settingsSection(settings, 'Chat').getByRole('radiogroup', { name: 'Chat look' });
-  await expect(choices.getByRole('radio')).toHaveCount(ALL_CHAT_LOOKS.length);
-  await expect(choices.getByRole('radio', { name: /^Column/ })).toBeChecked();
-  await choices.getByText('Compact', { exact: true }).click();
-  await expect(choices.getByRole('radio', { name: /^Compact/ })).toBeChecked();
+  await expect(choices.getByRole('radio')).toHaveCount(CHAT_LOOKS.length);
+  for (const [at, look] of CHAT_LOOKS.entries()) await expect(choices.getByRole('radio').nth(at)).toHaveAccessibleName(new RegExp(`^${look}`));
+  await expect(choices.getByRole('radio', { name: /^Folded/ })).toBeChecked();
+  await choices.getByText('Hover', { exact: true }).click();
+  await expect(choices.getByRole('radio', { name: /^Hover/ })).toBeChecked();
 }
 
-for (const look of ['Column', 'Compact'] as const) {
+for (const look of ['Column', 'Hover'] as const) {
   test(`in the ${look} look, the chat shows a permission prompt, a plan, a usage limit and a subagent, and answers them where they show`, async () => {
     const { dir, repo, env } = scratch('orchestrate');
     const dataDir = tempDataDir();
+    // Hover starts from the app's own look, not the one the other specs set.
+    const own: Record<string, string> = look === 'Hover' ? { AGENT_BOARD_CHAT_LOOK: '' } : {};
     // Claude's rate-limit menu with its usage-credits row first: Continue on credits closes it, picking no row.
-    let { app, window } = await launch(dataDir, { ...env, FAKE_HARNESS_RATE_LIMIT_SCREEN: 'menu-credits-first' });
+    let { app, window } = await launch(dataDir, { ...env, ...own, FAKE_HARNESS_RATE_LIMIT_SCREEN: 'menu-credits-first' });
     try {
       await pickFolderNext(app, repo);
       await browseForZone(window);
 
       // A permission prompt, allowed from the chat: the turn goes on and ends, done.
       await spawnAgent(window, 'monorepo', 'Ask permission', { name: 'asker' });
-      if (look === 'Compact') await pickCompactInSettings(window);
+      if (look === 'Hover') await pickHoverInSettings(window);
       let chat = await openChat(window, 'asker');
       await expect(chat).toHaveAttribute('data-style', look.toLowerCase());
       // View over the chat has the same choice, and every chat follows it.
@@ -56,8 +59,6 @@ for (const look of ['Column', 'Compact'] as const) {
       await live.getByRole('button', { name: 'Allow Bash' }).click();
       await expect(live).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
       await expect(live).toContainText('Done');
-      // Compact keeps what the agent is doing in a line over the message box; Column has it at the end of the conversation.
-      await expect(chat.getByTestId('chat-state-line')).toHaveCount(look === 'Compact' ? 1 : 0);
       await closeChat(window);
 
       // A plan: Open plan shows it in the window's Plan tab, and Approve answers it in place.
@@ -81,14 +82,14 @@ for (const look of ['Column', 'Compact'] as const) {
       const asking = chat.getByTestId('chat-live');
       await expect(asking).toHaveAttribute('data-live', 'ask', { timeout: TURN_MS });
       await expect(asking).toContainText('Which cache should the product pages use?');
-      if (look === 'Compact') {
+      if (look === 'Hover') {
         await asking.getByRole('textbox', { name: 'Your answer' }).fill('Memcached');
         await asking.getByRole('button', { name: 'Reply', exact: true }).click();
       } else {
         await asking.getByRole('button', { name: 'Redis' }).click();
       }
       await expect(asking).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
-      await expect(chat.getByTestId('chat-assistant').last()).toContainText(look === 'Compact' ? 'Memcached' : 'Redis');
+      await expect(chat.getByTestId('chat-assistant').last()).toContainText(look === 'Hover' ? 'Memcached' : 'Redis');
       await closeChat(window);
 
       // A usage limit, moved on from the chat with Continue on credits.
@@ -118,7 +119,7 @@ for (const look of ['Column', 'Compact'] as const) {
 
       // The look picked outlasts a relaunch.
       await app.close();
-      ({ app, window } = await launch(dataDir, env));
+      ({ app, window } = await launch(dataDir, { ...env, ...own }));
       const settings = await openSettings(window, 'agents.chat');
       await expect(settingsSection(settings, 'Chat').getByRole('radiogroup', { name: 'Chat look' }).getByRole('radio', { name: new RegExp(`^${look}`) })).toBeChecked();
     } finally {

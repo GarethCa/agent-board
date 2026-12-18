@@ -129,6 +129,7 @@ export const SETTINGS_CONTROLS: readonly SettingsControl[] = [
   { id: 'opensOn', label: 'Agent windows open on', home: 'agents.chat', simplifiedOnly: true, also: 'chat terminal timeline view default open' },
   { id: 'conversationAs', label: 'Show the conversation as', home: 'agents.chat', simplifiedOnly: true, also: 'terminal style timeline rail tui transcript' },
   { id: 'chatStyle', label: 'Look', home: 'agents.chat', also: 'chat style column compact log dense layout view conversation' },
+  { id: 'chatWidth', label: 'Width', home: 'agents.chat', also: 'chat width wide narrow full measure line length characters column words' },
   { id: 'defaultEffort', label: 'Reasoning for new agents', home: 'agents.reasoning', also: 'effort thinking think harder default level' },
   { id: 'roleEfforts', label: 'Reasoning per role', home: 'agents.reasoning', also: 'effort thinking role level' },
   { id: 'compactWindow', label: "Compact agents' context at", home: 'agents.context', also: 'context window tokens' },

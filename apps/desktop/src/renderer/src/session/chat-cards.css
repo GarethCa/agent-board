@@ -73,9 +73,10 @@
   color: var(--window-ink-soft);
 }
 
+/* A card's word is as quiet as the rest of its line, under the prose; a state's own colour, below, still marks it. */
 .chat-card-head b {
   flex: none;
-  color: var(--window-ink);
+  color: var(--window-ink-soft);
   font-weight: var(--weight-semibold);
 }
 

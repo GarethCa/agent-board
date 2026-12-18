@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { isNumberColumn, nextSort, sortedRows, tableText } from './table-sort';
+import { isNumberColumn, markdownTable, nextSort, sortedRows, tableText } from './table-sort';
 
 const rows = [['beta', '12'], ['alpha', '3'], ['Gamma', '—'], ['alpha 10', '1,200'], ['alpha 9', '3']];
 
@@ -41,7 +41,35 @@ describe('sorting a table in a chat message', () => {
   });
 });
 
-describe('copying a table', () => {
+describe('copying a table as Markdown', () => {
+  test('has a header row, a separator row, and a row a line, each cell padded to its column', () => {
+    expect(markdownTable(['Name', 'Note'], [['a', 'one'], ['bee', 'x']], [undefined, undefined])).toBe(
+      ['| Name | Note |', '| ---- | ---- |', '| a    | one  |', '| bee  | x    |'].join('\n'),
+    );
+  });
+
+  test('right-aligns a number column, and centres a centred one, in its separator and its cells', () => {
+    expect(markdownTable(['Tool', 'Runs', 'Mark'], [['Bash', '12', 'x'], ['Read', '3', 'yes']], [undefined, 'right', 'center'])).toBe(
+      ['| Tool | Runs | Mark  |', '| ---- | ---: | :---: |', '| Bash |   12 |   x   |', '| Read |    3 |  yes  |'].join('\n'),
+    );
+  });
+
+  test('pads by the columns a cell takes, a wide letter or an emoji two, and leaves an empty cell empty', () => {
+    expect(markdownTable(['名前', 'Note'], [['ok', '✅'], ['', 'z']], [undefined, undefined])).toBe(
+      ['| 名前 | Note |', '| ---- | ---- |', '| ok   | ✅   |', '|      | z    |'].join('\n'),
+    );
+  });
+
+  test('takes the rows in the order given, so Copy copies the table as it is sorted', () => {
+    const rows = [['Read', '3'], ['Bash', '12'], ['Grep', '7']];
+    const order = sortedRows(rows, { column: 1, direction: 'descending' });
+    expect(markdownTable(['Tool', 'Runs'], order.map((row) => rows[row]!), [undefined, 'right'])).toBe(
+      ['| Tool | Runs |', '| ---- | ---: |', '| Bash |   12 |', '| Grep |    7 |', '| Read |    3 |'].join('\n'),
+    );
+  });
+});
+
+describe('copying a table for a spreadsheet', () => {
   test('is tab-separated, heads first, a cell on one line', () => {
     expect(tableText(['Name', 'Note'], [['a', 'one\ntwo'], ['b', 'x\ty']])).toBe('Name\tNote\na\tone two\nb\tx y');
   });

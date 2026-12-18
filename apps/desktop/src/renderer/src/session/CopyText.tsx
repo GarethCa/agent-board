@@ -4,14 +4,15 @@ import { Check, Copy } from 'lucide-react';
 /** How long the button says how the copy went. */
 const SAID_FOR = 1600;
 
-const WORDS = { idle: 'Copy', done: 'Copied', failed: "Can't copy here" } as const;
+const WORDS = { done: 'Copied', failed: "Can't copy here" } as const;
 
 /**
  * Copies a piece of a message: a table, a code block. The button itself says how it went, since a kept chat has no
- * toasts. `name` is what it copies, for screen readers.
+ * toasts. `name` is what it copies, for screen readers; `label` what the button says until pressed, for a second way to
+ * copy the same thing ("Copy for spreadsheet"), which then needs no name.
  */
-export function CopyText({ name, text }: { name: string; text: () => string }) {
-  const [said, setSaid] = useState<keyof typeof WORDS>('idle');
+export function CopyText({ name, label = 'Copy', text }: { name?: string; label?: string; text: () => string }) {
+  const [said, setSaid] = useState<keyof typeof WORDS | 'idle'>('idle');
   useEffect(() => {
     if (said === 'idle') return undefined;
     const back = setTimeout(() => setSaid('idle'), SAID_FOR);
@@ -25,8 +26,8 @@ export function CopyText({ name, text }: { name: string; text: () => string }) {
   return (
     <button type="button" className="chat-quiet" data-said={said} onClick={copy}>
       {said === 'done' ? <Check aria-hidden /> : <Copy aria-hidden />}
-      <span aria-live="polite">{WORDS[said]}</span>
-      {said === 'idle' && <span className="visually-hidden"> {name}</span>}
+      <span aria-live="polite">{said === 'idle' ? label : WORDS[said]}</span>
+      {said === 'idle' && name !== undefined && <span className="visually-hidden"> {name}</span>}
     </button>
   );
 }

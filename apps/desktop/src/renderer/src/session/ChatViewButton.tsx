@@ -4,6 +4,7 @@ import { Button, Popover, Segmented, Switch, ToolButton } from '../ui';
 import { setIncludeAgents, useHasAgentMessages, useIncludeAgents } from './chat-filter';
 import { CHAT_LOOKS, LookPreview } from './chat-looks';
 import { CHAT_STYLES, setChatStyle, useChatStyle } from './chat-style';
+import { ChatWidthSlider } from './ChatWidthSlider';
 import { CHAT_THEME_LABELS, CHAT_THEMES, setChatTheme, useChatTheme, type ChatTheme } from './chat-theme';
 
 interface ChatViewButtonProps {
@@ -14,7 +15,7 @@ interface ChatViewButtonProps {
   rail?: boolean;
 }
 
-/** How a chat is shown, from over it: its look and colours, for every chat, and whose messages, for this one. */
+/** How a chat is shown, from over it: its look, how wide its words run, and its colours, for every chat, and whose messages, for this one. */
 export function ChatViewButton({ sessionId, captain = false, rail = false }: ChatViewButtonProps) {
   return (
     <Popover
@@ -67,6 +68,7 @@ export function ChatViewMenu({ sessionId, captain, rail }: Required<ChatViewButt
               </label>
             ))}
           </div>
+          <ChatWidthSlider look={style} className="chat-view-width" />
         </fieldset>
       )}
       {captain ? (

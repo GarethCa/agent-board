@@ -113,8 +113,8 @@ describe("each agent ⋯ asks for its own place's rows", () => {
       expect(drawn.entries.slice(-4)).toMatchObject(['separator', { label: 'Chat view' }, 'separator', { id: 'close-huddle' }]);
     });
 
-    it('has Expand all, the looks and the colours, and no looks over the Timeline', () => {
-      expect(rows(chatShown).slice(0, 8)).toEqual(['Expand all', '# Look', 'Column', 'Side notes', 'Compact', 'Document', 'Cards', '# Chat colours']);
+    it('has Expand all, the looks, the look’s width and the colours, and no looks or width over the Timeline', () => {
+      expect(rows(chatShown).slice(0, 10)).toEqual(['Expand all', '# Look', 'Thread', 'Hover', 'Chips', 'Folded', 'Cards', 'Column', 'Folded width', '# Chat colours']);
       expect(rows({ ...chatShown, runs: 'expanded' })[0]).toBe('Collapse all');
       expect(rows({ ...chatShown, rail: true }).slice(0, 2)).toEqual(['Expand all', '# Chat colours']);
     });

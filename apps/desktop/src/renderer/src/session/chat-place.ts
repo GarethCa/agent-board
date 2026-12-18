@@ -21,7 +21,7 @@ interface Held {
 }
 
 /** What opens or closes something in the chat when it is pressed. */
-const OPENERS = '[aria-expanded], summary, .chat-opened-close, .chat-agents-hidden button';
+const OPENERS = '[aria-expanded], summary, .chat-agents-hidden button';
 
 const toEnd = ({ scrollHeight, scrollTop, clientHeight }: ScrollAt) => scrollHeight - scrollTop - clientHeight;
 
@@ -140,8 +140,5 @@ function isShut(control: Element): boolean {
   const expanded = control.getAttribute('aria-expanded');
   if (expanded !== null) return expanded === 'false';
   if (control.matches('summary')) return !(control.parentElement as HTMLDetailsElement | null)?.open;
-  return !control.matches('.chat-opened-close');
+  return true;
 }
-
-/** Whether a part of a chat is wholly above or below what of the chat shows. */
-export const outOfSight = (part: { top: number; bottom: number }, log: { top: number; bottom: number }) => part.bottom <= log.top || part.top >= log.bottom;

@@ -1,8 +1,9 @@
 import { CHAT_LOOKS, LookPreview } from '../session/chat-looks';
 import { CHAT_STYLES, DEFAULT_CHAT_STYLE, setChatStyle, useChatStyle } from '../session/chat-style';
-import { Fieldset, Tag } from '../ui';
+import { ChatWidthSlider } from '../session/ChatWidthSlider';
+import { Fieldset, Hint, Tag } from '../ui';
 
-/** Settings › Agents › Chat: the look every chat view is drawn in, each shown small. The View menu over a chat picks the same. */
+/** Settings › Agents › Chat: the look every chat view is drawn in, each shown small, and how wide its words run. The View menu over a chat picks the same. */
 export function ChatStyleSetting() {
   const style = useChatStyle();
   return (
@@ -20,6 +21,11 @@ export function ChatStyleSetting() {
           </label>
         ))}
       </div>
+      <ChatWidthSlider look={style} />
+      <Hint>
+        How wide the words run in the look picked, from Narrow, about 60 characters a line, to Full, the whole pane. Each look keeps its own. While exactly one
+        look has a width set, the others take it too; otherwise a look you haven't set keeps its own width. The message box keeps its width.
+      </Hint>
     </Fieldset>
   );
 }
