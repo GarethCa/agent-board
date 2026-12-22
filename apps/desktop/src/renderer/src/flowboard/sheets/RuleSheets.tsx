@@ -1,5 +1,5 @@
 // A rule's sheet, its tests in rows with a replay on the flow's last items; and a router's, the field it routes on and
-// where each value goes. Both are plain text: free, instant, and the same answer every time.
+// the values each row takes. Both are plain text: free, instant, and the same answer every time.
 import { useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { IntakeDeciderNode, IntakeGraph } from '@agent-board/daemon/protocol';
@@ -10,7 +10,6 @@ import {
   addRuleTest,
   removeRouterRow,
   removeRuleTest,
-  routerEnds,
   routerOf,
   RULE_TESTS,
   ruleGroups,
@@ -18,13 +17,12 @@ import {
   setRouterValues,
   setRuleJoin,
   setRuleTest,
-  setStepLine,
   testChoice,
   testOfChoice,
   valuesOf,
   type FieldTest,
 } from './sheet-edits';
-import { SavedInput, SheetSection, stepNames, useRead, type SheetProps, type SheetReads } from './sheet-parts';
+import { SavedInput, SheetSection, useRead, type SheetProps, type SheetReads } from './sheet-parts';
 
 /** Each test the menu offers, and its not, by the choice it makes. */
 const TEST_CHOICES = RULE_TESTS.flatMap((test) => [
@@ -35,20 +33,6 @@ const TEST_CHOICES = RULE_TESTS.flatMap((test) => [
 const LIST_TESTS = new Set(['isAnyOf', 'hasAnyOf']);
 /** Fields an item from outside often has, offered as the user types one; any other is fine too. */
 const FIELDS = ['title', 'body', 'labels', 'repo', 'author', 'path', 'team', 'severity', 'project', 'state'];
-
-/** A step's answer, as a mention of where it goes. */
-function AnswerChips({ step, graph }: { step: IntakeDeciderNode; graph: IntakeGraph }) {
-  const names = stepNames(graph);
-  return (
-    <div className="flow-sheet-chips">
-      {Object.entries(step.next).map(([answer, to]) => (
-        <span key={answer} className="flow-sheet-chip">
-          {answer} → {names.get(to) ?? to}
-        </span>
-      ))}
-    </div>
-  );
-}
 
 /** What the sheet says of a step it can't show as rows, and its card's words. */
 function NotRows({ step }: { step: IntakeDeciderNode }) {
@@ -74,6 +58,9 @@ const withValue = (test: FieldTest, text: string): FieldTest => ({ ...test, valu
 
 export function RuleSheet({ flow, step, change, refuse, reads }: SheetProps<IntakeDeciderNode>) {
   const groups = ruleGroups(step.config);
+  // Given what a menu or field has now, never its event: the edit is made later, by when React has put a menu back.
+  const setJoin = (index: number, join: 'all' | 'any') => change((graph) => setRuleJoin(graph, step.id, index, join));
+  const setTest = (index: number, at: number, test: FieldTest) => change((graph) => setRuleTest(graph, step.id, index, at, test));
   return (
     <>
       {groups === null ? (
@@ -85,7 +72,7 @@ export function RuleSheet({ flow, step, change, refuse, reads }: SheetProps<Inta
           <SheetSection key={group.answer} label={groups.length === 1 ? 'Tests' : `Answers ${group.answer} when`} testId="flow-sheet-tests">
             <div className="flow-sheet-when">
               When
-              <Select size="sm" aria-label="All or any" value={group.join} onChange={(event) => change((graph) => setRuleJoin(graph, step.id, index, event.target.value as 'all' | 'any'))}>
+              <Select size="sm" aria-label="All or any" value={group.join} onChange={(event) => setJoin(index, event.target.value as 'all' | 'any')}>
                 <option value="all">all</option>
                 <option value="any">any</option>
               </Select>
@@ -93,8 +80,8 @@ export function RuleSheet({ flow, step, change, refuse, reads }: SheetProps<Inta
             </div>
             {group.tests.map((test, at) => (
               <div key={at} className="flow-sheet-test">
-                <SavedInput size="sm" className="flow-sheet-field" aria-label="Field" list="flow-sheet-fields" value={test.field} onSave={(field) => (field.trim() === '' ? refuse('A test needs a field to look at, such as title or labels.') : change((graph) => setRuleTest(graph, step.id, index, at, { ...test, field: field.trim() })))} />
-                <Select size="sm" className="flow-sheet-test-kind" aria-label="Test" value={testChoice(test)} onChange={(event) => change((graph) => setRuleTest(graph, step.id, index, at, testOfChoice(test, event.target.value)))}>
+                <SavedInput size="sm" className="flow-sheet-field" aria-label="Field" list="flow-sheet-fields" value={test.field} onSave={(field) => (field.trim() === '' ? refuse('A test needs a field to look at, such as title or labels.') : setTest(index, at, { ...test, field: field.trim() }))} />
+                <Select size="sm" className="flow-sheet-test-kind" aria-label="Test" value={testChoice(test)} onChange={(event) => setTest(index, at, testOfChoice(test, event.target.value))}>
                   {TEST_CHOICES.map(({ choice, label }) => (
                     <option key={choice} value={choice}>
                       {label}
@@ -104,7 +91,7 @@ export function RuleSheet({ flow, step, change, refuse, reads }: SheetProps<Inta
                 {test.test === 'exists' ? (
                   <span className="flow-sheet-value" />
                 ) : (
-                  <SavedInput size="sm" className="flow-sheet-value flow-sheet-mono" aria-label="Value" value={valueText(test)} onSave={(text) => change((graph) => setRuleTest(graph, step.id, index, at, withValue(test, text)))} />
+                  <SavedInput size="sm" className="flow-sheet-value flow-sheet-mono" aria-label="Value" value={valueText(test)} onSave={(text) => setTest(index, at, withValue(test, text))} />
                 )}
                 <IconButton size="sm" icon={<X />} aria-label="Take this test out" disabled={group.tests.length === 1} onClick={() => change((graph) => removeRuleTest(graph, step.id, index, at))} />
               </div>
@@ -123,9 +110,6 @@ export function RuleSheet({ flow, step, change, refuse, reads }: SheetProps<Inta
         ))}
       </datalist>
       <RuleReplay flowId={flow.id} graph={flow.graph} step={step} reads={reads} />
-      <SheetSection label="Answers">
-        <AnswerChips step={step} graph={flow.graph} />
-      </SheetSection>
       <p className="flow-sheet-foot">Plain text: label, repo, author, path, title, body, or any field. Free, instant, and the same answer every time.</p>
     </>
   );
@@ -167,7 +151,7 @@ function RuleReplay({ flowId, graph, step, reads }: { flowId: string; graph: Int
   );
 }
 
-export function RouterSheet({ flow, step, change, refuse }: SheetProps<IntakeDeciderNode>) {
+export function RouterSheet({ step, change, refuse }: SheetProps<IntakeDeciderNode>) {
   const router = routerOf(step.config);
   const [field, setField] = useState(router?.field ?? '');
   const [adding, setAdding] = useState('');
@@ -179,17 +163,6 @@ export function RouterSheet({ flow, step, change, refuse }: SheetProps<IntakeDec
     );
   }
   const routeOn = router.rows.length > 0 ? router.field : field;
-  const ends = routerEnds(flow.graph, step.id);
-  const destination = (answer: string) => (
-    <Select size="sm" className="flow-sheet-to" aria-label={`Where ${answer} goes`} value={step.next[answer] ?? ''} onChange={(event) => change((graph) => setStepLine(graph, step.id, answer, event.target.value))}>
-      {step.next[answer] === undefined && <option value="">Nowhere yet</option>}
-      {ends.map((node) => (
-        <option key={node.id} value={node.id}>
-          {node.name}
-        </option>
-      ))}
-    </Select>
-  );
   const add = () => {
     if (adding.trim() === '' || routeOn.trim() === '') return;
     change((graph) => addRouterRow(graph, step.id, routeOn, adding));
@@ -213,24 +186,15 @@ export function RouterSheet({ flow, step, change, refuse }: SheetProps<IntakeDec
           ))}
         </datalist>
       </SheetSection>
-      <SheetSection label="Destinations · set for this flow" testId="flow-sheet-destinations">
+      <SheetSection label="Rows · each an answer, set below where it goes" testId="flow-sheet-destinations">
         <ul className="flow-sheet-rows">
           {router.rows.map((row) => (
             <li key={row.answer} className="flow-sheet-route">
+              <span className="flow-sheet-route-answer">{row.answer}</span>
               <SavedInput size="sm" className="flow-sheet-route-value flow-sheet-mono" aria-label={`Values for ${row.answer}`} value={row.values.join(', ')} onSave={(text) => (valuesOf(text).length === 0 ? refuse(`A row needs at least one value; take it out with its ✕ instead.`) : change((graph) => setRouterValues(graph, step.id, row.answer, valuesOf(text))))} />
-              <span aria-hidden>→</span>
-              {destination(row.answer)}
               <IconButton size="sm" icon={<X />} aria-label={`Take ${row.answer} out`} onClick={() => change((graph) => removeRouterRow(graph, step.id, row.answer))} />
             </li>
           ))}
-          {router.otherwise !== undefined && (
-            <li className="flow-sheet-route">
-              <span className="flow-sheet-route-value flow-sheet-quiet">otherwise</span>
-              <span aria-hidden>→</span>
-              {destination(router.otherwise)}
-              <span className="flow-sheet-route-gap" />
-            </li>
-          )}
         </ul>
         <div className="flow-sheet-route flow-sheet-route-add">
           <Input
@@ -247,7 +211,7 @@ export function RouterSheet({ flow, step, change, refuse }: SheetProps<IntakeDec
             Row
           </Button>
         </div>
-        <Hint>A new row goes where otherwise goes, until you send it somewhere else.</Hint>
+        <Hint>A new row goes where otherwise goes, until you send it somewhere else below.</Hint>
       </SheetSection>
     </>
   );

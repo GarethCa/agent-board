@@ -3090,6 +3090,10 @@ function BoardView() {
     [createItem, screenToFlowPosition],
   );
 
+  const gettingStarted = useRef<(() => void) | null>(null);
+  // How many times Getting started has closed: a flow board asks what is connected again after each.
+  const [setUps, setSetUps] = useState(0);
+
   // Where the cheat sheet opens: in a session window or expanded tile, on the one tile selected, or on the board.
   const cheatSheet = useCheatSheet(
     useCallback((): SheetContext => {
@@ -4502,7 +4506,7 @@ function BoardView() {
                               />
                             )}
                             {currentBoard.board?.kind === 'flow' && (
-                              <FlowBoard key={currentBoard.board.id} board={currentBoard.board} desk={desk} world={flowWorld} mode={mode} onMode={pickMode} onOpenBoard={(id) => void currentBoard.open(id)} />
+                              <FlowBoard key={currentBoard.board.id} board={currentBoard.board} desk={desk} world={flowWorld} mode={mode} onMode={pickMode} onOpenBoard={(id) => void currentBoard.open(id)} onConnect={() => gettingStarted.current?.()} setUps={setUps} />
                             )}
                             {handOffChoice !== undefined && (
                               <HandOffChooser
@@ -4570,6 +4574,8 @@ function BoardView() {
             onOpenBoard={(picked) => void currentBoard.open(picked.id)}
             onStartCrew={setCrewOnBoard}
             onKeyboardHelp={cheatSheet.open}
+            gettingStarted={gettingStarted}
+            onGettingStartedEnd={() => setSetUps((count) => count + 1)}
             loaded={loaded}
             zoomedIn={zoomedIn}
             empty={loaded && nodesOnBoard.length === 0 && newAgent === undefined && addingZone === undefined}

@@ -6682,6 +6682,9 @@ export interface IntakeLimitNode {
 
 export type IntakeNode = IntakeDeciderNode | IntakeLimitNode | IntakeOutcomeNode;
 
+/** What the instruction check's hold says, tagged, as the user sees it at Your OK. */
+export const INSTRUCTION_TAG = 'instruction-like text';
+
 /** A flow's graph: sources, then nodes joined by their lines out, with no loop, ending at outcomes. */
 export interface IntakeGraph {
   sources: IntakeSource[];

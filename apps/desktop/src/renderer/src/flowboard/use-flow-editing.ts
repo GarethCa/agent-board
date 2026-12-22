@@ -23,8 +23,8 @@ export interface FlowEditor {
   removeLoose(step: StepAt): void;
   /** Joins two steps, one or both in no flow: into the other's flow, or a new one, which it resolves with. */
   join(ends: readonly [StepAt, StepAt], answer: string | null, drawn: DrawnPlaces): Promise<IntakeFlow | undefined>;
-  /** Makes a new flow, with nothing in it yet, and resolves with it. */
-  addFlow(): Promise<IntakeFlow | undefined>;
+  /** Makes a new flow and resolves with it: of `graph`, called `name`, which undo empties; or with nothing in it yet. */
+  addFlow(graph?: IntakeGraph, name?: string): Promise<IntakeFlow | undefined>;
   undo(): void;
   redo(): void;
   /** Keeps or discards a draft an agent made. */
@@ -52,7 +52,7 @@ export function useFlowEditing(boardId: string, flows: readonly IntakeFlow[] | n
   const fail = useCallback((message: string) => toasts.show({ id: 'flow-board-edit', tone: 'error', message }), [toasts]);
   const failRef = useRef(fail);
   failRef.current = fail;
-  const create = useCallback((graph: IntakeGraph) => window.agentBoard.intake.save({ boardId, name: newFlowName(flowsRef.current ?? []), graph }).catch(rethrown), [boardId]);
+  const create = useCallback((graph: IntakeGraph, name?: string) => window.agentBoard.intake.save({ boardId, name: name ?? newFlowName(flowsRef.current ?? []), graph }).catch(rethrown), [boardId]);
   const [places] = useState(
     () =>
       new FlowPlaces({
@@ -89,18 +89,6 @@ export function useFlowEditing(boardId: string, flows: readonly IntakeFlow[] | n
   );
   // A flow saved by someone else takes the place of an unsaved change made to the version before it.
   useEffect(() => edits.dropStale(), [edits, flows]);
-
-  const addFlow = useCallback(async () => {
-    try {
-      const made = await create({ sources: [], nodes: [] });
-      // Changed at once, before the list has it.
-      edits.made(made);
-      return made;
-    } catch (error) {
-      fail(`The flow wasn't made: ${ipcErrorMessage(error)}`);
-      return undefined;
-    }
-  }, [create, fail, edits]);
 
   const decide = useCallback(
     (flowId: string, how: 'keep' | 'discard') => {
@@ -139,13 +127,13 @@ export function useFlowEditing(boardId: string, flows: readonly IntakeFlow[] | n
       addLoose: (kind: AddKind, at: IntakePlace) => void edits.aside(null, places.add(kind, at)),
       removeLoose: (step: StepAt) => void edits.aside(null, places.remove(step)),
       join,
-      addFlow,
+      addFlow: (graph: IntakeGraph = { sources: [], nodes: [] }, name?: string) => edits.add(graph, name),
       undo: () => void edits.undo(),
       redo: () => void edits.redo(),
       keep: (flowId: string) => decide(flowId, 'keep'),
       discard: (flowId: string) => decide(flowId, 'discard'),
       versions,
     }),
-    [edits, unsaved, history, addFlow, decide, versions, places, join],
+    [edits, unsaved, history, decide, versions, places, join],
   );
 }

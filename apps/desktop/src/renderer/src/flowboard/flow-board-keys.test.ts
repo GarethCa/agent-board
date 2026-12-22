@@ -4,9 +4,9 @@ import { flowBoardKey, stillPicked, type FlowBoardKeyState, type Picked } from '
 import { flowBoardLayout, LOOSE_FLOW, type FlowBoardLayout } from './flow-board-layout';
 
 const step: Picked = { flowId: 'a', step: 'bug' };
-const answer: Picked = { flowId: 'a', from: 'bug', answers: ['yes'] };
+const answer: Picked = { flowId: 'a', from: 'bug', answer: 'yes' };
 /** A source's line, which carries no answer. */
-const only: Picked = { flowId: 'a', from: 'issues', answers: [] };
+const only: Picked = { flowId: 'a', from: 'issues', answer: null };
 
 type Press = Parameters<typeof flowBoardKey>[0];
 const press = (key: string, more: Partial<Press> = {}): Press => ({ key, code: `Key${key.toUpperCase()}`, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, repeat: false, ...more });
@@ -81,7 +81,7 @@ describe('stillPicked', () => {
 
   it('drops one an undo or someone else’s save has taken', () => {
     expect(stillPicked({ flowId: 'a', step: 'gone' }, layout)).toBeNull();
-    expect(stillPicked({ flowId: 'a', from: 'bug', answers: ['maybe'] }, layout)).toBeNull();
+    expect(stillPicked({ flowId: 'a', from: 'bug', answer: 'maybe' }, layout)).toBeNull();
     for (const picked of [step, answer, only]) expect(stillPicked(picked, flowBoardLayout([], '#3b5bdb'))).toBeNull();
   });
 

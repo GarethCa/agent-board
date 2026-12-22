@@ -1,8 +1,8 @@
 // A fake of serve-sim's middleware (`serve-sim/middleware`), for the simulator tests: the stream host imports it in
-// place of the real one. It answers a device's `config` and `stream.mjpeg` (one grey frame of the screen's size) from `screen.json` in FAKE_SERVE_SIM_DIR,
+// place of the real one. It answers a device's `config` and `stream.mjpeg` (one grey frame of the screen's size, or `screen.png` there) from `screen.json` in FAKE_SERVE_SIM_DIR,
 // takes the input WebSocket, and logs every request and every input frame there. No simulator, no native addon.
 import { createHash } from 'node:crypto';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -75,7 +75,8 @@ export function simMiddleware(options: { basePath?: string; proxyHelpers?: boole
         res.flushHeaders();
       } else {
         res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace; boundary=frame' });
-        const frame = picture(screen.width, screen.height);
+        const drawn = join(dir, 'screen.png');
+        const frame = existsSync(drawn) ? readFileSync(drawn) : picture(screen.width, screen.height);
         res.end(Buffer.concat([Buffer.from(`--frame\r\nContent-Type: image/png\r\nContent-Length: ${frame.length}\r\n\r\n`), frame, Buffer.from('\r\n--frame--\r\n')]));
       }
     } else {

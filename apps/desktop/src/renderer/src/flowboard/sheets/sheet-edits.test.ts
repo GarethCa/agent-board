@@ -6,6 +6,9 @@ import {
   centsWords,
   changeStep,
   durationWords,
+  goesToChoices,
+  goTo,
+  mayWaitForYourOk,
   inSheet,
   removeRouterRow,
   removeRuleTest,
@@ -224,5 +227,54 @@ describe('inSheet', () => {
     expect(inSheet(at(false))).toBe(false);
     expect(inSheet(null)).toBe(false);
     expect(inSheet({} as EventTarget)).toBe(false);
+  });
+});
+
+describe('a step\'s goes-to menu', () => {
+  const ids = (nodes: { id: string }[]) => nodes.map((node) => node.id);
+
+  it('lists every other step, never the step itself', () => {
+    expect(ids(goesToChoices(GRAPH, 'sev'))).toEqual(GRAPH.nodes.map((node) => node.id).filter((id) => id !== 'sev'));
+  });
+
+  it('lists a router only the destinations it may pick', () => {
+    expect(ids(goesToChoices(GRAPH, 'team'))).toEqual(ids(routerEnds(GRAPH, 'team')));
+  });
+
+  it('joins an answer to the step picked, as drawing its line does', () => {
+    const next = goTo(GRAPH, 'sev', 'no', 'cap');
+    expect(next?.nodes.find((node) => node.id === 'sev')).toMatchObject({ next: { yes: 'cap', no: 'cap' } });
+  });
+
+  it('joins a limit\'s one line to the step picked', () => {
+    expect(goTo(GRAPH, 'cap', null, 'sev')?.nodes.find((node) => node.id === 'cap')).toMatchObject({ next: 'sev' });
+  });
+
+  it('leaves an answer going to no step, to wait for your OK, but never a limit\'s line', () => {
+    const next = goTo(GRAPH, 'sev', 'no', null);
+    expect(next?.nodes.find((node) => node.id === 'sev')).toMatchObject({ next: { yes: 'cap' } });
+    expect(goTo(GRAPH, 'cap', null, null)).toBeNull();
+  });
+
+  it('never leaves a router\'s answer going to no step: every row of one needs a line out', () => {
+    expect(mayWaitForYourOk(GRAPH, 'sev', 'no')).toBe(true);
+    expect(mayWaitForYourOk(GRAPH, 'team', 'web')).toBe(false);
+    expect(mayWaitForYourOk(GRAPH, 'cap', null)).toBe(false);
+    expect(goTo(GRAPH, 'team', 'web', null)).toBeNull();
+  });
+
+  it('never takes a step\'s only line away, as a step needs one; an answer with no line yet already waits for your OK', () => {
+    const rule = (next: Record<string, string>): IntakeGraph => ({
+      sources: [],
+      nodes: [
+        { id: 'rule', kind: 'rule', name: 'Rule', config: { answers: [], otherwise: 'otherwise' }, next },
+        { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
+      ],
+    });
+    const one = rule({ otherwise: 'drop' });
+    expect(mayWaitForYourOk(one, 'rule', 'otherwise')).toBe(false);
+    expect(goTo(one, 'rule', 'otherwise', null)).toBeNull();
+    expect(mayWaitForYourOk(one, 'rule', 'bug')).toBe(true);
+    expect(mayWaitForYourOk(rule({ otherwise: 'drop', bug: 'drop' }), 'rule', 'otherwise')).toBe(true);
   });
 });

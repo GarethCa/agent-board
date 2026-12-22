@@ -413,17 +413,17 @@ for (const { theme, suffix } of THEMES) {
   }
 }
 
-// A flow step opened in its sheet, one shot for each kind: a limit with who runs and who waits, a router's rows, a
-// rule's tests with its replay, and a quick agent's question with its last answers.
+// A flow step opened in place, one shot for each kind: a limit with who runs and who waits, a router's rows, a rule's
+// tests with its replay, and a quick agent's question with its last answers, each with where its lines go.
 const SHEET_SHOTS = [
   { kind: 'limit', shown: 'Payments webhook timing out' },
-  { kind: 'router', shown: 'Destinations' },
+  { kind: 'router', shown: 'first match wins, top to bottom' },
   { kind: 'rule', shown: 'Against the last 50 items' },
   { kind: 'agent-rule', shown: 'Dark mode for the dashboard' },
 ];
 for (const { theme, suffix } of THEMES) {
-  test(`a flow step's sheet, for each kind of step: the flow board sheets gallery, ${theme}`, async () => {
-    needsBaselines(...SHEET_SHOTS.map(({ kind }) => `flow-board-sheet-${kind}${suffix}`));
+  test(`a flow step opened in place, for each kind of step: the flow board sheets gallery, ${theme}`, async () => {
+    needsBaselines(...SHEET_SHOTS.map(({ kind }) => `flow-board-open-${kind}${suffix}`));
     const dataDir = tempDataDir();
     const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('flow-board-sheets-gallery'));
     try {
@@ -436,8 +436,29 @@ for (const { theme, suffix } of THEMES) {
         await state.scrollIntoViewIfNeeded();
         await expect(state.getByTestId('flow-sheet')).toContainText(shown);
         await settle(window);
-        await expect.soft(state).toHaveScreenshot(`flow-board-sheet-${kind}${suffix}.png`, SHOT);
+        await expect.soft(state).toHaveScreenshot(`flow-board-open-${kind}${suffix}.png`, SHOT);
       }
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
+for (const { theme, suffix } of THEMES) {
+  const shot = `flow-board-blank${suffix}`;
+  test(`a flow board with nothing on it, and the guide on a flow just made: the blank flow board gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('flow-board-blank-gallery'));
+    try {
+      const gallery = window.getByTestId('flow-board-blank-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      await expect(gallery.getByText('Linear isn’t connected')).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
     } finally {
       await app.close();
       await removeDataDir(dataDir);
@@ -802,3 +823,36 @@ for (const { theme, suffix } of THEMES) {
     }
   });
 }
+
+// Asking React Flow to measure a step again restyles the whole page. Every step asking as it was first drawn held the
+// full gallery's window still for seconds, long enough for a busy machine to find it blank.
+test('no closed step of a flow board asks to be measured again as the board is first drawn', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launchGallery(dataDir, 'light', 'light', {}, gallerySection('flow-board-sheets-gallery'));
+  try {
+    await window.addInitScript(() => {
+      const asked = { closed: [] as string[], opened: [] as string[] };
+      Object.assign(globalThis, { askedAgain: asked });
+      // How useUpdateNodeInternals finds the node it was given, and nothing else in the app looks a node up so.
+      const find = Element.prototype.querySelector;
+      Element.prototype.querySelector = function (this: Element, selector: string) {
+        const found = find.call(this, selector);
+        if (selector.startsWith('.react-flow__node[data-id=') && this.closest('.flow-board') !== null) {
+          const opened = found !== null && find.call(found, '.flow-board-step[data-open]') !== null;
+          asked[opened ? 'opened' : 'closed'].push(selector);
+        }
+        return found;
+      } as typeof find;
+    });
+    await window.reload();
+    await expect(window.getByTestId('flow-board-sheets-gallery').locator('.flow-board-step').first()).toBeVisible();
+    await settle(window);
+    const asked = () => window.evaluate(() => (globalThis as unknown as { askedAgain: { closed: string[]; opened: string[] } }).askedAgain);
+    // A step shown opened grows to what it holds, so its ends do move after it is drawn: seeing it ask shows asks are seen.
+    await expect.poll(async () => (await asked()).opened.length, { message: 'opened steps ask to be measured again' }).toBeGreaterThan(0);
+    expect((await asked()).closed).toEqual([]);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IntakeDeciderNode, IntakeLimitConfig, IntakeSource } from '@agent-board/daemon/protocol';
-import { functionLine, limitLines, quickAgentChips, ruleLines, sourceLine } from './flow-board-words';
+import { answersOf, functionLine, limitLines, quickAgentChips, ruleLines, sourceLine } from './flow-board-words';
 
 const decider = (kind: IntakeDeciderNode['kind'], config: Record<string, unknown>, next: Record<string, string> = {}): IntakeDeciderNode => ({ id: 'd', kind, name: 'Step', config, next });
 const source = (kind: IntakeSource['kind'], config: Record<string, unknown> = {}): IntakeSource => ({ id: 's', kind, name: 'In', next: 'd', config });
@@ -42,6 +42,34 @@ describe('functionLine', () => {
     expect(functionLine(decider('function', { builtin: 'dedupe' }))).toBe('Drops repeats');
     expect(functionLine(decider('function', { builtin: 'looksLikeInstructions' }))).toBe('Looks for instructions to an agent');
     expect(functionLine(decider('function', {}))).toBe('Function');
+  });
+});
+
+describe('answersOf', () => {
+  it("lists a rule's rows then its otherwise, then any other line it has", () => {
+    const rule = decider('rule', { answers: [{ answer: 'bug', when: { field: 'labels', test: 'has', value: 'bug' } }], otherwise: 'other' }, { other: 'a', old: 'b' });
+    expect(answersOf(rule)).toEqual(['bug', 'other', 'old']);
+  });
+
+  it("lists a quick agent's answers, joined or not", () => {
+    expect(answersOf(decider('quickAgent', { answers: ['yes', 'no', 'maybe'] }, { no: 'a' }))).toEqual(['yes', 'no', 'maybe']);
+  });
+
+  it("keeps a built-in function's answers when its lines are gone", () => {
+    expect(answersOf(decider('function', { builtin: 'looksLikeInstructions' }, { yes: 'drop' }))).toEqual(['yes', 'no']);
+    expect(answersOf(decider('function', { builtin: 'dedupe' }))).toEqual(['new', 'seen']);
+    expect(answersOf(decider('function', { builtin: 'rateWindow' }))).toEqual(['under', 'over']);
+    expect(answersOf(decider('function', { builtin: 'jsonPathMatch' }))).toEqual(['yes', 'no']);
+    expect(answersOf(decider('function', { builtin: 'textMatch' }))).toEqual(['yes', 'no']);
+  });
+
+  it("takes a lookup table's answers from its rows and its otherwise", () => {
+    const table = decider('function', { builtin: 'lookupTable', rows: [{ answer: 'web', match: ['ui'] }, { answer: 'ops', match: ['infra'] }, { answer: 'web', match: ['css'] }], otherwise: 'rest' });
+    expect(answersOf(table)).toEqual(['web', 'ops', 'rest']);
+  });
+
+  it("lists only the lines of a function it can't read", () => {
+    expect(answersOf(decider('function', { code: 'x' }, { a: 'p', b: 'q' }))).toEqual(['a', 'b']);
   });
 });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IntakeDeciderNode, IntakeFlow, IntakeGraph } from '@agent-board/daemon/protocol';
-import { addLoose, addStep, answersOf, forgetFlow, freshId, historyMoved, historyStep, joinLoose, joinSteps, newFlowName, NO_HISTORY, recorded, removeLine, removeStep, saveProblem, takeLoose } from './flow-board-edit';
+import { addAfter, addLoose, addStep, forgetFlow, freshId, historyMoved, historyStep, joinLoose, joinSteps, likelyNext, newFlowName, NO_HISTORY, recorded, removeLine, removeStep, takeLoose } from './flow-board-edit';
+import { answersOf } from './flow-board-words';
 
 /** Issues go through a rule: bugs to a queue, the rest dropped. */
 const ISSUES: IntakeGraph = {
@@ -32,13 +33,22 @@ describe('addStep', () => {
     expect(graph.nodes).toHaveLength(ISSUES.nodes.length + 1);
   });
 
-  it("sends a new step's lines to the flow's Drop", () => {
+  it("sends a new step's lines to the flow's Your OK, made when it has none", () => {
     const rule = addStep(ISSUES, 'rule');
-    expect(step(rule.graph, rule.id)).toMatchObject({ kind: 'rule', name: 'Rule', config: { answers: [], otherwise: 'otherwise' }, next: { otherwise: 'drop' } });
-    const limit = addStep(ISSUES, 'limit');
-    expect(step(limit.graph, limit.id)).toMatchObject({ kind: 'limit', config: { atATime: 1 }, next: 'drop' });
+    expect(step(rule.graph, 'your-ok')).toEqual({ id: 'your-ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} });
+    expect(step(rule.graph, rule.id)).toMatchObject({ kind: 'rule', name: 'Rule', config: { answers: [], otherwise: 'otherwise' }, next: { otherwise: 'your-ok' } });
+    const limit = addStep(rule.graph, 'limit');
+    expect(step(limit.graph, limit.id)).toMatchObject({ kind: 'limit', config: { atATime: 1 }, next: 'your-ok' });
+    expect(limit.graph.nodes.filter((node) => node.kind === 'outcome' && node.outcome === 'hold')).toHaveLength(1);
     const source = addStep(ISSUES, 'source');
-    expect(source.graph.sources.find((each) => each.id === source.id)).toMatchObject({ kind: 'webhook', next: 'drop' });
+    expect(source.graph.sources.find((each) => each.id === source.id)).toMatchObject({ kind: 'webhook', next: 'your-ok' });
+  });
+
+  it("uses the flow's own Your OK, whatever it is called", () => {
+    const held = { ...ISSUES, nodes: [...ISSUES.nodes, { id: 'wait', kind: 'outcome' as const, name: 'Wait for me', outcome: 'hold' as const, config: {} }] };
+    const { graph, id } = addStep(held, 'router');
+    expect(graph.nodes).toHaveLength(held.nodes.length + 1);
+    expect(step(graph, id)).toMatchObject({ next: { otherwise: 'wait' } });
   });
 
   it('gives a quick agent a line for each of its answers', () => {
@@ -46,19 +56,57 @@ describe('addStep', () => {
     const added = step(graph, id) as IntakeDeciderNode;
     expect(added.name).toBe('Quick agent');
     expect(Object.keys(added.next)).toEqual(answersOf(added));
-    expect(Object.values(added.next).every((to) => to === 'drop')).toBe(true);
+    expect(Object.values(added.next).every((to) => to === 'your-ok')).toBe(true);
   });
 
-  it('makes a Drop for a flow with none, so a router saves with its otherwise line', () => {
+  it('makes a Your OK for an empty flow, so a router saves with its otherwise line', () => {
     const { graph, id } = addStep(EMPTY, 'router');
-    expect(graph.nodes.map((node) => node.id)).toEqual(['drop', 'router']);
-    expect(step(graph, id)).toMatchObject({ next: { otherwise: 'drop' } });
+    expect(graph.nodes.map((node) => node.id)).toEqual(['your-ok', 'router']);
+    expect(step(graph, id)).toMatchObject({ next: { otherwise: 'your-ok' } });
   });
 
   it('never reuses an id', () => {
     const once = addStep(ISSUES, 'drop');
     expect(once.id).toBe('drop-2');
     expect(addStep(once.graph, 'drop').id).toBe('drop-3');
+  });
+});
+
+describe('likelyNext', () => {
+  it('is a queue after a rule or a quick agent, and an agent after a limit', () => {
+    expect(likelyNext('rule')).toBe('queue');
+    expect(likelyNext('quickAgent')).toBe('queue');
+    expect(likelyNext('limit')).toBe('agent');
+  });
+
+  it('is a rule after a source, and a queue after anything else that has lines', () => {
+    expect(likelyNext('webhook')).toBe('rule');
+    expect(likelyNext('github')).toBe('rule');
+    expect(likelyNext('router')).toBe('queue');
+    expect(likelyNext('function')).toBe('queue');
+  });
+});
+
+describe('addAfter', () => {
+  it("adds a step of a kind on a decider's answer and joins that answer's line to it", () => {
+    const { graph, id } = addAfter(ISSUES, 'kind', 'other', 'queue')!;
+    expect(id).toBe('queue');
+    expect(step(graph, 'queue')).toMatchObject({ kind: 'outcome', outcome: 'queue' });
+    expect(step(graph, 'kind')).toMatchObject({ next: { bug: 'bugs', other: 'queue' } });
+  });
+
+  it("joins a source's or a limit's one line, and sends the new step's own lines to Your OK", () => {
+    const fromSource = addAfter(ISSUES, 'issues', null, 'limit')!;
+    expect(fromSource.graph.sources[0]!.next).toBe(fromSource.id);
+    expect(step(fromSource.graph, fromSource.id)).toMatchObject({ next: 'your-ok' });
+    const fromLimit = addAfter(ISSUES, 'cap', null, 'agent')!;
+    expect(step(fromLimit.graph, 'cap')).toMatchObject({ next: fromLimit.id });
+  });
+
+  it('refuses a source as the next step, and a step the flow has not', () => {
+    expect(addAfter(ISSUES, 'kind', 'other', 'source')).toBeNull();
+    expect(addAfter(ISSUES, 'gone', 'other', 'queue')).toBeNull();
+    expect(addAfter(ISSUES, 'bugs', null, 'queue')).toBeNull();
   });
 });
 
@@ -111,19 +159,19 @@ describe('loose steps', () => {
     expect(takeLoose(loose, 'nothing').step).toBeUndefined();
   });
 
-  it("joins a loose step into a flow under an id of its own, its lines out to the flow's Drop", () => {
+  it("joins a loose step into a flow under an id of its own, its lines out to the flow's Your OK", () => {
     const rule = addLoose(NONE, 'rule', { x: 0, y: 0 }).loose.graph.nodes[0]!;
     const joined = joinLoose(ISSUES, rule);
     expect(joined.id).toBe('rule');
-    expect(step(joined.graph, 'rule')).toEqual({ ...rule, next: { otherwise: 'drop' } });
+    expect(step(joined.graph, 'rule')).toEqual({ ...rule, next: { otherwise: 'your-ok' } });
     const named = joinLoose(ISSUES, { ...rule, id: 'kind' });
     expect(named.id).toBe('kind-2');
-    // A flow with no Drop gets one; a source goes in with the sources.
+    // A flow with no Your OK gets one; a source goes in with the sources.
     const source = addLoose(NONE, 'source', { x: 0, y: 0 }).loose.graph.sources[0]!;
     const fresh = joinLoose(EMPTY, source);
-    expect(fresh.graph.sources).toEqual([{ ...source, next: 'drop' }]);
-    expect(fresh.graph.nodes).toEqual([{ id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} }]);
-    // An end needs no Drop.
+    expect(fresh.graph.sources).toEqual([{ ...source, next: 'your-ok' }]);
+    expect(fresh.graph.nodes).toEqual([{ id: 'your-ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} }]);
+    // An end needs no Your OK.
     expect(joinLoose(EMPTY, { id: 'ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} }).graph.nodes.map((node) => node.id)).toEqual(['ok']);
   });
 });
@@ -155,35 +203,6 @@ describe('removeStep', () => {
 
   it('takes out a source', () => {
     expect(removeStep(ISSUES, 'issues').sources).toEqual([]);
-  });
-});
-
-describe('answersOf', () => {
-  it("lists a rule's rows then its otherwise", () => {
-    expect(answersOf(step(ISSUES, 'kind') as IntakeDeciderNode)).toEqual(['bug', 'other']);
-  });
-
-  it("lists a function's lines", () => {
-    expect(answersOf({ id: 'spam', kind: 'function', name: 'Spam', config: { builtin: 'looksLikeInstructions' }, next: { yes: 'drop', no: 'kind' } })).toEqual(['yes', 'no']);
-  });
-});
-
-describe('saveProblem', () => {
-  it('tells a save someone else beat apart', () => {
-    expect(saveProblem('intake flow f1 is at version 4, not 3: read it again and make the change there', ISSUES)).toMatchObject({ conflict: true, stepId: null });
-  });
-
-  it('pins a refusal on the step or source it names', () => {
-    expect(saveProblem('step kind is a router: it needs an otherwise row, one of its lines out', ISSUES)).toMatchObject({ conflict: false, stepId: 'kind' });
-    expect(saveProblem('step cap goes to "gone", which is no step of the flow', ISSUES).stepId).toBe('cap');
-    expect(saveProblem('source issues must name the step its items go to first', ISSUES).stepId).toBe('issues');
-    expect(saveProblem('Bugs (step bugs) lands in a zone that is gone: pick another', ISSUES).stepId).toBe('bugs');
-    expect(saveProblem('the flow loops: kind → cap → kind; every item must end', ISSUES).stepId).toBe('kind');
-  });
-
-  it("leaves a refusal that names no step of the graph on the flow", () => {
-    expect(saveProblem('step 3 must be an object', ISSUES).stepId).toBeNull();
-    expect(saveProblem('a flow has at most 40 steps', ISSUES)).toEqual({ text: 'a flow has at most 40 steps', conflict: false, stepId: null });
   });
 });
 

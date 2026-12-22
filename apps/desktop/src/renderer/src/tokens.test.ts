@@ -165,6 +165,7 @@ const readsIn = (source: string) =>
  * those a library sets on its own elements, such as how much room Radix leaves a popover.
  */
 const LOCAL = [
+  '--note', // the room a flow's step has for why its change wasn't saved, from the layout
   // A chat look's own sizes and spacing: each look sets them once, and the stream's rules are written in them.
   '--ask-top', // a Document question's, as it sticks
   '--ask-end',

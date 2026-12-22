@@ -73,6 +73,7 @@ import type {
   IntakeLogLine,
   IntakeLimitState,
   IntakeReplay,
+  IntakeWebhook,
   IntakeStepAnswer,
   IntakeItemEvent,
   IntakeLoose,
@@ -567,6 +568,8 @@ export const INTAKE_IPC = {
   arrange: 'intake:arrange',
   loose: 'intake:loose',
   setLoose: 'intake:setLoose',
+  webhook: 'intake:webhook',
+  webhookSecret: 'intake:webhookSecret',
   /** main → renderer: `(IntakeUpdatedEvent)` when a flow is saved, paused, resumed or deleted. */
   changed: 'intake:changed',
   /** main → renderer: `(IntakeItemEvent)` when an item comes into a flow, starts its steps, or ends. */
@@ -608,6 +611,10 @@ export interface IntakeApi {
   loose(boardId: string): Promise<IntakeLoose>;
   /** Sets a flow board's loose steps and their places, replacing them whole. */
   setLoose(boardId: string, graph: IntakeGraph, places: Record<string, IntakePlace>): Promise<IntakeLoose>;
+  /** Where to post to a webhook source, on this machine only; made the first time it is asked for. */
+  webhook(flowId: string, sourceId: string): Promise<IntakeWebhook>;
+  /** The secret a sender to a webhook source must have, from the keychain: read only as the user copies it. */
+  webhookSecret(flowId: string, sourceId: string): Promise<{ secret: string }>;
   /** Calls `listener` whenever a flow is saved, paused, resumed or deleted. Returns the unsubscribe function. */
   onChanged(listener: (event: IntakeUpdatedEvent) => void): () => void;
   /** Calls `listener` whenever an item comes into a flow, starts its steps, or ends. Returns the unsubscribe function. */

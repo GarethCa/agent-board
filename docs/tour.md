@@ -27,10 +27,10 @@ When you start an agent, the chips beside the task pick its model and, optionall
 
 ## A session window for every tile
 
-Double-click a tile for its session window: the live terminal, with the controls, issue, last message, worktree, pull request and subagents beside it. Switch it to [Chat](#chat-view) to read the conversation and answer in a message box. Step through a zone's sessions, minimise to a dock, pop out into a window of its own, or expand the tile in place on the board instead.
+Double-click a tile to open it over the board, or choose a window, a full window or in place under **Settings › Board › Double-clicking a tile opens**. You get the live terminal, with the controls, issue, last message, worktree, pull request and subagents beside it. Switch it to [Chat](#chat-view) to read the conversation and answer in a message box. Step through a zone's sessions, minimise to a dock, pop out into a window of its own, or expand the tile in place on the board instead.
 
 <p align="center">
-  <img src="assets/screenshots/session-window.png" alt="The session window: details on the left, the live terminal on the right, with Minimise, Pop out and Close in the header" width="760">
+  <img src="assets/screenshots/session-window.png" alt="The session window: the agent's details and last message on the left, and its live terminal on the right, showing its edit as a diff and its tests passing" width="760">
 </p>
 
 A window is laid out in **panes**, and each pane has its own tab strip: the agent's own tab, then shells and any other session you show there. **+** or ⌘T opens a shell in the focused pane, and ⌘D splits it. Drag a tab along its strip to reorder it, onto another pane's strip to move it there, or onto the edge of a pane to split a new pane off. Closing a pane's last tab closes the pane.
@@ -65,7 +65,7 @@ An **edge** carries one agent's work to another when the first finishes. Hover a
 - Each edge keeps its history, and can be paused, deleted or sent now. A hand-off shows travelling along its edge, and the receiver reads "receiving…". Deleting an edge can be undone.
 
 <p align="center">
-  <img src="assets/screenshots/flow-edges.png" alt="Three agent tiles joined by two edges, a manual one carrying plan.md with a Send button and an automatic one carrying handover.md, held until CI is green; the Edge rules panel on the right shows its payload, trigger, conditions and a preview, and a dashed reviewer tile sits below" width="880">
+  <img src="assets/screenshots/flow-edges.png" alt="Three agent tiles joined by two automatic edges, one carrying plan.md and one carrying handover.md, held until CI is green, beside the Edge rules panel" width="880">
 </p>
 
 **A review loop.** From an agent's ⋯ menu, **Review its work** starts an ephemeral **reviewer**: a dashed tile on a branch of its own from the tip of the implementer's, told to read the diff, change nothing and reply with a review doc. When the doc is in, the reviewer stops, and a chip on the implementer's tile opens its window on a **Review** tab: the rounds on the left, the verdict and the findings by severity (blocker, major, minor) with `file:line` chips in the middle, and the actions on the right.
@@ -110,25 +110,99 @@ agent:22a7  Fix the failing login test
 
 ### Orchestrators
 
-An agent can lead other agents the way you would: start one with a task, wait for its turn to end, read what it handed back, send a follow-up and close it. The commands are `new`, `send`, `wait`, `read`, `interrupt` and `close`, with matching MCP tools, and they work from any shell on the board or your own terminal too, where they act for you; `agent-board help orchestrate` shows the loop.
+Any agent can lead others the way you would: start one with a task, wait for its turn to end, read what it handed back, send a follow-up and close it. The commands are `new`, `send`, `wait`, `read`, `interrupt` and `close`, with matching MCP tools, and they work from your own terminal too, where they act for you; `agent-board help orchestrate` shows the loop.
 
-- **On by default, per zone.** A zone's ⋯ menu has **Stop agents orchestrating** / **Let agents orchestrate**. With it on, an agent in the zone may start agents in any zone, and steer any agent an orchestrator started, anywhere on the board; agents you started it reaches only in its zone. Switch it off and they stop at their next call. Or grant it one agent at a time from your own terminal: `agent-board orchestrate on agent:22a7 --scope zone` (`repo` and `board` widen the scope).
-- **Crews go any depth.** An agent an orchestrator starts runs in its own worktree and branch, and leads its own crew as its zone allows, however deep in a crew it is. Its permission prompts come to your **Needs you** inbox, never to the orchestrator.
-- **Crews.** An orchestrator's agents sit beside it and move with it, and its tile counts them. One that sits away from it carries a "↳ from" chip naming it. Hovering or selecting an orchestrator changes no other tile.
-- **An Activity tab.** The orchestrator's session window gets an **Activity** tab listing what it started, sent, interrupted and closed, and what it tried and was refused, with why.
+- **No ranks and no switch.** An agent can start agents in any zone and message any agent on any board, the ones you started included. Removing one it didn't start asks you first, unless that agent is finished with nothing unsaved.
+- **Permission stays with you.** An agent's permission prompts come to your **Needs you** inbox, never to the agent that started it.
+- **Crews.** An agent's tile counts the agents it started, which sit beside it and move with it. One that sits away from it carries a "↳ from" chip naming it.
+- **An Activity tab** lists what the agent started, sent, interrupted and closed, and what it tried and was refused, with why.
 
 <p align="center">
-  <img src="assets/screenshots/orchestrator-crew.png" alt="An orchestrator's tile with a badge counting its two workers, which sit beside it" width="880">
+  <img src="assets/screenshots/orchestrator-crew.png" alt="An agent's tile with a badge counting its two workers, which sit beside it, above a queue, a note and a release shape" width="880">
 </p>
 
 An orchestrator cannot answer a permission prompt, type raw keys, change a permission mode or a setting, or open a message with a command such as `/model` or `!`. It runs as you, so this limits what the board offers it, not what a determined agent could do on your machine ([ADR-0011](adr/0011-orchestrators.md)).
 
-## Chat view
+### Crews you can start again
 
-Switch a session window from **Terminal** to **Chat** to read the agent's conversation from its transcript: its messages, each tool call as one line that opens to show what went in and how it went, and its subagents' messages. It grows live as the agent works.
+The **Crew library** holds ready-made crews and your own: who is in each, what each member is for, how many rounds they go and where the crew waits for your OK. Draw one in its editor or describe it and let an agent draft it. A running crew has one card on the board with its round and what each member is doing.
 
 <p align="center">
-  <img src="assets/screenshots/chat-view.png" alt="The session window in Chat view: the task, the agent's reply, a Bash tool call as one line, and its closing message" width="760">
+  <img src="assets/screenshots/crew-library.png" alt="The Crew library: built-in crews such as Implementer + reviewer, each with its members' icons, how many rounds it runs and a Start button" width="880">
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/prefab-graph.png" alt="The crew editor: your prompt goes to an implementer, then a reviewer, then a loop gate that sends the work back until it is approved, at most three rounds" width="880">
+</p>
+
+## Huddles
+
+Every new agent starts as a **huddle**: the agent, a chat with it and the helpers it starts, together in one tile. The helpers are tabs beside the agent, and the huddle has a small board of its own for its notes. When the agent finishes with its pull request open and the checks passing, the tile turns **Ready to merge**, with a Merge button.
+
+<p align="center">
+  <picture>
+    <source srcset="assets/screenshots/huddle-ready.gif" media="(prefers-reduced-motion: no-preference)">
+    <img src="assets/screenshots/huddle-ready.png" alt="The Gift cards huddle works on its task, finishes, and its tile turns Ready to merge with a Merge button" width="880">
+  </picture>
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/huddle.png" alt="A huddle open in place on the board: the Discount codes agent's window with tabs for its chat and its three helpers" width="880">
+</p>
+
+## Queues and to-dos
+
+A **queue** holds jobs in order, and the agents in its zone take them one at a time. A job whose agent stops midway goes back to the front. A **to-do list** is for you: agents add what only you can do, such as approving a pull request, and nothing on it is done for you.
+
+<p align="center">
+  <img src="assets/screenshots/queues-todos.png" alt="A billing-api zone with three agents, a Billing backlog queue of five jobs, a To do list with two lines ticked, and a note" width="880">
+</p>
+
+## Whiteboards
+
+A **whiteboard** is a sheet you and agents draw on together: a tab in a huddle, an object on the board, or both. It holds shapes, sticky notes, text, images, connectors, pen strokes, and Mermaid, Markdown and code blocks. Its sections step through like slides. Every item says who made it, and any change can be undone without losing anyone else's.
+
+<p align="center">
+  <img src="assets/screenshots/whiteboard.png" alt="A whiteboard titled Discount codes at checkout: a flow from the cart through a code check to tax, a database, sticky notes, a code block and the agent's chip" width="880">
+</p>
+
+## Flow boards
+
+A **flow board** decides what happens to work as it arrives. A flow starts at a source (GitHub, Linear, incident.io or a webhook), goes through rules, limits and quick questions to a cheap agent, and ends in a queue, a new agent, an agent you already have, or a hold for your OK. Make one with **New flow board** on the Boards home, start from a ready-made flow or a blank one, and pause any flow on its own.
+
+<p align="center">
+  <img src="assets/screenshots/flow-board.png" alt="A flow board with two flows: GitHub issues sorted into a bugs queue, an agent that builds them or your OK, and incidents that start an agent, two at a time" width="880">
+</p>
+
+## An iPhone simulator on the board
+
+A **simulator** tile shows an iPhone or iPad from Xcode's Simulator, live, beside the agents building its app. Choose **Simulator** from the toolbar's **More to add** menu, or press `I`: it shows the device that is running, or the first one, and can start it for you. Click the screen to tap and type in it, and press Esc to let go. Buttons under it go home, rotate, take a screenshot and show the keyboard.
+
+It needs a Mac with Xcode. On an Intel Mac it starts view-only, with a new picture about once a second; **Try live** turns on the live screen, which hasn't been tried there.
+
+<p align="center">
+  <img src="assets/screenshots/simulator.png" alt="An iPhone simulator live on the board, showing a storefront app's cart, beside a zone with two agents, a queue and a note" width="880">
+</p>
+
+## Several boards
+
+Keep each project on a board of its own. The board menu switches between them (⌘1–9 for the first nine), and the **Boards home** (⌘⇧B) shows each as a card with a small map, how many agents need you and how many are running. **Move to board** takes a zone or a tile to another board while its agents keep running.
+
+<p align="center">
+  <img src="assets/screenshots/boards-home.png" alt="The Boards home: four boards as cards, each with a small map of its zones and tiles, how many need you and how many are running" width="880">
+</p>
+
+## Chat view
+
+Switch a session from **Terminal** to **Chat** to read the agent's conversation from its transcript, live, and answer in a message box. There are six looks, picked from the chat's **View** menu or Settings. **Folded**, the one you start with, keeps each turn's steps in one row that opens to show them.
+
+<p align="center">
+  <img src="assets/screenshots/chat-view.png" alt="A chat in the Folded look: each turn's steps are one row, the last one opened to show the files read, the edit and the tests run" width="760">
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/chat-look-thread.png" alt="The same chat in the Thread look, each run of actions on a thin rule" width="440">
+  <img src="assets/screenshots/chat-look-cards.png" alt="The same chat in the Cards look" width="440">
 </p>
 
 ## Light or dark

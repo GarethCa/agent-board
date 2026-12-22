@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.13.1 (2026-12-22)
+
+- READMEs show the app as it is now, with new pictures, GIFs and the orange logo
+- The logo robot is classic orange
+- A flow board's steps no longer restyle the whole page as they are first drawn
+- Starter instruction checks send to their own tagged hold
+- A blank flow board says what a flow is and how to start one
+- Edit a step where it stands (part 2: errors on the step)
+- Edit a step where it stands (part 1: open in place)
+- Lines you can follow from each answer to its step
+- Every step shows where its lines go, and long names wrap
+
 ## v0.13.0 (2026-12-18)
 
 - Six chat looks, with Thread and Hover, and Folded by default

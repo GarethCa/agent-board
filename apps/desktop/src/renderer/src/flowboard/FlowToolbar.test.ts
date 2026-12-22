@@ -6,7 +6,8 @@ const design = vi.hoisted(() => ({ simplified: false }));
 vi.mock('../design', () => ({ useSimplified: () => design.simplified }));
 
 import type { MenuAction } from '../ui';
-import { addEntries, addHint, FlowToolbar, type FlowAdds } from './FlowToolbar';
+import { ADD_NAMES } from './flow-board-edit';
+import { addEntries, addHint, FlowToolbar, nextEntries, type FlowAdds } from './FlowToolbar';
 
 const noop = () => undefined;
 const adds: FlowAdds = { into: 'GitHub issues', blocked: false, problem: null, onAdd: noop, onNewFlow: noop };
@@ -60,5 +61,37 @@ describe('a flow board’s toolbar', () => {
     expect(entries.every(({ hint }) => hint !== undefined)).toBe(true);
     entries.at(-1)!.onSelect();
     expect(onAdd).toHaveBeenCalledWith('drop');
+  });
+});
+
+describe('what can come after an answer', () => {
+  /** Each entry by its heading, label or a line for a separator. */
+  const shown = (entries: ReturnType<typeof nextEntries>) => entries.map((entry) => (entry === 'separator' ? '—' : 'heading' in entry ? `# ${entry.heading}` : (entry as MenuAction).label));
+
+  it('puts the likely next step first, then every other kind but a source, then joining one already there', () => {
+    expect(shown(nextEntries('queue', noop, noop))).toEqual([
+      '# Likely next',
+      ADD_NAMES.queue,
+      '# Or add',
+      ...(['rule', 'quickAgent', 'router', 'limit', 'agent', 'hold', 'drop'] as const).map((kind) => ADD_NAMES[kind]),
+      '—',
+      'or join to a step already here',
+    ]);
+  });
+
+  it('offers no other decider after a router, which the flow could not be saved with', () => {
+    const labels = shown(nextEntries('queue', noop, noop, true));
+    for (const kind of ['rule', 'quickAgent', 'router'] as const) expect(labels).not.toContain(ADD_NAMES[kind]);
+    expect(labels).toContain(ADD_NAMES.limit);
+  });
+
+  it('adds the kind picked, or starts a join', () => {
+    const onAdd = vi.fn();
+    const onJoin = vi.fn();
+    const entries = nextEntries('rule', onAdd, onJoin).filter((entry): entry is MenuAction => entry !== 'separator' && !('heading' in entry));
+    entries.find((entry) => entry.label === ADD_NAMES.drop)!.onSelect!();
+    expect(onAdd).toHaveBeenCalledWith('drop');
+    entries.at(-1)!.onSelect!();
+    expect(onJoin).toHaveBeenCalledOnce();
   });
 });

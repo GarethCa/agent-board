@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Agent, Board, BoardKind, Shell, Zone } from '@agent-board/daemon/protocol';
 import { VIEW_KEYS } from '../../../shared/view-saver';
 import { useDaemonStatus } from '../DaemonStatus';
@@ -73,6 +73,10 @@ export interface BoardChromeProps extends CreateToolbarProps {
   currentZone?: string;
   /** Opens the keyboard cheat sheet. */
   onKeyboardHelp(): void;
+  /** Set to what opens Getting started, for what on the board needs something connected there. */
+  gettingStarted: RefObject<(() => void) | null>;
+  /** Getting started closed, so what is connected may have changed. */
+  onGettingStartedEnd(): void;
   /** Opens the agent's session window, from the board menu's list, Needs you and the running count, wherever it is. */
   onOpenAgent(agent: Agent): void;
   onOpenShell(shell: Shell): void;
@@ -105,10 +109,11 @@ export interface BoardChromeProps extends CreateToolbarProps {
  * right. On macOS the traffic lights sit left of the board menu, and the window drags by the thin strip along the top
  * and the board menu's empty space (DecU, U2).
  */
-export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onStartCrew, loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, pane, onMaster, onNeedsYou, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, onOpenAgent, onOpenShell, onError, minimap, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
+export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onStartCrew, loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, pane, onMaster, onNeedsYou, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, gettingStarted, onGettingStartedEnd, onOpenAgent, onOpenShell, onError, minimap, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
   const status = useDaemonStatus();
   const [menu, setMenu] = useState<BoardMenuState>({ open: false });
   const onboarding = useOnboarding(loaded, loadedEmpty, onError);
+  useImperativeHandle(gettingStarted, () => onboarding.reopen, [onboarding.reopen]);
   const hint = useBoardsHint(loaded, boards.length);
   /** Counts the hint's Rename this one presses: the board menu renames in its island at each. */
   const [renameAsked, setRenameAsked] = useState(0);
@@ -283,6 +288,7 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onSta
               onOpenLink={(url) => void window.agentBoard.trackers.openLink(url).catch(onError('open the link'))}
               onEnd={(end) => {
                 onboarding.end();
+                onGettingStartedEnd();
                 if (end === 'zone') onAddZone();
                 if (end === 'sample') onboarding.setSample(true);
               }}

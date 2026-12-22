@@ -2,7 +2,7 @@
 // field, rows and where each goes, a quick agent's question, model and caps. Pure, so the rules are unit-tested; the
 // sheet saves each change as a new version of its flow, through the board's edit path.
 import { QUICK_AGENT_DEFAULTS, type IntakeGraph, type IntakeLimitConfig, type IntakeNode } from '@agent-board/daemon/protocol';
-import { freshId } from '../flow-board-edit';
+import { freshId, joinSteps, removeLine } from '../flow-board-edit';
 
 /** The ways a rule tests a field, in the order the sheet lists them. */
 export const RULE_TESTS = ['is', 'isAnyOf', 'has', 'hasAnyOf', 'matches', 'endsWith', 'exists'] as const;
@@ -259,4 +259,30 @@ export function routerEnds(graph: IntakeGraph, routerId: string): IntakeNode[] {
     return endsIn(byId.get(node.next), seen.add(node.id));
   };
   return graph.nodes.filter((node) => node.id !== routerId && endsIn(node));
+}
+
+/** The steps a step's line out may go to, as its goes-to menu lists them: a router's destinations, else any other step. */
+export function goesToChoices(graph: IntakeGraph, from: string): IntakeNode[] {
+  const step = graph.nodes.find((node) => node.id === from);
+  return step?.kind === 'router' ? routerEnds(graph, from) : graph.nodes.filter((node) => node.id !== from);
+}
+
+/**
+ * Whether step `from`'s line for `answer` may go to no step, its items waiting for your OK: a rule's or an agent's
+ * answer may, while another of its lines goes somewhere (a step needs one line out); never a router's (each of its rows
+ * needs a line out) nor a limit's one line.
+ */
+export function mayWaitForYourOk(graph: IntakeGraph, from: string, answer: string | null): boolean {
+  const step = graph.nodes.find((node) => node.id === from);
+  if (answer === null || step === undefined || step.kind === 'outcome' || step.kind === 'limit' || step.kind === 'router') return false;
+  return Object.keys(step.next).some((each) => each !== answer);
+}
+
+/**
+ * `graph` with step `from`'s line for `answer` going to step `to`, as drawing the line does. With `to` null it goes to
+ * no step, so its items wait for your OK, where `mayWaitForYourOk` says it may; null where it may not.
+ */
+export function goTo(graph: IntakeGraph, from: string, answer: string | null, to: string | null): IntakeGraph | null {
+  if (to !== null) return joinSteps(graph, from, to, answer);
+  return mayWaitForYourOk(graph, from, answer) ? removeLine(graph, from, answer) : null;
 }

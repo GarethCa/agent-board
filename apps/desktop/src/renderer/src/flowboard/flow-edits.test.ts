@@ -26,9 +26,9 @@ function fakeDaemon() {
       flows.set(change.id, after);
       return after;
     },
-    create: async (graph) => {
+    create: async (graph, name) => {
       if (refusal !== null) throw new Error(refusal);
-      const made = flowAt('f9', 1, graph);
+      const made = { ...flowAt('f9', 1, graph), ...(name === undefined ? {} : { name }) };
       flows.set('f9', made);
       unlisted.add('f9');
       return made;
@@ -89,7 +89,7 @@ describe('FlowEdits', () => {
     daemon.theirs('f1', theirs);
     await daemon.edits.undo();
     expect(daemon.flows.get('f1')).toMatchObject({ version: 3, graph: theirs });
-    expect(daemon.failures).toEqual(['Issues: Someone else saved this flow first: it shows their version now, and your change was not saved.']);
+    expect(daemon.failures).toEqual(['Issues: Someone else saved this flow first. It shows their version now, and your change was not saved.']);
     expect(daemon.edits.history).toEqual({ undo: [], redo: [] });
   });
 
@@ -217,7 +217,7 @@ describe('FlowEdits', () => {
     await daemon.edits.redo();
     expect(done.at(-1)).toBe('redo move');
     await daemon.edits.aside(null, { undo: async () => undefined, redo: async () => Promise.reject(new Error('no board')) });
-    expect(daemon.failures).toEqual(["The change wasn't saved: no board"]);
+    expect(daemon.failures).toEqual(["The change wasn't saved. Try it again."]);
     expect(daemon.edits.history.undo).toHaveLength(2);
   });
 
@@ -244,7 +244,7 @@ describe('FlowEdits', () => {
     await daemon.edits.change('f1', (graph) => ({ graph: withRule(graph), aside: { undo: async () => undefined, redo: async () => Promise.reject(new Error('no board')) } }));
     expect(daemon.flows.get('f1')).toMatchObject({ version: 3, graph: EMPTY });
     expect(daemon.edits.history.undo).toEqual([]);
-    expect(daemon.failures).toEqual(["The change wasn't saved: no board"]);
+    expect(daemon.failures).toEqual(["The change wasn't saved. Try it again."]);
   });
 
   it('leaves a change as it was when the rest of its undo or redo fails', async () => {
@@ -298,7 +298,7 @@ describe('FlowEdits', () => {
     expect((await daemon.edits.create(make))?.id).toBe('f9');
     expect(daemon.flows.get('f9')!.graph).toEqual(EMPTY);
     expect(daemon.edits.history.undo).toEqual([]);
-    expect(daemon.failures.at(-1)).toBe("The steps weren't joined, and are still in no flow: no board. The new flow, Support, was made empty.");
+    expect(daemon.failures.at(-1)).toBe("The steps weren't joined, and are still in no flow. Try it again. The new flow, Support, was made empty.");
   });
 
   it('says a flow it made holds the steps too when it fails to empty it, and undo empties it', async () => {
@@ -308,7 +308,7 @@ describe('FlowEdits', () => {
       throw new Error('no board');
     };
     await daemon.edits.create(() => ({ graph: withRule(EMPTY), aside: () => ({ undo: async () => undefined, redo: fails }) }));
-    expect(daemon.failures.at(-1)).toBe("The steps weren't joined, and are still in no flow: no board. The new flow, Support, holds a copy of each: undo empties it.");
+    expect(daemon.failures.at(-1)).toBe("The steps weren't joined, and are still in no flow. Try it again. The new flow, Support, holds a copy of each: undo empties it.");
     daemon.refuse(null);
     await daemon.edits.undo();
     expect(daemon.flows.get('f9')!.graph).toEqual(EMPTY);
@@ -322,9 +322,29 @@ describe('FlowEdits', () => {
     };
     await daemon.edits.create(() => ({ graph: withRule(EMPTY), aside: () => ({ undo: async () => undefined, redo: fails }) }));
     expect(daemon.edits.history.undo).toEqual([]);
-    expect(daemon.failures.at(-1)).toBe("The steps weren't joined, and are still in no flow: no board. The new flow, Support, holds a copy of each, and someone else has changed it since.");
+    expect(daemon.failures.at(-1)).toBe("The steps weren't joined, and are still in no flow. Try it again. The new flow, Support, holds a copy of each, and someone else has changed it since.");
     await daemon.edits.undo();
     expect(daemon.flows.get('f9')!.graph).toEqual(withLimit(EMPTY));
+  });
+
+  it('makes a named flow of a whole graph, which undo empties and redo brings back', async () => {
+    const daemon = fakeDaemon();
+    const graph = withRule(EMPTY);
+    expect(await daemon.edits.add(graph, 'Incidents')).toMatchObject({ id: 'f9', name: 'Incidents' });
+    await daemon.edits.undo();
+    expect(daemon.flows.get('f9')!.graph).toEqual(EMPTY);
+    await daemon.edits.redo();
+    expect(daemon.flows.get('f9')!.graph).toEqual(graph);
+  });
+
+  it('leaves nothing to undo for a flow made empty, or one that was refused, which it tells', async () => {
+    const daemon = fakeDaemon();
+    await daemon.edits.add(EMPTY);
+    expect(daemon.edits.history.undo).toEqual([]);
+    daemon.refuse('no daemon');
+    expect(await daemon.edits.add(withRule(EMPTY))).toBeUndefined();
+    expect(daemon.edits.history.undo).toEqual([]);
+    expect(daemon.failures.at(-1)).toContain("The flow wasn't made");
   });
 
   it('changes a flow it made before the list has it', async () => {

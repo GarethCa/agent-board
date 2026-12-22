@@ -5,7 +5,7 @@ import { PortholeTileGallery } from './board/PortholeTileGallery';
 import { ShelfTileGallery } from './board/ShelfTileGallery';
 import { QueueGallery } from './board/items/QueueGallery';
 import { PrefabBoardGallery } from './crews/PrefabBoardGallery';
-import { FlowBoardEditGallery, FlowBoardGallery, FlowBoardSheetsGallery } from './flowboard/FlowBoardGallery';
+import { FlowBoardBlankGallery, FlowBoardEditGallery, FlowBoardGallery, FlowBoardSheetsGallery } from './flowboard/FlowBoardGallery';
 import { CrewGallery, PrefabGallery, NewHuddleGallery } from './crews/PrefabGallery';
 import { StatusMarkGallery } from './board/StatusMarkGallery';
 import { CrowdedOrchestratorGallery, TileGallery } from './board/TileGallery';
@@ -69,6 +69,7 @@ export function Gallery() {
       <FlowBoardGallery />
       <FlowBoardEditGallery />
       <FlowBoardSheetsGallery />
+      <FlowBoardBlankGallery />
       <WhiteboardGallery />
       <GalleryFoot />
     </div>
