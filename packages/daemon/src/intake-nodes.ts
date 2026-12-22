@@ -6,6 +6,7 @@
 import { createQuickAgentDecider, type QuickAgentOptions } from './intake-quick-agent.ts';
 import type { IntakeDecider, IntakeDeciders, IntakeDecision } from './intake-engine.ts';
 import { decideScript, scriptOf } from './intake-function.ts';
+import { INSTRUCTION_TAG } from './protocol.ts';
 import type { IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeItem, IntakeNode, IntakeSource } from './protocol.ts';
 
 /** What Dedupe and Rate window read of a flow's past items. */
@@ -432,8 +433,7 @@ export function createIntakeDeciders(options: { history: IntakeHistory; now: () 
   return { rule, router: rule, function: fn, ...(options.quickAgent === undefined ? {} : { quickAgent: createQuickAgentDecider(options.quickAgent) }) };
 }
 
-/** What the instruction check's hold says, tagged, as the user sees it at Your OK. */
-export const INSTRUCTION_TAG = 'instruction-like text';
+export { INSTRUCTION_TAG };
 
 const isInstructionCheck = (node: IntakeNode) => node.kind === 'function' && node.config.builtin === 'looksLikeInstructions';
 

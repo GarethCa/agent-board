@@ -131,7 +131,34 @@ async function everyTurn(session: FakeSession, prompt: string, turn: (prompt: st
   }
 }
 
-export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' | 'demo-codex' | 'demo-migration' | 'demo-ask', DemoScript> = {
+export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' | 'demo-codex' | 'demo-migration' | 'demo-ask' | 'demo-work', DemoScript> = {
+  /**
+   * Any task, worked through so its terminal and its chat are full: reads the checkout, lists its steps, edits, runs
+   * the tests (12 passed) and sums up, for the first prompt and each later one.
+   */
+  async 'demo-work'(session, prompt) {
+    await everyTurn(session, prompt, async (text) => {
+      await session.submit(text);
+      await session.think();
+      await session.say("I'll read the code this touches first, then change it and run the tests.");
+      await session.runTool('Read', { file_path: 'src/cart/total.ts' }, CART_TOTAL);
+      await session.runTool('Grep', { pattern: 'cartTotal' }, 'src/checkout/summary.ts:14\nsrc/api/cart.ts:31');
+      const steps = (done: number) =>
+        ['Find every caller', 'Make the change', 'Run the tests'].map((content, at) => ({
+          content,
+          status: at < done ? ('completed' as const) : at === done ? ('in_progress' as const) : ('pending' as const),
+        }));
+      await session.updateTodos(steps(1));
+      await session.say('Two callers, both reading the total after tax. One change covers them.');
+      await session.edit('src/cart/total.ts', TOTAL_HUNK);
+      await session.runTool(session.shellTool, { command: 'npm test', description: 'Run the tests' }, OK('12 passed'));
+      await session.updateTodos(steps(3));
+      await session.say(`Done: ${text.replace(/\.$/, '')}. All 12 tests pass.`);
+      await session.stop();
+    });
+  },
+
+
   /** A planner: reads the cart code, lists its steps and writes them to `plan.md` for real. */
   async 'demo-plan'(session, prompt) {
     await session.submit(prompt);

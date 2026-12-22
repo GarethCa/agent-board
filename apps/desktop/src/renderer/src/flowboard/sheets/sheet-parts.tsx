@@ -78,9 +78,6 @@ export function SavedInput({ value, onSave, ...rest }: Omit<InputProps, 'value' 
   );
 }
 
-/** The name each step of a flow goes by, by its id, for where a line goes. */
-export const stepNames = (graph: IntakeGraph) => new Map(graph.nodes.map((node) => [node.id, node.name]));
-
 /**
  * A count that goes up each time flow `flowId`'s items move, a key for what to read again; and a call to count one
  * more by hand, after the sheet moved one itself.

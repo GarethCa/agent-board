@@ -1,8 +1,7 @@
-// What the user's edits do to a flow's graph: add a step, join two with a line, take a line or a step out; the undo
-// and redo of saved changes; and where a refused save points. Pure, so the rules are unit-tested; FlowBoard saves each
-// edit as a new version of its flow.
-import type { IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeLoose, IntakeNode, IntakeOutcomeKind, IntakePlace, IntakeSource } from '@agent-board/daemon/protocol';
-import { quickAgentAnswers, ruleLines } from './flow-board-words';
+// What the user's edits do to a flow's graph: add a step, join two with a line, take a line or a step out; and the undo
+// and redo of saved changes. Pure, so the rules are unit-tested; FlowBoard saves each edit as a new version of its flow.
+import type { IntakeDeciderKind, IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeLoose, IntakeNode, IntakeOutcomeKind, IntakePlace, IntakeSource, IntakeSourceKind } from '@agent-board/daemon/protocol';
+import { answersOf, quickAgentAnswers } from './flow-board-words';
 
 /** What the toolbar adds to a flow. */
 export type AddKind = 'source' | 'rule' | 'quickAgent' | 'router' | 'limit' | Exclude<IntakeOutcomeKind, 'huddle'>;
@@ -44,12 +43,15 @@ export function freshId(graph: IntakeGraph, base: string): string {
   return `${base}-${n}`;
 }
 
-/** The flow's Drop, made when it has none: where a new step's lines go until the user joins them elsewhere. */
-function withDrop(graph: IntakeGraph): { graph: IntakeGraph; drop: string } {
-  const drop = graph.nodes.find((node) => node.kind === 'outcome' && node.outcome === 'drop');
-  if (drop !== undefined) return { graph, drop: drop.id };
-  const id = freshId(graph, 'drop');
-  return { graph: { ...graph, nodes: [...graph.nodes, { id, kind: 'outcome', name: ADD_NAMES.drop, outcome: 'drop', config: {} }] }, drop: id };
+/**
+ * The flow's Your OK, made when it has none: where a new step's lines go until the user joins them elsewhere, so an
+ * item that reaches one waits for the user rather than being dropped unseen.
+ */
+export function withYourOk(graph: IntakeGraph): { graph: IntakeGraph; yourOk: string } {
+  const held = graph.nodes.find((node) => node.kind === 'outcome' && node.outcome === 'hold');
+  if (held !== undefined) return { graph, yourOk: held.id };
+  const id = freshId(graph, ID_BASES.hold);
+  return { graph: { ...graph, nodes: [...graph.nodes, { id, kind: 'outcome', name: ADD_NAMES.hold, outcome: 'hold', config: {} }] }, yourOk: id };
 }
 
 /** A new step of `kind` called `id`, each of its lines out (if it has any) to `to`. */
@@ -87,7 +89,7 @@ const withStep = (graph: IntakeGraph, step: IntakeSource | IntakeNode): IntakeGr
 const hasLines = (kind: AddKind) => kind !== 'queue' && kind !== 'agent' && kind !== 'hold' && kind !== 'drop';
 
 /**
- * `graph` with a new step of `kind`, and its id. A step with lines out starts with each of them to the flow's Drop
+ * `graph` with a new step of `kind`, and its id. A step with lines out starts with each of them to the flow's Your OK
  * (made if it has none), so the flow still saves; the user joins them where they should go.
  */
 export function addStep(before: IntakeGraph, kind: AddKind): { graph: IntakeGraph; id: string } {
@@ -95,9 +97,35 @@ export function addStep(before: IntakeGraph, kind: AddKind): { graph: IntakeGrap
     const id = freshId(before, ID_BASES[kind]);
     return { graph: withStep(before, newStep(kind, id, '')), id };
   }
-  const { graph, drop } = withDrop(before);
+  const { graph, yourOk } = withYourOk(before);
   const id = freshId(graph, ID_BASES[kind]);
-  return { graph: withStep(graph, newStep(kind, id, drop)), id };
+  return { graph: withStep(graph, newStep(kind, id, yourOk)), id };
+}
+
+/** The kind of step most likely to come after one of `kind`: offered first where the user picks what comes next. */
+export function likelyNext(kind: IntakeSourceKind | IntakeDeciderKind | 'limit'): AddKind {
+  switch (kind) {
+    case 'limit':
+      return 'agent';
+    case 'rule':
+    case 'quickAgent':
+    case 'router':
+    case 'function':
+      return 'queue';
+    default:
+      return 'rule';
+  }
+}
+
+/**
+ * `graph` with a new step of `kind` on the line out of `from` for `answer` (as `joinSteps` takes it), and the new
+ * step's id. Null when that line can't be drawn: `kind` is a source, or `from` is an end or a step the flow hasn't.
+ */
+export function addAfter(before: IntakeGraph, from: string, answer: string | null, kind: AddKind): { graph: IntakeGraph; id: string } | null {
+  if (kind === 'source') return null;
+  const added = addStep(before, kind);
+  const graph = joinSteps(added.graph, from, added.id, answer);
+  return graph === null ? null : { graph, id: added.id };
 }
 
 /** A flow board's loose steps and where each sits: in no flow, their lines out going nowhere (''). */
@@ -124,13 +152,13 @@ export function takeLoose(loose: LooseSteps, id: string): { loose: LooseSteps; s
 
 /**
  * `graph` with loose step `step` joined into it, under an id none of its steps has, and that id. Each of its lines out,
- * which went nowhere, goes to the flow's Drop (made if it has none), as a new step's do.
+ * which went nowhere, goes to the flow's Your OK (made if it has none), as a new step's do.
  */
 export function joinLoose(before: IntakeGraph, step: IntakeSource | IntakeNode): { graph: IntakeGraph; id: string } {
   const out = isSource(step) || step.kind === 'limit' ? [step.next] : step.kind === 'outcome' ? [] : Object.values(step.next);
-  const { graph, drop } = out.includes('') ? withDrop(before) : { graph: before, drop: '' };
+  const { graph, yourOk } = out.includes('') ? withYourOk(before) : { graph: before, yourOk: '' };
   const id = freshId(graph, step.id);
-  const to = (next: string) => (next === '' ? drop : next);
+  const to = (next: string) => (next === '' ? yourOk : next);
   const joined: IntakeSource | IntakeNode = isSource(step)
     ? { ...step, id, next: to(step.next) }
     : step.kind === 'outcome'
@@ -139,12 +167,6 @@ export function joinLoose(before: IntakeGraph, step: IntakeSource | IntakeNode):
         ? { ...step, id, next: to(step.next) }
         : { ...step, id, next: Object.fromEntries(Object.entries(step.next).map(([answer, next]) => [answer, to(next)])) };
   return { graph: withStep(graph, joined), id };
-}
-
-/** A decider's answers, each a line out it may have: its rows and otherwise, or an agent's answers, then any other line it has. */
-export function answersOf(step: IntakeDeciderNode): string[] {
-  const named = step.kind === 'rule' || step.kind === 'router' ? ruleLines(step).map((line) => line.answer) : step.kind === 'quickAgent' ? quickAgentAnswers(step) : [];
-  return [...new Set([...named, ...Object.keys(step.next)])];
 }
 
 /**
@@ -183,30 +205,6 @@ export function removeStep(graph: IntakeGraph, id: string): IntakeGraph {
     .filter((node) => node.id !== id)
     .map((node): IntakeNode => (node.kind === 'outcome' || node.kind === 'limit' ? node : { ...node, next: Object.fromEntries(Object.entries(node.next).filter(([, to]) => to !== id)) }));
   return { sources: graph.sources.filter((source) => source.id !== id), nodes };
-}
-
-/** Why a save was refused, and where. */
-export interface SaveProblem {
-  text: string;
-  /** Someone saved the flow after the version the change was made to: it is read again, not overwritten. */
-  conflict: boolean;
-  /** The source or step the refusal is about, when it names one of the graph's; else it is the flow's. */
-  stepId: string | null;
-}
-
-// The daemon's refusal of a save made to an older version. Its error code doesn't cross IPC, only its words: the
-// daemon's own test pins them.
-const CONFLICT = /is at version \d+, not \d+/;
-/** The daemon names a step `step <id>`, `source <id>`, or the first on a loop's path. */
-const NAMED = /\b(?:step|source) ([A-Za-z0-9][A-Za-z0-9_-]*)|the flow loops: ([A-Za-z0-9][A-Za-z0-9_-]*)/;
-
-/** What a refused save of `graph` says, as the step it is about and the words to show there. */
-export function saveProblem(message: string, graph: IntakeGraph): SaveProblem {
-  if (CONFLICT.test(message)) return { text: 'Someone else saved this flow first: it shows their version now, and your change was not saved.', conflict: true, stepId: null };
-  const match = NAMED.exec(message);
-  const id = match?.[1] ?? match?.[2];
-  const known = id !== undefined && (graph.sources.some((source) => source.id === id) || graph.nodes.some((node) => node.id === id));
-  return { text: message, conflict: false, stepId: known ? id : null };
 }
 
 /**

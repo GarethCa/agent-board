@@ -3,6 +3,9 @@ import { galleryAgent } from '../board/TileGallery';
 import { tokenNumber } from '../theme';
 import { FlowBoardView } from './FlowBoard';
 import type { HeldItems } from './flow-board-data';
+import { saveProblem } from './flow-board-problems';
+import { FLOW_STARTERS } from './flow-starters';
+import type { TrackerReads } from './flow-trackers';
 import type { SheetReads } from './sheets/sheet-parts';
 import type { FlowEditor } from './use-flow-editing';
 
@@ -41,8 +44,8 @@ const flow = (id: string, name: string, graph: IntakeGraph, more: Partial<Intake
   }) as IntakeFlow;
 
 /**
- * Issues come in from GitHub; a rule sends bugs to the Bugs queue, an agent assesses feature asks, and what it can't
- * place waits for your OK. Spam is dropped.
+ * Issues come in from GitHub; a rule sends bugs to the Bugs queue, an agent assesses feature asks: what it would build
+ * waits for your OK, and its no has no line yet. Spam is dropped.
  */
 const ISSUES = flow('flow-issues', 'GitHub issues', {
   sources: [{ id: 'issues', kind: 'github', name: 'Issues', next: 'spam', config: { repos: ['acme/web'] } }],
@@ -55,7 +58,7 @@ const ISSUES = flow('flow-issues', 'GitHub issues', {
       config: { answers: [{ answer: 'bug', when: { field: 'labels', test: 'has', value: 'bug' } }], otherwise: 'other' },
       next: { bug: 'bugs', other: 'assess' },
     },
-    { id: 'assess', kind: 'quickAgent', name: 'Worth building?', config: { question: 'Is this a feature we would build this quarter?', answers: ['yes', 'no'], maxCost: 0.05 }, next: { yes: 'ok', no: 'ok' } },
+    { id: 'assess', kind: 'quickAgent', name: 'Worth building?', config: { question: 'Is this a feature we would build this quarter?', answers: ['yes', 'no'], maxCost: 0.05 }, next: { yes: 'ok' } },
     { id: 'bugs', kind: 'outcome', name: 'Bugs', outcome: 'queue', config: { zoneId: 'z-web', queue: 'q-bugs' } },
     { id: 'ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
     { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
@@ -67,9 +70,9 @@ const INCIDENTS = flow(
   'flow-incidents',
   'Incidents',
   {
-    sources: [{ id: 'incidents', kind: 'incidentio', name: 'Incidents', next: 'sev', config: {} }],
+    sources: [{ id: 'incidents', kind: 'incidentio', name: 'Incidents from the status page and the on-call rota, any team', next: 'sev', config: {} }],
     nodes: [
-      { id: 'sev', kind: 'rule', name: 'Severe?', config: { answers: [{ answer: 'yes', when: { field: 'severity', test: 'isAnyOf', value: ['critical', 'major'] } }], otherwise: 'no' }, next: { yes: 'two', no: 'drop' } },
+      { id: 'sev', kind: 'rule', name: 'Severe enough to wake someone on call tonight, or wait?', config: { answers: [{ answer: 'yes', when: { field: 'severity', test: 'isAnyOf', value: ['critical', 'major'] } }], otherwise: 'no' }, next: { yes: 'two', no: 'drop' } },
       { id: 'two', kind: 'limit', name: 'Two on call', config: { atATime: 2, perDay: 6, freesWhen: 'huddleClosed' }, next: 'call' },
       { id: 'call', kind: 'outcome', name: 'On call', outcome: 'huddle', config: { zoneId: 'z-call' } },
       { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
@@ -174,7 +177,7 @@ const UNSAVED_GRAPH: IntakeGraph = {
 };
 
 const EDITOR: FlowEditor = {
-  unsaved: new Map([[ISSUES.id, { graph: UNSAVED_GRAPH, problem: { text: 'Limit (step limit) goes to "triage", which is no step of the flow', conflict: false, stepId: 'limit' }, baseVersion: 1 }]]),
+  unsaved: new Map([[ISSUES.id, { graph: UNSAVED_GRAPH, problem: saveProblem('step limit goes to "triage", which is no step of the flow', UNSAVED_GRAPH), baseVersion: 1 }]]),
   canUndo: true,
   canRedo: false,
   change: nothing,
@@ -282,6 +285,29 @@ export function FlowBoardSheetsGallery() {
           />
         </div>
       ))}
+    </section>
+  );
+}
+
+/** GitHub connected and Linear not, so a card says so. */
+const TRACKERS: TrackerReads = {
+  status: async (provider) => ({ provider, connected: provider === 'github' }),
+  scopes: async (provider) => (provider === 'github' ? { status: 'ok', scopes: [{ key: 'acme/web', name: 'acme/web' }] } : { status: 'needsCredential' }),
+};
+const STARTED = flow('flow-started', FLOW_STARTERS[0]!.name, FLOW_STARTERS[0]!.graph);
+
+/** A flow board with nothing on it yet, then one with a flow just made from it, its guide asking for the first blank. */
+export function FlowBoardBlankGallery() {
+  const desk = { gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') };
+  const shared = { board: EMPTY, desk, world: WORLD, mode: 'select', onMode: nothing, onOpenBoard: nothing, onConnect: nothing, held: new Map(), problem: null, edit: { ...EDITOR, unsaved: new Map(), canUndo: false }, trackers: TRACKERS } as const;
+  return (
+    <section className="gallery-prefab-boards" data-testid="flow-board-blank-gallery">
+      <div className="gallery-prefab-board" data-size="wide">
+        <FlowBoardView {...shared} flows={[]} />
+      </div>
+      <div className="gallery-prefab-board" data-size="wide">
+        <FlowBoardView {...shared} flows={[STARTED]} guided={STARTED} />
+      </div>
     </section>
   );
 }

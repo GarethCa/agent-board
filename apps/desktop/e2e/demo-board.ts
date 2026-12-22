@@ -32,8 +32,9 @@ export async function stillBoard(page: Page): Promise<void> {
  * A `claude` that picks the fake's scenario from where it runs, so one board holds agents in every state. Claude takes
  * its first message at its prompt, not on its command line, so each picks by its folder: a worktree named for its task
  * under its repo's folder (`web-app`, `api-service`, or the one repo of a single-zone shot). The rest of the fake is untouched.
+ * An agent no line names runs `otherwise`: `demo-work` for a picture of its terminal or chat, which `output` leaves nearly empty.
  */
-export function scenarioPicker(dir: string): string {
+export function scenarioPicker(dir: string, otherwise: 'output' | 'demo-work' = 'output'): string {
   const bin = join(dir, 'picker-bin');
   mkdirSync(bin);
   const script = `#!/bin/sh
@@ -42,6 +43,7 @@ case "$PWD" in
   */web-app-*/clear-build-output*) FAKE_HARNESS_SCENARIO=permission ;;
   */api-service-*/prune-old-jobs*) FAKE_HARNESS_SCENARIO=subagent-ask FAKE_HARNESS_SUBAGENT_WORK_MS=600000 ;;
   */docs-site-*/clear-the-old-build*) FAKE_HARNESS_SCENARIO=permission ;;
+  */edge-cases*) FAKE_HARNESS_SCENARIO=subagents-working FAKE_HARNESS_SUBAGENT_WORK_MS=600000 ;;
   */docs-site-*/build-the-search-index*) FAKE_HARNESS_SCENARIO=subagents-working FAKE_HARNESS_SUBAGENT_WORK_MS=600000 ;;
   *-review-r[0-9]*) FAKE_HARNESS_SCENARIO=review ;;
   */lead-two-*) FAKE_HARNESS_SCENARIO=orchestrate ;;
@@ -49,9 +51,12 @@ case "$PWD" in
   */write-the-release-plan*) FAKE_HARNESS_SCENARIO=orchestrate ;;
   */migrate-the-orders-table*) FAKE_HARNESS_SCENARIO=orchestrate FAKE_HARNESS_RATE_LIMIT_SCREEN=menu-credits-first ;;
   */api-service-*/trace-session-store* | */web-app-*/resize-images*) FAKE_HARNESS_SCENARIO=subagents-working FAKE_HARNESS_SUBAGENT_WORK_MS=600000 ;;
-  *) FAKE_HARNESS_SCENARIO=output FAKE_HARNESS_IDLE_NOTIFY_MS=600000 ;;
+  *) FAKE_HARNESS_SCENARIO=${otherwise} FAKE_HARNESS_IDLE_NOTIFY_MS=600000 ;;
 esac
-export FAKE_HARNESS_SCENARIO FAKE_HARNESS_SUBAGENT_WORK_MS FAKE_HARNESS_IDLE_NOTIFY_MS FAKE_HARNESS_RATE_LIMIT_SCREEN
+# A worktree is in <temporary folder>/worktrees/<repo>-<hash>/: its terminal names the repo as a person would keep it.
+repo=$(basename "$(dirname "$PWD")")
+FAKE_HARNESS_SHOWN_CWD="~/code/\${repo%-*}"
+export FAKE_HARNESS_SHOWN_CWD FAKE_HARNESS_SCENARIO FAKE_HARNESS_SUBAGENT_WORK_MS FAKE_HARNESS_IDLE_NOTIFY_MS FAKE_HARNESS_RATE_LIMIT_SCREEN
 # The board types the first message at the prompt: with echo on, the terminal would show its paste markers. Only here, not in
 # the fake for every session: a draft left unsent at the prompt is found by its echo.
 stty -echo 2>/dev/null

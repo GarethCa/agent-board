@@ -4,7 +4,6 @@ import { useState } from 'react';
 import type { IntakeDeciderNode } from '@agent-board/daemon/protocol';
 import { QUICK_AGENT_CAPS, QUICK_AGENT_DEFAULTS, QUICK_AGENT_MODELS } from '@agent-board/daemon/protocol';
 import { ErrorText, Field, Hint, Select, Textarea } from '../../ui';
-import { quickAgentAnswers } from '../flow-board-words';
 import { centsWords, changeStep, withQuickAgent, type QuickAgentPatch } from './sheet-edits';
 import { SheetSection, useMoved, useRead, type SheetProps } from './sheet-parts';
 
@@ -61,15 +60,6 @@ export function AgentRuleSheet({ flow, step, change, refuse, reads }: SheetProps
             setText(question);
           }}
         />
-      </SheetSection>
-      <SheetSection label="Answers">
-        <div className="flow-sheet-chips">
-          {quickAgentAnswers(step).map((answer) => (
-            <span key={answer} className="flow-sheet-chip" data-agent>
-              {answer}
-            </span>
-          ))}
-        </div>
       </SheetSection>
       <div className="flow-sheet-caps">
         <Field label="Model">

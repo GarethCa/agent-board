@@ -29,5 +29,7 @@ export function registerIntakeIpc(daemon: DaemonLink): void {
   passthrough(daemon, INTAKE_IPC.arrange, 'intake.arrange', (id: string, places: Record<string, IntakePlace>) => ({ id, places }));
   passthrough(daemon, INTAKE_IPC.loose, 'intake.loose', (boardId: string) => ({ boardId }));
   passthrough(daemon, INTAKE_IPC.setLoose, 'intake.setLoose', (boardId: string, graph: IntakeGraph, places: Record<string, IntakePlace>) => ({ boardId, graph, places }));
+  passthrough(daemon, INTAKE_IPC.webhook, 'intake.webhook', (flowId: string, sourceId: string) => ({ flowId, sourceId }));
+  passthrough(daemon, INTAKE_IPC.webhookSecret, 'intake.webhookSecret', (flowId: string, sourceId: string) => ({ flowId, sourceId }));
   passthrough(daemon, INTAKE_IPC.sendNow, 'intake.sendNow', (itemId: string) => ({ itemId }));
 }

@@ -30,6 +30,8 @@ describe('a flow board’s flows', () => {
     const onFit = vi.fn();
     const entries = flowEntries(lanes, held, onFit) as MenuAction[];
     expect(entries.map(({ label, detail }) => [label, detail])).toEqual([['GitHub issues', '2 at Your OK'], ['Deploys', 'paused']]);
+    const toFix = flowEntries(lanes, held, onFit, new Set(['b'])) as MenuAction[];
+    expect(toFix.map(({ detail }) => detail)).toEqual(['2 at Your OK', '1 thing to fix · paused']);
     entries[1]!.onSelect();
     expect(onFit).toHaveBeenCalledWith(lanes[1]);
   });

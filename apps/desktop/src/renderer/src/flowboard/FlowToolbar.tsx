@@ -1,6 +1,6 @@
 // A flow board's toolbar: the main board's creation toolbar, in its place and made of its parts, with the flow tools
 // where that has New agent and Shell. How a drag acts, then the steps to add, then a new flow.
-import { Ban, Bot, ChevronDown, CirclePlus, Gauge, Hand, ListChecks, Plus, Signpost, Sparkles, Split, Webhook, type LucideIcon } from 'lucide-react';
+import { Ban, Bot, ChevronDown, CirclePlus, Gauge, Hand, ListChecks, Plus, Signpost, Spline, Sparkles, Split, Webhook, type LucideIcon } from 'lucide-react';
 import { useSimplified } from '../design';
 import { PointerTools, type PointerMode } from '../chrome/toolbar-parts';
 import { Button, Island, IslandSeparator, Menu, ToolButton, type MenuEntry } from '../ui';
@@ -44,6 +44,26 @@ export function addHint(kind: AddKind, { into, problem }: Pick<FlowAdds, 'into' 
 /** The steps to add, as a menu's rows: all of them, or those from `first` on. */
 export const addEntries = ({ blocked, onAdd }: FlowAdds, first = 0): MenuEntry[] =>
   ADDS.slice(first).map(({ kind, icon: Icon }) => ({ label: ADD_NAMES[kind], icon: <Icon />, hint: ADD_HINTS[kind], disabled: blocked, onSelect: () => onAdd(kind) }));
+
+/** The steps that decide, which no line from a router may go to. */
+const DECIDERS: ReadonlySet<AddKind> = new Set(['rule', 'quickAgent', 'router']);
+
+/**
+ * What can come after a line out that goes nowhere yet, its menu's rows: `likely` first, then every other kind of step
+ * (a source never comes after one, nor another decider after a router), then joining it to a step the flow has.
+ */
+export function nextEntries(likely: AddKind, onAdd: (kind: AddKind) => void, onJoin: () => void, afterRouter = false): MenuEntry[] {
+  const row = ({ kind, icon: Icon }: (typeof ADDS)[number]): MenuEntry => ({ label: ADD_NAMES[kind], icon: <Icon />, hint: ADD_HINTS[kind], onSelect: () => onAdd(kind) });
+  const likelyRow = ADDS.find((each) => each.kind === likely)!;
+  return [
+    { heading: 'Likely next' },
+    row(likelyRow),
+    { heading: 'Or add' },
+    ...ADDS.filter((each) => each.kind !== 'source' && each !== likelyRow && !(afterRouter && DECIDERS.has(each.kind))).map(row),
+    'separator',
+    { label: 'or join to a step already here', icon: <Spline />, onSelect: onJoin },
+  ];
+}
 
 /** Every step to add in one menu: the Simplified design's, and Classic's where the top row is too narrow for the buttons. */
 function AddMenu({ adds }: { adds: FlowAdds }) {

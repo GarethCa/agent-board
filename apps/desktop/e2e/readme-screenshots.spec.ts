@@ -8,9 +8,10 @@ import type { AddressInfo } from 'node:net';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { agents, launch, listFinishedTurns, screen, sessionWindow, setClickOpens, tile, tileAction } from './agent-helpers.ts';
-import { showTethers, untilStill, viewSettled, viewTransform, withDaemon } from './board-helpers.ts';
+import { agents, launch, listFinishedTurns, pickChatLook, screen, sessionWindow, setClickOpens, tile, tileAction } from './agent-helpers.ts';
+import { showTethers, tokenOf, untilStill, viewSettled, viewTransform, withDaemon } from './board-helpers.ts';
 import { demoReady, makeRepo, pinLines, pinPaths, pinRandomLooks, scenarioPicker, seedBoard, stillBoard } from './demo-board.ts';
+import { fakePhone, IPHONE } from './fake-phone.ts';
 import { openAddZone, OWN_TAB, removeDataDir, tempDataDir, test } from './launch.ts';
 import { ignorePointer, RENDER_ARGS, RENDER_ENV, settle, VIEWPORT } from './render.ts';
 import { scratch } from './scratch.ts';
@@ -21,6 +22,9 @@ import { putDocsOnBoard, showTileParts } from './settings-helpers.ts';
 // off, a fixed locale and time zone). Unlike the visual spec the fonts are the app's own, so the shots show its real look.
 // Light theme, but for one shot of the board in the dark one. Each PNG is recompressed to a small palette before it is written to docs/assets/screenshots/.
 test.use({ viewport: null });
+
+/** The app as people get it: its own tile design and chat look, where `launch` gives the other specs the older ones. */
+const README_ENV = { ...RENDER_ENV, AGENT_BOARD_TILE_DESIGN: '', AGENT_BOARD_CHAT_LOOK: '' };
 
 const OUT = join(import.meta.dirname, '..', '..', '..', 'docs', 'assets', 'screenshots');
 
@@ -84,15 +88,15 @@ test('the README screenshots: the board, an expanded tile, the session window, t
   const dataDir = tempDataDir();
   const { app, window } = await launch(
     dataDir,
-    { ...env, ...RENDER_ENV, PATH: `${scenarioPicker(dir)}:${env.PATH}`, AGENT_BOARD_GH: github.gh, SHELL: '/bin/sh' },
+    { ...env, ...README_ENV, PATH: `${scenarioPicker(dir, 'demo-work')}:${env.PATH}`, AGENT_BOARD_GH: github.gh, SHELL: '/bin/sh' },
     RENDER_ARGS,
   );
   await listFinishedTurns(window);
   try {
     await window.setViewportSize(VIEWPORT);
-    await seedBoard(window, dir);
-    await expect(tile(window)).toHaveCount(6);
+    await seedFullBoard(window, dir);
     await demoReady(window);
+    await hideMinimap(window);
     // Fit View frames the nodes as they are: let them stop growing, shrinking and moving first.
     await stillBoard(window);
     await window.getByRole('button', { name: 'Fit View' }).click();
@@ -118,10 +122,10 @@ test('the README screenshots: the board, an expanded tile, the session window, t
     await window.keyboard.press('Escape');
 
     // A double-click opens the session window; Expand in place is the setting that opens the tile where it sits instead.
-    const waiting = tile(window).filter({ has: window.getByText('Pick a cache', { exact: true }) });
-    await waiting.dblclick();
+    const finished = tile(window).filter({ has: window.getByText('Fix checkout flake', { exact: true }) });
+    await finished.dblclick();
     await expect(sessionWindow(window)).toBeVisible();
-    await expect(screen(window)).toContainText('Which database should I use');
+    await expect(screen(window)).toContainText('12 passed');
     await pinRandomLooks(window);
     await shoot(window, 'session-window');
     await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
@@ -135,9 +139,9 @@ test('the README screenshots: the board, an expanded tile, the session window, t
       await globalThis.window.agentBoard.items.delete(sticky.id);
     });
     await expect(window.getByText('cache decision')).toHaveCount(0);
-    await waiting.dblclick();
+    await finished.dblclick();
     await expect(window.getByTestId('expanded-tile')).toBeVisible();
-    await expect(screen(window)).toContainText('Which database should I use');
+    await expect(screen(window)).toContainText('12 passed');
     // The board's heading and its zones' tops sit under the floating toolbar: scroll the board down, on bare desk left
     // of the zone, until the zone's tab is well clear of it.
     await viewSettled(window);
@@ -159,6 +163,25 @@ test('the README screenshots: the board, an expanded tile, the session window, t
 });
 
 /** Lets go of what is selected, by a click on the bare board at its left edge, halfway down, and checks it took. */
+async function hideMinimap(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Minimap', exact: true }).click();
+  await expect(page.locator('.board-minimap')).toHaveCount(0);
+}
+
+/** The demo board with a third zone, two more agents and a queue: as full as a real one, for the board's own shots. */
+async function seedFullBoard(page: Page, dir: string): Promise<void> {
+  await seedBoard(page, dir);
+  const zone = await addZone(page, makeRepo(dir, 'docs-site'), { x: 920, y: 490, width: 640, height: 320 }, '#f76707');
+  await startAgent(page, { zoneId: zone.id, name: 'Rewrite the quick start', prompt: 'Rewrite the quick start', position: { x: 30, y: 50 } });
+  await startAgent(page, { zoneId: zone.id, name: 'Fix broken links', prompt: 'Fix broken links', position: { x: 30, y: 190 } });
+  await page.evaluate(async (zoneId) => {
+    const { items } = window.agentBoard;
+    const queue = await items.create({ kind: 'queue', zoneId, x: 310, y: 50, width: 300, height: 240, data: { title: 'Docs backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 } });
+    for (const text of ['Shots for the tour', 'Explain hand-offs', 'Update the FAQ']) await items.changeQueue(queue.id, { action: 'add', text });
+  }, zone.id);
+  await expect(tile(page)).toHaveCount(8);
+}
+
 async function deselectAll(page: Page): Promise<void> {
   const pane = (await page.locator('.board .react-flow__pane').first().boundingBox())!;
   await page.mouse.click(pane.x + 16, pane.y + pane.height / 2);
@@ -217,7 +240,7 @@ test('the README screenshots: the wide hero, one zone at work', async () => {
   const { dir, env } = scratch('output');
   const dataDir = tempDataDir();
   // Demo mode gives the spec a camera that frames any part of the board, and hides the dev-only chrome.
-  const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_DEMO: '1', PATH: `${scenarioPicker(dir)}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
+  const { app, window: page } = await launch(dataDir, { ...env, ...README_ENV, AGENT_BOARD_DEMO: '1', PATH: `${scenarioPicker(dir, 'demo-work')}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
   await listFinishedTurns(page);
   try {
     await page.setViewportSize(HERO_VIEWPORT);
@@ -275,7 +298,7 @@ test('the README screenshots: the board in the dark theme', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(
     dataDir,
-    { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: 'dark', PATH: `${scenarioPicker(dir)}:${env.PATH}`, SHELL: '/bin/sh' },
+    { ...env, ...README_ENV, AGENT_BOARD_APPEARANCE: 'dark', PATH: `${scenarioPicker(dir, 'demo-work')}:${env.PATH}`, SHELL: '/bin/sh' },
     RENDER_ARGS,
   );
   await listFinishedTurns(window);
@@ -284,9 +307,9 @@ test('the README screenshots: the board in the dark theme', async () => {
     // Playwright pins the page to light; the setting has the window in dark mode, as macOS would.
     await window.emulateMedia({ colorScheme: 'dark' });
     await expect(window.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await seedBoard(window, dir);
-    await expect(tile(window)).toHaveCount(6);
+    await seedFullBoard(window, dir);
     await demoReady(window);
+    await hideMinimap(window);
     // Fit View frames the nodes as they are: let them stop growing, shrinking and moving first.
     await stillBoard(window);
     await window.getByRole('button', { name: 'Fit View' }).click();
@@ -303,7 +326,7 @@ test('the README screenshots: the board in the dark theme', async () => {
 test('the README screenshots: flows, the review doc and the chat view', async () => {
   const { dir, env } = scratch('output');
   const dataDir = tempDataDir();
-  const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, PATH: `${scenarioPicker(dir)}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
+  const { app, window: page } = await launch(dataDir, { ...env, ...README_ENV, PATH: `${scenarioPicker(dir, 'demo-work')}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
   await listFinishedTurns(page);
   try {
     await page.setViewportSize(VIEWPORT);
@@ -349,6 +372,8 @@ test('the README screenshots: flows, the review doc and the chat view', async ()
 
     // A reviewer: its tile is dashed, and it ends once its review doc is in.
     const coderTile = page.locator(`[data-testid="agent-tile"][data-session-id="${coder.sessionId}"]`);
+    // Its buttons take a click once the pointer is on it.
+    await coderTile.hover();
     await tileAction(coderTile, 'Review its work', 'Review & gate');
     const reviewer = page.locator('[data-testid="agent-tile"][data-reviewer]');
     await expect(reviewer).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
@@ -403,7 +428,8 @@ test('the README screenshots: flows, the review doc and the chat view', async ()
     await rules.getByRole('button', { name: 'Close edge rules' }).click();
 
     // The review doc is a tab of the implementer's window.
-    await coderTile.getByTestId('tile-review').click();
+    await coderTile.hover();
+    await tileAction(coderTile, 'Open review', 'Review & gate');
     const win = sessionWindow(page);
     await expect(win.getByRole('tab', { name: 'Review · round 1' })).toHaveAttribute('aria-selected', 'true');
     await expect(win.getByTestId('review-verdict')).toContainText('Changes requested');
@@ -419,11 +445,22 @@ test('the README screenshots: flows, the review doc and the chat view', async ()
     await win.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
     const chat = win.getByTestId('chat-view');
     await expect(chat.getByTestId('chat-assistant').last()).toContainText('Done: Now open the pull request');
-    // Its tool calls fold into one row: opened, to show a call.
-    await win.getByRole('button', { name: 'Expand all' }).click();
-    await expect(chat.getByTestId('chat-tool')).toHaveCount(1);
+    // Folded, the look people start with: each turn's steps are one row, the last turn's opened to show them.
+    await chat.getByTestId('chat-work').last().getByRole('button').first().click();
+    await expect(chat.getByTestId('chat-tool').first()).toBeVisible();
     await pinRandomLooks(page);
     await shoot(page, 'chat-view');
+    // The same chat in two of its other looks.
+    for (const look of ['Thread', 'Cards'] as const) {
+      await pickChatLook(win, look);
+      await expect(chat.getByTestId('chat-assistant').last()).toBeVisible();
+      // The picker's button lets go of the focus and its tooltip.
+      await page.mouse.move(640, 790);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
+      await pinRandomLooks(page);
+      await shoot(page, `chat-look-${look.toLowerCase()}`);
+    }
     expect((await agents(page)).length).toBe(4);
   } finally {
     await app.close();
@@ -435,12 +472,12 @@ test('the README screenshots: flows, the review doc and the chat view', async ()
 test('the README screenshots: an orchestrator with its crew', async () => {
   const { dir, env } = scratch('output');
   const dataDir = tempDataDir();
-  const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, PATH: `${scenarioPicker(dir)}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
+  const { app, window: page } = await launch(dataDir, { ...env, ...README_ENV, PATH: `${scenarioPicker(dir, 'demo-work')}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
   await listFinishedTurns(page);
   try {
     await page.setViewportSize(VIEWPORT);
     const zone = await page.evaluate(async (path) => {
-      const result = await window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1140, height: 280, color: '#4c6ef5' });
+      const result = await window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1140, height: 560, color: '#4c6ef5' });
       if (result.status !== 'added') throw new Error(result.message);
       return result.zone;
     }, makeRepo(dir, 'storefront'));
@@ -460,17 +497,37 @@ test('the README screenshots: an orchestrator with its crew', async () => {
     await expect(page.locator('[data-testid="agent-tile"][data-orchestrator]').getByTestId('crew-count')).toHaveText('2');
     await expect(tile(page).filter({ has: page.getByTitle('worker one', { exact: true }) })).toHaveAttribute('data-state', 'idle', { timeout: 30_000 });
     await expect(tile(page).filter({ has: page.getByTitle('worker two', { exact: true }) })).toHaveAttribute('data-state', 'idle', { timeout: 30_000 });
+    // Their names steer the fake: named for their work for the shot.
+    for (const [from, to] of [
+      ['Lead two: Fix checkout flake', 'Fix checkout flake'],
+      ['worker one', 'Retry declined cards'],
+      ['worker two', 'Test the checkout'],
+    ] as const) {
+      const id = await tile(page).filter({ has: page.getByTitle(from, { exact: true }) }).getAttribute('data-session-id');
+      await page.evaluate(([id, name]) => window.agentBoard.agents.setName(id as string, name as string), [id, to]);
+      await expect(tile(page).filter({ has: page.getByTitle(to, { exact: true }) })).toHaveCount(1);
+    }
     // The workers land beside the orchestrator: move them out so each tile has clear space around it.
     const crew = (await agents(page)).filter((agent) => agent.sessionId !== lead.sessionId);
     for (const [index, worker] of crew.entries()) {
       await page.evaluate(([id, zoneId, x]) => window.agentBoard.agents.move(id as string, { zoneId: zoneId as string, x: x as number, y: 80 }), [worker.sessionId, zone.id, 480 + index * 330]);
     }
+    // What the crew works from: the lead's queue, its steps so far and a note.
+    await page.evaluate(async (zoneId) => {
+      const { items } = window.agentBoard;
+      const queue = await items.create({ kind: 'queue', zoneId, x: 40, y: 280, width: 360, height: 240, data: { title: 'Checkout backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 } });
+      for (const text of ['Retry a declined card once', 'Show the discount on the receipt', 'Drop the old cart cookie']) await items.changeQueue(queue.id, { action: 'add', text });
+      await items.create({ kind: 'sticky', zoneId, x: 480, y: 290, width: 250, height: 180, rotation: 0, data: { text: '**Ship Friday**\n\n- validate the cart first\n- charge once\n- one PR per worker', color: '#fff3a3' } });
+      await items.create({ kind: 'shape', zoneId, x: 800, y: 320, width: 290, height: 80, data: { shape: 'rounded', fill: '#d0ebff', stroke: '#3b5bdb', strokeWidth: 2.5, dashed: false, text: 'Release 1.4', textSize: 'body', bold: true, textColor: '#2b2a27' } });
+    }, zone.id);
     // Fit View frames the nodes as they are: let them stop growing, shrinking and moving first.
     await stillBoard(page);
+    await hideMinimap(page);
     await page.getByRole('button', { name: 'Fit View' }).click();
     // Left unselected: a selected tile's resize handle would sit on its crew count, the badge this shot is about.
     await pinRandomLooks(page);
     await pinPaths(page);
+    await pinLines(page, { 'With Lead two: Fix checkout flake': 'With Fix checkout flake', 'Two workers started.': 'Two workers started: retries and tests.' });
     await shoot(page, 'orchestrator-crew');
   } finally {
     await app.close();
@@ -482,7 +539,7 @@ test('the README screenshots: an orchestrator with its crew', async () => {
 test('the README screenshots: a board in use, with a question, a document, a clock, a paused agent and the View popover', async () => {
   const { dir, env } = scratch('output');
   const dataDir = tempDataDir();
-  const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, PATH: `${scenarioPicker(dir)}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
+  const { app, window: page } = await launch(dataDir, { ...env, ...README_ENV, PATH: `${scenarioPicker(dir, 'demo-work')}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
   await listFinishedTurns(page);
   try {
     await page.setViewportSize(VIEWPORT);
@@ -517,7 +574,7 @@ test('the README screenshots: a board in use, with a question, a document, a clo
     await expect(page.getByTestId('ask-chip')).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId('doc-card')).toContainText('Release 1.4 plan', { timeout: 60_000 });
     await expect(tile(page).filter({ has: page.getByText('Migrate the orders table', { exact: true }) })).toHaveAttribute('data-state', 'rate-limited', { timeout: 60_000 });
-    await expect(page.getByTestId('continue-on-credits')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Continue on credits' })).toBeVisible();
     for (const name of ['Check the build', 'Tidy the changelog']) {
       await expect(tile(page).filter({ hasText: name })).toHaveAttribute('data-state', 'idle', { timeout: 60_000 });
     }
@@ -630,7 +687,7 @@ test('the README screenshots: a session window with two panes, a PR tab and a we
   const dataDir = tempDataDir();
   const { app, window: page } = await launch(
     dataDir,
-    { ...env, ...RENDER_ENV, PATH: `${scenarioPicker(dir)}:${env.PATH}`, AGENT_BOARD_GH: github.gh, AGENT_BOARD_PULL_REQUEST_POLL_MS: '200', SHELL: '/bin/sh' },
+    { ...env, ...README_ENV, PATH: `${scenarioPicker(dir, 'demo-work')}:${env.PATH}`, AGENT_BOARD_GH: github.gh, AGENT_BOARD_PULL_REQUEST_POLL_MS: '200', SHELL: '/bin/sh' },
     RENDER_ARGS,
   );
   await listFinishedTurns(page);
@@ -682,9 +739,11 @@ test('the README screenshots: a session window with two panes, a PR tab and a we
     github.setState({ ...FAKE_GITHUB_STATE, repos: [{ nameWithOwner: 'acme/storefront', description: 'The web storefront', squashMergeAllowed: true }], pullRequests: [pullRequest] });
     await expect(tile(page).getByTestId('tile-pr')).toHaveText('#41');
 
-    // The agent's chip opens its window on a PR tab, in a taller window so the PR's reviews and comments show below its diff.
+    // The agent's tile opens its window on a PR tab, in a taller window so the PR's reviews and comments show below its diff.
     await page.setViewportSize(PR_VIEWPORT);
-    await tile(page).getByTestId('tile-pr').click();
+    // Under the pointer the tile offers Open PR in the chip's place.
+    await tile(page).hover();
+    await tile(page).getByRole('button', { name: 'Open PR', exact: true }).click();
     const win = sessionWindow(page);
     const prView = win.getByTestId('pr-view');
     await expect(prView.getByTestId('pr-title')).toContainText('Validate the cart');
@@ -713,6 +772,14 @@ test('the README screenshots: a session window with two panes, a PR tab and a we
     const ownTab = win.locator(ownTabButton);
     const agentPane = panes.filter({ has: page.locator(ownTabButton) });
     await ownTab.click();
+    // Its latest work, not the start of its session: the narrower pane had left it scrolled part-way.
+    const terminal = win.locator('[data-testid="session-tab-view"][data-focused]').getByTestId('session-terminal');
+    await terminal.hover();
+    await expect(async () => {
+      await page.mouse.wheel(0, 10_000);
+      await expect(terminal).toContainText('Done: Fix checkout flake', { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+    await untilStill(() => terminal.innerText());
     await pinRandomLooks(page);
     await pinPaths(page);
     await pinPullRequestLooks(page, agent.branch);
@@ -769,7 +836,7 @@ test('the README screenshots: first-run onboarding', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(
     dataDir,
-    { ...env, ...RENDER_ENV, PATH: `${fakeBinDir}:${env.PATH}`, AGENT_BOARD_GH: github.gh, AGENT_BOARD_ONBOARDING: '1', SHELL: '/bin/sh' },
+    { ...env, ...README_ENV, PATH: `${fakeBinDir}:${env.PATH}`, AGENT_BOARD_GH: github.gh, AGENT_BOARD_ONBOARDING: '1', SHELL: '/bin/sh' },
     RENDER_ARGS,
   );
   await listFinishedTurns(window);
@@ -818,7 +885,7 @@ test('the README screenshots: Add zone from a Linear team', async () => {
     dataDir,
     {
       ...env,
-      ...RENDER_ENV,
+      ...README_ENV,
       AGENT_BOARD_LINEAR_API_URL: `http://127.0.0.1:${(linear.address() as AddressInfo).port}/graphql`,
       AGENT_BOARD_KEYCHAIN: keychain.path,
       SHELL: '/bin/sh',
@@ -843,8 +910,8 @@ test('the README screenshots: Add zone from a Linear team', async () => {
   }
 });
 
-/** Adds `path` as a zone at the board's origin, `width` × `height`, on the board shown. */
-const addZone = (page: Page, path: string, size: { width: number; height: number }, color = '#4c6ef5') =>
+/** Adds `path` as a zone, at the board's origin unless `size` says where, on the board shown. */
+const addZone = (page: Page, path: string, size: { x?: number; y?: number; width: number; height: number }, color = '#4c6ef5') =>
   page.evaluate(
     async ({ path, params }) => {
       const result = await window.agentBoard.zones.addFolder(path, params);
@@ -863,22 +930,23 @@ const startAgent = (page: Page, params: { zoneId: string; prompt: string; name?:
   }, params);
 
 /** Launches the app on the fake claude steered by each agent's name (`scenarioPicker`), drawn for the README. */
-async function launchForShots(): Promise<{ dir: string; dataDir: string; app: Awaited<ReturnType<typeof launch>>['app']; page: Page }> {
+async function launchForShots(more: Record<string, string> = {}): Promise<{ dir: string; dataDir: string; app: Awaited<ReturnType<typeof launch>>['app']; page: Page }> {
   const { dir, env } = scratch('output');
   const dataDir = tempDataDir();
-  const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, PATH: `${scenarioPicker(dir)}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
+  const { app, window: page } = await launch(dataDir, { ...env, ...README_ENV, PATH: `${scenarioPicker(dir, 'demo-work')}:${env.PATH}`, SHELL: '/bin/sh', ...more }, RENDER_ARGS);
   await listFinishedTurns(page);
   await page.setViewportSize(VIEWPORT);
   return { dir, dataDir, app, page };
 }
 
-test('the README screenshots: a huddle open with its helpers, and its own board', async () => {
+test('the README screenshots: a huddle open with its helpers', async () => {
   const { dir, dataDir, app, page } = await launchForShots();
   try {
     const zone = await addZone(page, makeRepo(dir, 'storefront'), { width: 1180, height: 640 });
     const chat = await startAgent(page, { zoneId: zone.id, name: 'Discount codes', prompt: 'Add discount codes at checkout', huddleChat: true, position: { x: 40, y: 60 } });
-    await startAgent(page, { zoneId: zone.id, name: 'Apply the codes', prompt: 'Apply discount codes to the cart total', huddle: chat.sessionId, role: 'implementer' });
-    await startAgent(page, { zoneId: zone.id, name: 'Review the codes', prompt: 'Review the discount codes change', huddle: chat.sessionId, role: 'reviewer' });
+    await startAgent(page, { zoneId: zone.id, name: 'Apply codes', prompt: 'Apply discount codes to the cart total', huddle: chat.sessionId, role: 'implementer' });
+    await startAgent(page, { zoneId: zone.id, name: 'Review', prompt: 'Review the discount codes change', huddle: chat.sessionId, role: 'reviewer' });
+    await startAgent(page, { zoneId: zone.id, name: 'Test codes', prompt: 'Test expired and unknown codes', huddle: chat.sessionId, role: 'tester' });
     // A second huddle, at rest as its card.
     await startAgent(page, { zoneId: zone.id, name: 'Gift cards', prompt: 'Plan gift cards', huddleChat: true, position: { x: 860, y: 60 } });
     await page.evaluate(
@@ -886,38 +954,80 @@ test('the README screenshots: a huddle open with its helpers, and its own board'
         window.agentBoard.items.create({ kind: 'sticky', huddle, zoneId: null, x: 620, y: 40, width: 230, height: 150, rotation: 0, data: { text: '**Codes**\n\n- one per order\n- expire at midnight', color: '#fff3a3' } }),
       chat.sessionId,
     );
-    await expect.poll(() => page.evaluate(async (id) => (await window.agentBoard.agents.list()).filter((agent) => agent.huddle === id).length, chat.sessionId), { timeout: 30_000 }).toBe(2);
+    await expect.poll(() => page.evaluate(async (id) => (await window.agentBoard.agents.list()).filter((agent) => agent.huddle === id).length, chat.sessionId), { timeout: 30_000 }).toBe(3);
+    // Shot once they have all finished, so the terminal shows the work.
+    await expect.poll(async () => (await agents(page)).filter((agent) => agent.state === 'idle').length, { timeout: 60_000 }).toBe(5);
     const card = page.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
     await expect(card).toBeVisible({ timeout: 30_000 });
 
     // Opened in place as its terminal: its chat, and a tab for each helper.
+    await card.hover();
     await card.getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Show as a terminal' }).click();
     const opened = page.locator(`[data-testid="expanded-tile"][data-session-id="${chat.sessionId}"]`);
     await expect(opened).toHaveAttribute('data-huddle-open', 'terminal', { timeout: 30_000 });
-    await expect(opened.getByTestId('agent-popup-tabs').getByRole('tab')).toHaveCount(3);
+    await expect(opened.getByTestId('agent-popup-tabs').getByRole('tab')).toHaveCount(4);
     await stillBoard(page);
+    await hideMinimap(page);
     await page.getByRole('button', { name: 'Fit View' }).click();
     // Clicked clear of the zone, below it, so the open tile shows without its resize handles.
     await page.mouse.click(610, 750);
     await pinRandomLooks(page);
     await pinPaths(page);
     await shoot(page, 'huddle');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
-    // Its own board: the chat, its helpers and its note, arranged. A shorter window, as the board fits them at full size.
-    await page.setViewportSize(SHORT_VIEWPORT);
-    await opened.getByRole('button', { name: 'More', exact: true }).click();
+/** Small enough that a huddle's few tiles, never drawn above full size, fill the shot. */
+const HUDDLE_VIEWPORT = { width: 1180, height: 500 };
+
+test("the README screenshots: a huddle's own board, one helper done and one at work", async () => {
+  // Each agent prints its board token, to say what it is doing with: no terminal is in the shot.
+  const { dir, dataDir, app, page } = await launchForShots({ FAKE_HARNESS_PRINT_IDENTITY: '1' });
+  try {
+    const zone = await addZone(page, makeRepo(dir, 'storefront'), { width: 1180, height: 640 });
+    const chat = await startAgent(page, { zoneId: zone.id, name: 'Discount codes', prompt: 'Add discount codes at checkout', huddleChat: true, position: { x: 40, y: 60 } });
+    const apply = await startAgent(page, { zoneId: zone.id, name: 'Apply codes', prompt: 'Apply discount codes to the cart total', huddle: chat.sessionId, role: 'implementer' });
+    const review = await startAgent(page, { zoneId: zone.id, name: 'Review', prompt: 'Review the discount codes change', huddle: chat.sessionId, role: 'reviewer' });
+    const edges = await startAgent(page, { zoneId: zone.id, name: 'Edge cases', prompt: 'Test expired and unknown codes', huddle: chat.sessionId, role: 'tester' });
+    await page.evaluate(
+      (huddle) =>
+        window.agentBoard.items.create({ kind: 'sticky', huddle, zoneId: null, x: 620, y: 40, width: 230, height: 130, rotation: 0, data: { text: '**Codes**\n\n- one per order\n- expire at midnight', color: '#fff3a3' } }),
+      chat.sessionId,
+    );
+    // All but the tester, which works on, have ended their turn: a new prompt would clear a finished one's word.
+    await expect.poll(async () => (await agents(page)).filter((agent) => agent.state === 'idle').length, { timeout: 60_000 }).toBe(3);
+    const says = async (sessionId: string, status: { summary: string; done?: boolean }) => {
+      const token = await withDaemon(dataDir, (client) => tokenOf(client, sessionId));
+      await withDaemon(dataDir, (client) => client.call('board.setStatus', { token, ...status }));
+    };
+    await says(chat.sessionId, { summary: 'Codes come off at checkout. Testing the edge cases next.' });
+    await says(apply.sessionId, { summary: 'Codes come off before tax', done: true });
+    await says(review.sessionId, { summary: 'Waiting for the tests' });
+    await says(edges.sessionId, { summary: 'Testing an expired code' });
+
+    const card = page.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
+    await card.hover();
+    await card.getByRole('button', { name: 'More', exact: true }).click();
+    await page.setViewportSize(HUDDLE_VIEWPORT);
     await page.getByRole('menuitem', { name: "Open the huddle's board" }).click();
     const board = page.getByTestId('huddle-board');
-    await expect(board.getByTestId('huddle-board-helper')).toHaveCount(2);
+    const helper = (name: string) => board.getByTestId('huddle-board-helper').filter({ has: page.getByText(name, { exact: true }) });
+    await expect(helper('Apply codes')).toHaveAttribute('data-state', 'done');
+    await expect(helper('Edge cases')).toHaveAttribute('data-state', 'working');
+    await expect(helper('Review')).toContainText('Waiting for the tests');
     const pane = (await board.locator('.react-flow__pane').boundingBox())!;
     await page.mouse.click(pane.x + pane.width - 40, pane.y + pane.height - 40, { button: 'right' });
     await page.getByRole('menuitem', { name: /^Arrange/ }).click();
-    await expect.poll(async () => (await agents(page)).filter((agent) => agent.huddlePlace !== undefined).length).toBe(3);
+    await expect.poll(async () => (await agents(page)).filter((agent) => agent.huddlePlace !== undefined).length).toBe(4);
     await stillBoard(page);
     await pinRandomLooks(page);
     await pinPaths(page);
-    await shoot(page, 'huddle-board', SHORT_VIEWPORT);
+    await shoot(page, 'huddle-board', HUDDLE_VIEWPORT);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -928,7 +1038,7 @@ test('the README screenshots: a huddle open with its helpers, and its own board'
 test('the README screenshots: Ask Claude about a diagram, its answer and a suggested edit', async () => {
   const { dir, env } = scratch('ask-selection');
   const dataDir = tempDataDir();
-  const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, SHELL: '/bin/sh' }, RENDER_ARGS);
+  const { app, window: page } = await launch(dataDir, { ...env, ...README_ENV, SHELL: '/bin/sh' }, RENDER_ARGS);
   try {
     await page.setViewportSize(VIEWPORT);
     const zone = await addZone(page, makeRepo(dir, 'storefront'), { width: 1100, height: 600 });
@@ -990,6 +1100,7 @@ test('the README screenshots: Ask Claude about a diagram, its answer and a sugge
     // The shapes let go, by a click on the bare board left of the zone: the shot shows the answer, not the question bar.
     await deselectAll(page);
     await pinPaths(page);
+    await pinLines(page, { '**Saw 3 shapes and 2 arrows**': 'One risk: orders can be lost.' });
     // The note's head reads the time it was written: drawn as the demo's morning.
     await pinTimes(note);
     await shoot(page, 'ask-claude-answer');
@@ -1005,7 +1116,8 @@ test('the README screenshots: a work queue and a to-do list', async () => {
   try {
     const zone = await addZone(page, makeRepo(dir, 'billing-api'), { width: 1180, height: 560 }, '#12b886');
     await startAgent(page, { zoneId: zone.id, name: 'Invoice fixes', prompt: 'Look over the invoice code', position: { x: 40, y: 60 } });
-    await startAgent(page, { zoneId: zone.id, name: 'Payout retries', prompt: 'Retry failed payouts', position: { x: 40, y: 300 } });
+    await startAgent(page, { zoneId: zone.id, name: 'Payout retries', prompt: 'Retry failed payouts', position: { x: 40, y: 220 } });
+    await startAgent(page, { zoneId: zone.id, name: 'Tax rates', prompt: 'Load the new tax rates', position: { x: 40, y: 380 } });
     await page.evaluate(async (zoneId) => {
       const queue = await window.agentBoard.items.create({
         kind: 'queue',
@@ -1013,10 +1125,10 @@ test('the README screenshots: a work queue and a to-do list', async () => {
         x: 420,
         y: 60,
         width: 360,
-        height: 280,
+        height: 330,
         data: { title: 'Billing backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 },
       });
-      for (const text of ['Fix the invoice rounding', 'Add CSV exports', 'Email receipts in the customer’s language', 'Drop the old tax table']) {
+      for (const text of ['Fix the invoice rounding', 'Add CSV exports', 'Email receipts in the customer’s language', 'Drop the old tax table', 'Chase unpaid invoices weekly']) {
         await window.agentBoard.items.changeQueue(queue.id, { action: 'add', text });
       }
       const at = new Date().toISOString();
@@ -1030,13 +1142,15 @@ test('the README screenshots: a work queue and a to-do list', async () => {
         height: 260,
         data: { owner: { kind: 'user' }, lines: lines.map((text, n) => ({ id: `line-${n}`, text, by: { kind: 'user' }, at, done: n < 2 ? { by: { kind: 'user' }, at } : null })) },
       });
+      await window.agentBoard.items.create({ kind: 'sticky', zoneId, x: 820, y: 350, width: 320, height: 160, rotation: 0, data: { text: '**Before the 1st**\n\n- new tax rates in\n- refunds reviewed\n- payouts retried', color: '#fff3a3' } });
     }, zone.id);
-    await expect(page.getByTestId('queue-card').locator('.listcard-row')).toHaveCount(4);
+    await expect(page.getByTestId('queue-card').locator('.listcard-row')).toHaveCount(5);
     await expect(page.getByTestId('todo-card').getByTestId('todo-line')).toHaveCount(4);
-    for (const name of ['Invoice fixes', 'Payout retries']) {
+    for (const name of ['Invoice fixes', 'Payout retries', 'Tax rates']) {
       await expect(tile(page).filter({ has: page.getByText(name, { exact: true }) })).toHaveAttribute('data-state', /idle|waiting/, { timeout: 60_000 });
     }
     await stillBoard(page);
+    await hideMinimap(page);
     await page.getByRole('button', { name: 'Fit View' }).click();
     await pinRandomLooks(page);
     await pinPaths(page);
@@ -1051,7 +1165,7 @@ test('the README screenshots: a work queue and a to-do list', async () => {
 test('the README screenshots: a crew started from a prefab, the crew library and a prefab on its own board', async () => {
   const { dir, dataDir, app, page } = await launchForShots();
   try {
-    await addZone(page, makeRepo(dir, 'billing-api'), { width: 760, height: 300 }, '#12b886');
+    const zone = await addZone(page, makeRepo(dir, 'billing-api'), { width: 1140, height: 560 }, '#12b886');
     // Framed clear of the window's top, where its drag strip would take the zone tab's clicks.
     await stillBoard(page);
     await page.getByRole('button', { name: 'Fit View' }).click();
@@ -1064,15 +1178,40 @@ test('the README screenshots: a crew started from a prefab, the crew library and
     await box.getByRole('button', { name: /Start crew/ }).click();
     const crew = page.getByTestId('crew-card').filter({ hasText: 'Add CSV exports' });
     await expect(crew.getByTestId('crew-card-row')).toHaveCount(2, { timeout: 60_000 });
+    // The crew in the zone's top left, and the rest of the zone's work around it.
+    const [implementer] = await agents(page);
+    await page.evaluate(
+      async ([id, zoneId]) => {
+        const board = window.agentBoard;
+        await board.agents.move(id as string, { zoneId: zoneId as string, x: 40, y: 60 });
+        const card = (await board.items.list()).find((item) => item.kind === 'crew')!;
+        await board.items.update({ id: card.id, x: 380, y: 60 });
+      },
+      [implementer!.sessionId, zone.id],
+    );
+    await startAgent(page, { zoneId: zone.id, name: 'Invoice fixes', prompt: 'Fix the invoice rounding', position: { x: 40, y: 380 } });
+    await startAgent(page, { zoneId: zone.id, name: 'Payout retries', prompt: 'Retry failed payouts', position: { x: 380, y: 380 } });
+    await page.evaluate(async (zoneId) => {
+      const { items } = window.agentBoard;
+      const queue = await items.create({ kind: 'queue', zoneId, x: 740, y: 60, width: 360, height: 320, data: { title: 'Billing backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 } });
+      for (const text of ['Email receipts', 'Drop the old tax table', 'Chase unpaid invoices weekly']) await items.changeQueue(queue.id, { action: 'add', text });
+    }, zone.id);
     // Shot once its agents are at work, not starting.
     await expect(crew).not.toContainText('starting', { timeout: 60_000 });
     await expect(page.locator('.react-flow__node').filter({ hasText: /starting Claude|Thinking/ })).toHaveCount(0, { timeout: 60_000 });
     await stillBoard(page);
+    await hideMinimap(page);
     await page.getByRole('button', { name: 'Fit View' }).click();
-    // Clicked clear of the zone, below it, so no tile shows its handles.
-    await page.mouse.click(640, 770);
+    // Let go once the board is still, so no tile shows its handles.
+    await stillBoard(page);
+    await deselectAll(page);
     await pinRandomLooks(page);
     await pinPaths(page);
+    // The implementer's role prompt comes before its task: its last line says the task.
+    await page.evaluate(() => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) (walker.currentNode as Text).data = (walker.currentNode as Text).data.replace('You are the implementer for none', 'Add CSV exports');
+    });
     // The card's log reads the time the crew started: drawn as the demo's morning.
     await pinTimes(crew);
     await shoot(page, 'crew-card');
@@ -1115,19 +1254,171 @@ test('the README screenshots: several boards in the Boards home', async () => {
         return (await client.call('zone.add', { path: makeRepo(dir, repo), x: 0, y: 0, width: 700, height: 360, color, trustsFolder: true, boardId: board.id })) as Zone;
       });
       await startAgent(page, { zoneId: zone.id, name: `Tidy ${repo}`, prompt: `Tidy the ${repo} readme`, position: { x: 40, y: 60 } });
+      await startAgent(page, { zoneId: zone.id, name: `Test ${repo}`, prompt: `Test ${repo} end to end`, position: { x: 380, y: 60 } });
     }
     // A shorter window: four boards fill one row.
     await page.setViewportSize(SHORT_VIEWPORT);
     await page.keyboard.press('ControlOrMeta+Shift+B');
     const home = page.getByTestId('boards-home');
     await expect(home.getByTestId('boards-home-card')).toHaveCount(4);
-    await expect(home.getByTestId('boards-home-card').filter({ hasText: 'Mobile app' }).locator('.boards-home-tally')).toHaveText(/1 zone · 1 running/, { timeout: 60_000 });
+    await expect(home.getByTestId('boards-home-card').filter({ hasText: 'Mobile app' }).locator('.boards-home-tally')).toHaveText(/1 zone · 2 running/, { timeout: 60_000 });
     await home.getByRole('searchbox', { name: 'Find a board' }).blur();
     await pinRandomLooks(page);
     await shoot(page, 'boards-home', SHORT_VIEWPORT);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the README screenshots: a whiteboard an agent and the user share', async () => {
+  const { dir, dataDir, app, page } = await launchForShots({ AGENT_BOARD_CLICK_OPENS: 'popup' });
+  try {
+    const zone = await addZone(page, makeRepo(dir, 'storefront'), { width: 900, height: 420 });
+    const chat = await startAgent(page, { zoneId: zone.id, name: 'Discount codes', prompt: 'Add discount codes at checkout', huddleChat: true, position: { x: 40, y: 60 } });
+    await page.evaluate(async (sessionId) => {
+      const { whiteboards } = window.agentBoard;
+      const { id } = await whiteboards.create({ title: 'Discount codes at checkout', huddle: sessionId });
+      const box = (as: string, x: number, y: number, text: string, fill: string, shape = 'rounded') => ({ op: 'add' as const, kind: 'shape' as const, as, x, y, width: 190, height: 80, data: { shape, text, fill, bold: true } });
+      const line = (from: string, to: string, label = '') => ({ op: 'add' as const, kind: 'connector' as const, data: { from: { id: from }, to: { id: to }, label } });
+      await whiteboards.change(id, [
+        { op: 'add', kind: 'section', as: 'flow', x: 0, y: 0, width: 1180, height: 330, data: { title: 'How a code is applied', color: '#d0ebff' } },
+        box('cart', 40, 80, 'Cart', '#d0ebff'),
+        box('code', 330, 80, 'Code valid?', '#fff3bf', 'diamond'),
+        box('off', 640, 80, 'Take it off', '#d3f9d8'),
+        box('tax', 940, 80, 'Add tax', '#d0ebff'),
+        box('codes', 330, 220, 'discount_codes', '#e5dbff', 'database'),
+        line('cart', 'code'),
+        line('code', 'off', 'yes'),
+        line('off', 'tax'),
+        line('codes', 'code'),
+        { op: 'add', kind: 'section', as: 'notes', x: 0, y: 370, width: 1180, height: 330, data: { title: 'To settle', color: '#fff3bf' } },
+        { op: 'add', kind: 'sticky', x: 40, y: 430, width: 220, height: 170, data: { text: 'Rules\n\n- one code per order\n- expires at midnight', color: '#fff3a3' } },
+        { op: 'add', kind: 'code', x: 300, y: 430, width: 480, height: 190, data: { language: 'ts', path: 'src/cart/total.ts', startLine: 12, source: 'const discounted = applyDiscount(subtotal, cart.code);\nreturn withTax(discounted, cart.region);' } },
+        { op: 'add', kind: 'agent', x: 820, y: 430, width: 220, height: 60, data: { sessionId } },
+        { op: 'add', kind: 'sticky', x: 820, y: 515, width: 320, height: 150, data: { text: 'Do gift cards count as a code? Asking on Monday.', color: '#ffd6e0' } },
+      ]);
+    }, chat.sessionId);
+    const card = page.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
+    await expect(card).toHaveAttribute('data-state', 'idle', { timeout: 60_000 });
+    await card.getByTestId('tile-whiteboard').click();
+    const sheet = page.getByTestId('agent-popup').getByTestId('whiteboard-sheet');
+    await expect(sheet).toHaveAttribute('data-state', 'open');
+    await expect(sheet.getByTestId('shape')).toHaveCount(5);
+    await expect(sheet.locator('.react-flow__edge')).toHaveCount(4);
+    await pinRandomLooks(page);
+    await pinPaths(page);
+    await pinTimes(sheet);
+    await shoot(page, 'whiteboard');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the README screenshots: a flow board that sorts issues and incidents to agents', async () => {
+  const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, repos: [{ nameWithOwner: 'acme/storefront', description: 'The web storefront', squashMergeAllowed: true }], pullRequests: [] });
+  const { dir, dataDir, app, page } = await launchForShots({ AGENT_BOARD_GH: github.gh });
+  try {
+    const zone = await addZone(page, makeRepo(dir, 'storefront'), { width: 900, height: 420 });
+    await page.evaluate(async (zoneId) => {
+      const { boards, intake, items } = window.agentBoard;
+      const queue = await items.create({ kind: 'queue', zoneId, x: 40, y: 60, width: 360, height: 280, data: { title: 'Bugs', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 } });
+      const board = await boards.create({ name: 'Intake', kind: 'flow' });
+      const yourOk = { id: 'ok', kind: 'outcome' as const, name: 'Your OK', outcome: 'hold' as const, config: {} };
+      const drop = { id: 'drop', kind: 'outcome' as const, name: 'Drop', outcome: 'drop' as const, config: {} };
+      await intake.save({
+        boardId: board.id,
+        name: 'GitHub issues',
+        graph: {
+          sources: [{ id: 'issues', kind: 'github', name: 'New issues', next: 'kind', config: { repos: ['acme/storefront'] } }],
+          nodes: [
+            { id: 'kind', kind: 'rule', name: 'What is it?', config: { answers: [{ answer: 'bug', when: { field: 'labels', test: 'has', value: 'bug' } }], otherwise: 'other' }, next: { bug: 'bugs', other: 'worth' } },
+            { id: 'worth', kind: 'quickAgent', name: 'Worth building?', config: { question: 'Is this a feature we would build this quarter?', answers: ['yes', 'no'], maxCost: 0.05 }, next: { yes: 'one', no: 'drop', unsure: 'ok' } },
+            { id: 'one', kind: 'limit', name: 'One at a time', config: { atATime: 1, freesWhen: 'finished' }, next: 'build' },
+            { id: 'build', kind: 'outcome', name: 'An agent builds it', outcome: 'huddle', config: { zoneId } },
+            { id: 'bugs', kind: 'outcome', name: 'Bugs', outcome: 'queue', config: { zoneId, queue: queue.id } },
+            yourOk,
+            drop,
+          ],
+        },
+      });
+      await intake.save({
+        boardId: board.id,
+        name: 'Incidents',
+        graph: {
+          sources: [{ id: 'incidents', kind: 'webhook', name: 'Incidents', next: 'serious', config: {} }],
+          nodes: [
+            { id: 'serious', kind: 'rule', name: 'Serious?', config: { answers: [{ answer: 'yes', when: { field: 'text', test: 'hasAnyOf', value: ['critical', 'major'] } }], otherwise: 'no' }, next: { yes: 'two', no: 'later' } },
+            { id: 'two', kind: 'limit', name: 'Two at a time', config: { atATime: 2, freesWhen: 'finished' }, next: 'respond' },
+            { id: 'respond', kind: 'outcome', name: 'An agent responds', outcome: 'huddle', config: { zoneId } },
+            { id: 'later', kind: 'outcome', name: 'The rest', outcome: 'queue', config: { zoneId, queue: queue.id } },
+          ],
+        },
+      });
+      await boards.open(board.id);
+    }, zone.id);
+    const board = page.getByTestId('flow-board');
+    await expect(board.getByRole('group', { name: 'An agent responds', exact: true })).toBeVisible();
+    await expect(board.getByRole('group', { name: 'An agent builds it', exact: true })).toBeVisible();
+    await shoot(page, 'flow-board');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    github.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** The storefront's app as an iPhone shows it: the cart with a code applied. In points; the picture is at two pixels each. */
+const PHONE = { width: 402, height: 874 };
+const phoneRow = (y: number, color: string, name: string, price: string) =>
+  `<rect x="20" y="${y}" width="362" height="92" rx="18" fill="#fff"/><rect x="34" y="${y + 14}" width="64" height="64" rx="12" fill="${color}"/><text x="114" y="${y + 42}" font-size="18" font-weight="600">${name}</text><text x="114" y="${y + 66}" font-size="15" fill="#6b6860">Qty 1</text><text x="364" y="${y + 53}" font-size="18" font-weight="600" text-anchor="end">${price}</text>`;
+const PHONE_SCREEN = `<svg xmlns="http://www.w3.org/2000/svg" width="${PHONE.width * 2}" height="${PHONE.height * 2}" viewBox="0 0 ${PHONE.width} ${PHONE.height}" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#2b2a27">
+<rect width="402" height="874" fill="#f7f5ef"/><text x="52" y="40" font-size="17" font-weight="600">9:41</text><rect x="138" y="14" width="126" height="37" rx="18.5" fill="#000"/><rect x="332" y="27" width="26" height="13" rx="4" fill="#2b2a27"/>
+<text x="20" y="118" font-size="34" font-weight="700">Your cart</text>
+${phoneRow(144, '#d0ebff', 'Canvas tote', '$24')}${phoneRow(248, '#ffd8a8', 'Enamel mug', '$14')}${phoneRow(352, '#d3f9d8', 'Wool socks', '$12')}
+<rect x="20" y="470" width="362" height="56" rx="16" fill="#fff"/><text x="38" y="505" font-size="17">Code <tspan font-weight="600">LAUNCH10</tspan></text><text x="364" y="505" font-size="17" fill="#2b8a3e" font-weight="600" text-anchor="end">−$5</text>
+<text x="20" y="584" font-size="17" fill="#6b6860">Total</text><text x="382" y="588" font-size="28" font-weight="700" text-anchor="end">$45</text>
+<rect x="20" y="756" width="362" height="58" rx="18" fill="#3b5bdb"/><text x="201" y="792" font-size="19" font-weight="600" fill="#fff" text-anchor="middle">Check out</text><rect x="131" y="856" width="140" height="5" rx="2.5" fill="#2b2a27"/></svg>`;
+
+test('the README screenshots: an iPhone simulator beside the agent building its app', async () => {
+  const phoneDir = tempDataDir();
+  const png = await sharp(Buffer.from(PHONE_SCREEN)).png().toBuffer();
+  const phone = fakePhone(phoneDir, { png, width: PHONE.width * 2, height: PHONE.height * 2 });
+  const { dir, dataDir, app, page } = await launchForShots(phone.env);
+  try {
+    const zone = await addZone(page, makeRepo(dir, 'storefront-ios'), { width: 660, height: 620 });
+    await startAgent(page, { zoneId: zone.id, name: 'Cart screen', prompt: 'Show the discount on the cart screen', position: { x: 40, y: 60 } });
+    await startAgent(page, { zoneId: zone.id, name: 'Checkout button', prompt: 'Keep the checkout button in reach', position: { x: 360, y: 60 } });
+    await page.evaluate(
+      async ({ zoneId, udid }) => {
+        const { items } = window.agentBoard;
+        const queue = await items.create({ kind: 'queue', zoneId, x: 40, y: 250, width: 320, height: 300, data: { title: 'iOS backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 } });
+        for (const text of ['Swipe to remove an item', 'Dark mode for the cart', 'Apple Pay at checkout']) await items.changeQueue(queue.id, { action: 'add', text });
+        await items.create({ kind: 'sticky', zoneId, x: 400, y: 260, width: 220, height: 190, rotation: 0, data: { text: '**Cart screen**\n\n- code under the items\n- total in bold\n- one tap to pay', color: '#fff3a3' } });
+        await items.create({ kind: 'simulator', zoneId: null, x: 720, y: 0, width: 320, height: 620, data: { udid, deviceName: 'iPhone 17 Pro' } });
+      },
+      { zoneId: zone.id, udid: IPHONE },
+    );
+    const card = page.getByTestId('simulator-card');
+    await expect(card).toHaveAttribute('data-state', 'live', { timeout: 30_000 });
+    await expect.poll(() => card.locator('.simulator-screen').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(PHONE.width * 2);
+    for (const name of ['Cart screen', 'Checkout button']) {
+      await expect(tile(page).filter({ has: page.getByText(name, { exact: true }) })).toHaveAttribute('data-state', 'idle', { timeout: 60_000 });
+    }
+    await stillBoard(page);
+    await hideMinimap(page);
+    await page.getByRole('button', { name: 'Fit View' }).click();
+    await pinRandomLooks(page);
+    await pinPaths(page);
+    await shoot(page, 'simulator');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    await removeDataDir(phoneDir);
     rmSync(dir, { recursive: true, force: true });
   }
 });

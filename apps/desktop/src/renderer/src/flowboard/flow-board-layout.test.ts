@@ -4,7 +4,7 @@ import type { EdgePoint } from '@agent-board/daemon/protocol';
 import { samplePath } from '../board/connectors/geometry';
 import { crossesAny } from '../board/connectors/route';
 import type { Rect } from '../geometry';
-import { flowBoardLayout, type FlowBoardNode } from './flow-board-layout';
+import { ANSWER_ROW, flowBoardLayout, inEndOf, LINE_GAP, NOTE_WIDTH, noteHeight, OPEN_FOOT, OPEN_ROW, OPEN_WIDTH, wrappedLines, type FlowBoardNode } from './flow-board-layout';
 
 /** A flow with only what the layout reads filled in. */
 function flow(id: string, graph: IntakeGraph, more: Partial<IntakeFlow> = {}): IntakeFlow {
@@ -41,6 +41,24 @@ const inside = (point: EdgePoint, rect: Rect) => point.x > rect.x && point.x < r
 
 const byId = (nodes: readonly FlowBoardNode[]) => new Map(nodes.map((node) => [node.id, node]));
 
+/** The points a path of straight stretches goes through, in order. */
+const corners = (path: string): EdgePoint[] => [...path.matchAll(/(-?[\d.]+)[ ,](-?[\d.]+)/g)].map(([, x, y]) => ({ x: Number(x), y: Number(y) }));
+
+/** Whether two paths of square stretches run along the same track for any length. */
+function sharedStretch(a: string, b: string): boolean {
+  const stretches = (path: string) => corners(path).slice(1).map((to, index, all) => [index === 0 ? corners(path)[0]! : all[index - 1]!, to] as const);
+  const overlap = (a1: number, a2: number, b1: number, b2: number) => Math.min(Math.max(a1, a2), Math.max(b1, b2)) - Math.max(Math.min(a1, a2), Math.min(b1, b2)) > 0.5;
+  return stretches(a).some(([p, q]) =>
+    stretches(b).some(([r, s]) => {
+      const flat = Math.abs(p.y - q.y) < 0.5 && Math.abs(r.y - s.y) < 0.5;
+      const upright = Math.abs(p.x - q.x) < 0.5 && Math.abs(r.x - s.x) < 0.5;
+      if (flat) return Math.abs(p.y - r.y) < 1 && overlap(p.x, q.x, r.x, s.x);
+      if (upright) return Math.abs(p.x - r.x) < 1 && overlap(p.y, q.y, r.y, s.y);
+      return false;
+    }),
+  );
+}
+
 describe('flowBoardLayout', () => {
   it('lays a limit out as a step in its own column, one line in and one line out', () => {
     const limited: IntakeGraph = {
@@ -53,7 +71,7 @@ describe('flowBoardLayout', () => {
     const lane = flowBoardLayout([flow('a', limited)], '#3b5bdb').lanes[0]!;
     const nodes = byId(lane.nodes);
     const limit = nodes.get('all-agents')!;
-    expect(limit).toMatchObject({ kind: 'limit', limit: limited.nodes[0], width: 220, height: 96 });
+    expect(limit).toMatchObject({ kind: 'limit', limit: limited.nodes[0], width: 220 });
     expect(nodes.get('issues')!.x + nodes.get('issues')!.width).toBeLessThan(limit.x);
     expect(limit.x + limit.width).toBeLessThan(nodes.get('fix')!.x);
     expect(lane.lines.map(({ from, to, answer }) => ({ from, to, answer }))).toEqual([
@@ -151,13 +169,101 @@ describe('flowBoardLayout', () => {
     }
   });
 
-  it('draws two answers that go to the same step as one line, carrying both', () => {
+  it('draws two answers that go to the same step as two lines, each from its own answer and with its own chip', () => {
     const both: IntakeGraph = { ...triage, nodes: [{ ...triage.nodes[0]!, next: { yes: 'fix', no: 'fix' } } as IntakeGraph['nodes'][number], triage.nodes[1]!] };
-    const { lines } = flowBoardLayout([flow('a', both)], '#3b5bdb').lanes[0]!;
+    const { nodes, lines } = flowBoardLayout([flow('a', both)], '#3b5bdb').lanes[0]!;
     expect(lines.map((line) => [line.from, line.to, line.answer])).toEqual([
       ['issues', 'bug', null],
-      ['bug', 'fix', 'yes · no'],
+      ['bug', 'fix', 'yes'],
+      ['bug', 'fix', 'no'],
     ]);
+    const bug = byId(nodes).get('bug')!;
+    const [yes, no] = lines.slice(1);
+    for (const [line, out] of [[yes!, bug.outs[0]!], [no!, bug.outs[1]!]] as const) expect(samplePath(line.path)[0]!.y).toBeCloseTo(bug.y + out.y);
+    expect(new Set(lines.map((line) => line.id)).size).toBe(lines.length);
+    // Each chip by its own line's start, clear of the other's.
+    expect(Math.abs(yes!.label.y - no!.label.y)).toBeGreaterThanOrEqual(ANSWER_ROW);
+  });
+
+  it('draws three lines into one step side by side, a few pixels apart, never on one track', () => {
+    const three: IntakeGraph = {
+      sources: [{ id: 'in', kind: 'webhook', name: 'Hook', next: 'sort', config: {} }],
+      nodes: [
+        { id: 'sort', kind: 'rule', name: 'Sort', config: {}, next: { a: 'end', b: 'end', c: 'end' } },
+        { id: 'end', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+      ],
+    };
+    const { nodes, lines } = flowBoardLayout([flow('a', three)], '#3b5bdb').lanes[0]!;
+    const into = lines.filter((line) => line.to === 'end');
+    expect(into.map((line) => line.answer)).toEqual(['a', 'b', 'c']);
+    for (const [index, line] of into.entries()) {
+      for (const other of into.slice(index + 1)) {
+        expect(sharedStretch(line.path, other.path), `${line.answer} and ${other.answer}`).toBe(false);
+      }
+    }
+    // Each comes square into the step's left side, a gap from the next.
+    const end = byId(nodes).get('end')!;
+    const ends = into.map((line) => line.end);
+    for (const point of ends) expect(point.x).toBeCloseTo(end.x);
+    const ys = ends.map((point) => point.y).sort((a, b) => a - b);
+    expect(ys[1]! - ys[0]!).toBeGreaterThanOrEqual(LINE_GAP);
+    expect(ys[2]! - ys[1]!).toBeGreaterThanOrEqual(LINE_GAP);
+  });
+
+  it('spreads lines that go round a step in their way off one track, with their chips clear of the step they leave', () => {
+    const skip: IntakeGraph = {
+      sources: [{ id: 'in', kind: 'webhook', name: 'Hook', next: 'sort', config: {} }],
+      nodes: [
+        { id: 'sort', kind: 'rule', name: 'Sort', config: {}, next: { yes: 'mid', no: 'end', maybe: 'end' } },
+        { id: 'mid', kind: 'rule', name: 'Then', config: {}, next: { go: 'end' } },
+        { id: 'end', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+      ],
+    };
+    const { nodes, lines } = flowBoardLayout([flow('a', skip)], '#3b5bdb').lanes[0]!;
+    const sort = byId(nodes).get('sort')!;
+    expect(byId(nodes).get('end')!.x).toBeGreaterThan(byId(nodes).get('mid')!.x);
+    for (const [index, line] of lines.entries()) {
+      for (const other of lines.slice(index + 1)) {
+        expect(sharedStretch(line.path, other.path), `${line.from}:${line.answer} and ${other.from}:${other.answer}`).toBe(false);
+      }
+    }
+    for (const line of lines.filter((each) => each.from === 'sort')) {
+      expect(line.label.x - (sort.x + sort.width), `${line.answer}'s chip`).toBeGreaterThanOrEqual(10);
+    }
+  });
+
+  it('fits many lines into one step within its side, none on one track', () => {
+    const next = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`a${index}`, 'end']));
+    const many: IntakeGraph = {
+      sources: [{ id: 'in', kind: 'webhook', name: 'Hook', next: 'sort', config: {} }],
+      nodes: [
+        { id: 'sort', kind: 'rule', name: 'Sort', config: {}, next },
+        { id: 'end', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+      ],
+    };
+    const { nodes, lines } = flowBoardLayout([flow('a', many)], '#3b5bdb').lanes[0]!;
+    const end = byId(nodes).get('end')!;
+    const into = lines.filter((line) => line.to === 'end');
+    expect(into).toHaveLength(12);
+    for (const line of into) {
+      expect(line.end.y).toBeGreaterThan(end.y);
+      expect(line.end.y).toBeLessThan(end.y + end.height);
+    }
+    for (const [index, line] of into.entries()) {
+      for (const other of into.slice(index + 1)) {
+        expect(sharedStretch(line.path, other.path), `${line.answer} and ${other.answer}`).toBe(false);
+      }
+    }
+  });
+
+  it('ends every line in an arrowhead at its end, pointing into the step', () => {
+    const { lines } = flowBoardLayout([flow('a', triage)], '#3b5bdb').lanes[0]!;
+    for (const line of lines) {
+      const tip = corners(line.arrow).reduce((most, point) => (point.x > most.x ? point : most));
+      expect(tip).toEqual({ x: line.end.x, y: line.end.y });
+      const last = corners(line.path).at(-1)!;
+      expect(last).toEqual({ x: line.end.x, y: line.end.y });
+    }
   });
 
   it('makes a rule\'s card as tall as its answers need', () => {
@@ -244,5 +350,243 @@ describe('flowBoardLayout', () => {
     const without = flowBoardLayout([flow('a', triage)], '#3b5bdb');
     const withLoose = flowBoardLayout([flow('a', triage)], '#3b5bdb', { graph: { sources: [], nodes: [{ id: 'x', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} }] }, places: { x: { x: 40, y: 80 } } });
     expect(withLoose.lanes).toEqual(without.lanes);
+  });
+
+  it("puts each of a decider's out ends level with its answer's row, a row apart, and starts each line there", () => {
+    const { nodes, lines } = flowBoardLayout([flow('a', triage)], '#3b5bdb').lanes[0]!;
+    const bug = byId(nodes).get('bug')!;
+    expect(bug.outs.map(({ answer, to }) => ({ answer, to }))).toEqual([
+      { answer: 'yes', to: 'fix' },
+      { answer: 'no', to: 'ask' },
+    ]);
+    const [yes, no] = bug.outs;
+    expect(no!.y - yes!.y).toBe(ANSWER_ROW);
+    expect(no!.y).toBeLessThan(bug.height);
+    for (const out of bug.outs) {
+      const line = lines.find((each) => each.from === 'bug' && each.answer === out.answer)!;
+      expect(samplePath(line.path)[0]!.y).toBeCloseTo(bug.y + out.y);
+    }
+    // A source's one line out leaves from halfway down it; an end has none.
+    const issues = byId(nodes).get('issues')!;
+    expect(issues.outs).toEqual([{ answer: null, y: issues.height / 2, to: 'bug' }]);
+    expect(byId(nodes).get('fix')!.outs).toEqual([]);
+  });
+
+  it('marks a line out that goes to no step of the flow as going nowhere yet', () => {
+    const loose: IntakeGraph = { ...triage, nodes: [{ ...triage.nodes[0]!, next: { yes: 'fix', no: 'gone' } } as IntakeGraph['nodes'][number], triage.nodes[1]!] };
+    const bug = byId(flowBoardLayout([flow('a', loose)], '#3b5bdb').lanes[0]!.nodes).get('bug')!;
+    expect(bug.outs.map(({ answer, to }) => ({ answer, to }))).toEqual([
+      { answer: 'yes', to: 'fix' },
+      { answer: 'no', to: null },
+    ]);
+  });
+
+  it("keeps a function's answer, going nowhere, once its line is removed", () => {
+    const check: IntakeGraph = { ...triage, nodes: [{ id: 'bug', kind: 'function', name: 'Looks like instructions?', config: { builtin: 'looksLikeInstructions' }, next: { yes: 'fix' } }, triage.nodes[1]!] };
+    const bug = byId(flowBoardLayout([flow('a', check)], '#3b5bdb').lanes[0]!.nodes).get('bug')!;
+    expect(bug.outs.map(({ answer, to }) => ({ answer, to }))).toEqual([
+      { answer: 'yes', to: 'fix' },
+      { answer: 'no', to: null },
+    ]);
+  });
+
+  it('makes a step and a source with a long name taller, so the name wraps and is never cut short', () => {
+    const long = 'Send every new bug report from the support inbox to triage';
+    expect(long.length).toBeGreaterThanOrEqual(58);
+    const named: IntakeGraph = {
+      sources: [{ ...triage.sources[0]!, name: long }],
+      nodes: triage.nodes.map((node) => (node.id === 'bug' || node.id === 'fix' ? { ...node, name: long } : node)),
+    };
+    const short = byId(flowBoardLayout([flow('a', triage)], '#3b5bdb').lanes[0]!.nodes);
+    const wrapped = byId(flowBoardLayout([flow('a', named)], '#3b5bdb').lanes[0]!.nodes);
+    for (const id of ['issues', 'bug', 'fix']) expect(wrapped.get(id)!.height).toBeGreaterThan(short.get(id)!.height);
+    // The answer rows stay at the card's bottom, so their ends keep their place on it.
+    const bottom = (nodes: Map<string, FlowBoardNode>) => nodes.get('bug')!.height - nodes.get('bug')!.outs.at(-1)!.y;
+    expect(bottom(wrapped)).toBe(bottom(short));
+  });
+});
+
+describe('an open step', () => {
+  const lanes = (open?: { height: number }, graph = triage, more: Partial<IntakeFlow> = {}) => flowBoardLayout([flow('a', graph, more), flow('b', graph)], '#888', undefined, open === undefined ? undefined : { flowId: 'a', stepId: 'bug', height: open.height }).lanes;
+
+  it('is drawn wide, and as tall as it measured', () => {
+    const closed = byId(lanes()[0]!.nodes).get('bug')!;
+    const open = byId(lanes({ height: 400 })[0]!.nodes).get('bug')!;
+    expect(open.width).toBe(OPEN_WIDTH);
+    expect(open.height).toBe(400);
+    expect({ x: open.x, y: open.y }).toEqual({ x: closed.x, y: closed.y });
+  });
+
+  it('is never drawn shorter than it is closed', () => {
+    const closed = byId(lanes()[0]!.nodes).get('bug')!;
+    expect(byId(lanes({ height: 10 })[0]!.nodes).get('bug')!.height).toBe(closed.height);
+  });
+
+  it('moves the steps to its right over by as much as it widened, and leaves those to its left', () => {
+    const closed = byId(lanes()[0]!.nodes);
+    const open = byId(lanes({ height: 300 })[0]!.nodes);
+    const widened = OPEN_WIDTH - closed.get('bug')!.width;
+    for (const id of ['fix', 'ask']) expect(open.get(id)!.x).toBe(closed.get(id)!.x + widened);
+    expect(open.get('issues')).toMatchObject({ x: closed.get('issues')!.x, y: closed.get('issues')!.y });
+  });
+
+  it('moves a step below it down by as much as it grew, so it covers no step', () => {
+    const below = { ...triage, nodes: [...triage.nodes, { id: 'more', kind: 'rule', name: 'More', config: {}, next: {} } as IntakeGraph['nodes'][number]] };
+    const places = { bug: { x: 400, y: 100 }, more: { x: 400, y: 300 } };
+    const closed = byId(lanes(undefined, below, { places })[0]!.nodes);
+    const open = byId(lanes({ height: 500 }, below, { places })[0]!.nodes);
+    const bug = open.get('bug')!;
+    expect(open.get('more')!.y).toBe(closed.get('more')!.y + (500 - closed.get('bug')!.height));
+    expect(open.get('more')!.y).toBeGreaterThanOrEqual(bug.y + bug.height);
+  });
+
+  describe('moves what it would cover in other lanes and none of what it would not', () => {
+    /** Each of the triage flow's steps placed in a row from `x`, `y`, so its lane sits where it is put. */
+    const placedAt = (x: number, y: number) => ({ issues: { x, y }, bug: { x: x + 330, y }, fix: { x: x + 660, y }, ask: { x: x + 660, y: y + 120 } });
+    const A = placedAt(0, 0);
+    const opening = { flowId: 'a', stepId: 'bug', height: 600 };
+    const both = (b: IntakeFlow['places'], bFirst = false, open = true) => {
+      const flows = [flow('a', triage, { places: A }), flow('b', triage, { places: b })];
+      const layout = flowBoardLayout(bFirst ? flows.reverse() : flows, '#888', undefined, open ? opening : undefined);
+      const lane = (id: string) => layout.lanes.find((each) => each.flowId === id)!;
+      return { a: lane('a'), b: lane('b') };
+    };
+    const overlaps = (one: Rect, two: Rect) => one.x < two.x + two.width && two.x < one.x + one.width && one.y < two.y + two.height && two.y < one.y + one.height;
+
+    it('moves a lane placed below down as far as the open lane grew', () => {
+      const closed = both(placedAt(0, 400), false, false);
+      const open = both(placedAt(0, 400));
+      const grew = open.a.y + open.a.height - (closed.a.y + closed.a.height);
+      expect(grew).toBeGreaterThan(0);
+      expect(open.b.y).toBe(closed.b.y + grew);
+      expect(overlaps(open.a, open.b)).toBe(false);
+    });
+
+    it('moves a lane placed below down whatever order the flows come in', () => {
+      const closed = both(placedAt(0, 400), true, false);
+      const open = both(placedAt(0, 400), true);
+      expect(open.b.y).toBeGreaterThan(closed.b.y);
+      expect(overlaps(open.a, open.b)).toBe(false);
+    });
+
+    it('moves a lane placed alongside over as far as the open lane widened', () => {
+      const closed = both(placedAt(1000, 0), false, false);
+      expect(overlaps(closed.a, closed.b)).toBe(false);
+      const open = both(placedAt(1000, 0));
+      const widened = open.a.x + open.a.width - (closed.a.x + closed.a.width);
+      expect(widened).toBeGreaterThan(0);
+      expect(open.b.x).toBe(closed.b.x + widened);
+      expect(open.b.y).toBe(closed.b.y);
+      expect(overlaps(open.a, open.b)).toBe(false);
+    });
+
+    it('moves on down what a moved lane would then cover: three lanes stacked stay apart', () => {
+      const three = (open: boolean) => {
+        const flows = [flow('a', triage, { places: A }), flow('b', triage, { places: placedAt(0, 400) }), flow('c', triage, { places: placedAt(0, 800) })];
+        return flowBoardLayout(flows, '#888', undefined, open ? opening : undefined).lanes;
+      };
+      const [a, b, c] = three(true);
+      const closed = three(false);
+      expect(b!.y).toBeGreaterThan(closed[1]!.y);
+      expect(c!.y - closed[2]!.y).toBe(b!.y - closed[1]!.y);
+      expect([overlaps(a!, b!), overlaps(b!, c!), overlaps(a!, c!)]).toEqual([false, false, false]);
+    });
+
+    it('moves on a loose step under a lane that moved down, and one beside a lane that moved over', () => {
+      const loose: IntakeGraph = { sources: [], nodes: [{ id: 'under', kind: 'rule', name: 'Under', config: {}, next: {} }, { id: 'beside', kind: 'rule', name: 'Beside', config: {}, next: {} }] };
+      const at = (b: IntakeFlow['places'], places: Record<string, { x: number; y: number }>, open: boolean) =>
+        flowBoardLayout([flow('a', triage, { places: A }), flow('b', triage, { places: b })], '#888', { graph: loose, places }, open ? opening : undefined);
+      const below = { under: { x: 330, y: 760 }, beside: { x: 5000, y: 5000 } };
+      const shutBelow = at(placedAt(0, 400), below, false);
+      const openBelow = at(placedAt(0, 400), below, true);
+      const under = byId(openBelow.loose).get('under')!;
+      expect(under.y - byId(shutBelow.loose).get('under')!.y).toBe(openBelow.lanes[1]!.y - shutBelow.lanes[1]!.y);
+      expect(overlaps(under, openBelow.lanes[1]!)).toBe(false);
+      const right = { under: { x: 5000, y: 5000 }, beside: { x: 1950, y: 40 } };
+      const shutRight = at(placedAt(1000, 0), right, false);
+      const openRight = at(placedAt(1000, 0), right, true);
+      expect(overlaps(byId(shutRight.loose).get('beside')!, shutRight.lanes[1]!)).toBe(false);
+      const beside = byId(openRight.loose).get('beside')!;
+      expect(beside.x - byId(shutRight.loose).get('beside')!.x).toBe(openRight.lanes[1]!.x - shutRight.lanes[1]!.x);
+      expect(overlaps(beside, openRight.lanes[1]!)).toBe(false);
+    });
+
+    it('leaves a lane the open one does not reach where it is', () => {
+      const far = placedAt(3000, 2000);
+      expect(both(far).b).toEqual(both(far, false, false).b);
+    });
+
+    it('moves a loose step placed below down, and leaves one out of its way', () => {
+      const loose: IntakeGraph = { sources: [], nodes: [{ id: 'near', kind: 'rule', name: 'Near', config: {}, next: {} }, { id: 'far', kind: 'rule', name: 'Far', config: {}, next: {} }] };
+      const places = { near: { x: 330, y: 400 }, far: { x: 3000, y: 2000 } };
+      const at = (open?: typeof opening) => byId(flowBoardLayout([flow('a', triage, { places: A })], '#888', { graph: loose, places }, open).loose);
+      const closed = at();
+      const open = at(opening);
+      expect(open.get('near')!.y).toBeGreaterThan(closed.get('near')!.y);
+      expect(open.get('far')).toEqual(closed.get('far'));
+    });
+  });
+
+  it('starts each of its lines out level with its answer\'s row, at its foot above Done', () => {
+    const open = byId(lanes({ height: 400 })[0]!.nodes).get('bug')!;
+    expect(open.outs.map((out) => out.y)).toEqual([400 - OPEN_FOOT - 1.5 * OPEN_ROW, 400 - OPEN_FOOT - 0.5 * OPEN_ROW]);
+    const yes = lanes({ height: 400 })[0]!.lines.find((line) => line.from === 'bug' && line.answer === 'yes')!;
+    expect(yes.start).toEqual({ x: open.x + OPEN_WIDTH, y: open.y + open.outs[0]!.y });
+  });
+
+  it('changes nothing for a step the flow does not have', () => {
+    const graph = flowBoardLayout([flow('a', triage)], '#888', undefined, { flowId: 'a', stepId: 'gone', height: 400 });
+    expect(graph).toEqual(flowBoardLayout([flow('a', triage)], '#888'));
+  });
+});
+
+describe('a step with a box saying why its change was not saved', () => {
+  const flows = [flow('a', triage), flow('b', triage)];
+  const shown = (notes: readonly { flowId: string; stepId: string; height: number }[], open?: { flowId: string; stepId: string; height: number }) => flowBoardLayout(flows, '#888', undefined, open, notes);
+  const bug = { flowId: 'a', stepId: 'bug', height: 150 };
+  const was = byId(shown([]).lanes[0]!.nodes);
+
+  it('is taller by the box and wide enough for it, its out ends where they were', () => {
+    const noted = byId(shown([bug]).lanes[0]!.nodes).get('bug')!;
+    expect(noted).toMatchObject({ height: was.get('bug')!.height + 150, width: Math.max(was.get('bug')!.width, NOTE_WIDTH), note: 150 });
+    expect(noted.outs.map(({ y }) => y)).toEqual(was.get('bug')!.outs.map(({ y }) => y));
+  });
+
+  it('still takes its lines in halfway down what it shows, not halfway down the box', () => {
+    const lane = shown([bug]).lanes[0]!;
+    const noted = byId(lane.nodes).get('bug')!;
+    expect(inEndOf(noted)).toBe(was.get('bug')!.height / 2);
+    const end = corners(lane.lines.find((line) => line.to === 'bug')!.path).at(-1)!;
+    expect(end.y).toBeCloseTo(noted.y + inEndOf(noted), 0);
+  });
+
+  it('moves the lane below clear of it, and has room beside another step that is open', () => {
+    for (const layout of [shown([{ ...bug, height: 600 }]), shown([bug, { ...bug, flowId: 'b' }]), shown([{ ...bug, flowId: 'b' }], { ...bug, height: 500 })]) {
+      const [a, b] = layout.lanes;
+      expect(b!.y).toBeGreaterThanOrEqual(a!.y + a!.height);
+      expect(layout.lanes.flatMap((lane) => lane.nodes).some((node) => node.note !== undefined)).toBe(true);
+    }
+  });
+
+  it('counts the lines its words take as drawn, leaving no empty line under them', () => {
+    const text = 'The step that came next is gone. Join to Your OK, and issues that get this far wait for you there. Your change is saved once this is fixed.';
+    expect(noteHeight('Short', text, 0) - noteHeight('Short', 'Short', 0)).toBe(3 * 17);
+  });
+
+  it('is sized from its words and its buttons', () => {
+    expect(noteHeight('Short', 'Short', 2)).toBeGreaterThan(noteHeight('Short', 'Short', 0));
+    expect(noteHeight('Short', 'long words '.repeat(12), 0)).toBeGreaterThan(noteHeight('Short', 'Short', 0));
+  });
+});
+
+describe('wrappedLines', () => {
+  it('wraps at the spaces between words', () => {
+    expect(wrappedLines('Is it a bug?', 196)).toBe(1);
+    expect(wrappedLines('one two three four', 70)).toBe(2);
+    expect(wrappedLines('', 70)).toBe(1);
+  });
+
+  it('breaks a word longer than a line inside it', () => {
+    expect(wrappedLines('a'.repeat(25), 70)).toBe(3);
   });
 });

@@ -3,7 +3,8 @@
 // and theirs shown; a refused one stays with why. One save at a time, and undo and redo read the history only once the
 // saves before them are done.
 import type { IntakeFlow, IntakeGraph } from '@agent-board/daemon/protocol';
-import { forgetFlow, historyMoved, historyStep, NO_HISTORY, recorded, saveProblem, type Aside, type EditHistory, type HistoryEntry, type SaveProblem } from './flow-board-edit';
+import { forgetFlow, historyMoved, historyStep, NO_HISTORY, recorded, type Aside, type EditHistory, type HistoryEntry } from './flow-board-edit';
+import { asideLine, problemLine, saveProblem, type SaveProblem } from './flow-board-problems';
 
 /** A change to a flow that wasn't saved: the graph it would have, why it was refused, and the version it was made to. */
 export interface UnsavedEdit {
@@ -15,8 +16,8 @@ export interface UnsavedEdit {
 /** What the edits reach outside: the daemon's save, the flows as listed, and the user. */
 export interface FlowEditsPorts {
   save(change: { id: string; baseVersion: number; name: string; graph: IntakeGraph }): Promise<IntakeFlow>;
-  /** Makes a new flow of `graph`. */
-  create(graph: IntakeGraph): Promise<IntakeFlow>;
+  /** Makes a new flow of `graph`, called `name` or by a name of its own. */
+  create(graph: IntakeGraph, name?: string): Promise<IntakeFlow>;
   /** Flow `flowId` as the board lists it; undefined once it is deleted. */
   listed(flowId: string): IntakeFlow | undefined;
   fail(message: string): void;
@@ -82,13 +83,8 @@ export class FlowEdits {
     await this.queued(async () => {
       const made = make();
       if (made === null) return;
-      try {
-        flow = await this.ports.create(made.graph);
-      } catch (error) {
-        this.ports.fail(`The flow wasn't made: ${error instanceof Error ? error.message : String(error)}`);
-        return;
-      }
-      this.made(flow);
+      flow = await this.make(made.graph);
+      if (flow === undefined) return;
       const aside = made.aside(flow.id);
       const empty: IntakeGraph = { sources: [], nodes: [] };
       try {
@@ -101,10 +97,32 @@ export class FlowEdits {
         if (!emptied && !theirs) this.record({ flowId: flow.id, before: empty, after: flow.graph });
         const left = emptied ? 'was made empty' : theirs ? 'holds a copy of each, and someone else has changed it since' : 'holds a copy of each: undo empties it';
         // Told last, over what the emptying said: the one toast shows the newest.
-        this.ports.fail(`The steps weren't joined, and are still in no flow: ${error instanceof Error ? error.message : String(error)}. The new flow, ${flow.name}, ${left}.`);
+        this.ports.fail(`The steps weren't joined, and are still in no flow. ${asideLine(error instanceof Error ? error.message : String(error))} The new flow, ${flow.name}, ${left}.`);
       }
     });
     return flow;
+  }
+
+  /** Makes a new flow of `graph`, called `name` if given, kept to undo, which empties it; one that fails is told. */
+  async add(graph: IntakeGraph, name?: string): Promise<IntakeFlow | undefined> {
+    let flow: IntakeFlow | undefined;
+    await this.queued(async () => {
+      flow = await this.make(graph, name);
+      // One made empty is as undo would leave it.
+      if (flow !== undefined && graph.sources.length + graph.nodes.length > 0) this.record({ flowId: flow.id, before: { sources: [], nodes: [] }, after: flow.graph });
+    });
+    return flow;
+  }
+
+  private async make(graph: IntakeGraph, name?: string): Promise<IntakeFlow | undefined> {
+    try {
+      const flow = await this.ports.create(graph, name);
+      this.made(flow);
+      return flow;
+    } catch (error) {
+      this.ports.fail(`The flow wasn't made: ${problemLine(saveProblem(error instanceof Error ? error.message : String(error), graph))}`);
+      return undefined;
+    }
   }
 
   /** Does a change to no graph, where steps sit or the loose steps, and keeps it to undo; whether it went. One that fails is told. */
@@ -165,7 +183,7 @@ export class FlowEdits {
       await step();
       return true;
     } catch (error) {
-      this.ports.fail(`The change wasn't saved: ${error instanceof Error ? error.message : String(error)}`);
+      this.ports.fail(`The change wasn't saved. ${asideLine(error instanceof Error ? error.message : String(error))}`);
       return false;
     }
   }
@@ -245,11 +263,11 @@ export class FlowEdits {
         this.saved.delete(flow.id);
         this.setUnsaved(flow.id, null);
         this.setHistory(forgetFlow(this.history, flow.id));
-        this.ports.fail(`${flow.name}: ${problem.text}`);
+        this.ports.fail(`${flow.name}: ${problemLine(problem)}`);
         return undefined;
       }
       if (keep) this.setUnsaved(flow.id, { graph, problem, baseVersion });
-      if (problem.stepId === null || !keep) this.ports.fail(`${flow.name} wasn't saved: ${problem.text}`);
+      if (problem.stepId === null || !keep) this.ports.fail(`${flow.name} wasn't saved: ${problemLine(problem)}`);
       return undefined;
     }
   }

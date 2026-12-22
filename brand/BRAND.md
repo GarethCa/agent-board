@@ -6,7 +6,7 @@
 - **Dark mode:** `dark`.
 - **Optional:** the other colourways (`green`, `plum`, `warm`, `bold`) are not used by default. Expose them later as a user-selectable app-icon setting.
 
-The source of truth is `svg/`. Everything in `png/` is generated from it. If the mark changes, regenerate; don't hand-edit PNGs.
+The source of truth is `svg/`. Everything in `png/` is generated from it. If the mark changes, run `regenerate.sh` (headless Google Chrome renders each SVG); don't hand-edit PNGs. The padded macOS icon, the lockup and the README hero are composed scenes it does not rebuild: update the mark inside them too. The social preview is `social-preview.html`, which it renders around the README's board screenshot.
 
 ## Files and where they go
 
@@ -63,8 +63,8 @@ The resident and orb reflect overall app state. Use the same rule everywhere: do
 | background | `#EEEDE8` | `#1C1C1E` |
 | zone fill | `#E3E7F3` | `#222A3A` |
 | zone stroke, tab, accent | `#2347B8` | `#8FB1FF` |
-| resident | `#FBE1D0` | `#FBE1D0` |
-| cheeks | `#F08F7A` @ 70% | same |
+| resident | `#D97757` | `#D97757` |
+| cheeks | `#B9553A` | same |
 | tile | `#FFFFFF` | `#2C2C2E` |
 | ink (outlines) | `#1C1C1E` | `#F4F1E8` |
 | eyes | `#1C1C1E` | `#1C1C1E` |

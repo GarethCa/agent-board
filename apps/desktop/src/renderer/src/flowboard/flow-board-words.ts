@@ -57,6 +57,32 @@ export function quickAgentAnswers(step: IntakeDeciderNode): string[] {
   return answers.length > 0 ? answers : [...QUICK_AGENT_DEFAULTS.answers];
 }
 
+/** What each built-in function answers, but a lookup table, whose answers are its rows'. */
+const BUILTIN_ANSWERS: Record<string, readonly string[]> = {
+  looksLikeInstructions: ['yes', 'no'],
+  dedupe: ['new', 'seen'],
+  rateWindow: ['under', 'over'],
+  jsonPathMatch: ['yes', 'no'],
+  textMatch: ['yes', 'no'],
+};
+
+/** A function's answers, as its built-in gives them: none for code of its own, whose answers are only its lines. */
+function functionAnswers(step: IntakeDeciderNode): string[] {
+  const { builtin, rows, otherwise } = step.config;
+  if (builtin !== 'lookupTable') return typeof builtin === 'string' ? [...(BUILTIN_ANSWERS[builtin] ?? [])] : [];
+  const answers = Array.isArray(rows) ? rows.flatMap((row) => (isObject(row) && typeof row.answer === 'string' ? [row.answer] : [])) : [];
+  return typeof otherwise === 'string' ? [...answers, otherwise] : answers;
+}
+
+/**
+ * A decider's answers, each a line out it may have, joined or not: a rule's rows and otherwise, an agent's answers or a
+ * built-in function's, then any other line it has.
+ */
+export function answersOf(step: IntakeDeciderNode): string[] {
+  const named = step.kind === 'rule' || step.kind === 'router' ? ruleLines(step).map((line) => line.answer) : step.kind === 'quickAgent' ? quickAgentAnswers(step) : functionAnswers(step);
+  return [...new Set([...named, ...Object.keys(step.next)])];
+}
+
 /** What each built-in function does, in a line. */
 const BUILTIN_LINES: Record<string, string> = {
   looksLikeInstructions: 'Looks for instructions to an agent',

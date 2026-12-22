@@ -14,7 +14,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/board.png" alt="The agent-board board: two zones with agent tiles waiting, idle, asking for permission and running, subagents perched on tiles, sticky notes and connectors" width="880">
+  <picture>
+    <source srcset="docs/assets/screenshots/needs-you.gif" media="(prefers-reduced-motion: no-preference)">
+    <img src="docs/assets/screenshots/needs-you.png" alt="Agents at work on a board: one asks to run a command, the Needs you popover lists what is waiting, and the command is allowed from it, so its agent carries on" width="880">
+  </picture>
 </p>
 
 <p align="center">
@@ -30,50 +33,72 @@
 
 ## Tour
 
-**Answer agents without hunting for their terminals.** The **Needs you** pill counts agents that are waiting or want permission; answer a question, or allow or deny a command, from its popover.
-
 <p align="center">
-  <img src="docs/assets/screenshots/inbox.png" alt="The Needs you popover listing a waiting agent with an answer box and two permission requests with Deny and Allow buttons" width="760">
+  <img src="docs/assets/screenshots/board.png" alt="A board called Launch week with three zones, web-app, api-service and docs-site: agents working, idle, asking a question and asking for permission, subagent robots perched on their tiles, a hand-off line, a queue of jobs, sticky notes and a shape" width="880">
 </p>
+
+**Answer agents without hunting for their terminals.** The **Needs you** pill counts agents that are waiting or want permission. Answer a question, or allow or deny a command, from its popover.
 
 **Zones for your repos, a worktree for every agent.** A zone is a git repo, a folder, a GitHub repo it clones for you, or a Linear team. Each agent gets its own branch and worktree.
 
+**A huddle for every piece of work.** An agent, its chat and the helpers it starts share one tile. When its pull request is open and the checks pass, the tile says **Ready to merge**.
+
 <p align="center">
-  <img src="docs/assets/screenshots/add-zone.png" alt="The Add zone popover on its GitHub tab, listing repositories that will be cloned" width="440">
-  <img src="docs/assets/screenshots/add-zone-linear.png" alt="The Add zone popover on its Linear tab, listing teams" width="440">
+  <picture>
+    <source srcset="docs/assets/screenshots/huddle-ready.gif" media="(prefers-reduced-motion: no-preference)">
+    <img src="docs/assets/screenshots/huddle-ready.png" alt="The Gift cards huddle works on its task, finishes, and its tile turns Ready to merge with a Merge button" width="880">
+  </picture>
 </p>
 
-**A session window for every tile.** The live terminal or a chat view.
-It splits into panes of shells.
-A PR tab shows checks and diffs.
-A gate tab runs your gate command.
-A web tab shows your dev server.
+**Terminal or chat, whichever you like to read.** Open a tile for its live terminal, or a chat view in one of six looks. Shells, the pull request and your dev server open as tabs beside it.
 
 <p align="center">
-  <img src="docs/assets/screenshots/session-panes.png" alt="An agent's session window with two panes: the agent's terminal on the left, a shell in its worktree on the right" width="760">
+  <img src="docs/assets/screenshots/chat-view.png" alt="A chat in the Folded look: each turn's steps are one row, the last one opened to show the files read, the edit and the tests run" width="760">
 </p>
 
 **Agents hand work to agents.** Draw an edge and one agent's final message or `handover.md` goes to the next when it finishes, held until checks or a gate pass if you like.
 
 <p align="center">
-  <img src="docs/assets/screenshots/flow-edges.png" alt="Three agent tiles joined by two edges, one manual with a Send button and one automatic, held until CI is green, beside the Edge rules panel" width="880">
+  <img src="docs/assets/screenshots/flow-edges.png" alt="Three agent tiles joined by two automatic edges, one carrying plan.md and one carrying handover.md, held until CI is green, beside the Edge rules panel" width="880">
 </p>
 
-**A review loop built in.** **Review its work** starts a reviewer on a branch from the tip of the implementer's; its findings come back by severity, and you send them on, start another round or approve and merge.
+**A review loop built in.** **Review its work** starts a reviewer on the agent's branch. Its findings come back by severity: send them on, start another round, or approve and merge.
 
 <p align="center">
   <img src="docs/assets/screenshots/review-doc.png" alt="The Review tab: round 1, a Changes requested verdict, blocker, major and minor findings with file and line chips, and the actions Send to implementer, Start round 2 and Approve and merge" width="760">
 </p>
 
-**Agents that know the board.** Every agent can read the board through the `agent-board` command line or its MCP server.
-An agent can also hand off on purpose.
-If the zone allows, an agent can lead a crew of its own.
+**Crews.** Any agent can start and lead others through the `agent-board` command line or its MCP server. Or save a crew's shape, its rounds and where it waits for your OK, and start it from the Crew library.
 
 <p align="center">
-  <img src="docs/assets/screenshots/orchestrator-crew.png" alt="An orchestrator's tile with a badge counting its two workers, which sit beside it in a dashed frame labelled with its name" width="880">
+  <img src="docs/assets/screenshots/orchestrator-crew.png" alt="An agent's tile with a badge counting its two workers, which sit beside it, above a queue, a note and a release shape" width="880">
 </p>
 
-Light and dark themes, a first-run setup that checks your tools, and much more: see the [full tour](docs/tour.md).
+**Queues and to-dos.** Put jobs on a queue for agents to take one at a time. Agents leave what only you can do on a to-do list.
+
+<p align="center">
+  <img src="docs/assets/screenshots/queues-todos.png" alt="A billing-api zone with three agents, a Billing backlog queue of five jobs, a To do list with two lines ticked, and a note" width="880">
+</p>
+
+**Whiteboards you share with agents.** You and an agent draw on the same sheet: shapes, notes, diagrams and code. Any change can be undone without losing anyone else's.
+
+<p align="center">
+  <img src="docs/assets/screenshots/whiteboard.png" alt="A whiteboard titled Discount codes at checkout: a flow from the cart through a code check to tax, a database, sticky notes, a code block and the agent's chip" width="880">
+</p>
+
+**Flow boards.** Sort GitHub issues, Linear tickets, incidents or webhooks as they come in: to a queue, to a new agent, or to you for an OK.
+
+<p align="center">
+  <img src="docs/assets/screenshots/flow-board.png" alt="A flow board with two flows: GitHub issues sorted into a bugs queue, an agent that builds them or your OK, and incidents that start an agent, two at a time" width="880">
+</p>
+
+**An iPhone simulator on the board.** Watch the app beside the agent building it, and tap and type in it. It needs a Mac with Xcode.
+
+<p align="center">
+  <img src="docs/assets/screenshots/simulator.png" alt="An iPhone simulator live on the board, showing a storefront app's cart, beside a zone with two agents, a queue and a note" width="880">
+</p>
+
+Several boards, light and dark themes, a first-run setup that checks your tools, and much more: see the [full tour](docs/tour.md).
 
 ## Install
 

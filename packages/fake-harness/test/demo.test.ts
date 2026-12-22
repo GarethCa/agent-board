@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeHookSettings, codexHooksJson, startHookRecorder, type HookRecorder } from '../src/index.ts';
 import { assistantText, modelName, permissionPrompt, shownPath, toolHeading, toolResult, welcome } from '../src/demo.ts';
@@ -172,6 +173,28 @@ describe('demo scenarios on the fake claude', () => {
     await runFake('claude', { scenario: 'demo-review', args: ['-p', '--settings', settings(), 'You are the reviewer for round 2 of ACME-12'] });
 
     expect(finals()[0]).toMatch(/Verdict: Approve/);
+  });
+
+  it('demo-work: works each prompt through with an edit and the tests, and says it is done', async () => {
+    const { child, done } = startFake('claude', { scenario: 'demo-work', args: ['--settings', settings(), 'Fix the checkout'] });
+
+    await untilEvents(recorder, 'Stop', 1);
+    child.stdin.end('Now open the pull request\n');
+    const result = await done;
+
+    expect(result.code).toBe(0);
+    const screen = plain(result.stdout);
+    for (const part of ['⏺ Read(src/cart/total.ts)', '⏺ Update(src/cart/total.ts)', '⏺ Bash(npm test)', '⎿  12 passed', '☒ Run the tests']) expect(screen).toContain(part);
+    expect(finals()).toEqual(['Fix the checkout', 'Now open the pull request'].map((text) => `Done: ${text}. All 12 tests pass.`));
+  });
+
+  it('shows FAKE_HARNESS_SHOWN_CWD in its welcome box in place of the folder it runs in', async () => {
+    const { child, done } = startFake('claude', { scenario: 'demo-work', args: ['--settings', settings(), 'Fix the checkout'], env: { FAKE_HARNESS_SHOWN_CWD: '~/code/storefront' } });
+    child.stdin.end();
+
+    const box = plain((await done).stdout).split('╯')[0]!;
+    expect(box).toMatch(/│ +~\/code\/storefront +│/);
+    expect(box).not.toContain(tmpdir());
   });
 
   it('demo-migration: writes its migration plan and leaves it on the board as a plan card', async () => {

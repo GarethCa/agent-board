@@ -145,6 +145,8 @@ const CHANNELS: string[] = [
   'intake:save',
   'intake:sendNow',
   'intake:setLoose',
+  'intake:webhook',
+  'intake:webhookSecret',
   'item:add-clock',
   'item:change-queue',
   'item:change-todo',

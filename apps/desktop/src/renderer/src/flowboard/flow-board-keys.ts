@@ -3,20 +3,19 @@ import { historyStep } from '../keys';
 import { pressed } from '../keys/registry';
 import { LOOSE_FLOW, type FlowBoardLayout } from './flow-board-layout';
 
-/** What the user has picked to delete: a step, or a line by the step it leaves and the answers it carries. */
-export type Picked = { flowId: string; step: string } | { flowId: string; from: string; answers: string[] };
+/** What the user has picked to delete: a step, or a line by the step it leaves and the answer it carries. */
+export type Picked = { flowId: string; step: string } | { flowId: string; from: string; answer: string | null };
 
 /** `picked` while its step or line is still drawn: an undo, or someone else's save, may have taken it. */
 export function stillPicked(picked: Picked | null, layout: FlowBoardLayout): Picked | null {
   if (picked === null) return null;
   const lane = layout.lanes.find(({ flowId }) => flowId === picked.flowId);
   if ('step' in picked) return (picked.flowId === LOOSE_FLOW ? layout.loose : (lane?.nodes ?? [])).some(({ id }) => id === picked.step) ? picked : null;
-  const answers = picked.answers.join();
-  return lane?.lines.some((line) => line.from === picked.from && line.answers.join() === answers) === true ? picked : null;
+  return lane?.lines.some((line) => line.from === picked.from && line.answer === picked.answer) === true ? picked : null;
 }
 
 /** Whether Delete takes `picked` out: a line that is a source's or a limit's only one is moved, not deleted. */
-const removable = (picked: Picked): boolean => 'step' in picked || picked.answers.length > 0;
+const removable = (picked: Picked): boolean => 'step' in picked || picked.answer !== null;
 
 /** What a key does: `explain` says why the line picked stays. */
 export type FlowBoardKey = 'undo' | 'redo' | 'select' | 'hand' | 'remove' | 'explain';

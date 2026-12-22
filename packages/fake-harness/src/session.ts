@@ -416,7 +416,7 @@ export class FakeSession {
     if (recorded !== '' && harness === 'claude' && !this.resumed) await replayStartupScreen(recorded);
     if (this.dialect.demo) {
       quietTerminal();
-      this.printLines(demo.welcome(harness, { cwd, model, version, home: shellEnv.HOME }));
+      this.printLines(demo.welcome(harness, { cwd: process.env.FAKE_HARNESS_SHOWN_CWD ?? cwd, model, version, home: shellEnv.HOME }));
     }
     // Its board token on its screen only, for a test to act as the agent with: no tool call, so its chat never shows it.
     if (process.env.FAKE_HARNESS_PRINT_IDENTITY === '1' && !this.resumed) this.print(`identity:${shellEnv.AGENT_BOARD_IDENTITY ?? ''}:end\n`);
