@@ -64,8 +64,8 @@ export function shellIntegrationEnv(shell: string, dir: string, env: Record<stri
   }
   if (name === 'zsh') {
     const folder = join(dir, 'zsh');
-    mkdirSync(folder, { recursive: true });
-    for (const [file, text] of Object.entries(ZSH_FILES)) writeFileSync(join(folder, file), text);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    for (const [file, text] of Object.entries(ZSH_FILES)) writeFileSync(join(folder, file), text, { mode: 0o600 });
     return { ZDOTDIR: folder, ...(env.ZDOTDIR === undefined ? {} : { [USER_ZDOTDIR]: env.ZDOTDIR }) };
   }
   return {};

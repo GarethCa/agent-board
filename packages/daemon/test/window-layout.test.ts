@@ -26,6 +26,8 @@ const doc: Surface = { kind: 'doc', sessionId: 'a', path: '/wt/notes.md' };
 const document: Surface = { kind: 'document', sessionId: 'a', documentId: 'd1' };
 const todo: Surface = { kind: 'todo', sessionId: 'a' };
 const review: Surface = { kind: 'review', sessionId: 'a' };
+const reviewPage: Surface = { kind: 'review-page', sessionId: 'a', repo: 'Acme/App', number: 41 };
+const simulator: Surface = { kind: 'simulator', udid: 'IPHONE-17' };
 
 /** Ids handed out in order: p1, p2… for panes and s1, s2… for splits alike, as a generator would. */
 const counter = () => {
@@ -38,7 +40,7 @@ const strips = (layout: WindowLayout) => windowPanes(layout).map((pane) => [pane
 
 describe('window layout', () => {
   it('names each kind of surface by a key of its own', () => {
-    expect([own, shell('x'), agentB, { kind: 'session', target: { kind: 'shell', id: 't' } } as Surface, pr41, web, gate, plan, doc, document, todo, review].map(surfaceKey)).toEqual([
+    expect([own, shell('x'), agentB, { kind: 'session', target: { kind: 'shell', id: 't' } } as Surface, pr41, web, gate, plan, doc, document, todo, review, reviewPage, simulator].map(surfaceKey)).toEqual([
       'own',
       'shell:x',
       'session:agent:b',
@@ -51,6 +53,8 @@ describe('window layout', () => {
       'document:d1',
       'todo:a',
       'review:a',
+      'review-page:a:acme/app#41',
+      'simulator:IPHONE-17',
     ]);
     // A web tab is the same tab wherever its page goes.
     expect(surfaceKey({ kind: 'web', id: 'w1', url: 'https://example.com/' })).toBe(surfaceKey(web));
@@ -242,7 +246,7 @@ describe('window layout', () => {
 
   describe('parse', () => {
     it('reads back what it wrote', () => {
-      const two = placeSurface(singlePane([own, agentB, shell('x'), pr41, web, gate, plan, doc, document, todo, review]), shell('x'), { pane: 'main', edge: 'bottom' }, counter());
+      const two = placeSurface(singlePane([own, agentB, shell('x'), pr41, web, gate, plan, doc, document, todo, review, simulator]), shell('x'), { pane: 'main', edge: 'bottom' }, counter());
       expect(parseWindowLayout(JSON.parse(JSON.stringify(two)))).toEqual(two);
     });
 
@@ -269,6 +273,9 @@ describe('window layout', () => {
       ['a gate surface of no agent', { type: 'pane', id: 'p', tabs: [{ kind: 'gate', sessionId: '' }], active: 'gate:' }],
       ['a plan surface of no agent', { type: 'pane', id: 'p', tabs: [{ kind: 'plan', sessionId: '' }], active: 'plan:' }],
       ['a to-do surface of no agent', { type: 'pane', id: 'p', tabs: [{ kind: 'todo', sessionId: '' }], active: 'todo:' }],
+      ['a review page of no agent', { type: 'pane', id: 'p', tabs: [{ kind: 'review-page', sessionId: '', repo: 'acme/app', number: 41 }], active: 'review-page::acme/app#41' }],
+      ['a review page of no pull request', { type: 'pane', id: 'p', tabs: [{ kind: 'review-page', sessionId: 'a', repo: 'acme/app', number: 0 }], active: 'review-page:a:acme/app#0' }],
+      ['a simulator surface of no device', { type: 'pane', id: 'p', tabs: [{ kind: 'simulator', udid: '' }], active: 'simulator:' }],
       ['a review surface of no agent', { type: 'pane', id: 'p', tabs: [{ kind: 'review', sessionId: '' }], active: 'review:' }],
       ['a doc surface of no absolute path', { type: 'pane', id: 'p', tabs: [{ kind: 'doc', sessionId: 'a', path: 'notes.md' }], active: 'doc:a:notes.md' }],
       ['a document surface of no document', { type: 'pane', id: 'p', tabs: [{ kind: 'document', sessionId: 'a', documentId: '' }], active: 'document:' }],

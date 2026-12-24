@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Node } from '@xyflow/react';
 import type { BoardItem } from '@agent-board/daemon/protocol';
+import type { ItemChange } from '../../../../preload/api';
+import { changeBacklog } from '../change-backlog';
 import { boundsOnBoard, itemNode, placeOnBoard, restoredData, restoredUpdate, UNKNOWN_ITEM_NODE_TYPE, withItem, withItemChange, withoutItem } from './items';
 
 const zones = [
@@ -129,6 +131,18 @@ describe('withItem', () => {
 });
 
 describe('withItemChange', () => {
+  it.each([
+    ['was listed too', [item()]],
+    ['is not in the list', []],
+  ])('shows an item made while the board loads, replayed over the list, when it %s', (_, listed) => {
+    const backlog = changeBacklog<ItemChange>();
+    backlog.hold({ type: 'item.updated', item: item() });
+
+    const nodes = backlog.replayOver(listed.reduce<Node[]>(withItem, []), withItemChange);
+
+    expect(nodes.map((node) => node.id)).toEqual([itemNode(item()).id]);
+  });
+
   const zone = { id: 'a', type: 'zone', position: { x: 0, y: 0 }, data: {} };
 
   it("never draws an item on a huddle's own board, and takes one moved there off this board", () => {

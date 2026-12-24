@@ -4,10 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testing';
-import { gitCrewBranches, openCrewPullRequest, upstreamMakers } from '../src/crew-branches.ts';
+import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubPullRequest } from '@agent-board/tracker/testing';
+import { gitCrewBranches, openCrewPullRequest, PullRequestAtAnotherCommit, upstreamMakers, type CrewBranch } from '../src/crew-branches.ts';
 import type { PrefabLine } from '../src/protocol.ts';
-import { git, gitWritesBefore, pushesTo, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
+import { git, gitWritesBefore, pushesTo, repoInside, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
 
 /** A repo with a branch for each maker, `api` and `ui`, cut from its first commit, and a committer of its own. */
 function makersRepo() {
@@ -175,6 +175,20 @@ describe("a crew's branch", () => {
     // Asked to keep its branch, it keeps the worktree too.
     expect(await branches.remove(crew, true)).toMatchObject({ worktree: true });
     expect(existsSync(crew.worktree)).toBe(true);
+  });
+
+  it('names a conflict beside a repo inside its worktree, and keeps the worktree while that repo has changes, running no filter its config names', async () => {
+    const repo = makersRepo();
+    commit(repo, 'api', 'shared.ts', 'export const a = 1;\n');
+    commit(repo, 'ui', 'shared.ts', 'export const a = 2;\n');
+    const branches = gitCrewBranches(tempDataDir());
+    const crew = await branches.cut(repo, 'api');
+    const { path, ran } = repoInside(crew.worktree);
+    writeFileSync(join(path, 'lib.ts'), 'later\n');
+    expect(await branches.merge(crew, 'ui', 'Merge ui')).toEqual({ conflicts: ['shared.ts'] });
+    expect(await branches.remove(crew, true)).toMatchObject({ why: expect.stringContaining('uncommitted changes in 1 file: vendor (has 1 uncommitted file)'), worktree: true });
+    expect(existsSync(ran)).toBe(false);
+    expect(existsSync(join(path, 'lib.ts'))).toBe(true);
   });
 
   it('is removed with its worktree, or keeps its branch when asked', async () => {
@@ -373,18 +387,83 @@ describe("a key the repo's own config comes to set as the crew merges", () => {
 });
 
 describe("the crew's pull request", () => {
-  it('is the one open already of the crew branch, as a daemon that stopped before saving it finds it again', async () => {
+  /** A crew branch in a repo whose origin is acme/web, and a GitHub with `open` in it already, each of the crew branch's name. */
+  async function crewOnGitHub(open: (crew: CrewBranch) => Partial<FakeGitHubPullRequest>[] = () => []) {
     const repo = makersRepo();
     const origin = tempDataDir();
     execFileSync('git', ['init', '--quiet', '--bare', origin]);
     git(repo, 'remote', 'add', 'origin', 'https://github.com/acme/web.git');
     pushesTo(origin, 'https://github.com/acme/web.git');
     const crew = await gitCrewBranches(tempDataDir()).cut(repo, 'main');
-    const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, repos: [{ nameWithOwner: 'acme/web', description: null }] });
-    const options = { gh: github.gh, repo: 'acme/web', title: 'Add a footer', body: 'Its branches' };
-    const url = await openCrewPullRequest(crew, options);
-    expect(await openCrewPullRequest(crew, options)).toBe(url);
+    const pullRequests = open(crew).map((pr, index) => ({
+      ...{ repo: 'acme/web', number: 40 + index, title: 'Add a footer', headRefName: crew.branch, state: 'OPEN' as const },
+      ...{ isDraft: false, statusCheckRollup: [], ...pr },
+    }));
+    const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, repos: [{ nameWithOwner: 'acme/web', description: null }], pullRequests });
+    const openIt = (wait: () => Promise<unknown> = () => Promise.reject(new Error('waited'))) =>
+      openCrewPullRequest(crew, { gh: github.gh, repo: 'acme/web', title: 'Add a footer', body: 'Its branches', wait });
+    return { crew, github, openIt };
+  }
+  const tipOf = (crew: CrewBranch) => git(crew.repoRoot, 'rev-parse', crew.branch);
+  const fromFork = { isCrossRepository: true, headRepositoryOwner: { login: 'stranger' } };
+
+  it('is the one open already of the crew branch, as a daemon that stopped before saving it finds it again', async () => {
+    const { github, openIt } = await crewOnGitHub();
+    const url = await openIt();
+    expect(await openIt()).toBe(url);
     expect(github.state().pullRequests).toHaveLength(1);
+  });
+
+  it("is never a fork's of the same branch name, even at the same commit: the crew opens its own, and finds that again", async () => {
+    const { github, openIt } = await crewOnGitHub((crew) => [{ ...fromFork, headRefOid: tipOf(crew) }, { ...fromFork, headRefOid: 'b'.repeat(40) }]);
+    const url = await openIt();
+    expect(url).toBe('https://github.com/acme/web/pull/42');
+    expect(github.state().pullRequests.find((pr) => pr.number === 42)).toMatchObject({ isDraft: true, author: 'octocat' });
+    expect(await openIt()).toBe(url);
+    expect(github.state().pullRequests).toHaveLength(3);
+  });
+
+  it("is the repo's own open one once GitHub shows the push on it, looked at again until then", async () => {
+    const { crew, github, openIt } = await crewOnGitHub(() => [{ headRefOid: 'b'.repeat(40) }]);
+    let waits = 0;
+    const url = await openIt(async () => {
+      waits += 1;
+      const state = github.state();
+      if (waits === 2) github.setState({ ...state, pullRequests: state.pullRequests.map((pr) => ({ ...pr, headRefOid: tipOf(crew) })) });
+    });
+    expect(url).toBe('https://github.com/acme/web/pull/40');
+    expect(waits).toBe(2);
+    expect(github.state().pullRequests).toHaveLength(1);
+  });
+
+  it("is never the repo's own that stays at another commit than the one pushed: that is said, with its URL", async () => {
+    const { github, openIt } = await crewOnGitHub(() => [{ headRefOid: 'b'.repeat(40) }]);
+    const opening = openIt(() => Promise.resolve());
+    await expect(opening).rejects.toBeInstanceOf(PullRequestAtAnotherCommit);
+    await expect(opening).rejects.toMatchObject({ url: 'https://github.com/acme/web/pull/40' });
+    expect(github.state().pullRequests).toHaveLength(1);
+  });
+
+  it('is not opened when GitHub can’t be asked for one open already', async () => {
+    const { github, openIt } = await crewOnGitHub();
+    github.setState({ ...github.state(), rateLimited: true });
+    await expect(openIt()).rejects.toThrow(/rate limit/i);
+    expect(github.state().pullRequests).toHaveLength(0);
+    expect(github.calls().map((call) => call.args.slice(0, 2).join(' '))).toEqual(['pr list']);
+  });
+
+  it('says why its branch could not be read, or that there is none', async () => {
+    const { crew } = await crewOnGitHub();
+    const opening = (of: CrewBranch) => openCrewPullRequest(of, { gh: 'no-gh', title: 'Add a footer', body: '' });
+    await expect(opening({ ...crew, branch: 'gone' })).rejects.toThrow('could not push gone: there is no such branch');
+    const gone = opening({ ...crew, worktree: join(crew.worktree, 'gone') });
+    await expect(gone).rejects.toThrow(/^could not push /);
+    await expect(gone).rejects.not.toThrow(/no such branch/);
+  });
+
+  it('is a new one when the one before it was closed', async () => {
+    const { openIt } = await crewOnGitHub((crew) => [{ state: 'CLOSED', headRefOid: tipOf(crew) }]);
+    expect(await openIt()).toBe('https://github.com/acme/web/pull/41');
   });
 });
 

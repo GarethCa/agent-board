@@ -1,6 +1,6 @@
 // The view-only fallback by itself, where the daemon's tests can't reach: the clock jumping, screenshots slower than a
 // tile's going and coming back, and what an earlier daemon left behind.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -90,6 +90,7 @@ describe('the view-only fallback', () => {
     await sleep(50);
     finish[1]?.();
     await expect.poll(() => existsSync(still) && readFileSync(still, 'utf8')).toBe('take 2');
+    expect(statSync(still).mode & 0o777).toBe(0o600);
   });
 
   it('clears away the screenshots an earlier daemon left', () => {

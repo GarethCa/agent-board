@@ -1,12 +1,13 @@
 import { useContext, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Check, Eye, GitMerge, Play, UserRound } from 'lucide-react';
-import { HUDDLE_WATCH_EVERY_MINUTES, HUDDLE_WATCH_KINDS, type Agent, type HuddleWatch, type HuddleWatchChange, type HuddleWatchEvery, type HuddleWatchKind } from '@agent-board/daemon/protocol';
+import { Check, Eye, GitMerge, Play, RotateCw, UserRound } from 'lucide-react';
+import { HUDDLE_WATCH_EVERY_MINUTES, HUDDLE_WATCH_KINDS, type Agent, type HuddleWatch, type HuddleWatchChange, type HuddleWatchEvery, type KeptReviewRound } from '@agent-board/daemon/protocol';
 import { AnchoredPopover, Button, Popover, Segmented, Switch, type Measured } from '../ui';
 import { TileActionsContext } from './tile';
 import { TileButton } from './tile-parts';
-import { focusBackOnClose, LABELLED_WATCHES, WATCH_ROWS, type WatchIcon } from './huddle-watch-view';
+import { focusBackOnClose, LABELLED_WATCHES, roundWords, WATCH_ROWS, type WatchIcon } from './huddle-watch-view';
 
-const WATCH_KIND_ICONS: Record<HuddleWatchKind, ReactNode> = {
+const WATCH_KIND_ICONS: Record<WatchIcon['kind'], ReactNode> = {
+  rounds: <RotateCw aria-hidden />,
   reviews: <UserRound aria-hidden />,
   approvals: <Check aria-hidden />,
   merge: <GitMerge aria-hidden />,
@@ -37,6 +38,8 @@ interface WatchesMenuProps {
   /** What it calls the huddle: its issue's short id, else its title. */
   name: string;
   watch: HuddleWatch;
+  /** The review rounds of its branch, the first first. */
+  rounds?: readonly KeptReviewRound[] | undefined;
   onChange(change: HuddleWatchChange): void;
   onRead(): void;
   /** Its eye's class, as the tile's corner sorts its buttons. */
@@ -46,10 +49,10 @@ interface WatchesMenuProps {
 const anyOn = (watch: HuddleWatch) => HUDDLE_WATCH_KINDS.some((kind) => watch.settings[kind].tile || watch.settings[kind].chat);
 
 /** The eye on a huddle's own board, beside its breadcrumb: its chat's Watches menu, changed and read through the tile's actions. */
-export function HuddleWatchesMenu({ chat, name, className }: { chat: Agent; name: string; className?: string }) {
+export function HuddleWatchesMenu({ chat, rounds, name, className }: { chat: Agent; rounds: readonly KeptReviewRound[]; name: string; className?: string }) {
   const { setWatches, readWatches } = useContext(TileActionsContext);
   if (chat.watch === undefined) return null;
-  return <WatchesMenu name={name} watch={chat.watch} className={className} onChange={(change) => setWatches(chat.sessionId, change)} onRead={() => readWatches(chat.sessionId)} />;
+  return <WatchesMenu name={name} watch={chat.watch} rounds={rounds} className={className} onChange={(change) => setWatches(chat.sessionId, change)} onRead={() => readWatches(chat.sessionId)} />;
 }
 
 /**
@@ -59,12 +62,14 @@ export function HuddleWatchesMenu({ chat, name, className }: { chat: Agent; name
  */
 export function HuddleWatchesPopover({
   chat,
+  rounds,
   name,
   open,
   onOpenChange,
   at,
 }: {
   chat: Agent;
+  rounds: readonly KeptReviewRound[];
   name: string;
   open: boolean;
   onOpenChange(open: boolean): void;
@@ -102,7 +107,7 @@ export function HuddleWatchesPopover({
             }
       }
     >
-      <WatchesSheet name={name} watch={chat.watch} onChange={(change) => setWatches(chat.sessionId, change)} onRead={() => readWatches(chat.sessionId)} />
+      <WatchesSheet name={name} watch={chat.watch} rounds={rounds} onChange={(change) => setWatches(chat.sessionId, change)} onRead={() => readWatches(chat.sessionId)} />
     </AnchoredPopover>
   );
 }
@@ -121,7 +126,7 @@ function WatchesMenu(props: WatchesMenuProps) {
  * What the Watches menu shows: each watch with On tile and Tell chat, how often they read, the news not yet read with
  * Read, and what the watches may do. Nothing is on until the user turns it on.
  */
-export function WatchesSheet({ name, watch, onChange, onRead }: WatchesMenuProps) {
+export function WatchesSheet({ name, watch, rounds = [], onChange, onRead }: WatchesMenuProps) {
   // All its unread news, told to its chat or not: Read here clears it all.
   const unread = watch.news;
   const on = anyOn(watch);
@@ -157,6 +162,25 @@ export function WatchesSheet({ name, watch, onChange, onRead }: WatchesMenuProps
           value={String(watch.settings.everyMinutes) as `${HuddleWatchEvery}`}
           onChange={(minutes) => onChange({ everyMinutes: Number(minutes) as HuddleWatchEvery })}
         />
+      </div>
+      <div className="huddle-watches-rounds" role="group" aria-label="Review rounds">
+        <Switch
+          label="Start the next review round on a push"
+          checked={watch.settings.nextRound}
+          data-testid="huddle-next-round"
+          onChange={(event) => onChange({ nextRound: event.currentTarget.checked })}
+        />
+        <span className="huddle-watches-detail">After a review that asked for changes: wakes its reviewer, or starts a new one</span>
+        {rounds.length > 0 && (
+          <ul data-testid="huddle-rounds">
+            {rounds.map((each, index) => (
+              <li key={index}>
+                Round {each.round}: {roundWords(each)} <span className="huddle-watches-detail">{each.reviewer}, {each.head.slice(0, 7)}</span>
+                {each.failedBecause !== null && <span className="huddle-watches-detail">: {each.failedBecause}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       {watch.problem !== null && (
         <p className="huddle-watches-problem" role="status">

@@ -179,7 +179,7 @@ function SessionWindowShown({ content, title, placement, onClose, onDelete, onMi
       </WindowHead>
       <div className="session-window-view">
         <ShownWindowCloseProvider value={closeOnBoard}>
-          <SessionBody content={content} detailsCollapsed={detailsCollapsed} onDetailsCollapsed={setDetailsCollapsed} notice={notice} onAttachState={setAttach} shelves={false} />
+          <SessionBody content={content} widthPlace="fullScreen" detailsCollapsed={detailsCollapsed} onDetailsCollapsed={setDetailsCollapsed} notice={notice} onAttachState={setAttach} shelves={false} />
         </ShownWindowCloseProvider>
       </div>
     </div>

@@ -5,6 +5,8 @@ import type { Surface } from '@agent-board/daemon/window-layout';
 import type { AgentBoardApi, BoardAgentAction } from '../../../preload/api';
 import { whiteboardTab } from '../board/agent-popup';
 import type { TileActions } from '../board/tile';
+import { turnOnSimulator } from '../board/items/use-simulators';
+import { surfaceOfPage } from '../review/open-review-page';
 import { documentSurfaceOf, gateSurfaceOf, planSurfaceOf, pullRequestSurfaceOf } from '../session/tabs';
 
 /** The rows of an agent's menu a popped-out window leaves out: it is open already, out of the board. */
@@ -66,11 +68,18 @@ export function popOutActions(base: TileActions, { api, sessionId: own, requestT
       requestTab(agent.sessionId, gateSurfaceOf(agent.sessionId));
     },
     openPlan: (agent) => requestTab(agent.sessionId, planSurfaceOf(agent.sessionId)),
+    openSimulator: (agent, device) =>
+      turnOnSimulator(device, { on: () => requestTab(agent.sessionId, { kind: 'simulator', udid: device.udid }), failed: report(`boot ${device.name}`) }),
+    showItem: (id) => void api.windows.requestBoard({ kind: 'item', id }).catch(report('show it on the board')),
     openDoc: (agent, document) => requestTab(agent.sessionId, documentSurfaceOf(document)),
     openPullRequest(agent, pr) {
       const surface = pullRequestSurfaceOf(pr);
       if (surface === undefined) void api.trackers.openLink(pr.url).catch(report('open the link'));
       else requestTab(agent.sessionId, surface);
+    },
+    openReviewPage(agent, page) {
+      const surface = surfaceOfPage(page);
+      if (surface !== undefined) requestTab(agent.sessionId, surface);
     },
     // Another agent's window, from a tab's or the huddle board's: brought forward if it is out, else popped out.
     openAgent: (agent) => void api.windows.popOut({ kind: 'session', id: agent.sessionId, title: agent.name }).catch(report('open its window')),

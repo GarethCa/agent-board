@@ -1,6 +1,6 @@
 import { findPushedPullRequests, listPullRequests, pullRequestKey, pullRequestOfUrl, viewPullRequest, type GhOptions, type PullRequest } from '@agent-board/tracker';
 import type { AgentPullRequests, WatchedAgent } from './pull-requests.ts';
-import { pushTargets } from './push-targets.ts';
+import { pushedOwners, pushTargets } from './push-targets.ts';
 
 /** How long a commit's search is trusted when it found no open pull request. */
 const SEARCH_RETRY_MS = 10 * 60_000;
@@ -17,7 +17,8 @@ const MAX_RECORDED = 10;
  * those found is asked about by its number, one gh call each (at most `MAX_RECORDED`), so its sidebar shows its state.
  * One last seen merged or closed is not asked about again until it is recorded again (a new `recordedAt`). One gh
  * can't read (a lapsed SAML session, no access, a rate limit) keeps what was last seen of it, logged once: it never
- * stops the agent's own pull requests being read.
+ * stops the agent's own pull requests being read. One from a fork is told apart as a stranger's (`strangers`) unless the
+ * agent recorded it, or pushed to that fork, which is read from git only when there is one.
  */
 export function createPullRequestLookup(
   options: GhOptions & { retryMs?: number; now?: () => number; log?: (message: string) => void },
@@ -81,8 +82,20 @@ export function createPullRequestLookup(
       return last;
     }
   };
+  /** `found`, with those of its pull requests that are a stranger's named. */
+  const withStrangers = async (agent: WatchedAgent, found: AgentPullRequests): Promise<AgentPullRequests> => {
+    const recorded = new Set((agent.recorded ?? []).map(pullRequestKey));
+    const forks = [...found.own, ...found.pushed].filter((pr) => {
+      const ref = pullRequestOfUrl(pr.url);
+      return pr.forkOwner !== undefined && (ref === undefined || !recorded.has(pullRequestKey(ref)));
+    });
+    if (forks.length === 0) return found;
+    const owners = await pushedOwners(agent.worktree, agent.branch);
+    const strangers = forks.filter((pr) => !owners.has(pr.forkOwner!.toLowerCase())).map((pr) => pr.url);
+    return strangers.length === 0 ? found : { ...found, strangers };
+  };
   return async (agent) => {
-    const found = await branchLookup(agent);
+    const found = await withStrangers(agent, await branchLookup(agent));
     const known = new Set([...found.own, ...found.pushed].flatMap((pr) => {
       const ref = pullRequestOfUrl(pr.url);
       return ref === undefined ? [] : [pullRequestKey(ref)];

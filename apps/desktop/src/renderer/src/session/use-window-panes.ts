@@ -19,11 +19,16 @@ import {
   type WindowLayout,
 } from '@agent-board/daemon/window-layout';
 import { errorMessage } from '../../../shared/errors';
+import { hasPage } from '../review/review-page';
+import { useAllReviewPages } from '../review/ReviewPagesProvider';
+import { useSimulatorsAway } from '../board/items/simulators-on-board';
+import { useSimulators } from '../board/items/use-simulators';
+import { rowDigitTabs } from '../board/popup-tab-row';
 import { bySession, nearestInDirection, paneGeometry, type Direction, type Rect } from './pane-geometry';
 import { arrivalPlacement, expectArrival, noteDepartures, settleArrival } from './placements';
 import { dropKey, dropMove, type TabDrag, type TabMove } from './shell-moves';
-import { placeBeside, placeBesideOf, sideOf } from './open-beside';
-import { noRoomToSplit, restingRatio } from './split-room';
+import { placeRequest, splitBeside } from './open-beside';
+import { noRoomToSplit } from './split-room';
 import { chosenFontSize, DEFAULT_FONT_SIZE } from './terminal-size';
 import { useTabRequest, type TabRequest } from './tab-request';
 import {
@@ -101,6 +106,8 @@ export interface WindowPanesControl {
   sessionChoices: WindowSurface[];
   /** Shows another session as a tab of the pane. */
   showSession(paneId: string, surface: Surface): void;
+  /** Puts the surface back as a tab of the pane with the window's own, ending a split it was alone in, and shows it. */
+  unsplit(surface: Surface): void;
   /**
    * Shows the surface, with the keyboard: where its tab is, or, for anything but its own session or a shell tab of its
    * own not open here (a pull request, a web page, another session, a doc…), in a new tab of the pane (else the focused one).
@@ -142,7 +149,7 @@ export interface WindowPanesControl {
   /** Lands a dragged tab or pane at `placement`: moved within the window, or into it from another, in any OS window. */
   drop(drag: TabDrag, placement: Placement): void;
   /** What one of the window's tabs drags as. */
-  dragOf(surface: WindowSurface): TabDrag;
+  dragOf(surface: WindowSurface): TabDrag | undefined;
   /** Takes in a tab as a call returned it. */
   apply(shell: Shell): void;
   /** How each shell tab's shells are doing, by surface key: the worst of them. */
@@ -182,8 +189,10 @@ function sessionsOf(surface: WindowSurface): string[] {
     case 'plan':
     case 'todo':
     case 'review':
+    case 'review-page':
     case 'doc':
     case 'document':
+    case 'simulator':
       return [];
     default: {
       const unknown: never = surface;
@@ -199,6 +208,9 @@ function sessionsOf(surface: WindowSurface): string[] {
 type Stored = { key: string; layout: WindowLayout | null; unread?: string };
 
 
+/** A tab asked for, and whether it was before the window opened. */
+type WindowTabRequest = TabRequest & { opening: boolean };
+
 /**
  * The panes of an agent's or a shell tile's session window, or a tab window's (slice 4):
  * each pane has its own strip of tabs, and the window keeps how they are laid out with the daemon, so it outlives a
@@ -207,13 +219,21 @@ type Stored = { key: string; layout: WindowLayout | null; unread?: string };
  * out as panes by the daemon as the window reads its layout (`shell.unsplitTabs`). Tabs gone elsewhere leave their
  * pane (which closes when empty), and tabs arriving go where they were dropped, else where they last were here, else
  * the focused pane. Nothing is kept until the layout and every tab and session it might hold have been read.
+ * While its agent waits on the user (`waiting`), a review that opens by itself goes behind what the window shows.
  * Undefined for a window with no owner, or a shell tile not listed yet.
  */
 export function useWindowPanes(
   owner: TabOwner | undefined,
-  options: { onProblem(problem: string | undefined): void; moves: ((move: TabMove) => void) | undefined },
+  options: {
+    onProblem(problem: string | undefined): void;
+    moves: ((move: TabMove) => void) | undefined;
+    /** Whether a pop-up's row has the tabs, in place of the panes' own strips where it can. */
+    inRow?: boolean;
+    /** Whether the window's agent waits on the user. */
+    waiting: boolean;
+  },
 ): WindowPanesControl | undefined {
-  const { onProblem, moves } = options;
+  const { onProblem, moves, inRow = false, waiting } = options;
   const named = owner === undefined ? undefined : windowOwner(owner);
   /** Whose shells the window's are: none in a tab window. */
   const shellsOf = owner === undefined ? undefined : shellOwner(owner);
@@ -227,12 +247,12 @@ export function useWindowPanes(
   const [focused, setFocused] = useState<Record<string, string>>({});
   const [closingKey, setClosingKey] = useState<string>();
   /** A tab asked for (a row of the tile's shells chip) before the layout it is in was read. */
-  const [requested, setRequested] = useState<TabRequest>();
+  const [requested, setRequested] = useState<readonly WindowTabRequest[]>([]);
   /** The layout last taken, for the window `key` names. */
   const committed = useRef<{ key: string; layout: WindowLayout | null }>(undefined);
   /** The layout as drawn, or as changed since: what a change, even one made as a call answers later, starts from. */
   const working = useRef<WindowLayout>(undefined);
-  const openRef = useRef<(request: TabRequest) => void>(undefined);
+  const openRef = useRef<(request: WindowTabRequest) => void>(undefined);
   /** Changes asked for before the layout was read (⌘D as the window opens), made once it is. */
   const early = useRef<((current: WindowLayout) => WindowLayout | null)[]>([]);
 
@@ -293,18 +313,23 @@ export function useWindowPanes(
 
   const owned = shells?.filter((shell) => shellsOf !== undefined && isOwnedBy(shell, shellsOf)) ?? [];
   const read = named !== undefined && stored !== undefined && stored.key === key && shells !== undefined && agents !== undefined;
-  const shownBefore = read && stored.layout !== null ? windowPanes(stored.layout).flatMap((pane) => pane.tabs) : [];
+  const reviewPages = useAllReviewPages();
+  const simulators = useSimulators();
+  const onBoard = useSimulatorsAway(owner?.kind === 'agent' ? owner.agent.sessionId : undefined).map((each) => each.udid);
+  /** The tabs of a layout still there to show: a review page's goes once its agent clears the page. */
+  const tabsOf = (from: WindowLayout) => windowPanes(from).flatMap((pane) => pane.tabs.filter((tab) => tab.kind !== 'review-page' || hasPage(reviewPages, tab)));
+  const shownBefore = read && stored.layout !== null ? tabsOf(stored.layout) : [];
   /** A tab window with no tab left to show: it goes, and nothing of it is laid out or kept. */
-  const empty = owner?.kind === 'tabs' && (!read || windowSurfaces(owner, [], shownBefore, { agents: agents ?? [], tiles: shells ?? [] }).length === 0);
+  const empty = owner?.kind === 'tabs' && (!read || windowSurfaces(owner, [], shownBefore, { agents: agents ?? [], tiles: shells ?? [], simulators, onBoard }).length === 0);
   // Laid out from the lists only once they are all read: a layout settled against half a list would lose what it holds.
   const loaded = read && !empty;
   /** Whether what the window lays out may be kept: not while the layout the daemon has couldn't be read. */
   const keeps = loaded && stored.unread === undefined;
   const saved = loaded ? stored.layout : null;
-  const shown = saved === null ? [] : windowPanes(saved).flatMap((pane) => pane.tabs);
+  const shown = saved === null ? [] : tabsOf(saved);
   const watchingNow = surfaceAgentIds(owner, shown).join('\n');
   useEffect(() => setWatching(watchingNow === '' ? [] : watchingNow.split('\n')), [watchingNow]);
-  const surfaces = owner === undefined ? [] : windowSurfaces(owner, owned, shown, { agents: agents ?? [], tiles: shells ?? [] });
+  const surfaces = owner === undefined ? [] : windowSurfaces(owner, owned, shown, { agents: agents ?? [], tiles: shells ?? [], simulators, onBoard });
   const shellsById = new Map(owned.map((shell) => [shell.id, shell]));
   const layout = loaded
     ? reconcileWindow(
@@ -362,12 +387,23 @@ export function useWindowPanes(
     if (next !== committed.current?.layout) commit(next);
   });
 
-  // A row of the tile's shells chip asks for its tab, shown once the layout it is in is read.
-  useTabRequest(named?.id, setRequested);
+  // A row of the tile's shells chip asks for its tab, shown once the layout it is in is read. One each render, so each
+  // is placed in the layout the one before it left.
+  const opened = useRef(false);
+  useTabRequest(named?.id, (asked) => {
+    const opening = !opened.current;
+    setRequested((queued) => [...queued, ...asked.map((request) => ({ ...request, opening }))]);
+  });
+  // After the effect above has taken those asked for before the window opened.
   useEffect(() => {
-    if (!loaded || requested === undefined) return;
-    setRequested(undefined);
-    openRef.current?.(requested);
+    opened.current = true;
+  }, []);
+  useEffect(() => {
+    const [next] = requested;
+    if (!loaded || next === undefined) return;
+    // Off the list as it is by then: another may have been added since this render.
+    setRequested((queued) => queued.slice(1));
+    openRef.current?.(next);
   }, [loaded, requested]);
 
   if (owner === undefined || named === undefined || empty) return undefined;
@@ -453,6 +489,24 @@ export function useWindowPanes(
     const worst = worstState(shellStates.filter((shell) => shell.tab === tab.id).map((shell) => shell.state));
     if (worst !== undefined) dots.set(tabKey(tab.id), worst);
   }
+  /** The pane `surface` goes beside (the one holding `besideOf`, else the focused one), and how that pane is split for it. */
+  const roomBeside = (surface: Surface, besideOf: Surface | undefined) => {
+    const from = (besideOf === undefined ? undefined : paneOf(surfaceKey(besideOf))?.id) ?? focusedPane.id;
+    // The focused pane's width, from what it shows: a single pane draws no box of its own.
+    const box = document.querySelector(`[data-testid="session-tab-view"][data-pane="${CSS.escape(from)}"]:not([hidden])`)?.getBoundingClientRect();
+    return { from, ...splitBeside(surface, box?.width ?? 0, chosenFontSize() ?? DEFAULT_FONT_SIZE) };
+  };
+  /** Places a tab asked for in the layout, and moves the keyboard to it unless the app opened it behind what is shown. */
+  const place = (request: WindowTabRequest) => {
+    const { from, edge, ratioOf } = roomBeside(request.surface, request.besideOf);
+    let pane: string | undefined;
+    change((current) => {
+      const placed = placeRequest(current, request, { paneId: from, newId, ratioOf, edge, waiting, opening: request.opening });
+      pane = placed.focused;
+      return placed.layout;
+    });
+    if (pane !== undefined) setFocusedPaneId(pane);
+  };
   const toasts = useToast();
   const closeWindow = useShownWindowClose();
   /**
@@ -559,28 +613,17 @@ export function useWindowPanes(
         if (folder !== undefined) showNew(await window.agentBoard.shells.createTab(shellsOf, { cwd: folder }), { pane });
       }),
     scripts: () => (shellsOf === undefined ? Promise.resolve({ runner: 'npm', scripts: [] }) : window.agentBoard.shells.scripts(shellsOf)),
-    sessionChoices: sessionChoices(owner, shown, { agents: agents ?? [], tiles: shells ?? [] }),
+    sessionChoices: sessionChoices(owner, shown, { agents: agents ?? [], tiles: shells ?? [], simulators, onBoard }),
     showSession: (paneId, surface) => placeAndShow(surface, { pane: paneId }),
+    unsplit: (surface) => placeAndShow(surface, { pane: paneOf(OWN_SURFACE)?.id ?? focusedPane.id }),
     open(surface, paneId) {
       const openKey = surfaceKey(surface);
       if (paneOf(openKey) !== undefined) select(openKey);
       else if (surface.kind !== 'own' && surface.kind !== 'shell') placeAndShow(surface, { pane: paneOrFocused(paneId) });
     },
     openBeside(surface, besideOf) {
-      const besideKey = surfaceKey(surface);
       const own = surface.kind === 'session' && owner.kind === 'agent' && surface.target.kind === 'agent' && surface.target.id === owner.agent.sessionId;
-      if (own || surface.kind === 'own' || (surface.kind === 'shell' && paneOf(besideKey) === undefined)) {
-        control.open(own ? { kind: 'own' } : surface);
-        return;
-      }
-      const from = (besideOf === undefined ? undefined : paneOf(surfaceKey(besideOf))?.id) ?? focusedPane.id;
-      // The focused pane's width, from what it shows: a single pane draws no box of its own.
-      const box = document.querySelector(`[data-testid="session-tab-view"][data-pane="${CSS.escape(from)}"]:not([hidden])`)?.getBoundingClientRect();
-      const fontSize = chosenFontSize() ?? DEFAULT_FONT_SIZE;
-      const ratioOf = (first: Surface, second: Surface) =>
-        box === undefined || box.width === 0 ? 0.5 : restingRatio({ width: box.width, fontSize, first: sideOf(first), second: sideOf(second) });
-      const next = change((current) => (besideOf === undefined ? placeBeside(current, surface, from, newId, ratioOf) : placeBesideOf(current, besideOf, surface, from, newId, ratioOf)));
-      setFocusedPaneId(paneOfSurface(next, besideKey)?.id ?? from);
+      place({ surface: own ? { kind: 'own' } : surface, beside: true, ...(besideOf === undefined ? {} : { besideOf }), opening: false });
     },
     openWeb(url, paneId) {
       const open = surfaces.find((surface) => surface.kind === 'web' && surface.web.url === url && surface.web.private !== true);
@@ -617,7 +660,8 @@ export function useWindowPanes(
       if (move.kind !== 'surface') expectArrival(move.kind === 'pane' ? move.sessionId : move.shellId, shellsOf!, placement);
       moves!(move);
     },
-    dragOf: (surface) => surfaceDrag(surface.surface, named, { alone: tabs.length === 1, canMove: moves !== undefined }),
+    // A simulator drags onto the board, from an agent's window and until it is there.
+    dragOf: (surface) => (surface.kind === 'simulator' && (owner.kind !== 'agent' || surface.away || moves === undefined) ? undefined : surfaceDrag(surface.surface, named, { alone: tabs.length === 1, canMove: moves !== undefined })),
     apply,
     dots,
     onKeyDown(event) {
@@ -644,7 +688,11 @@ export function useWindowPanes(
       return true;
     },
   };
-  openRef.current = (request) => (request.beside ? control.openBeside(request.surface, request.besideOf) : control.open(request.surface));
+  openRef.current = (request) => {
+    // A request that names a session may name the window's own, which `openBeside` shows as its own tab.
+    if (request.beside && request.besideOf === undefined) control.openBeside(request.surface);
+    else place(request);
+  };
 
   /** Does what one of the window's own keys asks, of `pane`. */
   function act(pressed: WindowPaneKey, pane: PaneView) {
@@ -653,7 +701,7 @@ export function useWindowPanes(
     else if (pressed.kind === 'close') close(pane.active.key);
     else if (pressed.kind === 'split') split(pressed.direction, pane.id);
     else {
-      const surface = tabAtDigit(pane.surfaces, pressed.digit);
+      const surface = tabAtDigit(inRow ? rowDigitTabs(panes, pane, OWN_SURFACE) : pane.surfaces, pressed.digit);
       if (surface !== undefined) select(surface.key);
     }
   }

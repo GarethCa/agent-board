@@ -26,17 +26,20 @@ export const restartsInPlace = (agent: Pick<Agent, 'reviewOf' | 'shellHarness'>)
 
 /**
  * Whether the agent ended on its own or was stopped (not by a restart, nor paused: both of those are asleep): Wake
- * restarts it in its worktree, carrying on its conversation. Not a reviewer, whose round ended with it.
+ * restarts it in its worktree, carrying on its conversation. Not a reviewer, whose round ended with it, nor one whose
+ * worktree was cleaned up: it has nowhere to start.
  */
-export const canRestart = (agent: Pick<Agent, 'endedAt' | 'state' | 'reviewOf' | 'shellHarness'>): boolean => agent.endedAt !== null && !asleep(agent) && restartsInPlace(agent);
+export const canRestart = (agent: Pick<Agent, 'endedAt' | 'state' | 'reviewOf' | 'shellHarness' | 'cleanedUp'>): boolean =>
+  agent.endedAt !== null && agent.state !== 'starting' && agent.cleanedUp === undefined && !asleep(agent) && restartsInPlace(agent);
 
 /**
  * Whether its clock wakes the agent by itself at its next time: its clock is on and has one, and it waits at its prompt
  * for it, is paused (its clock hibernates it between runs), or has ended (a run starts it again). Such an agent draws as
- * Scheduled, with Wake now on hover. Not one a restart stopped, which asks to be woken.
+ * Scheduled, with Wake now on hover. Not one a restart stopped, which asks to be woken, nor one already starting.
  */
 export function clockWakes(agent: Pick<Agent, 'endedAt' | 'state'> & Partial<Pick<Agent, 'schedule' | 'reviewOf' | 'shellHarness'>>): boolean {
-  if (agent.schedule?.enabled !== true || agent.schedule.nextRunAt === null || agent.state === 'stopped-by-restart') return false;
+  if (agent.schedule?.enabled !== true || agent.schedule.nextRunAt === null) return false;
+  if (agent.state === 'stopped-by-restart' || agent.state === 'starting') return false;
   if (agent.state === 'scheduled' || agent.state === 'hibernated') return true;
   // Ended, as Wake would restart it: not a reviewer whose round ended, nor a harness in its shell.
   return agent.endedAt !== null && (agent.reviewOf ?? null) === null && (agent.shellHarness ?? null) === null;
@@ -45,9 +48,9 @@ export function clockWakes(agent: Pick<Agent, 'endedAt' | 'state'> & Partial<Pic
 /** How an ended agent that isn't asleep ended: exited on an error (the daemon's `failed`), else done. */
 export type EndedAs = 'done' | 'exited';
 
-/** How the agent ended, or undefined while it is live or asleep (paused, or stopped by a restart). */
+/** How the agent ended, or undefined while it is live, asleep (paused, or stopped by a restart) or starting again. */
 export function endedAs(agent: Pick<Agent, 'endedAt' | 'state'>): EndedAs | undefined {
-  if (agent.endedAt === null || asleep(agent)) return undefined;
+  if (agent.endedAt === null || agent.state === 'starting' || asleep(agent)) return undefined;
   return agent.state === 'failed' ? 'exited' : 'done';
 }
 
@@ -66,7 +69,7 @@ export function exitedLine(agent: Pick<Agent, 'endedAt' | 'state' | 'exitCode'>)
  */
 export type WakeAct = 'resume' | 'restart' | 'run-now';
 
-export function wakeAct(agent: Pick<Agent, 'endedAt' | 'state' | 'reviewOf' | 'shellHarness' | 'schedule'>): WakeAct | undefined {
+export function wakeAct(agent: Pick<Agent, 'endedAt' | 'state' | 'reviewOf' | 'shellHarness' | 'schedule' | 'cleanedUp'>): WakeAct | undefined {
   // Its clock first: one that wakes it anyway (between runs it hibernates it) runs it now, and keeps its next time.
   if (clockWakes(agent)) return 'run-now';
   if (asleep(agent)) return 'resume';
@@ -115,7 +118,7 @@ export function wakeLabel(act: WakeAct): { label: string; hint: string } {
  * it is mid-turn or waiting on you. Neither for an ended agent, whose Wake restarts it (`wakeAct`).
  */
 export function pauseControl(
-  agent: Pick<Agent, 'endedAt' | 'state' | 'ask' | 'removeAsk' | 'plan' | 'permissions'>,
+  agent: Pick<Agent, 'endedAt' | 'state' | 'ask' | 'removeAsk' | 'plan' | 'permissions' | 'commands'>,
 ): { action: 'pause' | 'wake'; enabled: boolean; hint: string } | undefined {
   if (asleep(agent)) return { action: 'wake', enabled: true, hint: WAKE_HINT };
   if (agent.endedAt !== null) return undefined;

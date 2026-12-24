@@ -71,7 +71,7 @@ describe('activityText', () => {
     expect(activityText(line({ action: 'set-role', outcome: 'refused', targetName: null }))).toBe('tried to set a default role');
   });
 
-  it('says what the user let a crew do at its Your OK, or at an input it waited for', () => {
+  it('says what the user let a crew do at its Your approval, or at an input it waited for', () => {
     expect(activityText(line({ action: 'crew-go-on', targetName: 'Build' }))).toBe('let the crew Build go on');
     expect(activityText(line({ action: 'crew-send-back', targetName: 'Build' }))).toBe('sent back the work of the crew Build');
     expect(activityText(line({ action: 'crew-go-on-without', targetName: 'Build' }))).toBe('let the crew Build go on without what was missing');

@@ -43,7 +43,7 @@ const NO_DISMISS: Partial<Record<NeedsYouRowKind, string>> = {
   permission: 'a prompt: Deny it',
   plan: 'a plan: Reject it',
   steps: 'steps: answer them',
-  todo: 'your OK: answer it',
+  todo: 'your approval: answer it',
   accept: 'changes: Open to close them',
 };
 

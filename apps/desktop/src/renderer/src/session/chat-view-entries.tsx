@@ -4,7 +4,7 @@ import type { ChatHead } from './ChatControls';
 import { setIncludeAgents, useHasAgentMessages, useIncludeAgents } from './chat-filter';
 import { CHAT_LOOKS } from './chat-looks';
 import { CHAT_STYLES, setChatStyle, useChatStyle } from './chat-style';
-import { CHAT_WIDTH_FULL, CHAT_WIDTH_NARROW, CHAT_WIDTH_STEP, chatWidthText, endChatWidthPreview, previewChatWidth, setChatWidth, shownChatWidth, useChatWidths } from './chat-width';
+import { CHAT_WIDTH_FULL, CHAT_WIDTH_NARROW, CHAT_WIDTH_STEP, chatWidthText, endChatWidthPreview, previewChatWidth, setChatWidth, useShownChatWidth, WIDTH_PLACE_LABELS } from './chat-width';
 import { CHAT_THEME_LABELS, CHAT_THEMES, setChatTheme, useChatTheme } from './chat-theme';
 
 /**
@@ -14,7 +14,8 @@ import { CHAT_THEME_LABELS, CHAT_THEMES, setChatTheme, useChatTheme } from './ch
 export function useChatViewEntries(chat: ChatHead | undefined): MenuEntry[] {
   const style = useChatStyle();
   const theme = useChatTheme();
-  const widths = useChatWidths();
+  const widthPlace = chat?.widthPlace ?? 'fullScreen';
+  const width = useShownChatWidth(style, widthPlace);
   const include = useIncludeAgents(chat?.sessionId ?? '');
   const held = useHasAgentMessages(chat?.sessionId ?? '');
   if (chat === undefined) return [];
@@ -32,15 +33,15 @@ export function useChatViewEntries(chat: ChatHead | undefined): MenuEntry[] {
               { heading: 'Look' },
               ...CHAT_STYLES.map((each) => ({ label: CHAT_LOOKS[each].name, checked: each === style, onSelect: () => setChatStyle(each) })),
               {
-                label: `${CHAT_LOOKS[style].name} width`,
-                value: shownChatWidth(style, widths),
+                label: WIDTH_PLACE_LABELS[widthPlace],
+                value: width,
                 min: CHAT_WIDTH_NARROW,
                 max: CHAT_WIDTH_FULL,
                 step: CHAT_WIDTH_STEP,
                 format: chatWidthText,
-                onChange: (width: number) => previewChatWidth(style, width),
-                onCommit: (width: number) => {
-                  setChatWidth(style, width);
+                onChange: (picked: number) => previewChatWidth(style, widthPlace, picked),
+                onCommit: (picked: number) => {
+                  setChatWidth(style, widthPlace, picked);
                   endChatWidthPreview();
                 },
                 onCancel: endChatWidthPreview,

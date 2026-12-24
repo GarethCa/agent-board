@@ -1,6 +1,7 @@
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { FilesBlock } from './FilesBlock';
 import { FindingsBlock } from './FindingsBlock';
 import { QuoteBlock } from './QuoteBlock';
 import { ReviewButton, ReviewButtons } from './ReviewButton';
@@ -31,12 +32,12 @@ describe('ReviewButton', () => {
 
   it('draws each state of a press in its own words', () => {
     expect(draw()).toContain('>Fix it</button>');
-    expect(draw({ kind: 'sent' })).toMatch(/<svg[^]*Sent · waiting/);
-    expect(draw({ kind: 'queued' })).toContain('Queued');
-    expect(draw({ kind: 'replied', ok: true, reply: 'Pushed the fix' })).toMatch(/data-state="ok"[^>]*>✓ Pushed the fix/);
-    expect(draw({ kind: 'replied', ok: false, reply: 'Tests fail' })).toContain('data-state="not-ok"');
+    expect(draw({ kind: 'sent' })).toMatch(/title="Fix it: sent, waiting for the agent"[^]*<svg[^]*Fix it · sent/);
+    expect(draw({ kind: 'queued' })).toContain('Fix it · queued');
+    expect(draw({ kind: 'replied', ok: true, reply: 'Pushed the fix' })).toMatch(/data-state="ok"[^>]*><svg[^>]*circle-check[^]*Pushed the fix/);
+    expect(draw({ kind: 'replied', ok: false, reply: 'Tests fail' })).toMatch(/data-state="not-ok"[^>]*><svg[^>]*circle-alert[^]*Tests fail/);
     expect(draw({ kind: 'no-answer' })).toContain('No answer yet');
-    expect(draw({ kind: 'off', reason: 'it has ended' })).toMatch(/disabled=""[^>]*>Fix it<span[^>]*> · it has ended/);
+    expect(draw({ kind: 'off', reason: 'it has ended' })).toMatch(/disabled="" title="it has ended">Fix it<\/button>/);
   });
 });
 
@@ -45,7 +46,7 @@ describe('ReviewBlocksGallery', () => {
     const { ReviewBlocksGallery } = await import('./ReviewBlocksGallery');
     const html = renderToStaticMarkup(createElement(ReviewBlocksGallery));
     for (const kind of ['markdown', 'findings', 'code', 'files', 'quote', 'draft', 'rounds', 'callout']) expect(html).toContain(`data-kind="${kind}"`);
-    expect(html.match(/class="page-block review-block"/g)).toHaveLength(7);
+    expect(html.match(/class="page-block review-block"/g)).toHaveLength(8);
     for (const state of ['sent', 'queued', 'ok', 'not-ok', 'no-answer', 'off']) expect(html).toContain(`data-state="${state}"`);
     // The page block is drawn without the robot mark: the whole review is the agent's.
     expect(html).not.toContain('agent-shelves-agent-mark');
@@ -78,6 +79,12 @@ describe('what the blocks hand back', () => {
     expect(onJump).toHaveBeenCalledWith('src/billing/charge.ts', 88);
     click(button!);
     expect(onPress).toHaveBeenCalledWith('fix-f1', 'f1', fix);
+  });
+
+  it("jumps to a file from its row in a files list", () => {
+    const onJump = vi.fn();
+    clickables(FilesBlock({ block: { kind: 'files', title: null, icon: null, rows: [{ path: 'src/billing/charge.ts', added: 4, removed: 1, note: null }] }, onJump })).forEach(click);
+    expect(onJump).toHaveBeenCalledWith('src/billing/charge.ts');
   });
 
   it('presses a button at the foot with no finding', () => {

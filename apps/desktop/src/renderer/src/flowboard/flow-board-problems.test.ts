@@ -161,7 +161,7 @@ describe('the one-press fix', () => {
     expect(saveProblem('the flow loops: n-rule → n-rule; every item must end', self)).toMatchObject({ stepId: 'n-rule', text: '“bug” leads back to this step, so they never reach an end.', fix: { answers: ['bug'] } });
   });
 
-  it('uses the Your OK the flow has', () => {
+  it('uses the Your approval the flow has', () => {
     const graph = withNext('n-cap', 'gone');
     graph.nodes.push({ id: 'mine', kind: 'outcome', name: 'Wait for me', outcome: 'hold', config: {} });
     const fixed = joinYourOk(graph, { from: 'n-cap', answers: [null] });

@@ -80,7 +80,7 @@ export function AgentRuleSheet({ flow, step, change, refuse, reads }: SheetProps
             ))}
           </Select>
         </Field>
-        <Field label="Gives up after" hint="then → Your OK">
+        <Field label="Gives up after" hint="then → Your approval">
           <Select size="sm" value={timeout} onChange={(event) => patch({ timeoutSeconds: Number(event.target.value) })}>
             {withOwn(TIMEOUTS, timeout).map((seconds) => (
               <option key={seconds} value={seconds}>

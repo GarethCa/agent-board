@@ -43,6 +43,7 @@ for (const { theme, suffix } of THEMES) {
       `porthole-tile-reviewer-working${suffix}`,
       `porthole-tile-reviewer-long${suffix}`,
       `porthole-tile-reviewer-pair${suffix}`,
+      `porthole-tile-reviewer-long-hover${suffix}`,
       `porthole-tile-captain${suffix}`,
       `porthole-tile-long${suffix}`,
       ...HOVERED.map((state) => `porthole-tile-${state}-hover${suffix}`),
@@ -114,6 +115,16 @@ for (const { theme, suffix } of THEMES) {
         expect(await tile.getByTestId('tile-meta').evaluate(clearOfAction)).toBe(true);
         await expect.soft(tile).toHaveScreenshot(`porthole-tile-${state}-hover${suffix}.png`, SHOT);
       }
+      // A hovered reviewer shows its tray and its mark, the mark clear of the tray, a long name cut short before both.
+      for (const name of ['reviewer-working', 'reviewer-long'] as const) {
+        const tile = window.getByTestId(`porthole-tile-${name}`);
+        await tile.scrollIntoViewIfNeeded();
+        await tile.getByTestId('porthole').hover();
+        await expect(tile.getByTestId('tile-controls')).toHaveCSS('opacity', '1');
+        await expect(tile.getByTestId('tile-reviewer-mark')).toHaveCount(1);
+        await expectControlsClear(tile);
+      }
+      await expect.soft(window.getByTestId('porthole-tile-reviewer-long')).toHaveScreenshot(`porthole-tile-reviewer-long-hover${suffix}.png`, SHOT);
       await window.evaluate(() => {
         localStorage.setItem('agent-board.character-style', 'off');
         location.reload();

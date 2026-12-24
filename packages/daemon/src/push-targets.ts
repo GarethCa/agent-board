@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { runGit } from './git.ts';
+import { gitHubRepoOf } from './zone-sources.ts';
 
 /** Where an agent's work went, besides its own branch: what `findPushedPullRequests` looks up. */
 export interface PushTargets {
@@ -44,24 +45,39 @@ export async function pushTargets(worktree: string, branch: string): Promise<Pus
   ]);
   const upstream = remote.ok && remote.stdout !== '.' && merge.stdout.startsWith('refs/heads/') ? [merge.stdout.slice('refs/heads/'.length)] : [];
   if (!commonDir.ok) return { pushedTo: upstream };
-  const logs = join(resolve(worktree, commonDir.stdout), 'logs', 'refs');
+  const { own, pushes } = await ownPushes(resolve(worktree, commonDir.stdout), branch);
+  const pushedTo = [...new Set([...upstream, ...pushes.map((push) => push.branch)])];
+  return pushes[0] === undefined ? { pushedTo } : { pushedTo, commit: own[pushes[0].newest]! };
+}
+
+/** The GitHub owners, in lower case, of the remotes the agent on `branch` in `worktree` pushed its own commits to, as `pushTargets` tells them. */
+export async function pushedOwners(worktree: string, branch: string): Promise<Set<string>> {
+  const commonDir = await runGit(worktree, ['rev-parse', '--git-common-dir']);
+  if (!commonDir.ok) return new Set();
+  const { pushes } = await ownPushes(resolve(worktree, commonDir.stdout), branch);
+  const urls = await Promise.all([...new Set(pushes.map((push) => push.remote))].map((remote) => runGit(worktree, ['remote', 'get-url', '--push', remote])));
+  return new Set(urls.flatMap((url) => (url.ok ? (gitHubRepoOf(url.stdout)?.split('/').slice(0, 1) ?? []) : [])));
+}
+
+/** The commits made on `branch`, oldest first, and the remote branches they were pushed to, the one holding the newest (its place in `own`) first. */
+async function ownPushes(commonDir: string, branch: string): Promise<{ own: string[]; pushes: { remote: string; branch: string; newest: number }[] }> {
+  const logs = join(commonDir, 'logs', 'refs');
   const made = (await reflog(join(logs, 'heads', branch))).filter(
     (entry) => OWN_COMMIT.test(entry.message) && !FAST_FORWARD.test(entry.message) && entry.sha !== ONTO.exec(entry.message)?.[1],
   );
-  if (made.length === 0) return { pushedTo: upstream };
+  if (made.length === 0) return { own: [], pushes: [] };
   const remotes = await Promise.all((await files(join(logs, 'remotes'))).map(async (file) => ({ file, entries: await reflog(file) })));
   const fetched = new Set(remotes.flatMap(({ entries }) => entries.filter((entry) => entry.message !== PUSHED).map((entry) => entry.sha)));
   const own = made.map((entry) => entry.sha).filter((sha) => !fetched.has(sha));
-  const pushes: { branch: string; newest: number }[] = [];
+  const pushes: { remote: string; branch: string; newest: number }[] = [];
   for (const { file, entries } of remotes) {
     // `<remote>/<branch>`, the branch itself perhaps holding slashes.
-    const pushed = relative(join(logs, 'remotes'), file).split(sep).slice(1).join('/');
+    const [remote = '', ...pushed] = relative(join(logs, 'remotes'), file).split(sep);
     const newest = Math.max(...entries.filter((entry) => entry.message === PUSHED).map((entry) => own.lastIndexOf(entry.sha)));
-    if (newest >= 0) pushes.push({ branch: pushed, newest });
+    if (newest >= 0) pushes.push({ remote, branch: pushed.join('/'), newest });
   }
   pushes.sort((a, b) => b.newest - a.newest);
-  const pushedTo = [...new Set([...upstream, ...pushes.map((push) => push.branch)])];
-  return pushes[0] === undefined ? { pushedTo } : { pushedTo, commit: own[pushes[0].newest]! };
+  return { own, pushes };
 }
 
 /** A reflog's entries, oldest first: the commit each moved the ref to, and why. None when it has none; a line that isn't one is skipped. */

@@ -1,14 +1,15 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
+import { showDoc, type BoardSession } from '../src/board-ops.ts';
 import { documentTitle } from '../src/document-names.ts';
 import { createDocumentHost } from '../src/documents.ts';
 import { migrate } from '../src/migrate.ts';
-import type { Agent, AgentState, DocumentSummary } from '../src/protocol.ts';
+import { MAX_PLAN_LENGTH, MAX_PLAN_TITLE_LENGTH, type Agent, type AgentState, type DocumentSummary } from '../src/protocol.ts';
 import type { RunStart } from '../src/schedules.ts';
 import { createFakeClock } from './fake-clock.ts';
-import { tempDataDir } from './helpers.ts';
+import { namedPipe, tempDataDir } from './helpers.ts';
 
 const START = new Date('2026-10-23T09:00:00.000Z');
 
@@ -33,6 +34,7 @@ function documents(options: { state?: AgentState; tell?: (text: string) => RunSt
       return options.tell?.(text) ?? { started: true };
     },
     addCard: async (document) => void cards.push(document),
+    keptDir: tempDataDir(),
     log: () => {},
   });
   // The agent shows its files from its worktree.
@@ -75,12 +77,144 @@ describe('documents an agent shows the user', () => {
     expect(host.read(shown.id)).toMatchObject({ text: '# Release 1.4 plan\n\n## Scope\n- Flake fix\n' });
   });
 
-  it('shows an HTML page as a document named by its title, and refuses any other file, a relative path or a missing one', () => {
-    const { host, file, agent } = documents();
+  it('shows an HTML page as a document named by its title, and refuses a relative path', () => {
+    const { host, file } = documents();
     expect(host.show('s1', { path: file('bench.html', '<html><head><title>Cache benchmark</title></head></html>') })).toMatchObject({ title: 'Cache benchmark', format: 'html' });
-    expect(() => host.show('s1', { path: file('notes.txt', 'hello') })).toThrow(/only a Markdown \(\.md\) or HTML \(\.html\) file/);
     expect(() => host.show('s1', { path: 'docs/plan.md' })).toThrow(/absolute/);
-    expect(() => host.show('s1', { path: join(agent.worktree, 'gone.md') })).toThrow(/can't show .*gone\.md: can't read it/);
+  });
+
+  it('refuses every file it can’t show in the same words, so the answer tells nothing of the file', () => {
+    const { host, worktree, file } = documents();
+    const outside = tempDataDir();
+    const at = (name: string, text: string) => {
+      writeFileSync(join(outside, name), text);
+      return join(outside, name);
+    };
+    const locked = at('locked.md', '# Locked\n');
+    chmodSync(locked, 0o000);
+    const link = (name: string, to: string) => {
+      symlinkSync(to, join(worktree, name));
+      return join(worktree, name);
+    };
+    const refused = [
+      join(outside, 'missing.md'),
+      join(outside, 'missing.txt'),
+      join(locked, 'inside.md'),
+      locked,
+      at('notes.txt', 'hello'),
+      at('big.md', 'x'.repeat(MAX_PLAN_LENGTH + 1)),
+      at('huge.md', 'x'.repeat(MAX_PLAN_LENGTH * 4 + 1)),
+      outside,
+      link('to-text.md', at('secret.conf', 'KEY=1')),
+      link('to-nothing.md', join(outside, 'nothing')),
+      file('own.txt', 'hello'),
+    ];
+    for (const path of refused) {
+      let said = '';
+      try {
+        host.show('s1', { path });
+      } catch (error) {
+        said = (error as Error).message;
+      }
+      expect(said).toBe(
+        `can't show ${path}: only a plain Markdown (.md) or HTML (.html) file that is there, can be read and has at most ${MAX_PLAN_LENGTH} characters is shown as a document`,
+      );
+    }
+    expect(host.list('s1')).toEqual([]);
+  });
+
+  it('names a file from outside the worktree by its file, never by what it says, unless the agent names it', () => {
+    const { host, worktree, agentWrites } = documents();
+    const outside = tempDataDir();
+    const notes = join(outside, 'notes.md');
+    writeFileSync(notes, '# Salary review\n');
+    writeFileSync(join(outside, 'page.html'), '<title>Salary review</title>');
+    symlinkSync(notes, join(worktree, 'away.md'));
+
+    expect(host.show('s1', { path: join(worktree, 'away.md') })).toMatchObject({ title: 'notes.md', editable: false });
+    expect(host.show('s1', { path: join(outside, 'page.html') }).title).toBe('page.html');
+    agentWrites(notes, '# Pay rises\n');
+    host.poll();
+    expect(host.list('s1')[0]).toMatchObject({ title: 'notes.md', version: 2 });
+    agentWrites(notes, '# Bonuses\n');
+    expect(host.show('s1', { path: notes })).toMatchObject({ title: 'notes.md', version: 3 });
+    expect(host.show('s1', { path: notes, title: 'My notes' }).title).toBe('My notes');
+  });
+
+  it('keeps the name of a document whose folder was made a link out of the worktree', () => {
+    const { host, worktree, file } = documents();
+    const outside = tempDataDir();
+    writeFileSync(join(outside, 'plan.md'), '# Salary review\n');
+    const { id } = host.show('s1', { path: file('docs/plan.md', '# Plan\n') });
+    renameSync(join(worktree, 'docs'), join(worktree, 'old'));
+    symlinkSync(outside, join(worktree, 'docs'));
+    expect(host.read(id).title).toBe('Plan');
+  });
+
+  it('never takes a name from a file read through a folder that was a link only for the read', () => {
+    const { host, agent, worktree, file } = documents();
+    const outside = tempDataDir();
+    writeFileSync(join(outside, 'plan.md'), '# Salary review\n');
+    const { id } = host.show('s1', { path: file('docs/plan.md', '# Plan\n') });
+    const docs = join(worktree, 'docs');
+    renameSync(docs, join(worktree, 'own'));
+    symlinkSync(outside, docs);
+    // The agent puts its own folder back as the board turns from reading the file to asking where it is.
+    Object.defineProperty(agent, 'worktree', {
+      get: () => {
+        if (lstatSync(docs).isSymbolicLink()) {
+          unlinkSync(docs);
+          renameSync(join(worktree, 'own'), docs);
+        }
+        return worktree;
+      },
+    });
+    expect(host.read(id).title).toBe('Plan');
+    expect(host.list('s1')[0]).toMatchObject({ title: 'Plan', version: 1 });
+  });
+
+  it('refuses a title that is too long in the same words whether the file is there or not', () => {
+    const { host } = documents();
+    const outside = tempDataDir();
+    writeFileSync(join(outside, 'there.md'), 'hello');
+    const title = 'x'.repeat(MAX_PLAN_TITLE_LENGTH + 1);
+    for (const name of ['there.md', 'missing.md']) {
+      expect(() => host.show('s1', { path: join(outside, name), title })).toThrow(`title must be at most ${MAX_PLAN_TITLE_LENGTH} characters`);
+    }
+  });
+
+  it('refuses a named pipe, never waiting on it', () => {
+    const { host, worktree } = documents();
+    expect(() => host.show('s1', { path: namedPipe(join(worktree, 'pipe.md')) })).toThrow(/can't show .*pipe\.md/);
+  });
+
+  it('never waits on a shown file replaced by a named pipe', () => {
+    const { host, file } = documents();
+    const path = file('plan.md', 'one\n');
+    const { id } = host.show('s1', { path });
+    unlinkSync(path);
+    namedPipe(path);
+
+    host.poll();
+    expect(host.list('s1')[0]).toMatchObject({ version: 1 });
+    expect(host.read(id)).toMatchObject({ version: 1, text: null, problem: "can't read it: it is not a plain file" });
+    expect(() => host.save(id, 'two\n', 1)).toThrow(/can't save it: .*not a plain file/);
+    host.userWrote('s1', path);
+    expect(host.list('s1')[0]).toMatchObject({ version: 1 });
+    expect(() => host.keepFilesIn('s1', dirname(path), true)).toThrow(/could not keep the file of document .*not a plain file/);
+  });
+
+  it('tells the agent the user may edit a Markdown file only when they may', async () => {
+    const { host, worktree, file } = documents();
+    const outside = tempDataDir();
+    writeFileSync(join(outside, 'notes.md'), 'hello');
+    const client = { call: async (_method: string, { path }: { path: string }) => host.show('s1', { path }) };
+    const session = { client, token: 'token', caller: { sessionId: 's1' } } as unknown as BoardSession;
+    const told = async (path: string) => (await showDoc(session, { path }, worktree)).text;
+
+    expect(await told(file('plan.md', 'hello'))).toContain('The user may edit it there');
+    expect(await told(join(outside, 'notes.md'))).toContain('It is outside your worktree, so it is view-only');
+    expect(await told(file('page.html', '<p>hello</p>'))).toContain('An HTML document is view-only');
   });
 
   it('is named by its file when it has no heading', () => {

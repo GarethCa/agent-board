@@ -1,4 +1,4 @@
-// A flow board's flows and the items waiting at Your OK, read from the daemon and kept current by its intake events.
+// A flow board's flows and the items waiting at Your approval, read from the daemon and kept current by its intake events.
 import { useEffect, useState } from 'react';
 import type { IntakeFlow, IntakeItemSummary, IntakeLoose, IntakeUpdatedEvent } from '@agent-board/daemon/protocol';
 import { ipcErrorMessage } from '../../../shared/errors';
@@ -6,7 +6,7 @@ import { ipcErrorMessage } from '../../../shared/errors';
 /** A flow saved, paused, moved or deleted (`flow` null): an `intake.updated` that tells a flow, not its live state. */
 export type FlowChange = Extract<IntakeUpdatedEvent, { flow: IntakeFlow | null }>;
 
-/** Each flow's items held for the user's OK, newest first, by flow id. */
+/** Each flow's items held for the user's approval, newest first, by flow id. */
 export type HeldItems = ReadonlyMap<string, readonly IntakeItemSummary[]>;
 
 /** The board's flows after a flow is saved, paused, moved or deleted: in place, added last, or taken away. */
@@ -55,7 +55,7 @@ export function withIntakeEvent(read: BoardRead, boardId: string, event: IntakeE
 /** The most held items read for a flow: the daemon's own cap on a list. */
 export const HELD_LIMIT = 200;
 
-/** How many items wait at Your OK; `more` when a flow held more than were read, so the count is a floor. */
+/** How many items wait at Your approval; `more` when a flow held more than were read, so the count is a floor. */
 export interface HeldTally {
   count: number;
   more: boolean;
@@ -69,10 +69,13 @@ export const heldTally = (held: HeldItems): HeldTally => {
 /** A count of held items as the board shows it: `200+` when there may be more. */
 export const heldNumber = ({ count, more }: HeldTally): string => `${count}${more ? '+' : ''}`;
 
-/** How many items wait at Your OK, in words; empty for none. */
-export const heldLine = (tally: HeldTally): string => (tally.count === 0 ? '' : `${heldNumber(tally)} at Your OK`);
+/** How many items wait at Your approval, in words; empty for none. */
+export const heldLine = (tally: HeldTally): string => (tally.count === 0 ? '' : `${heldNumber(tally)} at Your approval`);
 
-/** A flow board's flows, and the items each holds for the user's OK. */
+/** What a flow board says needs you, in words: how many items wait at Your approval, or that nothing does. */
+export const needsOkLine = (tally: HeldTally): string => (tally.count === 0 ? 'Nothing needs you' : `${heldNumber(tally)} ${tally.count === 1 ? 'needs' : 'need'} your approval`);
+
+/** A flow board's flows, and the items each holds for the user's approval. */
 async function loadBoard(boardId: string): Promise<BoardRead> {
   const { flows } = await window.agentBoard.intake.list(boardId);
   const lists = await Promise.all(flows.map((flow) => window.agentBoard.intake.items(flow.id, 'held', HELD_LIMIT)));
@@ -87,42 +90,87 @@ export interface FlowBoardData {
   problem: string | null;
 }
 
+export interface FlowBoardPorts {
+  read(boardId: string): Promise<BoardRead>;
+  show(data: FlowBoardData): void;
+}
+
 /**
- * The flows on `boardId` and their held items, read once and then kept current by the daemon's intake events. Events
- * that come while the first read is out are kept, and applied to what it reads in the order they came.
+ * The flows on `boardId` and their held items: read, kept current by the daemon's intake events, and read again when the
+ * daemon is reached again. Events that come while a read is out are kept too, and applied to what it reads in the order
+ * they came.
  */
+export class FlowBoardReader {
+  private data: FlowBoardData = { flows: null, held: new Map(), problem: null };
+  /** The events that came while a read is out; null when none is. */
+  private early: IntakeEvent[] | null = null;
+  private again = false;
+  private stopped = false;
+
+  private readonly boardId: string;
+  private readonly ports: FlowBoardPorts;
+
+  constructor(boardId: string, ports: FlowBoardPorts) {
+    this.boardId = boardId;
+    this.ports = ports;
+  }
+
+  /** Reads the board, once more after the read that is out if there is one. What is shown stays until then. */
+  read(): void {
+    if (this.early !== null) {
+      this.again = true;
+      return;
+    }
+    this.early = [];
+    this.again = false;
+    this.ports.read(this.boardId).then(
+      (read) => this.done({ ...this.early!.reduce((each, event) => withIntakeEvent(each, this.boardId, event), read), problem: null }),
+      // A board read before keeps what it shows.
+      (error: unknown) => this.done(this.data.flows === null ? { flows: [], held: new Map(), problem: error instanceof Error ? error.message : String(error) } : this.data),
+    );
+  }
+
+  private done(data: FlowBoardData): void {
+    this.early = null;
+    if (this.stopped) return;
+    this.set(data);
+    if (this.again) this.read();
+  }
+
+  hear(event: IntakeEvent): void {
+    this.early?.push(event);
+    const { flows, held } = this.data;
+    if (flows !== null) this.set({ ...this.data, ...withIntakeEvent({ flows, held }, this.boardId, event) });
+  }
+
+  stop(): void {
+    this.stopped = true;
+  }
+
+  private set(data: FlowBoardData): void {
+    this.data = data;
+    this.ports.show(data);
+  }
+}
+
+/** Flow board `boardId`'s flows and held items, for as long as it is shown. */
 export function useFlowBoard(boardId: string): FlowBoardData {
   const [data, setData] = useState<FlowBoardData>({ flows: null, held: new Map(), problem: null });
   useEffect(() => {
-    let live = true;
-    let early: IntakeEvent[] | null = [];
+    const reader = new FlowBoardReader(boardId, { read: loadBoard, show: setData });
     setData({ flows: null, held: new Map(), problem: null });
-    const hear = (event: IntakeEvent) => {
-      if (early !== null) early.push(event);
-      else setData((current) => (current.flows === null ? current : { ...current, ...withIntakeEvent({ flows: current.flows, held: current.held }, boardId, event) }));
-    };
     const offFlows = window.agentBoard.intake.onChanged((change) => {
       // A flow's live state is told apart; this list keeps only the flows.
-      if (change.live === undefined) hear({ change });
+      if (change.live === undefined) reader.hear({ change });
     });
-    const offItems = window.agentBoard.intake.onItem(({ item }) => hear({ item }));
-    loadBoard(boardId).then(
-      (read) => {
-        if (!live) return;
-        const caughtUp = early!.reduce((each, event) => withIntakeEvent(each, boardId, event), read);
-        early = null;
-        setData({ ...caughtUp, problem: null });
-      },
-      (error: unknown) => {
-        if (!live) return;
-        early = null;
-        setData({ flows: [], held: new Map(), problem: error instanceof Error ? error.message : String(error) });
-      },
-    );
+    const offItems = window.agentBoard.intake.onItem(({ item }) => reader.hear({ item }));
+    const offReset = window.agentBoard.intake.onReset(() => reader.read());
+    reader.read();
     return () => {
-      live = false;
+      reader.stop();
       offFlows();
       offItems();
+      offReset();
     };
   }, [boardId]);
   return data;
@@ -163,8 +211,8 @@ export function useLooseSteps(boardId: string): LooseStepsData {
   return data;
 }
 
-/** How long a burst of intake events waits before the menu's counts are read again. */
-const RECOUNT_MS = 400;
+/** How long a burst of intake events waits before what is counted from them is read again. */
+export const RECOUNT_MS = 400;
 
 /** What the board menu and the Boards home say of a flow board: its flows, and what waits at its Your OK. */
 export interface FlowBoardSummary {
@@ -201,12 +249,14 @@ export function useFlowBoardSummaries(boardIds: readonly string[]): ReadonlyMap<
       if (change.live === undefined) soon();
     });
     const offItems = window.agentBoard.intake.onItem(soon);
+    const offReset = window.agentBoard.intake.onReset(soon);
     read();
     return () => {
       live = false;
       clearTimeout(timer);
       offFlows();
       offItems();
+      offReset();
     };
   }, [key]);
   return summaries;

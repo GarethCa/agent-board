@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { HuddleWatch, HuddleWatchNews } from '@agent-board/daemon/protocol';
-import { focusBackOnClose, untoldNews, watchIcons, watchLine, watchesOn } from './huddle-watch-view';
+import type { HuddleWatch, HuddleWatchNews, KeptReviewRound } from '@agent-board/daemon/protocol';
+import { focusBackOnClose, roundsIcon, untoldNews, watchIcons, watchLine, watchesOn } from './huddle-watch-view';
 
 const AT = '2026-11-14T09:00:00.000Z';
 const off = { tile: false, chat: false };
@@ -15,7 +15,7 @@ const SEEN: NonNullable<HuddleWatch['seen']> = {
 };
 
 const watchOf = (fields: Partial<HuddleWatch> = {}): HuddleWatch => ({
-  settings: { reviews: off, approvals: off, merge: off, checks: off, everyMinutes: 5 },
+  settings: { reviews: off, approvals: off, merge: off, checks: off, everyMinutes: 5, nextRound: true },
   pullRequest: { repo: 'acme/app', number: 648, url: 'https://github.com/acme/app/pull/648', state: 'open' },
   seen: SEEN,
   news: [],
@@ -26,6 +26,37 @@ const watchOf = (fields: Partial<HuddleWatch> = {}): HuddleWatch => ({
 });
 const news = (kind: HuddleWatchNews['kind'], text: string, by: string | null = null): HuddleWatchNews => ({ kind, text, at: AT, by });
 const settings = (on: Partial<HuddleWatch['settings']>) => ({ ...watchOf().settings, ...on });
+
+describe("a huddle's review round", () => {
+  const round = (fields: Partial<KeptReviewRound>): KeptReviewRound => ({ round: 1, status: 'kept', verdict: 'changes-requested', head: 'a1b2c3d4', reviewer: 'critic', failedBecause: null, started: true, followedUp: false, ...fields });
+
+  it('shows none before the first review, then the last round by number, with every verdict in its title', () => {
+    expect(roundsIcon([])).toBeUndefined();
+    expect(roundsIcon([round({ followedUp: true }), round({ round: 2, status: 'reviewing', verdict: null })])).toEqual({
+      kind: 'rounds',
+      label: 'R2',
+      tone: 'quiet',
+      title: 'Review round 2: under way · Review round 1: changes requested',
+    });
+  });
+
+  it('is green once every review of the last round approves, and orange when one failed', () => {
+    expect(roundsIcon([round({ followedUp: true }), round({ round: 2, verdict: 'approve' })])?.tone).toBe('good');
+    expect(roundsIcon([round({ verdict: 'approve' }), round({ verdict: 'changes-requested' })])?.tone).toBe('quiet');
+    expect(roundsIcon([round({ status: 'failed', verdict: null })])).toMatchObject({ tone: 'bad', title: 'Review round 1: ended without a review' });
+    expect(roundsIcon([round({ status: 'failed', verdict: null, started: false })])?.title).toBe('Review round 1: did not start');
+  });
+
+  it('is not green while an earlier review still waits for its next round, whoever approved since', () => {
+    expect(roundsIcon([round({}), round({ round: 2, verdict: 'approve', reviewer: 'security' })])).toMatchObject({
+      label: 'R2',
+      tone: 'quiet',
+      title: 'Review round 2: approved · Review round 1: changes requested, not followed up yet',
+    });
+    expect(roundsIcon([round({ status: 'failed', verdict: null }), round({ round: 2, verdict: 'approve' })])?.tone).toBe('bad');
+    expect(roundsIcon([round({ verdict: 'approve' }), round({ round: 2, verdict: 'approve', reviewer: 'security' })])).toMatchObject({ tone: 'good', title: 'Review round 2: approved · Review round 1: approved' });
+  });
+});
 
 describe("a huddle's watch icons", () => {
   it('shows none until a watch is on, then one for each, grey while nothing is new', () => {

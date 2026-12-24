@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { STUCK_MINUTES_RANGE, type StuckKind, type StuckWatchSettings } from '@agent-board/daemon/protocol';
 import { Field, Hint, Input, Switch } from '../ui';
 import { minutesFrom, STUCK_ROWS, withStuckKind, type StuckRow } from './stuck-watch-setting';
+import { useDaemonSettings } from '../followed-setting';
 
 type OnError = (action: string) => (error: unknown) => void;
 
@@ -10,18 +11,13 @@ type OnError = (action: string) => (error: unknown) => void;
  * agent's lead, or to Needs you when it has none; the board never acts on the agent itself.
  */
 export function StuckWatchSetting({ onError }: { onError: OnError }) {
-  const [saved, setSaved] = useState<StuckWatchSettings>();
-
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then((settings) => setSaved(settings.stuckWatch), onError('read the stuck agents settings'));
-    return window.agentBoard.flowEdges.onSettingsChanged((event) => setSaved(event.settings.stuckWatch));
-  }, [onError]);
+  const saved = useDaemonSettings(onError, 'read the stuck agents settings')?.stuckWatch;
 
   const save = (kind: StuckKind, change: { on?: boolean; minutes?: number }) => {
     if (saved === undefined) return;
     window.agentBoard.flowEdges
       .setSettings({ stuckWatch: withStuckKind(saved, kind, change) })
-      .then((settings) => setSaved(settings.stuckWatch), onError('change the stuck agents settings'));
+      .catch(onError('change the stuck agents settings'));
   };
 
   return (

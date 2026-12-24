@@ -12,7 +12,7 @@ import { insertFlowBoard } from './helpers.ts';
 
 /**
  * A router sends each item on by its label: bugs to a huddle in the Desktop zone (on another board), questions to
- * that zone's Triage queue, docs to the Writer agent, spam dropped, and the rest to Your OK.
+ * that zone's Triage queue, docs to the Writer agent, spam dropped, and the rest to Your approval.
  */
 const GRAPH: IntakeGraph = {
   sources: [{ id: 'gh', kind: 'github', name: 'GitHub issues', next: 'kind', config: {} }],
@@ -36,7 +36,7 @@ const GRAPH: IntakeGraph = {
     { id: 'triage', kind: 'outcome', name: 'Triage queue', outcome: 'queue', config: { zoneId: 'desk', queue: 'Triage' } },
     { id: 'writer', kind: 'outcome', name: 'Writer', outcome: 'agent', config: { agentId: 'writer-session' } },
     { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
-    { id: 'ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+    { id: 'ok', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
   ],
 };
 
@@ -280,7 +280,7 @@ describe('a router step', () => {
     (graph.nodes[0] as { next: Record<string, string> }).next.bug = 'one';
     (graph.nodes[0] as { next: Record<string, string> }).next.otherwise = 'gate';
     await save(graph);
-    // Held at Your OK through a limit, it says why the router sent it, not how long it waited.
+    // Held at Your approval through a limit, it says why the router sent it, not how long it waited.
     expect(await put(['enhancement'])).toMatchObject({ status: 'held', reason: 'none of its tests held, so otherwise' });
     expect(store.slotsHeld(flow.id, 'gate')).toBe(0);
 
@@ -315,13 +315,13 @@ describe('a router step', () => {
     expect(store.item(item.id)).toMatchObject({ status: 'routed', outcome: 'agent' });
   });
 
-  /** A quick agent asks whether each item is a bug: yes to the bug huddle, the rest to Your OK. */
+  /** A quick agent asks whether each item is a bug: yes to the bug huddle, the rest to Your approval. */
   const ASKED: IntakeGraph = {
     sources: [{ id: 'gh', kind: 'github', name: 'GitHub issues', next: 'ask', config: {} }],
     nodes: [
       { id: 'ask', kind: 'quickAgent', name: 'Bug?', config: { question: 'Is this a bug report?' }, next: { yes: 'bugs', no: 'ok', unsure: 'ok' } },
       { id: 'bugs', kind: 'outcome', name: 'Bug huddle', outcome: 'huddle', config: { zoneId: 'desk' } },
-      { id: 'ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+      { id: 'ok', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
     ],
   };
   const toWeb = (graph: IntakeGraph): IntakeGraph => {

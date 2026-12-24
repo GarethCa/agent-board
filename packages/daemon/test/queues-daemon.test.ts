@@ -7,7 +7,7 @@ import { runBoardCommand } from '../src/board-cli.ts';
 import { daemonPaths } from '../src/paths.ts';
 import { BOARD_ERROR, type Agent, type AgentUpdatedEvent, type BoardItem, type DaemonEvent, type QueueData, QUEUE_LATER } from '../src/protocol.ts';
 import { overlaps } from '../src/board-layout.ts';
-import { connectTestClient, onCheckout, recordEvents, startTestDaemon, tempDataDir, tempRepo, TEST_CLI_LAUNCHER, tileOf } from './helpers.ts';
+import { connectTestClient, insertFakeSession, onCheckout, recordEvents, startTestDaemon, tempDataDir, tempRepo, TEST_CLI_LAUNCHER, tileOf } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -601,6 +601,62 @@ describe('draining a queue', () => {
     const tile = tileOf(agent);
     expect(overlaps(tile, card)).toBe(false);
     expect(overlaps(tile, note!)).toBe(false);
+  });
+
+  it('starts no agent past the usage level, says nothing to one running, and starts the next once usage is under it', async () => {
+    const setup = await boardDaemon();
+    const { client, daemon, dataDir } = setup;
+    insertFakeSession(dataDir, { id: 'reader', hookToken: 'reader-token' });
+    const usage = (used: number) =>
+      fetch(`http://127.0.0.1:${daemon.hookPort}/usage`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer reader-token' },
+        body: JSON.stringify({ rate_limits: { five_hour: { used_percentage: used, resets_at: Math.round(Date.now() / 1000) + 3600 } } }),
+      });
+    const { card, agent } = await drained(setup);
+    await client.call('settings.set', { usagePacing: { fiveHour: 90 } });
+    expect((await usage(92)).status).toBe(200);
+    await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Write the docs' } });
+    // Room for a second agent beside the one at work: only the usage level holds the job.
+    const drain = { on: true, harness: 'claude', model: null, role: null, closeWhenDone: true, most: 2, started: [] };
+    await client.call('item.update', { id: card.id, data: { drain } });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const jobNow = async () => (await client.call('queue.read', { id: card.id })).jobs[1];
+    expect(await jobNow()).toMatchObject({ text: 'Write the docs', state: 'queued' });
+    const agents = await client.call('agent.list');
+    expect(agents.map((each) => each.name)).not.toContain('Write the docs');
+    expect(agents.find((each) => each.sessionId === agent.sessionId)).toMatchObject({ endedAt: null, unsent: null });
+
+    await usage(40);
+    await expect.poll(jobNow, { timeout: 15_000 }).toMatchObject({ state: 'taken' });
+  });
+
+  it('holds its job across a daemon restart, and starts it once the hold ends', async () => {
+    const options = { dataDir: tempDataDir(), worktreesDir: tempDataDir(), agentEnv: fakeHarnessEnv({ scenario: 'ask-plan', home: tempDataDir() }) };
+    const first = await startTestDaemon(options);
+    const client = await connectTestClient(first);
+    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'storefront' });
+    insertFakeSession(options.dataDir, { id: 'reader', hookToken: 'reader-token' });
+    await client.call('settings.set', { usagePacing: { fiveHour: 90 } });
+    const read = await fetch(`http://127.0.0.1:${first.hookPort}/usage`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer reader-token' },
+      body: JSON.stringify({ rate_limits: { five_hour: { used_percentage: 92, resets_at: Math.round(Date.now() / 1000) + 3600 } } }),
+    });
+    expect(read.status).toBe(200);
+    const drain = { on: true, harness: 'claude', model: null, role: null, closeWhenDone: true, most: 1, started: [] };
+    const data = { title: 'Backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 };
+    const card = await client.call('item.create', { kind: 'queue', zoneId: zone.id, x: 40, y: 80, width: 340, height: 244, data });
+    await client.call('item.update', { id: card.id, data: { drain } });
+    await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Write the docs' } });
+    await first.stop();
+
+    const after = await connectTestClient(await startTestDaemon(options));
+    const jobNow = async () => (await after.call('queue.read', { id: card.id })).jobs[0];
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await jobNow()).toMatchObject({ text: 'Write the docs', state: 'queued' });
+    await after.call('settings.set', { usagePacing: { fiveHour: null } });
+    await expect.poll(jobNow, { timeout: 15_000 }).toMatchObject({ state: 'taken' });
   });
 
   it('closes an agent done with its job with its reviewers', async () => {

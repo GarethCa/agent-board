@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync, writeSync, mkdirSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync, writeSync, mkdirSync } from 'node:fs';
 import { constants } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { runHooks, runStatusLine, permissionDecision, planDecision, permissionUpdates, hookAnswers, denyMessage, type HooksConfig, type HookRunOptions, type HookOutput } from './hooks.ts';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { McpClient, type McpServerConfig, type McpToolResult } from './mcp.ts';
 import type { HarnessName } from './paths.ts';
 import type { PrintRequest } from './print.ts';
@@ -143,6 +143,23 @@ export interface ConversationMessage {
   text: string;
 }
 
+/** A command left running in the background that ended: what Claude tells the model of it. */
+export interface BackgroundReport {
+  taskId: string;
+  toolUseId: string;
+  command: string;
+  /** Null when a signal ended it. */
+  exitCode: number | null;
+}
+
+/** A command the session left running in the background. */
+export interface BackgroundRun {
+  /** The command's end, which never rejects. */
+  ended: Promise<void>;
+  /** Once it has ended, writes the harness's report of it: starting a turn, or `midTurn`, at a step of the one that runs. */
+  report(midTurn?: boolean): void;
+}
+
 /** Writes the harness's own transcript JSONL format. */
 export interface Transcript {
   readonly path: string;
@@ -155,6 +172,8 @@ export interface Transcript {
   toolUse(id: string, name: string, input: unknown): void;
   /** A call's result: what the tool returned (a string, or e.g. a shell's `{stdout, stderr}`), as the harness records it. */
   toolResult(id: string, response: unknown, isError: boolean): void;
+  /** The file a command left running in the background writes its output to, its folder made (Claude). */
+  taskOutput?(taskId: string): string;
   /** Writes the subagent's own transcript, started by the call `toolUseId`, and returns its path. */
   subagent(agentId: string, agentType: string, task: string, result: string, toolUseId: string): string;
   turnComplete(turnId: string, lastMessage: string): void;
@@ -164,6 +183,8 @@ export interface Transcript {
   replied?(): void;
   /** A message the user typed while a turn ran, taken at one of its steps (Claude's `queued_command`). */
   queuedPrompt?(text: string): void;
+  /** A background command's report, starting a turn or, `midTurn`, taken at a step of one (Claude's `<task-notification>`). */
+  backgroundReport?(report: BackgroundReport, midTurn: boolean): void;
   /** The user interrupted the turn at a tool call's dialog (Claude's `[Request interrupted by user for tool use]`). */
   interruptedForToolUse?(): void;
 }
@@ -211,8 +232,8 @@ export interface Dialect {
   mcpServers: Record<string, McpServerConfig>;
   /** The env the model's shell commands run with: Codex leaves out what its `shell_environment_policy` excludes. */
   shellEnv: NodeJS.ProcessEnv;
-  /** The status line command its settings give, run after each turn with what it is passed on stdin. Claude only. */
-  statusLine?: { command: string; input: Record<string, unknown> };
+  /** The status line command its settings give, run after each turn with what `input` gives it on stdin, if anything. Claude only. */
+  statusLine?: { command: string; input: () => Record<string, unknown> | undefined };
   /** Overrides the SessionEnd reason (Codex always reports `other`). */
   sessionEndReason?: string;
   /** Pause between streamed words and tool steps. */
@@ -227,9 +248,9 @@ export interface Dialect {
 
 /** What a fake CLI was asked to do: answer at once (its version, its login), or run a session. */
 export type Invocation =
-  | { reply: string; stream?: 'stdout' | 'stderr'; exitCode?: number }
+  | { reply: string; stream?: 'stdout' | 'stderr'; exitCode?: number; /** Says it, then waits until it is stopped. */ hangs?: boolean }
   | { print: PrintRequest }
-  | { dialect: Omit<Dialect, 'stepDelayMs' | 'idleNotifyMs' | 'typeMs' | 'demo'>; prompt: string | undefined; warnings?: string[] };
+  | { dialect: Omit<Dialect, 'stepDelayMs' | 'idleNotifyMs' | 'typeMs' | 'demo'>; prompt: string | undefined; warnings?: string[]; /** Its account's folder. */ configDir: string };
 
 const MATCH_FIELD: Record<string, string> = {
   PreToolUse: 'tool_name',
@@ -563,8 +584,8 @@ export class FakeSession {
     response: unknown,
     needsPermission = false,
     inside?: SubagentScope,
+    id = toolUseId(),
   ): Promise<boolean> {
-    const id = toolUseId();
     const { harness, cwd } = this.dialect;
     if (!inside) this.dialect.transcript.toolUse(id, name, input);
     if (this.dialect.demo) this.printLines([demo.toolHeading(harness, name, input, cwd)]);
@@ -695,22 +716,29 @@ export class FakeSession {
   /**
    * Starts `command` for real in the model's shell (`sh -c`, a child of this process) as a shell tool call that returns
    * at once, leaving it running in the background: with `run_in_background` for Claude, which answers with its task id.
-   * Resolves, once the call has returned, with `ended`: the command's end, which never rejects.
+   * Resolves once the call has returned.
    */
-  async runInBackground(command: string): Promise<{ ended: Promise<void> }> {
-    const child = execFile('/bin/sh', ['-c', command], { cwd: this.dialect.cwd, env: this.dialect.shellEnv });
+  async runInBackground(command: string): Promise<BackgroundRun> {
+    const taskId = `b${randomUUID().replaceAll('-', '').slice(0, 8)}`;
+    // Straight to the file, as Claude's do, so it fills as the command prints.
+    const path = this.dialect.transcript.taskOutput?.(taskId);
+    const output = path === undefined ? 'ignore' : openSync(path, 'w');
+    const child = spawn('/bin/sh', ['-c', command], { cwd: this.dialect.cwd, env: this.dialect.shellEnv, stdio: ['pipe', output, output] });
+    if (output !== 'ignore') closeSync(output);
     const ended = new Promise<void>((resolve) => child.once('close', () => resolve()));
+    const id = toolUseId();
     // An ending session takes its commands with it, so none outlives a test.
     const kill = () => child.kill();
     process.once('exit', kill);
     void ended.then(() => process.off('exit', kill));
-    const taskId = `b${randomUUID().replaceAll('-', '').slice(0, 8)}`;
     const input = this.dialect.backgroundFlag ? { command, description: command, run_in_background: true } : { command, description: command };
     const response = this.dialect.backgroundFlag
       ? { stdout: '', stderr: '', interrupted: false, isImage: false, backgroundTaskId: taskId }
       : { stdout: '', stderr: '', interrupted: false };
-    await this.runTool(this.shellTool, input, response);
-    return { ended };
+    await this.runTool(this.shellTool, input, response, false, undefined, id);
+    const report = (midTurn = false) =>
+      this.dialect.transcript.backgroundReport?.({ taskId, toolUseId: id, command, exitCode: child.exitCode }, midTurn);
+    return { ended, report };
   }
 
   /** Whether a command left running in the background reports back when it ends, starting a turn (Claude). */
@@ -892,7 +920,8 @@ export class FakeSession {
     if (this.joinQueuedMs > 0 && this.dialect.harness === 'claude') this.queueTakenAt = Date.now() + this.joinQueuedMs;
     // Claude draws its status line again as the turn ends; what it prints isn't drawn here.
     const { statusLine } = this.dialect;
-    if (statusLine !== undefined) await runStatusLine(statusLine.command, { session_id: this.dialect.sessionId, ...statusLine.input }, this.dialect.hookOptions);
+    const input = statusLine?.input();
+    if (statusLine !== undefined && input !== undefined) await runStatusLine(statusLine.command, { session_id: this.dialect.sessionId, ...input }, this.dialect.hookOptions);
   }
 
   /**

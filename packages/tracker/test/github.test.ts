@@ -259,3 +259,13 @@ it('settles when gh exits without reading its input, rather than failing on the 
 
   await expect(runGh(['api', 'graphql', '--input', '-'], { gh, input })).rejects.toBeInstanceOf(GhError);
 });
+
+it("keeps the git gh runs from fetching what a repo's config says a remote has", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ab-gh-env-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const gh = join(dir, 'gh');
+  writeFileSync(gh, '#!/bin/sh\nprintf %s "$GIT_NO_LAZY_FETCH"\n', { mode: 0o755 });
+
+  expect(await runGh(['pr', 'view'], { gh })).toBe('1');
+  expect(await runGh(['pr', 'view'], { gh, env: { ...process.env, GIT_NO_LAZY_FETCH: '0' } })).toBe('1');
+});

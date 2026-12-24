@@ -579,6 +579,13 @@ test('the Zone tool (Z) drags out where a zone goes, a group by default, which c
   }
 });
 
+/** Where an open zone menu's fill slider is, for the mouse: the menu can be taller than the window, so it is scrolled to first. */
+async function sliderBox(slider: Locator) {
+  await slider.scrollIntoViewIfNeeded();
+  // The menu eases open: a box read mid-ease drags from where the slider no longer is.
+  return settledBox(slider);
+}
+
 test('recolours a zone from 16 colours and sets its fill opacity, both saved and undone, the drag as one step', async () => {
   const dataDir = tempDataDir();
   const app = await launchApp(dataDir);
@@ -602,7 +609,7 @@ test('recolours a zone from 16 colours and sets its fill opacity, both saved and
     // Dragging the slider to 30% saves once the drag ends; the zone's fill and edge follow it.
     await options.click();
     const slider = window.locator('.ui-menu-slider input[type=range]');
-    const track = await settledBox(slider);
+    const track = await sliderBox(slider);
     const y = track.y + track.height / 2;
     await window.mouse.move(track.x + track.width / 2, y);
     await window.mouse.down();
@@ -672,8 +679,7 @@ test('the fill opacity slider is reached and set with the keyboard alone, and a 
     // Dragged away and back to where it began: nothing is saved, and the zone is drawn as saved.
     await options.click();
     const input = window.locator('.ui-menu-slider input[type=range]');
-    // The menu eases open: a box read mid-ease drags from where the slider no longer is.
-    const box = await settledBox(input);
+    const box = await sliderBox(input);
     const y = box.y + box.height / 2;
     const begin = { x: box.x + 2, y };
     await window.mouse.move(begin.x, y);
@@ -688,9 +694,11 @@ test('the fill opacity slider is reached and set with the keyboard alone, and a 
 
     // Closed mid-drag: the preview is taken back.
     await options.click();
-    await window.mouse.move(box.x + 2, y);
+    const again = await sliderBox(input);
+    const againY = again.y + again.height / 2;
+    await window.mouse.move(again.x + 2, againY);
     await window.mouse.down();
-    await window.mouse.move(box.x + box.width * 0.8, y);
+    await window.mouse.move(again.x + again.width * 0.8, againY);
     await expect(zone).not.toHaveAttribute('data-fill', '0');
     await escapeLayer(window);
     // Under load the menu can outlive Escape for a moment, the slider still in it: a release before it is gone would land on the slider.

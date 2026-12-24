@@ -1,7 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
+import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubState } from '@agent-board/tracker/testing';
 import { runBoardCommand } from '../src/board-cli.ts';
 import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
 import { RPC_ERROR, type DaemonEvent, type ReviewPageUpdatedEvent } from '../src/protocol.ts';
@@ -10,9 +11,19 @@ import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, te
 
 type Client = Awaited<ReturnType<typeof connectTestClient>>;
 
-/** A daemon with one zone and two agents in it that printed their board tokens, each connected as itself. */
-async function agentsOnBoard(dataDir = tempDataDir()) {
-  const daemon = await startTestDaemon({ dataDir, worktreesDir: tempDataDir(), agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir() }) });
+/** A fake `gh` that sees only these pull requests, and their repos. */
+function fakeGh(pullRequests: FakeGitHubState['pullRequests'] = []) {
+  const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, repos: pullRequests.map(({ repo }) => ({ nameWithOwner: repo, description: null })), pullRequests });
+  onTestFinished(github.dispose);
+  return github.gh;
+}
+
+/**
+ * A daemon with one zone and two agents in it that printed their board tokens, each connected as itself. Its `gh` finds
+ * no pull request unless one is given, so a page's commit stays null.
+ */
+async function agentsOnBoard(dataDir = tempDataDir(), gh = fakeGh()) {
+  const daemon = await startTestDaemon({ dataDir, worktreesDir: tempDataDir(), agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir() }), gh });
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
   const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
@@ -67,6 +78,15 @@ describe("an agent's review page", () => {
     expect(event).toEqual({ type: 'reviewPage.updated', sessionId: me.agent.sessionId, pr: PR, review: written });
     expect(await reviewsOf(client)).toEqual([written]);
     expect(await reviewsOf(client, me.agent.sessionId)).toEqual([written]);
+  });
+
+  it('is given the head commit of its pull request by the daemon', async () => {
+    const head = 'b'.repeat(40);
+    const pullRequest = { repo: 'northwind/checkout', number: 2184, title: 'Retry a failed charge', headRefName: 'retry', state: 'OPEN' as const, isDraft: false, statusCheckRollup: [], headRefOid: head };
+    const { client, recorder, me } = await agentsOnBoard(tempDataDir(), fakeGh([pullRequest]));
+    const written = await me.connection.call('board.setReview', { token: me.token, ...REVIEW });
+    await recorder.waitFor((e: DaemonEvent): e is ReviewPageUpdatedEvent => e.type === 'reviewPage.updated' && e.review?.commit === head);
+    expect(await reviewsOf(client)).toEqual([{ ...written, commit: head }]);
   });
 
   it('is replaced whole by a new write, its rounds block filled from the earlier ones, and dropped by clear', async () => {
@@ -233,6 +253,19 @@ describe("a press of a review page's button", () => {
     });
     expect(answered).toMatchObject({ id: press.id, state: 'answered', reply: { text: 'Requested changes', ok: true } });
     expect((await reviewsOf(client))[0]!.presses).toEqual([answered]);
+  });
+
+  it('is refused, and not kept, when the agent has written its review again since the user read it', async () => {
+    const { client, me } = await agentsOnBoard();
+    await me.connection.call('board.setReview', { token: me.token, ...REVIEW });
+    const [read] = await reviewsOf(client);
+    const press = { sessionId: me.agent.sessionId, pr: PR, buttonId: 'request-changes' };
+    await expect(client.call('reviewPage.press', { ...press, writtenAt: '2026-01-01T00:00:00.000Z' })).rejects.toMatchObject({
+      code: RPC_ERROR.invalidParams,
+      message: expect.stringContaining('rewritten its review since'),
+    });
+    expect((await reviewsOf(client))[0]!.presses).toEqual([]);
+    expect(await client.call('reviewPage.press', { ...press, writtenAt: read!.writtenAt })).toMatchObject({ state: 'sent' });
   });
 
   it('on a finding names the finding by its id, never its title or why', async () => {

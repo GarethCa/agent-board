@@ -1,6 +1,6 @@
 import { createContext, useContext, useRef, type MouseEvent, type ReactNode } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { Columns2, GitCommitVertical, MessageSquare, Plus, SquareTerminal, UnfoldHorizontal } from 'lucide-react';
+import { Columns2, FileCheck, GitCommitVertical, GitPullRequest, MessageSquare, Plus, SquareTerminal, UnfoldHorizontal } from 'lucide-react';
 import { keyText } from '../../keys/registry';
 import type { PaneRow } from '../../session/SessionBody';
 import { useSessionView, type SessionView } from '../../session/session-view';
@@ -27,34 +27,58 @@ export function switchViews(simplified: boolean): SegmentedOption<SessionView>[]
   return simplified ? [CHAT, TIMELINE, TERMINAL] : [CHAT, TERMINAL];
 }
 
+const REVIEW: SegmentedOption<'review' | 'pr'>[] = [
+  { id: 'review', label: 'Review', icon: <FileCheck /> },
+  { id: 'pr', label: 'PR', icon: <GitPullRequest /> },
+];
+
+/** The review page of the agent shown, as the header's switch reaches it: which of it and its pull request is on, if either. */
+export interface SwitchReview {
+  on: 'review' | 'pr' | undefined;
+  show(part: 'review' | 'pr'): void;
+}
+
 /**
  * The header's one Chat | Terminal switch, for every agent in the pop-up (a shell ignores it), kept for the pop-up the
  * next time it opens, `opensOn` until one is picked. Dimmed while a view or a shell tab is on, which it doesn't change.
+ * While the agent shown has a review page it has Review and PR too, the page's tab and its pull request's. `nonePressed`
+ * leaves every button up: the panes of a split body show nothing it can name. `leave` brings the agent's own tab forward,
+ * for a click on Chat or Terminal from its review page or pull request, or with no button pressed.
  */
-export function PopupViewSwitch({ viewKey, agentOn, opensOn = 'terminal' }: { viewKey: string; agentOn: boolean; opensOn?: SessionView }) {
+export function PopupViewSwitch({ viewKey, agentOn, opensOn = 'terminal', review, nonePressed = false, leave }: { viewKey: string; agentOn: boolean; nonePressed?: boolean; opensOn?: SessionView; review?: SwitchReview | undefined; leave(): void }) {
   const [view, pick] = useSessionView(viewKey, opensOn);
   const simplified = useSimplified();
   const at = useRef<HTMLSpanElement>(null);
-  const onPick = (next: SessionView) => {
+  const kept = simplified || view !== 'timeline' ? view : 'chat';
+  const applies = agentOn || review?.on !== undefined;
+  const onPick = (next: SessionView | 'review' | 'pr') => {
+    if (next === 'review' || next === 'pr') return review?.show(next);
+    // Its own tab is behind another: picking a view would change nothing on screen.
+    const hidden = review?.on !== undefined || nonePressed;
+    if (hidden) leave();
     pick(next);
     // Picked here, back from the chat: the terminal, shown on the next frame, takes the keyboard it lost hidden.
-    if (backToTerminal(view, next)) requestAnimationFrame(() => focusShownTerminal(at.current));
+    if (backToTerminal(view, next) || (next === 'terminal' && hidden)) requestAnimationFrame(() => focusShownTerminal(at.current));
   };
   return (
     <span ref={at} className="agent-popup-switch-group">
-      <span className="agent-popup-switch" data-testid="agent-popup-switch" data-dimmed={!agentOn || undefined} title={agentOn ? 'Every agent in this pop-up' : 'Applies when an agent tab is on'}>
-        <Segmented<SessionView> aria-label="View of every agent in this pop-up" value={simplified || view !== 'timeline' ? view : 'chat'} onChange={onPick} options={switchViews(simplified)} />
+      <span className="agent-popup-switch" data-testid="agent-popup-switch" data-dimmed={!applies || undefined} data-review={review !== undefined || undefined} title={applies ? 'Every agent in this pop-up' : 'Applies when an agent tab is on'}>
+        <Segmented<SessionView | 'review' | 'pr'> aria-label="View of every agent in this pop-up" value={nonePressed ? undefined : (review?.on ?? kept)} onChange={onPick} options={review === undefined ? switchViews(simplified) : [...switchViews(simplified), ...REVIEW]} />
       </span>
       <FillButton />
     </span>
   );
 }
 
-/** Gives the keyboard to the terminal shown in the view around the header `from` is in: the first, the left one of a split. */
-function focusShownTerminal(from: Element | null): void {
+/**
+ * Gives the keyboard to a terminal shown in the view around the header `from` is in: an agent's before a shell's, whose
+ * pane may come first, and of two the first, the left one of a split.
+ */
+export function focusShownTerminal(from: Element | null): void {
   const view = from?.closest('.session-window-head')?.parentElement;
   const terminals = view?.querySelectorAll<HTMLElement>('.session-window-main .xterm-helper-textarea') ?? [];
-  [...terminals].find((terminal) => terminal.closest('[hidden]') === null)?.focus({ preventScroll: true });
+  const shown = [...terminals].filter((terminal) => terminal.closest('[hidden]') === null);
+  (shown.find((terminal) => terminal.closest('.session-terminal-view') !== null) ?? shown[0])?.focus({ preventScroll: true });
 }
 
 /** Whether the board is wide enough for the cap to bite, and so for the fill button to show. */

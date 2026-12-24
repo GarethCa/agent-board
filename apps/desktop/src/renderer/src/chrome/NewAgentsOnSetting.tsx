@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
 import { DEFAULT_NEW_AGENTS_ON, NEW_AGENTS_ON, type NewAgentsOn } from '@agent-board/daemon/protocol';
 import { Field, Select } from '../ui';
+import { useDaemonSettings } from '../followed-setting';
 
 type OnError = (action: string) => (error: unknown) => void;
 
@@ -8,15 +8,10 @@ const LABELS: Record<NewAgentsOn, string> = { huddle: 'Inside the huddle', board
 
 /** Where the agents a new huddle starts go, until its ⋯ menu's New agents go on says otherwise. */
 export function NewAgentsOnSetting({ onError }: { onError: OnError }) {
-  const [on, setOn] = useState<NewAgentsOn>();
-
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then((settings) => setOn(settings.newAgentsOn), onError('read where new huddles put their agents'));
-    return window.agentBoard.flowEdges.onSettingsChanged((event) => setOn(event.settings.newAgentsOn));
-  }, [onError]);
+  const on = useDaemonSettings(onError, 'read where new huddles put their agents')?.newAgentsOn;
 
   const save = (newAgentsOn: NewAgentsOn) =>
-    window.agentBoard.flowEdges.setSettings({ newAgentsOn }).then((settings) => setOn(settings.newAgentsOn), onError('change where new huddles put their agents'));
+    window.agentBoard.flowEdges.setSettings({ newAgentsOn }).catch(onError('change where new huddles put their agents'));
 
   return (
     <Field

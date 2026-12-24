@@ -31,7 +31,7 @@ import { pulseTile } from './tile-attention';
 import { motionDuration, tokenNumber } from '../theme';
 import { expandedTrace, FIT_NOTED_MS } from './expanded-trace';
 import { clearRooms, coveredView, fitView, UNCOVERED } from './view-follow';
-import { helperIcon, huddleFace, type HelperIcon, type HuddleFace } from './huddle';
+import { helperIcon, huddleFace, huddleRounds, type HelperIcon, type HuddleFace } from './huddle';
 import { FrostBadge } from './FrostMark';
 import { useViewSettings } from './view-settings';
 
@@ -429,7 +429,7 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
           // Its watches' news, beside the breadcrumb: what the eye and the icons on its tile say.
           <Island className="huddle-board-watches" data-testid="huddle-board-watches" role="group" aria-label="Its watches">
             <WatchIcons icons={face.watches} />
-            <HuddleWatchesMenu chat={chat} name={face.ticketId ?? face.title} />
+            <HuddleWatchesMenu chat={chat} rounds={huddleRounds([chat, ...helpers])} name={face.ticketId ?? face.title} />
           </Island>
         )}
       </div>

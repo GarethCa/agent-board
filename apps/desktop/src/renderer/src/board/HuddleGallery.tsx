@@ -1,12 +1,21 @@
 import type { Agent, AgentState, BoardItem, PullRequest, HuddleWatch, HuddleWatchNews } from '@agent-board/daemon/protocol';
 import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
+import { Smartphone } from 'lucide-react';
 import { useMemo } from 'react';
 import { HybridTile } from './HybridTile';
+import { PortholeTile } from './PortholeTile';
+import { ShelfTile } from './ShelfTile';
 import { AgentViewTabs } from './agent-view/AgentViewTabs';
 import { popUpRow } from './agent-popup';
 import { soloRow } from './popup-tab-row';
 import { tokenNumber } from '../theme';
 import { PopoverPreview } from '../ui';
+import { SimulatorAwayPane, SimulatorPane } from '../session/SimulatorTab';
+import { livePhone, NOW, viewOnlyPhone } from './items/SimulatorGallery';
+import type { SimulatorScreenView } from './items/SimulatorScreen';
+import { GivenSimulatorsOnBoard } from './items/simulators-on-board';
+import { FixedNow } from '../inbox/use-now';
+import { Composer } from '../session/Composer';
 import { newStickyData } from './items/StickyNode';
 import { HuddleBoard } from './HuddleBoard';
 import { ExpandedMember } from './ExpandedTile';
@@ -62,7 +71,7 @@ const seen: NonNullable<HuddleWatch['seen']> = {
   checks: { state: 'passing', passing: 2, total: 2 },
 };
 const watch = (settings: Partial<HuddleWatch['settings']>, fields: Partial<HuddleWatch> = {}): HuddleWatch => ({
-  settings: { reviews: { tile: false, chat: false }, approvals: { tile: false, chat: false }, merge: { tile: false, chat: false }, checks: { tile: false, chat: false }, everyMinutes: 5, ...settings },
+  settings: { reviews: { tile: false, chat: false }, approvals: { tile: false, chat: false }, merge: { tile: false, chat: false }, checks: { tile: false, chat: false }, everyMinutes: 5, nextRound: true, ...settings },
   pullRequest: { repo: 'acme/app', number: 648, url: '', state: 'open' },
   seen,
   news: [],
@@ -365,5 +374,72 @@ export function HuddlePopupRowGallery() {
       {row('huddle-popup-row-wide', ROW_WIDE)}
       {row('huddle-popup-row-narrow', ROW_NARROW)}
     </div>
+  );
+}
+
+/** A huddle with its phone on the board, its name not its ticket's, so its tile's foot has its issue and pull request too. */
+const PHONE_OUT = chat('huddle-phone-out', 'running', { name: 'Sign-in on the phone', status: line('Trying the new sign-in on the phone.'), pullRequests: watchedPr });
+const PHONE_TAB = { id: 'simulator:pro', label: 'iPhone 17 Pro', icon: <Smartphone />, live: true, closable: true, closeHint: 'Close the tab' };
+
+/**
+ * A huddle's simulator as a tab of its pop-up: alone, filling it; split beside the chat with the keyboard in its pane;
+ * split and in use, taking taps and typing; alone, view only; and on the board, its tab dimmed, with its device on and off. The message box is
+ * under both panes, as in the app. Then its huddle's Porthole and Shelf tiles while it is on the board, with an issue and a pull request to fold before its icon.
+ */
+export function HuddleSimulatorGallery() {
+  const popUp = (testId: string, view: SimulatorScreenView | 'away' | 'away-off', split: boolean) => (
+    <div className="gallery-simulator-popup" data-testid={testId}>
+      <AgentViewTabs
+        row={ROW_TABS}
+        simulators={[typeof view === 'string' ? { ...PHONE_TAB, live: false, away: true } : PHONE_TAB]}
+        active={PHONE_TAB.id}
+        from={ROW.chat.sessionId}
+        nodeId={`agent:${ROW.chat.sessionId}`}
+        views={ROW_VIEWS}
+        open={['board']}
+        ownLabel={soloRow(ROW_TABS, 'chat').ownLabel}
+        label="The huddle's views, chat, helpers and simulator"
+        onSelect={nothing}
+        onClose={nothing}
+        onMove={nothing}
+        onOpenWindow={nothing}
+      />
+      <div className="gallery-simulator-window" data-surface="window">
+        <div className="gallery-simulator-panes">
+          {split && (
+            <div className="session-chat-view gallery-simulator-chat" data-chat-theme="match">
+              Its chat
+            </div>
+          )}
+          {typeof view === 'string' ? (
+            <SimulatorAwayPane name={PHONE_TAB.label} off={view === 'away-off'} onShow={nothing} onBringBack={nothing} />
+          ) : (
+            <SimulatorPane label={PHONE_TAB.label} driver="Builder" split={split} focused={split} onSplit={nothing} onUnsplit={nothing} onPutOnBoard={nothing} view={view} />
+          )}
+        </div>
+        <Composer agent={ROW.chat} chatTheme="match" acrossPanes={split} />
+      </div>
+    </div>
+  );
+  return (
+    <FixedNow.Provider value={NOW}>
+      <div className="tile-gallery" data-testid="huddle-simulator-gallery">
+        {popUp('huddle-simulator-alone', livePhone(false), false)}
+        {popUp('huddle-simulator-split', livePhone(false), true)}
+        {popUp('huddle-simulator-using', livePhone(true), true)}
+        {popUp('huddle-simulator-view-only', viewOnlyPhone(), false)}
+        {popUp('huddle-simulator-away', 'away', false)}
+        {popUp('huddle-simulator-away-off', 'away-off', false)}
+        <GivenSimulatorsOnBoard value={[{ itemId: 'phone', udid: 'pro', deviceName: PHONE_TAB.label, huddle: PHONE_OUT.sessionId }]}>
+          <div className="gallery-simulator-tiles" data-testid="huddle-simulator-chip">
+            {[PortholeTile, ShelfTile].map((Tile) => (
+              <div key={Tile.name} style={AGENT_TILE_SIZE}>
+                <Tile id={`agent:${PHONE_OUT.sessionId}`} selected={false} agent={PHONE_OUT} helpers={crew(PHONE_OUT.sessionId, ['done', 'running', 'idle'])} />
+              </div>
+            ))}
+          </div>
+        </GivenSimulatorsOnBoard>
+      </div>
+    </FixedNow.Provider>
   );
 }

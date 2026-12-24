@@ -274,17 +274,77 @@ describe('a crew with a queue', () => {
   });
 });
 
-describe('a crew fed from outside, over the weekly usage hold', () => {
-  it('skips a tick, held, and runs again at the next tick once usage is under it', async () => {
+describe('a crew fed by a queue, past the usage level the user set', () => {
+  it('takes no job while held, and takes it by itself once usage is under the level', async () => {
     const setup = await feedsDaemon();
-    await setup.client.call('settings.set', { crewUsageHold: 80 });
+    await setup.client.call('settings.set', { usagePacing: { fiveHour: 90 } });
     insertFakeSession(setup.dataDir, { id: 'reader', hookToken: 'reader-token' });
     const usage = (used: number) =>
       fetch(`http://127.0.0.1:${setup.daemon.hookPort}/usage`, {
         method: 'POST',
         headers: { authorization: 'Bearer reader-token' },
-        body: JSON.stringify({ rate_limits: { seven_day: { used_percentage: used, resets_at: Date.now() / 1000 + 86_400 } } }),
+        // By the real time, which the reading goes by: the test's own clock is long before it.
+        body: JSON.stringify({ rate_limits: { five_hour: { used_percentage: used, resets_at: Math.round(Date.now() / 1000) + 3600 } } }),
       });
+    const queue = await agentsQueue(setup, 'Backlog');
+    await addJob(setup, queue.id, 'Fix the header');
+    expect((await usage(92)).status).toBe(200);
+    const { crewId, impl } = await startGraph(setup, 'From the backlog', QUEUE_PREFAB);
+    await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // The crew's card says which harness its queue waits on, so the queue's can say it is paused.
+    expect((await crewOnce(setup, crewId, () => true)).feeds).toMatchObject({ queue: queue.id, queueHarness: 'claude' });
+    expect(prompts(setup, impl.sessionId, 'Fix the header')).toHaveLength(0);
+    expect((await setup.client.call('queue.read', { id: queue.id })).jobs[0]).toMatchObject({ state: 'queued' });
+
+    await usage(40);
+    await promptWith(setup, impl.sessionId, 'Fix the header');
+    await setup.client.call('orchestrator.stopCrew', { crewId });
+  }, 60_000);
+});
+
+describe('a crew fed from outside, over the weekly usage hold', () => {
+  it('takes the job that waited as the week resets, with no newer reading', async () => {
+    const setup = await feedsDaemon();
+    await setup.client.call('settings.set', { crewUsageHold: 80 });
+    insertFakeSession(setup.dataDir, { id: 'reader', hookToken: 'reader-token' });
+    const queue = await agentsQueue(setup, 'Backlog');
+    const { crewId, impl } = await startGraph(setup, 'From the backlog', QUEUE_PREFAB);
+    await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 1);
+    // Real time, and room for a busy machine to see the crew held before it.
+    const resets = Math.ceil(Date.now() / 1000) + 20;
+    await fetch(`http://127.0.0.1:${setup.daemon.hookPort}/usage`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer reader-token' },
+      body: JSON.stringify({ rate_limits: { seven_day: { used_percentage: 92, resets_at: resets } } }),
+    });
+    await addJob(setup, queue.id, 'Fix the header');
+    await crewOnce(setup, crewId, (crew) => crew.feeds?.heldAt === 92);
+    // The crew goes by the test's clock, and the usage by the real one. The first is taken up to the reset, so the timers on
+    // the way run while the week still holds, then over it: only the usage's own word can start the crew now.
+    setup.clock.advanceTo(new Date(resets * 1000 - 1));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    setup.clock.advance(1);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(prompts(setup, impl.sessionId, 'Fix the header')).toHaveLength(0);
+    expect(Date.now()).toBeLessThan(resets * 1000);
+
+    // Nothing happens until then, and `promptWith` gives up on a long quiet.
+    await new Promise((resolve) => setTimeout(resolve, resets * 1000 - Date.now()));
+    await promptWith(setup, impl.sessionId, 'Fix the header');
+    expect(Date.now()).toBeGreaterThanOrEqual(resets * 1000);
+    await setup.client.call('orchestrator.stopCrew', { crewId });
+  }, 60_000);
+
+  it('skips a tick, held on a stale reading and past one without the week, and runs again once usage is under it', async () => {
+    const setup = await feedsDaemon();
+    await setup.client.call('settings.set', { crewUsageHold: 80 });
+    insertFakeSession(setup.dataDir, { id: 'reader', hookToken: 'reader-token' });
+    const usage = (limits: object) =>
+      fetch(`http://127.0.0.1:${setup.daemon.hookPort}/usage`, { method: 'POST', headers: { authorization: 'Bearer reader-token' }, body: JSON.stringify({ rate_limits: limits }) });
+    const week = (used: number) => ({ seven_day: { used_percentage: used, resets_at: Date.now() / 1000 + 86_400 } });
+    // A 5-hour window that has reset makes the whole reading stale.
+    const resetFiveHour = { five_hour: { used_percentage: 10, resets_at: Date.now() / 1000 - 60 } };
     const { crewId, impl } = await startGraph(setup, 'Every weekday', {
       members: [{ id: 'impl', role: 'implementer', harness: 'claude' }],
       inputs: [
@@ -299,14 +359,16 @@ describe('a crew fed from outside, over the weekly usage hold', () => {
       ],
     });
     await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 1);
-    expect((await usage(92)).status).toBe(200);
+    expect((await usage({ ...week(92), ...resetFiveHour })).status).toBe(200);
+    expect((await usage(resetFiveHour)).status).toBe(200);
+    expect(await setup.client.call('usage.get', {})).toMatchObject({ stale: true, sevenDay: { usedPercent: 92 } });
 
     setup.clock.advanceTo(EIGHT);
     const held = await crewOnce(setup, crewId, (crew) => crew.feeds?.heldAt === 92);
     expect(held.feeds).toMatchObject({ runs: 1, nextRun: TUESDAY_EIGHT.toISOString() });
     expect(prompts(setup, impl.sessionId, 'Check the deps')).toHaveLength(0);
 
-    await usage(40);
+    await usage(week(40));
     await crewOnce(setup, crewId, (crew) => crew.feeds?.heldAt === null);
     setup.clock.advanceTo(TUESDAY_EIGHT);
     await promptWith(setup, impl.sessionId, 'Check the deps');

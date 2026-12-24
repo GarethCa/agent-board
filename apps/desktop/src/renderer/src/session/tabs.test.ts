@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PaneLayout } from '@agent-board/daemon/pane-layout';
-import type { Agent, Shell } from '@agent-board/daemon/protocol';
+import type { Agent, Shell, SimulatorDevice } from '@agent-board/daemon/protocol';
 import type { Surface } from '@agent-board/daemon/window-layout';
-import { liveShellCount, localServersOf, OWN_TAB, pullRequestChoices, sessionChoices, shellsChipLabel, surfaceAgentIds, tabAtDigit, tabKey, tabLiveShells, tabWindowTitle, todoChoice, windowShells, windowSurfaces, windowTabs, wordedTabLabel, type TabOwner } from './tabs';
+import { isBesideOwn, liveShellCount, localServersOf, OWN_TAB, pullRequestChoices, sessionChoices, shellsChipLabel, surfaceAgentIds, tabAtDigit, tabKey, tabLiveShells, tabWindowTitle, todoChoice, windowShells, windowSurfaces, windowTabs, wordedTabLabel, type TabOwner } from './tabs';
 
 const agent = { sessionId: 'agent-1', harness: 'claude' } as Agent;
 const byAgent: TabOwner = { kind: 'agent', agent };
@@ -194,6 +194,63 @@ describe("a window's surfaces", () => {
       [`todo:${agent.sessionId}`, 'To do', 'todo'],
       ['todo:agent-2', 'To do · impl-auth', 'todo'],
     ]);
+  });
+
+  it('names two simulators of one name by their iOS versions too, while both have a tab and are on', () => {
+    const device = (udid: string, runtime: string, state: SimulatorDevice['state'] = 'booted') => ({ udid, name: 'iPhone 17 Pro', runtime, state }) as SimulatorDevice;
+    const labels = (open: string[], devices: SimulatorDevice[]) =>
+      windowSurfaces(byAgent, [], open.map((udid) => ({ kind: 'simulator', udid })), { ...targets, simulators: { xcode: 'installed', devices } })
+        .filter((each) => each.kind === 'simulator')
+        .map((each) => each.label);
+    const [older, newer] = [device('older', 'iOS 18.6'), device('newer', 'iOS 26.1')];
+    expect(labels(['older', 'newer'], [older, newer])).toEqual(['iPhone 17 Pro · iOS 18.6', 'iPhone 17 Pro · iOS 26.1']);
+    expect(labels(['newer'], [older, newer])).toEqual(['iPhone 17 Pro']);
+    expect(labels(['older', 'newer'], [device('older', 'iOS 18.6', 'shutdown'), newer])).toEqual(['iPhone 17 Pro']);
+  });
+
+  it("takes a simulator as beside the chat only in a pane the chat isn't in", () => {
+    const pane = (...keys: string[]) => ({ surfaces: keys.map((key) => ({ key })) });
+    expect(isBesideOwn([pane('own'), pane('simulator:pro')], 'simulator:pro')).toBe(true);
+    expect(isBesideOwn([pane('own', 'simulator:pro')], 'simulator:pro')).toBe(false);
+    // A shell is what is split; the phone is still a tab over the chat.
+    expect(isBesideOwn([pane('own', 'simulator:pro'), pane('shell-1')], 'simulator:pro')).toBe(false);
+  });
+
+  it('keeps the tab of a simulator that is on the board while its device is off', () => {
+    const devices = [{ udid: 'phone', name: 'iPhone 17 Pro', state: 'shutdown' } as SimulatorDevice];
+    const shown = (onBoard: string[]) => windowSurfaces(byAgent, [], [{ kind: 'simulator', udid: 'phone' }], { ...targets, simulators: { xcode: 'installed', devices }, onBoard }).filter((each) => each.kind === 'simulator');
+    expect(shown(['phone'])).toMatchObject([{ label: 'iPhone 17 Pro', away: true }]);
+    expect(shown([])).toEqual([]);
+  });
+
+  it('shows a simulator by its device, for as long as that is on', () => {
+    const shown: Surface[] = [{ kind: 'simulator', udid: 'phone' }, { kind: 'simulator', udid: 'pad' }, { kind: 'simulator', udid: 'gone' }];
+    const device = (udid: string, name: string, state: SimulatorDevice['state']) => ({ udid, name, state }) as SimulatorDevice;
+    const named = (simulators: SimulatorDevice[] | null) =>
+      windowSurfaces(byAgent, [], shown, { ...targets, simulators: simulators === null ? null : { xcode: 'installed', devices: simulators } }).map((each) => [each.key, each.label, each.kind]);
+    expect(named([device('phone', 'iPhone 17 Pro', 'booted'), device('pad', 'iPad Air', 'shutting-down')])).toEqual([
+      ['own', 'claude', 'tab'],
+      ['simulator:phone', 'iPhone 17 Pro', 'simulator'],
+    ]);
+    // Before the first list comes nothing says a device is off, so no tab is dropped from what the window keeps.
+    expect(named(null)).toEqual([
+      ['own', 'claude', 'tab'],
+      ['simulator:phone', 'Simulator', 'simulator'],
+      ['simulator:pad', 'Simulator', 'simulator'],
+      ['simulator:gone', 'Simulator', 'simulator'],
+    ]);
+  });
+
+  it("shows an agent's review page as Review and its pull request's number, after its agent elsewhere, and none once the agent has gone", () => {
+    const page = (sessionId: string): Surface => ({ kind: 'review-page', sessionId, repo: 'acme/app', number: 41 });
+    const surfaces = windowSurfaces(byAgent, [], [page(agent.sessionId), page('agent-2'), page('gone')], targets);
+    expect(surfaces.map((each) => [each.key, each.label, each.kind])).toEqual([
+      ['own', 'claude', 'tab'],
+      ['review-page:agent-1:acme/app#41', 'Review #41', 'review-page'],
+      ['review-page:agent-2:acme/app#41', 'Review #41 · impl-auth', 'review-page'],
+    ]);
+    expect(surfaceAgentIds(byAgent, [page('agent-2')])).toEqual(['agent-1', 'agent-2']);
+    expect(tabWindowTitle(page('agent-2'))).toBe('Review #41');
   });
 
   it("shows an implementer's review rounds as Review in its own window, after its agent elsewhere, and none once the agent has gone", () => {

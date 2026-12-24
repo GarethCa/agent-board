@@ -19,6 +19,7 @@ import {
   DEFAULT_NEW_AGENTS_ON,
   NEW_AGENTS_ON,
   STUCK_MINUTES_RANGE,
+  USAGE_LEVEL_RANGE,
   type DaemonMethods,
   type DaemonSettings,
   type Effort,
@@ -26,6 +27,8 @@ import {
   type HarnessModels,
   type StuckKind,
   type StuckWatchSettings,
+  type UsageLevels,
+  type UsagePacingSettings,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
 
@@ -45,7 +48,10 @@ const DEFAULT_SETTINGS: DaemonSettings = {
   clusterLayout: 'islands',
   keepWebLogins: true,
   placeDocTiles: false,
+  placeSimulatorTiles: true,
   searchChats: true,
+  cleanUpWorktrees: false,
+  nextReviewRounds: true,
   defaultEffort: null,
   roleEfforts: {},
   boardToolsOnly: [],
@@ -53,10 +59,11 @@ const DEFAULT_SETTINGS: DaemonSettings = {
   flowDrafterModel: 'sonnet',
   newAgentsOn: DEFAULT_NEW_AGENTS_ON,
   stuckWatch: DEFAULT_STUCK_WATCH,
+  usagePacing: { fiveHour: null, week: null, boards: {} },
 };
 
 /** The settings that are switches. */
-const SWITCHES = ['clickableLinks', 'agentsRest', 'notifications', 'notifyInFront', 'alertBanners', 'keepWebLogins', 'placeDocTiles', 'searchChats'] as const;
+const SWITCHES = ['clickableLinks', 'agentsRest', 'notifications', 'notifyInFront', 'alertBanners', 'keepWebLogins', 'placeDocTiles', 'placeSimulatorTiles', 'searchChats', 'cleanUpWorktrees', 'nextReviewRounds'] as const;
 
 export interface SettingsHost {
   get(): DaemonSettings;
@@ -89,6 +96,7 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
       if (key === 'roleEfforts') settings.roleEfforts = savedRoleEfforts(JSON.parse(value));
       if (key === 'boardToolsOnly') settings.boardToolsOnly = savedRoles(JSON.parse(value));
       if (key === 'stuckWatch') settings.stuckWatch = savedStuckWatch(JSON.parse(value));
+      if (key === 'usagePacing') settings.usagePacing = savedUsagePacing(JSON.parse(value));
     }
     return settings;
   };
@@ -117,6 +125,7 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
         if (fields.flowDrafterModel !== undefined) upsert.run('flowDrafterModel', JSON.stringify(oneOf(fields, 'flowDrafterModel', FLOW_DRAFTER_MODELS)));
         if (fields.newAgentsOn !== undefined) upsert.run('newAgentsOn', JSON.stringify(oneOf(fields, 'newAgentsOn', NEW_AGENTS_ON)));
         if (fields.stuckWatch !== undefined) upsert.run('stuckWatch', JSON.stringify(stuckWatchParam(fields.stuckWatch, was.stuckWatch)));
+        if (fields.usagePacing !== undefined) upsert.run('usagePacing', JSON.stringify(usagePacingParam(fields.usagePacing, was.usagePacing)));
         for (const name of SWITCHES) {
           const on = optionalBooleanParam(fields, name);
           if (on !== undefined) upsert.run(name, JSON.stringify(on));
@@ -275,4 +284,45 @@ function savedStuckWatch(value: unknown): StuckWatchSettings {
     if (isStuckMinutes(saved?.minutes)) kept.minutes = saved.minutes;
   }
   return watch;
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isUsageLevel = (value: unknown): value is number | null =>
+  value === null || (Number.isInteger(value) && (value as number) >= USAGE_LEVEL_RANGE.min && (value as number) <= USAGE_LEVEL_RANGE.max);
+
+/** `was` with the levels `change` gives; `at` names it in a refusal. */
+function usageLevelsParam(change: Record<string, unknown>, was: UsageLevels, at: string): UsageLevels {
+  const next = { fiveHour: was.fiveHour, week: was.week };
+  for (const [window, level] of Object.entries(change)) {
+    if (window !== 'fiveHour' && window !== 'week') throw invalidParams(`${at} has no window ${window}: it has fiveHour, week`);
+    if (!isUsageLevel(level)) throw invalidParams(`${at}.${window} must be null, or a whole percent from ${USAGE_LEVEL_RANGE.min} to ${USAGE_LEVEL_RANGE.max}`);
+    next[window] = level;
+  }
+  return next;
+}
+
+/** Usage pacing from Settings: only the fields given change. A board's first levels start from everyone's; null takes them away. */
+function usagePacingParam(value: unknown, was: UsagePacingSettings): UsagePacingSettings {
+  if (!isPlainObject(value)) throw invalidParams('usagePacing must be an object of levels');
+  const { boards: changes = {}, ...levels } = value;
+  if (!isPlainObject(changes)) throw invalidParams('usagePacing.boards must be an object of levels by board id');
+  const all = usageLevelsParam(levels, was, 'usagePacing');
+  const boards = new Map(Object.entries(was.boards));
+  for (const [id, change] of Object.entries(changes)) {
+    if (change === null) boards.delete(id);
+    else if (isPlainObject(change)) boards.set(id, usageLevelsParam(change, boards.get(id) ?? all, `usagePacing.boards.${id}`));
+    else throw invalidParams(`usagePacing.boards.${id} must be an object of levels, or null`);
+  }
+  return { ...all, boards: Object.fromEntries(boards) };
+}
+
+/** The usage pacing saved, each level that is not right off. */
+function savedUsagePacing(value: unknown): UsagePacingSettings {
+  const levels = (saved: unknown): UsageLevels => {
+    const from = isPlainObject(saved) ? saved : {};
+    return { fiveHour: isUsageLevel(from.fiveHour) ? from.fiveHour : null, week: isUsageLevel(from.week) ? from.week : null };
+  };
+  const boards = isPlainObject(value) && isPlainObject(value.boards) ? value.boards : {};
+  return { ...levels(value), boards: Object.fromEntries(Object.entries(boards).map(([id, saved]) => [id, levels(saved)])) };
 }

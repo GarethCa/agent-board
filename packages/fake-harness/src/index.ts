@@ -1,10 +1,12 @@
 import { delimiter } from 'node:path';
+import type { SignInOutcome } from './accounts.ts';
 import { fakeBinDir } from './paths.ts';
 import { scrubBoardSessionEnv } from './board-guard.ts';
 import type { CodexStartScreen } from './codex-screens.ts';
 import type { FakeScenario } from './scenarios.ts';
 
 export { fakeBinDir } from './paths.ts';
+export { setFakeAccount, type FakeAccount, type SignInOutcome } from './accounts.ts';
 export { SCENARIOS, type FakeScenario } from './scenarios.ts';
 export { installHarnessGuard, harnessGuardGlobalSetup, guardChildProcess, realHarnessFor, type HarnessGuard } from './guard.ts';
 export { BOARD_SESSION_VARS, RUN_KNOBS, scrubBoardSessionEnv, scrubBoardEnv } from './board-guard.ts';
@@ -136,6 +138,11 @@ export interface FakeHarnessEnvOptions {
    * default, and then only a turn its usage limit stops writes one.
    */
   codexRateLimits?: Record<string, unknown>;
+  /**
+   * How a sign-in (`claude auth login`, `codex login`) ends in a folder whose own state doesn't say. Defaults to
+   * `succeeds`. `setFakeAccount` sets one folder's: its sign-in, usage and limit.
+   */
+  signIn?: SignInOutcome;
   /** Who Codex says answers its approvals, on each turn of its rollout: the user by default, or its own reviewer. */
   codexApprovalsReviewer?: 'user' | 'auto_review';
   /**
@@ -223,6 +230,7 @@ export function fakeHarnessEnv(options: FakeHarnessEnvOptions): NodeJS.ProcessEn
     FAKE_HARNESS_JOIN_QUEUED_MS: String(options.joinQueuedMs ?? 0),
     FAKE_HARNESS_RATE_LIMITS: options.rateLimits === undefined ? '' : JSON.stringify(options.rateLimits),
     FAKE_HARNESS_CODEX_RATE_LIMITS: options.codexRateLimits === undefined ? '' : JSON.stringify(options.codexRateLimits),
+    FAKE_HARNESS_SIGN_IN: options.signIn ?? '',
     FAKE_HARNESS_CODEX_APPROVALS_REVIEWER: options.codexApprovalsReviewer ?? '',
     FAKE_HARNESS_FULLSCREEN: options.fullscreen ? '1' : '0',
     FAKE_HARNESS_BACKLOG_LINES: String(options.backlogLines ?? 0),

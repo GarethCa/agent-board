@@ -19,6 +19,12 @@ describe('adding a whiteboard to a huddle', () => {
     expect(api.change).toHaveBeenCalledWith('new', [expect.objectContaining({ op: 'add', kind: 'section', data: { title: 'Sketch', color: null } })]);
   });
 
+  it('makes one in no huddle, for the board', async () => {
+    const api = { create: vi.fn(async () => board('new')), change: vi.fn(async () => ({}) as never) };
+    expect(await makeWhiteboard(api, undefined, [])).toEqual({ id: 'new' });
+    expect(api.create).toHaveBeenCalledWith({ title: 'Whiteboard' });
+  });
+
   it('still answers the one it made when its section could not be added, and says why', async () => {
     const sectionError = new Error('no daemon');
     const api = { create: vi.fn(async () => board('new')), change: vi.fn(() => Promise.reject(sectionError)) };

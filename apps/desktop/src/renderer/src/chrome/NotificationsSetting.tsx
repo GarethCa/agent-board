@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { NOTIFICATION_DEFAULTS, type NotificationSettings } from '@agent-board/daemon/protocol';
 import { useSimplified } from '../design';
 import { mutedAgentsText, NOTIFY_WHEN, needsYouShowsFrom, showsInFrontSwitch } from './notify-when';
 import { useTechnicalDetails } from '../technical';
 import { Choice, Choices, Fieldset, Field, Hint, Readout, Select, Switch, Tag } from '../ui';
+import { useDaemonSettings } from '../followed-setting';
 
 /**
  * Under the Simplified design, one pop-up in place of the three rows: what pings, as the inbox lists it (explicit requests
@@ -59,20 +60,15 @@ function NotifyMeWhen({ settings, disabled, change }: { settings: NotificationSe
  * agents are muted, which notify of nothing but still show in the list. The daemon keeps them, so every window agrees.
  */
 export function NotificationsSetting({ muted, onError }: { muted: number; onError: (action: string) => (error: unknown) => void }) {
-  const [settings, setSettings] = useState<NotificationSettings>();
+  const settings = useDaemonSettings(onError, 'read the notification settings');
   const [busy, setBusy] = useState(false);
   const simplified = useSimplified();
-
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then(setSettings, onError('read the notification settings'));
-    return window.agentBoard.flowEdges.onSettingsChanged((event) => setSettings(event.settings));
-  }, [onError]);
 
   const change = (changed: Partial<NotificationSettings>) => {
     setBusy(true);
     window.agentBoard.flowEdges
       .setSettings(changed)
-      .then(setSettings, onError('change the notification settings'))
+      .catch(onError('change the notification settings'))
       .finally(() => setBusy(false));
   };
 

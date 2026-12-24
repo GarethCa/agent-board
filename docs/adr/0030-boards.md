@@ -75,10 +75,12 @@ machine.
 - **A board's pause marks each agent it reaches** (`agents.board_pause`: `pending` until it may be paused, at once
   between turns, or as a turn of its ends or is cut short, or its needs-you flag clears; then `rested`). Resume wakes
   only the `rested` ones, so an agent paused or resting before, or woken since (a wake clears its mark), is left as it
-  is. One still stopping as Resume lands is woken once it has stopped, unless the board was paused again by then. The
-  marks are the board's own: an agent moved to another board leaves its mark behind and stays as it is, neither woken
-  by the move nor by either board's Resume. Its clocks skip each run that comes due as `board paused` and fire again
-  from their next time once it resumes, with no catch-up; Run now still fires.
+  is. One still stopping as Resume lands is woken once it has stopped, unless the board was paused again by then. One
+  whose pause has yet to stop it, waiting for the list of running processes, is never paused: Resume calls it off. If
+  the daemon stops in that wait, the next start brings the agent back `pending`, and pauses it then, unless it was
+  woken first. The marks are the board's own: an agent moved to another board leaves its mark behind and stays as it
+  is, neither woken by the move nor by either board's Resume. Its clocks skip each run that comes due as `board paused`
+  and fire again from their next time once it resumes, with no catch-up; Run now still fires.
 - **`boards.delete` refuses the only board, and a board with any agent or shell on it unless the call says what
   becomes of them**, running or not, so no worktree or session is lost by accident. `move: <board>` moves everything
   on it there (zones, loose tiles and items) with `boards.moveItems`, keeping no undo for the move and removing the

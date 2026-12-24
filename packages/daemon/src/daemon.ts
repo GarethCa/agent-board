@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync, rmSync, statSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { logLine } from './log-line.ts';
@@ -16,6 +16,8 @@ import {
   pullRequestOfUrl,
   pullRequestWatchFacts,
   type CredentialStore,
+  type PullRequest,
+  pullRequestHead,
 } from '@agent-board/tracker';
 import { pullRequestRecord } from './agent-records.ts';
 import { agentHandlers, createAgentHost } from './agents.ts';
@@ -52,6 +54,7 @@ import { itemDeleteHandlers } from './item-deletes.ts';
 import { createStepsHost } from './steps.ts';
 import { createQueueHost, type QueueHost } from './queues.ts';
 import { createCrewFlags } from './crew-flags.ts';
+import { createEventSubscriptions, type LandedReview } from './event-subscriptions.ts';
 import { runGit } from './git.ts';
 import { itemAnnouncer, itemHandlers, itemsLeavingZone } from './items.ts';
 import { reply as replyHttp, startHookIngress, type HookIngress } from './hook-ingress.ts';
@@ -66,8 +69,10 @@ import { scrubBackups } from './schema-rollback.ts';
 import { readTestOverrides } from './test-overrides.ts';
 import { NOTHING_AFTER_RESTART, resumeAfterRestart } from './resume-after-restart.ts';
 import { daemonPaths, listenOnSocket, prepareDataDir, prepareSocketDir } from './paths.ts';
+import { makePrivateFile, tightenDataDir } from './private-files.ts';
 import {
   SIMULATOR_STILLS_FOLDER,
+  type SimulatorsUpdatedEvent,
   effortOn,
   DAEMON_VERSION,
   DOCUMENT_CARD_SIZE,
@@ -94,8 +99,8 @@ import {
   type ZoneTracker,
 } from './protocol.ts';
 import { createNodePtyBackend } from './node-pty-backend.ts';
-import { dimensionParam, invalidParams, optionalBooleanParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
-import { DEFAULT_PERMISSION_HOLD_MS } from './permissions.ts';
+import { dimensionParam, invalidParams, optionalBooleanParam, optionalStringParam, optionalStringsParam, paramsObject, stringParam } from './params.ts';
+import { DEFAULT_PERMISSION_HOLD_MS, TURN_BOUNDARIES } from './permissions.ts';
 import { fixtureFetch } from './link-fixture-fetch.ts';
 import type { FetchLike } from './link-metadata.ts';
 import { createSafeFetch } from './safe-fetch.ts';
@@ -109,6 +114,7 @@ import { editedFiles, gitSharedWorktree } from './crew-worktree.ts';
 import { createCrewLoop } from './crew-loop.ts';
 import { createAgentCloser, UnsavedWorkError } from './agent-close.ts';
 import { createPrefabDrafts } from './prefab-drafts.ts';
+import { createIntakeClockSources } from './intake-clock-source.ts';
 import { createIntakeDrafts, createIntakeDryRunner } from './intake-drafts.ts';
 import { createIntakeEngine } from './intake-engine.ts';
 import { createIntakeDeciders } from './intake-nodes.ts';
@@ -119,15 +125,20 @@ import { createIntakeStore, intakeHandlers } from './intake-flows.ts';
 import { createIntakePolls } from './intake-poll.ts';
 import { agentFlowItem, boardPullRequests, flowWakesFor } from './intake-pr-watches.ts';
 import { createPullRequestFacts } from './pull-request-facts.ts';
+import { createWorktreeCleaner, DEFAULT_WORKTREE_CLEANUP_MS } from './worktree-cleaner.ts';
 import { createIntakeWebhooks } from './intake-webhook.ts';
 import { createPrefabLibrary } from './prefab-library.ts';
 import { createRoleTemplates } from './role-templates.ts';
 import { createReviewHost } from './reviews.ts';
-import { reviewPageHandlers } from './review-page.ts';
+import { keepReviewedCommit, reviewPageHandlers } from './review-page.ts';
+import { createKeptReviewHost } from './kept-reviews.ts';
 import { createReviewPresses, pressSender } from './review-presses.ts';
 import { createSelectionAsks } from './selection-asks.ts';
 import { createBoardMaster } from './master.ts';
 import { handleRpcLine, type RpcHandlers } from './rpc.ts';
+import { leftInBackground } from './background-commands.ts';
+import { createSimulatorTabs } from './simulator-tabs.ts';
+import { createSimulatorTiles, type SimulatorTiles } from './simulator-tiles.ts';
 import { createSimulators, type SimulatorsOptions } from './simulators.ts';
 import { createClockHost } from './clocks.ts';
 import { createHarnessModels } from './codex-models.ts';
@@ -135,8 +146,11 @@ import { createClockTemplateHost } from './clock-templates.ts';
 import { boardToolsOnly, createSettings, defaultEffort } from './settings.ts';
 import { createChatIndex } from './chat-index.ts';
 import { createChatSearch } from './chat-search.ts';
+import { startingAs } from './agent-starts.ts';
 import { keepingPlace } from './start-place.ts';
+import { createAccounts } from './accounts.ts';
 import { createUsageHost } from './usage.ts';
+import { countedWeek, createUsagePacing, flowHarnesses } from './usage-pacing.ts';
 import { createShellHost } from './shells.ts';
 import { followSystemTimeZone } from './time-zone.ts';
 import { markTurnsCutOff } from './agent-lifecycle.ts';
@@ -278,6 +292,8 @@ export interface DaemonOptions {
    * `DEFAULT_PULL_REQUEST_POLL_MS`; 0 never asks gh for them at all.
    */
   pullRequestPollMs?: number;
+  /** How often it looks for merged agents' worktrees to clean up: every `DEFAULT_WORKTREE_CLEANUP_MS` by default; 0 never does. */
+  worktreeCleanupMs?: number;
   /**
    * How link cards fetch their pages: by default a fetch that refuses this machine and private networks (`createSafeFetch`),
    * or the HTML file `$AGENT_BOARD_LINK_FETCH_HTML` names for every page (for the app's tests). Tests give a fake one:
@@ -355,8 +371,8 @@ const DAEMON_ITSELF: SessionSubscriber & BoardConnection = { send: () => {}, bac
 /**
  * Starts the daemon (ADR-0002) on `dataDir`: takes the data dir's lock, opens and migrates the database, starts the
  * hook ingress and serves JSON-RPC on the socket. Throws `DaemonAlreadyRunningError` if another daemon owns the dir.
- * It stays up while a client is connected, a session is live or an agent has an enabled schedule, and exits once none
- * has been true for `idleTimeoutMs`.
+ * It stays up while a client is connected, a session is live, an agent has an enabled schedule or a flow has a clock
+ * source with a time to fire at, and exits once none has been true for `idleTimeoutMs`.
  */
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const log = options.log ?? ((message: string) => console.log(logLine(message)));
@@ -371,6 +387,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
   prepareSocketDir(paths);
   const releaseLock = await acquireDaemonLock(paths.lock, paths.socket);
+  // Once the data dir is this daemon's, and before it opens a database there.
+  tightenDataDir(paths.dataDir, log);
   let db: DatabaseSync | undefined;
   let ingress: HookIngress | undefined;
   let external: ExternalSessionHost | undefined;
@@ -482,6 +500,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       onOutput: (sessionId) => agents.onOutput(sessionId),
       onExit: (session) => {
         agents.onExit(session);
+        intakeLimits.turnGone(session.id);
         const keepsWork = session.stoppedByRestart || (agents.get(session.id)?.hibernated ?? null) !== null;
         // After the agent reads as ended, so what it is told of a plan it left waits for it to be resumed. One coming
         // back keeps a plan it left waiting for the user.
@@ -492,6 +511,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         // The jobs it took go back on their queues, unless it is coming back.
         void late.queueHost?.sessionEnded(session.id, keepsWork).catch((error: unknown) => log(`could not put back the jobs ${session.id} held: ${(error as Error).message}`));
         shells.onSessionExit(session);
+        late.simulatorTiles?.sessionEnded(session.id);
       },
     });
 
@@ -501,10 +521,20 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       boardHidden?: (boardId: string) => boolean;
       queueHost?: QueueHost;
       crewCards?: CrewCards;
+      /** The simulator tiles, told of each shell command an agent ran. */
+      simulatorTiles?: SimulatorTiles;
       /** The crews, told of files an agent's harness says it edited. */
       crewEdits?: (sessionId: string, files: string[]) => void;
+      /** Whether a running crew moves the agent on itself. */
+      drivenByCrew?: (sessionId: string) => boolean;
       /** The crew flags, told of the agents an orchestrator's wait answered with. */
       heardFinished?: (by: string, agents: readonly Agent[]) => void;
+      /** The crew flags, told of a message an agent is sending: called again as it reaches its receiver. */
+      answering?: (by: string, to: string) => (waitingAs?: string) => void;
+      /** The event subscriptions, told that what held some of their events may be over. */
+      eventsHeldOver?: () => void;
+      /** The event subscriptions, told of a review as it is kept. */
+      reviewLanded?: (review: LandedReview) => void;
       /** The items `connection` may read, as `item.list` lists them (ADR-0010). */
       visibleItems?: (list: BoardItem[], connection: BoardConnection) => BoardItem[];
       /** An intake flow's webhook sources, which answer the hook listener's `/in/` requests. */
@@ -534,12 +564,24 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         const command = payload.hook_event_name === 'PostToolUse' ? hookCommand(payload) : undefined;
         const chatId = command !== undefined && pushesWork(command) ? huddleWatches.chatOf(sessionId) : undefined;
         if (chatId !== undefined) void pullRequests.refresh(sessionId).then(() => huddleWatches.checkNow(chatId));
+        // A push to a branch whose last review asked for changes starts its next round.
+        if (command !== undefined && pushesWork(command)) void pullRequests.refresh(sessionId).then(() => keptReviews.pushed(sessionId));
         // A file a crew member edited, which a crew sharing its worktree checks is in that member's own paths.
         if (payload.hook_event_name === 'PostToolUse') {
           const edited = editedFiles(payload);
           if (edited.length > 0) late.crewEdits?.(sessionId, edited);
         }
+        // A command that failed counts too: a launch chained to a test that failed still launched.
+        const tried = payload.hook_event_name === 'PostToolUseFailure' ? hookCommand(payload) : command;
+        const callId = typeof payload.tool_use_id === 'string' ? payload.tool_use_id : undefined;
+        const subagent = typeof payload.agent_id === 'string' ? payload.agent_id : undefined;
+        if (TURN_BOUNDARIES.has(payload.hook_event_name as string)) late.simulatorTiles?.turnEnded(sessionId, subagent);
+        if (tried !== undefined) late.simulatorTiles?.ran({ sessionId, command: tried, callId, subagent }, leftInBackground(payload));
+        const next = payload.hook_event_name === 'PreToolUse' ? hookCommand(payload) : undefined;
+        const listed = next === undefined ? undefined : late.simulatorTiles?.starting({ sessionId, command: next, callId, subagent });
         const reply = agents.onHook(sessionId, payload, signal);
+        // A command that makes a simulator waits until the ones there before it are known.
+        if (listed !== undefined) return listed.then(() => reply);
         // A huddle's chat at its prompt again is told the watch news it was too busy for.
         if (payload.hook_event_name === 'Stop') void Promise.resolve(reply).then(() => huddleWatches.turnEnded(sessionId));
         return reply;
@@ -557,7 +599,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         if (sessionId === undefined) return undefined;
         const env = { [BOARD_SOCKET_ENV]: paths.socket, [BOARD_TOKEN_ENV]: token };
         const cwd = () => sessions.list().find((session) => session.id === sessionId)?.cwd ?? homeDir;
-        return { sessionId, handlers: boardMcpHandlers({ openSession: () => openBoardSession(env), cwd }) };
+        // This process reads the file a draft names, or a plan's, so only from the agent's own folders: not all the user can read.
+        const fileFolders = () => {
+          const agent = agents.get(sessionId);
+          return [...new Set([agent?.worktree, agent?.repoRoot, tmpdir()])].filter((folder) => folder !== undefined && folder !== '') as string[];
+        };
+        return { sessionId, handlers: boardMcpHandlers({ openSession: () => openBoardSession(env), cwd, fileFolders }) };
       },
       onIntake: (address, request, response) => {
         if (late.intakeWebhook === undefined) return replyHttp(response, 503, 'the daemon is still starting');
@@ -595,12 +642,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const crew: { hearsPullRequests?: OrchestratorHost['onPullRequestsRead'] } = {};
     // `agents` is created just below; the watcher's first round runs from a timer, once it exists.
     const pullRequests = watchPullRequests({
-      // Not agents whose worktree is gone (removed by hand): gh can't be asked there. Nor one resumed outside git, or
+      // Not agents whose worktree is gone (cleaned up, or removed by hand): gh can't be asked there. Nor one resumed outside git, or
       // on a detached HEAD, with no branch to have pull requests.
       agents: () =>
         agents
           .list()
-          .filter((agent) => agent.branch !== '' && existsSync(agent.worktree))
+          .filter((agent) => agent.branch !== '' && agent.cleanedUp === undefined && existsSync(agent.worktree))
           .map((agent) => ({
             sessionId: agent.sessionId,
             branch: agent.branch,
@@ -624,7 +671,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       },
       // Its rounds start once the orchestrators' crew events hear its reads (below): a first read must reach them.
       startLater: true,
-      onRead: (sessionId, own, first) => crew.hearsPullRequests?.(sessionId, own, first),
+      onRead: (sessionId, own, first) => {
+        crew.hearsPullRequests?.(sessionId, own, first);
+        void keptReviews.pullRequestsRead(sessionId);
+      },
       log,
     });
     // A clock's and a queue's new agents, one at a time in a zone; `call` is made below, before a clock first fires.
@@ -672,7 +722,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const settings = createSettings(db, (now, was) => {
       if (now.heldPayloads === 'path' && was.heldPayloads !== 'path') flowEdges.dropCopies();
       if (now.searchChats !== was.searchChats) chatSearch.setEnabled(now.searchChats);
+      if (now.cleanUpWorktrees && !was.cleanUpWorktrees) void worktreeCleaner.sweep();
       broadcast({ type: 'settings.updated', settings: now });
+      usagePacing.changed();
     }, options.agentEnv ?? process.env);
     // Where `claude` and `codex` are, as absolute paths: what agents launch and onboarding checks. Looked for now, in the
     // background: a start or a Restart waits for it only if it is still running (and finds nothing yet).
@@ -687,6 +739,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       override: (harness) => settings.get()[`${harness}Path`],
     });
     for (const harness of ['claude', 'codex'] as const) void harnessPaths.refresh(harness);
+    const isTrusted = (sessionId: string, pr: { url: string }) => pullRequests.trusted(sessionId).some(({ url }) => url === pr.url);
     // `agents` is created just below; nothing hands off before it exists.
     const flowEdges = createFlowEdgeHost({
       db,
@@ -694,7 +747,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       finalMessage: (sessionId) => agents.finalMessage(sessionId),
       agent: (sessionId) => agents.get(sessionId),
       conditions: createConditionChecker({
-        pullRequests: (sessionId) => pullRequests.get(sessionId),
+        // Never a stranger's: a fork's branch may have the same name, and its checks say nothing of the agent's work.
+        pullRequests: (sessionId) => pullRequests.get(sessionId).filter((pr) => isTrusted(sessionId, pr)),
+        strangersPullRequest: (sessionId) => pullRequests.get(sessionId).find((pr) => !isTrusted(sessionId, pr)),
         async issueLabels(sessionId) {
           const issue = agents.get(sessionId)?.issue;
           if (issue === null || issue === undefined) return 'it has no linked issue';
@@ -747,6 +802,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       log,
     });
     listeners.push((event) => intakeLive.event(event));
+    // Past a usage level the user set, queues, flows and review rounds start no new work until the window resets.
+    const usagePacing = createUsagePacing({ levels: () => settings.get().usagePacing, reading: () => usage.reading(), clock: options.clock ?? systemClock });
+    listeners.push((event) => event.type === 'usage.updated' && usagePacing.changed());
     const intake = createIntakeEngine({
       store: intakeStore,
       clock: intakeClock,
@@ -766,6 +824,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       broadcast: (event) => broadcast(event),
       moved: (flowId) => intakeLive.moved(flowId),
       log,
+      heldForUsage: ({ id, version, boardId, graph }) => usagePacing.holds({ boardId, harnesses: flowHarnesses(graph, prefabs.list()), key: `flow ${id} ${version}`, again: () => intake.wake(id) }),
     });
     // A limit's slots free as the agents and jobs its items went to finish, close or end a turn: its next item goes on.
     const intakeLimits = createIntakeLimitEvents({ store: intakeStore, wake: (flowId) => intake.wake(flowId), log });
@@ -786,7 +845,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       clock: options.clock ?? systemClock,
       read: (ref) => pullRequestWatchFacts(ref, { gh }),
       login: () => ghLogin({ gh }),
+      // A daemon told to look more often than each minute must see what is new when it does.
+      maxAgeMs: options.pullRequestPollMs,
     });
+    // A flow's clock sources: each puts an item in at its times, one missed while the daemon was stopped at the next start.
+    const intakeClockSources = createIntakeClockSources({ db, store: intakeStore, clock: intakeClock, put: intake.put, log });
+    listeners.push((event) => intakeClockSources.onEvent(event));
     // A flow's GitHub, Linear and pull request sources: each asks for what's new every minute, from a cursor kept in the database.
     const intakePolls = createIntakePolls({
       db,
@@ -799,7 +863,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       pullRequests: {
         pullRequests: () =>
           boardPullRequests(
-            agents.list().map((agent) => ({ sessionId: agent.sessionId, name: agent.name, ended: agent.endedAt !== null })),
+            agents.list().map((agent) => ({
+              sessionId: agent.sessionId,
+              name: agent.name,
+              huddle: agent.huddleChat ? agent.sessionId : agent.huddle,
+              ended: agent.endedAt !== null,
+            })),
             {
               own: pullRequests.get,
               pushed: pullRequests.pushed,
@@ -900,6 +969,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       onHandoff: (sessionId) => {
         flowEdges.handOff(sessionId);
         reviews.onHandoff(sessionId);
+        keptReviews.keep(sessionId);
         reviewPresses.turnEnded(sessionId);
         const finalMessage = agents.finalMessage(sessionId);
         if (finalMessage !== undefined) void selectionAsks.finished(sessionId, finalMessage);
@@ -913,15 +983,22 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         chatSearch.turnEnded(sessionId);
       },
       onTurnCut: (sessionId, why) => {
+        late.simulatorTiles?.turnEnded(sessionId, undefined);
         intakeLimits.turnEnded(sessionId);
         clocks.turnCut(sessionId, why);
         reviewPresses.turnEnded(sessionId);
         boardPause.mayPause(sessionId);
       },
+      onMessageHandedBack: (sessionId) => intakeLimits.messageHandedBack(sessionId),
+      onTurnGone: (sessionId) => intakeLimits.turnGone(sessionId),
       onFlagCleared: (sessionId) => boardPause.mayPause(sessionId),
       onProcessesReadable: (sessionId) => boardPause.mayPause(sessionId),
+      onCommandsEnded: (sessionId) => boardPause.mayPause(sessionId),
       endTabs: (sessionId) => shells.deleteOwned(sessionId),
-      beforeWorktreeRemoved: (sessionId, worktree) => documents.keepFilesIn(sessionId, worktree),
+      beforeWorktreeRemoved: (sessionId, worktree, ownToo) => {
+        documents.keepFilesIn(sessionId, worktree, ownToo);
+        keptReviews.keep(sessionId);
+      },
       onBranchChanged: (sessionId) => void pullRequests.refresh(sessionId),
       onCodexUsage: (taken) => usage.recordCodex(taken),
       onTurnBoundary: (sessionId) => {
@@ -933,6 +1010,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       },
       onRemoving: (sessionId) => {
         huddleChats.removed(sessionId);
+        keptReviews.removed(sessionId);
         flowEdges.dropAgent(sessionId);
         gates.forget(sessionId);
         asks.forget(sessionId);
@@ -975,9 +1053,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       log,
     });
     /** The pull request of a huddle's agents: the newest open one of theirs, else the newest. */
-    const huddlePullRequest = (sessionIds: string[]) => {
-      const found = sessionIds
-        .flatMap((sessionId) => [...pullRequests.get(sessionId), ...pullRequests.pushed(sessionId)])
+    const huddlePullRequest = (sessionIds: string[]) =>
+      firstPullRequest(sessionIds.flatMap((sessionId) => [...pullRequests.get(sessionId), ...pullRequests.pushed(sessionId)]));
+    const firstPullRequest = (from: readonly PullRequest[]) => {
+      const found = from
         .flatMap((pr) => {
           const ref = pullRequestOfUrl(pr.url);
           return ref === undefined ? [] : [{ repo: ref.repo, number: ref.number, url: pr.url, state: pr.state }];
@@ -1004,6 +1083,42 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       log,
     });
 
+    const selectPausedBoard = db.prepare('SELECT 1 FROM boards WHERE id = ? AND paused_at IS NOT NULL');
+    const keptReviews = createKeptReviewHost({
+      db,
+      agents,
+      reviewsDir: join(options.dataDir, 'reviews'),
+      // Never a stranger's: a push to it would start reviewers on code nobody here asked for.
+      pullRequestOf: (sessionId) => firstPullRequest(pullRequests.trusted(sessionId)),
+      facts: pullRequestFacts.get,
+      startsRounds: (implementer, harnesses) => {
+        const chat = agents.get(huddleWatches.chatOf(implementer.sessionId) ?? implementer.sessionId);
+        if (!settings.get().nextReviewRounds || chat?.watch?.settings.nextRound === false || late.drivenByCrew?.(implementer.sessionId) === true) return false;
+        // Held, not lost: the next read of the pull request after the board goes on, or the week's usage drops, starts it.
+        // Usage pacing asks again by itself.
+        if (selectPausedBoard.get(implementer.boardId) !== undefined || roundHeldForUsage()) return false;
+        const { sessionId, boardId } = implementer;
+        return !usagePacing.holds({ boardId, harnesses, key: `review rounds ${sessionId}`, again: () => void keptReviews.pullRequestsRead(sessionId) });
+      },
+      startReviewer: (implementer, sessionId, asked) =>
+        late.call!(
+          'orchestrator.spawn',
+          startingAs(
+            {
+              ...asked,
+              role: 'follow-up-reviewer',
+              repo: implementer.repoRoot,
+              baseBranch: implementer.branch,
+              baseAgent: implementer.sessionId,
+              ...(implementer.zoneId === null ? {} : { zoneId: implementer.zoneId }),
+            },
+            sessionId,
+          ),
+        ),
+      landed: (review) => late.reviewLanded?.(review),
+      log,
+    });
+
     const images = createImageStore(paths.dataDir, { graceMs: options.imageSweepGraceMs });
     const linkFixture = overrides.linkFetchHtml;
     // Pages a user pasted are not trusted: by default they are fetched without reaching this machine or its network.
@@ -1016,15 +1131,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // Sources is created just below; no clone runs before then.
     const reposDir = options.reposDir ?? (process.env.AGENT_BOARD_REPOS_DIR || join(homedir(), '.agent-board', 'repos'));
     const zoneTable = createZoneTable(db, broadcast, (id) => sources.progress(id), reposDir, groupsDir, () => settings.get().arrangeSpacing);
+    const accounts = createAccounts(db, broadcast);
     const usage = createUsageHost({
       db,
       broadcast,
     });
-    /** The 7-day usage in percent, or null with none or a stale reading: the crews' hold and intake's read the same. */
-    const weeklyUsed = () => {
-      const reading = usage.reading();
-      return reading.stale ? null : (reading.sevenDay?.usedPercent ?? null);
-    };
+    /** The week's usage in percent, or null when none counts: the crews' hold, intake's and the review rounds' read the same. */
+    const weeklyUsed = () => countedWeek(usage.reading(), (options.clock ?? systemClock).now());
+    /** Whether the week's usage holds review rounds, as it does crews, with or without a usage level set (`usagePacing`). */
+    const roundHeldForUsage = () => (weeklyUsed() ?? 0) >= settings.get().crewUsageHold;
     const sources: ZoneSources = createZoneSources({
       db,
       zones: zoneTable,
@@ -1086,9 +1201,21 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       broadcast,
       log,
     });
-    const zones = zoneHandlers<unknown>(db, zoneTable, trackers, (zoneId) =>
+    const zones = zoneHandlers<unknown>(db, zoneTable, trackers, accounts, (zoneId) =>
       agents.dismissStartsIn(zoneId),
     );
+    const worktreeCleaner = createWorktreeCleaner({
+      agents,
+      sessions,
+      facts: pullRequestFacts,
+      zoneFolders: () => zoneTable.list().flatMap((zone) => zone.repoRoot ?? []),
+      worktreesDir: options.worktreesDir ?? defaultWorktreesDir(),
+      keptDir: join(options.dataDir, 'cleaned-worktrees'),
+      enabled: () => settings.get().cleanUpWorktrees,
+      clock: options.clock ?? systemClock,
+      intervalMs: options.worktreeCleanupMs ?? DEFAULT_WORKTREE_CLEANUP_MS,
+      log,
+    });
     // Every close and delete: a huddle's chat after its helpers, every agent after its reviewers, unsaved work judged one way.
     const closer = createAgentCloser({ agents, reviews, log });
     const orchestrators = createOrchestratorHost({
@@ -1115,6 +1242,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       // The crews are made after: only read once the daemon serves calls.
       crewReview: (sessionId) => crews.reviewOf(sessionId),
       heardFinished: (by, heard) => late.heardFinished?.(by, heard),
+      answering: (by, to) => late.answering?.(by, to) ?? (() => {}),
     });
     listeners.push((event) => orchestrators.onEvent(event));
     listeners.push((event) => clocks.onEvent(event));
@@ -1184,9 +1312,42 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     listeners.push((event) => event.type === 'usage.updated' && crews.fed());
     listeners.push((event) => (event.type === 'agent.updated' || event.type === 'agent.removed') && usage.agentsChanged());
     late.crewEdits = (sessionId, files) => crews.edited(sessionId, files);
+    late.drivenByCrew = (sessionId) => crews.drives(sessionId);
     crews.resume();
+    const deliveryOf = (key: string, sessionId: string) => {
+      const state = agents.deliveryOf(key, sessionId);
+      return state === 'elsewhere' ? undefined : state;
+    };
+    // The board events agents subscribed to, each told through the subscriber's outbox.
+    const eventSubscriptions = createEventSubscriptions({
+      db,
+      agent: (sessionId) => agents.get(sessionId),
+      agents: () => agents.list(),
+      post: (sessionId, text, key) => {
+        agents.queueAfterTurn(sessionId, { text, what: 'Board events', wakes: true, key, typing: () => {}, settled: () => {} });
+        agents.deliverAfterTurn(sessionId);
+      },
+      deliveryOf,
+      boardPaused: (boardId) => boards.list().some((board) => board.id === boardId && board.pausedAt !== null),
+      usageHeld: () => (weeklyUsed() ?? 0) >= settings.get().crewUsageHold,
+      pullRequestsRead: (sessionId) => pullRequests.read(sessionId),
+      clock: options.clock ?? systemClock,
+      log,
+    });
+    late.eventsHeldOver = () => eventSubscriptions.retry();
+    late.reviewLanded = (review) => eventSubscriptions.reviewLanded(review);
+    listeners.push((event) => {
+      if (event.type === 'agent.updated') eventSubscriptions.agentUpdated(event.agent);
+      else if (event.type === 'agent.removed') eventSubscriptions.agentRemoved(event.sessionId);
+      else if (event.type === 'gate.updated') eventSubscriptions.gateUpdated(event.run);
+      // The usage hold may be over.
+      else if (event.type === 'usage.updated' || event.type === 'settings.updated') eventSubscriptions.retry();
+    });
     // A crew member's flag, and its finish, go to its orchestrator, typed at its prompt.
     const crewFlags = createCrewFlags({
+      deliveryOf,
+      events: eventSubscriptions,
+      flagForUser: (sessionId) => agents.flagForUser(sessionId),
       agent: (sessionId) => agents.get(sessionId),
       crewOf: (sessionId) => agents.list().filter((agent) => flagLeadOf(agent) === sessionId),
       // Told at its prompt; one that turns busy as it is typed is kept in its outbox for after that turn.
@@ -1206,6 +1367,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       log,
     });
     late.heardFinished = (by, heard) => crewFlags.heardFinished(by, heard);
+    late.answering = (by, to) => crewFlags.answering(by, to);
     listeners.push((event) => {
       if (event.type === 'agent.updated') crewFlags.observe(event.agent);
       // A send from a crew member to its orchestrator already tells it of the finish it comes with (a hand-off that
@@ -1218,6 +1380,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     crew.hearsPullRequests = (sessionId, own, first) => orchestrators.onPullRequestsRead(sessionId, own, first);
     pullRequests.start();
     huddleWatches.start();
+    worktreeCleaner.start();
     // An agent started this run has its pull requests read as it starts, not at the next round: what it opens before
     // then is new, not there at its first read.
     const readAtStart = new Set<string>();
@@ -1257,6 +1420,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       place: (sessionId, size) => topRowSpotFor(call, sessionId, size, () => spotBesideAgent(call, sessionId, size)),
       placementTurn,
       jobChanged: (job, removed) => intakeLimits.jobChanged(job, removed),
+      heldForUsage: (work) => usagePacing.holds(work),
+      feedCrews: (itemId) => crews.fed(itemId),
     });
     late.queueHost = queueHost;
     // A running crew's card: the crew loop's own record of it, as a board item.
@@ -1272,6 +1437,29 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       crews: () => crews.list(),
     });
     late.crewCards = crewCards;
+    const simulatorTabs = createSimulatorTabs({
+      db,
+      log,
+      call: (method, params) => call(method, params),
+      agent: (sessionId) => agents.get(sessionId),
+      shownBy: (id) => simulatorTiles.shownBy(id),
+      drove: (udid, driver) => simulators.drove(udid, driver),
+      place: (sessionId, size) => spotBesideAgent(call, sessionId, size),
+      placementTurn,
+    });
+    // The tiles of the simulators agents drive, noticed from the commands their hooks report: a huddle's as its tabs.
+    const simulatorTiles = createSimulatorTiles({
+      db,
+      log,
+      call: simulatorTabs.call,
+      place: (sessionId, size) => spotBesideAgent(call, sessionId, size),
+      placementTurn,
+      agent: (sessionId) => agents.get(sessionId),
+      on: () => settings.get().placeSimulatorTiles,
+      clock: options.clock ?? systemClock,
+      udids: () => simulators.udids(),
+    });
+    late.simulatorTiles = simulatorTiles;
     const whiteboards = createWhiteboardHost({
       sessions,
       agents,
@@ -1340,7 +1528,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         get: (sessionId) => agents.get(sessionId),
         restRefusal: (sessionId) => agents.restRefusal(sessionId),
         pausing: (sessionId) => agents.pausing(sessionId),
-        pause: (sessionId, by, why) => agents.pause(sessionId, by, why),
+        pause: (sessionId, by, why, wanted) => agents.pause(sessionId, by, why, undefined, wanted),
         resume: (sessionId, why, force) => agents.resume(sessionId, why, force),
       },
       clockPlanned: (clockId) => (schedules.status(clockId)?.nextRunAt ?? null) !== null,
@@ -1352,6 +1540,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         boardPause.resumed(boardId);
         // A clock run kept for an ended agent and held by this pause goes now, not at its next retry.
         agents.retryHeld();
+        late.eventsHeldOver?.();
       },
       pausePreview: (boardId) => boardPause.preview(boardId),
       // The same removals the user's own make, its items let go of first.
@@ -1385,7 +1574,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         }
       },
     });
-    const simulators = createSimulators({ ...(options.simulators ?? overrides.simulators), stillsFolder: join(paths.dataDir, SIMULATOR_STILLS_FOLDER), broadcast, log });
+    const heardSimulators = (event: SimulatorsUpdatedEvent) => {
+      simulatorTabs.listed(event.simulators);
+      broadcast(event);
+    };
+    const simulators = createSimulators({ ...(options.simulators ?? overrides.simulators), stillsFolder: join(paths.dataDir, SIMULATOR_STILLS_FOLDER), broadcast: heardSimulators, log });
+    const shellHandlers = shells.handlers<SessionSubscriber>();
     const handlers: RpcHandlers<DaemonMethods, SessionSubscriber & BoardConnection> = {
       'daemon.afterRestart': () => afterRestart,
       'daemon.health': (): DaemonHealth => ({
@@ -1412,7 +1606,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         onInput: (sessionId, data) => agents.onInput(sessionId, data),
         onShellCreated: (session) => shells.adopt(session),
       }),
-      ...shells.handlers<SessionSubscriber>(),
+      ...shellHandlers,
+      ...simulatorTabs.noting(shellHandlers),
       ...zones,
       ...zoneFoldHandlers<unknown>(db, zoneTable, agents),
       'zone.remove': async (params, context) => {
@@ -1464,13 +1659,19 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         const data = (params as { data?: Record<string, unknown> } | null)?.data;
         return queueHost.recounted(await items['item.update'](crewCards.updating(params), context), data !== undefined && ('count' in data || 'drain' in data));
       },
-      'item.delete': (params, context) => {
+      'item.delete': async (params, context) => {
         crewCards.checkDelete(params);
-        return items['item.delete'](params, context);
+        const { id, undoable } = (params ?? {}) as { id?: unknown; undoable?: unknown };
+        // Only a tile someone took away stays away, not one that went with its huddle. An agent's delete comes from the daemon, undoable.
+        const simulator = context !== DAEMON_ITSELF || undoable === true ? simulatorTiles.goneWith(id) : undefined;
+        const deleted = await items['item.delete'](params, context);
+        if (simulator !== undefined) simulatorTiles.removed(simulator);
+        return deleted;
       },
       ...viewStateHandlers<SessionSubscriber>(db),
       ...boards.handlers<SessionSubscriber>(),
       ...settings.handlers<SessionSubscriber>(),
+      ...worktreeCleaner.handlers<SessionSubscriber>(),
       'chats.search': (params) => chatSearch.search(params.query),
       'chats.clearIndex': async () => {
         await chatSearch.clearIndex();
@@ -1492,7 +1693,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
           return (to) => crewFlags.sent(from, to, turn);
         },
         refreshPullRequests: (sessionId) => pullRequests.refresh(sessionId),
+        events: eventSubscriptions,
         reviewReply: (sessionId, params) => reviewPresses.reply(sessionId, params),
+        reviewWritten: (page) => void keepReviewedCommit(agents.reviews, page, (ref) => pullRequestHead(ref, { gh, cwd: homeDir }), log),
       }),
       ...orchestratorHandlers,
       // The layout commands act through the daemon's own methods, as the board's drags and menus call them; a reviewer an
@@ -1576,6 +1779,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ...todos.handlers<SessionSubscriber & BoardConnection>(),
       ...whiteboards.handlers<SessionSubscriber & BoardConnection>(),
       ...usage.handlers<SessionSubscriber & BoardConnection>(),
+      ...accounts.handlers<SessionSubscriber & BoardConnection>(),
       'harness.models': () => harnessModels(),
       // The user's Delete: forced, or keeping the worktree, its helpers go the same way; else unsaved work refuses it.
       'agent.delete': async (params) => {
@@ -1583,16 +1787,19 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         const sessionId = stringParam(p, 'sessionId');
         const force = optionalBooleanParam(p, 'force') === true;
         const keepWorktree = optionalBooleanParam(p, 'keepWorktree') === true;
-        await closer.closeAgent(sessionId, {
-          why: "the app's agent.delete",
-          unsaved: force ? 'lose' : 'refuse',
-          ...(keepWorktree ? { keep: { worktree: true, branch: true } } : {}),
-          helpers: force || keepWorktree ? 'as-agent' : 'refuse',
-        });
+        await whiteboards.lettingGo(sessionId, optionalStringsParam(p, 'dropWhiteboards') ?? [], () =>
+          closer.closeAgent(sessionId, {
+            why: "the app's agent.delete",
+            unsaved: force ? 'lose' : 'refuse',
+            ...(keepWorktree ? { keep: { worktree: true, branch: true } } : {}),
+            helpers: force || keepWorktree ? 'as-agent' : 'refuse',
+          }),
+        );
         return null;
       },
       ...reviews.handlers<SessionSubscriber>(),
       ...reviewPageHandlers(agents.reviews),
+      ...keptReviews.handlers<SessionSubscriber>(),
       'reviewPage.press': (params) => reviewPresses.press(params),
       ...gates.handlers<SessionSubscriber>(),
       ...gateActionHandlers<SessionSubscriber & BoardConnection>({
@@ -1657,6 +1864,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       }),
       ...trackerHandlers(trackers),
       ...simulators.handlers,
+      ...simulatorTabs.handlers<SessionSubscriber>(),
       ...setupHandlers<SessionSubscriber>({ harnessEnv, harnessPaths, gh }),
       ...externalHandlers(externalSessions),
       ...externalResumeHandlers<SessionSubscriber>({ db, external: externalSessions, agents, broadcast }),
@@ -1690,6 +1898,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     });
     listeners.push((event) => whiteboards.onEvent(event));
     void whiteboards.start().catch((error: unknown) => log(`could not place the whiteboards of huddles gone: ${(error as Error).message}`));
+    // A phone out from a huddle that is gone has no pop-up to go back to.
+    const freeSimulators = () => void simulatorTabs.freeOfGone().catch((error: unknown) => log(`could not free the simulators of huddles gone: ${(error as Error).message}`));
+    listeners.push((event) => {
+      if (event.type === 'agent.removed') freeSimulators();
+    });
+    freeSimulators();
     void itemOwners.sweep().catch((error: unknown) => log(`could not take the notes of agents gone off the board: ${(error as Error).message}`));
     void queueHost.releaseGone().catch((error: unknown) => log(`could not put back the jobs of agents gone: ${(error as Error).message}`));
     void crewCards.load().catch((error: unknown) => log(`could not read the crews' cards: ${(error as Error).message}`));
@@ -1758,6 +1972,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     intake.start();
     void intakeWebhooks.prune();
     intakePolls.start();
+    intakeClockSources.start();
     intakeLive.start();
     // Plans left with the command line, and what their agents were not told yet of them, from before a restart.
     asks.resume();
@@ -1807,6 +2022,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         log(`could not bring back what the restart stopped: ${(error as Error).message}`);
         return NOTHING_AFTER_RESTART;
       });
+      void afterRestart
+        .then(() => {
+          if (!restartPassStopping) boardPause.backAfterRestart();
+        })
+        .catch((error: unknown) => log(`could not pause the agents of paused boards after the restart: ${(error as Error).message}`));
     } else {
       // Marks only ever name what the latest restart stopped: a later start never takes them for its own.
       db.prepare('UPDATE sessions SET resume_at_start = 0 WHERE resume_at_start = 1').run();
@@ -1832,15 +2052,21 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         // Its agents stop as the daemon does, which no crew should take for news.
         crews.close();
         crewFlags.close();
+        eventSubscriptions.close();
         crewCards.close();
+        simulatorTiles.close();
         pullRequests.stop();
+        keptReviews.close();
         huddleWatches.stop();
+        // A removal under way finishes, within bounds, so its tile is marked as cleaned up.
+        await Promise.race([worktreeCleaner.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
         flowEdges.stop();
         zoneRules.stop();
         conditionShell.stop();
         gates.stop();
         sweeper.stop();
         clocks.close();
+        intakeClockSources.stop();
         // A poll under way puts nothing more once stopped; it is waited for (bounded, as gh may hang) before the flows stop.
         await Promise.race([intakePolls.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
         // An item in the middle of a step goes on from there at the next start. Bounded, as an outcome may hang.
@@ -1848,6 +2074,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         // After the flows: a step they take as they stop reads nothing once the database is closed.
         intakeLive.stop();
         usage.close();
+        usagePacing.stop();
         // The stream host is a child of the daemon's: stopped by its PID, not left to find its stdin closed. Bounded,
         // as a child stuck in a native call may not exit even on SIGKILL; its stdin closing ends it once it can.
         await Promise.race([simulators.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
@@ -1880,7 +2107,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       missingSince = isMissing(paths.dataDir) ? (missingSince ?? Date.now()) : undefined;
       if (missingSince !== undefined && Date.now() - missingSince >= dataDirGraceMs) {
         void shutdown('data-dir-removed');
-      } else if (clients.size > 0 || countLiveSessions() > 0 || schedules.hasEnabled() || sources.busy()) {
+      } else if (clients.size > 0 || countLiveSessions() > 0 || schedules.hasEnabled() || intakeClockSources.hasPlanned() || sources.busy()) {
         idleSince = undefined;
       } else if (idleSince === undefined) {
         idleSince = Date.now();
@@ -1990,6 +2217,7 @@ function sessionHandlers(
 
 /** Opens and migrates the database, and the path of the file the board's memories were saved to, if they were just now. */
 function openDatabase(path: string, dataDir: string, log: (message: string) => void): { db: DatabaseSync; removedMemories: string | undefined } {
+  makePrivateFile(path);
   const db = new DatabaseSync(path);
   try {
     db.exec('PRAGMA journal_mode = WAL');

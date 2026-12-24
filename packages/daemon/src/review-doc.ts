@@ -85,7 +85,7 @@ export function parseReviewDoc(markdown: string): ReviewDoc {
     }
     const said: RegExpExecArray | null = verdict === null ? VERDICT.exec(line) : null;
     if (said) {
-      verdict = VERDICTS[said[1]!.replace(/[*_`]/g, '').trim().replace(/\.$/, '').toLowerCase()] ?? null;
+      verdict = VERDICTS[said[1]!.replace(/[*_`]/g, '').trim().replace(/\.$/, '').replace(/-/g, ' ').toLowerCase()] ?? null;
       continue;
     }
     const bullet = BULLET.exec(line);

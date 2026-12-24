@@ -3,7 +3,7 @@ import type { Agent, AgentSchedule, PlanSummary } from '@agent-board/daemon/prot
 import { humanStatus, type HumanStatusFacts } from '@agent-board/daemon/human-status';
 import { nowActions, pauseFromHeader, wakeFromHeader } from './now-action';
 
-const base = { reviewOf: null, shellHarness: null, schedule: null, ask: null, removeAsk: null, plan: null, permissions: [] as Agent['permissions'] } as const;
+const base = { reviewOf: null, shellHarness: null, schedule: null, ask: null, removeAsk: null, plan: null, permissions: [] as Agent['permissions'], commands: [] as Agent['commands'] } as const;
 const running = { ...base, endedAt: null, state: 'running' } as const;
 const paused = { ...base, endedAt: null, state: 'hibernated' } as const;
 const ended = { ...base, endedAt: '2026-01-01T00:00:00.000Z', state: 'done' } as const;

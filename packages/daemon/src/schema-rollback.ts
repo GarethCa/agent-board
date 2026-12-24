@@ -6,6 +6,7 @@ import { chmodSync, existsSync, readdirSync, renameSync, rmSync, statSync, utime
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { keepLaunchSettingNamesOnly } from './launch-settings.ts';
+import { makePrivateFile } from './private-files.ts';
 import { shellQuote } from './shell-words.ts';
 
 export interface Migration {
@@ -185,6 +186,8 @@ export function backUp(db: DatabaseSync, version: number): string | undefined {
   const partial = `${path}.partial`;
   try {
     rmSync(partial, { force: true, recursive: true });
+    // `VACUUM INTO` fills an empty file and keeps its mode, so the copy is private while it is written too.
+    makePrivateFile(partial);
     // A consistent copy of what is committed, the write-ahead log's pages included, from the open connection.
     db.prepare('VACUUM INTO ?').run(partial);
     chmodSync(partial, 0o600);

@@ -26,6 +26,15 @@ describe('searchSettings', () => {
     for (const word of ['maximise', 'maximised', 'maximize']) expect(shown(searchSettings(word, { simplified: false }))).toEqual(['Board › Opening tiles: Double-clicking a tile opens']);
   });
 
+  it.each(['chat width', 'width', 'narrow', 'line length'])("finds both of a chat's width sliders by %s", (query) => {
+    const found = searchSettings(query, { simplified: false }).flatMap((hit) => hit.controls.map((control) => control.label));
+    expect(found).toEqual(expect.arrayContaining(['Width on the board', 'Width in full screen']));
+  });
+
+  it.each(['pause new work', 'pause at', '5-hour', 'week limit'])('finds the usage levels that pause new work by %s', (query) => {
+    expect(shown(searchSettings(query, { simplified: false }))).toEqual(['Usage › Pacing: Pause at, % of the 5-hour window']);
+  });
+
   it('ignores case, accents and the space around the words', () => {
     expect(shown(searchSettings('  CLAUDE PÁTH ', { simplified: false }))).toEqual(['Advanced › Programs: Claude path']);
   });

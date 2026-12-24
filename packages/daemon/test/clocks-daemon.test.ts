@@ -22,16 +22,13 @@ const EIGHT = new Date(2026, 9, 10, 8, 0);
 
 async function clockDaemon(scenario: FakeScenario = 'output', dataDir = tempDataDir(), repeat = false) {
   const clock = createFakeClock(START);
-  const daemon = await startTestDaemon({
-    dataDir,
-    worktreesDir: tempDataDir(),
-    agentEnv: fakeHarnessEnv({ scenario, home: tempDataDir(), idleNotifyMs: 200, repeat }),
-    clock,
-  });
+  // Read at each launch: a test sets what the next one does.
+  const agentEnv = fakeHarnessEnv({ scenario, home: tempDataDir(), idleNotifyMs: 200, repeat });
+  const daemon = await startTestDaemon({ dataDir, worktreesDir: tempDataDir(), agentEnv, clock });
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
   const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0 });
-  return { daemon, client, recorder, clock, zone, dataDir };
+  return { daemon, client, recorder, clock, zone, dataDir, agentEnv };
 }
 
 /** Waits for an update after the first `after` events the recorder saw in which the agent matches `match`. */
@@ -630,6 +627,82 @@ describe('what a clock does with its agent after each run', () => {
     // The run that woke it fresh is the clock's in its chat, as the first was.
     const { entries } = await setup.client.call('agent.transcript', { sessionId: agent.sessionId });
     expect(entries.find((entry) => entry.kind === 'user' && entry.text === 'Check Slack')).toMatchObject({ from: { kind: 'clock', ref: `item:${made.id}` } });
+  }, 30_000);
+
+  /** The agent's states since the `after`th event, up to its run's first turn (or all of them, with none yet). */
+  const untilTurn = (setup: Awaited<ReturnType<typeof watchDaemon>>, sessionId: string, after: number) => {
+    const states = setup.recorder.events.slice(after).flatMap((e) => (e.type === 'agent.updated' && e.agent.sessionId === sessionId ? [e.agent] : []));
+    const turn = states.findIndex((seen) => seen.state === 'thinking' || seen.state === 'running');
+    return turn === -1 ? states : states.slice(0, turn);
+  };
+
+  /** Runs the clock once, so its agent is paused between runs. */
+  const pausedAfterARun = async (setup: Awaited<ReturnType<typeof watchDaemon>>, sessionId: string) => {
+    const firing = setup.recorder.events.length;
+    setup.clock.advanceTo(EIGHT);
+    await untilAgent(setup.recorder, sessionId, (seen) => seen.state === 'hibernated', firing);
+    await exited(setup, sessionId, firing);
+  };
+
+  it.each([
+    ['a live agent at its prompt', false],
+    ['a hibernated agent', true],
+  ])('shows %s starting, not scheduled, from when its fresh run is asked for until its turn', async (_, hibernate) => {
+    const setup = await watchDaemon();
+    const { agent, made } = await watched(setup, { hibernate, startsFresh: true });
+    if (hibernate) await pausedAfterARun(setup, agent.sessionId);
+    const asked = setup.recorder.events.length;
+    await setup.client.call('clock.runNow', { id: made.id });
+    await untilStatus(setup.recorder, made.id, (status) => status.runs.length === (hibernate ? 2 : 1) && status.runs[0]!.outcome === 'done');
+    const meanwhile = untilTurn(setup, agent.sessionId, asked);
+    expect(meanwhile.length).toBeGreaterThan(0);
+    expect(new Set(meanwhile.map((seen) => seen.state))).toEqual(new Set(['starting']));
+    // Stopped on the way to a new conversation, it has not failed to start.
+    expect(meanwhile.filter((seen) => seen.startup?.failed === true)).toEqual([]);
+  }, 30_000);
+
+  it.each(
+    (['claude', 'codex'] as const).flatMap((harness) => [
+      [harness, 'a new conversation', true] as const,
+      [harness, 'the one it had', false] as const,
+    ]),
+  )('leaves %s woken in %s, ended before its first hook, to Wake: no start of it to retry', async (harness, _, fresh) => {
+    const setup = await watchDaemon();
+    const { agent, made } = await watched(setup, { hibernate: true, startsFresh: fresh }, harness);
+    await pausedAfterARun(setup, agent.sessionId);
+    const asked = setup.recorder.events.length;
+    await setup.client.call('clock.runNow', { id: made.id });
+    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'starting' && seen.endedAt === null, asked);
+    const stopping = setup.recorder.events.length;
+    await setup.client.call('agent.stop', { sessionId: agent.sessionId });
+    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.endedAt !== null && seen.state !== 'starting', stopping);
+    expect((await listed(setup, agent.sessionId))!).toMatchObject({ startup: null });
+    await expect(setup.client.call('agent.retryStart', { sessionId: agent.sessionId })).rejects.toThrow(/did not fail to start/);
+  }, 30_000);
+
+  it('does not stay starting when the harness fails as a fresh run wakes its agent', async () => {
+    const setup = await watchDaemon();
+    const { agent, made } = await watched(setup, { hibernate: true, startsFresh: true });
+    await pausedAfterARun(setup, agent.sessionId);
+    const asked = setup.recorder.events.length;
+    setup.agentEnv.FAKE_HARNESS_START_FAIL = 'no such model';
+    await setup.client.call('clock.runNow', { id: made.id });
+    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.endedAt !== null && seen.state !== 'starting' && seen.state !== 'hibernated', asked);
+    expect((await listed(setup, agent.sessionId))!).toMatchObject({ startup: null });
+  }, 30_000);
+
+  it('does not stay starting when a woken agent sends no first hook', async () => {
+    const setup = await watchDaemon();
+    const { agent, made } = await watched(setup, { hibernate: true });
+    await pausedAfterARun(setup, agent.sessionId);
+    const asked = setup.recorder.events.length;
+    // Its session is slow to come up, so that no hook of it arrives.
+    setup.agentEnv.FAKE_HARNESS_START_DELAY_MS = '600000';
+    await setup.client.call('clock.runNow', { id: made.id });
+    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'starting' && seen.endedAt === null, asked);
+    setup.clock.advanceTo(new Date(setup.clock.now() + 60_000));
+    expect((await listed(setup, agent.sessionId))!).toMatchObject({ startup: null, hooksSilent: false });
+    expect((await listed(setup, agent.sessionId))!.state).not.toBe('starting');
   }, 30_000);
 
   it('carries on an agent whose clock was made before a clock could start it fresh', async () => {

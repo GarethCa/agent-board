@@ -24,7 +24,7 @@ const helper = (id: string, state: AgentState, fields: Partial<Agent> = {}): Age
 const ask = { question: 'Two minutes or five?', options: [], at: AT } as unknown as Agent['ask'];
 const off = { tile: false, chat: false };
 const watch = (fields: Partial<HuddleWatch> = {}): HuddleWatch => ({
-  settings: { reviews: { tile: true, chat: false }, approvals: off, merge: off, checks: { tile: true, chat: false }, everyMinutes: 5 },
+  settings: { reviews: { tile: true, chat: false }, approvals: off, merge: off, checks: { tile: true, chat: false }, everyMinutes: 5, nextRound: true },
   pullRequest: { repo: 'acme/app', number: 648, url: '', state: 'open' },
   seen: null,
   news: [],
@@ -226,6 +226,13 @@ describe('the huddle’s watches', () => {
       { kind: 'merge', tone: 'good' },
       { kind: 'checks', tone: 'good' },
     ]);
+  });
+
+  it('shows its review round first, its own or that of the helper that builds', () => {
+    const reviewRounds = [{ round: 2, status: 'kept' as const, verdict: 'approve' as const, head: 'a1b2c3d4', reviewer: 'critic', failedBecause: null, started: true, followedUp: false }];
+    const shown = (face: ReturnType<typeof huddleFace>) => face.watches.map(({ kind, label, tone }) => ({ kind, label, tone }));
+    expect(shown(huddleFace(chat('running', { reviewRounds }), [], SHOWS))).toEqual([{ kind: 'rounds', label: 'R2', tone: 'good' }]);
+    expect(shown(huddleFace(chat('running'), [helper('builder', 'idle', { reviewRounds })], SHOWS))).toEqual([{ kind: 'rounds', label: 'R2', tone: 'good' }]);
   });
 
   it('shows no watch icons with every watch off', () => {

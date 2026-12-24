@@ -677,7 +677,7 @@ describe('what the board runs of a graph today', () => {
     expect(unrunnable(renamed)).toBeNull();
   });
 
-  it('runs any graph of members, Your OKs, loop gates and ends, its members with briefs, joins, timeouts and fresh of their own', () => {
+  it('runs any graph of members, Your approvals, loop gates and ends, its members with briefs, joins, timeouts and fresh of their own', () => {
     const gate = (fields: object) => edited((file) => (file.gates = [{ ...(file.gates[0] as object), ...fields }]));
     for (const fields of [{ atCap: 'on' }, { timeout: 60 }, { cap: null }, { cap: 11 }]) expect(unrunnable(gate(fields))).toBeNull();
     expect(unrunnable(edited((file) => (file.gates = [{ id: 'loop', rule: 'rounds', rounds: 2, timeout: null }])))).toBeNull();
@@ -737,9 +737,9 @@ describe("a prefab's graph as it is saved", () => {
 
   it('reads a graph with its inputs and lines but no loop gates as one with none, and writes it so', () => {
     const lone: CrewPrefab = {
-      name: 'Build, then your OK',
+      name: 'Build, then your approval',
       icon: 'crew',
-      purpose: 'Builds, then waits for your OK',
+      purpose: 'Builds, then waits for your approval',
       roundLimit: 1,
       onBoard: 'card',
       members: [{ id: 'builder', role: 'implementer', name: null, harness: 'claude', model: null, effort: null, template: null, starts: 'prompt', subagents: [] }],

@@ -5,13 +5,15 @@ import { migrate } from '../src/migrate.ts';
 import { createOrchestratorHost } from '../src/orchestrators.ts';
 import type { Agent, AgentState, DaemonEvent } from '../src/protocol.ts';
 
-type HostAgents = Parameters<typeof createOrchestratorHost>[0]['agents'];
+type HostOptions = Parameters<typeof createOrchestratorHost>[0];
+type HostAgents = HostOptions['agents'];
 
 /**
  * An orchestrator host over agents kept in a map, so a test says exactly which updates arrive and when: what a wait
- * makes of them can't depend on how fast a fake harness runs. `stubs` stand in for the agents' own calls.
+ * makes of them can't depend on how fast a fake harness runs. `stubs` stand in for the agents' own calls, and `deleteAgent`
+ * for the daemon's.
  */
-function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}) {
+function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}, deleteAgent: HostOptions['deleteAgent'] = async () => {}) {
   const db = new DatabaseSync(':memory:');
   migrate(db);
   /** Agents that went waiting from idle, their turn ended: at their prompt. */
@@ -25,6 +27,8 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
       state: 'idle',
       endedAt: null,
       permissions: [],
+      commands: [],
+      shells: [],
       ask: null,
       removeAsk: null,
       plan: null,
@@ -92,6 +96,8 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
       pause: () => Promise.reject(new Error('not here')),
       finalMessage: () => undefined,
       waitsAtPrompt: (id) => waitsAtPrompt.has(id),
+      lookForCommands: async () => {},
+      commandsUnknown: () => false,
       clearFlag: (id) => agents.get(id)!,
       setStatus: () => {
         throw new Error('not here');
@@ -113,7 +119,7 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
       get: () => undefined,
       remove: () => {},
     },
-    deleteAgent: async () => {},
+    deleteAgent,
     closeAgent: async () => null,
     unsavedWork: async () => undefined,
     inReview: () => false,
@@ -156,6 +162,56 @@ describe('refused calls in the log', () => {
     const log = await handlers['orchestrator.activity']({ limit: 100 }, {});
     expect(log).toHaveLength(20);
     expect(log.every((line) => line.outcome === 'refused' && line.orchestratorId === 'worker')).toBe(true);
+  });
+});
+
+describe('removing a finished agent the caller did not start, while the process table can not be read', () => {
+  /** A host whose agents in `unknown` may run a command unseen; `beforeRecheck` runs once the first check has passed. */
+  const removing = (unknown: Set<string>, beforeRecheck = () => {}) => {
+    const looked: string[] = [];
+    const deleted: string[] = [];
+    const agents = new Map<string, Agent>();
+    const made = host(
+      agents,
+      {
+        lookForCommands: async (ids) => {
+          looked.push(...ids);
+        },
+        commandsUnknown: (id) => (unknown.has(id) ? 'unread' : false),
+      },
+      async (sessionId, _why, _forceReviewers, recheck) => {
+        beforeRecheck();
+        recheck?.(agents.get(sessionId)!);
+        deleted.push(sessionId);
+      },
+    );
+    const close = () => made.handlers['orchestrator.close']({ token: 'me-token', sessionId: 'outsider', remove: true }, {});
+    return { ...made, looked, deleted, close };
+  };
+
+  it("reads for its crew too, and refuses while a crew member's command may run, saying so", async () => {
+    const unknown = new Set(['helper']);
+    const { update, looked, deleted, close } = removing(unknown);
+    update('idle', { sessionId: 'helper', name: 'helper', zoneId: 'z', spawnedBy: 'outsider' }, 'helper');
+    await expect(close()).rejects.toThrow(/helper, an agent it started, is not finished: a command it left running may still run \(.*try again\)/);
+    expect(looked.sort()).toEqual(['helper', 'outsider']);
+    expect(deleted).toEqual([]);
+
+    unknown.clear();
+    await close();
+    expect(deleted).toEqual(['outsider']);
+  });
+
+  it('refuses when its commands become unknown between the first check and the last, and deletes nothing', async () => {
+    const unknown = new Set<string>();
+    let reached = false;
+    const { deleted, close } = removing(unknown, () => {
+      reached = true;
+      unknown.add('outsider');
+    });
+    await expect(close()).rejects.toThrow(/a command it left running may still run/);
+    expect(reached).toBe(true);
+    expect(deleted).toEqual([]);
   });
 });
 

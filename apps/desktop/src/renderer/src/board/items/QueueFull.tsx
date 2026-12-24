@@ -1,7 +1,7 @@
 // A queue full screen: its jobs in groups on the left, searchable and filtered by chips, beside the one picked, with
 // what it is, its text to edit, its link, its result, who did what to it and when, its buttons, and Next ▸ to the next
 // one. It takes what to show and what to do as props, so the gallery draws it as the board does.
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowUpFromLine, ArrowUpToLine, Bot, Check, ClockArrowDown, ExternalLink, Hand, Play, Plus, Search, Trash2, Undo2 } from 'lucide-react';
 import { jobsFrom } from '@agent-board/daemon/queue-lines';
 import { isQueueWork, MAX_JOB_TEXT, queueKindOn, type Agent, type HistoryVersion, type QueueAudience, type QueueJob, type StepsWho } from '@agent-board/daemon/protocol';
@@ -12,6 +12,8 @@ import { FullScreen, type FullScreenKey } from './FullScreen';
 import { editText, QueueAddBox, queueGlyph, rowChip, type JobActions } from './QueueCard';
 import { handable, isLaterRow, jobLine, nextJob, puttable } from './queue-card';
 import { itemKind, lookCount, needsLine } from './to-look-at';
+import { FlowLinksContext } from '../../flowboard/flow-links';
+import { trailOf } from '../../flowboard/FlowLinkChips';
 import { whenText, whoText } from './list-card-text';
 import { chipText, fullAction, fullGroups, fullKey, headCount, headingText, lookPlace, nextRow, NO_FILTER, refocuser, rowBy, sendAction, type SentAction, rowsOf, shownGroups, standing, whoWhen, type FullAction, type FullFilter, type FullRow } from './queue-full';
 
@@ -34,6 +36,8 @@ export interface QueueFullProps extends JobActions {
   onStart?(): void;
   /** A work queue's drain, and the sheet that turns it on. */
   drain?: { on: boolean; most: number };
+  /** What it says while usage pacing holds its next job from its drain and the crews it feeds. */
+  paused?: string;
   onDrain?(): void;
   onClose(): void;
   /** Drawn open in place, not over the page: for the gallery. */
@@ -56,7 +60,7 @@ function focusLost(): boolean {
 
 /** A queue full screen, over the board: Esc, the close button or a click outside closes it. */
 export function QueueFull(props: QueueFullProps) {
-  const { title, scope, audience, jobs, needs = [], now, history, agentOf, onOpenAgent, openLink, onStart, drain, onDrain, onClose, inline = false, initial, object, ...acts } = props;
+  const { title, scope, audience, jobs, needs = [], now, history, agentOf, onOpenAgent, openLink, onStart, drain, paused, onDrain, onClose, inline = false, initial, object, ...acts } = props;
   const { onAdd, onEdit, onMove, onDone, onDrop, onRemove, onGone, onHand, onLater } = acts;
   const [filter, setFilter] = useState<FullFilter>({ ...NO_FILTER, ...initial?.filter });
   const [picked, setPicked] = useState(initial?.picked);
@@ -65,6 +69,7 @@ export function QueueFull(props: QueueFullProps) {
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const forYou = audience === 'user';
+  const { origins } = useContext(FlowLinksContext);
 
   const groups = fullGroups(jobs, needs, audience, now);
   const shown = shownGroups(groups, filter);
@@ -167,7 +172,7 @@ export function QueueFull(props: QueueFullProps) {
               )}
               <b>{jobLine(each.job)}</b>
             </span>
-            <span className="list-full-item-sub">{rowSub(each.job, now)}</span>
+            <span className="list-full-item-sub">{rowSub(each.job, now, origins.get(each.job.id)?.name)}</span>
           </>
         )}
       </button>
@@ -205,9 +210,12 @@ export function QueueFull(props: QueueFullProps) {
           )
         ) : (
           onDrain !== undefined && (
-            <Button size="sm" variant="ghost" icon={<Bot />} onClick={onDrain}>
-              {drain?.on === true ? `Agents start for jobs, at most ${drain.most}` : 'Start agents…'}
-            </Button>
+            <>
+              {paused !== undefined && <span className="full-screen-sub">{paused}</span>}
+              <Button size="sm" variant="ghost" icon={<Bot />} onClick={onDrain}>
+                {drain?.on === true ? `Agents start for jobs, at most ${drain.most}` : 'Start agents…'}
+              </Button>
+            </>
           )
         )
       }
@@ -332,12 +340,12 @@ export function QueueFull(props: QueueFullProps) {
   );
 }
 
-/** A row's line under its text: its taker, who finished it and what it came to, else who queued it and when. */
-function rowSub(job: QueueJob, now: Date): string {
+/** A row's line under its text: its taker, who finished it and what it came to, else who added it, a flow by its name, and when. */
+function rowSub(job: QueueJob, now: Date, flow: string | undefined): string {
   if (job.state === 'taken' && job.takenBy !== null) return `${whoText(job.takenBy)}${job.takenAt === null ? '' : ` · ${whenText(job.takenAt, now)}`}`;
   if (job.state === 'done') return job.result === null ? `done ${job.doneAt === null ? '' : whenText(job.doneAt, now)}`.trim() : `✓ ${job.result}`;
   if (isLaterRow(job)) return 'waits till you move it up';
-  return `${isQueueWork(job.kind) ? `${job.kind === 'task' ? 'a task' : `${job.kind}`}` : 'info · read, never taken'} · from ${whoText(job.madeBy)} · ${whenText(job.createdAt, now)}`;
+  return `${isQueueWork(job.kind) ? `${job.kind === 'task' ? 'a task' : `${job.kind}`}` : 'info · read, never taken'} · added by ${flow ?? whoText(job.madeBy)} · ${whenText(job.createdAt, now)}`;
 }
 
 /** A row's state, as its chip says it. */
@@ -397,6 +405,8 @@ function JobDetail({ job, place, audience, of, first, now, editing, onEditing, o
     };
   }, [history, job.id, job.updatedAt, job.state]);
   const chip = audience === 'user' ? { ...rowChip(job, undefined, audience), text: queueKindOn('user', job.kind) } : rowChip(job, undefined, audience);
+  const { origins, show: showFlow } = useContext(FlowLinksContext);
+  const origin = origins.get(job.id);
   const work = isQueueWork(job.kind);
   const who = job.state === 'taken' ? job.takenBy : job.state === 'done' ? job.doneBy : null;
   const agent = who === null ? undefined : agentOf?.(who);
@@ -494,12 +504,17 @@ function JobDetail({ job, place, audience, of, first, now, editing, onEditing, o
       <section className="list-full-who" aria-label="Who and when">
         <h3>Who and when</h3>
         <ol className="list-full-timeline">
-          {whoWhen(job, versions).map((line, index) => (
-            <li key={`${line.at}:${index}`}>
+          {whoWhen(job, versions, origin?.name).map((line, index) => (
+            <li key={`${line.at}:${index}`} data-testid={line.byFlow ? 'queue-added-by' : undefined}>
               <span>
                 {line.who} {line.what}
               </span>
               <time dateTime={line.at}>{whenText(line.at, now)}</time>
+              {line.byFlow && origin !== undefined && (
+                <button type="button" className="flow-link queue-full-trail" title="Show its trail on the flow board" onClick={() => showFlow(trailOf(origin))}>
+                  trail ↗
+                </button>
+              )}
             </li>
           ))}
         </ol>

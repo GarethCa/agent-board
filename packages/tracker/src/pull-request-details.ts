@@ -1,7 +1,7 @@
 // One pull request read whole for its PR tab: its description, checks, changed files with their diffs,
 // reviews and comments, and whether the user may merge or approve it, through the user's own `gh` login.
 import { runGh, type GhOptions } from './gh.ts';
-import { listOf, objectOf, parseJson } from './shape.ts';
+import { listOf, objectOf, parseJson, stringOf } from './shape.ts';
 import { TrackerError } from './tracker.ts';
 import { isWebUrl } from './web-link.ts';
 import type { PullRequestRef } from './pull-request-ref.ts';
@@ -292,13 +292,20 @@ function checkOf(check: Record<string, unknown>): PullRequestCheck {
   return { name, state: state === 'none' ? 'passing' : state, ...(isWebUrl(link) ? { url: link } : {}) };
 }
 
+/** The commit the pull request's head is at now, in full. A `TrackerError` when gh can't say. */
+export async function pullRequestHead(ref: PullRequestRef, options: GhOptions & { cwd?: string } = {}): Promise<string> {
+  const what = `the head commit of ${ref.repo}#${ref.number}`;
+  const answer = parseJson(await runGh(['pr', 'view', String(ref.number), '--repo', ref.repo, '--json', 'headRefOid'], options), 'GitHub');
+  return stringOf(objectOf(answer, what, 'GitHub'), 'headRefOid', what, 'GitHub');
+}
+
 /**
  * Approves the pull request as the gh user at `headCommit`, the commit they saw: refused, as a `TrackerError`, if its
  * head has moved on since, so an approval never covers code they didn't see. GitHub's own refusals, such as of one
  * that is their own, are `TrackerError`s too.
  */
 export async function approvePullRequest(ref: PullRequestRef, headCommit: string, options: GhOptions & { cwd?: string } = {}): Promise<void> {
-  const { headRefOid } = JSON.parse(await runGh(['pr', 'view', String(ref.number), '--repo', ref.repo, '--json', 'headRefOid'], options)) as { headRefOid: string };
+  const headRefOid = await pullRequestHead(ref, options);
   if (headRefOid !== headCommit) {
     throw new TrackerError('rejected', `${ref.repo}#${ref.number} has moved on to ${headRefOid.slice(0, 7)} since ${headCommit.slice(0, 7)}, the commit shown: read it again`);
   }

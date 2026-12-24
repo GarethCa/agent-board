@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { BOARD_ERROR, DOCUMENT_BAR_HEIGHT, type Agent, type AgentUpdatedEvent, type DaemonEvent, type DocumentCardData, type Harness } from '../src/protocol.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, openToOthers, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -88,6 +88,7 @@ describe('documents an agent shows the user through the board MCP', () => {
     expect(existsSync(writer.worktree)).toBe(false);
     expect((await client.call('item.list')).filter((item) => item.kind === 'document').map((item) => item.id)).toEqual([card!.id]);
     expect((await docsOf(reader.sessionId))[0]!.path.startsWith(join(dataDir, 'documents'))).toBe(true);
+    expect(openToOthers(join(dataDir, 'documents'))).toEqual([]);
     expect((await client.call('doc.read', { documentId: shown.id })).text).toContain('Merge the flake fix first');
 
     await client.call('agent.delete', { sessionId: reader.sessionId, force: true });

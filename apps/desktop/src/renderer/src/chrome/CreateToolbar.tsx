@@ -1,4 +1,4 @@
-import { ChevronDown, ListTodo, Smartphone, PenLine, Plus, Shapes, SquareCheckBig, SquareDashedMousePointer, SquareTerminal, StickyNote, Ticket, Type } from 'lucide-react';
+import { ChevronDown, ListTodo, Smartphone, PenLine, Plus, Presentation, Shapes, SquareCheckBig, SquareDashedMousePointer, SquareTerminal, StickyNote, Ticket, Type } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { DRAW_FOLD } from './chrome-folds';
@@ -122,8 +122,8 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
         <ShapeTool armed={tool === 'shape' && !folded} onTool={onTool} shortcut={keyText('make.shape')} />
         <div className="create-toolbar-add">
           <ToolButton label="Zone" icon={<SquareDashedMousePointer />} shortcut={keyText('make.zone')} hint="Add a zone: drag out where it goes" pressed={tool === 'zone'} onClick={() => toggle('zone')} data-tour={folded ? undefined : 'add-zone'} />
-          <Menu entries={keepEntries({ onSteps, onQueue, onTodo, onSimulator })} align="end">
-            <ToolButton label="More to add" className="create-toolbar-add-more" icon={<ChevronDown />} hint="Add steps, a queue, a to-do list or a simulator" />
+          <Menu entries={keepEntries({ onSteps, onQueue, onTodo, onWhiteboard: () => onTool('whiteboard'), onSimulator })} align="end">
+            <ToolButton label="More to add" className="create-toolbar-add-more" icon={<ChevronDown />} hint="Add steps, a queue, a to-do list, a whiteboard or a simulator" pressed={tool === 'whiteboard'} />
           </Menu>
         </div>
       </span>
@@ -148,25 +148,26 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
 }
 
 /**
- * The cards that keep things for people and agents (steps, a queue and a to-do list), then a simulator, each with its key
- * if it has one. In Classic's "More to add" menu and the Simplified design's Draw menu.
+ * The cards that keep things for people and agents (steps, a queue and a to-do list), then a whiteboard, which its
+ * tool puts down, and a simulator, each with its key if it has one. In Classic's "More to add" menu and the Simplified design's Draw menu.
  */
-export function keepEntries({ onSteps, onQueue, onTodo, onSimulator }: Pick<CreateToolbarProps, 'onSteps' | 'onQueue' | 'onTodo' | 'onSimulator'>): MenuEntry[] {
+export function keepEntries({ onSteps, onQueue, onTodo, onWhiteboard, onSimulator }: Pick<CreateToolbarProps, 'onSteps' | 'onQueue' | 'onTodo' | 'onSimulator'> & { onWhiteboard(): void }): MenuEntry[] {
   return [
     { label: 'Steps', icon: <ListTodo />, shortcut: keyText('make.steps'), hint: 'Questions and to-dos, in order', onSelect: onSteps },
     { label: 'Queue', icon: <Ticket />, shortcut: keyText('make.queue'), hint: 'Jobs in order, for agents to take one at a time', onSelect: onQueue },
     { label: 'To-do list', icon: <SquareCheckBig />, hint: 'Things for you to do; agents add them with remind', onSelect: onTodo },
     'separator',
+    { label: 'Whiteboard', icon: <Presentation />, shortcut: keyText('make.whiteboard'), hint: 'A sheet you and your agents draw on: click the board, or drag out its size', onSelect: onWhiteboard },
     { label: 'Simulator', icon: <Smartphone />, shortcut: keyText('make.simulator'), hint: 'An iPhone or iPad, live on the board', onSelect: onSimulator },
   ];
 }
 
 /** The tools the Draw menu arms, so its button shows pressed while one is. */
-const DRAW_TOOLS: ReadonlySet<ArmedTool> = new Set(['text', 'shape', 'zone']);
+const DRAW_TOOLS: ReadonlySet<ArmedTool> = new Set(['text', 'shape', 'whiteboard', 'zone']);
 
 /**
  * The Draw menu, the Simplified design's and Classic's where its drawing tools fold: a sticky note, Text, Shape and Zone,
- * then Steps, Queue and a to-do list, each with its key if it has one. Picking Shape, or pressing S, opens the
+ * then Steps, Queue, a to-do list, a whiteboard and a simulator, each with its key if it has one. Picking Shape, or pressing S, opens the
  * shape picker under the button, as the Shape tool's own button does under Classic. A pick arms its tool, even one
  * already armed: a menu row is no toggle. Classic draws it hidden until its tools fold (`shown`); till then the picker
  * and the tour stay with the tools.
@@ -179,7 +180,7 @@ function DrawMenu({ tool, onTool, onSticky, onSteps, onQueue, onTodo, onSimulato
     { label: 'Shape', icon: <Shapes />, shortcut: keyText('make.shape'), onSelect: () => onTool('shape') },
     { label: 'Zone', icon: <SquareDashedMousePointer />, shortcut: keyText('make.zone'), onSelect: () => onTool('zone') },
     'separator',
-    ...keepEntries({ onSteps, onQueue, onTodo, onSimulator }),
+    ...keepEntries({ onSteps, onQueue, onTodo, onWhiteboard: () => onTool('whiteboard'), onSimulator }),
   ];
   const pressed = tool !== undefined && DRAW_TOOLS.has(tool);
   return (

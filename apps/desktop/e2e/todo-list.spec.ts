@@ -104,6 +104,19 @@ test("an agent's reminders make its to-do list, counted on the zone's tab, which
     await expect(todoFull).toHaveCount(0);
     await window.keyboard.press('Meta+Enter');
     await expect(todoFull).toBeVisible();
+    // An arrow there does nothing to the list itself, selected on the board behind.
+    const listPlace = () =>
+      window.evaluate(async () => {
+        const { x, y } = (await globalThis.window.agentBoard.items.list()).find(({ kind }) => kind === 'todo')!;
+        return { x, y };
+      });
+    const before = await listPlace();
+    await window.keyboard.press('ArrowRight');
+    await todoFull.getByRole('button', { name: 'Add a to-do' }).first().focus();
+    await window.keyboard.press('ArrowRight');
+    // Longer than the pause before a nudged card's place is saved.
+    await window.waitForTimeout(600);
+    expect(await listPlace()).toEqual(before);
     await window.keyboard.press('Escape');
     await expect(todoFull).toHaveCount(0);
 

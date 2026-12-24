@@ -411,7 +411,7 @@ describe('conditions', () => {
     const repo = tempRepo();
     git(repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
     const { a, b } = await twoAgents(client, recorder, repo);
-    const pullRequest = (conclusion: string): FakeGitHubPullRequest => ({
+    const pullRequest = (conclusion: string, fields: Partial<FakeGitHubPullRequest> = {}): FakeGitHubPullRequest => ({
       repo: 'acme/app',
       number: 214,
       title: 'Movable sessions',
@@ -419,11 +419,21 @@ describe('conditions', () => {
       state: 'OPEN',
       isDraft: false,
       statusCheckRollup: [{ __typename: 'CheckRun', name: 'check', status: conclusion === '' ? 'IN_PROGRESS' : 'COMPLETED', conclusion }],
+      ...fields,
     });
     const checks = (conclusion: string) => github.setState({ ...FAKE_GITHUB_STATE, pullRequests: [pullRequest(conclusion)] });
+    /** Beside A's own (none when `own` is undefined), a newer one from a stranger's fork, whose branch has the same name. */
+    const withFork = (own: string | undefined, fork: string) =>
+      github.setState({
+        ...FAKE_GITHUB_STATE,
+        pullRequests: [
+          ...(own === undefined ? [] : [pullRequest(own)]),
+          pullRequest(fork, { number: 300, isCrossRepository: true, headRepositoryOwner: { login: 'stranger' } }),
+        ],
+      });
     checks('');
     await untilAgent(recorder, a.sessionId, (agent) => agent.pullRequests[0]?.checks === 'pending');
-    return { client, recorder, a, b, checks };
+    return { client, recorder, a, b, checks, withFork };
   }
 
   it("holds an auto hand-off until A's PR checks pass, then delivers it", async () => {
@@ -453,6 +463,24 @@ describe('conditions', () => {
       ['held', 'PR #214 checks failing'],
       ['held', 'PR #214 checks pending'],
     ]);
+  });
+
+  it("judges A's own pull request, never a newer one from a stranger's fork with a branch of the same name", async () => {
+    const { client, recorder, a, b, withFork } = await withPullRequest();
+    withFork(undefined, 'SUCCESS');
+    await untilAgent(recorder, a.sessionId, (agent) => agent.pullRequests.length === 1 && agent.pullRequests[0]!.number === 300);
+    const edge = await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId, conditions: [{ kind: 'pr-checks' }] });
+
+    await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });
+
+    // The fork's alone, passing: A has none of its own.
+    expect((await untilEdge(recorder, edge.id, (e) => e.held !== null)).held?.reason).toMatch(/^PR #300 is from a fork the agent isn't known to have pushed to/);
+    // A's own fails beside it.
+    withFork('FAILURE', 'SUCCESS');
+    await untilEdge(recorder, edge.id, (e) => e.held?.reason === 'PR #214 checks failing');
+    // Nor does the fork's failing hold back A's own that passes.
+    withFork('SUCCESS', 'FAILURE');
+    expect((await untilEdge(recorder, edge.id, (e) => e.deliveries === 1)).held).toBeNull();
   });
 
   it('sends now whatever its conditions say, dropping the hand-off it held', async () => {
@@ -834,7 +862,7 @@ describe('held payloads', () => {
 
   it('keeps a copy by default, and delivers the plan as it was when A handed off', async () => {
     const { client, recorder, a, b, edge, held } = await heldPlan();
-    expect(await client.call('settings.get')).toEqual({ heldPayloads: 'copy', claudePath: '', codexPath: '', compactWindow: 0, clickableLinks: true, agentsRest: true, clickableLinksFromEnvironment: null, needsYouShows: 'explicit', newAgentsOn: 'huddle', notifications: true, notifyInFront: false, alertBanners: true, arrangeSpacing: 'roomy', clusterLayout: 'islands', keepWebLogins: true, placeDocTiles: false, searchChats: true, defaultEffort: null, roleEfforts: {}, boardToolsOnly: [], crewUsageHold: 90, flowDrafterModel: 'sonnet', stuckWatch: DEFAULT_STUCK_WATCH });
+    expect(await client.call('settings.get')).toEqual({ heldPayloads: 'copy', claudePath: '', codexPath: '', compactWindow: 0, clickableLinks: true, agentsRest: true, clickableLinksFromEnvironment: null, needsYouShows: 'explicit', newAgentsOn: 'huddle', nextReviewRounds: true, notifications: true, notifyInFront: false, alertBanners: true, arrangeSpacing: 'roomy', clusterLayout: 'islands', keepWebLogins: true, placeDocTiles: false, placeSimulatorTiles: true, searchChats: true, cleanUpWorktrees: false, defaultEffort: null, roleEfforts: {}, boardToolsOnly: [], crewUsageHold: 90, flowDrafterModel: 'sonnet', usagePacing: { fiveHour: null, week: null, boards: {} }, stuckWatch: DEFAULT_STUCK_WATCH });
     expect(held.held).toMatchObject({ name: 'plan.md', copy: true });
     const before = recorder.events.length;
     writeFileSync(join(a.worktree, 'plan.md'), 'Second plan\n');

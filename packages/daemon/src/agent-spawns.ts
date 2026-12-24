@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import { issuePrompt, shortIssueId, TRACKER_PROVIDERS } from '@agent-board/tracker';
@@ -7,6 +7,7 @@ import type { AgentRecordStore } from './agent-records.ts';
 import { createAgentStarts, type AgentStarts, type NewStart, type StartProgress } from './agent-starts.ts';
 import type { FolderPlace, SpawnUsed, AgentHost, AgentHostOptions, AgentRow, BranchReviewRow, ZoneRow } from './agent-types.ts';
 export type { FolderPlace, SpawnUsed };
+import { checkBaseConfig } from './base-config.ts';
 import { BOARD_SESSION_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV, BOARD_ZONE_ENV } from './board-env.ts';
 import { CLAUDE_HOOK_EVENTS } from './claude-state.ts';
 import { carryClaudeTranscript } from './claude-transcript.ts';
@@ -17,6 +18,7 @@ import { FORCED_HYPERLINK_ENV, userForcedHyperlink } from './hyperlink-env.ts';
 import { isEmptyLaunchSettings, launchSettingNamesColumn, launchSettingsParam, removeLaunchSettingsFile, withOwnSettings, writeLaunchSettingsFile } from './launch-settings.ts';
 import { keyedQueue } from './keyed-queue.ts';
 import { loginShellKind } from './login-path.ts';
+import { plainMarkdownLine } from './markdown-line.ts';
 import { NATIVE_ARCH_PREFIX, runsTranslated } from './native-arch.ts';
 import { boardDefaultPath, boardPlacer } from './boards.ts';
 import { foldedName, invalidParams } from './params.ts';
@@ -41,13 +43,16 @@ import {
   type SpawnAgentParams,
   type TerminalSize,
 } from './protocol.ts';
+import { BRANCH_CONFIG, projectConfigPaths } from './project-config.ts';
 import { folderPath, issueZoneOf, type IssueKeyTracker } from './repo-zone.ts';
 import { checkNamedTemplate, fillTemplate, roleChoice, type TemplateValues } from './role-templates.ts';
 import { RpcMethodError } from './rpc.ts';
 import { ownLeadingMark } from './sender-marker.ts';
 import { sessionEnv, type SessionHost } from './sessions.ts';
+import { shellQuote } from './shell-words.ts';
 import { oneLine } from './terminal-input.ts';
 import { isHuddleChatKind } from './huddles.ts';
+import { broughtReviews, leftReview } from './review-files.ts';
 import { frontZ } from './tile-position.ts';
 import { hashToken, newToken } from './tokens.ts';
 import {
@@ -61,11 +66,10 @@ import {
   freeTypedBranch,
   freeWorktreePath,
   localBaseBranch,
-  PROJECT_CONFIG_PATHS,
   removeWorktree,
 } from './worktrees.ts';
 import { nameSlug } from './work-units.ts';
-import { groupFolder, initProject, resolveZoneFolder, zoneFolder } from './zones.ts';
+import { groupFolder, inGroupFolder, initProject, resolveZoneFolder, zoneFolder } from './zones.ts';
 
 /** A tracker call that failed because its tracker has no credential yet. */
 const notConnected = (error: unknown): boolean => error instanceof RpcMethodError && error.code === TRACKER_ERROR.notConnected;
@@ -283,19 +287,22 @@ function cutPurpose(text: string): string {
 }
 
 /**
- * What a reviewer's first message says when its checkout has the project config of commit `from` (the repo's HEAD)
+ * What the first message of a reviewer working in `folder` says when its checkout has the project config of commit `from` (the repo's HEAD)
  * in place of the branch's: which files, that they are kept out of git, that what is on disk there is not the branch's
  * and how to read and run the branch's own, and that the checkout can't be moved to another commit.
  */
-function projectConfigNote(from: string, branch: string, paths: string[]): string {
+function projectConfigNote(from: string, branch: string, paths: string[], folder: string): string {
+  const configPaths = projectConfigPaths(folder);
   const listed = paths.length > 5 ? `${paths.slice(0, 5).join(', ')} and ${paths.length - 5} more` : paths.join(', ');
   // Short lines: a harness may take one very long line of a typed message badly.
   return [
-    `This checkout is ${branch}'s code, but its project config (${PROJECT_CONFIG_PATHS.join(', ')}) is the repo's own, as at ${from}:`,
+    `This checkout is ${branch}'s code, but its project config (${configPaths.join(', ')}) is the repo's own, as at ${from}:`,
     `- You run under the repo's settings, not the branch's, and the files at those paths here are the repo's too, not the branch's.`,
     `  Reading them, or running the branch's tests of them (a hook's, say), shows the repo's code.`,
     `- Put back: ${listed}. Those files are kept out of git here: don't commit them.`,
-    `- To review what the branch changes there, run: git diff ${from}...${branch} -- ${PROJECT_CONFIG_PATHS.join(' ')}`,
+    `- To review what the branch changes there, run: git diff ${from}...${branch} -- ${configPaths.map(shellQuote).join(' ')}`,
+    // Its shell starts in the zone's folder, where git would take these paths, and the archive, to be from there.
+    ...(folder === '' ? [] : [`  Run that, and the commands below, at the checkout's root, ${folder.replace(/[^/]+/g, '..')} from here: every path given is from there.`]),
     `- To read the branch's version of one: git show HEAD:<path>. To run the branch's own, copy its commit out of this checkout`,
     `  with git archive HEAD | tar -x -C <empty folder>, and run it there (never claude or codex).`,
     `- This checkout stays at its commit: don't move it with git checkout, switch or reset, even where git allows it.`,
@@ -375,6 +382,8 @@ export function createAgentSpawns(
   const setPlainFolder = db.prepare('UPDATE agents SET plain_folder = 1 WHERE session_id = ?');
   const selectNames = db.prepare('SELECT name FROM agents');
   const selectZones = db.prepare('SELECT * FROM zones');
+  const setBroughtReviews = db.prepare('UPDATE agents SET brought_reviews = ? WHERE session_id = ?');
+  const setProjectConfig = db.prepare('UPDATE agents SET project_config = ? WHERE session_id = ?');
   const setReadOnly = db.prepare('UPDATE agents SET read_only = 1 WHERE session_id = ?');
   const setPurpose = db.prepare('UPDATE agents SET purpose = ? WHERE session_id = ?');
   const setLaunchSettings = db.prepare('UPDATE agents SET launch_settings = ? WHERE session_id = ?');
@@ -621,7 +630,7 @@ export function createAgentSpawns(
         : rows().findLast((row) => row.repo_root === agent.repoRoot && row.branch === reviewed);
     // Every earlier review of the branch, its reviewer on the board or not.
     const all = reviewed === undefined ? [] : (selectBranchReviews.all(agent.repoRoot, reviewed) as unknown as BranchReviewRow[]);
-    const own = agent.sessionId === undefined ? -1 : all.findIndex((review) => review.session_id === agent.sessionId);
+    const own = agent.sessionId === undefined ? -1 : all.findLastIndex((review) => review.session_id === agent.sessionId);
     const earlier = own === -1 ? all : all.slice(0, own);
     const previous = earlier.at(-1);
     const implementerIssue = implementer?.issue_provider != null && implementer.issue_id !== null ? { provider: implementer.issue_provider, id: implementer.issue_id } : null;
@@ -646,7 +655,7 @@ export function createAgentSpawns(
   const previousReview = (review: BranchReviewRow): string | undefined => {
     if (review.review_path !== null) return review.review_path;
     const reviewer = review.session_id === null ? undefined : getRow(review.session_id);
-    return reviewer === undefined ? undefined : reviewFile(reviewer.worktree);
+    return reviewer === undefined ? undefined : leftReview(reviewer.worktree, review.head, reviewer.brought_reviews, options.log)?.path;
   };
 
   /**
@@ -708,6 +717,38 @@ export function createAgentSpawns(
   };
 
   /**
+   * What a start another agent asks for is cut from, so it never runs under project config a branch chose
+   * (`checkBaseConfig`): its base branch, checked, and for a reviewer the commit whose config it gets instead. A reviewer
+   * given no base has the branch checked out in the repo. Checked before its tile is on the board, so a refusal leaves
+   * nothing behind. Undefined when there is no branch to check, or `begin` refuses it for what it is.
+   */
+  const underRepoConfig = async (params: SpawnAgentParams, spawnedBy: string | undefined): Promise<{ baseBranch: string; configFrom?: string } | undefined> => {
+    const reviewer = typeof params.role === 'string' && REVIEWER_ROLES.includes(roleChoice(params.role).role);
+    if (!reviewer && params.baseBranch === undefined) return undefined;
+    if (params.checkout === 'main' || (params.repo !== undefined && 'scratch' in params.repo)) return undefined;
+    const zoneId = startZoneId(params, reviewer);
+    const zone = zoneId === null ? undefined : getZone(zoneId);
+    if (zoneId !== null && zone === undefined) return undefined;
+    if (params.repo === undefined && zone !== undefined && hasNoRepo(zone)) return undefined;
+    const at = await agentRepo(params, zone, params.name ?? '', boardFor({ boardId: params.boardId, zoneId, agentId: spawnedBy }));
+    const { name, configFrom } = await checkBaseConfig(at, params.baseBranch ?? (await checkedOutBranch(at.repoRoot).catch(wrapInvalid)), reviewer);
+    return { baseBranch: name, ...(configFrom === undefined ? {} : { configFrom }) };
+  };
+
+  /**
+   * The zone a new agent is in: its own, but a reviewer that goes inside the huddle of the agent it reviews sits in that
+   * huddle's chat's zone, as from the CLI.
+   */
+  const startZoneId = (params: SpawnAgentParams, reviewer: boolean): string | null => {
+    const reviewsInside = params.huddleChat === true && params.baseAgent !== undefined && typeof params.role === 'string';
+    const insideChat = reviewsInside ? reviewedHuddle(params, reviewer, chatOf) : null;
+    return (insideChat === null ? undefined : getRow(insideChat)?.zone_id) ?? params.zoneId;
+  };
+
+  /** Whether the zone is a group with no repo, nor one on its way: its agents run in the group's own folder. */
+  const hasNoRepo = (zone: ZoneRow): boolean => zone.repo_root === null && zone.clone_repo === null && zone.default_repo === null;
+
+  /**
    * Checks what a new agent is asked for, then puts its tile on the board (an `AgentStart`) and starts it: `done`
    * settles with the agent once its session runs, or with why it failed, which its tile keeps. Nothing before the tile
    * is on the board waits on another process: what needs git or the harness's path is checked as its first step.
@@ -719,10 +760,7 @@ export function createAgentSpawns(
     used?: SpawnUsed,
   ): { sessionId: string; done: Promise<Agent> } => {
     const { harness = 'claude', prompt = '', name, issueId, position } = params;
-    // A reviewer that goes inside the huddle of the agent it reviews sits in that huddle's chat's zone, as from the CLI.
-    const reviewsInside = params.huddleChat === true && params.baseAgent !== undefined && typeof params.role === 'string';
-    const insideChat = reviewsInside ? reviewedHuddle(params, REVIEWER_ROLES.includes(roleChoice(params.role!).role), chatOf) : null;
-    const zoneId = (insideChat === null ? undefined : getRow(insideChat)?.zone_id) ?? params.zoneId;
+    const zoneId = startZoneId(params, typeof params.role === 'string' && REVIEWER_ROLES.includes(roleChoice(params.role).role));
     const zone = zoneId === null ? undefined : getZone(zoneId);
     if (zoneId !== null && zone === undefined) throw invalidParams(`no zone ${zoneId}`);
     if (zoneId === null && position === undefined) throw invalidParams('an agent loose on the board needs a position');
@@ -756,8 +794,7 @@ export function createAgentSpawns(
       throw invalidParams(`unknown checkout ${String(params.checkout)}`);
     }
     // Given no repo in a group with none, it runs in the group's own folder, outside git: no worktree, branch or review.
-    const inGroup =
-      place === undefined && params.repo === undefined && zone !== undefined && zone.repo_root === null && zone.clone_repo === null && zone.default_repo === null;
+    const inGroup = place === undefined && params.repo === undefined && zone !== undefined && hasNoRepo(zone);
     if (inGroup && (reviewer || params.branch !== undefined || params.baseBranch !== undefined)) {
       throw invalidParams(`${zone.name} has no repo for a branch, base branch or reviewer: give the agent one to work in`);
     }
@@ -777,7 +814,7 @@ export function createAgentSpawns(
       throw invalidParams("only a reviewer of a base branch, in a worktree of its own, starts under the repo's own project config");
     }
     const fromZone = issueId === undefined ? undefined : issueZone({ ...params, issueId }, zone, spawnedBy);
-    const id = randomUUID();
+    const id = used?.sessionId ?? randomUUID();
     // Named for now by what it was given; one started from an issue is named after it once the issue is read.
     // A huddle's chat is its huddle's tile, titled as the huddle is: by its issue, else what it is for, else its prompt,
     // as any agent's tile, else `huddle-N`. A prefab's chat has its role and starts from its brief: never by that.
@@ -909,6 +946,10 @@ export function createAgentSpawns(
           : { repoRoot: place.repoRoot, folder: '', undo: undefined };
       if (undoRepo !== undefined) undo.unshift(undoRepo);
       stillWanted();
+      // The review files a reviewer's checkout came with, noted before it starts: none is its own.
+      let brought: string | undefined;
+      // The project config a reviewer starts under, which its later starts are checked against.
+      let configRecord: string | undefined;
       // What its first message says of the project config put back in a reviewer's checkout, when any was.
       let configNote: string | undefined;
       // Timed inside the repo's queue, so a step that gives up frees it for the next start in the repo. `owns` is whether
@@ -919,8 +960,10 @@ export function createAgentSpawns(
         if (reviewer) {
           const reviewed = baseBranch ?? (await checkedOutBranch(repoRoot).catch(wrapInvalid));
           const worktree = freeWorktreePath(agentWorktreePath(options.worktreesDir, repoRoot, `${reviewed}-review`));
-          const made = await addDetachedWorktree(repoRoot, worktree, reviewed, used?.configFrom).catch(wrapInvalid);
-          if (made.configPutBack.length > 0) configNote = projectConfigNote(used!.configFrom!, reviewed, made.configPutBack);
+          const made = await addDetachedWorktree(repoRoot, worktree, reviewed, used?.configFrom, folder).catch(wrapInvalid);
+          brought = broughtReviews(worktree);
+          configRecord = made.configRecord ?? BRANCH_CONFIG;
+          if (made.configPutBack.length > 0) configNote = projectConfigNote(used!.configFrom!, reviewed, made.configPutBack, folder);
           return { branch: '', worktree, baseCommit: made.commit, reviews: { branch: reviewed, head: made.commit }, owns: true };
         }
         const branch =
@@ -986,7 +1029,8 @@ export function createAgentSpawns(
 
       // A folder zone's folder may be untracked, so missing from the new worktree.
       const cwd = folder === '' ? worktree : join(worktree, folder);
-      mkdirSync(cwd, { recursive: true });
+      // Only the folder the app makes for a group is private: a worktree's keep the modes the user's umask gives them.
+      mkdirSync(cwd, { recursive: true, mode: inGroupFolder(options.groupsDir, cwd) ? 0o700 : undefined });
       const readOnly = place?.readOnly === true;
       // Where its tile is now, and what it is called.
       const tile = progress.start;
@@ -1042,6 +1086,8 @@ export function createAgentSpawns(
       if (purpose !== '') setPurpose.run(purpose, id);
       const names = launchSettingNamesColumn(launchSettings);
       if (names !== null) setLaunchSettings.run(names, id);
+      if (brought !== undefined) setBroughtReviews.run(brought, id);
+      if (configRecord !== undefined) setProjectConfig.run(configRecord, id);
       if (readOnly) setReadOnly.run(id);
       if (plain) setPlainFolder.run(id);
       if (place?.master === true) setMaster.run(id);
@@ -1079,7 +1125,14 @@ export function createAgentSpawns(
 
     nextName: freeAgentName,
 
-    spawn: async (params, spawnedBy, place, used) => begin(params, spawnedBy, place, used).done,
+    async spawn(params, spawnedBy, place, used) {
+      const under = place === undefined && (spawnedBy !== undefined || used?.repoConfig === true) ? await underRepoConfig(params, spawnedBy) : undefined;
+      if (under === undefined) return begin(params, spawnedBy, place, used).done;
+      // The same `used`, which its caller reads the template from.
+      const given = used ?? { template: null };
+      given.configFrom = under.configFrom;
+      return begin({ ...params, baseBranch: under.baseBranch }, spawnedBy, place, given).done;
+    },
 
     async start(params) {
       const { sessionId, done } = begin(params);
@@ -1479,7 +1532,7 @@ export function harnessLaunch(
  */
 export function defaultName(prompt: string): string {
   for (const line of prompt.split('\n')) {
-    const text = foldedName(plainText(line));
+    const text = foldedName(plainMarkdownLine(line));
     if (text !== '') return cutName(text);
   }
   return '';
@@ -1501,17 +1554,6 @@ function cutName(text: string): string {
   const cut = line.slice(0, MAX_DEFAULT_NAME_LENGTH);
   const space = cut.lastIndexOf(' ');
   return `${(space > 20 ? cut.slice(0, space) : cut).trimEnd()}…`;
-}
-
-/** A line of Markdown as the text it shows. Underscores inside a word (`snake_case`) are the word's own, and kept. */
-function plainText(line: string): string {
-  return line
-    .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, '')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/`+/g, '')
-    .replace(/(\*\*|__)(.+?)\1/g, '$2')
-    .replace(/(^|[^\w*])\*(?!\s)([^*]+?)\*(?!\w)/g, '$1$2')
-    .replace(/(^|[^\w])_(?!\s)([^_]+?)_(?!\w)/g, '$1$2');
 }
 
 /** A new agent's row, as `insert` adds it: what each start knows, the rest null unless given. */
@@ -1555,17 +1597,4 @@ export function issueColumns(issue: LinkedIssue | null): [string | null, string 
 /** A failure of git's, or of a check, as the spawn's refusal. */
 function wrapInvalid(error: Error): never {
   throw invalidParams(error.message);
-}
-
-/** The review a reviewer left in its worktree: the newest `.agent-board/review*.md`, or undefined for none. */
-export function reviewFile(worktree: string): string | undefined {
-  const dir = join(worktree, '.agent-board');
-  try {
-    return readdirSync(dir)
-      .filter((name) => /^review.*\.md$/.test(name))
-      .map((name) => ({ path: join(dir, name), at: statSync(join(dir, name)).mtimeMs }))
-      .sort((a, b) => b.at - a.at)[0]?.path;
-  } catch {
-    return undefined;
-  }
 }

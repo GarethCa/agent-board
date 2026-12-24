@@ -5,8 +5,10 @@ import type { ReviewButtonState, ReviewPress } from './ReviewButton';
 
 /** What a review block hands back to whoever draws it: a jump to a file's line, and a button's press. */
 export interface ReviewBlockEvents {
-  /** A finding's file:line chip: show that line of the diff. */
-  onJump(file: string, line: number): void;
+  /** A finding's file:line chip, or a file's row: show that line of the diff, or the file. */
+  onJump(file: string, line?: number): void;
+  /** The place last jumped to, whose finding is marked. */
+  jumped?: { file: string; line?: number };
   /** A button: its id, the finding it sits on (if it does), and the button, whose `confirm` says to ask first. */
   onPress: ReviewPress;
   /** Each button's state by its id (ids are unique on a review page); idle when left out. */

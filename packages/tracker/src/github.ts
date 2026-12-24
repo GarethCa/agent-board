@@ -23,8 +23,11 @@ const MAX_LIMIT = 100;
 const DEFAULT_LIMIT = 50;
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
-/** Whether `repo` reads as `owner/name`; neither part a dot path, which `gh api` would read as a step up its path. */
-export const isRepoName = (repo: string) => REPO.test(repo) && repo.split('/').every((part) => !/^\.+$/.test(part));
+/**
+ * Whether `repo` reads as `owner/name`; neither part a dot path, which `gh api` would read as a step up its path. An
+ * owner never starts with a dot; a name may (`acme/.github`).
+ */
+export const isRepoName = (repo: string) => REPO.test(repo) && !repo.startsWith('.') && repo.split('/').every((part) => !/^\.+$/.test(part));
 /** An issue's ID: `owner/repo#34`, GitHub's own way to name an issue in any repo. */
 const ISSUE_ID = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 /** What gh says when there is no such repo, issue or pull request. */

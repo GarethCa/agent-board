@@ -388,25 +388,36 @@ test("a Claude agent's permission prompt stays answerable in the inbox long afte
       await expect(screen(window)).toContainText('Removed dist.');
     },
     { AGENT_BOARD_PERMISSION_HOLD_MS: '200' },
+    // Its turn ends as soon as the prompt is answered: only explicit requests count, or the finished turn would too.
+    true,
   );
 });
 
 test("a Claude agent's permission prompt answered in its terminal instead leaves the inbox", async () => {
-  await withApp(scratch('permission'), async (window) => {
-    const agent = await spawn(window, 'Clean up');
-    const asking = item(window, agent.sessionId);
-    await openInbox(window);
-    await expect(asking.getByRole('button', { name: 'Allow' })).toBeVisible();
+  await withApp(
+    scratch('permission'),
+    async (window) => {
+      const agent = await spawn(window, 'Clean up');
+      const asking = item(window, agent.sessionId);
+      await openInbox(window);
+      await expect(asking.getByRole('button', { name: 'Allow' })).toBeVisible();
 
-    await asking.getByRole('button', { name: 'Open' }).click();
-    await expect(screen(window)).toContainText('(y/n)');
-    await expect(window.getByTestId('held-prompts-notice')).toHaveCount(0);
-    await window.getByTestId('session-terminal').click();
-    await window.keyboard.type('y');
-    await window.keyboard.press('Enter');
-    await expect(screen(window)).toContainText('Removed dist.');
-    await expect(count(window)).toHaveAttribute('data-count', '0');
-  });
+      await asking.getByRole('button', { name: 'Open' }).click();
+      await expect(screen(window)).toContainText('(y/n)');
+      await expect(window.getByTestId('held-prompts-notice')).toHaveCount(0);
+      await window.getByTestId('session-terminal').click();
+      await window.keyboard.type('y');
+      await window.keyboard.press('Enter');
+      await expect(screen(window)).toContainText('Removed dist.');
+      await expect(count(window)).toHaveAttribute('data-count', '0');
+      // The click in its terminal marks the prompt seen, which empties the count too: the row itself must be gone.
+      await openInbox(window);
+      await expect(asking).toHaveCount(0);
+    },
+    {},
+    // Its turn ends as soon as the prompt is answered: only explicit requests count, or the finished turn would too.
+    true,
+  );
 });
 
 test("Claude's question dialog shows in Needs you as the quick ask with no Allow, and picking an option there answers Claude's own dialog", async () => {

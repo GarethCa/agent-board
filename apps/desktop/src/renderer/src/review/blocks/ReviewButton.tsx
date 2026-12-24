@@ -1,5 +1,5 @@
 import type { ReviewButton as ReviewButtonData } from '@agent-board/daemon/protocol';
-import { CircleDashed } from 'lucide-react';
+import { CircleAlert, CircleCheck, CircleDashed } from 'lucide-react';
 
 /**
  * Where a button's press has got to: not pressed; sent and waiting for the agent's answer; queued while the agent is
@@ -36,24 +36,27 @@ export function ReviewButton({ button, state = IDLE, findingId, onPress }: { but
       );
     case 'sent':
       return (
-        <span className="review-block-button-state" data-state="sent" role="status" aria-label={`${button.label}: sent, waiting for the agent`}>
+        <span className="review-block-button-state" data-state="sent" role="status" title={`${button.label}: sent, waiting for the agent`} aria-label={`${button.label}: sent, waiting for the agent`}>
           <CircleDashed className="review-block-button-icon" aria-hidden />
-          Sent · waiting
+          {button.label} · sent
         </span>
       );
     case 'queued':
       return (
-        <span className="review-block-button-state" data-state="queued" role="status" aria-label={`${button.label}: queued until the agent's turn ends`}>
+        <span className="review-block-button-state" data-state="queued" role="status" title={`${button.label}: queued until the agent's turn ends`} aria-label={`${button.label}: queued until the agent's turn ends`}>
           <CircleDashed className="review-block-button-icon" aria-hidden />
-          Queued · it&rsquo;s mid-turn
+          {button.label} · queued
         </span>
       );
-    case 'replied':
+    case 'replied': {
+      const Icon = state.ok ? CircleCheck : CircleAlert;
       return (
-        <span className="review-block-button-state" data-state={state.ok ? 'ok' : 'not-ok'} data-tone={state.ok ? 'success' : 'waiting'} role="status" title={state.reply}>
-          ✓ {state.reply}
+        <span className="review-block-button-state" data-state={state.ok ? 'ok' : 'not-ok'} data-tone={state.ok ? 'success' : 'waiting'} role="status" title={`${button.label}: ${state.reply}`}>
+          <Icon className="review-block-button-icon" aria-hidden />
+          {state.reply}
         </span>
       );
+    }
     case 'no-answer':
       return (
         <button type="button" className="review-block-button review-block-button-state" data-state="no-answer" data-tone="waiting" title={`${button.label}: the agent ended its turn without an answer. Press to send it again.`} onClick={press}>
@@ -64,7 +67,6 @@ export function ReviewButton({ button, state = IDLE, findingId, onPress }: { but
       return (
         <button type="button" className="review-block-button" data-state="off" disabled title={state.reason}>
           {button.label}
-          <span className="review-block-button-why"> · {state.reason}</span>
         </button>
       );
   }

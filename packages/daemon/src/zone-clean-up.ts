@@ -1,7 +1,7 @@
 // A Clean up of a Spine zone, as the board's zone menu runs it: whose each note or doc is, so it can stand at the tail of
 // that agent's band; which tickets are finished, so they fold into the zone's Done line; and the Done line's data. Pure:
 // the daemon's pass (`orchestrator-layout.ts`) reads the board, asks these, and moves what they say.
-import { tileSizeKey } from './board-layout.ts';
+import { isOver, tileSizeKey } from './board-layout.ts';
 import type { Agent, AgentState, BoardItem, BoardItemKind, DoneLineData, DoneTicket } from './protocol.ts';
 
 /** The item kind a Done line is: one to a Spine zone, made by its first Clean up that finds a ticket finished. */
@@ -49,7 +49,7 @@ export function spineJoined(saved: unknown): string[] {
  * Whether `agent`'s session ended for good: not stopped by a restart (it resumes) nor hibernated (it wakes). A shell left
  * on its tile doesn't count: the agent is done all the same.
  */
-export const hasEnded = (agent: Agent): boolean => agent.endedAt !== null && agent.state !== 'stopped-by-restart' && agent.state !== 'hibernated';
+export const hasEnded = (agent: Agent): boolean => isOver(agent) && agent.state !== 'stopped-by-restart' && agent.state !== 'hibernated';
 
 /** The states of a live agent that is doing nothing and asks nothing: at its prompt, or paused. */
 const RESTING: ReadonlySet<AgentState> = new Set(['idle', 'done', 'hibernated', 'stopped-by-restart']);

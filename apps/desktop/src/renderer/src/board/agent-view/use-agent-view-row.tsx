@@ -8,10 +8,11 @@ import { ReviewViewer } from '../../review/ReviewViewer';
 import { ActivityLog, useActivity } from '../../orchestrators/ActivityLog';
 import type { ShelfViews } from '../../session/AgentShelves';
 import type { PaneRow } from '../../session/SessionBody';
+import { requestTab } from '../../session/tab-request';
 import { tabAtDigit } from '../../session/tabs';
 import { stepsSections } from '../../whiteboard/section-keys';
 import { ACTIVITY_TAB, BOARD_TAB, helpersKeptKey, helpersOpenAtFirst, isViewKey, sidebarViews, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpViews, REVIEW_TAB, whiteboardOfTab, type PopUpRowTab, type PopUpView } from '../agent-popup';
-import { afterClose, closedView, keptBeside, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, steppedTab, viewRow, withKeptOrder, type KeptOrders, type RowKey } from '../popup-tab-row';
+import { afterClose, closedView, keptBeside, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, steppedTab, viewRow, withKeptOrder, SIMULATOR_KEY, type KeptOrders, type RowKey } from '../popup-tab-row';
 import { besideCandidates, canDropInSplit, dropAtEdge, dropInSplit, openSplit, selectInSplit, tabOnInSplit, type PopupSplit, type SplitSide } from '../popup-split';
 import type { BesideChoice } from '../menu-model';
 import { endedAs } from '../paused';
@@ -21,8 +22,9 @@ import { viewIcon } from './view-icon';
 /**
  * A pop-up's row as its tabs act on it: the agents' and views' tabs from `row`, the shown agent's shell tabs from its
  * body. A shell tab on covers the agent's own pane; a view on covers both. Picking an agent brings its own pane forward.
+ * A simulator's tab is of the row's own agent, `ownId`: picked while another agent's body shows, that agent's comes back on it.
  */
-export function usePaneTabs(row: ReturnType<typeof usePopUpRow>, paneRow: PaneRow | undefined) {
+export function usePaneTabs(row: ReturnType<typeof usePopUpRow>, paneRow: PaneRow | undefined, ownId: string) {
   const shell = row.view === undefined ? paneRow?.active : undefined;
   const isShell = (key: string) => paneRow?.tabs.some((tab) => tab.id === key) === true;
   const select = (key: string) => {
@@ -30,6 +32,11 @@ export function usePaneTabs(row: ReturnType<typeof usePopUpRow>, paneRow: PaneRo
       // Off a view, back to the agent the shell is of, and on to its shell.
       if (row.view !== undefined) row.pick(row.shown.sessionId);
       paneRow?.select(key);
+      return;
+    }
+    if (key.startsWith(SIMULATOR_KEY)) {
+      row.pick(ownId);
+      requestTab(ownId, { kind: 'simulator', udid: key.slice(SIMULATOR_KEY.length) });
       return;
     }
     // Its own tab again brings its own pane forward; another agent's leaves this one's layout as it was.

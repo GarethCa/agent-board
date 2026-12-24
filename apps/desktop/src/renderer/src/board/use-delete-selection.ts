@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import type { Edge } from '@xyflow/react';
-import type { BoardItem, Shell, Zone } from '@agent-board/daemon/protocol';
+import type { Agent, BoardItem, Shell, Whiteboard, Zone } from '@agent-board/daemon/protocol';
 import { liveShellCount } from '../session/tabs';
-import { KEY_BLOCKERS, SESSION_SURFACES } from './board-shortcuts';
+import { boardKeysBlocked, SESSION_SURFACES } from './board-shortcuts';
 import { deleteLines, needsConfirmation, type DeleteTargets, type PendingDelete } from './editing/delete-plan';
 import { zoneDeleteText, type ZoneToDelete } from './editing/delete-zones';
 import { selectedNodes } from './editing/selection';
@@ -23,7 +23,8 @@ interface DeleteSelectionOptions {
   askDelete(ask: PendingDelete): void;
   /** Deletes sessions at once, without asking: the combined confirmation has already been answered. */
   remove: {
-    agent(sessionId: string, force: boolean, keep?: boolean): void;
+    /** `drop`: the whiteboards of its huddle that go with it. */
+    agent(sessionId: string, force: boolean, keep?: boolean, drop?: readonly Whiteboard[]): void;
     shell(shellId: string): void;
     external(id: string): void;
   };
@@ -35,6 +36,8 @@ interface DeleteSelectionOptions {
   zonesToDelete(zones: Zone[]): ZoneToDelete[];
   removeZones(zones: Zone[], deleteClone: boolean, then?: () => void): Promise<void>;
   report(action: string): (error: unknown) => void;
+  /** The whiteboards that are only tabs of the huddles of these agents, with something on them. */
+  leftBehindBy(agents: readonly Agent[]): Whiteboard[];
   /** The home directory, for `~` in a zone's paths; undefined until the daemon says. */
   home: string | undefined;
 }
@@ -55,6 +58,7 @@ export function useDeleteSelection({
   zonesToDelete,
   removeZones,
   report,
+  leftBehindBy,
   home,
 }: DeleteSelectionOptions) {
   /**
@@ -62,11 +66,11 @@ export function useDeleteSelection({
    * keeping it if `keep`. Each of `crews`, the running crews' cards among them, goes once its crew has stopped.
    */
   const deleteTargets = useCallback(
-    (targets: DeleteTargets, sessions: TileNodeType[], keep: boolean, picked: ReturnType<typeof editing.selectedForDelete>, crews: BoardItem[]) => {
+    (targets: DeleteTargets, sessions: TileNodeType[], keep: boolean, picked: ReturnType<typeof editing.selectedForDelete>, crews: BoardItem[], drop: readonly Whiteboard[]) => {
       const held = new Set(crews.map((card) => card.id));
       editing.deleteSelection({ ...picked, items: picked.items.filter((id) => !held.has(id)) });
       for (const card of crews) crewCards.take(card);
-      for (const agent of targets.agents) deleteAgent(agent.sessionId, false, keep);
+      for (const agent of targets.agents) deleteAgent(agent.sessionId, false, keep, drop.filter((each) => each.huddle === agent.sessionId));
       for (const node of sessions) if (node.data.shell !== undefined) deleteShell(node.data.shell.id);
       for (const external of targets.externals) dismissExternal(external.id);
     },
@@ -98,6 +102,7 @@ export function useDeleteSelection({
       crews: crews.map((card) => crewCardData(card.data).title),
       agentShells: new Map(sessions.flatMap((node) => (node.data.agent === undefined ? [] : [[node.data.agent.sessionId, liveShellCount({ kind: 'agent', agent: node.data.agent }, shellsRef.current ?? [])]]))),
     };
+    const whiteboards = leftBehindBy(targets.agents);
     if (zones.length > 0) {
       const cloning = zones.filter((zone) => zone.clone !== null);
       if (cloning.length === zones.length && sessions.length === 0 && crews.length === 0 && targets.items === 0 && targets.connectors === 0) {
@@ -117,7 +122,8 @@ export function useDeleteSelection({
         confirm: 'Delete',
         keepLabel: targets.agents.some((agent) => agent.ownsWorktree) ? 'Delete, keeping worktrees' : undefined,
         cloneLabel: inClone ? undefined : text.cloneLabel,
-        run: (keep, deleteClone) => void removeZones(going, deleteClone, () => deleteTargets(targets, sessions, keep, picked, crews)),
+        whiteboards,
+        run: (keep, deleteClone, drop) => void removeZones(going, deleteClone, () => deleteTargets(targets, sessions, keep, picked, crews, drop ? whiteboards : [])),
       });
       return;
     }
@@ -134,9 +140,10 @@ export function useDeleteSelection({
       lines: deleteLines(targets),
       confirm: 'Delete',
       keepLabel: targets.agents.some((agent) => agent.ownsWorktree) ? 'Delete, keeping worktrees' : undefined,
-      run: (keep) => deleteTargets(targets, sessions, keep, picked, crews),
+      whiteboards,
+      run: (keep, _clone, drop) => deleteTargets(targets, sessions, keep, picked, crews, drop ? whiteboards : []),
     });
-  }, [editing, tileActions, askDelete, deleteTargets, crewCards, zonesToDelete, removeZones, report, home]);
+  }, [editing, tileActions, askDelete, deleteTargets, crewCards, zonesToDelete, removeZones, report, leftBehindBy, home]);
 
   // Whether the pointer last went down inside an expanded tile or a session window: then a ⌫ is for what is shown there.
   const pointerInSession = useRef(false);
@@ -151,13 +158,15 @@ export function useDeleteSelection({
   // React Flow adds a deleted node's children (a zone's notes) to the list: only items selected themselves go, and a
   // connector selected itself: one on a deleted item goes with it, in the daemon.
   const onBeforeDelete = async ({ nodes: doomed, edges: doomedEdges }: { nodes: BoardNode[]; edges: Edge[] }) => {
+    // React Flow hears the key wherever the focus is: with a dialog, a menu or a session window open it is theirs.
+    if (boardKeysBlocked()) return { nodes: [], edges: [] };
     // With a session, a zone or a running crew's card selected the board deletes it all itself, after asking (see
     // deleteSelected): React Flow takes none of it off the board, so a card whose crew is not stopped after all stays drawn.
     const asks = (node: BoardNode) => isSessionTile(node) || isZone(node) || (isItemNode(node) && cardOfRunningCrew(node.data.item));
     if (doomed.some((node) => asks(node) && node.selected === true)) {
-      // Never from inside a session's window, its expanded tile or a dialog: the key is theirs.
+      // Never from inside an expanded tile: the key is its own.
       const inSession = pointerInSession.current || document.activeElement?.closest(SESSION_SURFACES) != null;
-      if (!inSession && document.querySelector(KEY_BLOCKERS) === null) deleteSelected();
+      if (!inSession) deleteSelected();
       return { nodes: [], edges: [] };
     }
     const nodes = doomed.filter((node) => isItemNode(node) && node.selected === true);

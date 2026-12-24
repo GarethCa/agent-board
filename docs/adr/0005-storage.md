@@ -171,3 +171,10 @@ another session's tab until the window opens after it went. Tabs split inside th
 panes once, by `shell.unsplitTabs`, which the window calls to read its layout: the daemon moves each extra pane into a
 tab of its own (as `shell.movePane` does) and rewrites the layout in the window's turn, so no window open twice, or
 closed half way, can see half of it.
+
+**Private data dir**: every file agent-board makes in the data dir is 0600 and every folder 0700, given as each is made, so
+new code that writes there passes its own `mode`. SQLite takes none, so the daemon makes an empty 0600 file before it
+first opens a database, and SQLite gives the `-wal` and `-shm` files the same mode. What an older build left open is closed
+as the daemon starts (`private-files.ts`): known names at the top of the data dir only, since a closed folder closes
+what is in it, and never a symlink. A umask on the daemon would cover more with less code, but every agent, shell and git
+it starts would inherit it, and it writes files in the user's repos itself: those would turn private too.

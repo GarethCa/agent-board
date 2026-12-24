@@ -130,13 +130,13 @@ describe('a crew’s card', () => {
         { from: 'review', to: 'ok' },
       ],
     ],
-  ] as const)('is made for a crew of %s that ends at Your OK, its prefab saved with no loop gates', async (_, members, lines) => {
+  ] as const)('is made for a crew of %s that ends at Your approval, its prefab saved with no loop gates', async (_, members, lines) => {
     const setup = await crewDaemon();
-    const name = `Your OK, ${members.length}`;
+    const name = `Your approval, ${members.length}`;
     const prefab: CrewPrefab = {
       name,
       icon: 'crew',
-      purpose: 'Builds, then waits for your OK',
+      purpose: 'Builds, then waits for your approval',
       roundLimit: 1,
       onBoard: 'card',
       members: members.map((member) => ({ ...member, name: null, harness: 'claude', model: null, effort: null, template: null, subagents: [] })),
@@ -154,7 +154,7 @@ describe('a crew’s card', () => {
     expect(made).toMatchObject({ kind: 'crew', zoneId: setup.zone.id, ...crewCardSize(members.length) });
     expect(dataOf(made)).toMatchObject({ members: members.map(({ id, starts }) => ({ id, starts })), crew: { id: started.crew, builder: started.started[0]!.sessionId } });
     expect(await crewCards(setup.client)).toHaveLength(1);
-    // Its graph is the one it was saved with: Your OK, and no loop gate made up from when its members start.
+    // Its graph is the one it was saved with: Your approval, and no loop gate made up from when its members start.
     const [saved] = (await setup.client.call('orchestrator.prefabs', {})).prefabs.filter((each) => each.name === name);
     expect(saved).toMatchObject({ inputs: prefab.inputs, gates: [], lines: prefab.lines });
   });

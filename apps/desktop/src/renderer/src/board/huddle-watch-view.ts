@@ -1,13 +1,14 @@
 // What a huddle shows of its watches (`Agent.watch`): an icon for each watch that is on, grey until it matters, the
 // news its chat was not told of as the huddle's line, and the rows of its Watches menu. Pure, so the rules are unit-tested;
 // the opened huddle and `HuddleWatchesMenu` draw them.
-import { HUDDLE_WATCH_KINDS, type HuddleWatch, type HuddleWatchKind, type HuddleWatchNews, type HuddleWatchSwitch } from '@agent-board/daemon/protocol';
+import { HUDDLE_WATCH_KINDS, type HuddleWatch, type HuddleWatchKind, type HuddleWatchNews, type HuddleWatchSwitch, type KeptReviewRound } from '@agent-board/daemon/protocol';
 
 /** How a watch's icon is drawn: grey while nothing is new, blue for news, green for good, orange for the user's to fix. */
 export type WatchTone = 'quiet' | 'new' | 'good' | 'bad';
 
 export interface WatchIcon {
-  kind: HuddleWatchKind;
+  /** The watch it is of, or `rounds` for the huddle's review rounds. */
+  kind: HuddleWatchKind | 'rounds';
   /** A word beside the icon, where the icon alone would leave the user guessing: a reviewer, a count. */
   label: string | undefined;
   tone: WatchTone;
@@ -50,6 +51,33 @@ export function watchIcons(watch: HuddleWatch | undefined, fresh: boolean, { roo
   const shown = quiet ? icons : icons.filter((icon) => icon.tone !== 'quiet');
   const crowded = !room || shown.length > LABELLED_WATCHES;
   return crowded ? shown.map((icon) => ({ ...icon, label: undefined })) : shown;
+}
+
+/** How a review round stands, in words. */
+export function roundWords({ status, verdict, started }: Pick<KeptReviewRound, 'status' | 'verdict' | 'started'>): string {
+  if (status === 'reviewing') return 'under way';
+  if (status === 'failed') return started ? 'ended without a review' : 'did not start';
+  if (verdict === null) return 'no verdict';
+  return verdict === 'approve' ? 'approved' : 'changes requested';
+}
+
+/**
+ * The huddle's last review round beside its watches: its number. It is green once every review that nothing follows
+ * approves, those of earlier rounds too, and orange when one of them failed. Its tooltip gives each round's verdict, the
+ * last first.
+ */
+export function roundsIcon(rounds: readonly KeptReviewRound[]): WatchIcon | undefined {
+  const last = rounds.at(-1)?.round;
+  if (last === undefined) return undefined;
+  const approves = ({ status, verdict }: KeptReviewRound) => status === 'kept' && verdict === 'approve';
+  const standing = rounds.filter(({ followedUp }) => !followedUp);
+  const waits = (each: KeptReviewRound) => each.round < last && !each.followedUp && !approves(each);
+  return {
+    kind: 'rounds',
+    label: `R${last}`,
+    tone: standing.every(approves) ? 'good' : standing.some(({ status }) => status === 'failed') ? 'bad' : 'quiet',
+    title: rounds.toReversed().map((each) => `Review round ${each.round}: ${roundWords(each)}${waits(each) ? ', not followed up yet' : ''}`).join(' · '),
+  };
 }
 
 function iconOf(kind: HuddleWatchKind, { seen }: HuddleWatch): WatchIcon {

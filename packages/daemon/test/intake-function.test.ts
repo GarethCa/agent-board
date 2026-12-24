@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createIntakeDryRunner, replayChange } from '../src/intake-drafts.ts';
 import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
 import {
+  createScriptBudget,
+  createScriptTrial,
   decideScript,
   NOT_SURE,
   overwritesYours,
@@ -13,7 +15,6 @@ import {
   SCRIPT_TIME_LIMIT_MS,
   scriptDiff,
   stampScripts,
-  tryScripts,
   type ScriptItem,
 } from '../src/intake-function.ts';
 import { createIntakeDeciders } from '../src/intake-nodes.ts';
@@ -303,7 +304,7 @@ const FLOW_GRAPH: IntakeGraph = {
     {
       id: 'hold',
       kind: 'outcome',
-      name: 'Your OK',
+      name: 'Your approval',
       outcome: 'hold',
       config: {},
     },
@@ -558,11 +559,9 @@ describe('a change to a script, replayed', () => {
     // A change that leaves every script as it is carries none.
     expect((await replayChange(store, dry, flow, kept)).scripts).toBeUndefined();
     // An item the daemon couldn't run it on has no answer: the step would fail, and hold it.
-    const [unrun] = await tryScripts(
-      flow,
-      withScript(kept, 'return ('),
-      store.items(flow.id, { status: 'held', limit: 1 }).map((each) => store.item(each.id)!),
-    );
+    const trial = createScriptTrial(flow, withScript(kept, 'return ('), createScriptBudget());
+    await trial.tryOn(store.item(store.items(flow.id, { status: 'held', limit: 1 })[0]!.id)!);
+    const [unrun] = trial.changes();
     expect(unrun!.tried).toEqual([
       {
         itemId: expect.any(String),
@@ -571,5 +570,42 @@ describe('a change to a script, replayed', () => {
         reason: expect.stringMatching(/^its script does not parse/),
       },
     ]);
+  });
+
+  it('stops running scripts once its runs are used up, and counts what it did not try', async () => {
+    const kept = stampScripts(FLOW_GRAPH, null, { kind: 'user' }, true);
+    const flow = store.create('fb', 'Errors', kept, { kind: 'user' });
+    for (const title of ['oldest', 'middle', 'newest']) {
+      clock.advance(1);
+      const added = store.addItem(flow.id, 'hook', { title, body: 'from left-pad', from: 'x', link: null, fields: {} });
+      store.endItem(added.id, 'held', 'hold', 'ended');
+    }
+    const proposed = withScript(kept, `return item.body.includes('left-pad') ? 'yes' : 'no'`);
+    const dry = createIntakeDryRunner(createIntakeDeciders({ history: store, now: () => clock.now() }), clock);
+    // An item takes three runs: through the flow as it is, through the change, and the script's own try.
+    const replay = await replayChange(store, dry, flow, proposed, undefined, createScriptBudget(4));
+    expect(replay).toMatchObject({ items: 3, unreplayed: 2, scriptsCutShort: true });
+    expect(replay.changed.map((each) => each.title)).toEqual(['newest']);
+    expect(replay.scripts![0]).toMatchObject({ tried: [{ title: 'newest', answer: 'yes' }], untried: 2 });
+
+    // Asked only for a step's answers, an item takes one run: through the change.
+    const tallied = await replayChange(store, dry, flow, proposed, proposed.nodes.find((node) => node.kind === 'function')!.id, createScriptBudget(3));
+    expect(tallied).toMatchObject({ items: 3, changed: [], answers: { yes: 3 } });
+    expect(tallied).not.toHaveProperty('scriptsCutShort');
+    expect(tallied).not.toHaveProperty('scripts');
+
+    const whole = await replayChange(store, dry, flow, proposed, undefined, createScriptBudget(9));
+    expect(whole.changed).toHaveLength(3);
+    expect(whole).not.toHaveProperty('unreplayed');
+    expect(whole).not.toHaveProperty('scriptsCutShort');
+    expect(whole.scripts![0]).not.toHaveProperty('untried');
+  });
+
+  it('gives a replay no more runs once its time is up', () => {
+    let now = 0;
+    const budget = createScriptBudget(10, 100, () => now);
+    expect([budget.take(), budget.refused]).toEqual([true, false]);
+    now = 100;
+    expect([budget.take(), budget.refused]).toEqual([false, true]);
   });
 });

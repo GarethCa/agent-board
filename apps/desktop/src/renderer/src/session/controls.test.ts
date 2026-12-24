@@ -3,7 +3,7 @@ import type { Agent, AgentState } from '@agent-board/daemon/protocol';
 import { sessionControls, type ControlId } from './controls';
 
 function agent(state: AgentState, endedAt: string | null = null, fields: Partial<Agent> = {}): Agent {
-  return { state, endedAt, ask: null, plan: null, permissions: [], ...fields } as Agent;
+  return { state, endedAt, ask: null, plan: null, permissions: [], commands: [], ...fields } as Agent;
 }
 
 const enabled = (controls: ReturnType<typeof sessionControls>) =>

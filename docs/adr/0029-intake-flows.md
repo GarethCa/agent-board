@@ -16,7 +16,7 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
 - **A zone holds up to ten intake flows, kept by the daemon** (`intake-flows.ts`, migration 0112; now a flow board
   holds up to 50, ADR 0033). A flow is a graph:
   sources (where items come in: webhook, GitHub, Linear, Slack, incident.io), deciders (rule, function, quick agent)
-  with one line out per answer, limits with one line out, and outcomes (huddle, queue, hold, drop). The graph is checked whole as it is saved:
+  with one line out per answer, limits with one line out, and outcomes (huddle, queue, agent, message, hold, drop). The graph is checked whole as it is saved:
   ids unique, every line going to a node of the flow, deciders with at least one line out and outcomes with none, no
   loop, and size caps (20 sources, 100 nodes, 16 KB of config a node). A node's config is its kind's to read. No
   config holds a secret: a source's credentials live where the tracker's do.
@@ -40,6 +40,25 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   can't be called back: its item is held saying it may have been routed, for the user to check before letting it on. An outcome with no handler holds the item too. Hold and drop are built in; a hold node's
   `tag` heads the reason the user sees at Your OK. `walkIntake` is the walk on its own, without the store, for a dry
   run to reuse.
+- **OK lets a held item through, and only the user gives it.** The daemon works out which way each goes
+  (`intake-held.ts`), the window shows that, and `intake.ok` goes by it:
+  - One the flow held itself (a step failed or ran out of time, the daemon stopped while routing it, or an outcome was
+    held back by the hourly cap or the usage hold) goes on again from where it stopped. If it can't, it is held again
+    with the new reason.
+  - One a check sent to Your OK goes along the way that check would have sent it otherwise, without asking the check
+    again, when exactly one of its other lines leads to neither a Your OK nor a Drop, past any limits.
+  - With no such line, or more than one, there is no OK: the board doesn't guess between lines. The user marks it
+    **Done** (`intake.done`), which ends it and starts nothing.
+  - One stuck as its destination is gone waits for the flow to be saved (ADR 0033).
+
+  **Drop** (`intake.drop`) ends any of them. OK and Done name when the item was held and the flow's version as the user
+  saw them, so a second press, or one on a flow saved since, is refused. OK is refused on a paused flow. The trail
+  keeps that the user let it through, and which way. Limits, the hourly cap and the usage hold after that step still
+  apply. The one thing an OK skips is what held a huddle back, the hourly cap or the usage hold, for that item at that
+  huddle step. The other of the two still holds it, for an OK of its own. A message outcome that would start an agent
+  goes by the same two, and an OK also starts one where its step holds the item once that agent is gone (ADR 0033). What it was let past is kept with the item
+  until it ends or is held for another reason, so a restart doesn't ask again. No command or tool offers an agent any of the three, and the
+  daemon refuses an agent's connection each.
 - **Rules and functions answer from the item alone** (`intake-nodes.ts`), with no model and nothing run. A rule's
   config is its answers in order, each with tests on the item's fields joined by and (`all`) or or (`any`), and an
   `otherwise`: the first answer whose tests hold wins. A test compares a field (title, body, from, link, the source's
@@ -85,7 +104,13 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   flow's last 50 items. Its own outcomes (an answer, a bad value, its error, its overrun, running out of memory) are
   the script's; what the daemon couldn't do (a process that failed to start, or took the whole grace) fails the step,
   and the item is held. A script too long (8000 characters) or that doesn't parse is refused as it is saved, never
-  run. Nothing caps how many processes run at once: one per item a flow decides, and a proposal's tries.
+  run. Nothing caps how many processes run at once: one per item a flow decides, and one for each flow being replayed.
+  A flow's replays run one at a time, the user's own before the agents' that wait, and a change waiting for its replay
+  counts towards the 20 proposals a flow may have. What a replay may run in all is capped: 200 script runs or 10 s,
+  shared by the runs through the flow as it is, through the change, and the tries of each script the change writes
+  (asked only for one step's answers, it makes just the runs through the change). It spends them an item at a time from
+  the newest. Past the cap a script is not run: the item counts as one the replay couldn't replay, the try as not
+  tried, never as an answer.
 - **A quick agent asks Claude one question about each item** (`intake-quick-agent.ts`). Its config is the question,
   its answers (yes, no, unsure by default), the model (the cheapest, Haiku, by default), a cap in dollars (2 cents by
   default, at most $1) and a time limit (a minute, the most it may have, and at least a second). It is one non-interactive `claude -p` call
@@ -120,7 +145,12 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
 - **A limit lets only so many items through to the step after it** (`intake-limits.ts`, migration 0129): `atATime`,
   `perHour` and `perDay`, one or more, and `freesWhen`, the event that frees a slot: `finished` (the default: the agent
   the outcome started opened a pull request, or the queue job it added is done), `huddleClosed` (the agent is removed)
-  or `turnEnded`. Each item it lets through holds a slot, stored with the item, the agent or job its outcome gave and
+  or `turnEnded`. An agent a message outcome messaged has its pull request already, so with `finished`, as with
+  `turnEnded`, its slot frees when the turn that took the message ends: a turn end counts only once the outbox says
+  the message was delivered. Where no such end can come it frees at once: the agent's session stopped with the message
+  already taken up, or the message was handed back, never typed. An agent a restart (its own or the daemon's) cut off
+  mid-turn can still carry that turn on, so it keeps its slot until that turn, or the next it takes, ends, or it is
+  stopped, removed or started on a new conversation. Each item it lets through holds a slot, stored with the item, the agent or job its outcome gave and
   when it was taken; a job's slot follows the agent that takes the job, and frees too when the job is removed. A slot
   frees once only (`freed_at` is set once, whatever events come after), and at once, not counted in the hour or the
   day, for an item that ends starting nothing (held or dropped) or is stuck, its destination gone; a stuck item takes
@@ -204,7 +234,8 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   and when. The cursor (the reviews made into items, or the head) is saved before each item is put, and is kept a
   week after no agent has the pull request any more, so a restart, before the board has read its agents' pull
   requests again, makes nothing twice. Each item's fields name the pull request, the review or commits, and the agent
-  (`agent.sessionId`, `agent.name`), which an agent outcome with `itemAgent` sends it to. A pull request is read once
+  (`agent.sessionId`, `agent.name`, and `agent.huddle`, its huddle's chat), which a message outcome, or an agent
+  outcome with `itemAgent`, sends it to. A pull request is read once
   a minute however many sources and huddle watches read it (`pull-request-facts.ts`); the commits make each read
   cost a little more of GitHub's GraphQL budget. A flow that runs (not a draft, not paused) with a
   `prChangesRequested` source for its repo that first saw the pull request before a review was submitted does the
@@ -212,6 +243,18 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   a huddle watching that pull request still shows the review on its tile, but its chat is not told it a second time.
   A review from before the flow's first sight its chat is told as before. The review's time is GitHub's and the first
   sight the daemon's clock: a review in the seconds around the first sight may go either way.
+- **A clock source makes an item each time it fires** (`intake-clock-source.ts`), a paused flow's too, up to the most
+  a flow keeps waiting. Its config is `cron` (the board's own five fields), `tz` (a time zone's name; without one, the
+  machine's, followed as it changes) and `title` (without one, the source's name). When it fires next is kept in the
+  database, in the row a polled source keeps its cursors in, and is moved on before the item is put, so a restart
+  fires nothing twice. An item that can't be put is not tried again, and the flow's log says so. The daemon stays up
+  while any flow has a clock source with a time to fire at, so it fires on time with the app closed: a paused flow's
+  too, as it still collects, but not a draft's or that of a flow with a setting left blank (`intake-blanks.ts`). Times
+  missed while the daemon was stopped or the machine slept fire once between them, as soon as it can, with a line in
+  the flow's log; the item's `dueAt` is the first of them. A new or changed schedule is planned from then on, and
+  never fires for a time before it. One that can't fire (no `cron`, one that can't be read, a zone that doesn't exist)
+  shows as a source that can't be read, saying why. As the clocks change it does as the board's clocks do: a time they
+  skip fires just after the jump, and one that comes twice fires the first time.
 - **Methods `intake.list`, `get`, `save`, `delete`, `pause`, `items`, `trail`, `counts` and `log`**, for the app; and
   for a webhook source, `intake.webhook` (its address and refusal counts), `webhookSecret` (shown, or rotated),
   `samples` and `webhookTestFire`; for a GitHub, Linear or pull request source, `intake.poll` (what it watches, its field map,
@@ -222,7 +265,8 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   is drafted. A draft is a flow marked `draft`, with what its drafter assumed (a line each, about one step or source
   by its id, or the whole) and who drafted it. It is checked as any flow is, gets the instruction check first, takes
   no items and runs nothing until the user keeps it (`intake.keep`, a line in the log) or discards it (`intake.discard`,
-  the flow deleted). Its drafter changes it freely, each change a version. "Describe a flow…" (`intake.describe`)
+  the flow deleted). Its drafter, known by its tile, changes it freely, each change a version. Another agent's change
+  is refused, saying whose draft it is: that agent messages the drafter, or makes a draft of its own. "Describe a flow…" (`intake.describe`)
   starts a new drafter, Claude on Sonnet in the zone, or asks an agent on the board; one started for it closes as its
   draft is kept or discarded. `intake.tweak` sends the drafter a line more. A zone holds at most 3 drafts, which take
   none of its ten flows' room: a draft takes one as it is kept, refused while the zone is full. (A flow board now, with
@@ -233,7 +277,8 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   user applies it (`intake.apply`, saved as theirs, refused as stale once the flow has moved on) or dismisses it
   (`intake.dismiss`). A flow keeps at most 20 waiting. Event `intake.proposal`. An agent's change never takes the
   instruction check out: each source of a draft, and each of a live flow but one the user runs without it, meets the
-  check first, a hit held for the user. A check nothing leads to, or one whose yes no longer holds, counts for
+  check first, a hit held for the user. The user's choice is for the source as it was: one an agent gives another kind
+  or config is checked as a new one is. A check nothing leads to, or one whose yes no longer holds, counts for
   nothing: the source gets one in front again. Only the user takes it out.
 - **A test-fire is a dry run** (`intake.testFire`): one item that came in, or a sample, walked through a flow (or an
   older version) with every decider and nothing done: no trail, no ticket, no job. A Dedupe or Rate window still reads
@@ -252,6 +297,9 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   lines, or changes its cap or time limit, replays truly. A step that asks something else than it did on the version an
   item ran on (its question, answers or model changed, in this change or an earlier one), or whose version is no longer
   kept, holds the item in the replay, as the old answer no longer stands: test-fire it to see what it answers.
+- Past a usage level the user set in Settings (usage pacing, ADR-0025), a flow that uses that harness, for a quick agent
+  or a huddle's members, starts none of its waiting items until the window resets; they stay waiting. An item the user
+  sends on from a limit still goes.
 - The usage hold sends a huddle's item to Your OK, not back to wait: the user decides whether it starts. A full limit
   is different: its item waits there by itself, as the user chose the limit.
 - A slot waits for its event: an agent that never opens a pull request, or a job never done, holds its slot until its
@@ -284,10 +332,11 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   price: while a process floods a source, a sender that signs is turned away too, and retries; one that sends the
   secret as its token gets in, as its headers alone show it, once the daemon has the secret in memory (the keychain is
   never read before the throttle).
-- A webhook source's address, samples and counts outlive the flow until the daemon lets go of its secret too: as the
-  flow or its flow board is deleted, and at each start. The row goes only once the keychain has deleted the secret, so one
-  the keychain refused is tried again at the next start. A source taken out of a flow that is kept keeps them,
-  answering 404.
+- A webhook source's address is let go as a save takes the source out of its flow or makes it another kind, as the flow
+  or its flow board is deleted, and at each start. Its row comes off the flow and source at once, before the keychain is
+  asked for anything: from then the address answers 404, and a source put back later, under the same id too, gets a new
+  address and secret. The row, its samples and its counts go only once the keychain has deleted the secret, so one the
+  keychain refused is tried again at the next save or start.
 - A polled source reads only issues made after its cursor and matching its filters as they are made: one labelled to
   match later is never read, and neither is an issue moved into a watched repo from another, which keeps the time it
   was made and so sorts below the cursor. gh doesn't say how long GitHub's rate limit lasts, so a GitHub source backs

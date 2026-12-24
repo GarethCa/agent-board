@@ -173,6 +173,15 @@ describe('approvePullRequest', () => {
     expect(github.calls().some((call) => call.args.includes('POST'))).toBe(false);
   });
 
+  it('says so when GitHub gives no head commit, approving nothing', async () => {
+    const github = fakeWith({ pullRequests: [pr({ author: 'hubot' })] });
+    await expect(approvePullRequest({ repo: 'acme/app', number: 41 }, head, { gh: github.gh })).rejects.toMatchObject({
+      kind: 'unavailable',
+      message: expect.stringContaining('the head commit of acme/app#41 is missing'),
+    });
+    expect(github.calls().some((call) => call.args.includes('POST'))).toBe(false);
+  });
+
   it("fails as GitHub does for the viewer's own pull request", async () => {
     const github = fakeWith({ pullRequests: [pr({ author: 'octocat', headRefOid: head })] });
     await expect(approvePullRequest({ repo: 'acme/app', number: 41 }, head, { gh: github.gh })).rejects.toMatchObject({

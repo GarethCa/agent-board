@@ -6,6 +6,9 @@ import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection } from './s
 
 test.use({ viewport: null });
 
+/** One on the board: close to, with Show marks on, empty, from further and further out, then made narrow and as small as it goes. */
+const FRAMES = ['full', 'marks', 'empty', 'named', 'icon', 'slim', 'least'] as const;
+
 const DESIGNS = [
   { design: 'classic', prefix: 'whiteboard' },
   { design: 'simplified', prefix: 'simplified-whiteboard' },
@@ -14,7 +17,7 @@ const DESIGNS = [
 for (const { design, prefix } of DESIGNS) {
   for (const { theme, suffix } of THEMES) {
     test(`a whiteboard: its tab, chip and tile with a dot as an agent writes, its sheet with every kind on it, narrow, and empty, ${design}, ${theme}`, async () => {
-      needsBaselines(`${prefix}-open-section${suffix}`, `${prefix}-narrow-history${suffix}`, `${prefix}-tabs${suffix}`, `${prefix}-chips${suffix}`, `${prefix}-tile${suffix}`, `${prefix}-drawn${suffix}`, `${prefix}-narrow${suffix}`, `${prefix}-blank${suffix}`, `${prefix}-picked${suffix}`, `${prefix}-several${suffix}`, `${prefix}-narrow-picked${suffix}`, `${prefix}-preview${suffix}`, `${prefix}-history${suffix}`, `${prefix}-presented${suffix}`);
+      needsBaselines(`${prefix}-open-section${suffix}`, `${prefix}-narrow-history${suffix}`, `${prefix}-tabs${suffix}`, `${prefix}-chips${suffix}`, `${prefix}-tile${suffix}`, `${prefix}-drawn${suffix}`, `${prefix}-narrow${suffix}`, `${prefix}-blank${suffix}`, `${prefix}-picked${suffix}`, `${prefix}-several${suffix}`, `${prefix}-narrow-picked${suffix}`, `${prefix}-preview${suffix}`, `${prefix}-history${suffix}`, `${prefix}-presented${suffix}`, `${prefix}-left-behind${suffix}`, ...FRAMES.map((frame) => `${prefix}-frame-${frame}${suffix}`));
       const dataDir = tempDataDir();
       const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('whiteboard-gallery'));
       try {
@@ -40,7 +43,8 @@ for (const { design, prefix } of DESIGNS) {
         }
         // What an agent wrote is text, never markup; an agent that has gone is named but can't be gone to.
         await expect(drawn.getByTestId('whiteboard-block')).toHaveCount(3);
-        await expect(drawn.locator('.whiteboard-block-source b')).toHaveCount(0);
+        await expect(drawn.locator('.whiteboard-card-body b')).toHaveCount(0);
+        for (const sheet of [drawn, narrow]) await expect.poll(() => sheet.getByRole('img', { name: 'Mermaid diagram' }).evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
         await expect(drawn.locator('button.whiteboard-agent')).toHaveCount(1);
         await expect(drawn.locator('.react-flow__edge')).toHaveCount(2);
         // A shape too short for its text is drawn tall enough for it, though nothing is saved.
@@ -84,6 +88,31 @@ for (const { design, prefix } of DESIGNS) {
         await expect(preview.getByRole('toolbar')).toHaveCount(0);
         await preview.scrollIntoViewIfNeeded();
         await expect.soft(preview).toHaveScreenshot(`${prefix}-preview${suffix}.png`, SHOT);
+        for (const name of FRAMES) {
+          const frame = gallery.getByTestId(`whiteboard-frame-${name}`);
+          await expect(frame.getByTestId('whiteboard-sheet')).toHaveCount(name === 'icon' ? 0 : 1);
+          await expect(frame.getByTestId('whiteboard-signature-line')).toHaveCount(name === 'marks' ? 1 : 0);
+          await frame.scrollIntoViewIfNeeded();
+          await expect.soft(frame).toHaveScreenshot(`${prefix}-frame-${name}${suffix}.png`, SHOT);
+        }
+        // Made smaller, the huddle's name gives way first: the whiteboard's own is whole, and its button is inside it.
+        for (const name of ['slim', 'least']) {
+          const frame = gallery.getByTestId(`whiteboard-frame-${name}`);
+          // Measured exactly: scrollWidth is rounded, and a title short by a fraction of a pixel already ends in an ellipsis.
+          const cut = await frame.locator('.whiteboard-frame-title').evaluate((title) => {
+            const text = document.createRange();
+            text.selectNodeContents(title);
+            return text.getBoundingClientRect().width - title.getBoundingClientRect().width;
+          });
+          expect(cut).toBeLessThan(0.02);
+          const [edge, chip, open] = await Promise.all([frame.boundingBox(), frame.getByTestId('whiteboard-frame-huddle').boundingBox(), frame.getByRole('button', { name: 'Open full-size' }).boundingBox()]);
+          expect(chip!.width).toBeGreaterThan(0);
+          expect(chip!.x + chip!.width).toBeLessThanOrEqual(open!.x);
+          expect(open!.x + open!.width).toBeLessThanOrEqual(edge!.x + edge!.width);
+        }
+        const leftBehind = gallery.getByTestId('whiteboard-left-behind');
+        await leftBehind.scrollIntoViewIfNeeded();
+        await expect.soft(leftBehind).toHaveScreenshot(`${prefix}-left-behind${suffix}.png`, SHOT);
         // A change picked in the history says what it did and outlines it; a thing hovered says who drew it, and when.
         await heed();
         await drawn.scrollIntoViewIfNeeded();
@@ -243,6 +272,80 @@ for (const { design, prefix } of DESIGNS) {
           expect(box.x).toBeGreaterThanOrEqual(rows!.x);
           expect(box.x + box.width).toBeLessThanOrEqual(rows!.x + rows!.width);
         }
+      } finally {
+        await app.close();
+        await removeDataDir(dataDir);
+      }
+    });
+
+    test(`a whiteboard's Mermaid block picked, and mistyped, the shapes one became, and a narrow sheet's More menu, ${design}, ${theme}`, async () => {
+      needsBaselines(...['mermaid-picked', 'mermaid-mistake', 'converted', 'converted-asking', 'more'].map((part) => `${prefix}-${part}${suffix}`));
+      const dataDir = tempDataDir();
+      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('whiteboard-gallery'));
+      try {
+        // The daemon has none of the gallery's whiteboards, so what is typed is left on its way there.
+        await app.evaluate(({ ipcMain }) => {
+          ipcMain.removeHandler('whiteboard:change');
+          ipcMain.handle('whiteboard:change', () => new Promise(() => {}));
+        });
+        const gallery = window.getByTestId('whiteboard-gallery');
+        const [mermaid, converted, narrow] = ['one-block', 'converted', 'narrow'].map((part) => gallery.getByTestId(`whiteboard-${part}`)) as [typeof gallery, typeof gallery, typeof gallery];
+        const shoot = async (part: typeof gallery, name: string) => {
+          const heed = await ignorePointer(window);
+          await settle(window);
+          await expect.soft(part).toHaveScreenshot(`${prefix}-${name}${suffix}.png`, SHOT);
+          await heed();
+        };
+        await pinFonts(window);
+
+        // Picked, its buttons come over the foot of the drawing, which stays as it was.
+        const drawing = mermaid.getByRole('img', { name: 'Mermaid diagram' });
+        await expect.poll(() => drawing.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+        await mermaid.scrollIntoViewIfNeeded();
+        const before = await drawing.boundingBox();
+        await drawing.click();
+        await expect(mermaid.getByRole('button', { name: 'Convert to shapes' })).toBeEnabled();
+        expect(await drawing.boundingBox()).toEqual(before);
+        await shoot(mermaid, 'mermaid-picked');
+
+        // A mistake is said once typing rests, over the last drawing that worked.
+        await mermaid.getByRole('button', { name: 'Split' }).click();
+        const source = mermaid.getByRole('textbox', { name: 'Mermaid source' });
+        await expect(source).toBeFocused();
+        await source.press('End');
+        await window.keyboard.type('\n  ship -->');
+        await expect(mermaid.locator('.whiteboard-mermaid-error')).toContainText('There’s a mistake in the source. This is the last drawing that worked.');
+        await expect(drawing).toBeVisible();
+        await shoot(mermaid, 'mermaid-mistake');
+        await window.keyboard.press('Escape');
+
+        // The shapes one became: their bar, and what it asks, all of it on a narrow sheet.
+        await converted.scrollIntoViewIfNeeded();
+        await converted.getByTestId('shape').first().click();
+        const bar = converted.getByRole('group', { name: 'Shapes made from Mermaid' });
+        await expect(bar).toBeVisible();
+        await shoot(converted, 'converted');
+        await bar.getByRole('button', { name: 'Back to Mermaid…' }).click();
+        await expect(bar.getByRole('alert')).toContainText('That includes 3 shapes and 2 lines others added or changed.');
+        // Grown by the question, it is moved clear of the tools.
+        const toolsTop = (await converted.getByRole('toolbar', { name: 'Drawing tools' }).boundingBox())!.y;
+        await expect.poll(() => bar.evaluate((box) => box.getBoundingClientRect().bottom)).toBeLessThanOrEqual(toolsTop);
+        // The bar has a widest size its words could run past, so each part is measured: the bar is on the sheet, and they are in the bar.
+        const [paper, asking] = [(await converted.boundingBox())!, (await bar.boundingBox())!];
+        expect(asking.x).toBeGreaterThanOrEqual(paper.x);
+        expect(asking.x + asking.width).toBeLessThanOrEqual(paper.x + paper.width);
+        for (const part of [bar.getByRole('alert'), ...(await bar.getByRole('button').all())]) {
+          const { x, width } = (await part.boundingBox())!;
+          expect(x).toBeGreaterThanOrEqual(asking.x);
+          expect(x + width).toBeLessThanOrEqual(asking.x + asking.width);
+        }
+        await shoot(converted, 'converted-asking');
+
+        await narrow.scrollIntoViewIfNeeded();
+        await narrow.getByRole('button', { name: 'More tools' }).click();
+        const menu = window.getByRole('menu');
+        await expect(menu.getByRole('menuitemradio', { name: /^Mermaid/ })).toBeVisible();
+        await shoot(menu, 'more');
       } finally {
         await app.close();
         await removeDataDir(dataDir);

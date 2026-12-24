@@ -68,7 +68,7 @@ describe('stillPicked', () => {
       nodes: [
         { id: 'bug', kind: 'rule', name: 'Is it a bug?', config: {}, next: { yes: 'fix', no: 'ask' } },
         { id: 'fix', kind: 'outcome', name: 'Fix queue', outcome: 'queue', config: { zoneId: 'zone_web', queue: 'Fixes' } },
-        { id: 'ask', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+        { id: 'ask', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
       ],
     },
   } as unknown as IntakeFlow;

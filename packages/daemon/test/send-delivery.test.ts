@@ -113,6 +113,25 @@ describe('a send whose Enter never starts a turn', () => {
     expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: worker.sessionId })).text)).toBe(`Done: ${sentBy(lead, 'Also add a test')}.`);
   });
 
+  it('sends one refused with nothing typed afresh when tried again under its key, and once accepted never again', async () => {
+    const setup = await sendDaemon(0);
+    const { token, connection, worker } = await leadAndWorker(setup);
+    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
+    const send = () => connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test', key: 'send-3' });
+    await setup.client.call('agent.stop', { sessionId: worker.sessionId });
+    await expect(send()).rejects.toThrow('worker has ended');
+    await setup.client.call('agent.resume', { sessionId: worker.sessionId });
+    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.endedAt === null && /^(idle|waiting)$/.test(seen.state));
+
+    const sent = await send();
+    expect(sent.duplicate).toBeUndefined();
+    expect(await send()).toMatchObject({ duplicate: expect.any(String) });
+    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
+    expect(await send()).toMatchObject({ duplicate: 'delivered' });
+    const prompts = setup.recorder.events.filter((each) => each.type === 'hook' && each.sessionId === worker.sessionId && each.event === 'UserPromptSubmit');
+    expect(prompts.filter((each) => JSON.stringify(each).includes('Also add a test'))).toHaveLength(1);
+  });
+
   it('says so in the CLI, exiting 1, after an interrupt as before it', async () => {
     const setup = await sendDaemon();
     const { token, connection, worker, ref } = await leadAndWorker(setup, 'Work slowly');

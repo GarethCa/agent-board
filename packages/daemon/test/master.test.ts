@@ -231,7 +231,10 @@ describe('the Captain', () => {
     const { token, connection } = await masterSide(setup);
     const startLead = async (name: string) => {
       const agent = await connection.call('orchestrator.spawn', { token, zoneId: zone.id, role: 'orchestrator', name, noTemplate: true, prompt: 'Print your board identity' });
-      return { agent, ...(await sideOf(setup, agent.sessionId)) };
+      const side = await sideOf(setup, agent.sessionId);
+      // Its token is on its screen before its turn ends, and a turn's end withdraws the question or plan it waits on.
+      await until(client, agent.sessionId, atPrompt);
+      return { agent, ...side };
     };
     const asker = await startLead('asker');
     const planner = await startLead('planner');

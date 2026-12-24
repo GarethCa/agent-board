@@ -162,8 +162,8 @@ describe('diagramCopy', () => {
 
   it('says what it left out, the first few lines cut short', () => {
     expect(diagramCopy('flowchart TD\n  A --> B\n  click A "x"')?.skipped).toEqual(['click A "x"']);
-    expect(skippedNotice(['click A "x"'])).toBe('Drew the diagram without one line it can\'t draw: click A "x"');
-    expect(skippedNotice(['a', 'b', 'c'.repeat(80), 'd', 'e'])).toBe(`Drew the diagram without 5 lines it can't draw: a; b; ${'c'.repeat(59)}…; and 2 more`);
+    expect(skippedNotice(['click A "x"'])).toBe('Drew the diagram without one part it can\'t draw: click A "x"');
+    expect(skippedNotice(['a', 'b', 'c'.repeat(80), 'd', 'e'])).toBe(`Drew the diagram without 5 parts it can't draw: a; b; ${'c'.repeat(59)}…; and 2 more`);
   });
 
   it('is nothing for text that is not a diagram, or a diagram of nothing', () => {

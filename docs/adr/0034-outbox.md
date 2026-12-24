@@ -56,7 +56,8 @@ longer holds. Typing every payload in turn would make the receiver repeat work t
 Latest wins is what the edge means.
 
 Other records that may become a message are not messages waiting at an agent's prompt, so they stay where they are:
-a running crew's deliveries live with its graph, and a huddle's watches keep their own news. Carrying on after a usage
+a running crew's deliveries live with its graph, a huddle's watches keep their own news, and a board event an agent
+subscribed to waits in its own table until the agent is ready for it, then goes to the outbox (ADR-0039). Carrying on after a usage
 limit is never kept: a stale "continue" would be wrong, and the cut-off is kept on the agent instead.
 
 ## Consequences

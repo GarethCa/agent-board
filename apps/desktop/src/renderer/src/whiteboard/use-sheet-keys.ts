@@ -5,6 +5,7 @@ import type { Point } from '../geometry';
 import { historyStep } from '../keys';
 import { pressed } from '../keys/registry';
 import { isTyping } from '../keys/typing';
+import { mermaidIn } from './mermaid-source';
 import type { SheetDrawing } from './use-sheet-editing';
 import type { ShownSection } from './use-shown-section';
 
@@ -69,12 +70,12 @@ function keyStep(event: KeyboardEvent, root: HTMLElement, drawing: SheetDrawing,
 }
 
 /**
- * The sheet's keys, and the images dropped or pasted on it. Heard on the sheet's own element, before the board's, which
+ * The sheet's keys, the images dropped or pasted on it, and the Mermaid pasted. Heard on the sheet's own element, before the board's, which
  * listens on the window for the same ones; a menu or popover of the sheet's is outside it, with keys of its own.
  */
-export function useSheetKeys(root: RefObject<HTMLDivElement | null>, drawing: SheetDrawing, on: ShownSection, onImages: (files: File[], at?: Point) => void) {
-  const latest = useRef({ drawing, on, onImages });
-  latest.current = { drawing, on, onImages };
+export function useSheetKeys(root: RefObject<HTMLDivElement | null>, drawing: SheetDrawing, on: ShownSection, added: { onImages(files: File[], at?: Point): void; onMermaid(source: string): void }) {
+  const latest = useRef({ drawing, on, ...added });
+  latest.current = { drawing, on, ...added };
   useEffect(() => {
     const sheet = root.current!;
     const take = (event: Event) => {
@@ -95,9 +96,11 @@ export function useSheetKeys(root: RefObject<HTMLDivElement | null>, drawing: Sh
       // Never the board's, out of sight under the sheet.
       event.stopPropagation();
       const pasted = classifyPaste({ files: [...(event.clipboardData?.files ?? [])], text: '' });
-      if (pasted.type !== 'images') return;
+      const source = pasted.type === 'images' ? undefined : mermaidIn(event.clipboardData?.getData('text/plain') ?? '');
+      if (pasted.type !== 'images' && source === undefined) return;
       event.preventDefault();
-      latest.current.onImages(pasted.files);
+      if (pasted.type === 'images') latest.current.onImages(pasted.files);
+      else if (source !== undefined) latest.current.onMermaid(source);
     };
     const onDragOver = (event: DragEvent) => {
       if (event.dataTransfer?.types.includes('Files') === true) event.preventDefault();

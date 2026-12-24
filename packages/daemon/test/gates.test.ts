@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -12,7 +12,7 @@ import { createGateHost } from '../src/gates.ts';
 import { migrate } from '../src/migrate.ts';
 import { BOARD_CALLER_METHODS, BOARD_ERROR, RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonMethod, type GateRun, type GateUpdatedEvent } from '../src/protocol.ts';
 import { paneIds } from '../src/pane-layout.ts';
-import { connectTestClient, git, pushesTo, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, git, openToOthers, pushesTo, recordEvents, repoInside, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
 
@@ -54,7 +54,7 @@ describe('the merge gate', () => {
   });
 
   it('keeps each step its own log: its lines, or the file it named, and the whole output besides', async () => {
-    const { client, agent, ended } = await gateDaemon('pass');
+    const { client, dataDir, agent, ended } = await gateDaemon('pass');
     await client.call('gate.run', { sessionId: agent.sessionId });
     await ended(agent.sessionId);
 
@@ -62,6 +62,7 @@ describe('the merge gate', () => {
     expect((await client.call('gate.log', { sessionId: agent.sessionId, step: 'test' })).text).toBe('✓ src/case-1.test.ts\n✓ src/case-2.test.ts\n✓ src/case-3.test.ts\n');
     const output = await client.call('gate.log', { sessionId: agent.sessionId });
     expect(output.text).toContain('::gate start lint\nlint: 12 files, no problems\n::gate end lint pass\n');
+    expect(openToOthers(join(dataDir, 'gates'))).toEqual([]);
     // Read on from where it got to: nothing new.
     expect(await client.call('gate.log', { sessionId: agent.sessionId, since: output.next })).toMatchObject({ text: '', next: output.next });
   });
@@ -589,6 +590,44 @@ describe('Open PR and Merge', { timeout: 20_000 }, () => {
 
     expect(merged.failed.map((each) => each.step)).toEqual(['worktree', 'branch']);
     expect(readFileSync(join(agent.worktree, 'cart.ts'), 'utf8')).toContain('half done');
+  });
+
+  it('counts uncommitted edits in a repo inside the worktree, saying where, and runs no filter that repo’s config names', async () => {
+    const { client, agent, passed } = await pullRequestDaemon();
+    const { path, ran } = repoInside(agent.worktree);
+    await passed();
+    expect(await client.call('gate.status', { sessionId: agent.sessionId })).toMatchObject({ uncommitted: 0, run: { dirty: false } });
+    writeFileSync(join(path, 'lib.ts'), 'later\n');
+
+    expect(await client.call('gate.status', { sessionId: agent.sessionId })).toMatchObject({ uncommitted: 1 });
+    await expect(client.call('gate.openPullRequest', { sessionId: agent.sessionId })).rejects.toThrow(
+      'Commit or stash first: the worktree has 1 uncommitted file (the repo inside it at vendor has 1 uncommitted file).',
+    );
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it('never takes a worktree git could not check as clean', async () => {
+    const { client, agent, passed } = await pullRequestDaemon();
+    await passed();
+    writeFileSync(git(agent.worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'index'), 'not an index\n');
+
+    expect(await client.call('gate.status', { sessionId: agent.sessionId })).toMatchObject({ uncommitted: 1 });
+    await expect(client.call('gate.openPullRequest', { sessionId: agent.sessionId })).rejects.toThrow('git could not check it for changes');
+  });
+
+  it('keeps the worktree after a merge when a repo inside it could not be checked, and says why', async () => {
+    const { github, client, agent, passed } = await pullRequestDaemon();
+    const { path } = repoInside(agent.worktree);
+    const run = await passed();
+    await client.call('gate.openPullRequest', { sessionId: agent.sessionId });
+    setChecks(github, 'COMPLETED', 'SUCCESS');
+    rmSync(join(path, '.git'), { recursive: true });
+
+    const merged = await client.call('gate.merge', { sessionId: agent.sessionId, number: PR, headCommit: run.commit, cleanup: { ...ALL, comment: false } });
+
+    expect(merged.failed.map((each) => each.step)).toEqual(['worktree', 'branch']);
+    expect(merged.failed[0]!.why).toContain('the repo inside it at vendor could not be checked for changes');
+    expect(existsSync(join(path, 'lib.ts'))).toBe(true);
   });
 
   it('opens a pull request only from the worktree on its own branch', async () => {

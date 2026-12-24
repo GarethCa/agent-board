@@ -69,10 +69,12 @@ const SHRINKS = '.zone-tab-name, .zone-clone-text';
 /**
  * Folds the chips of a zone's tab into its ⋯ menu as the zone gets too narrow for them, and back as it widens.
  * `order` names the chips on the tab now, the least needed first; each is drawn in an element with `data-fold` set to
- * its key while it isn't folded. The strip is the room the tab may take.
+ * its key while it isn't folded. The strip is the room the tab may take, less the least the chip beside it needs, with
+ * `beside` whether there is one.
  */
 export function useZoneTabFold<Key extends string>(
   order: readonly Key[],
+  beside: boolean,
 ): {
   stripRef: RefObject<HTMLDivElement | null>;
   tabRef: RefObject<HTMLDivElement | null>;
@@ -113,11 +115,13 @@ export function useZoneTabFold<Key extends string>(
     for (const text of tab.querySelectorAll<HTMLElement>(SHRINKS)) cut += text.scrollWidth - text.clientWidth;
     const rest = tab.offsetWidth - shown + cut;
     const chips = order.map((key) => ({ key, width: widths.current.get(key) ?? 0 }));
+    const chipBeside = strip.querySelector('.zone-flow-chip');
+    const kept = chipBeside === null ? 0 : (parseFloat(getComputedStyle(chipBeside).minWidth) || 0) + (parseFloat(getComputedStyle(strip).columnGap) || 0);
     // Not `chipsToFold`: a tab at the edge of fitting measures a pixel apart folded or not, and would fold and unfold for ever.
-    const next = foldedNext(folded, strip.clientWidth, rest, chips, gap) as ReadonlySet<Key>;
+    const next = foldedNext(folded, strip.clientWidth - kept, rest, chips, gap) as ReadonlySet<Key>;
     if (!sameKeys(next, folded)) setFolded(next);
     // `order` is read through `orderKey`, so a new array with the same chips measures nothing.
-  }, [orderKey, folded, changed, simplified]);
+  }, [orderKey, folded, changed, simplified, beside]);
 
   return { stripRef, tabRef, folded };
 }

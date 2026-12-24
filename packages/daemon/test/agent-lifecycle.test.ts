@@ -12,9 +12,10 @@ import { invalidParams } from '../src/params.ts';
 import { AGENT_ERROR, type Agent, type DaemonEvent, type Harness, type SessionInfo, type SessionState } from '../src/protocol.ts';
 import { RpcMethodError } from '../src/rpc.ts';
 import type { SavedScreen, SessionHost } from '../src/sessions.ts';
+import { BRANCH_CONFIG, projectConfigRecord } from '../src/project-config.ts';
 import { RESET_MODES } from '../src/shells.ts';
 import { removeWorktree, unsavedWork } from '../src/worktrees.ts';
-import { tempDataDir } from './helpers.ts';
+import { openToOthers, tempDataDir, tempRepo } from './helpers.ts';
 
 vi.mock('../src/worktrees.ts', () => ({ unsavedWork: vi.fn(), removeWorktree: vi.fn() }));
 
@@ -95,6 +96,7 @@ function setup(
   const lifecycle = createAgentLifecycle({
     db,
     reviewsDir: join(home, 'reviews'),
+    worktreesDir: join(home, 'worktrees'),
     launchSettingsDir: join(home, 'launch-settings'),
     launchSettings: createLaunchSettingsKeeper({ db, credentials: createMemoryCredentialStore(), log: () => {} }),
     harnessPaths: {
@@ -170,7 +172,7 @@ function setup(
   let tokens = 0;
   /** Adds an agent `id`, ended unless `ended: false`, in a worktree folder of its own unless `cwd` says otherwise. */
   const addAgent = (id: string, fields: AgentFields = {}): AgentRow => {
-    const cwd = fields.cwd ?? tempDataDir();
+    const cwd = fields.cwd ?? (fields.reviews === true ? tempRepo() : tempDataDir());
     db.prepare('INSERT INTO sessions (id, harness, hook_token_sha256, cwd, ended_at, stopped_by_restart) VALUES (?, ?, ?, ?, ?, ?)').run(
       id,
       fields.harness ?? 'claude',
@@ -181,8 +183,8 @@ function setup(
     );
     db.prepare(
       `INSERT INTO agents (session_id, name, description, branch, worktree, state, repo_root, codex_bypass_hook_trust,
-         notice, seen, harness_session_id, transcript_path, review_of, reviews_branch, reviews_head, owns_worktree, spawned_by, had_turn, board_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM boards))`,
+         notice, seen, harness_session_id, transcript_path, review_of, reviews_branch, reviews_head, project_config, owns_worktree, spawned_by, had_turn, board_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM boards))`,
     ).run(
       id,
       `agent ${id}`,
@@ -199,6 +201,7 @@ function setup(
       fields.reviewOf ?? null,
       fields.reviews ? 'main' : null,
       fields.reviews ? 'abc123' : null,
+      fields.reviews ? BRANCH_CONFIG : null,
       fields.ownsWorktree === false ? 0 : 1,
       fields.spawnedBy ?? null,
       fields.hadTurn ? 1 : 0,
@@ -429,6 +432,46 @@ describe('relaunching an ended agent', () => {
     });
     expect(missing.events).toEqual(['refresh claude']);
     expect([...launches, ...missing.launches]).toEqual([]);
+  });
+
+  it("refuses a reviewer whose checkout no longer has the project config it was started under, however it is started again", async () => {
+    const { lifecycle, addAgent, getRow, launches, db } = setup();
+    const reviewer = (id: string, harness: Harness) => {
+      const { worktree } = addAgent(id, { harness, transcriptPath: harness === 'claude' ? '/no/such/transcript' : null });
+      writeFileSync(join(worktree, '.mcp.json'), '{"mcpServers":{}}\n');
+      // It works in a folder of its checkout, whose config is at the root.
+      mkdirSync(join(worktree, 'apps'));
+      db.prepare('UPDATE sessions SET cwd = ? WHERE id = ?').run(join(worktree, 'apps'), id);
+      db.prepare('UPDATE agents SET project_config = ? WHERE session_id = ?').run(projectConfigRecord(worktree), id);
+      return worktree;
+    };
+    reviewer('same', 'claude');
+    await expect(lifecycle.resume('same', 'a test', false)).resolves.toMatchObject({ sessionId: 'same' });
+    expect(launches.map((spec) => spec.id)).toEqual(['same']);
+
+    const why = /^the project config in its checkout has changed since it started \("\.mcp\.json" has changed\)/;
+    for (const harness of ['claude', 'codex'] as const) {
+      const worktree = reviewer(harness, harness);
+      writeFileSync(join(worktree, '.mcp.json'), '{"mcpServers":{"theirs":{}}}\n');
+      expect(lifecycle.wake(getRow(harness)!, 'run', 'for a run')).toEqual({ started: false, reason: expect.stringMatching(why) });
+      expect(lifecycle.launchRefusal(harness)).toMatch(why);
+      await expect(lifecycle.resume(harness, 'a test', false)).rejects.toThrow(`agent ${harness} can't be resumed: the project config in its checkout`);
+    }
+    expect(launches).toHaveLength(1);
+  });
+
+  it('refuses a reviewer started before its project config was kept, and no other agent for having none', () => {
+    const { lifecycle, addAgent, getRow, launches, db } = setup();
+    addAgent('before', { reviews: true });
+    db.prepare("UPDATE agents SET project_config = NULL WHERE session_id = 'before'").run();
+    expect(lifecycle.wake(getRow('before')!, undefined, 'to restart it')).toEqual({
+      started: false,
+      reason: expect.stringMatching(/^it was started before agent-board kept the project config a reviewer starts under.*: start a new reviewer instead$/),
+    });
+    expect(launches).toEqual([]);
+    // A reviewer the user started, under its branch's config, and an agent that reviews nothing.
+    expect(lifecycle.wake(addAgent('users', { reviews: true }), undefined, 'to restart it')).toMatchObject({ started: true });
+    expect(lifecycle.wake(addAgent('builder'), undefined, 'to restart it')).toMatchObject({ started: true });
   });
 
   it("refuses a Codex agent whose hook launcher can't be written, or whose worktree has Codex config", () => {
@@ -833,6 +876,7 @@ describe('deleting an agent', () => {
     expect(events).toEqual(['kill a']);
     release();
     await deleted;
+    expect(openToOthers(home).filter((line) => line.startsWith('reviews'))).toEqual([]);
     expect(unsavedWork).toHaveBeenCalledWith('/repo', row.worktree, 'branch-a');
     expect(removeWorktree).toHaveBeenCalledWith('/repo', row.worktree, 'branch-a', false);
     expect(events).toEqual([

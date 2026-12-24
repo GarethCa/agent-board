@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { latestGitHubNumber, newGitHubIssues, newLinearIssues, RateLimitedError, TrackerError } from '../src/index.ts';
+import { isRepoName, latestGitHubNumber, newGitHubIssues, newLinearIssues, RateLimitedError, TrackerError } from '../src/index.ts';
 import { RECORDED_GH_NEW_ISSUES, RECORDED_LINEAR_NEW_ISSUES, replayFetch, replayGhApi, type HttpInteraction } from '../src/testing.ts';
 
 const linear = JSON.parse(readFileSync(RECORDED_LINEAR_NEW_ISSUES, 'utf8')) as { interactions: HttpInteraction[] };
@@ -81,11 +81,16 @@ describe('new GitHub issues', () => {
 
   it("refuses a repo that isn't owner/name without running gh", async () => {
     const { run, calls } = replayGhApi({});
-    for (const repo of ['nope', '../..', 'acme/..', './app']) {
+    for (const repo of ['nope', '../..', 'acme/..', 'acme/.', './app', '.acme/app']) {
       await expect(newGitHubIssues(repo, { after: 0 }, { run })).rejects.toBeInstanceOf(TrackerError);
       await expect(latestGitHubNumber(repo, { run })).rejects.toBeInstanceOf(TrackerError);
     }
     expect(calls).toEqual([]);
+  });
+
+  it('takes a repo whose name starts with a dot, as `.github` does', () => {
+    expect(isRepoName('acme/.github')).toBe(true);
+    expect(isRepoName('.github/acme')).toBe(false);
   });
 });
 

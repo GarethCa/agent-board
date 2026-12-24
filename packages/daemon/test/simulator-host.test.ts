@@ -1,16 +1,21 @@
 // The simulator stream host: one child running serve-sim's middleware (a fake one here), started again once after it
 // exits unexpectedly, broken after a second exit, and stopped by the PID it was started with.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { request } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { createSimulatorHost, FAILURE_WINDOW_MS, HOST_SOURCE, type SimulatorHost } from '../src/simulator-host.ts';
+import { createSimulatorHost, FAILURE_WINDOW_MS, HOST_SOURCE, HOST_TOKEN_ENV, type SimulatorHost } from '../src/simulator-host.ts';
 import { createFakeServeSim, IPHONE, type FakeServeSim } from './simulator-fakes.ts';
 
 function host(fake: FakeServeSim, options: { now?: () => number; startTimeoutMs?: number; middlewareUrl?: string } = {}): SimulatorHost {
   const started = createSimulatorHost({ middlewareUrl: fake.middlewareUrl, env: fake.env, ...options });
   onTestFinished(() => started.stop());
   return started;
+}
+
+/** The path of a device on the host, token and all. */
+function devicePath(host: SimulatorHost, udid = IPHONE): string {
+  return new URL(`http://${host.deviceBase(udid)}`).pathname;
 }
 
 /** Resolves once `host` reaches `state`. */
@@ -70,26 +75,78 @@ describe('the simulator host', () => {
     expect(fake.requests()).toContainEqual({ options: { basePath: '/', proxyHelpers: false } });
     expect(fake.requests()).toContainEqual({ port });
 
-    const config = await fetch(`http://127.0.0.1:${port}/helper/${IPHONE}/config`);
+    const config = await fetch(`http://${simulators.deviceBase(IPHONE)}/config`);
     expect(await config.json()).toEqual({ width: 1206, height: 2622, orientation: 'portrait' });
     // serve-sim's page, its API and its start-device route are never served.
-    for (const path of ['/', '/api', '/.sim', `/helper/${IPHONE}/exec`, `/helper/${IPHONE}/config/x`, '/helper/../config']) {
+    const device = devicePath(simulators);
+    for (const path of ['/', '/api', '/.sim', `${device}/exec`, `${device}/config/x`, `${device}/../config`, '/helper/../config']) {
       expect((await fetch(`http://127.0.0.1:${port}${path}`)).status, path).toBe(404);
     }
     expect(await simulators.start()).toBe(port);
   });
 
+  it('serves and upgrades nothing without its token, which only its environment holds', async () => {
+    const fake = createFakeServeSim();
+    fake.setScreen(IPHONE, 1206, 2622);
+    const logged: string[] = [];
+    const simulators = createSimulatorHost({ middlewareUrl: fake.middlewareUrl, env: fake.env, log: (line) => logged.push(line) });
+    onTestFinished(() => simulators.stop());
+    expect(simulators.deviceBase(IPHONE)).toBeNull();
+    const port = (await simulators.start()) ?? 0;
+    const token = devicePath(simulators).split('/')[2] ?? '';
+    expect(token).toMatch(/^[\w-]{32}$/);
+
+    const other = `${token.startsWith('A') ? 'B' : 'A'}${token.slice(1)}`;
+    for (const path of [`/helper/${IPHONE}`, `/helper//${IPHONE}`, `/helper/${other}/${IPHONE}`, `/helper/${token.slice(1)}/${IPHONE}`, `/${token}/helper/${IPHONE}`]) {
+      expect((await fetch(`http://127.0.0.1:${port}${path}/config`)).status, path).toBe(404);
+      expect(await upgrades(port, `${path}/ws`, {}), path).toBe(false);
+    }
+    expect(execFileSync('ps', ['-ww', '-o', 'args=', '-p', String(simulators.pid)], { encoding: 'utf8' })).not.toContain(token);
+
+    // One that starts again has another token, and the first is worth nothing.
+    const restarting = until(simulators, 'starting');
+    process.kill(simulators.pid ?? 0, 'SIGKILL');
+    await restarting;
+    await until(simulators, 'live');
+    expect(devicePath(simulators)).not.toContain(token);
+    expect((await fetch(`http://127.0.0.1:${simulators.port}/helper/${token}/${IPHONE}/config`)).status).toBe(404);
+    expect((await fetch(`http://${simulators.deviceBase(IPHONE)}/config`)).status).toBe(200);
+    expect(logged.join('\n')).not.toContain(token);
+    expect(JSON.stringify(fake.requests())).not.toContain(token);
+  });
+
+  it('takes the token out of its environment before serve-sim loads, so nothing serve-sim starts inherits it', async () => {
+    const fake = createFakeServeSim();
+    await host(fake).start();
+    const names = fake.requests().flatMap((entry) => (Array.isArray(entry.env) ? (entry.env as string[]) : []));
+    expect(names).toContain('FAKE_SERVE_SIM_DIR');
+    expect(names).not.toContain(HOST_TOKEN_ENV);
+  });
+
+  it('serves no one when it was given no token', async () => {
+    const fake = createFakeServeSim();
+    const child = spawn(process.execPath, ['-e', HOST_SOURCE, fake.middlewareUrl], {
+      env: { ...process.env, ...fake.env, [HOST_TOKEN_ENV]: '' },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    onTestFinished(() => void child.kill('SIGKILL'));
+    const line = await new Promise<string>((resolve) => child.stdout.once('data', (chunk) => resolve(String(chunk))));
+    const { port } = JSON.parse(line) as { port: number };
+    expect((await fetch(`http://127.0.0.1:${port}/helper//${IPHONE}/config`)).status).toBe(404);
+  });
+
   it('upgrades only the daemon’s own WebSocket: no Origin, addressed to 127.0.0.1', async () => {
     const fake = createFakeServeSim();
-    const port = (await host(fake).start()) ?? 0;
-    const ws = `/helper/${IPHONE}/ws`;
+    const simulators = host(fake);
+    const port = (await simulators.start()) ?? 0;
+    const ws = `${devicePath(simulators)}/ws`;
     expect(await upgrades(port, ws, {})).toBe(true);
     expect(await upgrades(port, ws, { Origin: 'https://example.com' })).toBe(false);
     expect(await upgrades(port, ws, { Origin: `http://127.0.0.1:${port}` })).toBe(false);
     // A name that resolves here (DNS rebinding) is not the daemon.
     expect(await upgrades(port, ws, { Host: `rebound.example:${port}` })).toBe(false);
-    expect(await upgrades(port, `/helper/${IPHONE}/exec`, {})).toBe(false);
-    expect(fake.requests().filter((entry) => 'upgrade' in entry)).toEqual([{ upgrade: ws, origin: null }]);
+    expect(await upgrades(port, `${devicePath(simulators)}/exec`, {})).toBe(false);
+    expect(fake.requests().filter((entry) => 'upgrade' in entry)).toEqual([{ upgrade: `/helper/${IPHONE}/ws`, origin: null }]);
   });
 
   it('shares one start between callers, and stops by its PID', async () => {

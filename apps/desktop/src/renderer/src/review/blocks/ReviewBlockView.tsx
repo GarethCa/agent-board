@@ -22,7 +22,7 @@ export function ReviewBlockView({ block, agent, actions, ...events }: { block: R
     case 'code':
       return <CodeBlock block={block} />;
     case 'files':
-      return <FilesBlock block={block} />;
+      return <FilesBlock block={block} onJump={events.onJump} />;
     case 'quote':
       return <QuoteBlock block={block} />;
     case 'draft':

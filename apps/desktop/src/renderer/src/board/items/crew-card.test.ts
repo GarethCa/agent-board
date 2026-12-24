@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, Crew, CrewCardData, CrewCardMember, CrewReviewer, PullRequest } from '@agent-board/daemon/protocol';
-import { crewCardModel } from './crew-card';
+import { crewCardModel, fedCrewsOf } from './crew-card';
 
 const member = (id: string, fields: Partial<CrewCardMember> = {}): CrewCardMember => ({ id, name: id, role: 'reviewer', harness: 'claude', model: null, starts: 'handoff', ...fields });
 const MEMBERS = [member('builder', { name: 'Builder', role: 'implementer', starts: 'prompt' }), member('code-review'), member('design-review')];
@@ -279,5 +279,16 @@ describe('a crew that runs again', () => {
     const model = crewCardModel(card({ feeds: feeds({ doneAt: null, runs: 2 }) }), [agent('b1')], 'explicit');
     expect(model.label).toBeNull();
     expect(model.roundText).toBe('run 3 · round 1 of 3');
+  });
+});
+
+describe('the crews queues feed', () => {
+  const feeds = { runs: 1, doneAt: null, nextRun: null, heldAt: null, queue: 'q1', queueHarness: 'codex' } as const;
+  const item = (crew: Partial<Crew>) => ({ kind: 'crew' as const, data: card(crew) as unknown as Record<string, unknown> });
+  it('are the running ones that say whose jobs go to which harness', () => {
+    expect(fedCrewsOf([item({ feeds }), item({ feeds: { ...feeds, queue: null } }), item({}), { kind: 'sticky', data: {} }])).toEqual([{ queueId: 'q1', harness: 'codex' }]);
+    expect(fedCrewsOf([item({ feeds, stopped: 'user' as Crew['stopped'] })])).toEqual([]);
+    // From an older daemon, which doesn't say.
+    expect(fedCrewsOf([item({ feeds: { runs: 1, doneAt: null, nextRun: null, heldAt: null, queue: 'q1' } })])).toEqual([]);
   });
 });

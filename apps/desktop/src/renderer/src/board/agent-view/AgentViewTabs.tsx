@@ -5,11 +5,12 @@ import { lookShown } from '@agent-board/daemon/character';
 import { ChevronDown, MessageSquare, SquareTerminal } from 'lucide-react';
 import type { PaneRow } from '../../session/SessionBody';
 import { ROW_TAB_TYPE, TabStrip, type StripTab } from '../../session/TabStrip';
+import { simulatorDrag } from '../../session/window-drags';
 import { useNeedsYouShows } from '../../needs-you-setting';
 import { agentPill } from '../../states';
 import { EditableName, Menu, useRenaming, type MenuEntry } from '../../ui';
 import { alwaysOpen, BOARD_TAB, whiteboardOfTab, type PopUpRowTab, type PopUpView } from '../agent-popup';
-import { foldRow, loneShell, rowShellIndex, shellDragOf } from '../popup-tab-row';
+import { foldRow, loneShell, rowDragOf, rowShellIndex, SIMULATOR_KEY } from '../popup-tab-row';
 import { useCharacterStyle } from '../characters';
 import { useMinute } from '../../inbox/use-minute';
 import { HarnessMark } from '../HarnessMark';
@@ -21,6 +22,7 @@ import { TileCharacter } from '../TileCharacter';
 import { TileActionsContext } from '../tile';
 import { PopupPlus } from './AgentViewHeader';
 import { type PopUpMenuHooks, NO_MENU_HOOKS, TabMoreMenu, TabContextMenu } from './AgentViewMenu';
+import { WhiteboardTabContextMenu, WhiteboardTabMore } from '../../whiteboard/WhiteboardMoves';
 import { WritingDot, type WhiteboardAdds } from '../../whiteboard/whiteboards';
 import { viewIcon } from './view-icon';
 
@@ -44,18 +46,27 @@ const WhiteboardMark = ({ id }: { id: string }) => (
     <WritingDot ids={[id]} />
   </span>
 );
+/** On the one that is on: its ⋯, after the dot. */
+const WhiteboardMarkOn = ({ id, title }: { id: string; title: string }) => (
+  <>
+    <WritingDot ids={[id]} />
+    <WhiteboardTabMore id={id} title={title} />
+  </>
+);
 
 /**
  * The row of tabs: the Board, then each agent with its character, its name, "chat" on the chat's, and a tooltip
- * with its status and since when, then the shown agent's shells. The tab that is on ends in ⋯ (its agent's menu, which a
+ * with its status and since when, then the simulators, then the shown agent's shells. The tab that is on ends in ⋯ (its agent's menu, which a
  * right-click on any agent's tab opens too) or, on a view or a shell, ×. The views and agents drag along it into any
  * order. What doesn't fit folds into "+n ▾", from the right, the tabs that ask last and never the tab that is on; + ends the
  * row: a new shell, the views to open, and Open beside….
  */
 export function AgentViewTabs({
   row,
+  simulators = [],
   shells = [],
   active,
+  ownId,
   from,
   nodeId,
   views,
@@ -79,6 +90,10 @@ export function AgentViewTabs({
   row: readonly PopUpRowTab[];
   /** The id of the panel its tabs control: one per expanded tile, as several can be on the board at once. */
   panelId?: string;
+  /** The agent whose pop-up it is, by its session id, whose simulators drag out onto the board; none in a gallery. */
+  ownId?: string | undefined;
+  /** The simulators its window shows, after the agents and before the shells. */
+  simulators?: readonly StripTab[];
   /** The shown agent's shell tabs (and what else its body opened), after the agents. */
   shells?: readonly StripTab[];
   /** What its shells do: undefined until its body has drawn, and in a gallery. */
@@ -127,7 +142,7 @@ export function AgentViewTabs({
         closable: key === active && !alwaysOpen(key),
         closeHint: `Close ${view?.label ?? key}`,
         // Its slot exactly while no × is drawn.
-        ...(whiteboard !== undefined ? { mark: <WhiteboardMark id={whiteboard} /> } : key === active && !alwaysOpen(key) ? {} : { mark: <TabEndSlot /> }),
+        ...(whiteboard !== undefined ? { mark: key === active ? <WhiteboardMarkOn id={whiteboard} title={view?.label ?? key} /> : <WhiteboardMark id={whiteboard} /> } : key === active && !alwaysOpen(key) ? {} : { mark: <TabEndSlot /> }),
       };
     }
     // Its own tab is named for its view, under one agent alone and in a huddle's row; a helper's keeps its name.
@@ -161,6 +176,10 @@ export function AgentViewTabs({
       ...(renaming === agent.sessionId ? { editing: <TabRename agent={agent} onDone={() => onRenamed?.()} /> } : {}),
     };
   });
+  for (const simulator of simulators) {
+    const closable = simulator.id === active && simulator.closable;
+    tabs.push({ ...simulator, closable, ...(closable ? {} : { mark: <TabEndSlot /> }) });
+  }
   // The shells: "Shell" with a terminal icon in words under one agent alone, × on the one on.
   const lone = ownLabel !== undefined ? loneShell(shells.map((shell) => shell.id)) : undefined;
   for (const shell of shells)
@@ -172,7 +191,7 @@ export function AgentViewTabs({
       // Its slot exactly while no × is drawn, so one that can't be closed keeps its width too.
       ...(shell.id === active && shell.closable ? {} : { mark: <TabEndSlot /> }),
     });
-  const [context, setContext] = useState<{ agent: Agent; at: { x: number; y: number } }>();
+  const [context, setContext] = useState<({ agent: Agent } | { whiteboard: string; title: string }) & { at: { x: number; y: number } }>();
   const box = useRef<HTMLDivElement>(null);
   const { folded, asking: moreAsks } = useFold(box, tabs, active);
   const showing = tabs.filter((tab) => !folded.includes(tab.id));
@@ -209,9 +228,10 @@ export function AgentViewTabs({
         }}
         onClose={onClose}
         panelId={() => panelId}
-        dragOf={shellDragOf(
+        dragOf={rowDragOf(
           shells.map((shell) => shell.id),
           paneRow?.dragOf,
+          (key) => (ownId !== undefined && simulators.some((each) => each.id === key && each.away !== true) ? simulatorDrag(key.slice(SIMULATOR_KEY.length), ownId) : undefined),
         )}
         // A shell tab, dropped from another window or the board, or along the row, lands among the shells in the body.
         drop={
@@ -223,8 +243,10 @@ export function AgentViewTabs({
         reorder={(key, index) => rowKeys.has(key) && onMove(key, Math.min(placeOf(index), row.length))}
         onContextMenu={(key, at) => {
           const agent = agentOf(key);
-          if (agent === undefined) return false;
-          setContext({ agent, at });
+          const whiteboard = whiteboardOfTab(key);
+          if (agent !== undefined) setContext({ agent, at });
+          else if (whiteboard !== undefined) setContext({ whiteboard, title: tabs.find((tab) => tab.id === key)?.label ?? key, at });
+          else return false;
           return true;
         }}
         trailing={
@@ -247,7 +269,8 @@ export function AgentViewTabs({
           </span>
         }
       />
-      {context !== undefined && <TabContextMenu agent={context.agent} nodeId={nodeId} menu={menuOf(context.agent)} at={context.at} onClose={() => setContext(undefined)} />}
+      {context !== undefined && 'whiteboard' in context && <WhiteboardTabContextMenu id={context.whiteboard} title={context.title} at={context.at} onClose={() => setContext(undefined)} />}
+      {context !== undefined && 'agent' in context && <TabContextMenu agent={context.agent} nodeId={nodeId} menu={menuOf(context.agent)} at={context.at} onClose={() => setContext(undefined)} />}
     </div>
   );
 }

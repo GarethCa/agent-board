@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { accountId, newProjectColumn, type ZoneAccounts } from './accounts.ts';
 import { gateCommandArgv } from './gate-rules.ts';
 import { runGit } from './git.ts';
 import { keyedQueue } from './keyed-queue.ts';
@@ -71,6 +72,9 @@ interface ZoneRow {
   codex_bypass_hook_trust: number;
   trusts_folder: number;
   board_mcp: number;
+  /** Null for the first account of its CLI (`accountId`). */
+  claude_account: string | null;
+  codex_account: string | null;
   gate_command: string | null;
   spacing: ArrangeSpacing;
   /** `Zone.placements`, as JSON. */
@@ -237,8 +241,8 @@ export function createZoneTable(
   const deleteFreeIn = db.prepare('DELETE FROM zone_free_tiles WHERE zone_id = ?');
   const insert = db.prepare(
     `INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, tracker_provider, tracker_scope,
-       tracker_project, clone_repo, clone_path, clone_made_folder, clone_made_owner, spacing, group_folder, trusts_folder, board_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       tracker_project, clone_repo, clone_path, clone_made_folder, clone_made_owner, spacing, group_folder, trusts_folder, board_id, claude_account, codex_account)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   // A bound zone's repo is its own: binding drops a group's default repo, and its folder.
   // Only a zone with a repo trusts its folder (`Zone.trustsFolder`), and only the one it was opted in for: a zone
@@ -281,6 +285,8 @@ export function createZoneTable(
     codexBypassHookTrust: row.codex_bypass_hook_trust === 1,
     trustsFolder: row.trusts_folder === 1,
     boardMcp: row.board_mcp === 1,
+    claudeAccount: accountId('claude', row.claude_account),
+    codexAccount: accountId('codex', row.codex_account),
     gateCommand: row.gate_command,
     spacing: row.spacing,
     placements: placementsFrom(row.placements),
@@ -349,6 +355,8 @@ export function createZoneTable(
         zone.groupFolder == null || zone.groupFolder === groupFolder(groupsDir, id) ? null : zone.groupFolder,
         zone.trustsFolder === true ? 1 : 0,
         boardFor({ boardId: zone.boardId }),
+        newProjectColumn(db, 'claude'),
+        newProjectColumn(db, 'codex'),
       );
       if (zone.repoRoot !== null) rememberFolder(folderPath(zone.repoRoot, zone.folder));
       announce(id);
@@ -426,6 +434,7 @@ export function zoneHandlers<Context>(
   db: DatabaseSync,
   zones: ZoneTable,
   trackers: Pick<TrackerHost, 'checkScope'>,
+  accounts: ZoneAccounts,
   /** The zone is being removed: the agents being started in it are dismissed, so none runs on with no tile. */
   onRemoving: (zoneId: string) => void = () => {},
 ): RpcHandlers<ZoneMethods, Context> {
@@ -439,6 +448,8 @@ export function zoneHandlers<Context>(
   const updateBypass = db.prepare('UPDATE zones SET codex_bypass_hook_trust = ? WHERE id = ?');
   const updateTrustsFolder = db.prepare('UPDATE zones SET trusts_folder = ? WHERE id = ?');
   const updateBoardMcp = db.prepare('UPDATE zones SET board_mcp = ? WHERE id = ?');
+  const updateClaudeAccount = db.prepare('UPDATE zones SET claude_account = ? WHERE id = ?');
+  const updateCodexAccount = db.prepare('UPDATE zones SET codex_account = ? WHERE id = ?');
   const updateGateCommand = db.prepare('UPDATE zones SET gate_command = ? WHERE id = ?');
   const updateSpacing = db.prepare('UPDATE zones SET spacing = ? WHERE id = ?');
   const updatePlacements = db.prepare('UPDATE zones SET placements = ? WHERE id = ?');
@@ -594,13 +605,15 @@ export function zoneHandlers<Context>(
       const bypass = optionalBooleanParam(fields, 'codexBypassHookTrust');
       const trustsFolder = optionalBooleanParam(fields, 'trustsFolder');
       const boardMcp = optionalBooleanParam(fields, 'boardMcp');
+      const claudeAccount = optionalStringParam(fields, 'claudeAccount');
+      const codexAccount = optionalStringParam(fields, 'codexAccount');
       const gateCommand = gateCommandParam(fields);
       const spacing = fields.spacing === undefined ? undefined : oneOf(fields, 'spacing', ARRANGE_SPACINGS);
       const placements = fields.placements === undefined ? undefined : placementsParam(fields.placements, 'placements');
       const layoutMode = fields.layoutMode === undefined ? undefined : oneOf(fields, 'layoutMode', ZONE_LAYOUT_MODES);
       const layoutRule = fields.layoutRule === undefined ? undefined : oneOf(fields, 'layoutRule', ZONE_LAYOUT_RULES);
-      if (bypass === undefined && trustsFolder === undefined && boardMcp === undefined && gateCommand === undefined && spacing === undefined && placements === undefined && layoutMode === undefined && layoutRule === undefined) {
-        throw invalidParams('give codexBypassHookTrust, trustsFolder, boardMcp, gateCommand, spacing, placements, layoutMode or layoutRule');
+      if (bypass === undefined && trustsFolder === undefined && boardMcp === undefined && claudeAccount === undefined && codexAccount === undefined && gateCommand === undefined && spacing === undefined && placements === undefined && layoutMode === undefined && layoutRule === undefined) {
+        throw invalidParams('give codexBypassHookTrust, trustsFolder, boardMcp, claudeAccount, codexAccount, gateCommand, spacing, placements, layoutMode or layoutRule');
       }
       // A rule moves the tiles' saved places and a view only draws them elsewhere, so a zone never has both.
       if (layoutRule !== undefined && layoutRule !== 'off' && layoutMode !== undefined && layoutMode !== 'free') {
@@ -610,6 +623,8 @@ export function zoneHandlers<Context>(
       if (trustsFolder === true && zone.repoRoot === null) {
         throw invalidParams(`${zone.name} has no repo: only a zone of a repo or folder can trust its folder`);
       }
+      const claudeColumn = claudeAccount === undefined ? undefined : accounts.column('claude', claudeAccount);
+      const codexColumn = codexAccount === undefined ? undefined : accounts.column('codex', codexAccount);
       if (gateCommand !== undefined) updateGateCommand.run(gateCommand, id);
       if (spacing !== undefined) updateSpacing.run(spacing, id);
       if (placements !== undefined) updatePlacements.run(JSON.stringify({ ...zone.placements, ...placements }), id);
@@ -624,6 +639,8 @@ export function zoneHandlers<Context>(
       if (bypass !== undefined) updateBypass.run(bypass ? 1 : 0, id);
       if (trustsFolder !== undefined) updateTrustsFolder.run(trustsFolder ? 1 : 0, id);
       if (boardMcp !== undefined) updateBoardMcp.run(boardMcp ? 1 : 0, id);
+      if (claudeColumn !== undefined) updateClaudeAccount.run(claudeColumn, id);
+      if (codexColumn !== undefined) updateCodexAccount.run(codexColumn, id);
       return changed(id);
     },
     // The colour is any #rrggbb, not only a `ZONE_COLORS` one: the pickers offer those, and zones keep whatever they had.
@@ -678,6 +695,12 @@ export function zoneHandlers<Context>(
       const layoutRule = fields.layoutRule === undefined ? 'off' : oneOf(fields, 'layoutRule', ZONE_LAYOUT_RULES);
       // A snapshot from before zones had lanes areas of their own is of one whose lanes fill it.
       const lanes = fields.lanes === undefined || fields.lanes === null ? null : lanesInside(lanesParam(fields)!, layout);
+      // It comes back on the accounts it had, one removed since too: another is never picked for it. A snapshot from before
+      // zones had accounts is of one on the first ones.
+      const claudeAccount = optionalStringParam(fields, 'claudeAccount');
+      const codexAccount = optionalStringParam(fields, 'codexAccount');
+      const claudeColumn = claudeAccount === undefined ? null : accounts.column('claude', claudeAccount, true);
+      const codexColumn = codexAccount === undefined ? null : accounts.column('codex', codexAccount, true);
       return queue(`zone ${id}`, async () => {
         if (zones.find(id) !== undefined) throw invalidParams(`zone ${id} exists already`);
         // As the setter does; but a folder that has gone since is left out, rather than failing the undo it is for.
@@ -700,6 +723,8 @@ export function zoneHandlers<Context>(
         updateBypass.run(optionalBooleanParam(fields, 'codexBypassHookTrust') === false ? 0 : 1, id);
         updateTrustsFolder.run(bound !== null && optionalBooleanParam(fields, 'trustsFolder') === true ? 1 : 0, id);
         updateBoardMcp.run(optionalBooleanParam(fields, 'boardMcp') === false ? 0 : 1, id);
+        updateClaudeAccount.run(claudeColumn, id);
+        updateCodexAccount.run(codexColumn, id);
         updateGateCommand.run(gateCommandParam(fields) ?? null, id);
         updateDefaultRepo.run(repo, id);
         if (repo !== null) zones.rememberFolder(repo);

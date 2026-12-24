@@ -15,7 +15,7 @@ const GRAPH: IntakeGraph = {
     { id: 'kind', kind: 'rule', name: 'What is it?', config: {}, next: { bug: 'urgent', junk: 'drop' } },
     { id: 'urgent', kind: 'function', name: 'Urgent?', config: {}, next: { yes: 'huddle', no: 'hold' } },
     { id: 'huddle', kind: 'outcome', name: 'Start a huddle', outcome: 'huddle', config: {} },
-    { id: 'hold', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+    { id: 'hold', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
     { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
   ],
 };
@@ -196,6 +196,18 @@ describe('the intake engine', () => {
     expect(store.item(put.id)!.status).toBe('dropped');
   });
 
+  it('starts no item while the flow is held for usage, then runs those waiting as it is woken', async () => {
+    let held = true;
+    start({ heldForUsage: ({ id }) => id === flow.id && held });
+    const put = engine.put(flow.id, 'hook', item({ kind: 'junk' }));
+    await engine.idle();
+    expect(store.item(put.id)?.status).toBe('waiting');
+    held = false;
+    engine.wake(flow.id);
+    await engine.idle();
+    expect(store.item(put.id)?.status).toBe('dropped');
+  });
+
   it('keeps at most 500 waiting, dropping the oldest with a line in the log', async () => {
     start();
     store.setPaused(flow.id, true, { kind: 'user' });
@@ -248,7 +260,7 @@ describe('the intake engine', () => {
     start({ outcomes: { huddle: () => (routed.push('x'), { status: 'routed', reason: 'huddle' }) } });
     await engine.idle();
     expect(routed).toEqual([]);
-    expect(store.item(put.id)).toMatchObject({ status: 'held', reason: 'the daemon stopped while it was being routed' });
+    expect(store.item(put.id)).toMatchObject({ status: 'held', reason: 'it may have been routed: check first (the daemon stopped meanwhile)' });
     expect(store.logLines(flow.id, 1)[0]).toMatchObject({ kind: 'interrupted', by: null });
   });
 
@@ -295,7 +307,7 @@ describe('the intake engine', () => {
     clock.advance(5000);
     await engine.idle();
     expect(signal!.aborted).toBe(true);
-    expect(store.item(put.id)).toMatchObject({ status: 'held', outcome: 'huddle', reason: 'it may have been routed, as it took longer than 5 s: check before you let it go on' });
+    expect(store.item(put.id)).toMatchObject({ status: 'held', outcome: 'huddle', reason: 'it may have been routed: check first (it took longer than 5 s)' });
   });
 
   it('leaves an item at its outcome as the engine stops, and holds it when the engine starts again', async () => {
@@ -308,7 +320,7 @@ describe('the intake engine', () => {
     expect(store.item(put.id)!.status).toBe('running');
     start();
     await engine.idle();
-    expect(store.item(put.id)).toMatchObject({ status: 'held', reason: 'the daemon stopped while it was being routed' });
+    expect(store.item(put.id)).toMatchObject({ status: 'held', reason: 'it may have been routed: check first (the daemon stopped meanwhile)' });
   });
 
   it('holds an item it could not write a step for, so the next item does not run it again', async () => {
@@ -333,6 +345,89 @@ describe('the intake engine', () => {
     await engine.idle();
     expect(store.item(next.id)!.status).toBe('dropped');
     expect(trail(stuck.id).map(([kind]) => kind)).toEqual(['source', 'outcome']);
+  });
+
+  /** Lets a held item go on as the user's OK does. */
+  const letGo = (itemId: string) => {
+    const now = store.flow(flow.id)!;
+    const way = store.wayOf(now, store.item(itemId)!);
+    if (way.does === 'done') throw new Error('it has no way on');
+    const after = store.letOn(itemId, now, way);
+    engine.wake(flow.id);
+    return after;
+  };
+
+  it('runs a held item again from the step that failed, once the user OKs it, and asks no step twice that answered', async () => {
+    const asked: string[] = [];
+    let broken = true;
+    start({
+      deciders: {
+        rule: answering,
+        function: {
+          decide: (node, { title }) => {
+            asked.push(`${node.id}: ${title}`);
+            return { answer: 'yes', reason: 'it says so' };
+          },
+        },
+      },
+      outcomes: {
+        huddle: () => {
+          if (broken) throw new Error('the disk is full');
+          return { status: 'routed', reason: 'started a huddle' };
+        },
+      },
+    });
+    const put = engine.put(flow.id, 'hook', item({ kind: 'bug' }));
+    await engine.idle();
+    expect(store.item(put.id)).toMatchObject({ status: 'held', reason: 'it could not be routed: the disk is full' });
+    broken = false;
+    expect(letGo(put.id)).toMatchObject({ status: 'running', outcome: null, reason: null, endedAt: null });
+    await engine.idle();
+    expect(store.item(put.id)).toMatchObject({ status: 'routed', outcome: 'huddle', reason: 'started a huddle' });
+    expect(asked).toEqual(['urgent: Login fails']);
+  });
+
+  it('asks again the step that could not decide, once the user OKs its item', async () => {
+    let broken = true;
+    start({
+      deciders: {
+        rule: answering,
+        function: {
+          decide: () => {
+            if (broken) throw new Error('it is down');
+            return { answer: 'no', reason: 'it can wait' };
+          },
+        },
+      },
+    });
+    const put = engine.put(flow.id, 'hook', item({ kind: 'bug' }));
+    await engine.idle();
+    expect(store.item(put.id)).toMatchObject({ status: 'held', reason: 'Urgent? could not decide: it is down' });
+    broken = false;
+    letGo(put.id);
+    await engine.idle();
+    expect(store.item(put.id)).toMatchObject({ status: 'held', outcome: 'hold', reason: 'it can wait' });
+  });
+
+  it('runs an item the user OKs on the flow as it stands now, and gives one whose step is gone from it no way on', async () => {
+    start();
+    const put = engine.put(flow.id, 'hook', item({ kind: 'question' }));
+    await engine.idle();
+    expect(store.item(put.id)).toMatchObject({ status: 'held', reason: 'What is it? answered "question", which has no line out' });
+    const graph = structuredClone(GRAPH);
+    (graph.nodes[0] as { next: Record<string, string> }).next.question = 'drop';
+    flow = store.save(flow.id, 1, 'Inbox', graph, { kind: 'user' });
+    letGo(put.id);
+    await engine.idle();
+    expect(store.item(put.id)).toMatchObject({ status: 'dropped', version: 2 });
+
+    const other = engine.put(flow.id, 'hook', item({ kind: 'bug', urgent: 'maybe' }));
+    await engine.idle();
+    graph.sources = [{ id: 'other', kind: 'webhook', name: 'Other', next: 'drop', config: {} }];
+    graph.nodes = graph.nodes.filter((node) => node.id === 'drop');
+    store.save(flow.id, 2, 'Inbox', graph, { kind: 'user' });
+    expect(store.wayOf(store.flow(flow.id)!, store.item(other.id)!)).toMatchObject({ does: 'done' });
+    expect(store.item(other.id)).toMatchObject({ status: 'held' });
   });
 
   it('refuses an item from a source the flow has not got', () => {
@@ -381,8 +476,10 @@ describe('limit steps', () => {
       return { status: 'routed', reason: 'added to a queue', job: `job-${title}` };
     },
   };
+  /** Whether the flow is held for usage. */
+  let held: boolean | ((flow: IntakeFlow) => boolean);
   const start = () => {
-    engine = createIntakeEngine({ store, clock, deciders: { rule: answering }, outcomes, broadcast: () => {} });
+    engine = createIntakeEngine({ store, clock, deciders: { rule: answering }, outcomes, broadcast: () => {}, heldForUsage: (onVersion) => (typeof held === 'function' ? held(onVersion) : held) });
     limits = createIntakeLimitEvents({ store, wake: (flowId) => engine.wake(flowId) });
     engine.start();
   };
@@ -412,6 +509,7 @@ describe('limit steps', () => {
     clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
     store = createIntakeStore(db, clock);
     started = [];
+    held = false;
   });
 
   afterEach(async () => {
@@ -456,6 +554,60 @@ describe('limit steps', () => {
     limits.event(withPullRequest('session-one'));
     await settle();
     expect(started).toEqual(['one', 'three']);
+  });
+
+  it('lets only the item the user sends on go while the flow is held for usage, the rest once it is not', async () => {
+    setUp({ atATime: 1 });
+    await put('one');
+    const second = await put('two');
+    const third = await put('three');
+    held = true;
+    const fourth = await put('four');
+    // Room at the limit, but the flow is held.
+    limits.event(withPullRequest('session-one'));
+    await settle();
+    expect(started).toEqual(['one']);
+    engine.sendOn(flow.id, third);
+    await settle();
+    expect(started).toEqual(['one', 'three']);
+    expect(store.item(second)).toMatchObject({ status: 'running', waitingAt: { nodeId: 'limit' } });
+    expect(store.item(fourth)).toMatchObject({ status: 'waiting' });
+    held = false;
+    limits.event(withPullRequest('session-three'));
+    await settle();
+    expect(started).toEqual(['one', 'three', 'two']);
+  });
+
+  it('holds each item for usage by the version it runs on, so one from before a save waits while newer ones go', async () => {
+    setUp({ atATime: 1 });
+    await put('one');
+    const old = await put('old');
+    store.save(flow.id, 1, 'Inbox', graphWith({ atATime: 1 }), { kind: 'user' });
+    held = ({ version }) => version === 1;
+    limits.event(withPullRequest('session-one'));
+    await settle();
+    expect(started).toEqual(['one']);
+    // It is held, not waiting for a slot: the newer item takes the one that is free.
+    await put('new');
+    expect(started).toEqual(['one', 'new']);
+    expect(store.item(old)).toMatchObject({ status: 'running', waitingAt: { nodeId: 'limit' } });
+    held = false;
+    limits.event(withPullRequest('session-new'));
+    await settle();
+    expect(started).toEqual(['one', 'new', 'old']);
+  });
+
+  it('lets an item from before a save go on while only the flow as saved now is held for usage', async () => {
+    setUp({ atATime: 1 });
+    await put('one');
+    await put('old');
+    store.save(flow.id, 1, 'Inbox', graphWith({ atATime: 1 }), { kind: 'user' });
+    held = ({ version }) => version === 2;
+    const fresh = await put('new');
+    limits.event(withPullRequest('session-one'));
+    await settle();
+    expect(started).toEqual(['one', 'old']);
+    expect(store.item(fresh)).toMatchObject({ status: 'waiting' });
   });
 
   it('lets the oldest waiting item go on first', async () => {

@@ -34,6 +34,7 @@ const { registerShellIpc } = await import('./shells');
 const { registerTrackerIpc } = await import('./trackers');
 const { registerWebTabIpc } = await import('./web-tabs');
 const { registerWhiteboardIpc } = await import('./whiteboards');
+const { registerMermaidIpc } = await import('./mermaid');
 const { registerSettingsWindow } = await import('./settings-window');
 const { registerZoneIpc } = await import('./zones');
 const { registerOverviewWindow } = await import('./overview-window');
@@ -59,12 +60,12 @@ describe('the channels main handles', () => {
   beforeEach(() => handlers.clear());
 
   it.each([
-    ['agents', (d: DaemonLink) => registerAgentIpc(d, '/data'), ['agent:answer', 'agent:answerQuestion', 'agent:askSelection', 'agent:captureSelection', 'agent:carryOn', 'agent:clearChatIndex', 'agent:clearUndelivered', 'agent:clearUnsent', 'agent:continueOnCredits', 'agent:decidePermission', 'agent:decideRemove', 'agent:delete', 'agent:dismissFlag', 'agent:dismissStart', 'agent:interrupt', 'agent:link', 'agent:list', 'agent:markSeen', 'agent:models', 'agent:move', 'agent:nextName', 'agent:pasteImage', 'agent:pause', 'agent:placeOnHuddle', 'agent:readDoc', 'agent:readWatches', 'agent:releasePermission', 'agent:resendUndelivered', 'agent:restart', 'agent:restartWith', 'agent:resume', 'agent:retryStart', 'agent:searchChats', 'agent:sendAnswers', 'agent:sendUnsent', 'agent:setEffort', 'agent:setMuted', 'agent:setName', 'agent:setPinnedExpanded', 'agent:setRecordDeleted', 'agent:setRole', 'agent:setSchedule', 'agent:setWatches', 'agent:spawn', 'agent:start', 'agent:startMaster', 'agent:starts', 'agent:stop', 'agent:subagentTranscript', 'agent:transcript', 'agent:trustFolder', 'agent:typeFirstPrompt', 'agent:updateStart', 'agent:wakeFresh']],
+    ['agents', (d: DaemonLink) => registerAgentIpc(d, '/data'), ['agent:answer', 'agent:answerQuestion', 'agent:askSelection', 'agent:captureSelection', 'agent:carryOn', 'agent:clearChatIndex', 'agent:clearUndelivered', 'agent:clearUnsent', 'agent:continueOnCredits', 'agent:decidePermission', 'agent:decideRemove', 'agent:delete', 'agent:dismissFlag', 'agent:dismissStart', 'agent:interrupt', 'agent:link', 'agent:list', 'agent:markSeen', 'agent:models', 'agent:move', 'agent:nextName', 'agent:pasteImage', 'agent:pause', 'agent:placeOnHuddle', 'agent:readDoc', 'agent:readWatches', 'agent:releasePermission', 'agent:resendUndelivered', 'agent:restart', 'agent:restartWith', 'agent:resume', 'agent:retryStart', 'agent:searchChats', 'agent:sendAnswers', 'agent:sendUnsent', 'agent:setEffort', 'agent:setMuted', 'agent:setName', 'agent:setPinnedExpanded', 'agent:setRecordDeleted', 'agent:setRole', 'agent:setSchedule', 'agent:setWatches', 'agent:shellOutput', 'agent:spawn', 'agent:start', 'agent:startMaster', 'agent:starts', 'agent:stop', 'agent:subagentTranscript', 'agent:transcript', 'agent:trustFolder', 'agent:typeFirstPrompt', 'agent:updateStart', 'agent:wakeFresh', 'agent:worktreeUsage']],
     ['boards', registerBoardIpc, ['board:create', 'board:delete', 'board:list', 'board:moveItems', 'board:open', 'board:pausePreview', 'board:reorder', 'board:setMuted', 'board:setPaused', 'board:undoDelete', 'board:undoMove', 'board:update']],
     ['connectors', registerConnectorIpc, ['connector:create', 'connector:delete', 'connector:list', 'connector:update']],
     ['external', registerExternalIpc, ['external:dismiss', 'external:hooksStatus', 'external:list', 'external:move', 'external:resume', 'external:resumePlan', 'external:setHooksEnabled']],
     ['flow edges', registerFlowEdgeIpc, ['flow-edge:approve', 'flow-edge:commands', 'flow-edge:create', 'flow-edge:delete', 'flow-edge:drop', 'flow-edge:lastPayload', 'flow-edge:list', 'flow-edge:preview', 'flow-edge:send', 'flow-edge:setSettings', 'flow-edge:settings', 'flow-edge:update']],
-    ['intake flows', registerIntakeIpc, ['intake:answers', 'intake:arrange', 'intake:discard', 'intake:get', 'intake:items', 'intake:keep', 'intake:list', 'intake:log', 'intake:loose', 'intake:replay', 'intake:save', 'intake:sendNow', 'intake:setLoose', 'intake:webhook', 'intake:webhookSecret']],
+    ['intake flows', registerIntakeIpc, ['intake:answers', 'intake:arrange', 'intake:discard', 'intake:done', 'intake:drop', 'intake:get', 'intake:items', 'intake:keep', 'intake:list', 'intake:live', 'intake:log', 'intake:loose', 'intake:ok', 'intake:origins', 'intake:replay', 'intake:save', 'intake:sendNow', 'intake:setLoose', 'intake:testFire', 'intake:trail', 'intake:webhook', 'intake:webhookSecret']],
     ['asks', registerAskIpc, ['ask:answer', 'ask:send', 'ask:toCard', 'doc:comment', 'doc:read', 'doc:save', 'plan:decide', 'plan:edit', 'plan:list', 'steps:answer', 'steps:send', 'steps:tick']],
     ['unsaved plan edits', registerUnsavedPlanEditIpc, ['plan:markUnsavedEdit', 'plan:unsavedEdits']],
     ['gates', registerGateIpc, ['gate:list', 'gate:log', 'gate:merge', 'gate:run', 'gate:sendFailure', 'gate:status', 'gate:stop']],
@@ -73,6 +74,7 @@ describe('the channels main handles', () => {
     ['pull requests', registerPullRequestIpc, ['pull-request:approve', 'pull-request:details', 'pull-request:merge', 'pull-request:search']],
     ['reviews', registerReviewIpc, ['review:dismiss', 'review:list', 'review:merge', 'review:pages', 'review:press', 'review:send', 'review:set-cap', 'review:start']],
     ['shells', registerShellIpc, ['shell:closeOwnPanes', 'shell:closePane', 'shell:create', 'shell:createTab', 'shell:delete', 'shell:forgetWindow', 'shell:list', 'shell:move', 'shell:movePane', 'shell:moveSurface', 'shell:moveTab', 'shell:ownTab', 'shell:resizeSplit', 'shell:resumePane', 'shell:returnPane', 'shell:scripts', 'shell:setName', 'shell:setPaneName', 'shell:setWindowLayout', 'shell:split', 'shell:tabWindows', 'shell:unsplitTabs', 'shell:windowLayout']],
+    ['mermaid', () => registerMermaidIpc({ draw: async () => ({ error: '' }), withdraw: () => {} }), ['mermaid:draw', 'mermaid:withdraw']],
     ['whiteboards', registerWhiteboardIpc, ['whiteboard:change', 'whiteboard:create', 'whiteboard:history', 'whiteboard:list', 'whiteboard:place', 'whiteboard:read', 'whiteboard:undo']],
     ['web tabs', () => registerWebTabIpc({ isBoard: () => false, isSettings: () => false, keepLogins: async () => true }), ['web-tab:back', 'web-tab:cancelHandOff', 'web-tab:clearData', 'web-tab:close', 'web-tab:dismissOffered', 'web-tab:dismissPasskey', 'web-tab:find', 'web-tab:focus', 'web-tab:focusWindow', 'web-tab:forget', 'web-tab:forward', 'web-tab:handOff', 'web-tab:load', 'web-tab:open', 'web-tab:openInBrowser', 'web-tab:openOffered', 'web-tab:openPlan', 'web-tab:reload', 'web-tab:setBounds', 'web-tab:stopFind', 'web-tab:typing']],
     ['settings window', () => registerSettingsWindow({ open: () => { throw new Error('no window in a unit test'); }, board: () => undefined }), ['setup:openSettings', 'setup:takeSettingsPane']],
@@ -140,9 +142,21 @@ describe('what a pass-through sends the daemon', () => {
   it("reads a flow board's flows and their items", async () => {
     registered(registerIntakeIpc);
     expect(await invoke('intake:list', 'brd_1')).toEqual({ method: 'intake.list', params: { boardId: 'brd_1' } });
+    expect(await invoke('intake:list')).toEqual({ method: 'intake.list', params: {} });
+    expect(await invoke('intake:origins')).toMatchObject({ method: 'intake.origins' });
     expect(await invoke('intake:get', 'flw_1')).toEqual({ method: 'intake.get', params: { id: 'flw_1' } });
     expect(await invoke('intake:items', 'flw_1', 'held')).toEqual({ method: 'intake.items', params: { flowId: 'flw_1', status: 'held' } });
+    expect(await invoke('intake:trail', 'itm_1')).toEqual({ method: 'intake.trail', params: { itemId: 'itm_1' } });
     expect(await invoke('intake:items', 'flw_1', 'held', 200)).toEqual({ method: 'intake.items', params: { flowId: 'flw_1', status: 'held', limit: 200 } });
+  });
+
+  it('reads what a flow board shows live, and lets a held item go on or drops it', async () => {
+    registered(registerIntakeIpc);
+    expect(await invoke('intake:live', 'brd_1')).toEqual({ method: 'intake.live', params: { boardId: 'brd_1' } });
+    const seen = { itemId: 'itm_1', heldAt: '2026-12-01T10:00:00.000Z', version: 3 };
+    expect(await invoke('intake:ok', seen.itemId, seen.heldAt, seen.version)).toEqual({ method: 'intake.ok', params: seen });
+    expect(await invoke('intake:done', seen.itemId, seen.heldAt, seen.version)).toEqual({ method: 'intake.done', params: seen });
+    expect(await invoke('intake:drop', 'itm_1')).toEqual({ method: 'intake.drop', params: { itemId: 'itm_1' } });
   });
 
   it("replays a step's change, lists its last answers, sends an item on from a limit, places steps and keeps loose ones", async () => {

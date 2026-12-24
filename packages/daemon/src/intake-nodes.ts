@@ -3,6 +3,7 @@
 // can be sorted onto a wrong line, never made to do anything. A function step with a script runs it shut away, in
 // `intake-function.ts`. Dedupe and Rate window read the flow's history, which the store keeps. A node whose config
 // these can't read fails its step, and the engine holds the item.
+import { isDeepStrictEqual } from 'node:util';
 import { createQuickAgentDecider, type QuickAgentOptions } from './intake-quick-agent.ts';
 import type { IntakeDecider, IntakeDeciders, IntakeDecision } from './intake-engine.ts';
 import { decideScript, scriptOf } from './intake-function.ts';
@@ -450,7 +451,7 @@ function checkedFirst(graph: IntakeGraph, source: IntakeSource): boolean {
 
 /**
  * `graph` with Looks like instructions? in front of each source `guard` names that has no such check first: a hit goes
- * to Your OK, tagged, and anything else on to where the source went. The tagged hold is used again where there is one.
+ * to Your approval, tagged, and anything else on to where the source went. The tagged hold is used again where there is one.
  */
 function guardSources(graph: IntakeGraph, guard: (source: IntakeSource) => boolean): IntakeGraph {
   const unguarded = graph.sources.filter((source) => guard(source) && !checkedFirst(graph, source));
@@ -476,7 +477,7 @@ function guardSources(graph: IntakeGraph, guard: (source: IntakeSource) => boole
     }
     return { ...source, next: check };
   });
-  if (tagged === undefined) added.push({ id: hold, kind: 'outcome', name: 'Your OK', outcome: 'hold', config: { tag: INSTRUCTION_TAG } });
+  if (tagged === undefined) added.push({ id: hold, kind: 'outcome', name: 'Your approval', outcome: 'hold', config: { tag: INSTRUCTION_TAG } });
   return { sources, nodes: [...added, ...graph.nodes] };
 }
 
@@ -490,13 +491,14 @@ export function withInstructionCheck(graph: IntakeGraph): IntakeGraph {
 
 /**
  * `graph`, an agent's, with the check first wherever only the user may take it out: each source of a draft (`live` is
- * null), and each source of a live flow but one the user runs without it in `live`. A check left where nothing leads,
- * or one whose yes no longer holds the item, counts for nothing.
+ * null), and each source of a live flow but one the user runs without it in `live`. The user chose that for the source as
+ * it was: one of another kind or config under its id takes in something else, so it is checked as a new one is. A check
+ * left where nothing leads, or one whose yes no longer holds the item, counts for nothing.
  */
 export function withAgentInstructionCheck(graph: IntakeGraph, live: IntakeGraph | null): IntakeGraph {
   const userLeftOut = (source: IntakeSource) => {
     const before = live?.sources.find((each) => each.id === source.id);
-    return before !== undefined && !checkedFirst(live!, before);
+    return before !== undefined && before.kind === source.kind && isDeepStrictEqual(before.config, source.config) && !checkedFirst(live!, before);
   };
   return guardSources(graph, (source) => !userLeftOut(source));
 }

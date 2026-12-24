@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_WHITEBOARD_OPS } from '@agent-board/daemon/protocol';
 import type { WhiteboardChanged, WhiteboardItem, WhiteboardOp, WhiteboardView, WhiteboardWho } from '@agent-board/daemon/protocol';
+import { createFirstDrawings } from './first-drawing';
 import { createSheetEditing, type SheetNews } from './sheet-editing';
 
 const USER: WhiteboardWho = { kind: 'user' };
@@ -120,9 +121,66 @@ describe('drawing on a whiteboard by hand', () => {
     editing.write([{ op: 'add', id: 'l', kind: 'connector', data: { from: { id: 'a', side: 'top' }, to: { id: 'c', side: 'top' } } }]);
     await reply(new Error('the whiteboard is full'));
     expect(ids()).toEqual(['a']);
-    expect(news).toEqual([{ tone: 'error', message: 'Could not save what you drew: the whiteboard is full' }]);
+    expect(news).toMatchObject([{ tone: 'error', message: 'Could not save what you drew: the whiteboard is full' }]);
     expect(calls).toHaveLength(1);
     expect(editing.undo()).toBe(false);
+  });
+});
+
+describe('what the daemon refuses to save', () => {
+  const FULL = new Error("Error invoking remote method 'whiteboard:change': Error: the whiteboard is full");
+
+  it('is kept, the latest of it, and saved when the user tries again', async () => {
+    const { editing, calls, news, text, unsay, reply } = setup(note('a'));
+    editing.write([say('a', 'long')]);
+    editing.write([say('a', 'longer')]);
+    await reply(FULL);
+    await reply(FULL);
+    expect(text('a')).toBe('a');
+    expect(news[0]!.about).toBe(news[1]!.about);
+    news[1]!.tryAgain!();
+    expect(text('a')).toBe('longer');
+    expect(unsay).toHaveBeenCalledWith(news[1]!.about);
+    await reply(answer(2));
+    expect(calls.map((each) => each.ops)).toEqual([[say('a', 'long')], [say('a', 'longer')], [say('a', 'longer')]]);
+    expect(news).toHaveLength(2);
+  });
+
+  it('is saved over nobody: what another changed meanwhile is told of first', async () => {
+    const { editing, calls, news, reply } = setup(note('a'));
+    editing.write([say('a', 'mine')]);
+    await reply(FULL);
+    editing.take(view(2, note('a', { changed: 2, changedBy: ADA })));
+    news[0]!.tryAgain!();
+    await reply(CLASH);
+    expect(calls[1]).toMatchObject({ seen: 1, ops: [say('a', 'mine')] });
+    expect(news[1]).toMatchObject({ message: 'Ada changed the same thing while you did, so yours was not saved.' });
+    news[1]!.useMine!();
+    await tick();
+    expect(calls[2]).toMatchObject({ seen: 2, ops: [say('a', 'mine')] });
+  });
+
+  it('is no longer offered once something newer of the same is saved', async () => {
+    const { editing, calls, news, unsay, reply } = setup(note('a'));
+    editing.write([say('a', 'one')]);
+    await reply(FULL);
+    editing.write([say('a', 'two')]);
+    await reply(answer(2));
+    expect(unsay).toHaveBeenCalledWith(news[0]!.about);
+    news[0]!.tryAgain!();
+    await tick();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('is added again with what it was made with', async () => {
+    const { editing, ids, news, reply } = setup(note('a'));
+    editing.write([{ op: 'add', id: 'c', kind: 'sticky' }]);
+    await reply(FULL);
+    expect(ids()).toEqual(['a']);
+    news[0]!.tryAgain!();
+    await reply(answer(2));
+    editing.write([say('c', 'hello')]);
+    expect(ids()).toEqual(['a', 'c']);
   });
 });
 
@@ -197,7 +255,7 @@ describe('a connection that drops as something is saved', () => {
       reads.push(view(1, note('a'), note('b')));
       await reply(DROPPED);
     }
-    expect(news).toEqual([{ tone: 'error', message: 'Could not save what you drew: daemon connection closed' }]);
+    expect(news).toMatchObject([{ tone: 'error', message: 'Could not save what you drew: daemon connection closed' }]);
     await reply(answer(2));
     expect(calls).toHaveLength(6);
     expect(calls[5]!.ops).toEqual([say('b', 'next')]);
@@ -516,3 +574,72 @@ describe('undoing what was drawn by hand', () => {
     expect(editing.redo()).toBe(false);
   });
 });
+
+describe('a new Mermaid block, when its first drawing lands', () => {
+  const ADD = { op: 'add', id: 'm', kind: 'mermaid', x: 100, y: 100, width: 640, height: 360, data: { text: 'graph TD\n a' } } as const;
+  const drawing = [{ width: 400, height: 500 }, { width: 20, height: 60 }] as const;
+  const block = () => note('m', { kind: 'mermaid', x: 100, y: 100, width: 640, height: 360 });
+
+  async function added() {
+    const all = setup(note('a'));
+    const first = createFirstDrawings(all.editing);
+    all.editing.write([ADD]);
+    first.added(ADD);
+    await all.reply(answer(2));
+    all.editing.take(view(2, note('a'), block()));
+    const box = () => all.editing.items().find((item) => item.id === 'm');
+    return { ...all, first, box };
+  }
+
+  it('is sized to fit it, once', async () => {
+    const { first, box, calls, reply } = await added();
+    first.drawn('m', ...drawing);
+    expect(box()).toMatchObject({ width: 420, height: 560 });
+    await reply(answer(3));
+    first.drawn('m', { width: 900, height: 100 }, drawing[1]);
+    await tick();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('is left alone when it was not added here', async () => {
+    const { editing, calls } = setup(block());
+    createFirstDrawings(editing).drawn('m', ...drawing);
+    await tick();
+    expect(calls).toEqual([]);
+  });
+
+  it('is left alone when it was moved before it drew', async () => {
+    const { editing, first, box, reply } = await added();
+    editing.write([{ op: 'edit', id: 'm', x: 300 }]);
+    await reply(answer(3));
+    first.drawn('m', ...drawing);
+    expect(box()).toMatchObject({ x: 300, width: 640 });
+  });
+
+  it('is undone with its adding, though something was done in between', async () => {
+    const { editing, first, calls, reply } = await added();
+    editing.write([say('a', 'mine')]);
+    await reply(answer(3));
+    first.drawn('m', ...drawing);
+    await reply(answer(4));
+    editing.undo();
+    await reply(answer(5));
+    expect(calls.at(-1)).toMatchObject({ call: 'undo', change: 3 });
+    editing.undo();
+    await reply(answer(6));
+    await reply(answer(7));
+    expect(calls.slice(-2)).toMatchObject([{ change: 4 }, { change: 2 }]);
+  });
+
+  it('leaves what could be redone', async () => {
+    const { editing, first, reply } = await added();
+    editing.write([say('a', 'mine')]);
+    await reply(answer(3));
+    editing.undo();
+    await reply(answer(4));
+    first.drawn('m', ...drawing);
+    await reply(answer(5));
+    expect(editing.redo()).toBe(true);
+  });
+});
+

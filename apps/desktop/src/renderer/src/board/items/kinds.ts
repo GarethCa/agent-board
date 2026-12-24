@@ -47,6 +47,7 @@ import { SimulatorNode } from './SimulatorNode';
 import { simulatorData } from './simulator-tile';
 import { StagesNode } from './StagesNode';
 import { UnknownItemNode } from './UnknownItemNode';
+import { WhiteboardNode } from './WhiteboardNode';
 
 /** What the board needs to know about a kind of board item. A new kind plugs in here. */
 export interface ItemKind {
@@ -244,10 +245,10 @@ export const ITEM_KINDS: Record<BoardItemKind, ItemKind> = {
     editOnCreate: false,
     minimapColor: () => 'var(--raised)',
   },
-  // An agent's, made with its tools: the placeholder card until the board draws what is on one.
+  // Shows a whiteboard, which is made first: with the toolbar's tool, or by an agent.
   whiteboard: {
     label: ITEM_KIND_LABELS.whiteboard,
-    node: UnknownItemNode,
+    node: WhiteboardNode,
     size: WHITEBOARD_OBJECT_SIZE,
     editOnCreate: false,
     minimapColor: () => 'var(--raised)',

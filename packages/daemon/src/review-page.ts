@@ -3,7 +3,7 @@
 // agent and per pull request in `agent_records`, as a row of kind `review` keyed by the pull request's `owner/repo#n`.
 // Each write replaces the last whole; what the earlier ones said is kept, in short, for the rounds block.
 import type { DatabaseSync } from 'node:sqlite';
-import { isGitHubRepo, pullRequestKey, pullRequestOfUrl } from '@agent-board/tracker';
+import { isGitHubRepo, pullRequestKey, pullRequestOfUrl, type PullRequestRef } from '@agent-board/tracker';
 import { blockFor, FALLBACK_ICON, iconOf, listOf, onlyKeys, optionalText, text, type Source } from './agent-page.ts';
 import { isObject } from './json.ts';
 import { invalidParams, paramsObject } from './params.ts';
@@ -78,6 +78,8 @@ export interface ReviewPageStore {
    * keeping the newest `MAX_REVIEW_PRESSES`, with no new write: the page as it is now, or undefined for none.
    */
   updatePresses(sessionId: string, pr: string, change: (presses: ReviewPress[]) => ReviewPress[]): ReviewPage | undefined;
+  /** Keeps the commit `page` was written on, with no new write; does nothing once it was written again or cleared. */
+  keepCommit(page: Pick<ReviewPage, 'sessionId' | 'pr' | 'writtenAt'>, commit: string): void;
 }
 
 interface ReviewRow {
@@ -85,6 +87,27 @@ interface ReviewRow {
   key: string;
   data: string;
   recorded_at: string;
+}
+
+/** A commit in full: SHA-1, or SHA-256 in a repo that uses it. */
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * Reads the head of a page's pull request just after the page is written, and keeps it with the page. The write never
+ * waits for it, nor fails with it: a page whose head can't be read has no commit, and `log` hears why.
+ */
+export async function keepReviewedCommit(
+  store: Pick<ReviewPageStore, 'keepCommit'>,
+  page: ReviewPage,
+  readHead: (ref: PullRequestRef) => Promise<string>,
+  log: (message: string) => void,
+): Promise<void> {
+  const at = page.pr.lastIndexOf('#');
+  try {
+    store.keepCommit(page, await readHead({ repo: page.pr.slice(0, at), number: Number(page.pr.slice(at + 1)) }));
+  } catch (error) {
+    log(`could not keep the commit of the review page of ${page.pr}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** The store; `changed` hears each write and drop, to tell the windows. */
@@ -134,6 +157,13 @@ export function createReviewPageStore(db: DatabaseSync, changed: (event: ReviewP
       const now = get(sessionId, pr)!;
       changed({ type: 'reviewPage.updated', sessionId, pr, review: now });
       return now;
+    },
+    keepCommit({ sessionId, pr, writtenAt }, commit) {
+      const row = rowOf(sessionId, pr);
+      const data = row === undefined ? undefined : parsed(row.data);
+      if (!COMMIT.test(commit) || row?.recorded_at !== writtenAt || !isObject(data)) return;
+      updateData.run(JSON.stringify({ ...data, commit }), sessionId, REVIEW_KIND, pr);
+      changed({ type: 'reviewPage.updated', sessionId, pr, review: get(sessionId, pr)! });
     },
   };
 }
@@ -282,6 +312,7 @@ function reviewOfRow(row: ReviewRow): ReviewPage | undefined {
   const round = Number.isSafeInteger(data.round) ? (data.round as number) : null;
   return { sessionId: row.session_id, pr: row.key, verdict, round, tabs, buttons: buttonsOf(data, 'review', MAX_REVIEW_BUTTONS, 'stored'),
     writtenAt: row.recorded_at,
+    commit: typeof data.commit === 'string' && COMMIT.test(data.commit) ? data.commit : null,
     presses: pressesOf(data),
   };
 }

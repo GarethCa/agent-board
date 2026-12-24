@@ -25,7 +25,7 @@ export interface RuleGroup {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isTest = (value: unknown): value is FieldTest => isObject(value) && typeof value.field === 'string' && RULE_TESTS.includes(value.test as RuleTest);
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * `graph` with step `id`'s config as `make` makes it. Null when the flow has no such step, it is an end (an end has its
@@ -244,8 +244,8 @@ export function centsWords(dollars: number): string {
   return `${Number((dollars * 100).toFixed(1))}¢`;
 }
 
-/** Whether a key's target is in a step's sheet, which keeps the board's delete keys to itself. */
-export const inSheet = (target: EventTarget | null): boolean => (target as Partial<Element> | null)?.closest?.('.flow-sheet') != null;
+/** Whether a key's target is in a step's sheet or an item's trail, which keep the board's delete keys to themselves. */
+export const inSheet = (target: EventTarget | null): boolean => (target as Partial<Element> | null)?.closest?.('.flow-sheet, .flow-trail') != null;
 
 /**
  * Where a router's line may go: an outcome, or a limit that leads to one through other limits. These are the

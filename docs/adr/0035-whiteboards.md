@@ -29,7 +29,19 @@ holds no agents, shells or zones.
     Those made in one change go furthest back first, which is the order it made them in unless it gave them a `z`.
   - An agent chip names an agent by its session. It keeps the name once the agent has gone.
   - An item may have a `parent`. Shapes made from a Mermaid block have the block as theirs, and the block keeps its
-    source, so it can be turned back.
+    source, so it can be turned back. While a Mermaid block has such shapes, the app draws them in its place and hides
+    it, with any line to it. Only shapes do this: a note or a line with that `parent` hides nothing. That is worked out from the `parent`s and never stored, so shapes an agent makes from a
+    block act the same.
+    - Turning a block into shapes uses the reader the board pastes Mermaid with (`mermaid.ts`), not Mermaid itself. It
+      reads flowcharts and class diagrams. Any other kind stays a block, and the app says so.
+    - What is typed in the block is saved first, and no shapes are made if that is refused. The daemon refuses shapes made
+      from a block when someone else changed its source, made shapes from it or put it back, after the writer last read it.
+    - Turning it back removes the shapes and the lines on them, after a warning, and draws the block where they were.
+      Edits to the shapes are never written back to the source. A shape someone else added or changed unread stays, and so
+      the block stays hidden: the app says who did it and how to remove it. Undoing the conversion says the same.
+    - Deleting the last of the shapes leaves the block, which is drawn again. The app picks it and says so, and only a
+      delete of its own takes the source.
+    - While the user types in a block that an agent turns into shapes, their window draws the block until they are done.
 - **The object on the board is a board item of kind `whiteboard`** whose data is only the whiteboard's id, 640×400 to
   start, and nothing else. A whiteboard has at most one, so it can't be copied. It goes on a board, never on a huddle's own small board, where the tab is its
   place.
@@ -44,9 +56,11 @@ holds no agents, shells or zones.
   the board), as agents may act on one another (ADR 0011).
 - **When a huddle goes, its whiteboards stay, and one with anything on it is never dropped.** One on the board stays
   there. One that was only a tab is put on the board where the huddle's tile was, and only an empty one is left with no
-  place. The app may ask the user first; this is what happens with no answer. When the huddle closes because its board is
-  being deleted, its whiteboard goes on the board used last instead. One whose object was on the deleted board already
-  goes off the board with it, as any object does, and is kept as below.
+  place. The app asks the user first, in the question before Close huddle… or a delete: put it on the board, as it does
+  unless told, or delete it, which leaves it in no place. That happens only as the agent goes, so a delete that is
+  refused or cut short takes nothing. With no answer, as when an agent closes the huddle, it goes on the board. When the huddle closes because its board is being deleted, its whiteboard goes on the board used last
+  instead. One whose object was on the deleted board already goes off the board with it, as any object does, and is kept
+  as below.
 - **One with no place left is kept 30 days**, then deleted as the daemon next starts. It has no place once its object is
   deleted from the board and it is no huddle's tab. Deleting the object takes the whiteboard off the board, and nothing
   off the whiteboard. For those 30 days:
@@ -86,7 +100,9 @@ holds no agents, shells or zones.
   so undoing an undo does the change again. It undoes what it can without touching anyone's later work:
   - an edited field goes back only if what the change gave it still stands: no one has changed it since, not even to the
     same value. A colour and its theme colour say one thing, so they go back together or not at all;
-  - a removed item comes back as it was;
+  - a removed item comes back as it was. But shapes made from a Mermaid block stay away, and the block as it is, when
+    someone else has changed its source or made shapes from it since and that still stands: they would hide it. Where
+    other shapes made from it have hidden it all along, they do come back;
   - an added item goes, with the connectors on it, unless it was changed since, someone else's connector is on it, someone
     else's change to one of those connectors still stands, or someone else has since made it the block an item came from.
   What it left alone is in the reply, with who changed it since or why it can't go back. An undo that could do nothing is
@@ -120,6 +136,25 @@ holds no agents, shells or zones.
 
 - **Source is stored, never anything rendered from it.** Mermaid, Markdown and code are kept as text. No HTML and no
   SVG is stored, and an SVG image is refused, as on the board. Whatever draws a block treats its source as hostile.
+- **Mermaid source is drawn away from the app, and shown as a picture.** Mermaid runs script on what an agent wrote, so
+  it runs in a hidden page of its own: a sandboxed process, no preload, a session kept in memory that refuses every
+  request but for the page's own scripts, and a content security policy with nothing remote in it. The app's own policy
+  is unchanged.
+  - Mermaid is in strict mode with HTML labels off. A diagram's front matter and init blocks can't change that, nor its
+    limits. The answer is then cleaned: scripts, links and anything that loads are taken out, and one drawn with HTML in
+    it is refused.
+  - The board gets the address of an SVG that main holds in memory, and shows it in an `<img>`, where nothing in an SVG
+    runs or loads. An export can take the same SVG.
+- **A drawing has a real time limit.** One Mermaid never finishes would hold any timer on its own thread, so main keeps
+  the time and ends the page's process.
+  - Each drawing gets 5 seconds, one at a time in the order asked. One stopped at 5 seconds says so on its block, and is
+    tried again only when its source changes or someone presses Try again there: once, behind what waits. A block that has waited over a second says it is waiting to be drawn.
+  - A block has at most one drawing waiting: a newer one replaces it, and a block that goes away takes its own back.
+  - A page that dies, or never opens, is replaced and the drawing tried once more. One that dies with nothing to draw is
+    let go at once.
+  - A source over 50,000 characters, or a diagram of more than 500 lines, isn't drawn.
+- **Mermaid is loaded only when a block is drawn**, never as the app starts, and its page is closed after a minute with
+  nothing to draw.
 - **Everything has a limit**, checked by the daemon before any of a change is applied:
 
   | What | Most |
@@ -133,6 +168,16 @@ holds no agents, shells or zones.
   | The image files on a whiteboard and in its history, each counted once | 100 MB |
   | Whiteboards | 1,000 |
 
+- **A card draws only as much as can't hold up the window**, as Markdown and syntax colours are worked out in it and a
+  source can be written to be slow. Over 8,000 characters, with over 1,500 that may be markup, or with lists and
+  quotes 15 deep on one line, Markdown is shown as it is written. Code over 16,000 characters (8,000 for HTML and XML,
+  4,000 for a shell session), with a line over 500, or HTML with over 10 scripts and styles, has no colours; that goes for code in a message too. On a
+  card, colours more than 12 deep in one another are drawn as the twelfth. Each card then takes about 0.1 s at its slowest. A whiteboard of many such cards is not bounded further.
+- **What the daemon refuses to save is kept**, with the message that says so, until the user saves it after all or closes
+  the message: Use mine when someone else changed the same, Try again for anything else.
+  What was drawn on something new before it was refused is kept with it, and saved with it. Use mine saves only over the
+  changes of those its message names, and the message names everyone it would save over. Anyone else's in the way is told
+  of next, with an offer of its own.
 - **Places and sizes are finite and within the board's own extent.** Text holds no control characters but tabs and line
   breaks.
 - **An image's file is read only by the `agent-board whiteboard change` command**, in the agent's own shell, which sends
@@ -153,7 +198,10 @@ holds no agents, shells or zones.
 
 - The image sweep counts the images on whiteboards and in their histories as in use. An older daemon's sweep doesn't
   know them and would delete them, so the migration is not backward-safe, though it only adds tables.
-- The app must know the new board item kind. Until it draws a preview, the object shows as a plain card.
+- The app must know the new board item kind; one that doesn't shows the object as a plain card. The app draws it as a
+  frame with a live picture of the sheet, which opens in a pop-up with the same sheet as the tab. The picture is drawn
+  only while the frame is on the screen and close enough to make out, so many on a board cost little, and it says who
+  drew what only with View › Show marks on.
 
 ## Considered and rejected
 
@@ -165,4 +213,6 @@ holds no agents, shells or zones.
 - **A merging data type (a CRDT).** It solves writers who are apart for a while. Here one daemon applies every change in
   order, so numbered changes and field edits are enough.
 - **Undo as a stack for the whole whiteboard.** Going back past someone else's change would lose it.
+- **Mermaid in the window itself, or in a frame of it.** In the window a diagram that never finishes freezes the board,
+  and what it drew is markup in the app's own page. A sandboxed frame may share the window's process, and so its thread.
 - **Last writer wins for text.** An agent rewriting a note would drop what the user typed while it was thinking.

@@ -3,18 +3,21 @@
 // on, mounted once beside the board.
 import { createContext, useSyncExternalStore } from 'react';
 import { takesHandOn, type Agent } from '@agent-board/daemon/protocol';
+import type { FedCrew } from './queue-card';
 import { FIRST_PLACE, type GoThroughPlace } from './go-through';
 
 export interface QueueBoard {
   agents: readonly Agent[];
+  /** The running crews that take their jobs from a queue. */
+  fedCrews: readonly FedCrew[];
   openAgent(agent: Agent): void;
   openLink(url: string): void;
 }
 
-export const QueueBoardContext = createContext<QueueBoard>({ agents: [], openAgent: () => {}, openLink: () => {} });
+export const QueueBoardContext = createContext<QueueBoard>({ agents: [], fedCrews: [], openAgent: () => {}, openLink: () => {} });
 
 /** A value any component sets and the board's views read live. */
-function shared<T>() {
+export function shared<T>() {
   let value: T | undefined;
   const listeners = new Set<() => void>();
   const subscribe = (listener: () => void) => {

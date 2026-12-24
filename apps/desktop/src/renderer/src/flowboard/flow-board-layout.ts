@@ -1,10 +1,10 @@
-// A flow board as it is drawn: each flow a lane in its own colour, its sources on the left, its steps after them in
+// A flow board as it is drawn: each flow a lane, its name above its first step, its sources on the left, its steps after them in
 // columns by how far they are from a source, and where its items end on the right, joined by elbow lines. A source or
 // step the flow has a place for is drawn there; one without is laid out in its column, clear of everything drawn so
 // far. Pure, so the rules are unit-tested; FlowBoard draws them.
-import type { EdgePoint, IntakeDeciderKind, IntakeDeciderNode, IntakeFlow, IntakeLimitNode, IntakeLoose, IntakeOutcomeKind, IntakeOutcomeNode, IntakeSource } from '@agent-board/daemon/protocol';
+import type { EdgePoint, IntakeDeciderKind, IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeLimitNode, IntakeLoose, IntakeOutcomeKind, IntakeOutcomeNode, IntakeSource } from '@agent-board/daemon/protocol';
 import { lineShape, samplePath, type LineEnds } from '../board/connectors/geometry';
-import { routeLine } from '../board/connectors/route';
+import { crossesAny, routeAround } from '../board/connectors/route';
 import { answersOf, functionLine, limitLines, quickAgentChips, SOURCE_NAMES } from './flow-board-words';
 
 /** What a step is drawn as: a source's pill, a decider's or a limit's card, or one of the ends an item reaches. */
@@ -62,11 +62,20 @@ export interface FlowBoardLine {
 
 export interface FlowLane {
   flowId: string;
+  boardId: string;
   name: string;
   /** The flow's colour, else the board's. */
   color: string;
   paused: boolean;
-  /** The band behind its steps, its name along the top. */
+  /** Its steps, as saved. */
+  graph: IntakeGraph;
+  /** Whether an agent drafted it and the user hasn't kept it: not live, and drawn in an outline with a banner. */
+  draft: boolean;
+  /** Where its name goes: above its first step, clear of its other steps. */
+  head: Rect;
+  /** The room at its top for its name, or a draft's banner. */
+  room: number;
+  /** The room it takes on the board, round its steps and that: only a draft's is drawn. */
   x: number;
   y: number;
   width: number;
@@ -97,12 +106,13 @@ const NODE_SIZES: Record<FlowNodeKind, { width: number; height: number }> = {
   router: { width: 220, height: 116 },
   function: { width: 220, height: 116 },
   quickAgent: { width: 230, height: 140 },
-  limit: { width: 220, height: 96 },
+  limit: { width: 220, height: 116 },
   hold: { width: 220, height: 64 },
   drop: { width: 130, height: 32 },
   queue: { width: 240, height: 56 },
   huddle: { width: 240, height: 56 },
   agent: { width: 240, height: 56 },
+  message: { width: 240, height: 56 },
 };
 
 // A card's parts, top to bottom, as flowboard.css draws them: its padding, the gap between parts, the line with its
@@ -140,12 +150,17 @@ const NOTE_BUTTON = 26;
 /** The box's padding and border, and the room kept above and below it. */
 const NOTE_EDGES = 2 * (CARD_PAD + BORDER) + 12;
 
-/** The step a box is shown on, by its flow, and how tall the box is. */
-export type StepNote = OpenStep;
+/** The step a box is shown on, by its flow, how tall the box is, and how wide the step must be for it (`NOTE_WIDTH` without). */
+export interface StepNote extends OpenStep {
+  width?: number;
+}
+
+/** How many lines `text` takes in `width` pixels at the small size: a box's text, a held item's reason. */
+export const smallLines = (text: string, width: number): number => wrappedLines(text, (width * CHAR_WIDTH) / NOTE_CHAR_WIDTH);
 
 /** How tall a box saying `title`, then `text`, is, with `buttons` under them. */
 export const noteHeight = (title: string, text: string, buttons: number): number =>
-  NOTE_EDGES + wrappedLines(title, NOTE_TEXT_WIDTH) * TEXT_LINE + NOTE_GAP + wrappedLines(text, (NOTE_TEXT_WIDTH * CHAR_WIDTH) / NOTE_CHAR_WIDTH) * TEXT_LINE + buttons * (NOTE_GAP + NOTE_BUTTON);
+  NOTE_EDGES + wrappedLines(title, NOTE_TEXT_WIDTH) * TEXT_LINE + NOTE_GAP + smallLines(text, NOTE_TEXT_WIDTH) * TEXT_LINE + buttons * (NOTE_GAP + NOTE_BUTTON);
 
 /** Halfway down what a step shows, where the lines into it end. */
 export const inEndOf = (node: { height: number; note?: number }): number => (node.height - (node.note ?? 0)) / 2;
@@ -163,6 +178,7 @@ const TEXT_WIDTHS: Record<FlowNodeKind, number> = {
   queue: 130,
   huddle: 130,
   agent: 130,
+  message: 130,
 };
 /** The widest a character of a step's text is taken to be, so a name is never given fewer lines than it wraps to. */
 const CHAR_WIDTH = 7;
@@ -191,8 +207,11 @@ export function wrappedLines(text: string, width: number): number {
   return lines;
 }
 
-/** The name a step is shown by: a source or a Drop with none by its kind, Your OK always so. */
-export const shownName = (node: Shown): string => (node.kind === 'source' ? node.name || SOURCE_NAMES[node.source.kind] : node.kind === 'drop' ? node.name || 'Drop' : node.kind === 'hold' ? 'Your OK' : node.name);
+/** A step's stored name as it is read now: a flow saved before the hold was renamed still stores the old one. */
+export const stepName = (name: string): string => (name === 'Your OK' ? 'Your approval' : name);
+
+/** The name a step is shown by: a source or a Drop with none by its kind, Your approval always so. */
+export const shownName = (node: Shown): string => (node.kind === 'source' ? node.name || SOURCE_NAMES[node.source.kind] : node.kind === 'drop' ? node.name || 'Drop' : node.kind === 'hold' ? 'Your approval' : node.name);
 
 /** What a step's size comes from: what it is, before it has a place. */
 type Shown = FlowBoardNode extends infer Node ? (Node extends FlowBoardNode ? Omit<Node, keyof Rect | 'flowId' | 'placed' | 'outs'> : never) : never;
@@ -206,7 +225,11 @@ function sizeOf(node: Shown): { width: number; height: number } {
   const parts = [KIND_LINE + name * TEXT_LINE];
   if (node.kind === 'limit') {
     const { counts } = limitLines(node.limit.config);
-    parts.push(Math.min(2, lines(counts)) * TEXT_LINE, TEXT_LINE);
+    // What waits, with the name of what goes next, may take two lines: kept free, so the card never grows as items move.
+    // Its caps also have room after how many are running, which is no more digits than its cap on them.
+    const { atATime } = node.limit.config;
+    const running = `Running now: ${typeof atATime === 'number' ? atATime : 99} · ${counts}`;
+    parts.push(lines(running) * TEXT_LINE, 2 * TEXT_LINE);
   } else {
     if (node.kind === 'function') parts.push(Math.min(2, lines(functionLine(node.decider))) * TEXT_LINE);
     if (node.kind === 'quickAgent') {
@@ -238,9 +261,48 @@ function outsOf(node: Shown, height: number, has: (id: string) => boolean): Flow
 const COLUMN_STEP = 330;
 /** Between two steps one above the other, and the least room kept round a step laid out by the app. */
 const ROW_GAP = 28;
-/** Between a lane's steps and its edge; its name takes `LANE_HEAD` more along the top. */
+/** Between a lane's steps and its edge; its name takes `LANE_HEAD` more along the top, a draft's banner `draftRoom`. */
 const LANE_PAD = 28;
 const LANE_HEAD = 36;
+/** A flow's name: how tall it is, on one line and at most with its words wrapped, how far it sits above its first step, and the width kept clear for it. */
+const HEAD = { width: 320, height: 28, wrapped: 64, above: 8 } as const;
+
+// A draft's banner, as flowboard.css draws it: in from its dashed outline, with its padding and border, its name's row, what it
+// says, a row for each thing its agent guessed under a heading, and its buttons.
+const OUTLINE = 2;
+const BANNER_INSET = 12;
+const BANNER_EDGES = 2 * (12 + BORDER);
+const BANNER_GAP = 6;
+const BANNER_NAME = 24;
+const BANNER_BUTTONS = 26;
+const GUESS_INDENT = 16;
+const GUESS_GAP = 2;
+/** What a draft's banner says. */
+export const DRAFT_LINE = 'An agent drafted this. Nothing comes in until you keep it.';
+
+/** The room a draft's banner takes at the top of its lane, `width` wide, with what its agent guessed unfolded. */
+function draftRoom(draft: NonNullable<IntakeFlow['draft']>, width: number): number {
+  const inner = ((width - 2 * (OUTLINE + BANNER_INSET) - BANNER_EDGES) * CHAR_WIDTH) / NOTE_CHAR_WIDTH;
+  const guesses = draft.assumptions.map(({ text }) => GUESS_GAP + wrappedLines(text, inner - GUESS_INDENT) * TEXT_LINE);
+  const list = guesses.length === 0 ? 0 : BANNER_GAP + TEXT_LINE + guesses.reduce((sum, each) => sum + each, 0);
+  // The outline's foot counts here too: the space under the banner is the lane's height less this room.
+  return 2 * OUTLINE + BANNER_INSET + BANNER_EDGES + BANNER_NAME + BANNER_GAP + wrappedLines(DRAFT_LINE, inner) * TEXT_LINE + list + BANNER_GAP + BANNER_BUTTONS;
+}
+
+/**
+ * Where a flow's name goes over `nodes`: above the first, the topmost of those furthest left, and above any it would
+ * cover there, wrapped or not: so it stays put as a pause for usage comes and goes.
+ */
+function headOver(nodes: readonly Rect[]): Rect {
+  const first = nodes.reduce((best, node) => (node.x < best.x || (node.x === best.x && node.y < best.y) ? node : best));
+  const over = (step: Rect): Rect => ({ x: first.x, y: step.y - HEAD.above - HEAD.height, width: HEAD.width, height: HEAD.height });
+  let head = over(first);
+  const covered = () =>
+    nodes.find((node) => node.x < head.x + head.width && head.x < node.x + node.width && node.y < head.y + head.height && head.y + head.height - HEAD.wrapped < node.y + node.height);
+  for (let step = covered(); step !== undefined; step = covered()) head = over(step);
+  return head;
+}
+
 /** Between one lane and the next. */
 const LANE_GAP = 40;
 
@@ -274,7 +336,7 @@ export function flowBoardLayout(flows: readonly IntakeFlow[], boardColor: string
 }
 
 /** A step drawn larger than it is: opened in place, or with the room for its box. */
-type Grown = OpenStep & { note: boolean };
+type Grown = StepNote & { note: boolean };
 
 /**
  * `at` with whatever lane `shut` would cover once its step grew (the last of `grown`), in other lanes or none, moved out
@@ -351,7 +413,7 @@ function roomFor(nodes: FlowBoardNode[], grow: Grown): FlowBoardNode[] {
   const step = nodes.find((node) => node.id === grow.stepId);
   if (step === undefined) return nodes;
   const height = grow.note ? step.height + grow.height : Math.max(step.height, grow.height);
-  const width = Math.max(step.width, grow.note ? NOTE_WIDTH : OPEN_WIDTH);
+  const width = Math.max(step.width, grow.note ? (grow.width ?? NOTE_WIDTH) : OPEN_WIDTH);
   const dx = width - step.width;
   const dy = height - step.height;
   const right = step.x + step.width;
@@ -388,7 +450,8 @@ function layOutLoose(loose: Pick<IntakeLoose, 'graph' | 'places'>, below: number
   return nodes;
 }
 
-function layOutFlow(flow: IntakeFlow, boardColor: string, taken: readonly Rect[], below: number, grown: readonly Grown[]): FlowLane {
+function layOutFlow(flow: IntakeFlow, boardColor: string, taken: readonly Rect[], below: number, grown: readonly Grown[], room?: number): FlowLane {
+  const top = room ?? LANE_HEAD;
   const steps = stepsOf(flow);
   const placed: FlowBoardNode[] = [];
   const unplaced: Unplaced[] = [];
@@ -398,7 +461,7 @@ function layOutFlow(flow: IntakeFlow, boardColor: string, taken: readonly Rect[]
     else placed.push(step.build({ x: place.x, y: place.y, ...step.size }, true));
   }
   // The columns start at the placed steps' top left, else below every lane so far.
-  const origin = placed.length === 0 ? { x: LANE_PAD, y: below + LANE_HEAD + LANE_PAD } : { x: Math.min(...placed.map((node) => node.x)), y: Math.min(...placed.map((node) => node.y)) };
+  const origin = placed.length === 0 ? { x: LANE_PAD, y: below + top + LANE_PAD } : { x: Math.min(...placed.map((node) => node.x)), y: Math.min(...placed.map((node) => node.y)) };
   let nodes = [...placed];
   const rows = new Map<number, number>();
   for (const step of unplaced) {
@@ -410,15 +473,22 @@ function layOutFlow(flow: IntakeFlow, boardColor: string, taken: readonly Rect[]
   for (const grow of grown) if (grow.flowId === flow.id) nodes = roomFor(nodes, grow);
   // A flow with nothing in it yet keeps a source's room, for its name and what is added to it.
   const box = union(nodes) ?? { x: origin.x, y: origin.y, ...NODE_SIZES.source };
+  // A draft's banner is as tall as its words need at the width its steps give it: laid out again with that room.
+  if (flow.draft != null && room === undefined) return layOutFlow(flow, boardColor, taken, below, grown, draftRoom(flow.draft, box.width + 2 * LANE_PAD));
   return {
     flowId: flow.id,
+    boardId: flow.boardId,
     name: flow.name,
     color: flow.color ?? boardColor,
     paused: flow.paused,
+    graph: flow.graph,
+    draft: flow.draft != null,
+    head: headOver(nodes.length === 0 ? [box] : nodes),
+    room: top,
     x: box.x - LANE_PAD,
-    y: box.y - LANE_PAD - LANE_HEAD,
+    y: box.y - LANE_PAD - top,
     width: box.width + 2 * LANE_PAD,
-    height: box.height + 2 * LANE_PAD + LANE_HEAD,
+    height: box.height + 2 * LANE_PAD + top,
     nodes,
     lines: linesOf(flow, nodes),
   };
@@ -506,6 +576,14 @@ export const LINE_GAP = 8;
 /** A line's arrowhead: how long it is, back from its tip, and how far it spreads either side of the line. */
 const ARROW_LENGTH = 9;
 const ARROW_SPREAD = 4;
+/** An answer's chip on its line, as flowboard.css draws it: a character's width, its padding and border, its height. */
+const CHIP_CHAR = 6;
+const CHIP_EDGES = 14;
+const CHIP_HEIGHT = 16;
+/** The gap between the answer and the count on one chip: `--space-1-5`. */
+const COUNT_GAP = 6;
+/** How close a line may pass a step before it goes round it: half its answer's chip, and a little more. */
+const PASSING = 12;
 /** The least straight run a line keeps out of a step and into the next before it bends. */
 const BEND_ROOM = 20;
 /** How far apart two lines' bends may be and still share a gap between columns, so are spread side by side. */
@@ -514,6 +592,14 @@ const CHANNEL = 12;
 const ENTRY_MARGIN = 8;
 /** How close two lines' stretches may run, along the same way, before they count as one track and are spread. */
 const SAME_TRACK = LINE_GAP / 2;
+/** The nearest two lines come side by side where there is no more room. */
+const CLOSEST = 2;
+/** The furthest a track moves over to keep off the lines' first and last stretches. */
+const MOST_SHIFT = 60;
+/** The ways a stretch may move over, nearest first. */
+const SHIFTS = Array.from({ length: MOST_SHIFT }, (_, index) => index + 1).flatMap((by) => [by, -by]);
+/** The most times the lines are spread over again. Two or three settle nearly every flow. */
+const MOST_ROUNDS = 6;
 
 /** A line as it is first worked out: its ends, and where its bend goes when it has one of its own. */
 interface Laid {
@@ -532,7 +618,7 @@ interface Laid {
  * The elbow lines between the lane's steps, one for each answer, from a step's right side (level with its answer's
  * row on a decider) to the next one's left; a line to a step the flow lacks is left out. Lines into one step come into
  * its side a `LINE_GAP` apart, in the order they leave, and lines that turn in the same gap between columns turn a
- * `LINE_GAP` apart. A line that would cross another step, one skipping a column, goes round the steps in its way, and
+ * `LINE_GAP` apart. A line that would cross another step, or pass close by it, goes round the steps in its way, and
  * then every stretch that runs on another line's track is moved off it, so no two share one.
  */
 function linesOf(flow: IntakeFlow, nodes: readonly FlowBoardNode[]): FlowBoardLine[] {
@@ -553,10 +639,15 @@ function linesOf(flow: IntakeFlow, nodes: readonly FlowBoardNode[]): FlowBoardLi
     const bends = bend === undefined ? [] : [{ x: bend, y: source.y }, { x: bend, y: target.y }];
     const plain = lineShape('elbow', ends, bends, undefined, bends.length > 0);
     const others = nodes.filter((node) => node !== start && node !== end);
-    const route = routeLine(ends, samplePath(plain.path), others, { source: start, target: end });
-    return withoutRepeats([source, ...(route ?? bends).map((point) => ({ ...point })), target]);
+    const close = others.map((node) => ({ x: node.x - PASSING, y: node.y - PASSING, width: node.width + 2 * PASSING, height: node.height + 2 * PASSING }));
+    // It touches the sides of its own two steps, where it leaves and arrives, but never runs through them, nor along
+    // their top or bottom edges. The path's points are rounded and a step's place mid-drag isn't, so its sides are a
+    // hair in, or its own line's end could count as inside it.
+    const own = [start, end].map((node) => ({ x: node.x + 1, y: node.y - 1, width: node.width - 2, height: node.height + 2 }));
+    const route = crossesAny(samplePath(plain.path), [...close, ...own]) ? routeAround(ends, others, { source: start, target: end }) : undefined;
+    return route === undefined ? cornersOf(samplePath(plain.path)) : withoutRepeats([source, ...route.map(({ x, y }) => ({ x, y })), target]);
   });
-  spreadTracks(corners);
+  spreadTracks(corners, nodes);
   return laid.map(({ from, to, answer, source, target }, index) => {
     const ends: LineEnds = { source, sourceSide: 'right', target, targetSide: 'left' };
     const points = corners[index]!;
@@ -564,14 +655,51 @@ function linesOf(flow: IntakeFlow, nodes: readonly FlowBoardNode[]): FlowBoardLi
     // An answer's chip sits on its line's first stretch, by its own row, so chips on lines that go on side by side
     // never sit on each other.
     const first = points[1]!;
-    const label = answer !== null && points.length > 2 && Math.abs(first.y - source.y) < 0.5 ? { x: (source.x + first.x) / 2, y: source.y } : shape.label;
+    const byRow = answer !== null && points.length > 2 && Math.abs(first.y - source.y) < 0.5 ? { x: (source.x + first.x) / 2, y: source.y } : shape.label;
+    const label = answer === null ? byRow : clearLabel(answer, byRow, points, nodes, corners.filter((_, other) => other !== index));
     return { id: `${flow.id}:${from}:${answer ?? ''}:${to}`, from, to, answer, path: shape.path, label, start: source, end: target, arrow: arrowAt(target) };
   });
 }
 
+/**
+ * Where an answer's chip goes: at `at`, unless it would sit on one of `steps`, as one wider than the room by its row
+ * does. Then it goes halfway along its line's next stretch where it is clear of every step and other line, else stays.
+ */
+function clearLabel(answer: string, at: EdgePoint, points: readonly EdgePoint[], steps: readonly Rect[], lines: readonly (readonly EdgePoint[])[]): EdgePoint {
+  const width = answer.length * CHIP_CHAR + CHIP_EDGES;
+  const chip = (centre: EdgePoint): Rect => ({ x: centre.x - width / 2, y: centre.y - CHIP_HEIGHT / 2, width, height: CHIP_HEIGHT });
+  const onStep = (centre: EdgePoint) => steps.some((step) => overlaps(chip(centre), step, 0));
+  if (!onStep(at)) return at;
+  const stretches = lines.flatMap((line) => line.slice(1).map((to, index) => between(line[index]!, to)));
+  const middles = points.slice(1).map((to, index) => ({ x: (points[index]!.x + to.x) / 2, y: (points[index]!.y + to.y) / 2 }));
+  return middles.slice(1).find((middle) => !onStep(middle) && !stretches.some((stretch) => overlaps(chip(middle), stretch, 0))) ?? at;
+}
+
+/**
+ * The box of the label on `line`: its answer, and beside it how many items took it in the last hour, if any did. The
+ * count grows it on from the step, so it never covers the dot the line starts at. Null for a line with neither.
+ */
+export function labelBox({ answer, label }: Pick<FlowBoardLine, 'answer' | 'label'>, count: number): Rect | null {
+  if (answer === null && count === 0) return null;
+  const counted = count === 0 ? 0 : `${count}/h`.length * CHIP_CHAR;
+  const alone = (answer === null ? counted : answer.length * CHIP_CHAR) + CHIP_EDGES;
+  const width = alone + (answer === null || count === 0 ? 0 : COUNT_GAP + counted);
+  return { x: label.x - alone / 2, y: label.y - CHIP_HEIGHT / 2, width, height: CHIP_HEIGHT };
+}
+
+/** The box round a stretch from `a` to `b`. */
+const between = (a: EdgePoint, b: EdgePoint): Rect => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) });
+
 /** `points` with each point that repeats the one before it left out. */
 function withoutRepeats<T extends EdgePoint>(points: T[]): T[] {
   return points.filter((point, index) => index === 0 || Math.abs(point.x - points[index - 1]!.x) >= 0.5 || Math.abs(point.y - points[index - 1]!.y) >= 0.5);
+}
+
+/** The corners of the square line through `samples`, with its two ends: the points where it turns. */
+function cornersOf(samples: readonly EdgePoint[]): EdgePoint[] {
+  const points = withoutRepeats(samples.map(({ x, y }) => ({ x, y })));
+  const straight = (a: EdgePoint, b: EdgePoint, c: EdgePoint) => (Math.abs(a.x - b.x) < 0.5 && Math.abs(b.x - c.x) < 0.5) || (Math.abs(a.y - b.y) < 0.5 && Math.abs(b.y - c.y) < 0.5);
+  return points.filter((point, index) => index === 0 || index === points.length - 1 || !straight(points[index - 1]!, point, points[index + 1]!));
 }
 
 /** One stretch of a line, between two of its corners: which line, which corner it starts at, and where it runs. */
@@ -587,64 +715,191 @@ interface Stretch {
   after: number;
   /** Whether it runs down, or right. */
   forward: boolean;
+  /** Whether it is the first its line may move, straight after the one out of its step, and the last, before the one in. */
+  first: boolean;
+  last: boolean;
 }
 
 /**
  * Moves the stretches of the lines (each line's corners, its ends first and last) that run on one track, the same
- * way along the same stretch of board, a `LINE_GAP` apart. A line's first and last stretches stay, as they leave and
- * reach their steps where they must; any other may move, as the stretches either side of it only grow or shrink.
+ * way along the same stretch of board, a `LINE_GAP` apart, or closer when `steps` leave less room. Tracks that would
+ * then run onto each other are spread as one. A line's first and last stretches stay, as they leave and reach their
+ * steps where they must, and the others keep off them; any other may move, as the stretches either side of it only
+ * grow or shrink.
  */
-function spreadTracks(lines: EdgePoint[][]): void {
-  for (const upright of [true, false]) {
-    const stretches: Stretch[] = lines.flatMap((points, line) =>
-      points.slice(1, -2).flatMap((point, index): Stretch[] => {
-        const at = index + 1;
-        const next = points[at + 1]!;
-        const runs = upright ? Math.abs(point.x - next.x) < 0.5 && Math.abs(point.y - next.y) >= 0.5 : Math.abs(point.y - next.y) < 0.5 && Math.abs(point.x - next.x) >= 0.5;
-        if (!runs) return [];
-        const [a, b] = upright ? [point.y, next.y] : [point.x, next.x];
-        const across = (each: EdgePoint) => (upright ? each.y : each.x);
-        return [{ line, at, level: upright ? point.x : point.y, from: Math.min(a, b), to: Math.max(a, b), before: across(points[at - 1]!), after: across(points[at + 2]!), forward: b > a }];
-      }),
-    );
-    for (const track of tracksOf(stretches)) {
-      if (new Set(track.map((stretch) => stretch.line)).size < 2) continue;
-      const centre = track.reduce((sum, stretch) => sum + stretch.level, 0) / track.length;
-      ordered(track, upright).forEach((stretch, index) => {
-        const level = centre + (index - (track.length - 1) / 2) * LINE_GAP;
-        const points = lines[stretch.line]!;
-        for (const corner of [points[stretch.at]!, points[stretch.at + 1]!]) {
-          if (upright) corner.x = level;
-          else corner.y = level;
-        }
-      });
-    }
+function spreadTracks(lines: EdgePoint[][], steps: readonly Rect[]): void {
+  // Moving one line's stretches across makes others longer, which can put them beside a line they weren't beside before.
+  for (let round = 0; round < MOST_ROUNDS; round++) {
+    const down = spreadOneWay(lines, steps, true);
+    const across = spreadOneWay(lines, steps, false);
+    if (!down && !across) break;
+  }
+  // What had no room to spread as one goes stretch by stretch to the nearest place that is free.
+  for (let round = 0; round < MOST_ROUNDS; round++) {
+    const down = freeOneWay(lines, steps, true);
+    const across = freeOneWay(lines, steps, false);
+    if (!down && !across) return;
   }
 }
 
-/** The stretches that share a track: each within `SAME_TRACK` of another of its track, and overlapping it. */
-function tracksOf(stretches: readonly Stretch[]): Stretch[][] {
-  const tracks: Stretch[][] = [];
-  for (const stretch of stretches) {
-    const near = (other: Stretch) => Math.abs(other.level - stretch.level) < SAME_TRACK && other.from < stretch.to - 0.5 && stretch.from < other.to - 0.5;
-    const joined = tracks.filter((track) => track.some(near));
-    const merged = [...joined.flat(), stretch];
-    for (const track of joined) tracks.splice(tracks.indexOf(track), 1);
-    tracks.push(merged);
+/** Puts the stretch of `points` that starts at corner `at`, running up and down (`upright`) or across, at `level`. */
+function moveStretch(points: readonly EdgePoint[], at: number, upright: boolean, level: number): void {
+  for (const corner of [points[at]!, points[at + 1]!]) {
+    if (upright) corner.x = level;
+    else corner.y = level;
   }
-  return tracks;
+}
+
+/** Moves each stretch that still shares its track with another to the nearest place in its own room that is free. Whether any moved. */
+function freeOneWay(lines: EdgePoint[][], steps: readonly Rect[], upright: boolean): boolean {
+  let moved = false;
+  const all = lines.flatMap((points, line) => stretchesOf(points, line, upright));
+  for (const stretch of all) {
+    const points = lines[stretch.line]!;
+    if (stretch.at === 0 || stretch.at === points.length - 2) continue;
+    const others = all.filter((other) => other.line !== stretch.line);
+    const beside = others.filter((other) => alongside(other, stretch));
+    // The lines it must turn left of, and right of, or their stretches across lie on each other.
+    const leftOf = others.filter((other) => upright && turnsFirst(stretch, other) && stretch.before < other.after);
+    const rightOf = others.filter((other) => upright && turnsFirst(other, stretch) && other.before < stretch.after);
+    const apart = (level: number) =>
+      Math.min(...beside.map((other) => Math.abs(other.level - level)), ...leftOf.map((other) => other.level - level), ...rightOf.map((other) => level - other.level));
+    if (apart(stretch.level) >= CLOSEST) continue;
+    // Nearer the steps than lines should come, where the gap between them is too narrow for the lines to be apart otherwise.
+    const places = [PASSING, PASSING / 2, CLOSEST].flatMap((clearance) => {
+      const [low, high] = roomAcross([stretch], steps, upright, clearance);
+      const levels = SHIFTS.map((by) => stretch.level + by).filter((level) => level >= low && level <= high);
+      return [LINE_GAP, SAME_TRACK, CLOSEST].map((gap) => levels.find((level) => apart(level) >= gap));
+    });
+    const free = places.find((level) => level !== undefined);
+    if (free === undefined) continue;
+    moveStretch(points, stretch.at, upright, free);
+    stretch.level = free;
+    moved = true;
+  }
+  return moved;
+}
+
+/** Spreads the stretches that run up and down (`upright`), or across. Whether any moved. */
+function spreadOneWay(lines: EdgePoint[][], steps: readonly Rect[], upright: boolean): boolean {
+  const all = lines.flatMap((points, line) => stretchesOf(points, line, upright));
+  const ends = (stretch: Stretch) => stretch.at === 0 || stretch.at === lines[stretch.line]!.length - 2;
+  const levels = spreadLevels(all.filter((stretch) => !ends(stretch)), all.filter(ends), steps, upright);
+  for (const [stretch, level] of levels) {
+    moveStretch(lines[stretch.line]!, stretch.at, upright, level);
+  }
+  return [...levels].some(([stretch, level]) => Math.abs(level - stretch.level) >= 0.5);
+}
+
+/** The stretches of a line through `points` that run up and down (`upright`), or across. */
+function stretchesOf(points: readonly EdgePoint[], line: number, upright: boolean): Stretch[] {
+  const along = (point: EdgePoint) => (upright ? point.y : point.x);
+  const across = (point: EdgePoint) => (upright ? point.x : point.y);
+  return points.slice(1).flatMap((next, at): Stretch[] => {
+    const point = points[at]!;
+    if (Math.abs(across(point) - across(next)) >= 0.5 || Math.abs(along(point) - along(next)) < 0.5) return [];
+    const [a, b] = [along(point), along(next)];
+    return [{ line, at, level: across(point), from: Math.min(a, b), to: Math.max(a, b), before: across(points[at - 1] ?? point), after: across(points[at + 2] ?? next), forward: b > a, first: at === 1, last: at === points.length - 3 }];
+  });
+}
+
+/** Whether two stretches run beside each other for some of their way. */
+const alongside = (a: Stretch, b: Stretch) => b.from < a.to - 0.5 && a.from < b.to - 0.5;
+
+/** Where each of `stretches` goes so that no two share a track, and none is on one of the `fixed`. */
+function spreadLevels(stretches: readonly Stretch[], fixed: readonly Stretch[], steps: readonly Rect[], upright: boolean): Map<Stretch, number> {
+  const levels = new Map<Stretch, number>();
+  const near = (a: Stretch, b: Stretch) => Math.abs(levels.get(a)! - levels.get(b)!) < SAME_TRACK && alongside(a, b);
+  // Up or down, two in the wrong order are spread as one track too, which puts them right, where no step is between.
+  const wrongWay = (a: Stretch, b: Stretch) => upright && turnsFirst(a, b) && levels.get(a)! > levels.get(b)!;
+  const fit = (track: readonly Stretch[]) => {
+    const [low, high] = roomAcross(track, steps, upright);
+    return high - low >= (track.length - 1) * SAME_TRACK;
+  };
+  const joins = (track: readonly Stretch[], other: readonly Stretch[]) =>
+    other.some((a) => track.some((b) => near(a, b) || wrongWay(a, b) || wrongWay(b, a))) && fit([...track, ...other]);
+  let tracks: Stretch[][] = stretches.map((stretch) => [stretch]);
+  // Every pass but the last joins two tracks or more, so this ends.
+  for (;;) {
+    for (const track of tracks) placeTrack(track, fixed, steps, upright, levels);
+    const joined: Stretch[][] = [];
+    for (const track of tracks) {
+      const shared = joined.filter((other) => joins(track, other));
+      for (const other of shared) joined.splice(joined.indexOf(other), 1);
+      joined.push([...shared.flat(), ...track]);
+    }
+    if (joined.length === tracks.length) return levels;
+    tracks = joined;
+  }
+}
+
+/** Sets the `levels` of one track's stretches: side by side about their middle, moved over as little as keeps them off the `fixed`. */
+function placeTrack(track: readonly Stretch[], fixed: readonly Stretch[], steps: readonly Rect[], upright: boolean, levels: Map<Stretch, number>): void {
+  const middle = track.reduce((sum, stretch) => sum + stretch.level, 0) / track.length;
+  const [low, high] = roomAcross(track, steps, upright);
+  const { centre, gap } = track.length === 1 ? { centre: middle, gap: 0 } : fitted(track.length, middle, low, high);
+  const placed = ordered(track, upright).map((stretch, index) => ({ stretch, offset: (index - (track.length - 1) / 2) * gap }));
+  const half = ((track.length - 1) * gap) / 2;
+  const clear = (by: number) =>
+    placed.every(({ stretch, offset }) => !fixed.some((other) => other.line !== stretch.line && alongside(other, stretch) && Math.abs(other.level - (centre + by + offset)) < SAME_TRACK));
+  const by = clear(0) ? 0 : (SHIFTS.find((shift) => centre + shift - half >= low && centre + shift + half <= high && clear(shift)) ?? 0);
+  for (const { stretch, offset } of placed) levels.set(stretch, centre + by + offset);
+}
+
+/** How far a track's stretches may move each way and stay a `clearance` off the steps they pass, leave and reach. */
+function roomAcross(track: readonly Stretch[], steps: readonly Rect[], upright: boolean, clearance = PASSING): [number, number] {
+  let low = -Infinity;
+  let high = Infinity;
+  for (const { level, from, to, before, after, first, last } of track) {
+    // It stays right of the step its line leaves, and left of the one it reaches.
+    if (upright && first) low = Math.max(low, before + clearance);
+    if (upright && last) high = Math.min(high, after - clearance);
+    for (const step of steps) {
+      const [start, length, near, depth] = upright ? [step.y, step.height, step.x, step.width] : [step.x, step.width, step.y, step.height];
+      if (start - clearance >= to || start + length + clearance <= from) continue;
+      if (near + depth / 2 < level) low = Math.max(low, near + depth + clearance);
+      else high = Math.min(high, near - clearance);
+    }
+  }
+  return [low, high];
+}
+
+/** Where `count` things spread side by side go between `low` and `high`: their middle, as near `middle` as fits, and the gap between them. */
+function fitted(count: number, middle: number, low: number, high: number): { centre: number; gap: number } {
+  const gap = squeezed(count, high - low);
+  const half = ((count - 1) * gap) / 2;
+  return { centre: high - low >= 2 * half ? Math.min(Math.max(middle, low + half), high - half) : (low + high) / 2, gap };
 }
 
 /**
  * A track's stretches in the order they lie across it, so lines going the same way don't cross. Up or down, left to
  * right: lines going down, the one coming from lowest first, then lines going up, the one coming from highest first.
- * Across, top to bottom: the one going on highest first.
+ * Across, top to bottom: the one going on highest first. `unblocked` then has the last word.
  */
 function ordered(track: readonly Stretch[], upright: boolean): Stretch[] {
   if (!upright) return [...track].sort((a, b) => a.after - b.after || a.before - b.before);
   const down = track.filter((stretch) => stretch.forward).sort((a, b) => b.from - a.from || a.to - b.to);
   const up = track.filter((stretch) => !stretch.forward).sort((a, b) => a.to - b.to || b.from - a.from);
-  return [...down, ...up];
+  return unblocked([...down, ...up], turnsFirst);
+}
+
+/** Whether `a`, running up or down, must be left of `b`: `a`'s line leaves its step at the height `b`'s reaches its own, so the two would lie on each other. */
+function turnsFirst(a: Stretch, b: Stretch): boolean {
+  return a.first && b.last && Math.abs((a.forward ? a.from : a.to) - (b.forward ? b.to : b.from)) < SAME_TRACK;
+}
+
+/**
+ * `sorted`, left to right, changed as little as puts `a` before `b` wherever `goesFirst(a, b)`. Where that goes
+ * round in a ring, `sorted` decides.
+ */
+function unblocked<T>(sorted: readonly T[], goesFirst: (a: T, b: T) => boolean): T[] {
+  const left = [...sorted];
+  const order: T[] = [];
+  while (left.length > 0) {
+    const free = left.findIndex((each) => !left.some((other) => other !== each && goesFirst(other, each)));
+    order.push(...left.splice(Math.max(free, 0), 1));
+  }
+  return order;
 }
 
 /**
@@ -670,7 +925,7 @@ function squeezed(count: number, room: number): number {
 /**
  * Gives each line that goes on to a column right of it a bend of its own halfway across the gap, spread a `LINE_GAP`
  * apart from the bends of the lines that turn in the same gap. Lines going down turn first, the lowest soonest, then
- * lines going up, the highest soonest, so lines going the same way never cross.
+ * lines going up, the highest soonest, so lines going the same way don't cross unless `unblocked` must swap them.
  */
 function spreadBends(laid: Laid[]): void {
   const forward = laid.filter((line) => line.target.x - line.source.x > 2 * BEND_ROOM && Math.abs(line.target.y - line.source.y) >= 0.5);
@@ -687,11 +942,8 @@ function spreadBends(laid: Laid[]): void {
     // Every bend keeps its room from both steps: the gap squeezes, and the bends move together, to fit.
     const left = Math.max(...channel.map((line) => line.source.x + BEND_ROOM));
     const right = Math.min(...channel.map((line) => line.target.x - BEND_ROOM));
-    const gap = squeezed(channel.length, right - left);
-    const half = ((channel.length - 1) * gap) / 2;
-    const middleOf = channel.reduce((sum, line) => sum + middle(line), 0) / channel.length;
-    const centre = right - left >= 2 * half ? Math.min(Math.max(middleOf, left + half), right - half) : (left + right) / 2;
-    [...down, ...up].forEach((line, index) => {
+    const { centre, gap } = fitted(channel.length, channel.reduce((sum, line) => sum + middle(line), 0) / channel.length, left, right);
+    unblocked([...down, ...up], (a, b) => Math.abs(a.source.y - b.target.y) < SAME_TRACK).forEach((line, index) => {
       line.bend = centre + (index - (channel.length - 1) / 2) * gap;
     });
   }
@@ -713,7 +965,7 @@ function clearBelow(at: Rect, others: readonly Rect[]): number {
   }
 }
 
-function overlaps(a: Rect, b: Rect, gap: number): boolean {
+export function overlaps(a: Rect, b: Rect, gap: number): boolean {
   return a.x < b.x + b.width + gap && b.x < a.x + a.width + gap && a.y < b.y + b.height + gap && b.y < a.y + a.height + gap;
 }
 

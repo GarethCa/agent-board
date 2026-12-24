@@ -30,8 +30,10 @@ export type Approvals = Readonly<Record<string, string>>;
 
 /** Where conditions look. */
 export interface ConditionSources {
-  /** The agent's pull requests, newest first, as last seen. */
+  /** The agent's own pull requests, newest first, as last seen: none that a stranger opened from a fork. */
   pullRequests(sessionId: string): PullRequest[];
+  /** The newest pull request on the agent's branch name that is left out of `pullRequests` as a stranger's, if any: only to say so. */
+  strangersPullRequest(sessionId: string): PullRequest | undefined;
   /** The labels of the agent's linked issue, or why there are none to read (no linked issue, no tracker). */
   issueLabels(sessionId: string): Promise<string[] | string>;
   /** What `command` runs in `cwd` now, to hold it to its approval (`commandPlan`). */
@@ -117,7 +119,11 @@ export function createConditionChecker(sources: ConditionSources): ConditionChec
     switch (condition.kind) {
       case 'pr-checks': {
         const newest = sources.pullRequests(agent.sessionId)[0];
-        if (newest === undefined) return { passed: false, detail: 'no pull request yet' };
+        if (newest === undefined) {
+          const stranger = sources.strangersPullRequest(agent.sessionId);
+          if (stranger === undefined) return { passed: false, detail: 'no pull request yet' };
+          return { passed: false, detail: `PR #${stranger.number} is from a fork the agent isn't known to have pushed to: if it is the agent's, it can record it` };
+        }
         if (newest.checks === 'none') return { passed: false, detail: `PR #${newest.number} has no checks yet` };
         return { passed: newest.checks === 'passing', detail: `PR #${newest.number} checks ${newest.checks}` };
       }

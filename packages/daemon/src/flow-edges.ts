@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { isOver } from './board-layout.ts';
 import { recount } from './counts.ts';
 import { commandPlan } from './flow-approvals.ts';
 import type { Approvals, ConditionChecker } from './flow-conditions.ts';
@@ -758,7 +759,7 @@ export function createFlowEdgeHost(options: FlowEdgeHostOptions): FlowEdgeHost {
   const handOffOnce = (row: FlowEdgeRow, given: (() => Promise<PayloadOrProblem>) | undefined) =>
     serially(row.id, async (): Promise<Outcome | undefined> => {
       const to = options.agent(row.to_session_id);
-      if (to !== undefined && to.endedAt !== null && to.state !== 'hibernated') {
+      if (to !== undefined && isOver(to) && to.state !== 'hibernated') {
         const reason = `${to.name} has ended: a named hand-off never starts it again, the user's Send or an edge the user drew does`;
         skip(row.id, reason);
         return { outcome: 'skipped', name: payloadName(row.payload, row.path), reason };

@@ -7,9 +7,9 @@ import { graphOf, type PrefabGraph } from './prefab-graph.ts';
 import { defaultFresh, REVIEWER_ROLES, type CrewClash, type CrewPrefab, type CrewRecord, type PrefabGate, type PrefabInput, type PrefabLine, type PrefabMember } from './protocol.ts';
 
 /**
- * Work on its way along the graph: what `from` (an agent's session) sent, from the member, loop gate or Your OK it came
+ * Work on its way along the graph: what `from` (an agent's session) sent, from the member, loop gate or Your approval it came
  * out of (`source`), as the payload `name` (`handover.md`, `review, round 2`), and why it is on its way, in words, for
- * an end it reaches. `back` is the session a Send back at Your OK goes to: the member's own, or a loop's head's.
+ * an end it reaches. `back` is the session a Send back at Your approval goes to: the member's own, or a loop's head's.
  */
 export interface Item {
   from: string;
@@ -20,7 +20,7 @@ export interface Item {
   back: string;
   /** Set for the words of a loop gate whose deciders all approved, with no blocker open. */
   approved?: true;
-  /** What the user said with Go on at Your OK: typed as the board's own message, never inside the sender's mark. */
+  /** What the user said with Go on at Your approval: typed as the board's own message, never inside the sender's mark. */
   note?: string;
   /**
    * Set for work from outside (a clock's line, a queue's job, a ticket's text): typed at a running member as the board's
@@ -109,7 +109,7 @@ export interface Run {
   members: Record<string, MemberRun>;
   gates: Record<string, GateRun>;
   joins: Record<string, JoinRun>;
-  /** What waits at each Your OK, and since when. */
+  /** What waits at each Your approval, and since when. */
   waits: Record<string, Item & { at: string }>;
   outbox: Send[];
   /** The loop gate it stopped at, asking at its cap: `crew round` raises that gate's limit. */
@@ -212,7 +212,7 @@ export interface CrewPlan {
   decides(member: string): string | undefined;
   /** The loop gates whose again line comes back to `member`. */
   heads(member: string): string[];
-  /** The members, loop gates and Your OKs whose work reaches `member` through its join: not an again line. */
+  /** The members, loop gates and Your approvals whose work reaches `member` through its join: not an again line. */
   sources(member: string): string[];
   /** Whether `member` takes its inputs as one: waiting for all, with more than one source. */
   joinsAll(member: string): boolean;
@@ -281,7 +281,7 @@ export function planOf(prefab: CrewPrefab): CrewPlan {
       const found = members.get(id);
       if (found !== undefined) return found.name ?? found.id;
       if (gates.has(id)) return `loop gate ${id}`;
-      return inputs.get(id)?.kind === 'user' ? 'Your OK' : id;
+      return inputs.get(id)?.kind === 'user' ? 'Your approval' : id;
     },
   };
 }

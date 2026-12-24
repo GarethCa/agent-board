@@ -14,9 +14,12 @@ import { QueueGoThrough } from './QueueGoThrough';
 import { QueueCardView, QueueIconView, QueuePeek, type AddJob, type JobActions } from './QueueCard';
 import { QueueFull } from './QueueFull';
 import { useNow } from '../../inbox/use-now';
-import { agentLine, freshJob, jobLine, newestChange, nextJob, queueData, queueTitle } from './queue-card';
+import { usagePauseText, useQueuePause } from '../../usage-pause';
+import { agentLine, freshJob, hasJobToStart, jobLine, newestChange, nextJob, queueData, queueTitle, takerHarnesses } from './queue-card';
 import { CardResizer, FoldedPicture } from './CardSizing';
 import { foldTo } from './card-size';
+import { FlowLinksContext } from '../../flowboard/flow-links';
+import { QueueFedBy } from '../../flowboard/FlowLinkChips';
 import { ListCardPeekPopover, ListCardToolbar, useFocusOnce, useFresh, useFullKey, useRows, useZone, why } from './ListCardNodeParts';
 
 /** A queue's jobs and notes as the daemon lists them, for the user. */
@@ -51,8 +54,16 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
   useFullKey(selected, full, openFull);
   const now = new Date(useNow(false));
   const shown = jobs ?? [];
+  const { origins } = useContext(FlowLinksContext);
+  // Oldest first, so the last is the newest a flow added; those done say nothing of what feeds it now.
+  const fedBy = shown
+    .filter((job) => job.state !== 'done')
+    .toSorted((one, other) => one.createdAt.localeCompare(other.createdAt))
+    .flatMap((job) => origins.get(job.id) ?? []);
   // The user's queue shows Needs-you rows too: its zone's agents', or every agent's when it is loose.
   const board = useContext(QueueBoardContext);
+  const pause = useQueuePause(item.boardId, takerHarnesses(item.id, queue, board.fedCrews));
+  const paused = pause === null || !hasJobToStart(shown) ? undefined : usagePauseText(pause);
   const shows = useNeedsYouShows();
   const needs = useMemo(() => (queue.audience === 'user' ? needsInScope(needsYouEntries(board.agents, shows), item.zoneId) : []), [queue.audience, board.agents, shows, item.zoneId]);
   const { setNodes } = useReactFlow();
@@ -207,6 +218,7 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
       next={nextJob(shown)}
       pulse={fresh !== undefined}
       sub={fresh === undefined ? undefined : agentLine(fresh)}
+      foot={fedBy.length === 0 ? undefined : <QueueFedBy origins={fedBy} />}
       onOpen={() => setPeek(true)}
       onFull={openFull}
     >
@@ -231,6 +243,7 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
       onStart={start}
       dragFrom={queue.noAgents ? undefined : { queueId: item.id, zoneId: item.zoneId }}
       drain={queue.drain}
+      paused={paused}
       onDrain={() => openDrain(item.id)}
       onMoveUp={(job) => void change({ action: 'later', job: job.id, until: null })}
       fresh={fresh?.id}
@@ -289,6 +302,7 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
           openLink={board.openLink}
           onStart={forYou ? start : undefined}
           drain={queue.drain}
+          paused={paused}
           onDrain={forYou ? undefined : () => openDrain(item.id)}
           onClose={() => setFull(false)}
           object={() => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`)}

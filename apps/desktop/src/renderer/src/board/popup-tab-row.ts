@@ -2,11 +2,11 @@
 // folded into "+n ▾" when they don't fit. Pure, so each rule is tested on its own; the pop-up draws what they say.
 import { windowShortcut } from '../keys';
 import { pressed } from '../keys/registry';
-import { surfaceKey } from '@agent-board/daemon/window-layout';
+import { OWN_SURFACE, surfaceKey } from '@agent-board/daemon/window-layout';
 import { whiteboardOfTab } from './agent-popup';
 
-/** What a tab in the row shows: the pop-up's overview, one of its agents, or a shell. */
-export type RowTabKind = 'view' | 'agent' | 'shell';
+/** What a tab in the row shows: the pop-up's overview, one of its agents, a simulator its agents drive, or a shell. */
+export type RowTabKind = 'view' | 'agent' | 'simulator' | 'shell';
 
 export interface RowTab {
   /** The tab's own key in the row, the one its kept order names. */
@@ -14,14 +14,16 @@ export interface RowTab {
   kind: RowTabKind;
 }
 
-const KIND_ORDER: Record<RowTabKind, number> = { view: 0, agent: 1, shell: 2 };
+const KIND_ORDER: Record<RowTabKind, number> = { view: 0, agent: 1, simulator: 2, shell: 3 };
 
 /**
- * What the row's tabs drag as, out of it: only its shells, onto the board, a tile or another window. Every other tab
- * just moves along the row.
+ * What the row's tabs drag as, out of it: its shells, onto the board, a tile or another window, as the body showing says
+ * (`dragOf`), and its simulators, onto the board (`simulatorDragOf`). Every other tab just moves along the row.
  */
-export const shellDragOf = <Drag>(shellKeys: readonly string[], dragOf: ((key: string) => Drag | undefined) | undefined) =>
-  dragOf !== undefined ? (key: string) => (shellKeys.includes(key) ? dragOf(key) : undefined) : undefined;
+export const rowDragOf =
+  <Drag>(shellKeys: readonly string[], dragOf: ((key: string) => Drag | undefined) | undefined, simulatorDragOf: (key: string) => Drag | undefined) =>
+  (key: string): Drag | undefined =>
+    shellKeys.includes(key) ? dragOf?.(key) : simulatorDragOf(key);
 
 /**
  * Where a drop at `index` among the row's tabs showing (as its strip counts them, the dragged tab still in place) lands
@@ -36,11 +38,14 @@ export function rowShellIndex(order: readonly string[], showing: readonly string
   return Math.max(0, Math.min(place - (order.length - shellCount), shellCount));
 }
 
+/** What a simulator tab's key starts with, before its device's udid (`surfaceKey`). */
+export const SIMULATOR_KEY = 'simulator:';
+
 /**
- * Where a tab dropped on a pop-up's row lands in its body, dropped at `index` among the pane tabs the row carries
- * (`rowKeys`, counted with a tab dragged along the row still in place): before the pane tab there, or after the last
- * one, in the body's one pane. Split into panes, the row carries none, and it lands at the end of the pane the agent's
- * own (`own`) is in.
+ * Where a tab dropped on a pop-up's row lands in its body: in the pane the agent's own (`own`) is in. `rowKeys` are the
+ * pane tabs the row carries, and `index` the place among them, a tab dragged along the row still in place, less the
+ * simulators, which the row shows apart from the shells. It goes before the pane tab there, or after the last one.
+ * Split so that the row carries no pane tab, it lands at the pane's end.
  */
 export function rowDropPlacement(
   panes: readonly { id: string; surfaces: readonly { key: string }[] }[],
@@ -48,22 +53,23 @@ export function rowDropPlacement(
   index: number,
   own: string,
 ): { pane: string; index?: number } {
-  const [only] = panes;
-  if (panes.length !== 1 || only === undefined) return { pane: (panes.find((pane) => pane.surfaces.some((surface) => surface.key === own)) ?? only)?.id ?? '' };
-  const at = rowKeys[index];
-  const found = at === undefined ? -1 : only.surfaces.findIndex((surface) => surface.key === at);
-  return { pane: only.id, index: found === -1 ? only.surfaces.length : found };
+  const pane = panes.find((each) => each.surfaces.some((surface) => surface.key === own)) ?? panes[0];
+  if (pane === undefined) return { pane: '' };
+  if (panes.length > 1 && rowKeys.length === 0) return { pane: pane.id };
+  const at = rowKeys.filter((key) => !key.startsWith(SIMULATOR_KEY))[index];
+  const found = at === undefined ? -1 : pane.surfaces.findIndex((surface) => surface.key === at);
+  return { pane: pane.id, index: found === -1 ? pane.surfaces.length : found };
 }
 
 /** Where a tab goes by its kind; a huddle's whiteboard is a view, but goes after its agents. */
 const rankOf = (tab: RowTab): number => (whiteboardOfTab(tab.key) === undefined ? KIND_ORDER[tab.kind] : KIND_ORDER.agent + 0.5);
 
-/** The row with nothing dragged: the views, then the agents, then a huddle's whiteboards, then the shells, each as listed. */
+/** The row with nothing dragged: the views, then the agents, then a huddle's whiteboards, then its simulators, then the shells, each as listed. */
 const plainOrder = <T extends RowTab>(tabs: readonly T[]): T[] => [...tabs].sort((a, b) => rankOf(a) - rankOf(b));
 
 /**
  * The row as it shows: in the order its tabs were dragged into (`kept`, by key), else the view, then the agents, then
- * the shells. A kept key whose tab has gone is passed over; a tab the kept order doesn't name goes after the tab before
+ * the simulators, then the shells. A kept key whose tab has gone is passed over; a tab the kept order doesn't name goes after the tab before
  * it in the plain order, or first when none of those is kept.
  */
 export function rowOrder<T extends RowTab>(tabs: readonly T[], kept: readonly string[] | undefined): T[] {
@@ -233,12 +239,50 @@ export function loneShell(keys: readonly string[]): string | undefined {
 }
 
 /**
- * The pane tabs a pop-up's row carries beside its agents, given each pane's strip: the one pane's, in its strip's order
- * (as its tabs were dragged, and as ⌘1–9 count them), the row being its strip; none once it is split, as each pane then
- * has a strip of its own and a tab in both would show twice.
+ * Whether a pop-up's row stands in for its panes' own strips, given the kinds of surface in each: with one pane, and
+ * with a lone simulator split beside the chat, whose one tab needs no strip over the phone.
  */
-export function rowPaneTabs<T>(strips: readonly (readonly T[])[]): readonly T[] {
-  return strips.length === 1 ? strips[0]! : [];
+export function rowCarriesPanes(panes: readonly (readonly string[])[]): boolean {
+  return panes.length === 1 || (panes.length === 2 && panes.some((kinds) => kinds.length === 1 && kinds[0] === 'simulator'));
+}
+
+/**
+ * The pane tabs a pop-up's row carries beside its agents, given each pane's strip and whether the row stands in for them
+ * (`rowCarriesPanes`): all of them, in their strips' order (as their tabs were dragged); else
+ * none, as each pane then has a strip of its own and a tab in both would show twice.
+ */
+export function rowPaneTabs<T>(strips: readonly (readonly T[])[], carried: boolean): readonly T[] {
+  return carried ? strips.flat() : [];
+}
+
+/** What the header's switch has buttons for: the agent's own tab (Chat or Terminal, its view), its review page and its pull request. */
+export type SwitchPart = 'own' | 'review' | 'pr';
+
+/**
+ * Which of the header switch's buttons is pressed: with one pane, its tab's (`partOf`), or the agent's own view under any
+ * other tab. Split (`showing`, what each pane shows, the one last used first), the row's tab on (`active`) can't tell, so
+ * it is the button of the pane last used; else the agent's own view where a pane, or the pop-up's other side (`beside`),
+ * shows it; else the review page or pull request, if only one shows. None is pressed otherwise, as it would name
+ * something not on screen.
+ */
+export function switchPressed({ active, showing, beside, partOf }: { active: string; showing: readonly string[] | undefined; beside: boolean; partOf(key: string): 'review' | 'pr' | undefined }): SwitchPart | undefined {
+  if (showing === undefined) return partOf(active) ?? 'own';
+  const [last, ...others] = showing.map((key) => (key === OWN_SURFACE ? 'own' : partOf(key)));
+  if (last !== undefined) return last;
+  if (beside || others.includes('own')) return 'own';
+  const parts = new Set(others.filter((part) => part !== undefined));
+  return parts.size === 1 ? [...parts][0] : undefined;
+}
+
+/**
+ * The tabs ⌘1–9 count with the keyboard in a pop-up's body: where the row stands in for the panes' strips, all of them as
+ * it shows them, the agent's own (`own`) first and then the simulators; else those of the pane with the keyboard, `focused`.
+ */
+export function rowDigitTabs<T extends { key: string; kind: string }>(panes: readonly { surfaces: readonly T[] }[], focused: { surfaces: readonly T[] }, own: string): readonly T[] {
+  if (!rowCarriesPanes(panes.map((pane) => pane.surfaces.map((surface) => surface.kind)))) return focused.surfaces;
+  const all = panes.flatMap((pane) => pane.surfaces);
+  const place = ({ key, kind }: T) => (key === own ? 0 : kind === 'simulator' ? 1 : 2);
+  return all.toSorted((a, b) => place(a) - place(b));
 }
 
 /**

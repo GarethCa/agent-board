@@ -223,7 +223,9 @@ test('a crew starts in the right zone from every entry point, through one prompt
     await expect(footer.getByTestId('crew-card-round')).toHaveText('round 1 of 5');
     await expect(footer.getByTestId('crew-card-row')).toHaveCount(2);
 
-    // The sheet remembers a crew was started, and a crew from its library starts in its zone.
+    // The sheet remembers a crew was started, and a crew from its library starts in its zone. Starting the crew moved
+    // the board to its tile, so the zone is brought back into view first.
+    await window.getByRole('button', { name: /^Fit view/ }).click();
     await api.getByRole('button', { name: 'New agent' }).click();
     await expect(sheet.getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Crew' })).toHaveAttribute('aria-pressed', 'true');
     await sheet.getByRole('button', { name: 'All prefabs…' }).click();
@@ -233,8 +235,7 @@ test('a crew starts in the right zone from every entry point, through one prompt
     await library(window).getByRole('button', { name: 'Done' }).click();
     await sheet.getByRole('button', { name: 'Cancel' }).click();
 
-    // A zone's ⋯ › New crew names that zone. Starting the crew moved the board to its tile, so this zone is brought back first.
-    await window.getByRole('button', { name: /^Fit view/ }).click();
+    // A zone's ⋯ › New crew names that zone.
     await web.getByRole('button', { name: 'Zone options' }).click();
     await window.getByRole('menuitem', { name: 'New crew' }).click();
     await window.getByRole('menuitem', { name: /^Spike \+ reviewer/ }).press('Enter');

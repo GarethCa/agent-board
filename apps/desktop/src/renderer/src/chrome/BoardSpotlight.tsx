@@ -204,6 +204,7 @@ export function BoardSpotlight({
       board={shownBoard}
       onBoard={onOpenBoard}
       onNewBoard={onNewBoard}
+      onNewWhiteboard={board.newWhiteboard}
       onPauseBoard={onPauseBoard}
     />
   );

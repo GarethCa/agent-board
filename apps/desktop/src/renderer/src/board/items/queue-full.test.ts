@@ -94,6 +94,14 @@ describe('whoWhen', () => {
     const done = job('a', { takenBy: impl, takenAt: at(10), state: 'done', doneBy: impl, doneAt: at(11), lastChange: 'done', updatedAt: at(11) });
     expect(whoWhen(done).map(({ who, what }) => `${who} ${what}`)).toEqual(['lead queued it', 'impl took it', 'impl finished it']);
   });
+  it('names the flow that queued it, whoever added it for the flow, before its history is read and after', () => {
+    const added: HistoryVersion<QueueJob> = { version: 1, action: 'add', value: job('a'), by: { kind: 'user' }, at: at(10) };
+    const edited: HistoryVersion<QueueJob> = { version: 2, action: 'edit', value: job('a'), by: { kind: 'user' }, at: at(11) };
+    expect(whoWhen(job('a'), [edited, added], 'Implementers').map(({ who }) => who)).toEqual(['Implementers', 'you']);
+    expect(whoWhen(job('a'), undefined, 'Implementers')[0]?.who).toBe('Implementers');
+    // Its history cut short of that, the flow's line is still first, and only that line is the flow's.
+    expect(whoWhen(job('a'), [edited], 'Implementers').map(({ who, byFlow }) => [who, byFlow])).toEqual([['Implementers', true], ['you', undefined]]);
+  });
 });
 
 describe('standing', () => {

@@ -68,7 +68,7 @@
   <img src="docs/assets/screenshots/review-doc.png" alt="The Review tab: round 1, a Changes requested verdict, blocker, major and minor findings with file and line chips, and the actions Send to implementer, Start round 2 and Approve and merge" width="760">
 </p>
 
-**Crews.** Any agent can start and lead others through the `agent-board` command line or its MCP server. Or save a crew's shape, its rounds and where it waits for your OK, and start it from the Crew library.
+**Crews.** Any agent can start and lead others through the `agent-board` command line or its MCP server. Or save a crew's shape, its rounds and where it waits for your approval, and start it from the Crew library.
 
 <p align="center">
   <img src="docs/assets/screenshots/orchestrator-crew.png" alt="An agent's tile with a badge counting its two workers, which sit beside it, above a queue, a note and a release shape" width="880">
@@ -86,10 +86,10 @@
   <img src="docs/assets/screenshots/whiteboard.png" alt="A whiteboard titled Discount codes at checkout: a flow from the cart through a code check to tax, a database, sticky notes, a code block and the agent's chip" width="880">
 </p>
 
-**Flow boards.** Sort GitHub issues, Linear tickets, incidents or webhooks as they come in: to a queue, to a new agent, or to you for an OK.
+**Flow boards.** Sort GitHub issues, Linear tickets, incidents or webhooks as they come in: to a queue, to a new agent, or to you for your approval.
 
 <p align="center">
-  <img src="docs/assets/screenshots/flow-board.png" alt="A flow board with two flows: GitHub issues sorted into a bugs queue, an agent that builds them or your OK, and incidents that start an agent, two at a time" width="880">
+  <img src="docs/assets/screenshots/flow-board.png" alt="A flow board with two flows: GitHub issues sorted into a bugs queue, an agent that builds them or your approval, and incidents that start an agent, two at a time" width="880">
 </p>
 
 **An iPhone simulator on the board.** Watch the app beside the agent building it, and tap and type in it. It needs a Mac with Xcode.

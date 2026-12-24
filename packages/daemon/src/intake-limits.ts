@@ -1,7 +1,9 @@
 // Limit steps of intake flows (ADR 0029): whether a limit has room for one more item, and the events that free the
 // slots its items hold. A slot is freed once, by the event its limit names: the agent finished its item (its pull
 // request opened, or its queue job done), its huddle closed, or its turn ended. An agent's huddle closing frees every
-// slot it holds, as nothing else can free them after.
+// slot it holds, as nothing else can free them after. An agent a message outcome messaged mostly has its pull request
+// already: its slot frees as the turn that took the message ends, unless it waits for the huddle to close. It frees too
+// when no such end can come: its session stopped, the daemon did, or the message was handed back, never typed.
 import type { IntakeStore } from './intake-flows.ts';
 import type { Agent, DaemonEvent, IntakeGraph, IntakeLimitConfig, IntakeLimitNode, IntakeNode, QueueJob } from './protocol.ts';
 
@@ -89,7 +91,7 @@ export function limitRoom(store: Pick<IntakeStore, 'slotsHeld' | 'slotsTaken' | 
 const hasPullRequest = (agent: Agent) => agent.pullRequests.length + agent.pushedPullRequests.length + agent.recordedPullRequests.length > 0;
 
 export interface IntakeLimitEventsOptions {
-  store: Pick<IntakeStore, 'freeAgent' | 'jobChanged'>;
+  store: Pick<IntakeStore, 'freeAgent' | 'freeMessaged' | 'jobChanged'>;
   /** Runs a flow whose slot freed: the oldest item waiting at it goes on. */
   wake(flowId: string): void;
   log?(message: string): void;
@@ -118,6 +120,17 @@ export function createIntakeLimitEvents(options: IntakeLimitEventsOptions) {
     /** Agent `sessionId`'s turn ended. */
     turnEnded(sessionId: string): void {
       freed(() => store.freeAgent(sessionId, 'turnEnded'));
+    },
+    /**
+     * Agent `sessionId`'s session ended, a message typed before a restart was found taken up, or its cut-off turn went: no
+     * turn of its is under way. One cut off that it can still carry on keeps its slots.
+     */
+    turnGone(sessionId: string): void {
+      freed(() => store.freeMessaged(sessionId, true));
+    },
+    /** A message kept for agent `sessionId` was handed back, never typed. */
+    messageHandedBack(sessionId: string): void {
+      freed(() => store.freeMessaged(sessionId, false));
     },
     /** A queue job was taken, dropped back or done (`job`), or removed (`removed`). */
     jobChanged(job: Pick<QueueJob, 'id' | 'state' | 'takenBy'>, removed = false): void {

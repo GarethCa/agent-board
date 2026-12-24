@@ -42,6 +42,7 @@ describe('the key registry', () => {
       'move.master',
       'move.cheatSheetAnywhere',
       'move.parkThought',
+      'make.whiteboard',
       'edit.swapDirection',
       'edit.cleanUpZone',
       'edit.arrangeBoard',
@@ -264,7 +265,8 @@ describe('the cheat sheet', () => {
     expect(off).not.toContain('tile.full');
     expect(off).not.toContain('move.allBoards');
     expect(off).not.toContain('tile.phoneHome');
-    expect(off).toHaveLength(on.length - 29);
+    expect(off).not.toContain('make.whiteboard');
+    expect(off).toHaveLength(on.length - 30);
   });
 
   it('puts the sections for where it opened first, marked here', () => {

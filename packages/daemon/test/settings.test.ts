@@ -193,6 +193,28 @@ describe('the setting that puts docs agents show on the board', () => {
   });
 });
 
+describe("the setting that removes merged agents' worktrees", () => {
+  it('is off until it is turned on, and stays as it was set', () => {
+    const { settings, set } = setup();
+    expect(settings.get().cleanUpWorktrees).toBe(false);
+    set({ cleanUpWorktrees: true });
+    expect(settings.get().cleanUpWorktrees).toBe(true);
+    expect(() => set({ cleanUpWorktrees: 'yes' })).toThrow();
+    expect(settings.get().cleanUpWorktrees).toBe(true);
+  });
+});
+
+describe('the setting that shows simulators agents start', () => {
+  it('is on until it is turned off, and stays as it was set', () => {
+    const { settings, set } = setup();
+    expect(settings.get().placeSimulatorTiles).toBe(true);
+    set({ placeSimulatorTiles: false });
+    expect(settings.get().placeSimulatorTiles).toBe(false);
+    expect(() => set({ placeSimulatorTiles: 'no' })).toThrow();
+    expect(settings.get().placeSimulatorTiles).toBe(false);
+  });
+});
+
 describe('the setting that lets ⌘K search what was said in conversations', () => {
   it('is on until it is turned off, and stays as it was set', () => {
     const { settings, set } = setup();
@@ -264,5 +286,42 @@ describe('the reasoning effort new agents start at', () => {
     expect(() => set({ roleEfforts: { ' ': 'high' } })).toThrow('roleEfforts takes a role by its name');
     expect(() => set({ roleEfforts: ['high'] })).toThrow('roleEfforts must be an object of role names to efforts');
     expect(settings.get()).toMatchObject({ defaultEffort: 'low', roleEfforts: { designer: 'high' } });
+  });
+});
+
+describe('usage pacing', () => {
+  it('is off until it is set, changes only the fields given, and outlasts a restart', () => {
+    const db = new DatabaseSync(':memory:');
+    migrate(db);
+    onTestFinished(() => db.close());
+    const settings = createSettings(db, () => {}, {});
+    const set = (params: object) => (settings.handlers<null>()['settings.set'] as (params: object, context: null) => unknown)(params, null);
+    expect(settings.get().usagePacing).toEqual({ fiveHour: null, week: null, boards: {} });
+    set({ usagePacing: { fiveHour: 90 } });
+    set({ usagePacing: { week: 80, boards: { brd_a: { fiveHour: 50 }, brd_b: { fiveHour: null, week: null } } } });
+    set({ usagePacing: { boards: { brd_a: { week: null } } } });
+    expect(createSettings(db, () => {}, {}).get().usagePacing).toEqual({
+      fiveHour: 90,
+      week: 80,
+      boards: { brd_a: { fiveHour: 50, week: null }, brd_b: { fiveHour: null, week: null } },
+    });
+    set({ usagePacing: { boards: { brd_a: null } } });
+    expect(Object.keys(settings.get().usagePacing.boards)).toEqual(['brd_b']);
+  });
+
+  it.each([
+    [{ fiveHour: 9 }, /usagePacing.fiveHour must be null, or a whole percent from 10 to 100/],
+    [{ week: 101 }, /usagePacing.week must be/],
+    [{ fiveHour: 80.5 }, /usagePacing.fiveHour must be/],
+    [{ month: 80 }, /usagePacing has no window month/],
+    [{ boards: { brd_a: { week: '80' } } }, /usagePacing.boards.brd_a.week must be/],
+    [{ boards: { brd_a: 80 } }, /usagePacing.boards.brd_a must be an object/],
+    [{ boards: [] }, /usagePacing.boards must be an object/],
+    [90, /usagePacing must be an object/],
+  ])('refuses %j and keeps what it was', (value, refusal) => {
+    const { settings, set } = setup();
+    set({ usagePacing: { fiveHour: 90 } });
+    expect(() => set({ usagePacing: value })).toThrow(refusal);
+    expect(settings.get().usagePacing).toEqual({ fiveHour: 90, week: null, boards: {} });
   });
 });

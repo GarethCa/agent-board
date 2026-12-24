@@ -1,5 +1,5 @@
 // What a simulator tile shows, from Xcode's simulators as the daemon lists them: pure, so each state is tested.
-import type { BoardItem, SimulatorDevice, SimulatorItemData, SimulatorsState, SimulatorViewOnly } from '@agent-board/daemon/protocol';
+import type { BoardItem, SimulatorDevice, SimulatorDriver, SimulatorHuddle, SimulatorItemData, SimulatorsState, SimulatorViewOnly } from '@agent-board/daemon/protocol';
 import { stillUrl } from '../../../../shared/image-url';
 
 /** One line of a starting tile: what has happened, ticked, or what is under way. */
@@ -115,7 +115,14 @@ export function simulatorsElsewhere(items: readonly Pick<BoardItem, 'id' | 'kind
 
 /** A simulator tile's data as stored, read safely. */
 export function simulatorItemData(data: Record<string, unknown>): SimulatorItemData {
-  return { udid: typeof data.udid === 'string' ? data.udid : '', deviceName: typeof data.deviceName === 'string' ? data.deviceName : '' };
+  const driver = data.lastDriver as Partial<SimulatorDriver> | null | undefined;
+  const huddle = data.huddle as Partial<SimulatorHuddle> | null | undefined;
+  return {
+    udid: typeof data.udid === 'string' ? data.udid : '',
+    deviceName: typeof data.deviceName === 'string' ? data.deviceName : '',
+    ...(typeof driver?.sessionId === 'string' && typeof driver.name === 'string' && { lastDriver: { sessionId: driver.sessionId, name: driver.name } }),
+    ...(typeof huddle?.sessionId === 'string' && typeof huddle.name === 'string' && { huddle: { sessionId: huddle.sessionId, name: huddle.name } }),
+  };
 }
 
 /** A simulator tile's head and foot: the name it shows, the word after it, and its foot line. */
@@ -124,10 +131,26 @@ export interface SimulatorFace {
   /** After the name: Live, Off, a problem, or nothing while it starts. */
   status: { tone: 'live' | 'off' | 'problem'; label: string } | undefined;
   foot: string;
+  /** The agent its foot says drove the device last, while the device is on. */
+  driver?: string;
 }
 
-/** The head and foot of the tile in `state`, which keeps `deviceName` as its device's name for when it isn't listed. */
-export function simulatorFace(state: SimulatorTileState, deviceName: string): SimulatorFace {
+/** A face's foot as one line of text: "iOS 26.1 · Builder drove it last". */
+export function footText({ foot, driver }: Pick<SimulatorFace, 'foot' | 'driver'>): string {
+  return [foot, driver === undefined ? '' : `${driver} ${DROVE_LAST}`].filter((part) => part !== '').join(' · ');
+}
+
+/** A face's foot for a tile put on the board from the huddle named `huddle`: which one it came from, in its iOS version's place. */
+export const fromFace = (face: SimulatorFace, huddle: string | undefined): SimulatorFace => (huddle === undefined ? face : { ...face, foot: `From ${huddle}` });
+
+/** What a foot says after the name of the agent that drove its device last. */
+export const DROVE_LAST = 'drove it last';
+
+/**
+ * The head and foot of the tile in `state`, which keeps `deviceName` as its device's name for when it isn't listed, and
+ * `driver` as the name of the agent that drove it last.
+ */
+export function simulatorFace(state: SimulatorTileState, deviceName: string, driver?: string): SimulatorFace {
   switch (state.kind) {
     case 'loading':
       return { name: deviceName || 'Simulator', status: undefined, foot: '' };
@@ -141,14 +164,14 @@ export function simulatorFace(state: SimulatorTileState, deviceName: string): Si
       };
     case 'starting':
       // Its first step names the runtime already.
-      return { name: state.device.name, status: undefined, foot: '' };
+      return { name: state.device.name, status: undefined, foot: '', driver };
     case 'live':
-      return { name: state.device.name, status: { tone: 'live', label: 'Live' }, foot: state.device.runtime };
+      return { name: state.device.name, status: { tone: 'live', label: 'Live' }, foot: state.device.runtime, driver };
     case 'view-only':
       // Its notice, in the foot's place, says why.
       return { name: state.device.name, status: { tone: 'problem', label: 'View only' }, foot: '' };
     case 'broken':
-      return { name: state.device.name, status: { tone: 'problem', label: 'No screen' }, foot: state.device.runtime };
+      return { name: state.device.name, status: { tone: 'problem', label: 'No screen' }, foot: state.device.runtime, driver };
   }
 }
 

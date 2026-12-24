@@ -39,6 +39,7 @@ import { ReadingGallery } from './doc/ReadingGallery';
 import { CrewCardGallery } from './board/items/CrewCardGallery';
 import { QueueHandOnGallery } from './board/items/QueueGallery';
 import { ShelvesGallery } from './session/ShelvesGallery';
+import { ReviewChipGallery } from './board/ReviewChipGallery';
 import { ReviewBlocksGallery } from './review/blocks/ReviewBlocksGallery';
 import { WINDOW_QUERY, windowTargetFrom } from '../../preload/api';
 import { PopOutWindow } from './windows/PopOutWindow';
@@ -48,6 +49,7 @@ import { OverviewGallery } from './overview/OverviewGallery';
 import { isGalleryHash } from './gallery-section';
 import { CAPTURE_FRAME } from './board/capture-mode';
 import { DEMO } from './demo/demo-mode';
+import { ReviewPagesProvider } from './review/ReviewPagesProvider';
 import { ReviewsProvider } from './review/ReviewsProvider';
 import { GatesProvider } from './gate/GatesProvider';
 import { followTheme } from './themes';
@@ -154,9 +156,11 @@ createRoot(root).render(
         ) : popOut !== undefined ? (
           <DaemonGate>
             <ReviewsProvider>
-              <GatesProvider>
-                <PopOutWindow target={popOut} />
-              </GatesProvider>
+              <ReviewPagesProvider>
+                <GatesProvider>
+                  <PopOutWindow target={popOut} />
+                </GatesProvider>
+              </ReviewPagesProvider>
             </ReviewsProvider>
           </DaemonGate>
         ) : location.hash === '#gallery-needs-you-steps' ? (
@@ -231,6 +235,11 @@ createRoot(root).render(
           <div className="gallery">
             <ReviewBlocksGallery />
           </div>
+        ) : location.hash === '#gallery-review-chip' ? (
+          // A review's chip on the tiles of the window's design.
+          <div className="gallery">
+            <ReviewChipGallery />
+          </div>
         ) : location.hash === '#gallery-agent-sidebar' ? (
           // A page of its own too, as its frames are many and tall.
           <div className="gallery">
@@ -242,9 +251,11 @@ createRoot(root).render(
         ) : (
           <DaemonGate>
             <ReviewsProvider>
-              <GatesProvider>
-                <App />
-              </GatesProvider>
+              <ReviewPagesProvider>
+                <GatesProvider>
+                  <App />
+                </GatesProvider>
+              </ReviewPagesProvider>
             </ReviewsProvider>
           </DaemonGate>
         )}

@@ -30,6 +30,8 @@ export function agent(sessionId: string, fields: Partial<Agent> = {}): Agent {
     shellSessionId: null,
     shellHarness: null,
     permissions: [],
+    commands: [],
+    shells: [],
     ask: null,
     removeAsk: null,
     plan: null,

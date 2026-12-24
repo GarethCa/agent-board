@@ -113,6 +113,7 @@ export const KEYS = [
   { id: 'make.shape', label: 'Shape: then drag', section: 'make', scope: 'board', status: 'today', keys: [bare('s')] },
   { id: 'make.insert', label: 'Find a shape by name', section: 'make', scope: 'board', status: 'today', keys: [bare('/')] },
   { id: 'make.zone', label: 'Zone: drag out where it goes', section: 'make', scope: 'board', status: 'today', keys: [bare('z')] },
+  { id: 'make.whiteboard', label: 'Whiteboard: then click, or drag out its size', section: 'make', scope: 'board', status: 'new', keys: [bare('w')] },
   { id: 'make.askClaude', label: 'Ask Claude about what is selected', section: 'make', scope: 'board', status: 'today', keys: [{ mod: 'command', shift: true, key: 'a', text: 'A' }] },
 
   // Changing what is selected.

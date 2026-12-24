@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,6 +42,7 @@ describe('the Simplified design setting', () => {
     expect(electron.sent).toEqual([[DESIGN_IPC.changed, 'simplified']]);
     expect(JSON.parse(readFileSync(join(dir, 'design.json'), 'utf8'))).toEqual({ design: 'simplified' });
     expect(readdirSync(dir)).toEqual(['design.json']);
+    expect(statSync(join(dir, 'design.json')).mode & 0o777).toBe(0o600);
 
     registerDesign(dir);
     expect(await call(DESIGN_IPC.get)).toBe('simplified');

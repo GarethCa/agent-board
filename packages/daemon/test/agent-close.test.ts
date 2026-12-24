@@ -24,7 +24,7 @@ const agent = (sessionId: string, fields: Partial<Agent> = {}): Agent =>
  */
 function board(
   agents: Agent[],
-  options: { reviewers?: Record<string, string[]>; running?: Record<string, string>; ended?: Record<string, string>; onDelete?: (sessionId: string) => void } = {},
+  options: { reviewers?: Record<string, string[]>; running?: Record<string, string>; ended?: Record<string, string>; left?: Record<string, string>; onDelete?: (sessionId: string) => void } = {},
 ) {
   const live = new Map(agents.map((each) => [each.sessionId, each]));
   const calls: string[] = [];
@@ -33,6 +33,10 @@ function board(
     agents: {
       get: (sessionId) => live.get(sessionId),
       list: () => [...live.values()],
+      leftOf: async (sessionId) => {
+        const why = options.left?.[sessionId];
+        return why === undefined ? undefined : { path: `/worktrees/.removing/${sessionId}`, why };
+      },
       stop: async (sessionId) => {
         calls.push(`stop ${sessionId}`);
         live.set(sessionId, { ...live.get(sessionId)!, endedAt: 'now' });
@@ -66,6 +70,15 @@ function board(
 const close: CloseHow = { why: 'a close', ends: true, unsaved: 'keep' };
 
 describe('closing an agent', () => {
+  it('refuses, or keeps the folder, when its cleaned-up worktree could not be put back', async () => {
+    const why = 'it could not be put back';
+    const { closer, left } = board([agent('impl', { ownsWorktree: false })], { left: { impl: why } });
+    await expect(closer.closeAgent('impl', { why: 'a delete', unsaved: 'refuse' })).rejects.toThrow(why);
+    expect(left()).toEqual(['impl']);
+    await expect(closer.closeAgent('impl', close)).resolves.toEqual({ worktree: '/worktrees/.removing/impl', branch: 'impl', why });
+    expect(left()).toEqual([]);
+  });
+
   it('keeps its worktree and branch when they hold unsaved work, and says so: the agent goes', async () => {
     const { closer, calls, left } = board([agent('impl')], { running: { impl: 'its worktree has uncommitted changes' } });
     await expect(closer.closeAgent('impl', close)).resolves.toEqual({

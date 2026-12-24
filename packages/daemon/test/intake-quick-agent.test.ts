@@ -22,7 +22,7 @@ const GRAPH: IntakeGraph = {
     node(),
     { id: 'huddles', kind: 'outcome', name: 'Huddle', outcome: 'huddle', config: {} },
     { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
-    { id: 'hold', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+    { id: 'hold', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
   ],
 };
 

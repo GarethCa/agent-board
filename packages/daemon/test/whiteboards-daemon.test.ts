@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { readdirSync, truncateSync } from 'node:fs';
+import { readdirSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { MIGRATIONS, migrate } from '../src/migrate.ts';
-import { BOARD_ERROR, newShapeData, SHAPE_TYPES, type DaemonEvent, type WhiteboardItem, type WhiteboardOp } from '../src/protocol.ts';
+import { AGENT_ERROR, BOARD_ERROR, newShapeData, SHAPE_TYPES, type DaemonEvent, type WhiteboardItem, type WhiteboardOp } from '../src/protocol.ts';
 import { tempDataDir, tempRepo } from './helpers.ts';
 import { whiteboardDaemon } from './whiteboard-daemon.ts';
 
@@ -569,6 +569,36 @@ describe('whiteboards', () => {
       expect(recorder.events.filter((event) => event.type === 'whiteboard.updated').at(-1)).toMatchObject({ whiteboard: { id, huddle: one.agent.sessionId, itemId: null } });
     });
 
+    it("puts a huddle's whiteboard on the board beside its tile for the user, as its tab too or instead, and leaves one there where it is", async () => {
+      const { client, start } = await whiteboardDaemon();
+      const chat = await start('Chat', { huddleChat: true, x: 40, y: 80 });
+      const [both, moved] = [await chat.make('Both'), await chat.make('Moved')];
+      expect(await client.call('whiteboard.place', { id: both.id, place: 'beside' })).toMatchObject({ huddle: chat.agent.sessionId, itemId: expect.any(String) });
+      expect(await client.call('whiteboard.place', { id: moved.id, place: 'beside', huddle: null })).toMatchObject({ huddle: null, itemId: expect.any(String), unplacedAt: null });
+      const [one, two] = await objects(client);
+      expect(one).toMatchObject({ zoneId: chat.agent.zoneId, width: 640, height: 400 });
+      expect([one!.x, one!.y]).not.toEqual([two!.x, two!.y]);
+
+      await client.call('whiteboard.place', { id: both.id, place: 'beside' });
+      expect((await objects(client)).find((item) => item.id === one!.id)).toMatchObject({ x: one!.x, y: one!.y });
+      await expect(client.call('whiteboard.place', { id: moved.id, place: 'beside' })).rejects.toThrow(/in no huddle/);
+    });
+
+    it("puts a huddle's whiteboard on the board when an agent closes the huddle, and leaves one there already", async () => {
+      const { client, recorder, start } = await whiteboardDaemon();
+      const master = await start('Master');
+      const chat = await master.connection.call('orchestrator.spawn', { token: master.token, zoneId: master.agent.zoneId!, harness: 'claude', prompt: 'Print your board identity', name: 'Chat', huddleChat: true });
+      const [tab, both] = [await client.call('whiteboard.new', { title: 'Tab', huddle: chat.sessionId }), await client.call('whiteboard.new', { title: 'Both', huddle: chat.sessionId })];
+      await client.call('whiteboard.change', { id: tab.id, ops: [sticky('Keep me')] });
+      const { itemId } = await client.call('whiteboard.place', { id: both.id, place: 'beside' });
+      await master.connection.call('orchestrator.close', { token: master.token, sessionId: chat.sessionId });
+      for (const { id } of [tab, both])
+        await recorder.waitFor((e: DaemonEvent): e is Extract<DaemonEvent, { type: 'whiteboard.updated' }> => e.type === 'whiteboard.updated' && e.whiteboard.id === id && e.whiteboard.huddle === null);
+      const list = await client.call('whiteboard.list');
+      expect(list.find((each) => each.id === tab.id)).toMatchObject({ huddle: null, itemId: expect.any(String) });
+      expect(list.find((each) => each.id === both.id)).toMatchObject({ huddle: null, itemId });
+    });
+
     it("puts a deleted huddle's whiteboards on the board where it was, and keeps those on no board for the user to put back", async () => {
       const { client, recorder, start } = await whiteboardDaemon();
       const chat = await start('Chat', { huddleChat: true, x: 40, y: 80 });
@@ -585,6 +615,97 @@ describe('whiteboards', () => {
       expect(items).toHaveLength(1);
       const back = await start('Back', { huddleChat: true });
       expect(await back.connection.call('board.placeWhiteboard', { token: back.token, id: full.id, tab: true })).toMatchObject({ huddle: back.agent.sessionId, unplacedAt: null });
+    });
+
+    it('lets go of the whiteboards the user chose as the agent goes, but not of one that has moved since, and none if the delete is refused', async () => {
+      const { client, recorder, start } = await whiteboardDaemon();
+      const [chat, other] = [await start('Chat', { huddleChat: true }), await start('Other', { huddleChat: true })];
+      const [drop, keep, moved] = [await chat.make('Drop'), await chat.make('Keep'), await chat.make('Moved')];
+      for (const { id } of [drop, keep, moved]) await chat.write(id, [sticky('Something')]);
+      const mine = chat.agent.sessionId;
+      const list = async () => new Map((await client.call('whiteboard.list')).map((each) => [each.id, each]));
+      const dropWhiteboards = [drop.id, moved.id];
+
+      writeFileSync(join(chat.agent.worktree, 'unsaved.txt'), 'work');
+      await expect(client.call('agent.delete', { sessionId: mine, dropWhiteboards })).rejects.toMatchObject({ code: AGENT_ERROR.unsavedWork });
+      for (const { id } of [drop, keep, moved]) expect((await list()).get(id)).toMatchObject({ huddle: mine, itemId: null, unplacedAt: null });
+
+      await client.call('whiteboard.place', { id: moved.id, huddle: other.agent.sessionId });
+      await client.call('agent.delete', { sessionId: mine, force: true, dropWhiteboards });
+      await recorder.waitFor((e: DaemonEvent): e is Extract<DaemonEvent, { type: 'whiteboard.updated' }> => e.type === 'whiteboard.updated' && e.whiteboard.id === keep.id && e.whiteboard.huddle === null);
+      const now = await list();
+      expect(now.get(drop.id)).toMatchObject({ huddle: null, itemId: null, unplacedAt: expect.any(String) });
+      expect(now.get(keep.id)).toMatchObject({ huddle: null, itemId: expect.any(String) });
+      expect(now.get(moved.id)).toMatchObject({ huddle: other.agent.sessionId, itemId: null });
+    });
+
+    it('moves no whiteboard for a delete that fails as the agent goes', async () => {
+      const { client, daemon, dataDir, start } = await whiteboardDaemon();
+      const chat = await start('Chat', { huddleChat: true });
+      const [drop, keep] = [await chat.make('Drop'), await chat.make('Keep')];
+      for (const { id } of [drop, keep]) await chat.write(id, [sticky('Something')]);
+      const sessionId = chat.agent.sessionId;
+      const db = new DatabaseSync(join(dataDir, 'agent-board.db'));
+      db.exec("CREATE TRIGGER refuse BEFORE DELETE ON agents BEGIN SELECT RAISE(ABORT, 'refused'); END");
+      db.close();
+
+      await expect(client.call('agent.delete', { sessionId, force: true, dropWhiteboards: [drop.id] })).rejects.toThrow('Something went wrong in agent.delete');
+      // Once whatever it would have moved has been.
+      await daemon.stop();
+      const after = new DatabaseSync(join(dataDir, 'agent-board.db'));
+      const rows = after.prepare('SELECT id, huddle, unplaced_at FROM whiteboards').all();
+      const agents = after.prepare('SELECT count(*) AS left FROM agents').get();
+      after.close();
+      expect(agents).toEqual({ left: 1 });
+      expect(rows).toHaveLength(2);
+      for (const { id } of [drop, keep]) expect(rows).toContainEqual({ id, huddle: sessionId, unplaced_at: null });
+    });
+
+    it.each([
+      ['Delete, then on the board', true],
+      ['on the board, then Delete', false],
+    ])('puts one on the board when two deletes at once disagree about it: %s', async (_, deleteFirst) => {
+      const { client, start } = await whiteboardDaemon();
+      const chat = await start('Chat', { huddleChat: true });
+      const { id } = await chat.make('Plan');
+      await chat.write(id, [sticky('Something')]);
+      const gone = (dropWhiteboards: string[]) => client.call('agent.delete', { sessionId: chat.agent.sessionId, force: true, dropWhiteboards });
+      await Promise.allSettled(deleteFirst ? [gone([id]), gone([])] : [gone([]), gone([id])]);
+      await expect.poll(async () => (await client.call('whiteboard.list')).find((each) => each.id === id)).toMatchObject({ huddle: null, itemId: expect.any(String) });
+    });
+
+    it('forgets what overlapping deletes disagreed about once both have been refused', async () => {
+      const { client, start } = await whiteboardDaemon();
+      const chat = await start('Chat', { huddleChat: true });
+      const { id } = await chat.make('Plan');
+      await chat.write(id, [sticky('Something')]);
+      writeFileSync(join(chat.agent.worktree, 'unsaved.txt'), 'work');
+      const gone = (dropWhiteboards: string[], force?: boolean) => client.call('agent.delete', { sessionId: chat.agent.sessionId, force, dropWhiteboards });
+      const refused = await Promise.allSettled([gone([id]), gone([])]);
+      expect(refused.map((each) => each.status)).toEqual(['rejected', 'rejected']);
+      await gone([id], true);
+      await expect.poll(async () => (await client.call('whiteboard.list')).find((each) => each.id === id)).toMatchObject({ huddle: null, itemId: null });
+    });
+
+    it('lets go of one for a huddle only while it is only a tab there', async () => {
+      const { client, start } = await whiteboardDaemon();
+      const [one, two] = [await start('One', { huddleChat: true }), await start('Two', { huddleChat: true })];
+      const [tab, moved, shown] = [await one.make('Tab'), await one.make('Moved'), await one.make('Shown')];
+      const huddles = { from: one.agent.sessionId, to: two.agent.sessionId };
+      await client.call('whiteboard.place', { id: moved.id, huddle: huddles.to });
+      await client.call('whiteboard.place', { id: shown.id, place: 'beside' });
+      const letGo = ({ id }: { id: string }) => client.call('whiteboard.place', { id, huddle: null, onlyTabOf: huddles.from });
+      expect(await letGo(tab)).toMatchObject({ huddle: null, itemId: null });
+      expect(await letGo(moved)).toMatchObject({ huddle: huddles.to });
+      expect(await letGo(shown)).toMatchObject({ huddle: huddles.from, itemId: expect.any(String) });
+    });
+
+    it('keeps a move to another huddle made while it was being put on the board', async () => {
+      const { client, start } = await whiteboardDaemon();
+      const [one, two] = [await start('One', { huddleChat: true }), await start('Two', { huddleChat: true })];
+      const { id } = await one.make('Plan');
+      await Promise.all([client.call('whiteboard.place', { id, place: 'beside' }), client.call('whiteboard.place', { id, huddle: two.agent.sessionId })]);
+      expect((await client.call('whiteboard.list')).find((each) => each.id === id)).toMatchObject({ huddle: two.agent.sessionId, itemId: expect.any(String) });
     });
 
     it("puts the whiteboards of huddles closed with their board on the board used last, and takes the board's own with it", async () => {
@@ -896,5 +1017,77 @@ describe('whiteboards', () => {
 
     execFileSync('/bin/sh', ['-c', /run `([^`]+)`/.exec(refused)![1]!]);
     expect(older()).toBe('');
+  });
+
+  describe('shapes made from a Mermaid block', () => {
+    const shape = (text: string, fields: Partial<WhiteboardOp> = {}) => ({ op: 'add', kind: 'shape', parent: 'flow', data: { shape: 'rectangle', text }, ...fields }) as WhiteboardOp;
+    /** A block of Ana's (change 1), which Ben has read too. */
+    async function block() {
+      const world = await whiteboardDaemon();
+      const [ana, ben] = [await world.start('Ana', { huddleChat: true }), await world.start('Ben', { huddleChat: true })];
+      const { id } = await ana.make('Plan');
+      const { names } = await ana.write(id, [{ op: 'add', kind: 'mermaid', as: 'flow', data: { source: 'graph TD; A-->B' } }]);
+      const kinds = async () => (await ana.read(id)).items.map(({ kind, data }) => (kind === 'shape' ? String(data.text) : kind));
+      return { ana, ben, id, flow: names.flow!, kinds };
+    }
+
+    it('are refused to a writer who has not read that someone else made some, or changed the source', async () => {
+      const { ana, ben, id, flow, kinds } = await block();
+      await ana.write(id, [shape('A', { parent: flow })], 1);
+      await expect(ben.write(id, [shape('B', { parent: flow })], 1)).rejects.toThrow(/Ana made shapes from item \w+ in change 2, after the change you last read \(1\)/);
+      await ana.write(id, [{ op: 'edit', id: flow, data: { source: 'graph TD; A-->C' } }], 2);
+      await expect(ben.write(id, [shape('B', { parent: flow })], 2)).rejects.toThrow(/Ana changed the source of item \w+ in change 3, after the change you last read \(2\)/);
+      expect(await kinds()).toEqual(['mermaid', 'A']);
+      // Read, it is theirs to add to.
+      await ben.write(id, [shape('B', { parent: flow })], 3);
+      expect(await kinds()).toEqual(['mermaid', 'A', 'B']);
+      // Ana puts the diagram back: one Ben adds, not having read that, would hide it again.
+      await ana.write(id, (await ana.read(id)).items.flatMap((item): WhiteboardOp[] => (item.kind === 'shape' ? [{ op: 'remove', id: item.id }] : [])), 4);
+      await expect(ben.write(id, [shape('C', { parent: flow })], 4)).rejects.toThrow(/Ana removed shapes made from item \w+ in change 5, after the change you last read \(4\)/);
+    });
+
+    it('do not come back over what someone else has made of the block since, unless that is undone', async () => {
+      const { ana, ben, id, flow, kinds } = await block();
+      await ben.write(id, [shape('B', { parent: flow }), { op: 'add', kind: 'shape', as: 'other', data: { shape: 'rectangle', text: 'Other' } }], 1);
+      const { items } = await ana.read(id);
+      const gone = items.filter(({ kind }) => kind === 'shape').map((item): WhiteboardOp => ({ op: 'remove', id: item.id }));
+      await ben.write(id, [...gone, { op: 'edit', id: flow, x: 500 }], 2);
+      await ana.write(id, [{ op: 'edit', id: flow, data: { source: 'graph TD; A-->C' } }], 3);
+      // The rest of the change goes back; the block, whose shapes stay away, is left as it is with them.
+      const undone = await ben.undo(id, 3);
+      expect(undone.left.map(({ why }) => why)).toEqual([
+        expect.stringMatching(/^item \w+ can't come back: Ana changed the source of item \w+ in change 4$/),
+        expect.stringMatching(/^item \w+ stays as it is, as the shapes made from it do not come back$/),
+      ]);
+      expect((await kinds()).sort()).toEqual(['Other', 'mermaid']);
+      expect((await ana.read(id)).items.find((item) => item.id === flow)!.x).toBe(500);
+      // Ana may: the source is as she left it.
+      await ana.undo(id, 3);
+      expect((await kinds()).sort()).toEqual(['B', 'Other', 'mermaid']);
+    });
+
+    it('come back beside someone else’s where others have hidden the block all along, a second time too', async () => {
+      const { ana, ben, id, flow, kinds } = await block();
+      await ben.write(id, [shape('B', { parent: flow })], 1);
+      const { names } = await ben.write(id, [shape('Extra', { parent: flow, as: 'extra' })], 2);
+      await ben.undo(id, 3);
+      await ana.write(id, [{ op: 'edit', id: flow, data: { source: 'graph TD; A-->C' } }, shape('A', { parent: flow })], 4);
+      expect((await ben.undo(id, 4)).left).toEqual([]);
+      expect((await kinds()).sort()).toEqual(['A', 'B', 'Extra', 'mermaid']);
+      await ben.write(id, [{ op: 'remove', id: names.extra! }], 6);
+      expect((await ben.undo(id, 7)).left).toEqual([]);
+      expect((await kinds()).sort()).toEqual(['A', 'B', 'Extra', 'mermaid']);
+    });
+
+    it('do not come back beside someone else’s made from the block since', async () => {
+      const { ana, ben, id, flow, kinds } = await block();
+      const { names } = await ben.write(id, [shape('B', { parent: flow, as: 'b' })], 1);
+      await ben.write(id, [{ op: 'remove', id: names.b! }], 2);
+      await ana.write(id, [shape('A', { parent: flow })], 3);
+      await expect(ben.undo(id, 3)).rejects.toThrow(/nothing of change 3 is left to undo\. item \w+ can't come back: Ana made shapes from item \w+ in change 4$/);
+      await ana.undo(id, 4);
+      await ben.undo(id, 3);
+      expect(await kinds()).toEqual(['mermaid', 'B']);
+    });
   });
 });

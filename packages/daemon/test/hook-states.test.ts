@@ -683,6 +683,7 @@ describe('where a prompt stands, for pressing Enter on what was typed there', ()
     failed.hook({ hook_event_name: 'Notification', notification_type: 'idle_prompt' });
     expect(failed.row().state).toBe('waiting');
     expect(failed.states.promptNow(failed.row())).toBe('at-prompt');
+    expect(failed.states.whyNotReady(failed.row())).toBeUndefined();
   });
 
   it('is at its prompt after a turn that ended on a question: a hand-off is its next input either way', () => {

@@ -31,3 +31,26 @@ export function diffLines(patch: string): DiffLine[] {
     return { kind: 'context', text, old: old++, new: next++ };
   });
 }
+
+/**
+ * The row of `lines` that shows line `line` of the file as it is now. None for a line the diff leaves out: a deletion
+ * numbered so is another line, as the two sides' numbers part at the first change.
+ */
+export function lineIndex(lines: readonly DiffLine[], line: number): number | undefined {
+  const index = lines.findIndex((each) => 'new' in each && each.new === line);
+  return index === -1 ? undefined : index;
+}
+
+/** A place in a pull request's diff: a file, and a line of it if one is meant. */
+export interface DiffPlace {
+  file: string;
+  line?: number;
+}
+
+/** What a jump to `place` lands on: the file, by its name now or before, and the line's row where the diff shows it. */
+export function diffTarget(files: readonly { path: string; previousPath?: string; patch?: string }[], place: DiffPlace): { path: string; row?: number } | undefined {
+  const file = files.find((each) => each.path === place.file) ?? files.find((each) => each.previousPath === place.file);
+  if (file === undefined) return undefined;
+  const row = file.patch === undefined || place.line === undefined ? undefined : lineIndex(diffLines(file.patch), place.line);
+  return { path: file.path, ...(row === undefined ? {} : { row }) };
+}

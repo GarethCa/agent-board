@@ -166,7 +166,7 @@ export function MasterPanel({ agents, zones, needs, onOpenBoard, items, side, fo
             )}
           </small>
           <span className="master-panel-actions">
-            {master !== undefined && <ChatControls captain sessionId={master.sessionId} runs={runs.mode} runsShow="always" onRuns={(mode) => setRuns((current) => ({ mode, at: current.at + 1 }))} />}
+            {master !== undefined && <ChatControls captain sessionId={master.sessionId} widthPlace="board" runs={runs.mode} runsShow="always" onRuns={(mode) => setRuns((current) => ({ mode, at: current.at + 1 }))} />}
             {master !== undefined && <ToolButton size="sm" icon={<Crosshair />} label="Show on board" onClick={() => onShowAgent(master.sessionId)} />}
             {master !== undefined && <ToolButton size="sm" icon={<SquareArrowOutUpRight />} label="Open" onClick={() => onOpenAgent(master)} />}
             <ToolButton size="sm" icon={<X />} label="Close" hint="Close the panel: the Captain keeps running" onClick={onClose} />
@@ -189,7 +189,7 @@ export function MasterPanel({ agents, zones, needs, onOpenBoard, items, side, fo
           <section className="master-panel-chat" aria-label="Chat with the Captain">
             <CaptainRevive master={master} />
             <div className="session-chat-view">
-              <ChatView agent={master} active onShowTerminal={() => onOpenAgent(master)} runs={runs} onOpenLink={onOpenLink} onOpenPlan={() => onOpenPlan(master)} />
+              <ChatView agent={master} widthPlace="board" active onShowTerminal={() => onOpenAgent(master)} runs={runs} onOpenLink={onOpenLink} onOpenPlan={() => onOpenPlan(master)} />
             </div>
             <Composer agent={master} placeholder="Ask the Captain…" focusRequest={focusRequest} look={look} />
           </section>

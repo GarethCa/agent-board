@@ -10,7 +10,7 @@ import type { SendTrail } from './send-log.ts';
 import type { HarnessPaths } from './harness-path.ts';
 import type { LaunchSettingsKeeper } from './launch-settings-keychain.ts';
 import type { HookReply } from './permissions.ts';
-import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, DaemonEvent, Effort, EffortApplies, Harness, HarnessModels, HuddleBoardPlace, NewAgentsOn, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, SpawnAgentParams, StuckWatchSettings, TerminalSize, TilePosition, TranscriptChunk } from './protocol.ts';
+import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, DaemonEvent, Effort, EffortApplies, Harness, HarnessModels, HuddleBoardPlace, NewAgentsOn, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, ShellOutput, SpawnAgentParams, StuckWatchSettings, TerminalSize, TilePosition, TranscriptChunk } from './protocol.ts';
 import type { RunStart, ScheduleHost } from './schedules.ts';
 import type { SessionHost } from './sessions.ts';
 import type { CharacterSet } from './character.ts';
@@ -122,12 +122,21 @@ export interface AgentHostOptions {
    * limited (`StopFailure`), or found over with no hook at all. `why` says which, as a run's reason.
    */
   onTurnCut?(sessionId: string, why: string): void;
+  /** Hears that a message kept for the agent was handed back, never typed. */
+  onMessageHandedBack?(sessionId: string): void;
+  /**
+   * Hears that no turn is to come on what the agent took: a message typed at it before the daemon last stopped was taken
+   * up then, or a cut-off turn went as it started on a new conversation. One still cut off mid-turn may yet carry it on.
+   */
+  onTurnGone?(sessionId: string): void;
   /** Hears the plan usage a Codex agent's rollout last said, as it works. */
   onCodexUsage?(usage: UsageTaken): void;
   /** Hears an agent's needs-you flag come down: its board's pause may pause it then, if its turn is over. */
   onFlagCleared?(sessionId: string): void;
-  /** Hears that the process table can be read again after it couldn't, for an agent at its prompt: a pause refused for that may go through now. */
+  /** Hears that the process table can be read again after it couldn't, for an agent whose turn is over: a pause refused for that may go through now. */
   onProcessesReadable?(sessionId: string): void;
+  /** Hears that the last command an agent left running ended, where no turn of its own follows: a pause refused for it may go through now. */
+  onCommandsEnded?(sessionId: string): void;
   /** An agent's branch changed in its worktree: the pull requests of the new one are wanted. */
   onBranchChanged?(sessionId: string): void;
   /** Hears an agent about to be deleted, so what goes with it can say so first: its flow edges. */
@@ -142,8 +151,11 @@ export interface AgentHostOptions {
   documents?: { list(sessionId: string): DocumentSummary[] };
   /** Ends the shells in the agent's session window's tabs, and removes the tabs: it is being deleted. */
   endTabs?(sessionId: string): Promise<void>;
-  /** The agent's own worktree is about to be removed with it: anything kept for other agents is copied out first. */
-  beforeWorktreeRemoved?(sessionId: string, worktree: string): void;
+  /**
+   * The agent's own worktree is about to be removed: anything kept for other agents is copied out first, and with
+   * `ownToo`, its tile staying, what is kept for itself.
+   */
+  beforeWorktreeRemoved?(sessionId: string, worktree: string, ownToo?: boolean): void;
   /** Whether the shell `pid` is running something: `isRunningSomething` by default. */
   isRunningSomething?(pid: number): Promise<boolean>;
   broadcast(event: DaemonEvent): void;
@@ -195,6 +207,22 @@ export interface AgentHost {
   refreshBranch(sessionId: string): Promise<void>;
   /** Whether the agent is being deleted: from the start of `delete` until its row is gone, its worktree too. */
   isDeleting(sessionId: string): boolean;
+  /**
+   * Removes the ended agent's worktree and keeps its tile, its branch and, in `keptIn`, its `.agent-board` files. It can't
+   * be started meanwhile. `recheck` runs once the shell its pane dropped into has ended, and again once the folder is
+   * `movedTo` where it is deleted: a reason keeps the worktree, put back if it had moved. Resolves to why it was kept, or
+   * undefined once it is gone.
+   */
+  cleanUp(sessionId: string, how: { keptIn: string; recheck(movedTo?: string): Promise<string | undefined> }): Promise<string | undefined>;
+  /** What a clean-up left of the agent's worktree on disk, with `why` when deleting it would lose something. */
+  leftOf(sessionId: string): Promise<{ path: string; why?: string } | undefined>;
+  /** The worktrees cleaned up, of agents still on the board, with where any of one is `left` and why. */
+  cleanedWorktrees(): { sessionId: string; name: string; at: string; keptIn: string | null; left?: { path: string; why: string } }[];
+  /**
+   * The kept copy of `path`, a file that was in the `.agent-board` folder of a worktree since cleaned up, if there is one:
+   * the agent's own, else the newest, as a branch name used again gives two worktrees one path.
+   */
+  keptCopy(path: string, sessionId: string): string | undefined;
   /** Starts an agent; `spawnedBy` is the orchestrator starting it, if one is. */
   spawn(params: SpawnAgentParams, spawnedBy?: string, place?: FolderPlace, used?: SpawnUsed): Promise<Agent>;
   /** Starts an agent as `spawn` does, settling as soon as its tile is on the board (`agent.start`). */
@@ -240,6 +268,8 @@ export interface AgentHost {
   conversationFiles(sessionId: string): { harness: Harness; paths: string[] } | undefined;
   /** A Claude subagent's conversation (`TranscriptReader.readSubagent`), started by its call `toolUseId`. */
   subagentTranscript(sessionId: string, toolUseId: string, agentId?: string): Promise<TranscriptChunk>;
+  /** The last lines of the shell the agent's call `toolUseId` left running (`agent.shellOutput`). */
+  shellOutput(sessionId: string, toolUseId: string): Promise<ShellOutput>;
   /** Links the agent to an issue in its repo zone's tracker (`repoZoneOf`), or unlinks it with null. */
   link(sessionId: string, issueId: string | null): Promise<Agent>;
   /** Mutes the agent's OS notifications, or unmutes them. */
@@ -265,6 +295,8 @@ export interface AgentHost {
   flag(sessionId: string, reason: string, via: string | null, extra?: { forUser?: boolean; run?: string }): Agent;
   /** Drops the agent's flag, if it has one. */
   clearFlag(sessionId: string): Agent;
+  /** Whether the agent's flag, if it has one, is for the user alone: never told to its orchestrator. */
+  flagForUser(sessionId: string): boolean;
   /**
    * The user dismisses the agent's flag `flagId` (`agent.dismissFlag`): it goes, and the daemon log says so, but the
    * agent is sent nothing. A flag no longer the one shown (`flagId` stale) stays, unchanged. One that goes only once
@@ -306,6 +338,17 @@ export interface AgentHost {
   setStatus(sessionId: string, update: StatusUpdate, setBy?: string | null): Agent;
   /** Whether the live agent went waiting after its turn ended, so sits at its prompt asking nothing (`createHookStates`'s). */
   waitsAtPrompt(sessionId: string): boolean;
+  /**
+   * Reads the process table now if any of these agents may have left a command running that only it tells of, once more
+   * if that fails. `commandsUnknown` then says which agents it could say nothing of.
+   */
+  lookForCommands(sessionIds: readonly string[]): Promise<void>;
+  /**
+   * Whether the live agent may have a command running that its tile doesn't show: its hooks named one, or it is Codex,
+   * whose hooks name none, and the process table couldn't be read for it, or hasn't been since its last turn (`unread`),
+   * or the machine has no process table to read (`no-list`).
+   */
+  commandsUnknown(sessionId: string): false | 'unread' | 'no-list';
   /** Notes that the agent says its work is finished (`Agent.workFinishedAt`) and is Done, as `done` does, until its next prompt. */
   markFinished(sessionId: string): Agent;
   /**
@@ -376,8 +419,9 @@ export interface AgentHost {
    * says who asked, for the log. Refuses one mid-turn, waiting on you, with the user typing or a message never sent
    * at its prompt, or with a message being typed or sent to it: its error's `reason` says which. `fold` is the id of
    * the zone whose fold pauses it (`zone.fold`), remembered while it stays paused.
+   * The pause may wait for a look at what the agent runs: `wanted` is asked after it, and refuses the pause if it says no.
    */
-  pause(sessionId: string, by: string | null, why: string, fold?: string): Promise<Agent>;
+  pause(sessionId: string, by: string | null, why: string, fold?: string, wanted?: () => boolean): Promise<Agent>;
   /**
    * The live agent says it is done for now (`board.rest`), `line` saying what it waits for: its tile line is set to
    * `RESTING_PREFIX` and `line`, and as its turn ends it is paused (`pause`, by itself), unless Settings turn resting
@@ -413,9 +457,9 @@ export interface AgentHost {
    * Gives the agent its own launch settings (`LaunchSettings`, checked for its harness; empty parts clear them) and
    * starts it again with them, as `resume` does: carrying on its conversation, or with `fresh` a new one. A live agent
    * is stopped first; one mid-turn only with `midTurn`, and its resume then tells it to carry on. Refused, with nothing
-   * stored or stopped, for a reviewer (its round would end), one whose harness runs in its shell, or one mid-turn without
-   * `midTurn`. `keepEnv` names env vars it kept to keep alongside the env given. The settings are kept even if it then
-   * can't start, for its next start.
+   * stored or stopped, for a reviewer (its round would end), one whose harness runs in its shell, one mid-turn without
+   * `midTurn`, or a live one that couldn't be started again (`launchRefusal`). `keepEnv` names env vars it kept to keep
+   * alongside the env given. The settings of an ended one are kept even if it then can't start, for its next start.
    */
   restartWith(sessionId: string, launchSettings: unknown, why: string, force: boolean, fresh?: { prompt?: string }, options?: { midTurn?: boolean; keepEnv?: string[] }): Promise<Agent>;
   /**
@@ -464,6 +508,8 @@ export interface AgentHost {
    * restart too: started and `queued`.
    */
   tell(to: string, text: string, what?: string, keep?: boolean): Promise<RunStart>;
+  /** Whether the agent has ended and won't be started again for its checkout's project config: only a new one can review. */
+  refusedForConfig(sessionId: string): boolean;
   /** The agent's final message from the turn it last finished, if it has finished one. */
   finalMessage(sessionId: string): string | undefined;
   /** Hears what a client typed into the agent's terminal, so a run never adds to a draft at its prompt. */
@@ -605,6 +651,8 @@ export interface AgentRow extends PositionColumns {
    * their values (`launch-settings-keychain.ts`). An older build's values, until the daemon's start moves them.
    */
   launch_settings: string | null;
+  /** The account it started on; null for its harness's first (`accountId`). */
+  account: string | null;
   /** 1 for the Captain (migration 0060): at most one agent. */
   master: number;
   /** 1 for an agent started in a group's folder of the user's, outside git (migration 0065): `Agent.plainFolder`. */
@@ -614,6 +662,14 @@ export interface AgentRow extends PositionColumns {
   /** A reviewer's: the branch it reviews, and the commit it checked out detached. Null for any other agent. */
   reviews_branch: string | null;
   reviews_head: string | null;
+  /** A reviewer's: the review files its checkout had before it started (`broughtReviews`), which are none of its own. */
+  brought_reviews: string | null;
+  /**
+   * A reviewer's: the project config its checkout had on disk before it started (`projectConfigRecord`), when that is the
+   * repo's own, or `BRANCH_CONFIG`. Every later start is checked against it (`laterStartRefusal`). Null for any other
+   * agent, and for a reviewer from before it was kept. Only its start writes it, and no client is sent it.
+   */
+  project_config: string | null;
   /** Its status (`setStatus`): all null until it sets one. */
   status_summary: string | null;
   status_progress: number | null;
@@ -642,6 +698,8 @@ export interface AgentRow extends PositionColumns {
   hibernated_by: string | null;
   /** The zone whose fold paused it (`zone.fold`), while it stays paused: what unfolding and waking that zone wakes. */
   hibernated_fold: string | null;
+  /** What is left of its worktree since the daemon cleaned it up (`CleanedUpRecord`), as JSON, or null. */
+  cleaned_up: string | null;
   /** When it said its work is finished (`Agent.workFinishedAt`), or null. */
   work_finished_at: string | null;
   spawned_by: string | null;
@@ -726,9 +784,15 @@ export interface SpawnUsed {
   template: string | null;
   crewReview?: { round: number; previous: string | null };
   /**
-   * For a reviewer of a base branch an orchestrator started: the commit (the repo's HEAD, when it was asked) whose
-   * project config its checkout gets in place of the branch's, so it never runs under settings the branch chose.
-   * Refused for any other start.
+   * Its start is to be checked as one an agent asks for: never under project config its base branch chose. Set where the
+   * base branch was named on the board's own command, by whoever; an agent's starts are checked without it.
+   */
+  repoConfig?: boolean;
+  /**
+   * For a reviewer whose start is checked so: the commit (the repo's HEAD, when it was asked) whose project config its
+   * checkout gets in place of the branch's. The spawn sets it itself, and refuses it for any other start.
    */
   configFrom?: string;
+  /** The session id it is to have, where the daemon chose one (`startingAs`); else it gets a new one. */
+  sessionId?: string;
 }

@@ -35,6 +35,7 @@ import {
   renameAgent,
   pinAgentExpanded,
   huddleWatches,
+  keptReviews,
   newAgentsOn,
   giveAgentRole,
   continueAgent,
@@ -65,6 +66,7 @@ import {
   flagOwn,
   alertLine,
   alertUser,
+  changeSubscriptions,
   restOwn,
   openOwnPullRequest,
   showDoc,
@@ -147,6 +149,8 @@ import {
   MAX_ALERT_LENGTH,
   MAX_PRESS_REPLY,
   ALERT_INTERVAL_MS,
+  BOARD_EVENT_KINDS,
+  BOARD_EVENT_WORDS,
   MAX_REST_LENGTH,
   MAX_FIGURE_VALUE,
   MAX_PAGE_BLOCKS,
@@ -233,9 +237,10 @@ REFS
 COMMANDS
   \`agent-board help <command>\` (or \`<command> --help\`) prints one; read commands take --json.
   Read the board     identify tree boards zones agents (ls) shells edges show usage models
-                     activity
+                     activity reviews
   Say and show       status needs-you alert rest handoff open-pr doc record pin unpin page
                      review
+  Be woken           subscribe unsubscribe
   Work with others   steps remind queue whiteboard schedule intake
   Lead agents        new send wait watch read interrupt effort rename expand watches
                      new-agents-on role continue restart pause wake close orchestrate prefab
@@ -275,6 +280,12 @@ COMMANDS
   alert [--] <line> [--link <url>]
                         Tell the user something is done: a banner and their inbox's Done
                         list, asking nothing. See \`alert --help\`.
+  subscribe [<kind>… | all]
+                        Be woken by a message when a board event of a kind fires: a pull request
+                        approved or green, a review finished, the test slot free, a crew member
+                        done or stuck. No kind lists them. See \`subscribe --help\`.
+  unsubscribe [<kind>… | all]
+                        Stop those events waking you; all of them without a kind.
   rest [--] <line>      Say you are done for now, waiting on someone else with nothing to do:
                         the board pauses you as your turn ends, and a message wakes you.
                         See \`rest --help\`.
@@ -308,6 +319,8 @@ COMMANDS
                         Write your page, the shelf your sidebar opens on, from blocks:
                         a heading, figures, a checklist, a callout, links, a note (agents
                         only). See \`page --help\`.
+  reviews <ref|#pr|branch> [--round <n>]
+                        The reviews the board kept of a pull request, by round, and the last one whole.
   review --file <path|-> [--pr <ref>] | review --clear [--pr <ref>]
                         Write your review page of a pull request: a verdict, and tabs of
                         findings, code, files, a draft and more, with buttons (agents
@@ -366,9 +379,10 @@ ORCHESTRATING
   expand <ref> --pin | --unpin
                         Pin an agent's tile expanded: it stays open where it is, at its size,
                         and nothing collapses or moves it. --unpin frees it again.
-  watches <ref> [<kind>=<mode>...] [--every <minutes>]
+  watches <ref> [<kind>=<mode>...] [next-round=on|off] [--every <minutes>]
                         Show or change what a huddle watches on its pull request: reviews,
-                        approvals, merge, checks; each off, tile, chat or both.
+                        approvals, merge, checks; each off, tile, chat or both. next-round=off
+                        stops a push starting its next review round.
   new-agents-on <ref> [huddle|board]
                         Show or set where a huddle's starts go: inside it, or on the main board.
   role <ref> <role> [--send-template] | --clear
@@ -608,7 +622,8 @@ don't carry the plan out before. After changes are asked for, or to revise it so
 revised plan and run it again: the new version takes the old one's place. To hold your turn for the
 decision instead, use the MCP tool \`show_doc\` with plan.
 
-  --title <text>   What it is, in a line; else its first heading (or page title).
+  --title <text>   What it is, in a line; else its first heading (or page title), or its file name
+                   if it is outside your worktree.
   --board          Also put it on the board, beside your tile, if the user puts docs there.
   --plan           It is your plan to decide on, not a document: returns at once, the decision
                    arrives at your prompt later.
@@ -786,7 +801,9 @@ with buttons on the tab foot. It is yours alone: no other agent writes it, and y
 else's. Writing it again replaces the whole page, and what the last one said (its verdict, its
 findings by severity, when) goes into the rounds block. Nothing is posted to GitHub: a draft
 block shows what you would post, and posting stays yours to do. A review page is not your review
-doc, nor the review rounds the board runs between agents.
+doc, nor the review rounds the board runs between agents. The board keeps the pull request's head
+commit with the page as you write it, and tells the user when the pull request has moved on since:
+write it again once you have read the new commits.
 
 --pr names the pull request: owner/repo#n, its URL, or #n of one you recorded. Left out, it is
 the "pr" in the file, or else the one pull request you have. \`agent-board review --clear\` drops
@@ -909,6 +926,28 @@ For a question with answers to pick from, use the MCP tool \`ask\`, which waits 
   --clear          Drop your flag: you no longer need a look.
   --json           Print the agent as JSON.`,
   },
+  subscribe: {
+    usage: 'agent-board subscribe [<kind>… | all]',
+    text: `The board wakes you with a short message when an event of a kind you name fires, so you need no
+clock to look for it. Without a kind, lists them and which are on. Nobody is subscribed until they ask.
+
+${BOARD_EVENT_KINDS.map((kind) => `  ${kind.padEnd(16)} ${BOARD_EVENT_WORDS[kind]}`).join('\n')}
+
+Events that fire together come as one message, and one that fires while you work waits for your turn
+to end. A paused agent is woken. Events wait while your board is paused, and a paused agent's while
+the plan's usage is past the hold in Settings. None is lost, by a restart of the app either. What was
+already so as you subscribed is not told. With crew-done or crew-stuck on, your crew's finishes and
+flags come this way in place of the usual line, never twice.
+
+  --json           Print the kinds that are on as JSON.`,
+  },
+  unsubscribe: {
+    usage: 'agent-board unsubscribe [<kind>… | all]',
+    text: `Stops events of the kinds you name waking you, or of every kind without one. One that fired before
+is still told. See \`agent-board subscribe --help\` for the kinds.
+
+  --json           Print the kinds that are still on as JSON.`,
+  },
   rest: {
     usage: 'agent-board rest [--] <line>',
     text: `Says you are done for now, waiting on someone else for longer than a few minutes with nothing
@@ -929,9 +968,11 @@ message waits at your prompt. With resting off in Settings, it only sets your ti
     text: `Serves the board as MCP tools on stdio, the same tools the app serves its Claude agents over HTTP.
 Every session gets these:
   whoami, board, boards, usage, connections, handoff, ask, show_doc, set_status, rest, needs_you, alert,
+  subscribe, unsubscribe,
   open_pr, record_pr, record_doc, pin, unpin, steps_new, steps_read, steps_update, queue_new,
   queue_read, queue_update, whiteboard_new, whiteboard_read, whiteboard_update, remind,
-  remind_read, remind_update, set_page, set_review, review_reply, clock_add, clock_set,
+  remind_read, remind_update, set_page, set_review, review_reply, reviews_read, clock_add,
+  clock_set,
   save_clock_template, list_clock_templates and remove_clock_template.
 An agent's own live session, and a shell on the board (acting for the user), get the ones that
 lead other agents and lay out the board too (\`agent-board help orchestrate\`):
@@ -1072,7 +1113,7 @@ cat > "\${TMPDIR:-/tmp}/inbox.json" <<'END'
         },
         "next": { "yes": "look", "no": "drop" }
       },
-      { "id": "look", "kind": "outcome", "name": "Your OK", "outcome": "hold", "config": {} },
+      { "id": "look", "kind": "outcome", "name": "Your approval", "outcome": "hold", "config": {} },
       { "id": "drop", "kind": "outcome", "name": "Not a bug", "outcome": "drop", "config": {} }
     ]
   }
@@ -1101,14 +1142,15 @@ each; start one with a step's or source's id in brackets, \`[triage] …\`, when
 one). New, it is a draft on the flow board (--board, if there are several; made if there is
 none), with the instruction check first and All agents in front of each huddle outcome that has no limit: it
 runs nothing and takes no items until the user keeps it. With
---flow, a draft takes the file as its next version; a live flow only the user changes, so
+--flow, a draft of your own takes the file as its next version; another agent's is refused:
+message its drafter, or draft your own. A live flow only the user changes, so
 yours waits for them as a proposal, with what it would do to the flow's last 50 items, and
 --why says why. \`set\` changes one step or source the same way: --node gives it as JSON or a
 file (added, or in place of the one with its id), --remove-node takes one out. \`test-fire\`
 runs an item that came in (any flow's), or a sample file of title, body and from (all three),
 link and fields, through a flow with nothing done.
 
-A source: { "id", "kind": "webhook"|"github"|"linear"|"slack"|"incidentio"|"prChangesRequested"|"prNewPush", "name", "next": <step id>, "config": {} }
+A source: { "id", "kind": "webhook"|"github"|"linear"|"slack"|"incidentio"|"prChangesRequested"|"prNewPush"|"clock", "name", "next": <step id>, "config": {} }
 A webhook's config may be empty: it reads title, body, from and link from the JSON it is sent, or
 "fields" says where each is ({ "title": "$.alert.name" }). The user gets its address and secret
 in the app. github's: "repos" (["owner/name"], needed), "labels", and "pulls": true for pull
@@ -1120,9 +1162,12 @@ with one of your agents, for the agent working on it; prNewPush, of each new pus
 reviewed, yours too, for the agent that reviewed it. Their config: "repos", the repos (owner/name)
 to keep to, all without. Each item's fields name the pull request, the review or commits, and the
 agent it is for.
+clock makes an item each time it fires. Its config: "cron" (five fields, needed: "0 9 * * 1-5" is
+weekdays at 09:00), "tz" (as "Europe/London"; the machine's without) and "title", the items' title
+(the source's name without). A time missed while the app was closed fires once at the next start.
 A step that decides: { "id", "kind": "rule"|"router"|"function"|"quickAgent", "name", "config", "next": { "<answer>": "<step id>" } }
 A limit: { "id", "kind": "limit", "name", "config", "next": <step id> }
-An outcome: { "id", "kind": "outcome", "name", "outcome": "huddle"|"queue"|"agent"|"hold"|"drop", "config" }
+An outcome: { "id", "kind": "outcome", "name", "outcome": "huddle"|"queue"|"agent"|"message"|"hold"|"drop", "config" }
 
 A rule's config: { "answers": [{ "answer", "when": <test> }], "otherwise": <answer> }: the first
 answer whose test holds. A test is { "field", "test", "value", "not" }, or { "all": [tests] } or
@@ -1158,7 +1203,13 @@ A huddle outcome's config: "zoneId", the zone it starts in, on any board, by its
 outcome's: "zoneId", and "queue", a queue in that zone by id, ref (item:…) or title.
 An agent outcome's: "agentId", the agent it sends each item to, as a message: its ref (agent:…) or a name only it
 has, kept as its session; or "itemAgent": true, the agent the item's fields name (only a pull
-request source's items name one). Saving refuses a zone, queue or agent that is not there. An item whose destination is gone since, or names none, is stuck where
+request source's items name one).
+A message outcome's: "to", the agent behind the item's pull request: prAuthorAgent, which wrote it
+(from a prChangesRequested source), or prReviewerAgent, which reviewed it (from a prNewPush one);
+and "ifGone", when that agent was removed: start (by default), a new one in its huddle, or hold.
+With no huddle left either, the item waits for the user's approval. A limit in front of it holds the slot
+until the turn that took the message ends (or, with huddleClosed, until the agent is removed).
+Saving refuses a zone, queue or agent that is not there. An item whose destination is gone since, or names none, is stuck where
 it waits, saying why, until the flow is saved with a new one: never dropped.
 
   --board <ref>      With \`ls\`, one flow board's flows; with \`draft\`, the one a new draft goes on.
@@ -1378,8 +1429,20 @@ starting with [agent-board] is refused. Each rename is in the activity log.
                    What it is for, in up to 80 characters; "" clears it.
   --json           Print the agent as JSON.`,
   },
+  reviews: {
+    usage: 'agent-board reviews <ref|#pr|branch> [--round <n>] [--json]',
+    text: `The reviews the board kept of a pull request, by round: each one's verdict, the commit it
+covered and who wrote it, then the last review whole. A reviewer's review is kept as its turn
+ends, and stays when the reviewer is closed or removed.
+
+Name an agent (its own branch, or the one it reviews; \`me\` is you), a pull request as #214 or
+owner/repo#214, or a branch.
+
+  --round <n>   Print that round's review instead of the last.
+  --json        Print the rounds as JSON, each with its review.`,
+  },
   watches: {
-    usage: 'agent-board watches <ref> [<kind>=<mode>...] [--every 2|5|15] [--json]',
+    usage: 'agent-board watches <ref> [<kind>=<mode>...] [next-round=on|off] [--every 2|5|15] [--json]',
     text: `Shows a huddle's watches on its pull request, or changes them, as its tile's Watches menu
 does. <ref> is the huddle's chat or one of its helpers; \`me\` is your own huddle. Each watch
 reads the pull request with the user's own \`gh\` sign-in, and only reads: none approves or merges.
@@ -1394,6 +1457,9 @@ message) or both. None is on until you turn it on. The pull request is read ever
 while one is on, and once straight after the huddle pushes; it stops once merged or closed.
 
   reviews=both approvals=tile   Turns those on, leaving the others as they are.
+  next-round=on|off             Whether a push after a review that asked for changes starts the
+                                next review round, waking its reviewer or starting a new one. On
+                                unless turned off here or in Settings.
   --every <minutes>             How often to read it: 2, 5 or 15.
   --json                        Print the huddle's chat as JSON, with its watches.`,
   },
@@ -2389,7 +2455,7 @@ export const HELP_TOPICS: Record<string, string> = {
 export const TOOL_COMMANDS: Record<string, string> = {
   whoami: 'identify', board: 'tree', set_status: 'status', needs_you: 'needs-you', open_pr: 'open-pr', show_doc: 'doc',
   record_pr: 'record', record_doc: 'record', set_page: 'page', set_review: 'review', review_reply: 'review', new_agent: 'new', set_effort: 'effort',
-  pin_expanded: 'expand', huddle_watches: 'watches', new_agents_on: 'new-agents-on', give_role: 'role', continue_on_credits: 'continue',
+  pin_expanded: 'expand', huddle_watches: 'watches', reviews_read: 'reviews', new_agents_on: 'new-agents-on', give_role: 'role', continue_on_credits: 'continue',
   ask_to_remove: 'close', handover: 'orchestrate', connections: 'edges', add_edge: 'edge', list_edges: 'edges', remove_edge: 'edge',
   map: 'zone', zone_screenshot: 'zone', zone_layout: 'zone', add_note: 'note', edit_note: 'note', remove_note: 'note',
   delete_item: 'delete', pass_note: 'note', add_shape: 'shape', edit_shape: 'shape', remove_shape: 'shape',
@@ -2527,14 +2593,21 @@ export async function runBoardCommand(
 /** `watches`' `<kind>=<mode>` words and `--every`, as `orchestrator.setWatches` takes them; none of either only shows them. */
 function huddleWatchChange(words: string[], every: string | undefined): HuddleWatchChange {
   const watches: Partial<Record<HuddleWatchKind, HuddleWatchMode>> = {};
+  let nextRound: boolean | undefined;
   for (const word of words) {
     const [kind, mode, ...rest] = word.split('=');
+    if (kind === 'next-round') {
+      if (word !== 'next-round=on' && word !== 'next-round=off') throw new UsageError(`next-round is on or off, not ${JSON.stringify(word)}`);
+      nextRound = word === 'next-round=on';
+      continue;
+    }
     if (!(HUDDLE_WATCH_KINDS as readonly string[]).includes(kind!) || !(HUDDLE_WATCH_MODES as readonly string[]).includes(mode ?? '') || rest.length > 0) {
       throw new UsageError(`${JSON.stringify(word)} is not a watch: give <kind>=<mode>, the kind one of ${HUDDLE_WATCH_KINDS.join(', ')}, the mode one of ${HUDDLE_WATCH_MODES.join(', ')}`);
     }
     watches[kind as HuddleWatchKind] = mode as HuddleWatchMode;
   }
-  const change: HuddleWatchChange = words.length > 0 ? { watches } : {};
+  const change: HuddleWatchChange = Object.keys(watches).length > 0 ? { watches } : {};
+  if (nextRound !== undefined) change.nextRound = nextRound;
   if (every !== undefined) {
     const minutes = Number(every);
     if (!(HUDDLE_WATCH_EVERY_MINUTES as readonly number[]).includes(minutes)) throw new UsageError(`--every takes ${HUDDLE_WATCH_EVERY_MINUTES.join(', ')} (minutes), not ${JSON.stringify(every)}`);
@@ -2563,6 +2636,7 @@ const WAIT_TIMED_OUT = 3;
 
 const OPTIONS = {
   json: { type: 'boolean' },
+  round: { type: 'string' },
   progress: { type: 'string' },
   pose: { type: 'string' },
   face: { type: 'string' },
@@ -2731,6 +2805,8 @@ export const COMMAND_OPTIONS: Record<string, readonly Option[]> = {
   review: ['file', 'pr', 'clear', 'link', 'failed'],
   'needs-you': ['via', 'run', 'clear'],
   alert: ['link'],
+  subscribe: [],
+  unsubscribe: [],
   rest: [],
   doc: ['title', 'board', 'plan'],
   new: ['solo', 'on-board', 'zone', 'board', 'name', 'harness', 'model', 'effort', 'role', 'no-template', 'repo', 'branch', 'base', 'edges', 'issue', 'file', 'prefab', 'chat', 'description', 'env', 'settings'],
@@ -2769,6 +2845,7 @@ export const COMMAND_OPTIONS: Record<string, readonly Option[]> = {
   queue: ['all', 'kind', 'front', 'link', 'file', 'for-user', 'most', 'body', 'result', 'done'],
   whiteboard: ['all', 'on-board', 'item', 'from', 'seen', 'before', 'file'],
   watches: ['every'],
+  reviews: ['round'],
   'new-agents-on': [],
   rename: ['description'],
 };
@@ -3009,6 +3086,14 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
         return values.json ? JSON.stringify(rested.json, null, 2) : rested.text;
       };
     }
+    case 'subscribe':
+    case 'unsubscribe': {
+      const kinds = positionals.length === 0 ? undefined : positionals.includes('all') ? BOARD_EVENT_KINDS : positionals;
+      return async (session) => {
+        const changed = await changeSubscriptions(session, command, kinds);
+        return values.json ? JSON.stringify(changed.json, null, 2) : changed.text;
+      };
+    }
     case 'needs-you': {
       const reason = positionals.join(' ');
       if (values.clear === true) {
@@ -3168,6 +3253,12 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       }
       const [ref, name] = positionals as [string, string | undefined];
       return async (session) => print(await renameAgent(session, ref, { name, description: values.description as string | undefined }));
+    }
+    case 'reviews': {
+      if (positionals.length !== 1) throw new UsageError('give an agent, a pull request or a branch: agent-board reviews <ref|#pr|branch> [--round <n>]');
+      const round = values.round === undefined ? undefined : Number(values.round);
+      if (round !== undefined && (!Number.isInteger(round) || round < 1)) throw new UsageError(`--round takes a round's number, not ${JSON.stringify(values.round)}`);
+      return async (session) => print(await keptReviews(session, positionals[0]!, round));
     }
     case 'watches': {
       if (positionals.length === 0) throw new UsageError('give a huddle: agent-board watches <ref> [<kind>=<mode>...] [--every <minutes>]');

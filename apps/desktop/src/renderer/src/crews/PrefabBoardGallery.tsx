@@ -40,13 +40,13 @@ const reviewed = (builder: string, reviewers: string[]): PrefabLine[] => [
 ];
 
 /**
- * A designer and a design reviewer round one loop gate, your OK, then a builder and two reviewers round another, which
+ * A designer and a design reviewer round one loop gate, your approval, then a builder and two reviewers round another, which
  * waits 30 minutes for a late word, and Ready: the graph the canvas is first drawn with.
  */
 const DESIGN_BUILD_REVIEW = crew({
   name: 'Design, build, review',
   icon: 'palette',
-  purpose: 'A designer until the design is done, your OK, then a builder until both reviews approve',
+  purpose: 'A designer until the design is done, your approval, then a builder until both reviews approve',
   roundLimit: 5,
   members: [
     member({ id: 'designer', role: 'designer', name: 'designer', brief: 'Sketches two options before it picks one.', works: 'crew', starts: 'prompt' }),

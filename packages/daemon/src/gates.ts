@@ -11,6 +11,7 @@ import { stopGroup } from './flow-conditions.ts';
 import { applyGateEvent, finishGateSteps, lineStep, parseGateLine } from './gate-output.ts';
 import { failurePaste, gateCommandArgv, noGateCommand, noRepoWhy, shortCommit, type GateRun } from './gate-rules.ts';
 import { runGit } from './git.ts';
+import { STOP_AT_REPOS, unsavedReposInside } from './repos-inside.ts';
 import { invalidParams, optionalStringParam, paramsObject, stringParam } from './params.ts';
 import { lineSplitter, type Agent, type DaemonEvent, type DaemonMethods, type GateLog, type GateStatus } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
@@ -46,6 +47,8 @@ export interface WorktreeState {
   branch: string | null;
   /** How many files are uncommitted, its `.agent-board/` notes aside. */
   uncommitted: number;
+  /** What `uncommitted` counts that a list of its files wouldn't show, in words: a repo inside it with changes, or that can't be read. */
+  uncommittedWhy?: string;
 }
 
 export interface GateHost {
@@ -83,7 +86,7 @@ interface RunLog {
 }
 
 function runLog(path: string, log: (message: string) => void): RunLog {
-  const stream = createWriteStream(path, { flags: 'a' });
+  const stream = createWriteStream(path, { flags: 'a', mode: 0o600 });
   let written = 0;
   let full = false;
   let failed = false;
@@ -182,13 +185,20 @@ export function createGateHost(options: GateHostOptions): GateHost {
       runGit(agent.worktree, ['rev-parse', '--verify', '--quiet', 'HEAD']),
       runGit(agent.worktree, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
       // Not the agent's own notes, such as its handover, which are the user's to commit or not.
-      runGit(agent.worktree, ['status', '--porcelain', '--', '.', ':(exclude).agent-board'], undefined, {}, { repoFiltersOff: true }),
+      runGit(agent.worktree, ['status', '--porcelain', STOP_AT_REPOS, '--', '.', ':(exclude).agent-board'], undefined, {}, { repoFiltersOff: true }),
     ]);
-    return {
-      head: head.ok ? head.stdout : null,
-      branch: branch.ok ? branch.stdout : null,
-      uncommitted: status.stdout === '' ? 0 : status.stdout.split('\n').length,
-    };
+    const state = { head: head.ok ? head.stdout : null, branch: branch.ok ? branch.stdout : null };
+    // No repo, or one with no commit yet, whose status git still reads.
+    if (!status.ok && !head.ok) return { ...state, uncommitted: 0 };
+    // Never taken as clean when git can't say.
+    const unread = (message: string) => [`git could not check it for changes: ${message}`];
+    const why = await unsavedReposInside(agent.worktree).then(
+      (inside) => inside.map((repo) => `the repo inside it at ${repo.path} ${repo.why}`),
+      (error: Error) => unread(error.message),
+    );
+    if (!status.ok && why.length === 0) why.push(...unread(status.stderr));
+    const files = status.stdout === '' ? 0 : status.stdout.split('\n').length;
+    return { ...state, uncommitted: files + why.length, ...(why.length > 0 ? { uncommittedWhy: why.join('; ') } : {}) };
   }
 
   /** A file a `log=` may name: anywhere but the gate's own logs, which it would copy into themselves. */
@@ -248,7 +258,7 @@ export function createGateHost(options: GateHostOptions): GateHost {
     let run: GateRun = { sessionId, command, commit: head, dirty: uncommitted > 0, startedAt: new Date().toISOString(), endedAt: null, status: 'running', exitCode: null, steps: [] };
     // A run on the same commit replaces the one before it, logs and all.
     rmSync(runDir(run), { recursive: true, force: true });
-    mkdirSync(join(runDir(run), 'steps'), { recursive: true });
+    mkdirSync(join(runDir(run), 'steps'), { recursive: true, mode: 0o700 });
     const env: Record<string, string> = { ...childEnv(options.env), AGENT_BOARD_GATE: '1' };
     delete env.GIT_DIR;
     delete env.GIT_WORK_TREE;
@@ -425,8 +435,8 @@ export function createGateHost(options: GateHostOptions): GateHost {
         'gate.list': () => [...runs.values()],
         'gate.status': async (params): Promise<GateStatus> => {
           const sessionId = stringParam(paramsObject(params), 'sessionId');
-          const state = await worktreeState(sessionId);
-          return { run: runs.get(sessionId) ?? null, command: options.command(sessionId).command, ...state };
+          const { head, branch, uncommitted } = await worktreeState(sessionId);
+          return { run: runs.get(sessionId) ?? null, command: options.command(sessionId).command, head, branch, uncommitted };
         },
         'gate.run': (params) => start(stringParam(paramsObject(params), 'sessionId')),
         'gate.stop': (params) => {

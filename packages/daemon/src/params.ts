@@ -104,6 +104,13 @@ export function optionalBooleanParam(params: Record<string, unknown>, name: stri
   return value;
 }
 
+/** A list of strings, if given. */
+export function optionalStringsParam(params: Record<string, unknown>, name: string): string[] | undefined {
+  const value = params[name];
+  if (value !== undefined && !(Array.isArray(value) && value.every((each) => typeof each === 'string'))) throw invalidParams(`${name} must be a list of strings`);
+  return value;
+}
+
 /** A whole number from 0, if given. */
 export function optionalCountParam(params: Record<string, unknown>, name: string): number | undefined {
   const value = params[name];

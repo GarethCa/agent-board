@@ -1,7 +1,9 @@
 import { isAbsolute, join, relative } from 'node:path';
 import { existsSync } from 'node:fs';
+import { accountId } from './accounts.ts';
 import { createAgentPageStore } from './agent-page.ts';
 import { createReviewPageStore } from './review-page.ts';
+import { cleanedUpOf, keptCopyOf } from './worktree-cleanup.ts';
 import { createAgentRecordStore, guessedDocOf, recordHandlers } from './agent-records.ts';
 import { runGit } from './git.ts';
 import { stateAfterExit } from './claude-state.ts';
@@ -104,6 +106,7 @@ import { createSubagentStore, subagentsAfterExit } from './subagents.ts';
 import { oneLine, submitsDraft } from './terminal-input.ts';
 import { flagLeadOf, isHuddleChatKind } from './huddles.ts';
 import { huddleWatchOf } from './huddle-watches.ts';
+import { createReviewRoundsReader } from './kept-reviews.ts';
 import { isWorking, statusAfterTurn } from './turn-status.ts';
 import { AGENT_POSES, CHARACTER_EXPIRY_MS, characterLive, isRestingPose, type AgentFace, type AgentPose, type AgentProp, type CharacterSet } from './character.ts';
 import { stateClock } from './state-since.ts';
@@ -351,6 +354,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
   /** Cancels the timer that redraws a working pose's tile as it lapses (`CHARACTER_EXPIRY_MS`), one per agent. */
   const characterLapses = new Map<string, () => void>();
   const updateHarnessSession = db.prepare('UPDATE agents SET harness_session_id = ? WHERE session_id = ?');
+  const selectCleanedUp = db.prepare('SELECT session_id, cleaned_up FROM agents WHERE cleaned_up IS NOT NULL');
   const selectConversations = db.prepare(
     'SELECT harness_session_id, transcript_path, ended_at FROM agent_conversations WHERE session_id = ? ORDER BY id',
   );
@@ -954,13 +958,26 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     },
   });
   const backgroundCommands = createBackgroundCommands({
-    atPrompt: () =>
+    turnOver: () =>
       (selectAll.all() as unknown as AgentRow[])
-        .filter((row) => hookStates.isAtPrompt(row) && !hookStates.isStarting(row.session_id))
+        .filter((row) => hookStates.isTurnOver(row) && !hookStates.isStarting(row.session_id))
         .map((row) => ({ sessionId: row.session_id, harness: row.harness })),
     pidOf: (sessionId) => sessions.list().find((session) => session.id === sessionId && session.endedAt === null)?.pid,
-    changed: (sessionId) => announce(sessionId),
-    ended: (sessionId, run) => stuckWatch.runEnded(sessionId, run),
+    changed(sessionId) {
+      announce(sessionId);
+      // Its last command ended, and no turn follows that would have its board's pause try again: Codex takes none up, and
+      // nor does a turn that failed. Claude at its prompt, even after a question, takes it up in a turn a pause would cut off.
+      const row = getRow(sessionId);
+      if (row === undefined || backgroundCommands.of(sessionId).length > 0) return;
+      if (row.harness === 'codex' || hookStates.isFailedAtPrompt(row)) options.onCommandsEnded?.(sessionId);
+    },
+    // Only shown: what waits on an agent's commands (its board's pause, its removal) goes by `changed`.
+    shellsChanged: (sessionId) => announce(sessionId),
+    // One whose turn failed shows that already: what it hasn't picked up is no news.
+    ended(sessionId, run) {
+      const row = getRow(sessionId);
+      if (row !== undefined && hookStates.isAtPrompt(row)) stuckWatch.runEnded(sessionId, run);
+    },
     readable: (sessionId) => options.onProcessesReadable?.(sessionId),
     pollMs: options.backgroundPollMs,
     log: options.log,
@@ -999,6 +1016,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
    * wakes them, types at them or restarts them until it is done, so it never ends up a wake in their old conversation.
    */
   const wakingFresh = new Set<string>();
+  /** Agents a restart is stopping mid-turn, to carry that turn on, each with 1 if it was asking for a permission, else 0. */
+  const cuttingOff = new Map<string, number>();
   /** Refuses what would start or restart the agent while a fresh start of it is under way. */
   const refuseWhileFresh = (sessionId: string, name: string) => {
     if (wakingFresh.has(sessionId)) throw invalidParams(`${name} is being started fresh`, 'it is being started fresh');
@@ -1028,7 +1047,11 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     draftHeldFor: hookStates.draftHeldFor,
     userQueued: hookStates.isUserQueued,
     announce: (sessionId) => announce(sessionId),
-    undelivered: (sessionId, what, text, reason, from) => keepUndelivered(sessionId, what, text, reason, from),
+    undelivered: (sessionId, what, text, reason, from) => {
+      keepUndelivered(sessionId, what, text, reason, from);
+      options.onMessageHandedBack?.(sessionId);
+    },
+    takenBefore: (sessionId) => options.onTurnGone?.(sessionId),
     promptsFromNow(sessionId) {
       const row = getRow(sessionId);
       const path = row?.transcript_path ?? null;
@@ -1106,6 +1129,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     hookStates.interrupted(sessionId);
     deliveries.turnEnded(sessionId, false);
     restingAfterTurn.delete(sessionId);
+    backgroundCommands.turnEnded(sessionId);
     options.onTurnCut?.(sessionId, 'its turn was interrupted');
     save(getRow(sessionId)!, 'idle', subagentsAfterExit(subagents.of(sessionId), 'idle', new Date()), true);
   };
@@ -1209,9 +1233,11 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     transcripts,
     // What is kept of an agent's start goes with its run, and with it.
     hookStates: {
-      relaunched(sessionId) {
+      relaunched(sessionId, prompted) {
         startupLines.forget(sessionId);
         hookStates.relaunched(sessionId);
+        // A clock's agent sent a prompt as it is started again shows starting, not scheduled, until its turn.
+        if (prompted && options.schedules.forAgent(sessionId)?.enabled === true) hookStates.relaunchPromptQueued(sessionId);
       },
       deleted(sessionId) {
         quietTurns.stopped(sessionId);
@@ -1256,6 +1282,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
   const selectRemovedLead = db.prepare(
     'SELECT session_id, name FROM removed_orchestrators r WHERE session_id = ? AND EXISTS (SELECT 1 FROM agents WHERE orphaned_from = r.session_id)',
   );
+  const reviewRoundsOf = createReviewRoundsReader(db);
   const selectRemovedLeadName = db.prepare('SELECT name FROM removed_orchestrators WHERE session_id = ?');
   const deleteRemovedLead = db.prepare('DELETE FROM removed_orchestrators WHERE session_id = ?');
 
@@ -1324,20 +1351,25 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
             : row.state;
     // Its call waits on the user mid-turn, whatever its hooks say, but for a permission prompt of a subagent's.
     const state = live && waitsOnUser({ ask, removeAsk, plan }) && hooked !== 'needs-permission' ? 'waiting' : hooked;
+    // A clock's agent being ended to start in a new conversation: its old session no longer says what it is doing.
+    // Never a reviewer, whose wake reads its state.
+    const startingFresh = wakingFresh.has(row.session_id) && schedule?.enabled === true && row.review_of === null;
     // Its first prompt is queued and its session has sent no hook: the turn hasn't begun, which is not idle.
-    const starting = live && state === 'idle' && hookStates.isStarting(row.session_id);
-    // At its prompt, asking nothing, with a command it left running: its work goes on, and it doesn't wait for you.
-    const commands = live && !starting && state === hooked && hookStates.isAtPrompt(row) ? backgroundCommands.of(row.session_id) : [];
-    const started = starting ? 'starting' : commands.length > 0 ? 'on-command' : state;
+    const starting = startingFresh || (live && (state === 'idle' || state === 'scheduled') && hookStates.isStarting(row.session_id));
+    const commands = live && !starting && state === hooked && hookStates.isTurnOver(row) ? backgroundCommands.of(row.session_id) : [];
+    // At its prompt, asking nothing, with a command it left running: its work goes on, and it doesn't wait for you. One
+    // that asks, or whose turn failed or hit its limit, still shows that, its commands beside it.
+    const started = starting ? 'starting' : commands.length > 0 && hookStates.isAtPrompt(row) ? 'on-command' : state;
     // One the board stopped as it started (its notice says why) didn't fail to start.
     const startup =
       started === 'starting' || (!live && hookStates.startFailed(row.session_id) && row.notice === null)
-        ? { output: startupLines.get(row.session_id), failed: !live }
+        ? { output: startingFresh ? null : startupLines.get(row.session_id), failed: !live && !startingFresh }
         : null;
     const shownState =
       deliveries.isHandingOff(row.session_id) && state !== 'waiting' && state !== 'needs-permission' && permissions.prompts(row.session_id).length === 0
         ? 'handing-off'
         : started;
+    const cleanedUp = cleanedUpOf(row.cleaned_up);
     return {
       sessionId: row.session_id,
       boardId: row.board_id,
@@ -1345,6 +1377,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       position: tilePosition(row),
       repoRoot: row.repo_root,
       harness: row.harness,
+      account: accountId(row.harness, row.account),
       model: row.model,
       effort: row.effort,
       launchSettings: launchSettingNames(row.launch_settings),
@@ -1409,9 +1442,11 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       clickableLinks: spawns.hyperlinked(row.session_id) ?? null,
       subagents: [...subagents.of(row.session_id)],
       commands: [...commands],
-      pullRequests: [...options.pullRequests(row.session_id)],
-      pushedPullRequests: [...options.pushedPullRequests(row.session_id)],
-      recordedPullRequests: [...(options.recordedPullRequests?.(row.session_id) ?? [])],
+      shells: live && row.harness === 'claude' ? backgroundCommands.shells(row.session_id) : [],
+      ...(cleanedUp === undefined ? {} : { cleanedUp: { at: cleanedUp.at } }),
+      pullRequests: [...(cleanedUp ?? { pullRequests: options.pullRequests(row.session_id) }).pullRequests],
+      pushedPullRequests: [...(cleanedUp ?? { pushedPullRequests: options.pushedPullRequests(row.session_id) }).pushedPullRequests],
+      recordedPullRequests: [...(cleanedUp?.recordedPullRequests ?? options.recordedPullRequests?.(row.session_id) ?? [])],
       lastMessage: hookStates.lastMessage(row.session_id) ?? null,
       compactingSince: hookStates.compactingSince(row.session_id) ?? null,
       stateSince: stateTimes.since(
@@ -1430,7 +1465,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       schedule,
       reviewOf: row.review_of,
       reviewCap: row.review_cap ?? DEFAULT_REVIEW_CAP,
-      ownsWorktree: row.owns_worktree === 1,
+      // Not once it is cleaned up: whatever is at that path now, or on that branch, is not the agent's to remove.
+      ownsWorktree: row.owns_worktree === 1 && cleanedUp === undefined,
       master: row.master === 1,
       // Agents in the app's own group folders from before the column are still known by where they run.
       plainFolder: row.plain_folder === 1 || inGroupFolder(options.groupsDir, row.worktree),
@@ -1443,11 +1479,12 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       ...(row.huddle_chat === 1 ? { newAgentsOn: row.new_agents_on === 'board' ? ('board' as const) : ('huddle' as const) } : {}),
       ...(row.reports_to_starter === 1 && huddleOf(row) !== null ? { reportsToStarter: true as const } : {}),
       ...(row.huddle_chat === 1 ? { watch: huddleWatchOf(row.watches, row.watch_state) } : {}),
+      ...(row.reviews_branch === null ? reviewRoundsOf(row.repo_root, row.current_branch ?? row.branch) : {}),
       ...huddlePlaceOf(row),
       ledBy: led(row),
       records: records.of(row.session_id),
       page: pages.of(row.session_id) ?? null,
-      guessedDoc: guessedDocOf(row.worktree),
+      guessedDoc: guessedDocOf(cleanedUp?.keptIn ?? row.worktree),
       startup,
       hooksSilent: live && hookStates.hooksSilent(row.session_id),
       flag: flagOf(row),
@@ -1758,19 +1795,22 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     stopResting(sessionId);
     return get(sessionId) ?? woken;
   };
+  /** Whether a command the agent left may run that only a read of the process table tells of: its hooks named one, or it is Codex, whose hooks name none. */
+  const mayHaveCommands = (sessionId: string) => backgroundCommands.hasRecorded(sessionId) || getRow(sessionId)?.harness === 'codex';
   /**
    * Pauses the agent now, or refuses as `pause` says (`AgentHost.pause`). `looked` is false when the process table
-   * couldn't be read for it: a command on its record may still run, and a pause would end it.
+   * couldn't be read for it: a command on its record, or any of a Codex agent's, may still run, and a pause would end it.
    */
-  const pauseNow = (sessionId: string, by: string | null, why: string, fold: string | undefined, looked = true): Promise<Agent> => {
+  const pauseNow = (sessionId: string, by: string | null, why: string, fold: string | undefined, wanted: () => boolean, looked = true): Promise<Agent> => {
     const agent = requireAgent(sessionId);
     const row = getRow(sessionId)!;
     // One not up yet with no first prompt and nothing queued loses nothing: its wait for its session is all it holds.
     const notUp = deliveries.whyNotUp(sessionId);
     const holdsNothing = notUp !== undefined && firstPrompts.get(sessionId)?.prompt === undefined && deliveries.queuedUntilUp(sessionId) === 0;
     const refusal =
+      (wanted() ? undefined : 'it is no longer asked to pause') ??
       pauseRefusal(agent) ??
-      (looked || !backgroundCommands.hasRecorded(sessionId) ? undefined : "a command it left running may still run: the list of running processes couldn't be read, so try again") ??
+      (looked || !mayHaveCommands(sessionId) ? undefined : "a command it left running may still run: the list of running processes couldn't be read, so try again") ??
       (lifecycle.pausing(sessionId) === undefined ? undefined : 'it is already being paused') ??
       (deliveries.unsent(sessionId) === undefined ? undefined : 'a message typed at its prompt was never sent') ??
       (holdsNothing ? undefined : (notUp ?? (deliveries.busy(sessionId) ? 'a message is being sent to it: wait for its turn' : undefined))) ??
@@ -1851,7 +1891,26 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       return transcripts.readSubagent(row.harness, row.transcript_path, toolUseId, agentId);
     },
 
+    shellOutput(sessionId, toolUseId) {
+      const row = requireRow(sessionId);
+      return transcripts.shellOutput(sessionId, row.harness, row.transcript_path, toolUseId);
+    },
+
     isDeleting: lifecycle.isDeleting,
+    cleanUp: lifecycle.cleanUp,
+    cleanedWorktrees: lifecycle.cleanedWorktrees,
+    leftOf: lifecycle.leftOf,
+
+    keptCopy(path, sessionId) {
+      const records = (selectCleanedUp.all() as { session_id: string; cleaned_up: string }[])
+        .map((row) => ({ own: row.session_id === sessionId, ...cleanedUpOf(row.cleaned_up)! }))
+        .sort((a, b) => Number(b.own) - Number(a.own) || b.at.localeCompare(a.at));
+      for (const record of records) {
+        const kept = keptCopyOf(path, record);
+        if (kept !== undefined) return kept;
+      }
+      return undefined;
+    },
 
     // Read first: a rename with no hook after it must not hide the branch it owns from the unsaved-work check.
     async delete(sessionId, why, force, keepWorktree, keepBranch) {
@@ -1875,6 +1934,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
 
     deliver: deliveries.deliver,
     tell: deliveries.tell,
+
+    refusedForConfig: (sessionId) => lifecycle.refusedForConfig(sessionId),
 
     finalMessage: (sessionId) =>
       (selectFinalMessage.get(sessionId) as { final_message: string | null } | undefined)?.final_message ?? undefined,
@@ -1997,18 +2058,18 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
 
     stop: lifecycle.stop,
 
-    pause(sessionId, by, why, fold) {
+    pause(sessionId, by, why, fold, wanted = () => true) {
       requireAgent(sessionId);
       // Just after its turn ends, an agent shows none of the commands its hooks named until the process table is read
-      // again, and a pause would end them with its session: one with any is read first. Any other waits only for the read
-      // its turn's end started, if still under way (which finds the commands no hook names, Codex's), else is paused at
-      // once, so a message sent in the same moment is held for its wake, not typed.
-      const read = backgroundCommands.hasRecorded(sessionId) ? backgroundCommands.refresh() : backgroundCommands.underWay();
-      if (read === undefined) return pauseNow(sessionId, by, why, fold);
+      // again, and a pause would end them with its session: one with any is read first. So is a Codex agent, whose hooks
+      // name none. Any other waits only for the read its turn's end started, if still under way, else is paused at once,
+      // so a message sent in the same moment is held for its wake, not typed.
+      const read = mayHaveCommands(sessionId) ? backgroundCommands.refresh() : backgroundCommands.underWay();
+      if (read === undefined) return pauseNow(sessionId, by, why, fold, wanted);
       // A read may fail for a moment: one that would have the pause refused is made once more.
       return read
-        .then((looked) => looked || (backgroundCommands.hasRecorded(sessionId) ? backgroundCommands.refresh() : false))
-        .then((looked) => pauseNow(sessionId, by, why, fold, looked));
+        .then((looked) => looked || (mayHaveCommands(sessionId) ? backgroundCommands.refresh() : false))
+        .then((looked) => pauseNow(sessionId, by, why, fold, wanted, looked));
     },
 
     rest(sessionId, line) {
@@ -2042,6 +2103,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
 
     async wakeFresh(sessionId, why, prompt, live = false) {
       const agent = requireAgent(sessionId);
+      // One another wake has just launched is starting, not yet back at its prompt.
+      if (agent.endedAt === null && !live && agent.state === 'starting') throw invalidParams(`${agent.name} is being started`, 'it is being started');
       if (agent.endedAt === null && !live && agent.state !== 'scheduled') throw invalidParams(`${agent.name} is still running`, 'it is still running');
       refuseWhileFresh(sessionId, agent.name);
       if (lifecycle.isWaking(sessionId)) throw invalidParams(`${agent.name} is being started`, 'it is being started');
@@ -2059,6 +2122,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       if (refusal !== undefined) throw invalidParams(`${agent.name} can't be started fresh: ${refusal}`, refusal);
       // Ended between its stop and its new start: what watches it ending (its clock's run) hears it is being woken.
       wakingFresh.add(sessionId);
+      announce(sessionId);
       try {
         if (wasLive) await lifecycle.stop(sessionId, `a fresh start, for ${why}`);
         // An orchestrator keeps its crew, its clocks and its edges: its new conversation is pointed at its handover.
@@ -2068,6 +2132,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
         return await resumeNow(sessionId, why, false, { prompt: withHandover });
       } finally {
         wakingFresh.delete(sessionId);
+        // Started or not, it no longer shows starting on the strength of the ask.
+        if (getRow(sessionId) !== undefined) announce(sessionId);
       }
     },
 
@@ -2087,7 +2153,9 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
             ? `${agent.shellHarness} is running in its shell: exit it first`
             : working && !midTurn
               ? 'it is mid-turn: restart it once its turn ends'
-              : undefined;
+              : live
+                ? lifecycle.launchRefusal(sessionId)
+                : undefined;
       if (refusal !== undefined) throw invalidParams(`${agent.name} can't be restarted with new launch settings: ${refusal}`, refusal);
       const given = launchSettingsParam(launchSettings, row.harness) ?? {};
       // Each part given replaces that part; one left out is kept. `keepEnv` names kept env vars to keep under new ones.
@@ -2113,9 +2181,13 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       const keys = launchSettingKeys(next);
       options.log(`${sessionId} launch settings now ${keys === null ? 'none' : JSON.stringify(keys)}, for ${why}`);
       if (live) {
-        await lifecycle.stop(sessionId, `its restart with new launch settings, for ${why}`);
-        // Stopped mid-turn, as a daemon restart cuts a turn off: its resume tells it to carry on.
-        if (working) markCutOff.run(agent.state === 'needs-permission' ? 1 : 0, sessionId);
+        // Stopped mid-turn, as a daemon restart cuts a turn off: marked so as it exits, and its resume tells it to carry on.
+        if (working) cuttingOff.set(sessionId, agent.state === 'needs-permission' ? 1 : 0);
+        try {
+          await lifecycle.stop(sessionId, `its restart with new launch settings, for ${why}`);
+        } finally {
+          cuttingOff.delete(sessionId);
+        }
       }
       return lifecycle.resume(sessionId, why, force, fresh);
     },
@@ -2288,6 +2360,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       return announced(sessionId);
     },
 
+    flagForUser: (sessionId) => flags.get(sessionId)?.forUser === true,
+
     clearFlag(sessionId) {
       requireRow(sessionId);
       const shown = flags.get(sessionId);
@@ -2446,6 +2520,15 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
 
     waitsAtPrompt: (sessionId) => hookStates.waitsAtPrompt(sessionId),
 
+    async lookForCommands(sessionIds) {
+      if (!sessionIds.some(mayHaveCommands)) return;
+      // A read may fail for a moment: it is made once more, as for a pause.
+      if (!(await backgroundCommands.refresh())) await backgroundCommands.refresh();
+    },
+
+    commandsUnknown: (sessionId) =>
+      mayHaveCommands(sessionId) && backgroundCommands.isUnlooked(sessionId) && (backgroundCommands.hasProcessList() ? 'unread' : 'no-list'),
+
     markFinished(sessionId) {
       finishWork(sessionId, new Date().toISOString(), null);
       const agent = get(sessionId)!;
@@ -2598,6 +2681,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       const state = lifecycle.isStopping(session.id) ? 'done' : stateAfterExit(row.state, session.exitCode);
       save(row, state, subagentsAfterExit(subagents.of(session.id), state, new Date()), true);
       lifecycle.exited(session.id, session.stoppedByRestart, row.state);
+      const asking = cuttingOff.get(session.id);
+      if (asking !== undefined) markCutOff.run(asking, session.id);
     },
 
     repoZoneId(sessionId) {
@@ -2709,6 +2794,10 @@ export function agentHandlers<Context>(
     'agent.subagentTranscript': (params) => {
       const p = paramsObject(params);
       return agents.subagentTranscript(stringParam(p, 'sessionId'), stringParam(p, 'toolUseId'), optionalStringParam(p, 'agentId'));
+    },
+    'agent.shellOutput': (params) => {
+      const p = paramsObject(params);
+      return agents.shellOutput(stringParam(p, 'sessionId'), stringParam(p, 'toolUseId'));
     },
     'agent.nextName': () => ({ name: agents.nextName() }),
     'agent.answer': async (params) => {

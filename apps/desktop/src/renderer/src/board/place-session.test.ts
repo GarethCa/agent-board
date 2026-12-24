@@ -58,6 +58,8 @@ const zoneOf = (id: string, fields: Partial<Zone> = {}): Zone => ({
   codexBypassHookTrust: true,
   trustsFolder: false,
   boardMcp: true,
+  claudeAccount: 'claude',
+  codexAccount: 'codex',
   gateCommand: null,
   spacing: 'normal',
   layoutMode: 'free',

@@ -74,6 +74,30 @@ export const nodesStill = (window: Page): Promise<void> =>
   );
 
 /**
+ * Waits until `terminal`, a terminal drawn by the DOM renderer, fits its pane: the columns and rows its pane holds are
+ * those its session has and those it draws. A terminal refits a moment after its pane changes size, and its drawn rows
+ * follow later still on a slow frame, so a shot taken then has a rows box (which shots mask) of the old size. Holding
+ * still is not enough for this: the old size holds still too.
+ */
+export async function terminalFitted(terminal: Locator, sessionId: string): Promise<void> {
+  await expect(async () => {
+    const sessions = await terminal.page().evaluate(() => globalThis.window.agentBoard.sessions.list());
+    const { cols, rows } = sessions.find((session) => session.id === sessionId)!;
+    const drawn = await terminal.locator('.xterm').evaluate((xterm, cols) => {
+      // As xterm's fit addon sizes it: the pane's size, less xterm's padding and its 14 px scrollbar, in whole cells.
+      const pane = getComputedStyle(xterm.parentElement!);
+      const own = getComputedStyle(xterm);
+      const width = parseInt(pane.width) - parseInt(own.paddingLeft) - parseInt(own.paddingRight) - 14;
+      const height = parseInt(pane.height) - parseInt(own.paddingTop) - parseInt(own.paddingBottom);
+      const lines = xterm.querySelector<HTMLElement>('.xterm-rows')!.children;
+      const cellWidth = xterm.querySelector<HTMLElement>('.xterm-screen')!.offsetWidth / cols;
+      return { paneCols: Math.floor(width / cellWidth), paneRows: Math.floor(height / parseFloat((lines[0] as HTMLElement).style.height)), rows: lines.length };
+    }, cols);
+    expect(drawn, `the terminal fits its pane (its session is ${cols}×${rows})`).toEqual({ paneCols: cols, paneRows: rows, rows });
+  }).toPass({ timeout: TURN_MS });
+}
+
+/**
  * Scrolls a log to its very end and waits until it holds there: its scroll position, height and shown height unchanged
  * between two reads. A chat follows its conversation to its end, but on a slow frame a row can grow after a follow, and a
  * shot taken before the chat's next follow catches up shows the log a pixel short of its end. Scrolling again on each
@@ -168,6 +192,9 @@ export const THEMES = [
   { theme: 'dark', suffix: '-dark' },
 ] as const;
 
+/** The whole gallery starts over in 1.5 s, but in more than a step's 5 s when the app's own tests run beside these. */
+const GALLERY_MS = 20_000;
+
 /** Launches on the gallery (`#gallery`, or the page `hash`) in `theme`, a theme of `scheme`'s mode, and in `options`' design, with `env` on top. */
 export async function launchGallery(dataDir: string, theme: string, scheme: 'light' | 'dark' = theme === 'dark' ? 'dark' : 'light', options: LaunchOptions = {}, hash = '#gallery', env: Record<string, string> = {}) {
   const launched = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, ...env }, RENDER_ARGS, options);
@@ -180,7 +207,7 @@ export async function launchGallery(dataDir: string, theme: string, scheme: 'lig
     location.hash = page;
     location.reload();
   }, hash);
-  await expect(window.locator('html')).toHaveAttribute('data-theme', theme);
+  await expect(window.locator('html')).toHaveAttribute('data-theme', theme, { timeout: GALLERY_MS });
   return launched;
 }
 
@@ -306,8 +333,13 @@ export async function expectAgeWhole(tile: Locator): Promise<void> {
   expect(foot).toEqual({ whole: true, clear: true });
 }
 
-/** On hover, a glance tile's Expand and More sit in its name's row, after the name. */
+/** On hover, a glance tile's Expand and More sit in its name's row, after the name and, on a reviewer's tile, after its mark. */
 export async function expectControlsClear(tile: Locator): Promise<void> {
   const [name, controls] = await Promise.all([tile.locator('.glance-tile-name').boundingBox(), tile.getByTestId('tile-controls').boundingBox()]);
   expect(name!.x + name!.width).toBeLessThanOrEqual(controls!.x + 0.5);
+  for (const mark of await tile.getByTestId('tile-reviewer-mark').all()) {
+    await expect(mark).toBeVisible();
+    const box = await mark.boundingBox();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(controls!.x + 0.5);
+  }
 }

@@ -111,6 +111,7 @@ describe('what a board token may call', () => {
 
     expect(await agentSide.call('zone.list')).toHaveLength(1);
     expect(await agentSide.call('daemon.health')).toMatchObject({ liveSessions: 1 });
+    expect(await agentSide.call('account.list')).toHaveLength(2);
     const refused = [
       agentSide.call('session.write', { sessionId: pane, data: 'y\r' }),
       agentSide.call('agent.decidePermission', { sessionId: pane, requestId: 'r1', behavior: 'allow' }),
@@ -119,6 +120,7 @@ describe('what a board token may call', () => {
       agentSide.call('agent.stop', { sessionId: pane }),
       agentSide.call('agent.markSeen', { sessionId: pane }),
       agentSide.call('zone.configure', { id: zone.id, boardMcp: false }),
+      agentSide.call('zone.configure', { id: zone.id, claudeAccount: 'claude' }),
       agentSide.call('settings.set', { heldPayloads: 'path' }),
       agentSide.call('daemon.stop', {}),
     ];

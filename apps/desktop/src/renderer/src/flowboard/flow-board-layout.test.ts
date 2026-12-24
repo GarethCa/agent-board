@@ -4,7 +4,8 @@ import type { EdgePoint } from '@agent-board/daemon/protocol';
 import { samplePath } from '../board/connectors/geometry';
 import { crossesAny } from '../board/connectors/route';
 import type { Rect } from '../geometry';
-import { ANSWER_ROW, flowBoardLayout, inEndOf, LINE_GAP, NOTE_WIDTH, noteHeight, OPEN_FOOT, OPEN_ROW, OPEN_WIDTH, wrappedLines, type FlowBoardNode } from './flow-board-layout';
+import { FLOW_STARTERS } from './flow-starters';
+import { ANSWER_ROW, flowBoardLayout, inEndOf, labelBox, LINE_GAP, NOTE_WIDTH, noteHeight, OPEN_FOOT, OPEN_ROW, OPEN_WIDTH, wrappedLines, type FlowBoardNode } from './flow-board-layout';
 
 /** A flow with only what the layout reads filled in. */
 function flow(id: string, graph: IntakeGraph, more: Partial<IntakeFlow> = {}): IntakeFlow {
@@ -32,7 +33,7 @@ const triage: IntakeGraph = {
   nodes: [
     { id: 'bug', kind: 'rule', name: 'Is it a bug?', config: {}, next: { yes: 'fix', no: 'ask' } },
     { id: 'fix', kind: 'outcome', name: 'Fix queue', outcome: 'queue', config: { zoneId: 'zone_web', queue: 'Fixes' } },
-    { id: 'ask', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+    { id: 'ask', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
   ],
 };
 
@@ -57,6 +58,35 @@ function sharedStretch(a: string, b: string): boolean {
       return false;
     }),
   );
+}
+
+/** A flow whose rules' answers go on as `next` says, each other step an outcome with no way on. */
+function rules(next: Record<string, string[]>): IntakeGraph {
+  const steps = [...new Set([...Object.keys(next), ...Object.values(next).flat()])].sort();
+  return {
+    sources: [{ id: 'in', kind: 'webhook', name: 'Hook', next: 's0', config: {} }],
+    nodes: steps.map((id) =>
+      next[id] === undefined
+        ? { id, kind: 'outcome', name: id, outcome: 'hold', config: {} }
+        : { id, kind: 'rule', name: id, config: {}, next: Object.fromEntries(next[id].map((to, index) => [`a${index}`, to])) },
+    ),
+  };
+}
+
+/**
+ * What is wrong with a flow's lines: each two on one track, each that runs within 12 of a step it neither leaves nor
+ * reaches, and each that runs through one of its own two, or along its top or bottom edge.
+ */
+function tangles(graph: IntakeGraph, places: IntakeFlow['places'] = {}): string[] {
+  const { nodes, lines } = flowBoardLayout([flow('a', graph, { places })], '#3b5bdb').lanes[0]!;
+  return lines.flatMap((line, index) => {
+    const others = nodes.filter((node) => node.id !== line.from && node.id !== line.to);
+    // A hair inside the 12, as a line may run right on its edge.
+    const close = others.filter((node) => crossesAny(samplePath(line.path), [{ x: node.x - 11.5, y: node.y - 11.5, width: node.width + 23, height: node.height + 23 }]));
+    const shared = lines.slice(index + 1).filter((other) => sharedStretch(line.path, other.path));
+    const through = nodes.filter((node) => (node.id === line.from || node.id === line.to) && crossesAny(samplePath(line.path), [{ x: node.x + 1, y: node.y - 1, width: node.width - 2, height: node.height + 2 }]));
+    return [...shared.map((other) => `${line.id} and ${other.id} share a track`), ...through.map((node) => `${line.id} runs through ${node.id}`), ...close.map((node) => `${line.id} is close to ${node.id}`)];
+  });
 }
 
 describe('flowBoardLayout', () => {
@@ -190,7 +220,7 @@ describe('flowBoardLayout', () => {
       sources: [{ id: 'in', kind: 'webhook', name: 'Hook', next: 'sort', config: {} }],
       nodes: [
         { id: 'sort', kind: 'rule', name: 'Sort', config: {}, next: { a: 'end', b: 'end', c: 'end' } },
-        { id: 'end', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+        { id: 'end', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
       ],
     };
     const { nodes, lines } = flowBoardLayout([flow('a', three)], '#3b5bdb').lanes[0]!;
@@ -216,7 +246,7 @@ describe('flowBoardLayout', () => {
       nodes: [
         { id: 'sort', kind: 'rule', name: 'Sort', config: {}, next: { yes: 'mid', no: 'end', maybe: 'end' } },
         { id: 'mid', kind: 'rule', name: 'Then', config: {}, next: { go: 'end' } },
-        { id: 'end', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+        { id: 'end', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
       ],
     };
     const { nodes, lines } = flowBoardLayout([flow('a', skip)], '#3b5bdb').lanes[0]!;
@@ -232,13 +262,116 @@ describe('flowBoardLayout', () => {
     }
   });
 
+  it.each<[string, Record<string, string[]>]>([
+    ['a line moved off one track onto the next', { s0: ['s5', 's1', 's4', 's3'], s1: ['s4'], s5: ['s4'] }],
+    ['two lines that loop back to one step', { s0: ['s3'], s1: ['s2', 's4', 's2'], s2: ['s4', 's4'] }],
+    ['a line moved onto the end of another', { s0: ['s4', 's3', 's2'], s1: ['s4', 's4', 's3'], s2: ['s4', 's3'] }],
+    ['a line that leaves one step level with where another reaches the next', { s0: ['s1', 's3'], s1: ['s4', 's2', 's3', 's3'], s2: ['s3', 's4'] }],
+  ])('never leaves two lines on one track, and keeps each clear of the steps it passes: %s', (_, next) => {
+    expect(tangles(rules(next))).toEqual([]);
+  });
+
+  it.each<[string, Record<string, string[]>, IntakeFlow['places']]>([
+    [
+      'four lines turning up in a narrow gap',
+      { s0: ['s1', 's1', 's1', 's3'], s1: ['s2'] },
+      { in: { x: -75, y: 211 }, s0: { x: 358, y: 64 }, s1: { x: 583, y: -172 }, s3: { x: 593, y: -43 }, s2: { x: 688, y: 248 } },
+    ],
+    [
+      'two lines back to a step above the one they leave',
+      { s0: ['s1'], s1: ['s3', 's2', 's2'] },
+      { in: { x: 28, y: 64 }, s0: { x: 358, y: 64 }, s1: { x: 688, y: 64 }, s3: { x: 1018, y: 64 }, s2: { x: 881, y: -87 } },
+    ],
+  ])('keeps lines apart, and out of the steps they join, once steps are dragged: %s', (_, next, places) => {
+    expect(tangles(rules(next), places).filter((wrong) => !wrong.includes('is close to'))).toEqual([]);
+  });
+
+  it('keeps a line on the same way as its step is dragged through a fraction of a pixel', () => {
+    const pointsAt = (x: number) => {
+      const { lines } = flowBoardLayout([flow('a', rules({ s0: ['s1'] }), { places: { in: { x: 28, y: 64 }, s0: { x, y: 235 }, s1: { x: 688, y: 64 } } })], '#3b5bdb').lanes[0]!;
+      return corners(lines.find(({ to }) => to === 's1')!.path);
+    };
+    const [whole, part] = [pointsAt(43), pointsAt(43.3334)];
+    expect(part).toHaveLength(whole.length);
+    part.forEach((point, index) => {
+      expect(Math.abs(point.x - whole[index]!.x)).toBeLessThan(1);
+      expect(Math.abs(point.y - whole[index]!.y)).toBeLessThan(1);
+    });
+  });
+
+  /** Made-up flows, the same each run, and a way to pick a number below another. */
+  function* madeUp(count: number) {
+    let seed = 7;
+    const below = (count: number) => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return Math.floor((seed / 2 ** 32) * count);
+    };
+    for (let made = 0; made < count; made++) {
+      const steps = 4 + below(6);
+      const next = Object.fromEntries(
+        Array.from({ length: 1 + below(steps - 2) }, (_, index) => [`s${index}`, Array.from({ length: 1 + below(4) }, () => `s${index + 1 + below(steps - index - 1)}`)]),
+      );
+      yield { next, below };
+    }
+  }
+
+  it('never leaves two lines on one track in any of 300 made-up flows', () => {
+    for (const { next } of madeUp(300)) expect(tangles(rules(next)), JSON.stringify(next)).toEqual([]);
+  });
+
+  it('never leaves two lines on one track in made-up flows with one to three steps dragged', () => {
+    let laid = 0;
+    for (const { next, below } of madeUp(600)) {
+      const graph = rules(next);
+      const { nodes } = flowBoardLayout([flow('a', graph)], '#3b5bdb').lanes[0]!;
+      const places = Object.fromEntries(nodes.map(({ id, x, y }) => [id, { x, y }]));
+      for (let moved = 1 + below(3); moved > 0; moved--) {
+        const place = places[nodes[below(nodes.length)]!.id]!;
+        place.x += below(700) - 350;
+        place.y += below(500) - 250;
+      }
+      // Steps left on or right against each other leave no way between them.
+      const boxes = nodes.map((node) => ({ ...node, ...places[node.id]! }));
+      const tight = boxes.some((a, index) => boxes.slice(index + 1).some((b) => a.x < b.x + b.width + 16 && b.x < a.x + a.width + 16 && a.y < b.y + b.height + 16 && b.y < a.y + a.height + 16));
+      if (tight) continue;
+      laid++;
+      expect(tangles(graph, places).filter((wrong) => !wrong.includes('is close to')), JSON.stringify({ next, places })).toEqual([]);
+    }
+    expect(laid).toBeGreaterThan(150);
+  });
+
+  it('takes a line round a step it would pass close under, and keeps its chip clear of every step', () => {
+    const { nodes, lines } = flowBoardLayout([flow('a', FLOW_STARTERS[0]!.graph)], '#3b5bdb').lanes[0]!;
+    const unsure = lines.find((line) => line.answer === 'unsure')!;
+    const limit = nodes.find((node) => node.kind === 'limit')!;
+    // Straight across from its row, the line would run 5 under the limit's card.
+    const around = { x: limit.x - 12, y: limit.y - 12, width: limit.width + 24, height: limit.height + 24 };
+    expect(crossesAny(samplePath(unsure.path), [around])).toBe(false);
+    // The chip is about 50 by 16.
+    const chip = { x: unsure.label.x - 25, y: unsure.label.y - 8, width: 50, height: 16 };
+    for (const node of nodes) {
+      const apart = chip.x >= node.x + node.width || node.x >= chip.x + chip.width || chip.y >= node.y + node.height || node.y >= chip.y + chip.height;
+      expect(apart, `${node.id}, limit at ${limit.x},${limit.y}`).toBe(true);
+    }
+    for (const line of lines.filter((each) => each !== unsure)) expect(crossesAny(samplePath(line.path), [chip]), `${line.from}:${line.answer}`).toBe(false);
+  });
+
+  it('gives a limit room for how many are running with all its caps, and for two lines of what waits', () => {
+    const limitOf = (config: Record<string, unknown>) =>
+      flowBoardLayout([flow('a', { sources: triage.sources, nodes: [{ id: 'bug', kind: 'limit', name: 'Cap', config, next: 'fix' }, triage.nodes[1]!] } as IntakeGraph)], '#3b5bdb').lanes[0]!.nodes.find((node) => node.kind === 'limit')!;
+    const one = limitOf({ atATime: 1 });
+    // "2 at a time · 10 an hour" fits on a line by itself, but not after "Running now: 2".
+    const two = limitOf({ atATime: 2, perHour: 10 });
+    expect(two.height).toBeGreaterThan(one.height);
+  });
+
   it('fits many lines into one step within its side, none on one track', () => {
     const next = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`a${index}`, 'end']));
     const many: IntakeGraph = {
       sources: [{ id: 'in', kind: 'webhook', name: 'Hook', next: 'sort', config: {} }],
       nodes: [
         { id: 'sort', kind: 'rule', name: 'Sort', config: {}, next },
-        { id: 'end', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+        { id: 'end', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
       ],
     };
     const { nodes, lines } = flowBoardLayout([flow('a', many)], '#3b5bdb').lanes[0]!;
@@ -283,7 +416,7 @@ describe('flowBoardLayout', () => {
       nodes: [
         { id, kind: 'router', name: 'By team', config: { answers: rows(count), otherwise: 'rest' }, next: { r0: `${id}-web`, rest: `${id}-ok` } },
         { id: `${id}-web`, kind: 'outcome', name: 'Web lead', outcome: 'agent', config: { agentId: 'web-lead' } },
-        { id: `${id}-ok`, kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+        { id: `${id}-ok`, kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
       ],
     });
     const [short, long] = flowBoardLayout([flow('a', routed('short', 1)), flow('b', routed('long', 5))], '#3b5bdb').lanes;
@@ -542,7 +675,7 @@ describe('an open step', () => {
 
 describe('a step with a box saying why its change was not saved', () => {
   const flows = [flow('a', triage), flow('b', triage)];
-  const shown = (notes: readonly { flowId: string; stepId: string; height: number }[], open?: { flowId: string; stepId: string; height: number }) => flowBoardLayout(flows, '#888', undefined, open, notes);
+  const shown = (notes: readonly { flowId: string; stepId: string; height: number; width?: number }[], open?: { flowId: string; stepId: string; height: number }) => flowBoardLayout(flows, '#888', undefined, open, notes);
   const bug = { flowId: 'a', stepId: 'bug', height: 150 };
   const was = byId(shown([]).lanes[0]!.nodes);
 
@@ -550,6 +683,10 @@ describe('a step with a box saying why its change was not saved', () => {
     const noted = byId(shown([bug]).lanes[0]!.nodes).get('bug')!;
     expect(noted).toMatchObject({ height: was.get('bug')!.height + 150, width: Math.max(was.get('bug')!.width, NOTE_WIDTH), note: 150 });
     expect(noted.outs.map(({ y }) => y)).toEqual(was.get('bug')!.outs.map(({ y }) => y));
+  });
+
+  it('is as wide as a box says it needs to be', () => {
+    expect(byId(shown([{ ...bug, width: 320 }]).lanes[0]!.nodes).get('bug')!.width).toBe(320);
   });
 
   it('still takes its lines in halfway down what it shows, not halfway down the box', () => {
@@ -569,8 +706,8 @@ describe('a step with a box saying why its change was not saved', () => {
   });
 
   it('counts the lines its words take as drawn, leaving no empty line under them', () => {
-    const text = 'The step that came next is gone. Join to Your OK, and issues that get this far wait for you there. Your change is saved once this is fixed.';
-    expect(noteHeight('Short', text, 0) - noteHeight('Short', 'Short', 0)).toBe(3 * 17);
+    const text = 'The step that came next is gone. Join to Your approval, and issues that get this far wait for you there. Your change is saved once this is fixed.';
+    expect(noteHeight('Short', text, 0) - noteHeight('Short', 'Short', 0)).toBe(4 * 17);
   });
 
   it('is sized from its words and its buttons', () => {
@@ -588,5 +725,71 @@ describe('wrappedLines', () => {
 
   it('breaks a word longer than a line inside it', () => {
     expect(wrappedLines('a'.repeat(25), 70)).toBe(3);
+  });
+});
+
+describe('where a flow says its name', () => {
+  const steps = triage.nodes.map((node) => node.id);
+  const headOf = (places: IntakeFlow['places']) => flowBoardLayout([flow('a', triage, { places })], '#888').lanes[0]!;
+
+  it('is just above its first step, at its left edge', () => {
+    const lane = headOf({});
+    const first = byId(lane.nodes).get('issues')!;
+    expect(lane.head.x).toBe(first.x);
+    expect(first.y - (lane.head.y + lane.head.height)).toBe(8);
+  });
+
+  it('stays by the first step however far up another one is, clear of any step in the way', () => {
+    const far = headOf({ issues: { x: 0, y: 900 }, bug: { x: 400, y: 0 }, ...Object.fromEntries(steps.slice(1).map((id, index) => [id, { x: 800, y: index * 200 }])) });
+    expect(far.head).toMatchObject({ x: 0, y: 900 - 8 - far.head.height });
+    const under = headOf({ issues: { x: 0, y: 900 }, bug: { x: 40, y: 770 }, ...Object.fromEntries(steps.slice(1).map((id, index) => [id, { x: 800, y: index * 200 }])) });
+    expect(under.head.y + under.head.height).toBeLessThanOrEqual(770);
+  });
+
+  it('is clear of a step just above it with its words wrapped too, as a pause for usage is long', () => {
+    const rest = Object.fromEntries(steps.slice(1).map((id, index) => [id, { x: 800, y: index * 200 }]));
+    const height = byId(headOf({}).nodes).get('bug')!.height;
+    // Room for the name on one line between the two steps, and not on two.
+    const lane = headOf({ ...rest, issues: { x: 0, y: 900 }, bug: { x: 40, y: 900 - 45 - height } });
+    const above = byId(lane.nodes).get('bug')!;
+    expect(lane.head.y + lane.head.height).toBeLessThanOrEqual(above.y);
+  });
+});
+
+describe('a draft', () => {
+  const draft = (...texts: string[]) => ({ draft: { assumptions: texts.map((text) => ({ text })), drafter: { tileId: 't', name: 'Drafter' } } }) as unknown as Partial<IntakeFlow>;
+  const top = (more: Partial<IntakeFlow>) => {
+    const lane = flowBoardLayout([flow('a', triage, more)], '#888').lanes[0]!;
+    return { draft: lane.draft, room: Math.min(...lane.nodes.map((node) => node.y)) - lane.y, lane };
+  };
+
+  it('keeps room at its top for its banner, more for each thing its agent guessed', () => {
+    const [live, plain, guessed] = [top({}), top(draft()), top(draft('Mail comes in by a webhook.', 'Upset customers wait for you.'))];
+    expect([live.draft, plain.draft]).toEqual([false, true]);
+    expect(plain.room).toBeGreaterThan(live.room);
+    expect(guessed.room).toBeGreaterThan(plain.room);
+  });
+
+  it('still starts below the lane above it', () => {
+    const [above, below] = flowBoardLayout([flow('a', triage), flow('b', triage, draft('A guess.'))], '#888').lanes;
+    expect(below!.y).toBeGreaterThan(above!.y + above!.height);
+  });
+});
+
+describe('the label on a line', () => {
+  const label = { x: 100, y: 50 };
+
+  it('grows on from its step as a count joins its answer, so the dot at the line’s start stays clear', () => {
+    const alone = labelBox({ answer: 'yes', label }, 0)!;
+    const counted = labelBox({ answer: 'yes', label }, 13)!;
+    expect(alone.x + alone.width / 2).toBe(100);
+    expect(counted.x).toBe(alone.x);
+    expect(counted.width).toBeGreaterThan(alone.width);
+  });
+
+  it('is a count alone, in its place, on a line with no answer, and nothing with neither', () => {
+    const { x, width } = labelBox({ answer: null, label }, 6)!;
+    expect(x + width / 2).toBe(100);
+    expect(labelBox({ answer: null, label }, 0)).toBeNull();
   });
 });

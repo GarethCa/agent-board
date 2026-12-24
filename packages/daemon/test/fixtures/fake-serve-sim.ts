@@ -57,6 +57,7 @@ const deviceOf = (url: string | undefined) => /^\/helper\/([^/]+)\/([^/?]+)/.exe
 export function simMiddleware(options: { basePath?: string; proxyHelpers?: boolean }) {
   log('requests.jsonl', { options });
   log('requests.jsonl', { pid: process.pid });
+  log('requests.jsonl', { env: Object.keys(process.env) });
   const middleware = async (req: IncomingMessage, res: ServerResponse, next?: () => void): Promise<void> => {
     const match = deviceOf(req.url);
     log('requests.jsonl', { url: req.url });

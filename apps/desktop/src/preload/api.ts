@@ -63,12 +63,14 @@ import type {
   CreateFlowEdgeParams,
   DaemonMethods,
   DaemonSettings,
+  SettingsChange,
   SettingsUpdatedEvent,
   UsageReading,
   UsageUpdatedEvent,
   FlowCommandApproval,
   FlowEdge,
   IntakeFlow,
+  IntakeFlowLive,
   IntakeGraph,
   IntakeLogLine,
   IntakeLimitState,
@@ -128,6 +130,7 @@ import type {
   WindowOwner,
   PaneLayout,
   Shell,
+  ShellOutput,
   HuddleBoardPlace,
   TileMove,
   TranscriptChunk,
@@ -185,12 +188,14 @@ import type {
   HuddleArrangeResult,
   HuddleChatKind,
   NewAgentsOn,
+  WorktreeUsage,
 } from '@agent-board/daemon/protocol';
 import type { Placement, Surface, WindowLayout } from '@agent-board/daemon/window-layout';
 import type { Appearance } from '../shared/appearance';
 import type { Design } from '../shared/design';
 import type { DockMode } from '../shared/dock';
 import type { MenuBarCommand, MenuBarState } from '../shared/menu-bar';
+import type { MermaidDrawing, MermaidLook } from '../shared/mermaid';
 
 /** The app lost its connection to the daemon for this attachment; the session itself may still be running. */
 export interface SessionDetachedEvent {
@@ -526,6 +531,8 @@ export const SIMULATOR_IPC = {
   release: 'simulators:release',
   input: 'simulators:input',
   screenshot: 'simulators:screenshot',
+  putOnBoard: 'simulators:putOnBoard',
+  bringBack: 'simulators:bringBack',
   changed: 'simulators:changed',
 } as const;
 
@@ -549,6 +556,10 @@ export interface SimulatorsApi {
   input(udid: string, input: SimulatorInput): Promise<void>;
   /** Saves a PNG of a booted simulator's screen where the Simulator app saves its own, and says where it went. */
   screenshot(udid: string): Promise<{ path: string }>;
+  /** Puts a simulator that is a tab of the huddle `sessionId` on the board, as a tile right of it; its tab stays, dimmed. */
+  putOnBoard(udid: string, sessionId: string): Promise<BoardItem>;
+  /** Brings a simulator put on the board from the huddle `sessionId` back into its pop-up: the tile goes, its tab is live again. */
+  bringBack(udid: string, sessionId: string): Promise<null>;
   /** Calls `listener` with the simulators each time a device or its stream changes. Returns the unsubscribe function. */
   onChanged(listener: (change: SimulatorsUpdatedEvent) => void): () => void;
 }
@@ -558,6 +569,9 @@ export const INTAKE_IPC = {
   list: 'intake:list',
   get: 'intake:get',
   items: 'intake:items',
+  trail: 'intake:trail',
+  origins: 'intake:origins',
+  testFire: 'intake:testFire',
   save: 'intake:save',
   keep: 'intake:keep',
   discard: 'intake:discard',
@@ -565,26 +579,38 @@ export const INTAKE_IPC = {
   replay: 'intake:replay',
   answers: 'intake:answers',
   sendNow: 'intake:sendNow',
+  live: 'intake:live',
+  ok: 'intake:ok',
+  done: 'intake:done',
+  drop: 'intake:drop',
   arrange: 'intake:arrange',
   loose: 'intake:loose',
   setLoose: 'intake:setLoose',
   webhook: 'intake:webhook',
   webhookSecret: 'intake:webhookSecret',
-  /** main → renderer: `(IntakeUpdatedEvent)` when a flow is saved, paused, resumed or deleted. */
+  /** main → renderer: `(IntakeUpdatedEvent)` when a flow is saved, paused, resumed or deleted, and as what it shows live changes. */
   changed: 'intake:changed',
   /** main → renderer: `(IntakeItemEvent)` when an item comes into a flow, starts its steps, or ends. */
   itemChanged: 'intake:itemChanged',
   /** main → renderer: `(IntakeLooseEvent)` when a flow board's loose steps change. */
   looseChanged: 'intake:looseChanged',
+  /** main → renderer: no arguments, when the app reached the daemon (again). */
+  reset: 'intake:reset',
 } as const;
 
 export interface IntakeApi {
-  /** The flows on a flow board, oldest first. */
-  list(boardId: string): Promise<{ flows: IntakeFlow[] }>;
+  /** The flows on a flow board, oldest first; on every flow board when none is given. */
+  list(boardId?: string): Promise<{ flows: IntakeFlow[] }>;
   /** A flow, with its limits as they stand: who holds a slot, who waits. */
   get(id: string): Promise<IntakeFlow & { limits: IntakeLimitState[] }>;
   /** A flow's items, newest first; only those with `status` when given, and at most `limit` (the daemon's own cap when not). */
   items(flowId: string, status?: IntakeItemStatus, limit?: number): Promise<{ items: IntakeItemSummary[] }>;
+  /** An item in full, each step it passed, and what it made. */
+  trail(itemId: string): Promise<DaemonMethods['intake.trail']['result']>;
+  /** Every agent and job a flow started, with the item that did: what their tiles and lines link back to. */
+  origins(): Promise<DaemonMethods['intake.origins']['result']>;
+  /** An item run through a flow without anything done. */
+  testFire(flowId: string, itemId: string): Promise<DaemonMethods['intake.testFire']['result']>;
   /**
    * Saves a flow as the user: a new version of flow `id` made to `baseVersion` (refused when someone saved after it), or
    * a new flow on board `boardId` when `id` is left out.
@@ -605,6 +631,14 @@ export interface IntakeApi {
   answers(flowId: string, nodeId: string, limit?: number): Promise<{ answers: IntakeStepAnswer[] }>;
   /** Lets an item waiting at a limit through it now, once, though the limit is full. */
   sendNow(itemId: string): Promise<null>;
+  /** What a flow board's flows show live: line counts, items on their way, stuck steps. Read once: `onChanged` then tells each change to it. */
+  live(boardId: string): Promise<{ flows: IntakeFlowLive[] }>;
+  /** Gives a held item the user's OK: it goes the way its live state says. Refused if it was held again, or its flow saved, since `heldAt` and `version`. */
+  ok(itemId: string, heldAt: string, version: number): Promise<IntakeItemSummary>;
+  /** Marks a held item with no one way on as dealt with. */
+  done(itemId: string, heldAt: string, version: number): Promise<IntakeItemSummary>;
+  /** Drops a held item, or one stuck as its destination is gone. */
+  drop(itemId: string): Promise<IntakeItemSummary>;
   /** Sets where a flow's sources and steps sit, replacing its places whole; saves no version. */
   arrange(id: string, places: Record<string, IntakePlace>): Promise<IntakeFlow>;
   /** A flow board's loose steps: placed, joined to nothing, in no flow. */
@@ -615,12 +649,30 @@ export interface IntakeApi {
   webhook(flowId: string, sourceId: string): Promise<IntakeWebhook>;
   /** The secret a sender to a webhook source must have, from the keychain: read only as the user copies it. */
   webhookSecret(flowId: string, sourceId: string): Promise<{ secret: string }>;
-  /** Calls `listener` whenever a flow is saved, paused, resumed or deleted. Returns the unsubscribe function. */
+  /** Calls `listener` whenever a flow is saved, paused, resumed or deleted, and as what it shows live changes. Returns the unsubscribe function. */
   onChanged(listener: (event: IntakeUpdatedEvent) => void): () => void;
   /** Calls `listener` whenever an item comes into a flow, starts its steps, or ends. Returns the unsubscribe function. */
   onItem(listener: (event: IntakeItemEvent) => void): () => void;
   /** Calls `listener` whenever a flow board's loose steps change. Returns the unsubscribe function. */
   onLoose(listener: (event: IntakeLooseEvent) => void): () => void;
+  /**
+   * Calls `listener` when the app reached the daemon (again): changes since it lost it were told to no one, and live ones
+   * are told only once `live` is read again. Returns the unsubscribe function.
+   */
+  onReset(listener: () => void): () => void;
+}
+
+/** The Mermaid IPC channels between the preload and main. */
+export const MERMAID_IPC = { draw: 'mermaid:draw', withdraw: 'mermaid:withdraw' } as const;
+
+export interface MermaidApi {
+  /**
+   * Mermaid source as a picture, drawn apart from the window, or what is wrong with it. `by` names the block that shows
+   * it: the one it asked for before is drawn no more, if it still waits. `again` tries one that was stopped once more.
+   */
+  draw(source: string, look: MermaidLook, by: string, again?: boolean): Promise<MermaidDrawing>;
+  /** The block `by` shows nothing any more. */
+  withdraw(by: string): Promise<void>;
 }
 
 /** The whiteboard IPC channels between the preload and main. */
@@ -702,7 +754,7 @@ export interface FlowEdgesApi {
   drop(id: string): Promise<FlowEdge>;
   /** The daemon's settings: where held hand-offs are kept, what Needs you lists and when it notifies, and more. */
   settings(): Promise<DaemonSettings>;
-  setSettings(settings: Partial<DaemonSettings>): Promise<DaemonSettings>;
+  setSettings(settings: SettingsChange): Promise<DaemonSettings>;
   /** Calls `listener` whenever a daemon setting changes, from any window. Returns the unsubscribe function. */
   onSettingsChanged(listener: (change: SettingsUpdatedEvent) => void): () => void;
   /** Delivers the edge's payload now; resolves with the edge and how its delivery went. */
@@ -1244,7 +1296,9 @@ export const AGENT_IPC = {
   transcript: 'agent:transcript',
   searchChats: 'agent:searchChats',
   clearChatIndex: 'agent:clearChatIndex',
+  worktreeUsage: 'agent:worktreeUsage',
   subagentTranscript: 'agent:subagentTranscript',
+  shellOutput: 'agent:shellOutput',
   interrupt: 'agent:interrupt',
   continueOnCredits: 'agent:continueOnCredits',
   carryOn: 'agent:carryOn',
@@ -1314,8 +1368,8 @@ export interface AgentsApi {
   updateStart(sessionId: string, change: { name?: string; move?: TileMove }): Promise<void>;
   /** The name an agent started now with no task would get (`new-agent-N`), as the daemon picks it. */
   nextName(): Promise<string>;
-  /** Ends the agent and removes its worktree and branch (or keeps them); without `force`, stops short of losing work. */
-  delete(sessionId: string, force?: boolean, keepWorktree?: boolean): Promise<DeleteAgentResult>;
+  /** Ends the agent and removes its worktree and branch (or keeps them); without `force`, stops short of losing work. `dropWhiteboards`, by id, go with it instead of on the board. */
+  delete(sessionId: string, force?: boolean, keepWorktree?: boolean, dropWhiteboards?: string[]): Promise<DeleteAgentResult>;
   /**
    * Sends `text` to the agent as the user's next message, its line breaks kept; `paste` pastes it even as one line, as
    * a terminal pastes a dropped file's path.
@@ -1341,8 +1395,12 @@ export interface AgentsApi {
   searchChats(query: string): Promise<ChatSearchResult>;
   /** Empties the index of conversations ⌘K searches, read again while Settings keeps it on (`chats.clearIndex`). */
   clearChatIndex(): Promise<void>;
+  /** The disk the agents' worktrees take, and the merged ones still there; ask again while it is `measuring` (`worktree.usage`). */
+  worktreeUsage(): Promise<WorktreeUsage>;
   /** A Claude subagent's conversation, started by the agent's call `toolUseId`. */
   subagentTranscript(sessionId: string, toolUseId: string, agentId?: string): Promise<TranscriptChunk>;
+  /** The last lines of the shell the agent's call `toolUseId` left running, for a person who opened it (`agent.shellOutput`). */
+  shellOutput(sessionId: string, toolUseId: string): Promise<ShellOutput>;
   /** Interrupts the agent's turn, as Ctrl-C in its terminal would; resolves with it idle at its prompt. */
   interrupt(sessionId: string): Promise<Agent>;
   /** Resumes the rate-limited agent's turn on usage credits, as its harness offers; resolves with it once its turn starts. */
@@ -1755,6 +1813,8 @@ export const WINDOW_IPC = {
  */
 export type BoardRequest =
   | { kind: 'zone'; zoneId: string }
+  /** An item on the board to go to: the simulator a popped-out huddle has there. */
+  | { kind: 'item'; id: string }
   | { kind: 'newAgent'; name: string; zoneId: string | null }
   /** A crew's prompt box, the library with no prefab, or with `describe`, Describe a crew. */
   | { kind: 'crew'; prefab: string | null; zoneId: string | null; describe?: boolean }
@@ -2103,6 +2163,7 @@ export interface AgentBoardApi {
   connectors: ConnectorsApi;
   flowEdges: FlowEdgesApi;
   whiteboards: WhiteboardsApi;
+  mermaid: MermaidApi;
   intake: IntakeApi;
   simulators: SimulatorsApi;
   reviews: ReviewsApi;

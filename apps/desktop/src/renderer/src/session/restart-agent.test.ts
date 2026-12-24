@@ -15,6 +15,10 @@ describe('restarting an ended agent', () => {
     expect(canRestart(agent({ state: 'stopped-by-restart' }))).toBe(false);
   });
 
+  it('is not offered once its worktree was cleaned up: it has nowhere to start', () => {
+    expect(canRestart(agent({ cleanedUp: { at: '2026-12-22T10:00:00.000Z' } }))).toBe(false);
+  });
+
   it('is not offered for a reviewer, whose round ended with it', () => {
     expect(canRestart(agent({ reviewOf: 'implementer' }))).toBe(false);
     // Not while its harness runs by hand in the shell its pane dropped into.

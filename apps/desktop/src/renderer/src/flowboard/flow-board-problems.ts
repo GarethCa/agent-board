@@ -29,7 +29,7 @@ export interface LinesFix {
 export const problemLine = ({ title, text }: Pick<SaveProblem, 'title' | 'text'>): string => `${title}. ${text}`;
 
 /** What the one-press fix says it does. */
-export const FIX_LABEL = 'Join to Your OK';
+export const FIX_LABEL = 'Join to Your approval';
 export const PICK_LABEL = 'Pick another step';
 /** What picking another step says it does: with more than one line to join, which one it is for. */
 export const pickLabel = ({ answers: [first, ...more] }: LinesFix): string => (first == null || more.length === 0 ? PICK_LABEL : `Pick a step for “${first}”`);
@@ -40,7 +40,7 @@ export const NOT_SAVED = 'Your change is saved once this is fixed.';
 export const joinLines = (graph: IntakeGraph, fix: LinesFix, to: string): IntakeGraph | null =>
   fix.answers.reduce<IntakeGraph | null>((before, answer) => before && joinSteps(before, fix.from, to, answer), graph);
 
-/** `graph` with each of `fix`'s lines going to its Your OK, made if it has none: there an item waits for the user. */
+/** `graph` with each of `fix`'s lines going to its Your approval, made if it has none: there an item waits for the user. */
 export function joinYourOk(before: IntakeGraph, fix: LinesFix): IntakeGraph | null {
   const { graph, yourOk } = withYourOk(before);
   return joinLines(graph, fix, yourOk);
@@ -76,7 +76,7 @@ function nowhere(graph: IntakeGraph, fix: LinesFix, why: string): Words | null {
   if (first === undefined) return null;
   const items = itemsOf(graph);
   const who = first === null ? `${items} have` : more.length === 0 ? `“${first}” has` : `“${first}” and ${more.length} more have`;
-  return { title: `${who} nowhere to go from here`, text: `${why} Join to Your OK, and ${items.toLowerCase()} that get this far wait for you there.`, fix };
+  return { title: `${who} nowhere to go from here`, text: `${why} Join to Your approval, and ${items.toLowerCase()} that get this far wait for you there.`, fix };
 }
 
 const gone = (graph: IntakeGraph) => (to: string | undefined) => to !== undefined && !graph.nodes.some((node) => node.id === to);
@@ -91,7 +91,7 @@ const ON_STEP: readonly [RegExp, (graph: IntakeGraph, step: Step, match: RegExpE
     /^ is a router: its line "(.*)" must go to an outcome/s,
     (_graph, step, match) => ({
       title: `“${match[1]}” can’t go to that step`,
-      text: 'A router sends items to where they end up: a queue, an agent, Your OK or Drop, or a limit in front of one.',
+      text: 'A router sends items to where they end up: a queue, an agent, Your approval or Drop, or a limit in front of one.',
       fix: { from: step.id, answers: [match[1]!] },
     }),
   ],

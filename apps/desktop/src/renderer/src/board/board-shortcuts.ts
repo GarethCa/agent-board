@@ -4,7 +4,7 @@ import { centreOf, type Point, type Rect } from '../geometry';
 import { pressed, type KeyId } from '../keys/registry';
 import type { ArmedTool } from './ToolOverlay';
 import { isTyping } from '../keys/typing';
-import { OVERLAYS } from '../keys';
+import { inOverlay, OVERLAYS } from '../keys';
 
 /** Where ⌫ belongs to what is shown, not to the selected tile: an expanded tile or a session window. */
 export const SESSION_SURFACES = '.expanded-tile, [data-testid="session-window"]';
@@ -20,7 +20,16 @@ export function appKeysReach(active: Pick<Element, 'closest'> | null | undefined
 }
 
 /** Open over the board, these take ⌫ for themselves: a dialog, or a session window. */
-export const KEY_BLOCKERS = '[role="dialog"], [role="alertdialog"], [data-testid="session-window"]';
+const KEY_BLOCKERS = '[role="dialog"], [role="alertdialog"], [data-testid="session-window"]';
+
+/**
+ * Whether ⌫, an arrow or a paste is not for what is selected on the board: a dialog or a session window is open over
+ * it, wherever the focus is, or the focus is in a menu.
+ */
+export function boardKeysBlocked(): boolean {
+  return inOverlay() || document.querySelector(KEY_BLOCKERS) !== null;
+}
+
 /** What a click on a node presses rather than the node itself: its buttons, fields and links, and what takes input. */
 export const CONTROLS = 'button, a, input, textarea, select, [role="menuitem"], .nodrag, .editable-name';
 
@@ -45,6 +54,7 @@ const SHORTCUTS: readonly (readonly [KeyId, BoardShortcut])[] = [
   ['make.simulator', { kind: 'simulator' }],
   ['make.text', { kind: 'tool', tool: 'text' }],
   ['make.shape', { kind: 'tool', tool: 'shape' }],
+  ['make.whiteboard', { kind: 'tool', tool: 'whiteboard' }],
   ['make.zone', { kind: 'tool', tool: 'zone' }],
   ['make.agent', { kind: 'tool', tool: 'agent' }],
   ['make.shell', { kind: 'tool', tool: 'shell' }],
@@ -70,7 +80,7 @@ export type BoardShortcut =
   | { kind: 'arrangeBoard' };
 
 /**
- * The shortcut a key press is, if any: N adds a note, K a steps card and Q a queue; I a simulator; T, S, Z, A and ` arm a tool; V selects, B box-selects and H pans;
+ * The shortcut a key press is, if any: N adds a note, K a steps card and Q a queue; I a simulator; T, S, W, Z, A and ` arm a tool; V selects, B box-selects and H pans;
  * ⇧E cycles which connections are drawn and ⇧C how a crew is shown; / opens the shape palette at the pointer; ? opens
  * the cheat sheet and ⇧L arranges the board (with the extended keys on); and Escape. Never with ⌘, Ctrl or ⌥ held, nor as the key repeats.
  */

@@ -1,5 +1,72 @@
 # Changelog
 
+## v0.14.0 (2026-12-24)
+
+- A flow line's end stays in your hand when the board changes mid-drag
+- Shorter Mermaid mistakes, blocks that fit their drawing, and menu hints on their own line
+- A running crew and the flow board say "your approval" too, and the prefab pill fits it
+- Link zones, queue jobs and tiles to the flow that made them
+- Move a whiteboard between the board and a huddle's tab, and ask about it as a huddle closes
+- A whiteboard on the board: a frame with a live picture, opened in a pop-up
+- The daemon reads a background shell's last lines, safely
+- Never wait on a pipe in show_doc, and tell nothing of files it cannot show
+- Close four gaps in the project config check on agents other agents start
+- The daemon knows which background shells run, mid-turn too, and how each ended
+- Read plans only from the agent's folders, and ignore strangers' forks in PR checks
+- Convert a whiteboard's Mermaid block to shapes, and back
+- Mermaid blocks on a whiteboard, drawn live and safely
+- Markdown and code cards on a whiteboard
+- Keep the data dir's files and folders private to the user
+- Close four small security gaps in intake
+- A crew takes an open pull request for its own only from its repo, at the commit it pushed
+- Chat and Terminal in a split pop-up's header bring the hidden agent tab forward
+- Refuse another agent's change to a flow draft, naming its drafter
+- Drag a huddle's simulator tab onto the board, and bring it back
+- The board menu lists Crew library with Settings… at the bottom
+- Refuse to start a reviewer again once its checkout's project config has changed
+- Follow one item through its flow: its path lit, and every step it took
+- Don't remove an agent unasked while a moved, interrupted or unlisted background command may run
+- A split pop-up's header presses the button of the pane last used
+- A tile shows starting, not Scheduled, while its fresh run starts
+- The daemon's git runs no hook a repo's config names
+- The daemon's git reads never run a command through a partial clone's lazy fetch
+- Run a flow's replays one at a time, and count those under way towards its limit of 20
+- Settings components read and follow their setting through one shared hook
+- A new review never covers an agent's waiting question, in a session window or an expanded tile too
+- Refuse an unasked remove while the process list can't be read and a command may still run
+- The simulator stream host answers only to its per-run token, and the window's image policy covers only its path
+- Level the Shelf foot's “+1”, and keep the picked tab's word in the narrow view switch
+- List ⇧⌫ in the to-do Board view's key hints
+- A Settings row for the Markdown reading width
+- Harden intake: repo owners, a cap on a replay's script runs, and items' words marked as data
+- The daemon reads repos inside a worktree without running the filters their config names
+- Keep a settings change that arrives ahead of the window's older first read
+- Agents subscribe to board events, and the daemon wakes them when one fires
+- Keep an item made while the board loads on the board
+- In a huddle, the simulator is a tab you can split beside the chat
+- The daemon removes a merged agent's worktree once nothing in it is unsaved, and Settings shows the disk they use
+- A verdict chip on the tile, and the pop-up opens on the review
+- A flow outcome that messages the pull request's implementer or reviewer, or a new one in its huddle
+- Watch a flow board live: items moving, counts on lines, and stuck steps with the way out
+- One commit starts three new reviewers at most, and the ones left out are logged
+- A simulator made and booted through a variable gets its tile from that command
+- A review page records the commit it was written on, and says when its findings are from an older one
+- The Review tab opens beside the pull request, jumps to a line, and sends the agent's buttons
+- A board pause still waiting when the daemon stops reaches its agent after the restart
+- A pause no longer ends the command of a turn that failed or was interrupted
+- The weekly usage hold keeps on an old reading, until the week resets or a newer reading is under it
+- A Simulator tile appears by itself when an agent boots a simulator
+- The daemon keeps every review, and a push after changes requested starts the next round
+- A clock source for flows: start items on a schedule
+- Flow board marks the steps a dragged line can join, keeps lines apart, and says when a flow is not set up
+- Queues and flows stop taking new work past a usage level you set, until the reset
+- A board's resume calls off a pause still waiting for the process list
+- No key along the bottom, no box round a flow, and the board shows what needs you
+- The message box marks focus clearly on a huddle's board and in the Captain's panel
+- Chat width: one for chats open on the board, one for full screen
+- Presses inside an open menu stay in the menu
+- The whiteboard history names a note by its plain text
+
 ## v0.13.1 (2026-12-22)
 
 - READMEs show the app as it is now, with new pictures, GIFs and the orange logo

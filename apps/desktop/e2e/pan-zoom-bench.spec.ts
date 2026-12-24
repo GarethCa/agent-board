@@ -27,7 +27,7 @@ import { test, BACKGROUND_ENV, connectedDaemonPid, launchApp, tempDataDir, track
  *
  * From the environment: `BENCH_EXECUTABLE`, an installed app's executable to profile in place of this checkout's
  * build (`~/Applications/agent-board.app/Contents/MacOS/agent-board`); `BENCH_AGENTS` (72), `BENCH_PAUSED` of them
- * (48), `BENCH_BUSY` (8), `BENCH_EXPANDED` (8; a comma list profiles each count in turn, `1,8`), `BENCH_NOTES` a zone (14); `BENCH_VARIANTS`, a comma list of
+ * (48), `BENCH_BUSY` (8), `BENCH_EXPANDED` (8; a comma list profiles each count in turn, `1,8`), `BENCH_NOTES` a zone (14); `BENCH_WHITEBOARDS`, how many whiteboards stand on the board beside the biggest zone, each with 30 things on it (0; a comma list profiles each count in turn, `0,24`); `BENCH_VARIANTS`, a comma list of
  * `baseline`, `moving-layer`, `no-shadows`, `no-minimap` (all four); `BENCH_KEEP_TERMINALS=1` turns on the setting that keeps an
  * expanded tile's terminal alive off screen, and its chat view too; `BENCH_CHAT=1` opens the expanded tiles on their chat
  * view in place of their terminal; `BENCH_TURNS` gives each expanded agent's transcript that many earlier turns (0), so its
@@ -40,6 +40,7 @@ const SIZE = {
   notes: Number(process.env.BENCH_NOTES ?? 14),
 };
 const EXPANDED_COUNTS = (process.env.BENCH_EXPANDED ?? '8').split(',').map(Number);
+const WHITEBOARD_COUNTS = (process.env.BENCH_WHITEBOARDS ?? '0').split(',').map(Number);
 const EXECUTABLE = process.env.BENCH_EXECUTABLE;
 const TRACE = process.env.BENCH_TRACE !== '0';
 const KEEP_TERMINALS = process.env.BENCH_KEEP_TERMINALS === '1';
@@ -168,6 +169,23 @@ async function seed(client: DaemonClient, dir: string, expanded: number): Promis
   const byBusyFirst = (a: Agent, b: Agent) => Number(busyIds.has(b.sessionId)) - Number(busyIds.has(a.sessionId));
   const expand = [...live.filter(inBig).sort(byBusyFirst), ...live.filter((agent) => !inBig(agent)).sort(byBusyFirst)].slice(0, expanded);
   return { zones, expand, objects: all.length + zones.length + zones.length * SIZE.notes };
+}
+
+/** Puts `count` whiteboards on the board, four to a row right of `zone`, each with a section, notes and shapes on it. */
+async function hangWhiteboards(client: DaemonClient, zone: Zone, count: number): Promise<void> {
+  const rows = Math.ceil(count / 4);
+  for (let index = 0; index < count; index++) {
+    const x = zone.x + zone.width + 700 + (index % 4) * 700;
+    const y = zone.y + zone.height / 2 + (Math.floor(index / 4) - rows / 2) * 460;
+    const { id } = await client.call('whiteboard.new', { title: `Plan ${index + 1}`, place: { zoneId: null, x, y } });
+    await client.call('whiteboard.change', {
+      id,
+      ops: [
+        { op: 'add', kind: 'section', x: 0, y: 0, width: 1500, height: 1000, data: { title: 'Sketch', color: null } },
+        ...Array.from({ length: 29 }, (_, item) => ({ op: 'add' as const, kind: 'sticky' as const, x: 40 + (item % 6) * 240, y: 60 + Math.floor(item / 6) * 190, width: 200, height: 160, data: { text: `Step ${item + 1}: check the build` } })),
+      ],
+    });
+  }
 }
 
 /**
@@ -374,13 +392,14 @@ async function answering<T>(window: Page, cdp: CDPSession, ask: () => T, ms = 20
 }
 
 async function zoomOf(window: Page): Promise<number> {
-  const style = (await window.locator('.react-flow__viewport').getAttribute('style')) ?? '';
+  // The board's own: each whiteboard drawn on it has a canvas of its own inside.
+  const style = (await window.locator('.react-flow__viewport').first().getAttribute('style')) ?? '';
   return Number(/scale\(([\d.e-]+)\)/.exec(style)?.[1] ?? Number.NaN);
 }
 
 test.describe.configure({ timeout: 2_400_000 });
 
-for (const expanded of EXPANDED_COUNTS) test(`pan and zoom profile: a 100+ object board, ${expanded} expanded, panned and zoomed as a trackpad does, per variant`, async () => {
+for (const expanded of EXPANDED_COUNTS) for (const whiteboards of WHITEBOARD_COUNTS) test(`pan and zoom profile: a 100+ object board, ${expanded} expanded, ${whiteboards} whiteboards, panned and zoomed as a trackpad does, per variant`, async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ab-bench-pan-zoom-')));
   const home = join(dir, 'home');
   mkdirSync(home);
@@ -408,7 +427,11 @@ for (const expanded of EXPANDED_COUNTS) test(`pan and zoom profile: a 100+ objec
     // The board is filled under a first app, and the expanded tiles saved once it has closed, so the second opens on them.
     first = await launch(dataDir);
     await connectedDaemonPid(await first.firstWindow());
-    const { zones, expand, objects } = await withDaemon(dataDir, (client) => seed(client, dir, expanded));
+    const { zones, expand, objects } = await withDaemon(dataDir, async (client) => {
+      const seeded = await seed(client, dir, expanded);
+      await hangWhiteboards(client, seeded.zones[0]!, whiteboards);
+      return { ...seeded, objects: seeded.objects + whiteboards };
+    });
     await first.close();
     first = undefined;
     await withDaemon(dataDir, async (client) => {
@@ -515,7 +538,7 @@ for (const expanded of EXPANDED_COUNTS) test(`pan and zoom profile: a 100+ objec
       await sleep(2000);
       await run('pan between zones', () => gesture(window, { frames: 150, dx: -32 }));
       // Written after each variant, so a run that fails part way keeps what it measured.
-      const result = { size: { ...SIZE, expanded }, objects, keepTerminals: KEEP_TERMINALS, chat: CHAT, turns: TURNS, executable: EXECUTABLE ?? 'dev build', window: WINDOW, gpu, phases, breakdowns };
+      const result = { size: { ...SIZE, expanded, whiteboards }, objects, keepTerminals: KEEP_TERMINALS, chat: CHAT, turns: TURNS, executable: EXECUTABLE ?? 'dev build', window: WINDOW, gpu, phases, breakdowns };
       writeFileSync(test.info().outputPath('pan-zoom-bench.json'), `${JSON.stringify(result, null, 2)}\n`);
     }
   } finally {

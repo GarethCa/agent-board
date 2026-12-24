@@ -76,6 +76,15 @@ License, Version 2.0. The app ships it unchanged. Its npm package has no licence
 is in [`licenses/serve-sim/LICENSE`](licenses/serve-sim/LICENSE), and the built app carries it in
 `Resources/licenses/serve-sim/LICENSE`. The project has no NOTICE file.
 
+## Mermaid, which draws a whiteboard's diagrams
+
+Mermaid blocks are drawn by [Mermaid](https://github.com/mermaid-js/mermaid) (npm `mermaid`, version 12.4.1), Copyright
+(c) 2014 - 2022 Knut Sveidqvist, under the MIT licence. It is built into the app with the packages it draws with. Their
+copyright lines and full licences are in [`licenses/mermaid/LICENSES.txt`](licenses/mermaid/LICENSES.txt), and the built
+app carries it in `Resources/licenses/mermaid/LICENSES.txt`. They are under the MIT, ISC, BSD-3-Clause and Apache-2.0
+licences. DOMPurify, offered under the Mozilla Public License 2.0 or the Apache License 2.0, is used under the Apache
+License. Mermaid's optional ELK layout (`elkjs`, under the Eclipse Public License) is left out of the build.
+
 ## Fonts
 
 The app bundles five typefaces through [Fontsource](https://fontsource.org) packages, all under the SIL Open Font

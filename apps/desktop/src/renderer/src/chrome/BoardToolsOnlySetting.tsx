@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
 import { Fieldset, Hint, Switch } from '../ui';
+import { useDaemonSettings } from '../followed-setting';
 
 type OnError = (action: string) => (error: unknown) => void;
 
@@ -15,16 +15,12 @@ const ROLES = [
  * claude.ai connectors, whose tools every turn reads again. Off for each by default. Codex agents are not touched.
  */
 export function BoardToolsOnlySetting({ onError }: { onError: OnError }) {
-  const [saved, setSaved] = useState<string[]>();
-
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then((settings) => setSaved(settings.boardToolsOnly), onError('read the board tools setting'));
-  }, [onError]);
+  const saved = useDaemonSettings(onError, 'read the board tools setting')?.boardToolsOnly;
 
   const change = (role: string, on: boolean) => {
     if (saved === undefined) return;
     const boardToolsOnly = on ? [...saved.filter((name) => name !== role), role] : saved.filter((name) => name !== role);
-    window.agentBoard.flowEdges.setSettings({ boardToolsOnly }).then((settings) => setSaved(settings.boardToolsOnly), onError('change the board tools setting'));
+    window.agentBoard.flowEdges.setSettings({ boardToolsOnly }).catch(onError('change the board tools setting'));
   };
 
   return (

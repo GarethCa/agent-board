@@ -45,6 +45,8 @@ describe('the Settings window’s groups', () => {
       // Added since: whether docs agents show are put on the board.
       'newAgentsOn',
       'placeDocTiles',
+      // Added since: whether simulators agents start are shown.
+      'placeSimulatorTiles',
       'needsYouShows',
       'osNotifications',
       'notifyInFront',
@@ -57,6 +59,8 @@ describe('the Settings window’s groups', () => {
       'cliInstall',
       'simplifiedDesign',
       'daemonStatus',
+      // Added since: the usage levels past which queues and flows start no new work.
+      'usagePacing',
       // Added since, under the Simplified design only.
       'technicalDetails',
       'characters',
@@ -72,6 +76,8 @@ describe('the Settings window’s groups', () => {
       'todoLook',
       // Added since: when the chat's Expand all / Collapse all show.
       'chatRunsShow',
+      // Added since: how wide a Markdown document's text reads, the document header's own control.
+      'readingWidth',
       // Added since, in place of how a crew shows: whether the board draws its tethers.
       'tethers',
       // Added since: whether a huddle opens as its card or its terminal.
@@ -88,10 +94,16 @@ describe('the Settings window’s groups', () => {
       'flowDrafter',
       // Added since: the kinds of stall flagged of an agent that seems stuck, and after how long.
       'stuckWatch',
+      // Added since: whether a push after a review that asked for changes starts the next review round.
+      'nextReviewRounds',
       // Added since: whether ⌘K finds agents by what was said in their conversations.
       'searchChats',
-      // Added since: how wide each chat look's words run.
+      // Added since: how wide each chat look's words run, on the board and in full screen.
       'chatWidth',
+      'chatWidthFullScreen',
+      // Added since: whether merged agents' worktrees are removed, and the disk they all take.
+      'cleanUpWorktrees',
+      'worktreeUsage',
     ];
     const ids = SETTINGS_CONTROLS.map((control) => control.id);
     expect(new Set(ids).size).toBe(ids.length);

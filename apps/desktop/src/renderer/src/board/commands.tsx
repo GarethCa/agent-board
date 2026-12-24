@@ -45,6 +45,8 @@ export interface BoardCommands {
   showZone(zoneId: string): boolean;
   /** Opens the huddle's own board and shows the item on it. */
   showHuddleItem(huddle: string, itemId: string): void;
+  /** Makes a whiteboard and puts it in the middle of the board. */
+  newWhiteboard(): void;
   /** Whether there is a zone a new agent can start in from ⌘K. */
   canStartAgent(): boolean;
   /** Opens New agent with the name filled in: in the zone, if it can start there, else the one the board picks. */
@@ -78,6 +80,7 @@ export function useBoardCommands(): BoardCommands {
       opensBeside: (surface) => commands.current?.opensBeside(surface) ?? false,
       showZone: (zoneId) => commands.current?.showZone(zoneId) ?? false,
       showHuddleItem: (huddle, itemId) => commands.current?.showHuddleItem(huddle, itemId),
+      newWhiteboard: () => commands.current?.newWhiteboard(),
       canStartAgent: () => commands.current?.canStartAgent() ?? false,
       newAgentNamed: (name, zoneId) => commands.current?.newAgentNamed(name, zoneId),
       startCrew: (prefab, zoneId, describe) => commands.current?.startCrew(prefab, zoneId, describe),

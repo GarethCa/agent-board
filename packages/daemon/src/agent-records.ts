@@ -312,7 +312,7 @@ const recordedPath = (record: AgentRecord): string | undefined =>
 /** The user's methods on an agent's records: deleting one (and Undo), and reading a hand-off doc, pinned file or page's linked file for its tab. */
 export function recordHandlers<Context>(options: {
   records: Pick<AgentRecordStore, 'setDeleted'>;
-  agents: { get(sessionId: string): Agent | undefined; announce(sessionId: string): void };
+  agents: { get(sessionId: string): Agent | undefined; announce(sessionId: string): void; keptCopy(path: string, sessionId: string): string | undefined };
 }): RpcHandlers<RecordMethods, Context> {
   const { records, agents } = options;
   const agentOf = (sessionId: string): Agent => {
@@ -337,17 +337,19 @@ export function recordHandlers<Context>(options: {
     'agent.readDoc': (params) => {
       const p = paramsObject(params);
       const agent = agentOf(stringParam(p, 'sessionId'));
-      const path = stringParam(p, 'path');
+      const named = stringParam(p, 'path');
       const known =
-        agent.guessedDoc === path ||
-        agent.records.some((record) => record.deletedAt === null && recordedPath(record) === path) ||
-        (agent.page?.blocks ?? []).some((block) => block.kind === 'links' && block.links.some((link) => link.target.kind === 'file' && link.target.path === path));
-      if (!known) throw invalidParams(`${path} is not one of ${agent.name}'s hand-off docs, pins or page's links`);
+        agent.guessedDoc === named ||
+        agent.records.some((record) => record.deletedAt === null && recordedPath(record) === named) ||
+        (agent.page?.blocks ?? []).some((block) => block.kind === 'links' && block.links.some((link) => link.target.kind === 'file' && link.target.path === named));
+      if (!known) throw invalidParams(`${named} is not one of ${agent.name}'s hand-off docs, pins or page's links`);
+      // Its worktree may have been cleaned up since: the copy kept of it is read then, whoever has a worktree there now.
+      const path = agent.cleanedUp === undefined && isFile(named) ? named : (agents.keptCopy(named, agent.sessionId) ?? named);
       if (!isFile(path)) throw invalidParams(`${path} is gone`);
       // Kept by its real path: one made a link since leads elsewhere, which is not what was recorded.
       if (realpathSync(path) !== path) throw invalidParams(`${path} is a link now, not the file that was recorded`);
       if (statSync(path).size > MAX_DOC_BYTES) throw invalidParams(`${path} is over ${MAX_DOC_BYTES / 1024 / 1024} MB, too big to show`);
-      return { path, text: readFileSync(path, 'utf8') };
+      return { path: named, text: readFileSync(path, 'utf8') };
     },
   };
 }

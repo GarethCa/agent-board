@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSimplified } from '../design';
 import { pressed } from '../keys/registry';
-import { inOverlay } from '../keys';
-import { KEY_BLOCKERS } from '../board/board-shortcuts';
+import { boardKeysBlocked } from '../board/board-shortcuts';
 
 /** Which side of the docked pane is showing: the Needs-you list or the Captain's chat. Classic's panel is always the Captain's. */
 export type PaneSide = 'needs-you' | 'captain';
@@ -35,7 +34,7 @@ export function useMasterPanel(): MasterPanelState {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!pressed('move.master', event)) return;
       // A dialog, menu or session window over the board keeps the key: the panel would open under it.
-      if (inOverlay() || document.querySelector(KEY_BLOCKERS) !== null) return;
+      if (boardKeysBlocked()) return;
       event.preventDefault();
       event.stopPropagation();
       // Pressed in the pane, it shuts it, as Esc does: the key goes to and from the pane.

@@ -225,13 +225,13 @@ const scripts: Record<FakeScenario, Script> = {
   /**
    * Leaves the prompt, a shell command, running in the background and ends its turn, with its idle prompt after
    * `FAKE_HARNESS_IDLE_NOTIFY_MS`. Claude takes
-   * up a turn of its own when the command ends, as a background command reporting back, firing no hook for its first
+   * up a turn of its own when the command ends, which its report in the transcript starts, firing no hook for its first
    * second, and ends on `The command finished.`; Codex stays at its prompt.
    */
   async background(session, prompt) {
     await session.submit(prompt);
     // A clock's or another agent's message runs as the command it carries, without the mark that heads it.
-    const { ended } = await session.runInBackground(prompt.replace(SENDER_MARK, ''));
+    const { ended, report } = await session.runInBackground(prompt.replace(SENDER_MARK, ''));
     await session.say('The command is running in the background.');
     await session.stop();
     await new Promise((resolve) => setTimeout(resolve, session.idleNotifyMs));
@@ -239,6 +239,7 @@ const scripts: Record<FakeScenario, Script> = {
     await ended;
     if (!session.takesUpBackgroundResults) return;
     session.resume();
+    report();
     // A moment to read the result before its first hook, as the model takes.
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     await session.say('The command finished.');
@@ -547,6 +548,9 @@ const scripts: Record<FakeScenario, Script> = {
    * `Work slowly` runs `sleep 5`; `Work slowly in two steps` runs `sleep 3`, then `sleep 10`, a step to take up what was
    * typed meanwhile between them (`queueMidTurn`); `Work slowly, then fail` and `Work slowly, then hit the rate limit`
    * run `sleep 5`, then fail the turn (Claude's StopFailure: `server_error`, `rate_limit`);
+   * `Background, then fail: ‹command›`, `Background, then hit the rate limit: ‹command›` and `Background, then work until interrupted: ‹command›`
+   * leave the command running in the background, then fail the turn or hold it open; `Background, then work on: ‹command›` works until
+   * it has ended and takes its report in the same turn;
    * `Ask permission` plays `permission`; `Run: ‹command› | ‹what it is for›` asks to run that command and says whether it ran; `Think, then send a subagent` thinks a step and plays `subagent`; `Ask: …`, `Plan: …`, `Flag: …`, `Alert: …`, `Doc: …` and `Pins: …` and `Remind: …` play `ask-plan`; `Hit the rate limit` plays `rate-limit`. Any other prompt is a worker's:
    * it writes `.agent-board/handover.md` (or the file a prompt of its session's `Hand over in <file>.` last named) in its shell and ends on
    * `STATUS: done`. Before that, a `Commit <file>: <text>` line commits that file, a maker's work; each `Write <file>:
@@ -705,6 +709,30 @@ const scripts: Record<FakeScenario, Script> = {
       await session.runInBackground(background);
       await session.say('The command is running in the background.');
       return session.stop();
+    }
+    // Leaves a command running in the background and works on until it has ended, taking its report in the same turn.
+    const besides = /^Background, then work on: (.*)/.exec(prompt)?.[1];
+    if (besides !== undefined) {
+      const { ended, report } = await session.runInBackground(besides);
+      await ended;
+      await session.runShell('echo "Worked on."');
+      report(true);
+      await session.say('The command finished while I worked.');
+      return session.stop();
+    }
+    // Leaves a command running in the background, then its turn fails, ends on a question, or holds until the user interrupts it.
+    const cutShort = /^Background, then (fail|hit the rate limit|ask|work until interrupted): (.*)/.exec(prompt);
+    if (cutShort !== null) {
+      const [, how, command = ''] = cutShort;
+      await session.runInBackground(command);
+      if (how === 'ask') {
+        await session.say('The command is running. Which branch should I use?');
+        return session.stop();
+      }
+      await session.say('The command is running in the background.');
+      if (how === 'fail') return session.failTurn('server_error', '500 Internal Server Error');
+      if (how === 'hit the rate limit') return session.failTurn('rate_limit', '429 Too Many Requests');
+      return session.holdTurn();
     }
     if (prompt === 'Gate in the background') {
       // Ends two turns while its gate runs, each followed by its idle prompt, then hands off: finished once.
@@ -877,28 +905,31 @@ function selectionAnswer(prompt: string, mode: string): string {
 /**
  * Starts the session and runs the scenario's script (not for a conversation resumed without a prompt). Then, like the real CLIs: print/exec mode exits; an
  * interactive session sits idle at the prompt, runs each further stdin line as a plain turn (or, with `repeat`, as
- * the scenario again), and exits on EOF. Ctrl-C interrupts any turn, the script's included.
+ * the scenario again), and exits on EOF. Ctrl-C interrupts any turn, the script's included. A turn that starts while
+ * `atLimit` says its account is at its limit plays `rate-limit` instead.
  */
 export async function play(
   session: FakeSession,
   scenario: FakeScenario,
   prompt: string | undefined,
   repeat = false,
+  atLimit: () => boolean = () => false,
 ): Promise<void> {
+  const script = (name: FakeScenario) => scripts[atLimit() ? 'rate-limit' : name];
   await session.start();
   // A conversation resumed with no new prompt carries on at the prompt: its scripted turn has been played already.
   if (!(session.resumed && prompt === undefined)) {
     const firstPrompt = prompt ?? (await session.readPrompt());
     if (firstPrompt === undefined) await session.end('prompt_input_exit');
-    await session.interruptible(() => scripts[scenario](session, firstPrompt!));
+    await session.interruptible(() => script(scenario)(session, firstPrompt!));
     if (!session.interactive) await session.end('other');
   }
   for (;;) {
     const line = await session.waitForInput();
     if (line === undefined) await session.end('prompt_input_exit');
     if (await session.localCommand(line!)) continue;
-    if (repeat) {
-      await session.interruptible(() => scripts[scenario](session, line!));
+    if (repeat || atLimit()) {
+      await session.interruptible(() => script(scenario)(session, line!));
       continue;
     }
     await session.interruptible(async () => {

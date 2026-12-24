@@ -15,21 +15,24 @@ import { isTyping } from '../keys/typing';
 import { useToast } from '../ui';
 import { AuthorOutlines, SignatureCorner } from './Authors';
 import { hasHistory, HistoryStrip, useHistory } from './HistoryStrip';
+import { backWarning, standIns } from './mermaid-shapes';
+import { FirstDrawingContext } from './MermaidCard';
+import { ConvertContext, MermaidShapes } from './MermaidShapes';
 import { PresentBar, SectionTabs } from './SectionTabs';
 import { SheetCanvas } from './SheetCanvas';
 import { SheetDraw } from './SheetDraw';
 import { SheetToolbar, type SheetTool } from './SheetToolbar';
 import { authorInks, inkOf, inSection, nextSectionAt, outlineOf, sectionTitleOf } from './sections';
-import { boxOp, chipOp, imageOp, lineOp, SECTION_SIZE, type AddedOp } from './sheet-drawing';
+import { boxOp, chipOp, imageOp, lineOp, mermaidOp, SECTION_SIZE, type AddedOp } from './sheet-drawing';
 import { nodeIdOf } from './sheet-live';
 import { ringed, type SheetNode } from './sheet-nodes';
-import { FIT_PRESENTED, isNarrow, LOOKED_AT } from './sheet-view';
+import { FIT_PRESENTED, isNarrow, LOOKED_AT_PRESENTED } from './sheet-view';
 import { itemOfNode, useSheetEditing, type SheetDrawing } from './use-sheet-editing';
 import { useHeldKeys, useSheetKeys } from './use-sheet-keys';
 import { useShownSection } from './use-shown-section';
 
 /** What opens to be typed in as it is drawn. */
-const TYPED_AT_ONCE: ReadonlySet<SheetTool> = new Set(['sticky', 'text', 'section']);
+const TYPED_AT_ONCE: ReadonlySet<SheetTool> = new Set(['sticky', 'text', 'section', 'mermaid', 'markdown', 'code']);
 const edgeIdOf = (itemId: string): string => `${CONNECTOR_EDGE_PREFIX}${itemId}`;
 /** How far apart several images added together are. */
 const APART = 24;
@@ -90,14 +93,22 @@ export function DrawingSheet({ view, agents, onOpenAgent, root }: { view: Whiteb
   };
   const addImages = useAddImages(add);
   const joining = useJoining(drawing, add);
-  useSheetKeys(root, drawing, on, (files, at) => {
+  const onImages = (files: File[], at?: Point) => {
     if (presenting) return;
     setTool('select');
     void addImages(files, at === undefined ? centre() : screenToFlowPosition(at));
-  });
+  };
+  const onMermaid = (source: string) => {
+    if (presenting) return;
+    setTool('select');
+    add(mermaidOp(source, centre()), { select: true });
+  };
+  useSheetKeys(root, drawing, on, { onImages, onMermaid });
+  /** Whether Esc has something to leave here, before it closes what the sheet is in. */
+  const escapes = presenting || tool !== 'select' || drawing.selected.length > 0;
   useEscStep(
     'tool',
-    (event) => root.current?.contains(event.target as Node | null) === true && !isTyping(event) && (presenting || tool !== 'select' || drawing.selected.length > 0),
+    (event) => root.current?.contains(event.target as Node | null) === true && !isTyping(event) && escapes,
     () => (presenting ? on.leave() : tool === 'select' ? drawing.selectNone() : setTool('select')),
   );
 
@@ -107,7 +118,8 @@ export function DrawingSheet({ view, agents, onOpenAgent, root }: { view: Whiteb
   useEffect(() => canvas.setState({ multiSelectionActive: held === 'Shift' }), [canvas, held]);
 
   const picks = tool !== 'pan' && held !== 'Space';
-  const flow: ReactFlowProps<SheetNode> & { 'data-tool': string } = {
+  const flow: ReactFlowProps<SheetNode> & { 'data-tool': string; 'data-own-escape': '' | undefined } = {
+    'data-own-escape': escapes ? '' : undefined,
     'data-tool': held === 'Space' ? 'pan' : tool,
     className: joining.active || tool === 'connector' ? 'board-connecting' : '',
     nodesDraggable: picks,
@@ -148,7 +160,7 @@ export function DrawingSheet({ view, agents, onOpenAgent, root }: { view: Whiteb
     const items = [shown!, ...inShown];
     const ids = new Set(items.flatMap((item) => [nodeIdOf(item.id), edgeIdOf(item.id)]));
     const shownOf = <T extends { id: string }>(all: readonly T[]) => all.filter(({ id }) => ids.has(id)).map((each) => ({ ...each, selected: false }));
-    return { items, nodes: shownOf(drawing.nodes), edges: shownOf(drawing.edges), flow: LOOKED_AT, fit: FIT_PRESENTED, tools: false, blank: undefined };
+    return { items, nodes: shownOf(drawing.nodes), edges: shownOf(drawing.edges), flow: LOOKED_AT_PRESENTED, fit: FIT_PRESENTED, tools: false, blank: undefined };
   }, [presenting, shown, inShown, drawing.nodes, drawing.edges]);
 
   const addSection = () => {
@@ -168,44 +180,65 @@ export function DrawingSheet({ view, agents, onOpenAgent, root }: { view: Whiteb
     if (box !== undefined) on.reveal(box);
   };
   const overItem = picks && !presenting && !drawing.selected.includes(hovered ?? '') ? drawing.items.filter(({ id }) => id === hovered) : [];
+  const { madeFrom } = drawing;
+  const shapes = madeFrom === undefined ? [] : standIns(drawing.items, madeFrom.id).map(({ id }) => id);
   const rings = new Map(overItem.map((item) => [item.id, inkOf(inks, item.madeBy)]));
   if (picked !== undefined && !presenting) for (const { id } of touchedBy(picked)) rings.set(id, inkOf(inks, picked.by));
   return (
     <SeveralSelectedContext value={drawing.selected.length > 1}>
-      <SheetCanvas
-        title={view.whiteboard.title}
-        items={drawing.items}
-        nodes={drawing.nodes}
-        edges={ringed(drawing.edges, rings)}
-        actions={drawing.actions}
-        lines={drawing.lines}
-        agents={agents}
-        onOpenAgent={onOpenAgent}
-        framed={framed}
-        flow={flow}
-        fit={on.fit}
-        tools
-        blank={
-          <>
-            Draw with the tools below, or ask an agent in this huddle to draw on <span className="whiteboard-says-title">“{view.whiteboard.title}”.</span>
-          </>
-        }
-        {...slide}
-      >
-        {picked !== undefined && !presenting && <AuthorOutlines outlined={touchedBy(picked)} items={drawing.items} inks={inks} ink={inkOf(inks, picked.by)} />}
-        <AuthorOutlines outlined={overItem} items={drawing.items} inks={inks} />
-        {tool !== 'select' && tool !== 'pan' && picks && !presenting && (
-          <SheetDraw
-            key={tool}
-            tool={tool}
-            items={drawing.items}
-            onDraw={(op) => {
-              add(op, { type: TYPED_AT_ONCE.has(tool), select: tool !== 'pen' });
-              if (tool !== 'pen') setTool('select');
-            }}
-          />
-        )}
-      </SheetCanvas>
+      <ConvertContext value={drawing.convert}>
+        <FirstDrawingContext value={drawing.firstDrawings}>
+        <SheetCanvas
+          title={view.whiteboard.title}
+          items={drawing.items}
+          nodes={drawing.nodes}
+          edges={ringed(drawing.edges, rings)}
+          actions={drawing.actions}
+          lines={drawing.lines}
+          agents={agents}
+          onOpenAgent={onOpenAgent}
+          framed={framed}
+          flow={flow}
+          fit={on.fit}
+          inks={inks}
+          tools
+          blank={
+            <>
+              Draw with the tools below, or ask an agent{view.whiteboard.huddle === null ? '' : ' in this huddle'} to draw on <span className="whiteboard-says-title">“{view.whiteboard.title}”.</span>
+            </>
+          }
+          {...slide}
+        >
+          {picked !== undefined && !presenting && <AuthorOutlines outlined={touchedBy(picked)} items={drawing.items} inks={inks} ink={inkOf(inks, picked.by)} />}
+          <AuthorOutlines outlined={overItem} items={drawing.items} inks={inks} />
+          {madeFrom !== undefined && !presenting && (
+            <MermaidShapes
+              key={madeFrom.id}
+              block={madeFrom}
+              shapes={shapes}
+              warning={backWarning(drawing.items, madeFrom.id)}
+              onPickAll={() => {
+                drawing.select([...shapes, ...drawing.items.flatMap(({ id, kind, parent }) => (kind === 'connector' && parent === madeFrom.id ? [id] : []))]);
+                focus();
+              }}
+              onKeep={focus}
+              onBack={() => drawing.backToMermaid(madeFrom.id)}
+            />
+          )}
+          {tool !== 'select' && tool !== 'pan' && picks && !presenting && (
+            <SheetDraw
+              key={tool}
+              tool={tool}
+              items={drawing.items}
+              onDraw={(op) => {
+                add(op, { type: TYPED_AT_ONCE.has(tool), select: tool !== 'pen' });
+                if (tool !== 'pen') setTool('select');
+              }}
+            />
+          )}
+        </SheetCanvas>
+        </FirstDrawingContext>
+      </ConvertContext>
       {presenting ? (
         <PresentBar on={on} onDone={focus} />
       ) : (
@@ -214,6 +247,7 @@ export function DrawingSheet({ view, agents, onOpenAgent, root }: { view: Whiteb
           <SectionTabs on={on} onAdd={addSection} onDone={focus} />
           {(!narrow || !historyShown) && (
             <SheetToolbar
+              narrow={narrow}
               tool={tool}
               onTool={pickTool}
               onShapePicked={focus}

@@ -81,7 +81,7 @@ export interface BoardMenuProps {
 /**
  * The board menu, the top-left island (chrome C): the app's mark, the board shown (its colour, name and default repo),
  * which opens the menu too, the daemon's status, and a
- * panel with the zones, the agents and shells, and a Settings… row that opens the Settings window. Its search field
+ * panel with the zones, the agents and shells, and the Crew library and Settings… rows last. Its search field
  * (⌘\ opens the menu on it) narrows the zones and agents by name; Find opens the ⌘K switcher.
  */
 export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpenBoard, zones, agents, shells, onJump, onAddZone, onArrangeBoard, onCrewLibrary, onOpenAgent, onOpenShell, onGettingStarted, onFind, onSettings, onBoardSettings, onPauseBoard, onDeleteBoard, onNewBoard, onNewFlowBoard, flowBoards, onBoardsHome, pulse = false, renameAsked = 0 }: BoardMenuProps) {
@@ -239,19 +239,6 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
           </Section>
         )}
         <Sessions agents={agents} shells={shells} filter={filter} open={wanted !== '' || sessionsOpen} onOpenChange={(next) => wanted === '' && setSessionsOpen(next)} onPicked={close} onOpenAgent={onOpenAgent} onOpenShell={onOpenShell} />
-        <div className="board-menu-actions board-menu-crews">
-          <Button
-              size="sm"
-              variant="ghost"
-              icon={<LibraryBig />}
-              onClick={() => {
-                close();
-                onCrewLibrary();
-              }}
-            >
-              Crew library
-            </Button>
-        </div>
         {onGettingStarted !== undefined && (
           <Section label="Help" open={helpOpen} onOpenChange={setHelpOpen}>
             <div className="board-menu-actions">
@@ -271,6 +258,17 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
         )}
         <QuickSettings />
         <div className="board-menu-actions board-menu-settings">
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<LibraryBig />}
+            onClick={() => {
+              close();
+              onCrewLibrary();
+            }}
+          >
+            Crew library
+          </Button>
           <Button
             size="sm"
             variant="ghost"

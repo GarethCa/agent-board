@@ -33,11 +33,14 @@ export function runGh(args: string[], options: GhOptions & { cwd?: string; input
   if (options.cwd !== undefined && !existsSync(options.cwd)) {
     return Promise.reject(new GhError('rejected', `${options.cwd} does not exist`, ''));
   }
+  // gh runs git in `cwd`, whose config can make it a partial clone: git then never fetches an object it lacks, as that
+  // runs programs the config names.
+  const env = { ...(options.env ?? process.env), GIT_NO_LAZY_FETCH: '1' };
   return new Promise((resolve, reject) => {
     const child = execFile(
       command,
       args,
-      { cwd: options.cwd, env: options.env, timeout: GH_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 },
+      { cwd: options.cwd, env, timeout: GH_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error === null) return resolve(stdout);
         const failure = error as NodeJS.ErrnoException & { killed?: boolean };

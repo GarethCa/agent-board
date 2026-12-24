@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { CHAT_STYLES } from './chat-style';
+import { CHAT_STYLES, type ChatStyle } from './chat-style';
 import {
   CHAT_WIDTH_FULL,
   CHAT_WIDTH_NARROW,
@@ -10,7 +10,6 @@ import {
   chatWidthFor,
   chatWidthsOf,
   chatWidthStyle,
-  chatWidthsShown,
   chatWidthText,
   drawnChatWidth,
   endChatWidthPreview,
@@ -19,52 +18,66 @@ import {
   setChatWidth,
   shownChatWidth,
   storedChatWidths,
+  WIDTH_PLACES,
 } from './chat-width';
 
-describe('the width a look is drawn at', () => {
-  test('is its own, once set', () => {
-    expect(chatWidthFor('column', { column: 600 })).toBe(600);
-    expect(chatWidthFor('thread', { column: 600, thread: 900 })).toBe(900);
+describe('the width a look is drawn at in a place', () => {
+  test("is the look's own for that place, before the other place's", () => {
+    const widths = { column: { board: 600, fullScreen: 900 } };
+    expect(chatWidthFor('column', 'board', widths)).toBe(600);
+    expect(chatWidthFor('column', 'fullScreen', widths)).toBe(900);
   });
 
-  test('is the one width set, for a look never set, when exactly one look has one', () => {
-    expect(chatWidthFor('thread', { column: 600 })).toBe(600);
-    expect(chatWidthFor('hover', { cards: CHAT_WIDTH_FULL })).toBe(CHAT_WIDTH_FULL);
+  test("is the look's own for the other place, before another look's for this one", () => {
+    const widths = { column: { board: 600 }, thread: { fullScreen: 900 } };
+    expect(chatWidthFor('column', 'fullScreen', widths)).toBe(600);
+    expect(chatWidthFor('thread', 'board', widths)).toBe(900);
   });
 
-  test("is the look's own default when no look has a width set", () => {
-    expect(chatWidthFor('column', {})).toBeUndefined();
-    expect(shownChatWidth('column', {})).toBe(LOOK_WIDTHS.column);
-    expect(shownChatWidth('cards', {})).toBe(CHAT_WIDTH_FULL);
+  test("is the one look set's, for a look never set: this place's, then the other's", () => {
+    expect(chatWidthFor('thread', 'board', { column: { board: 600, fullScreen: 900 } })).toBe(600);
+    expect(chatWidthFor('thread', 'fullScreen', { column: { board: 600, fullScreen: 900 } })).toBe(900);
+    expect(chatWidthFor('hover', 'board', { cards: { fullScreen: CHAT_WIDTH_FULL } })).toBe(CHAT_WIDTH_FULL);
   });
 
-  test("is the look's own default when two or more other looks have widths set", () => {
-    const widths = { column: 600, thread: 900 };
-    expect(chatWidthFor('hover', widths)).toBeUndefined();
-    expect(shownChatWidth('hover', widths)).toBe(LOOK_WIDTHS.hover);
+  test.each(WIDTH_PLACES)("is the look's own default (%s) when no look is set, or two or more others are", (place) => {
+    const others = { column: { board: 600 }, thread: { fullScreen: 900 } };
+    for (const widths of [{}, others]) {
+      expect(chatWidthFor('hover', place, widths)).toBeUndefined();
+      expect(shownChatWidth('hover', place, storedChatWidths(widths))).toBe(LOOK_WIDTHS.hover);
+    }
+    expect(shownChatWidth('cards', place, undefined)).toBe(CHAT_WIDTH_FULL);
   });
 });
 
 describe('the widths kept', () => {
-  test('read back what was stored, on its notch', () => {
-    expect(chatWidthsOf(storedChatWidths({ column: 600, cards: CHAT_WIDTH_FULL }))).toEqual({ column: 600, cards: CHAT_WIDTH_FULL });
-    expect(chatWidthsOf(JSON.stringify({ column: 611 }))).toEqual({ column: 620 });
+  const both = (width: number) => ({ board: width, fullScreen: width });
+
+  test('read back what was stored, for each place', () => {
+    const widths = { column: { board: 600 }, thread: { board: 700, fullScreen: 900 }, cards: { fullScreen: CHAT_WIDTH_FULL } };
+    expect(chatWidthsOf(storedChatWidths(widths))).toEqual(widths);
   });
 
-  test('keep a number within Narrow and the widest: only `full` reads as Full', () => {
-    expect(chatWidthsOf(JSON.stringify({ column: 10, thread: 99999 }))).toEqual({ column: CHAT_WIDTH_NARROW, thread: CHAT_WIDTH_WIDEST });
-    expect(chatWidthsOf(JSON.stringify({ column: 'full' }))).toEqual({ column: CHAT_WIDTH_FULL });
+  test("read an earlier version's one width a look as set in both places", () => {
+    const earlier = JSON.stringify({ column: 600, cards: 'full' });
+    expect(chatWidthsOf(earlier)).toEqual({ column: both(600), cards: both(CHAT_WIDTH_FULL) });
+    for (const place of WIDTH_PLACES) expect(drawnChatWidth('column', place, earlier)).toBe(600);
+  });
+
+  test('sit on a notch, within Narrow and the widest: only `full` reads as Full', () => {
+    expect(chatWidthsOf(JSON.stringify({ column: 611, thread: { board: 10, fullScreen: 99999 } }))).toEqual({
+      column: both(620),
+      thread: { board: CHAT_WIDTH_NARROW, fullScreen: CHAT_WIDTH_WIDEST },
+    });
   });
 
   test('keep Full as its own value, not a width in pixels', () => {
-    expect(storedChatWidths({ column: 600, thread: CHAT_WIDTH_FULL })).toBe(JSON.stringify({ column: 600, thread: 'full' }));
+    expect(storedChatWidths({ column: { board: 600, fullScreen: CHAT_WIDTH_FULL } })).toBe(JSON.stringify({ column: { board: 600, fullScreen: 'full' } }));
   });
 
-  test('drop what is not a width or not a look, and read nothing for nothing or garbage', () => {
-    expect(chatWidthsOf(JSON.stringify({ column: 'wide', bubbles: 600, thread: 700 }))).toEqual({ thread: 700 });
-    expect(chatWidthsOf(undefined)).toEqual({});
-    expect(chatWidthsOf('{not json')).toEqual({});
-    expect(chatWidthsOf('[600]')).toEqual({});
+  test('drop what is not a width, a place or a look, and read nothing for nothing or garbage', () => {
+    expect(chatWidthsOf(JSON.stringify({ column: 'wide', bubbles: 600, hover: {}, chips: null, thread: { board: 700, fullScreen: 'wide', rail: 500 } }))).toEqual({ thread: { board: 700 } });
+    for (const value of [undefined, '{not json', '[600]', 'null']) expect(chatWidthsOf(value)).toEqual({});
   });
 
   test('store nothing when no look has a width', () => {
@@ -114,7 +127,8 @@ describe("each look's default", () => {
 
 describe('setting a width', () => {
   const saved = new Map<string, string>();
-  const kept = () => chatWidthsOf(saved.get('agent-board.chat-width'));
+  const stored = () => saved.get('agent-board.chat-width');
+  const drawn = (look: ChatStyle) => WIDTH_PLACES.map((place) => drawnChatWidth(look, place, stored()));
   beforeEach(() => {
     saved.clear();
     vi.stubGlobal('localStorage', {
@@ -123,41 +137,59 @@ describe('setting a width', () => {
       removeItem: (key: string) => saved.delete(key),
     });
   });
-  afterEach(() => vi.unstubAllGlobals());
-
-  test('keeps it for that look alone, beside the others', () => {
-    setChatWidth('column', 600);
-    setChatWidth('thread', CHAT_WIDTH_FULL);
-    expect(kept()).toEqual({ column: 600, thread: CHAT_WIDTH_FULL });
+  afterEach(() => {
+    endChatWidthPreview();
+    vi.unstubAllGlobals();
   });
 
-  test("from a menu's slider is only shown while dragged, and kept once let go", () => {
-    previewChatWidth('column', 560);
-    expect(chatWidthsShown(saved.get('agent-board.chat-width'))).toEqual({ column: 560 });
-    expect(saved.has('agent-board.chat-width')).toBe(false);
-    setChatWidth('column', 600);
+  test('in one place takes the other along until it is set too', () => {
+    setChatWidth('column', 'board', 600);
+    expect(drawn('column')).toEqual([600, 600]);
+    setChatWidth('column', 'fullScreen', 900);
+    expect(drawn('column')).toEqual([600, 900]);
+    setChatWidth('column', 'board', 500);
+    expect(drawn('column')).toEqual([500, 900]);
+    setChatWidth('column', 'fullScreen', CHAT_WIDTH_FULL);
+    expect(drawn('column')).toEqual([500, CHAT_WIDTH_FULL]);
+  });
+
+  test("moves one place alone of a width an earlier version kept, and leaves the other looks' as they were", () => {
+    saved.set('agent-board.chat-width', JSON.stringify({ column: 600, thread: 900 }));
+    setChatWidth('column', 'board', 500);
+    expect(drawn('column')).toEqual([500, 600]);
+    expect(drawn('thread')).toEqual([900, 900]);
+  });
+
+  test("from a menu's slider is only shown while dragged, in its place alone, and kept once let go", () => {
+    setChatWidth('column', 'board', 600);
+    const before = stored();
+    previewChatWidth('column', 'board', 560);
+    // Full screen follows the board's here, but only what is kept.
+    expect(drawn('column')).toEqual([560, 600]);
+    expect(stored()).toBe(before);
+    setChatWidth('column', 'board', 560);
     endChatWidthPreview();
-    expect(kept()).toEqual({ column: 600 });
-    expect(chatWidthsShown(saved.get('agent-board.chat-width'))).toEqual({ column: 600 });
+    expect(drawn('column')).toEqual([560, 560]);
   });
 
   test("from a menu's slider put back, or closed mid-drag, leaves what is kept as it was, a change made meanwhile too", () => {
-    setChatWidth('thread', 900);
-    previewChatWidth('column', 560);
+    setChatWidth('thread', 'board', 900);
+    previewChatWidth('column', 'board', 560);
     // Set in Settings, or another window, while the drag goes on.
-    setChatWidth('hover', 620);
+    setChatWidth('hover', 'board', 620);
     endChatWidthPreview();
-    expect(kept()).toEqual({ thread: 900, hover: 620 });
-    expect(chatWidthsShown(saved.get('agent-board.chat-width'))).toEqual({ thread: 900, hover: 620 });
+    expect(chatWidthsOf(stored())).toEqual({ thread: { board: 900 }, hover: { board: 620 } });
+    expect(drawn('column')).toEqual([undefined, undefined]);
   });
 });
 
 describe('a chat drawn at its width', () => {
-  test("takes its look's width, or the one width set, and nothing on the rail", () => {
-    expect(drawnChatWidth('column', { column: 600 }, false)).toBe(600);
-    expect(drawnChatWidth('hover', { column: 600 }, false)).toBe(600);
-    expect(drawnChatWidth('column', {}, false)).toBeUndefined();
-    expect(drawnChatWidth('column', { column: 600 }, true)).toBeUndefined();
+  test("takes its look's width, and nothing on the rail", () => {
+    const kept = storedChatWidths({ column: { board: 600 } });
+    for (const place of WIDTH_PLACES) {
+      expect(drawnChatWidth('column', place, kept)).toBe(600);
+      expect(drawnChatWidth('column', place, kept, true)).toBeUndefined();
+    }
   });
 
   // Every rule in the looks' sheet, as its selector and what it declares.
@@ -169,9 +201,5 @@ describe('a chat drawn at its width', () => {
   test.each(CHAT_STYLES)('%s follows the width picked for it', (look) => {
     const follows = rules.filter(({ selector, body }) => selector.includes(`[data-style='${look}']`) && body.includes('var(--chat-width'));
     expect(follows).not.toEqual([]);
-  });
-
-  test('Cards runs the whole pane by default, so its default draws as its Full does', () => {
-    expect(shownChatWidth('cards', {})).toBe(CHAT_WIDTH_FULL);
   });
 });

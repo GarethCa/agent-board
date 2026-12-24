@@ -1,5 +1,5 @@
 // A crew run along its prefab's graph by a real daemon, its agents on the fake harness: a loop gate with two deciders
-// and a timeout, the word that comes after it went on, an uncapped gate, and Your OK waiting for the user.
+// and a timeout, the word that comes after it went on, an uncapped gate, and Your approval waiting for the user.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -156,9 +156,9 @@ describe('a crew run along its graph', () => {
     expect(await crewOnce(setup, crewId, (crew) => crew.stopped !== null)).toMatchObject({ stopped: 'ready-to-merge', waiting: [] });
   });
 
-  it('waits at Your OK for the user, who sends the work back and then lets it go on, each logged, and an agent may not', async () => {
+  it('waits at Your approval for the user, who sends the work back and then lets it go on, each logged, and an agent may not', async () => {
     const setup = await graphDaemon();
-    const { crewId, impl } = await startGraph(setup, 'Your OK', {
+    const { crewId, impl } = await startGraph(setup, 'Your approval', {
       members: [{ id: 'impl', role: 'implementer', harness: 'claude' }],
       inputs: [
         { id: 'prompt', kind: 'prompt' },
@@ -176,7 +176,7 @@ describe('a crew run along its graph', () => {
     const waits = await crewOnce(setup, crewId, (crew) => (crew.waiting ?? []).length === 1);
     expect(waits).toMatchObject({ needsYou: true, stopped: null, waiting: [{ kind: 'user', at: 'ok', missing: ['the user'], until: null }] });
     expect((await setup.client.call('agent.list')).find((each) => each.sessionId === impl.sessionId)!.flag).toMatchObject({
-      reason: 'The Your OK crew waits for your OK on the work of Add a footer: Go on or Send back',
+      reason: 'The Your approval crew waits for your approval on the work of Add a footer: Go on or Send back',
     });
 
     // An agent answers for no user: one connected with its board token is refused.
@@ -189,7 +189,7 @@ describe('a crew run along its graph', () => {
     await expect(asAgent.call('orchestrator.crewGoOn', { crewId })).rejects.toThrow(/orchestrator.crewGoOn is not open to a session's board token/);
 
     await setup.client.call('orchestrator.crewSendBack', { crewId, note: 'Add a test' });
-    await promptWith(setup, impl.sessionId, 'The user sent your work back from Your OK: Add a test');
+    await promptWith(setup, impl.sessionId, 'The user sent your work back from Your approval: Add a test');
     // The fake builder hands over again as that turn ends: it waits once more.
     await crewOnce(setup, crewId, (crew) => (crew.waiting ?? []).length === 1 && crew.needsYou);
 

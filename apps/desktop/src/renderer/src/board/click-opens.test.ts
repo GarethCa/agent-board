@@ -183,6 +183,7 @@ describe('opening an agent from outside its tile', () => {
       'board/items/QueueNode.tsx': 1,
       'board/items/CrewCardNode.tsx': 1,
       'board/items/StagesNode.tsx': 1,
+      'board/items/WhiteboardNode.tsx': 1,
     };
     const root = fileURLToPath(new URL('..', import.meta.url));
     const found: Record<string, number> = {};

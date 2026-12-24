@@ -67,8 +67,14 @@ function turnMs(entries: readonly ChatEntry[]): number | undefined {
   if (reply < 0) return undefined;
   const ended = entries.slice(reply + 1).findLast((entry): entry is Extract<ChatEntry, { kind: 'turn-ended' }> => entry.kind === 'turn-ended');
   if (ended !== undefined) return ended.ms;
-  const start = entries.slice(0, reply).findLast((entry) => entry.kind === 'user' || entry.kind === 'notified');
-  return msBetween(start?.at, entries[reply]!.at);
+  const start = entries.slice(0, reply).findLastIndex((entry, index) => entry.kind === 'user' || (entry.kind === 'notified' && !cameMidTurn(entries, index)));
+  return msBetween(entries[start]?.at, entries[reply]!.at);
+}
+
+/** Whether the notification came in the middle of a turn, as Claude takes those: at a step of it, after a call's result. */
+function cameMidTurn(entries: readonly ChatEntry[], index: number): boolean {
+  const before = entries.slice(0, index).findLast((entry) => entry.kind !== 'notified');
+  return before?.kind === 'tool-result' || before?.kind === 'user';
 }
 
 /** The key of the call a live state stands for, drawn as that state in its place rather than again at the end. */

@@ -295,12 +295,18 @@ export const UNFOLDED_VIEW_KEY = 'unfoldedTiles';
 export const CHIP_SIZE = { width: 196, height: 34 };
 
 /**
+ * Whether the agent's session is over, with none coming up in its place. One started again on a fresh run reads
+ * `starting` while its old session is still marked ended.
+ */
+export const isOver = (agent: Pick<Agent, 'endedAt' | 'state'>): boolean => agent.endedAt !== null && agent.state !== 'starting';
+
+/**
  * Whether the agent's session is closed: it ended, and nothing of it is left running. Not one a restart stopped (that
  * is resumed), nor one paused (that is woken: its tile keeps what it was doing, and Wake), nor one whose pane dropped
  * into a shell that still runs: that tile keeps its Restart, and the user may be running the harness by hand there.
  */
 export const isClosed = (agent: Pick<Agent, 'endedAt' | 'state' | 'shellSessionId' | 'shellHarness'>): boolean =>
-  agent.endedAt !== null &&
+  isOver(agent) &&
   agent.state !== 'stopped-by-restart' &&
   agent.state !== 'hibernated' &&
   agent.shellSessionId === null &&

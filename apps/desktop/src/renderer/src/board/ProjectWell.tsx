@@ -27,6 +27,7 @@ import {
   ZoneResizeContext,
   ZoneTrackerContext,
 } from './zone-contexts';
+import { useLandings, ZoneFlowChip } from '../flowboard/FlowLinkChips';
 import type { ZoneNodeType } from './ZoneNode';
 
 /** Puts a new sticky note on the board where the screen point `at` is. */
@@ -62,6 +63,7 @@ export function ProjectWell({ data, data: { zone, shelves, clusters, lanesArea, 
   // Its ⋯ rows are built only while ⋯ is open: a well re-renders whenever its agents change.
   const [optionsOpen, setOptionsOpen] = useState(false);
   const { clone } = zone;
+  const landings = useLandings(zone.id);
   const readOnOpen = () => {
     window.agentBoard.flowEdges.settings().then((settings) => setNewZones(settings.arrangeSpacing), () => {});
   };
@@ -82,8 +84,6 @@ export function ProjectWell({ data, data: { zone, shelves, clusters, lanesArea, 
   useMenuBarSection('project', selected === true, selected ? projectMenu(input) : NO_ROWS);
   const folder = zone.repoRoot === null ? (zone.userFolder ? zone.groupFolder : null) : zone.folder === '' ? zone.repoRoot : `${zone.repoRoot}/${zone.folder}`;
   const onContextMenu = (event: MouseEvent) => {
-    // A right-click in one of its menus reaches here too, through the portal: it is the menu's, not a new one.
-    if (!event.currentTarget.contains(event.target as Node)) return;
     // The project's own menu, not the board's for a selected node.
     event.preventDefault();
     event.stopPropagation();
@@ -135,6 +135,7 @@ export function ProjectWell({ data, data: { zone, shelves, clusters, lanesArea, 
         ) : (
           summary !== undefined && summary.line !== '' && <span className="project-summary">{summary.needsYou > 0 ? `· ${summary.line}` : summary.line}</span>
         )}
+        <ZoneFlowChip landings={landings} />
         {/* Takes the room left, so the folder Show technical details adds moves nothing else. */}
         <span className="project-heading-gap" />
         <ClustersTidyChip zone={zone} view={clusters} className="project-options" />

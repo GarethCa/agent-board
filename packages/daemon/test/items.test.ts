@@ -338,6 +338,15 @@ describe('simulator tiles', () => {
     expect((await client.call('item.create', tile({ udid: '', deviceName: '' }))).data).toEqual({ udid: '', deviceName: '' });
   });
 
+  it('keeps which agent drove its device last, and clears it', async () => {
+    const client = await connectTestClient(await startTestDaemon());
+    const lastDriver = { sessionId: 's1', name: 'Builder' };
+    const made = await client.call('item.create', tile({ ...device, lastDriver }));
+    expect(made.data).toEqual({ ...device, lastDriver });
+    expect((await client.call('item.update', { id: made.id, data: { lastDriver: null } })).data).toEqual({ ...device, lastDriver: null });
+    await expect(client.call('item.update', { id: made.id, data: { lastDriver: 'Builder' } })).rejects.toThrow(/simulator tile's lastDriver/);
+  });
+
   it('refuses a udid or device name that is not a string', async () => {
     const client = await connectTestClient(await startTestDaemon());
     await expect(client.call('item.create', tile({ ...device, udid: 7 }))).rejects.toThrow(/simulator tile's udid/);

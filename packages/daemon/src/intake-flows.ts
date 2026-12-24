@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Clock } from './clock.ts';
 import { stampScripts } from './intake-function.ts';
+import { heldWay, type IntakeHoldBack } from './intake-held.ts';
 import { DAY_MS, HOUR_MS, withHuddleLimits } from './intake-limits.ts';
 import { withInstructionCheck } from './intake-nodes.ts';
 import { invalidParams, optionalBooleanParam, optionalCountParam, optionalStringParam, paramsObject, plainLine, stringParam } from './params.ts';
@@ -16,6 +17,8 @@ import {
   INTAKE_ITEM_STATUSES,
   INTAKE_LIMIT_FREES,
   INTAKE_LOG_KEEP_MS,
+  INTAKE_MESSAGE_IF_GONE,
+  INTAKE_MESSAGE_TO,
   INTAKE_OUTCOME_KINDS,
   INTAKE_SOURCE_KINDS,
   MAX_INTAKE_DRAFTS_PER_BOARD,
@@ -27,6 +30,7 @@ import {
   MAX_INTAKE_SOURCES,
   type DaemonEvent,
   type DaemonMethods,
+  type Harness,
   type IntakeAssumption,
   type IntakeCounts,
   type IntakeDeciderKind,
@@ -34,6 +38,7 @@ import {
   type IntakeDraft,
   type IntakeFlow,
   type IntakeGraph,
+  type IntakeHeldWay,
   type IntakeItem,
   type IntakeItemInput,
   type IntakeItemStatus,
@@ -47,6 +52,7 @@ import {
   type IntakeLoose,
   type IntakeMade,
   type IntakeMadeKind,
+  type IntakeOrigin,
   type IntakeNode,
   type IntakeOutcomeKind,
   type IntakePlace,
@@ -56,6 +62,14 @@ import {
   type IntakeWho,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
+
+/** Where a huddle's new agent starts: its chat's name, zone (null for none), repo and harness. */
+export interface IntakeHuddlePlace {
+  name: string;
+  zoneId: string | null;
+  repo: string;
+  harness: Harness;
+}
 
 type IntakeMethods = Pick<
   DaemonMethods,
@@ -70,10 +84,14 @@ type IntakeMethods = Pick<
   | 'intake.items'
   | 'intake.trail'
   | 'intake.origin'
+  | 'intake.origins'
   | 'intake.counts'
   | 'intake.log'
   | 'intake.answers'
   | 'intake.sendNow'
+  | 'intake.ok'
+  | 'intake.done'
+  | 'intake.drop'
 >;
 
 /** A graph id: a source's or a node's, unique in its flow. */
@@ -158,7 +176,7 @@ function limitConfig(value: unknown, what: string): IntakeLimitConfig {
 /**
  * `raw` as a flow's graph, checked whole: unique ids, every source and line going to a node of the flow, deciders
  * with at least one line out and outcomes with none, and no loop, so every item ends. Anything else is refused,
- * saying why. A node's config is its kind's to read: only its size is checked here.
+ * saying why. A node's config is its kind's to read: only its size is checked here, and whom a message outcome messages.
  */
 export function parseIntakeGraph(raw: unknown): IntakeGraph {
   if (!isObject(raw)) throw invalidParams('graph must be an object of sources and nodes');
@@ -173,7 +191,13 @@ export function parseIntakeGraph(raw: unknown): IntakeGraph {
     const name = graphName(each.name, what);
     if (each.kind === 'outcome') {
       if (each.next !== undefined) throw invalidParams(`${what} is an outcome: it has no lines out`);
-      return { id, kind: 'outcome', name, outcome: oneOfList(each.outcome, INTAKE_OUTCOME_KINDS, `${what}'s outcome`), config: config(each.config, what) };
+      const outcome = oneOfList(each.outcome, INTAKE_OUTCOME_KINDS, `${what}'s outcome`);
+      const given = config(each.config, what);
+      if (outcome === 'message') {
+        oneOfList(given.to, INTAKE_MESSAGE_TO, `${what}'s to`);
+        if (given.ifGone !== undefined) oneOfList(given.ifGone, INTAKE_MESSAGE_IF_GONE, `${what}'s ifGone`);
+      }
+      return { id, kind: 'outcome', name, outcome, config: given };
     }
     if (each.kind === 'limit') {
       if (typeof each.next !== 'string') throw invalidParams(`${what} is a limit: it has one line out, the step it goes to`);
@@ -301,6 +325,9 @@ export function intakeItemInput(raw: IntakeItemInput): IntakeItemInput {
 /** A decider's reason as the trail keeps it: one line, at most 300 characters. */
 export const trailReason = (reason: string) => plainLine(reason).slice(0, MAX_REASON);
 
+/** Why agent `name`, cut off mid-turn by a restart, still holds a slot, and what frees it: one that is not `live` refuses a message. */
+const cutOffWhy = (name: string, live: boolean) => `${name} was cut off by a restart: ${live ? 'message it, or stop it' : 'resume it, or remove it'}, to free its slot`;
+
 interface FlowRow {
   id: string;
   board_id: string;
@@ -339,6 +366,8 @@ interface ItemRow {
   ended_at: number | null;
   waiting_since: number | null;
   stuck_at: number | null;
+  held_back_at: string | null;
+  held_back_by: string | null;
 }
 
 interface MadeRow {
@@ -377,6 +406,8 @@ type IntakeEndStatus = 'routed' | 'held' | 'dropped';
 export interface IntakeItemPlace {
   item: IntakeItem;
   atNode: string | null;
+  /** Whether the user let it past the usage hold at the huddle step that held it back. */
+  pastUsage: boolean;
 }
 
 const FLOW_COLUMNS =
@@ -503,13 +534,16 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
   const selectItem = db.prepare('SELECT * FROM intake_items WHERE id = ?');
   // A running item not waiting at a limit, nor stuck: one the daemon stopped in the middle of.
   const selectInterrupted = db.prepare(
-    "SELECT * FROM intake_items WHERE flow_id = ? AND status = 'running' AND waiting_since IS NULL AND stuck_at IS NULL ORDER BY received_at, rowid LIMIT 1",
+    "SELECT * FROM intake_items WHERE flow_id = ? AND status = 'running' AND waiting_since IS NULL AND stuck_at IS NULL ORDER BY received_at, rowid",
   );
   // Items waiting at limits, the longest waiting first.
   const selectAtLimits = db.prepare(
     "SELECT * FROM intake_items WHERE flow_id = ? AND status = 'running' AND waiting_since IS NOT NULL AND stuck_at IS NULL ORDER BY waiting_since, received_at, rowid",
   );
   const selectOldestWaiting = db.prepare("SELECT * FROM intake_items WHERE flow_id = ? AND status = 'waiting' ORDER BY received_at, rowid LIMIT 1");
+  /** What held the item back at its huddle step, the user having let it past all but, while it is held, the last. */
+  const heldBackBy = (row: ItemRow | undefined) => (row?.held_back_by?.split(',') ?? []) as IntakeHoldBack[];
+  const place = (row: ItemRow): IntakeItemPlace => ({ item: itemOf(row), atNode: row.at_node, pastUsage: heldBackBy(row).includes('usage') });
   // Waiting its turn, or waiting at a limit: both still to run.
   const toRun = "(status = 'waiting' OR (status = 'running' AND waiting_since IS NOT NULL AND stuck_at IS NULL))";
   const waitingCount = db.prepare(`SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND ${toRun}`);
@@ -517,7 +551,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
   const flowsWithWork = db.prepare("SELECT DISTINCT flow_id FROM intake_items WHERE status IN ('running', 'waiting') AND stuck_at IS NULL");
   const startItem = db.prepare("UPDATE intake_items SET status = 'running', version = ?, at_node = ? WHERE id = ? RETURNING *");
   const moveItem = db.prepare('UPDATE intake_items SET at_node = ? WHERE id = ?');
-  const endItemRow = db.prepare('UPDATE intake_items SET status = ?, outcome = ?, reason = ?, at_node = NULL, waiting_since = NULL, ended_at = ? WHERE id = ? RETURNING *');
+  const endItemRow = db.prepare('UPDATE intake_items SET status = ?, outcome = ?, reason = ?, at_node = NULL, waiting_since = NULL, stuck_at = NULL, held_back_at = ?, held_back_by = ?, ended_at = ? WHERE id = ? RETURNING *');
   const parkItem = db.prepare('UPDATE intake_items SET waiting_since = COALESCE(waiting_since, ?) WHERE id = ? RETURNING *');
   const passItem = db.prepare('UPDATE intake_items SET at_node = ?, waiting_since = NULL WHERE id = ?');
   // A limit's slots: one an item holds from the limit letting it through until its event frees it, once.
@@ -532,10 +566,28 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
   const nthTaken = db.prepare('SELECT taken_at FROM intake_limit_slots WHERE flow_id = ? AND node_id = ? AND counts = 1 AND taken_at > ? ORDER BY taken_at LIMIT 1 OFFSET ?');
   const bindSlots = db.prepare('UPDATE intake_limit_slots SET agent = ?, job = ? WHERE item_id = ? AND freed_at IS NULL');
   const freeItemSlots = db.prepare('UPDATE intake_limit_slots SET freed_at = ?, counts = ? WHERE item_id = ? AND freed_at IS NULL RETURNING flow_id');
+  // An agent a message outcome messaged has its pull request already, and may be busy with something else: its slot
+  // frees, on `finished` as on `turnEnded`, as the turn that took the message ends, once the outbox no longer holds it.
+  // Accepted: a message typed just as another turn starts reads as delivered at once, so that turn's end frees the slot,
+  // a turn early at most.
+  const messaged = "item_id IN (SELECT id FROM intake_items WHERE outcome = 'message')";
   const freeAgentSlots = db.prepare(
     `UPDATE intake_limit_slots SET freed_at = ? WHERE agent = ? AND freed_at IS NULL
-       AND (frees_when = ? OR (? AND job IS NULL)) AND (job IS NULL OR ?) RETURNING flow_id`,
+       AND ((frees_when = ? AND NOT ${messaged}) OR (? AND job IS NULL)) AND (job IS NULL OR ?) RETURNING flow_id`,
   );
+  const messagedHeld = `freed_at IS NULL AND agent IS NOT NULL AND frees_when <> 'huddleClosed' AND ${messaged}`;
+  const itsMessage = "SELECT 1 FROM outbox WHERE key = 'intake-' || substr(item_id, instr(item_id, ':') + 1)";
+  const freeMessagedSlots = db.prepare(
+    `UPDATE intake_limit_slots SET freed_at = ? WHERE agent = ? AND ${messagedHeld} AND NOT EXISTS (${itsMessage} AND state <> 'delivered') RETURNING flow_id`,
+  );
+  // An agent cut off mid-turn by a restart may yet carry that turn on: its slot waits for the turn's end.
+  const carriesOn = 'agent IN (SELECT session_id FROM agents WHERE turn_cut_off = 1)';
+  const freeStoppedSlots = db.prepare(
+    `UPDATE intake_limit_slots SET freed_at = ? WHERE agent = ? AND ${messagedHeld} AND NOT ${carriesOn} AND NOT EXISTS (${itsMessage} AND state <> 'delivered') RETURNING flow_id`,
+  );
+  // Handed back, a message leaves the outbox; one delivered stays in it, its turn perhaps under way.
+  const freeHandedBackSlots = db.prepare(`UPDATE intake_limit_slots SET freed_at = ? WHERE agent = ? AND ${messagedHeld} AND NOT EXISTS (${itsMessage}) RETURNING flow_id`);
+  const freeLostMessagedSlots = db.prepare(`UPDATE intake_limit_slots SET freed_at = ? WHERE ${messagedHeld} AND NOT ${carriesOn} AND NOT EXISTS (${itsMessage} AND state <> 'delivered')`);
   const freeJobSlots = db.prepare('UPDATE intake_limit_slots SET freed_at = ? WHERE job = ? AND freed_at IS NULL AND (? OR frees_when = ? OR agent IS NULL) RETURNING flow_id');
   const freeLostAgentSlots = db.prepare(
     'UPDATE intake_limit_slots SET freed_at = ? WHERE agent IS NOT NULL AND freed_at IS NULL AND agent NOT IN (SELECT session_id FROM agents)',
@@ -544,7 +596,10 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
   const bindJobTaker = db.prepare('UPDATE intake_limit_slots SET agent = ? WHERE job = ? AND freed_at IS NULL');
   const unbindTaker = db.prepare('UPDATE intake_limit_slots SET agent = NULL WHERE agent = ? AND job IS NOT NULL AND freed_at IS NULL');
   const selectSlots = db.prepare(
-    `SELECT s.item_id, s.agent, s.job, s.taken_at, i.title FROM intake_limit_slots s JOIN intake_items i ON i.id = s.item_id
+    `SELECT s.item_id, s.agent, s.job, s.taken_at, i.title, a.name AS cut_off, e.ended_at IS NULL AS live
+     FROM intake_limit_slots s JOIN intake_items i ON i.id = s.item_id
+     LEFT JOIN agents a ON a.session_id = s.agent AND a.turn_cut_off = 1 AND s.frees_when <> 'huddleClosed' AND i.outcome = 'message'
+     LEFT JOIN sessions e ON e.id = a.session_id
      WHERE s.flow_id = ? AND s.node_id = ? AND s.freed_at IS NULL ORDER BY s.taken_at, s.rowid`,
   );
   const selectWaitingAt = db.prepare(
@@ -556,7 +611,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
   );
   const selectSteps = db.prepare('SELECT * FROM intake_trail WHERE item_id = ? ORDER BY seq');
   const selectAnswers = db.prepare(
-    'SELECT t.*, i.title FROM intake_trail t JOIN intake_items i ON i.id = t.item_id WHERE i.flow_id = ? AND t.node_id = ? ORDER BY t.at DESC, t.rowid DESC LIMIT ?',
+    "SELECT t.*, i.title FROM intake_trail t JOIN intake_items i ON i.id = t.item_id WHERE i.flow_id = ? AND t.node_id = ? AND t.kind <> 'user' ORDER BY t.at DESC, t.rowid DESC LIMIT ?",
   );
   const countIn = db.prepare('SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND received_at >= ?');
   const countEnded = db.prepare('SELECT status, COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND ended_at >= ? GROUP BY status');
@@ -580,6 +635,24 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
   const zonesByRef = db.prepare("SELECT z.id, b.name AS board FROM zones z JOIN boards b ON b.id = z.board_id WHERE z.id LIKE ? ESCAPE '\\' ORDER BY z.id");
   const zonesByName = db.prepare('SELECT z.id, b.name AS board FROM zones z JOIN boards b ON b.id = z.board_id WHERE lower(z.name) = lower(?) ORDER BY z.id');
   const agentExists = db.prepare('SELECT 1 FROM agents WHERE session_id = ?');
+  const agentEnded = db.prepare('SELECT 1 FROM agents a JOIN sessions s ON s.id = a.session_id WHERE a.session_id = ? AND s.ended_at IS NOT NULL AND a.hibernated_at IS NULL');
+  // An item sent to an agent its step names (`agent`) says nothing of the one the item itself names; and only a pull
+  // request source's items name one the board found itself, where a webhook's fields are whatever its sender wrote.
+  const messagedForItsAgent = `m.kind = 'message' AND i.outcome IS NOT 'agent' AND EXISTS (SELECT 1 FROM intake_flow_versions v, json_each(v.graph, '$.sources') s
+         WHERE v.flow_id = i.flow_id AND v.version = i.version AND json_extract(s.value, '$.id') = i.source_id
+           AND json_extract(s.value, '$.kind') IN ('prChangesRequested', 'prNewPush'))`;
+  const startedInPlace = db.prepare(
+    `SELECT m.ref FROM intake_made m JOIN intake_items i ON i.id = m.item_id JOIN agents a ON a.session_id = m.ref
+     WHERE m.ref <> ?1 AND json_extract(i.fields, '$.agent.sessionId') = ?1 AND ${messagedForItsAgent}
+     ORDER BY m.at DESC, m.rowid DESC LIMIT 1`,
+  );
+  // The oldest of each comes first: what started it, where the later ones only messaged it.
+  const selectStarted = db.prepare(
+    `SELECT m.*, i.version FROM intake_made m JOIN intake_items i ON i.id = m.item_id
+     WHERE m.kind IN ('huddle', 'job') OR (m.ref <> json_extract(i.fields, '$.agent.sessionId') AND ${messagedForItsAgent})
+     ORDER BY m.kind = 'message', m.at, m.rowid`,
+  );
+  const selectChat = db.prepare('SELECT a.name, a.zone_id, a.repo_root, s.harness FROM agents a JOIN sessions s ON s.id = a.session_id WHERE a.session_id = ? AND a.huddle_chat = 1');
   const agentsByRef = db.prepare("SELECT session_id FROM agents WHERE session_id LIKE ? ESCAPE '\\' LIMIT 2");
   const agentsByName = db.prepare('SELECT session_id FROM agents WHERE lower(name) = lower(?) LIMIT 2');
   // What Dedupe, Rate window and the huddle cap read of a flow's past.
@@ -590,7 +663,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
   const markHuddleStart = db.prepare('UPDATE intake_items SET huddle_started_at = ? WHERE id = ?');
   const countHuddleStarts = db.prepare('SELECT COUNT(*) AS n FROM intake_items WHERE flow_id = ? AND huddle_started_at >= ?');
   const countAnswered = db.prepare(
-    'SELECT COUNT(*) AS n FROM intake_trail t JOIN intake_items i ON i.id = t.item_id WHERE i.flow_id = ? AND t.node_id = ? AND t.answer = ? AND t.at >= ?',
+    "SELECT COUNT(*) AS n FROM intake_trail t JOIN intake_items i ON i.id = t.item_id WHERE i.flow_id = ? AND t.node_id = ? AND t.kind <> 'user' AND t.answer = ? AND t.at >= ?",
   );
   const sweepDropped = db.prepare("DELETE FROM intake_items WHERE status = 'dropped' AND ended_at < ?");
   // A routed item whose agent or job still holds a limit's slot is kept until the slot frees, as the slot goes with it.
@@ -615,7 +688,12 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
      WHERE i.flow_id = ? AND i.stuck_at IS NOT NULL GROUP BY t.node_id`,
   );
   const selectLastAt = db.prepare(
-    'SELECT t.node_name AS name, t.answer, t.reason, t.at FROM intake_trail t JOIN intake_items i ON i.id = t.item_id WHERE t.node_id = ? AND i.flow_id = ? ORDER BY t.at DESC, t.rowid DESC LIMIT ?',
+    "SELECT t.node_name AS name, t.answer, t.reason, t.at FROM intake_trail t JOIN intake_items i ON i.id = t.item_id WHERE t.node_id = ? AND i.flow_id = ? AND t.kind <> 'user' ORDER BY t.at DESC, t.rowid DESC LIMIT ?",
+  );
+
+  // A held item the user let go on: running again from `at_node`, as one the daemon stopped in the middle of.
+  const releaseHeld = db.prepare(
+    "UPDATE intake_items SET status = 'running', version = ?, at_node = ?, outcome = NULL, reason = NULL, ended_at = NULL WHERE id = ? AND status = 'held' RETURNING *",
   );
 
   const flowRow = (id: string) => selectFlow.get(id) as FlowRow | undefined;
@@ -637,8 +715,8 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
       throw error;
     }
   };
-  const endItem = (id: string, status: IntakeEndStatus, outcome: IntakeOutcomeKind, reason: string): IntakeItemSummary | undefined => {
-    const row = endItemRow.get(status, outcome, reason, clock.now(), id) as ItemRow | undefined;
+  const endItem = (id: string, status: IntakeEndStatus, outcome: IntakeOutcomeKind, reason: string, back: { at: string; by: readonly IntakeHoldBack[] } | null = null): IntakeItemSummary | undefined => {
+    const row = endItemRow.get(status, outcome, reason, back?.at ?? null, back?.by.join(',') ?? null, clock.now(), id) as ItemRow | undefined;
     return row === undefined ? undefined : summaryOf(row);
   };
   const addStep = (itemId: string, step: IntakeStepInput) =>
@@ -762,6 +840,15 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
     zoneExists: (zoneId: string): boolean => zoneExists.get(zoneId) !== undefined,
     /** Whether the agent of session `sessionId` is still there, for an outcome that sends to it. */
     agentExists: (sessionId: string): boolean => agentExists.get(sessionId) !== undefined,
+    /** Whether that agent's session has ended and it is not merely paused, so no message wakes it. */
+    agentEnded: (sessionId: string): boolean => agentEnded.get(sessionId) !== undefined,
+    /** The agent still there that a message item last started in place of agent `sessionId`, since removed. */
+    startedInPlaceOf: (sessionId: string): string | undefined => (startedInPlace.get(sessionId) as { ref: string } | undefined)?.ref,
+    /** Where a new agent in the huddle of chat `sessionId` starts: the chat's zone, repo and harness; undefined once it is gone. */
+    huddleOf: (sessionId: string): IntakeHuddlePlace | undefined => {
+      const row = selectChat.get(sessionId) as { name: string; zone_id: string | null; repo_root: string; harness: Harness } | undefined;
+      return row === undefined ? undefined : { name: row.name, zoneId: row.zone_id, repo: row.repo_root, harness: row.harness };
+    },
     queueIn,
     checkDestinations,
     /** Where zone `zoneId`'s flows went: the flow board of the oldest flow with a step that lands in it; undefined for none. */
@@ -888,15 +975,16 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
     },
     /**
      * The item the flow runs next: one it was in the middle of; else the longest waiting at a limit that `goesOn` lets
-     * go on; else its oldest waiting.
+     * go on; else its oldest waiting. Any that `startsNow` refuses is passed over.
      */
-    next(flowId: string, goesOn: (place: IntakeItemPlace) => boolean = () => true): IntakeItemPlace | undefined {
-      const place = (row: ItemRow) => ({ item: itemOf(row), atNode: row.at_node });
-      const interrupted = selectInterrupted.get(flowId) as ItemRow | undefined;
-      if (interrupted !== undefined) return place(interrupted);
-      for (const row of selectAtLimits.all(flowId) as unknown as ItemRow[]) if (goesOn(place(row))) return place(row);
+    next(flowId: string, goesOn: (place: IntakeItemPlace) => boolean = () => true, startsNow: (place: IntakeItemPlace) => boolean = () => true): IntakeItemPlace | undefined {
+      const interrupted = (selectInterrupted.all(flowId) as unknown as ItemRow[]).map(place).find(startsNow);
+      if (interrupted !== undefined) return interrupted;
+      const atLimit = (selectAtLimits.all(flowId) as unknown as ItemRow[]).map(place).find((each) => goesOn(each) && startsNow(each));
+      if (atLimit !== undefined) return atLimit;
+      // Those waiting their turn all run on the flow's current version, so what holds the oldest holds them all.
       const waiting = selectOldestWaiting.get(flowId) as ItemRow | undefined;
-      return waiting === undefined ? undefined : place(waiting);
+      return waiting === undefined || !startsNow(place(waiting)) ? undefined : place(waiting);
     },
     /** The oldest item still to run, waiting its turn or at a limit, but `except`: the one the flow is running now. */
     oldestToRun(flowId: string, except: string | null = null): IntakeItemSummary | undefined {
@@ -931,6 +1019,34 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
         return row === undefined ? undefined : summaryOf(row);
       });
     },
+    /** What the user let running item `itemId` past at step `nodeId`, which held it back. */
+    letPast(itemId: string, nodeId: string): readonly IntakeHoldBack[] {
+      const row = selectItem.get(itemId) as ItemRow | undefined;
+      return row?.held_back_at === nodeId ? heldBackBy(row) : [];
+    },
+    /** Which way held item `item` goes when the user lets it, on `flow` as it stands. */
+    wayOf: (flow: Pick<IntakeFlow, 'graph' | 'version'>, item: Pick<IntakeItem, 'id' | 'sourceId'>): IntakeHeldWay => heldWay(flow.graph, flow.version, store.steps(item.id), item.sourceId),
+    /**
+     * Lets a held item go on the way `way` says, on its flow's newest version, with the user's step in its trail:
+     * running again, for the engine to take up. Undefined when it is not held.
+     */
+    letOn(itemId: string, flow: Pick<IntakeFlow, 'graph'>, way: Exclude<IntakeHeldWay, { does: 'done' }>): IntakeItemSummary | undefined {
+      const nameOf = (id: string) => [...flow.graph.sources, ...flow.graph.nodes].find((each) => each.id === id)?.name ?? id;
+      const answer = way.does === 'on' ? way.answer : null;
+      const reason = way.does === 'on' ? `you let it through, on to ${nameOf(way.to)}` : `you let it go on again from ${nameOf(way.from)}`;
+      return transaction(() => {
+        const row = releaseHeld.get(way.version, way.from, itemId) as ItemRow | undefined;
+        if (row === undefined) return undefined;
+        addStep(itemId, { nodeId: way.from, name: nameOf(way.from), kind: 'user', answer, reason, at: clock.now(), ms: 0, cost: null });
+        return summaryOf(row);
+      });
+    },
+    /** Ends a held or stuck item as the user said, at no step of its flow. */
+    endHeld(itemId: string, status: 'routed' | 'dropped', reason: string): IntakeItemSummary {
+      const outcome = status === 'routed' ? 'hold' : 'drop';
+      const step: IntakeStepInput = { nodeId: '', name: status === 'routed' ? 'Done by you' : 'Dropped by you', kind: 'outcome', answer: outcome, reason, at: clock.now(), ms: 0, cost: null };
+      return store.endWithStep(itemId, step, status, outcome, reason)!;
+    },
     /** Notes that item `itemId`'s outcome made `ref`: a huddle's or an agent's session, or a job. */
     noteMade(itemId: string, kind: IntakeMadeKind, ref: string): void {
       insertMade.run(ref, kind, itemId, itemId, clock.now());
@@ -941,9 +1057,18 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
       const row = selectOrigin.get(ref) as MadeRow | undefined;
       return row === undefined ? null : madeOf(row);
     },
+    /** What flows started, each once: never an agent one only messaged. */
+    origins(): IntakeOrigin[] {
+      const started = new Map<string, IntakeOrigin>();
+      for (const row of selectStarted.all() as unknown as (MadeRow & { version: number | null })[]) {
+        if (!started.has(row.ref)) started.set(row.ref, { ...madeOf(row), version: row.version });
+      }
+      return [...started.values()];
+    },
     /**
      * Writes the step the item ended on and ends it there, with its limits' slots: held now through the agent or job
-     * `through` names, or else freed, counting in their hours and days only if `counts`. All or none.
+     * `through` names, or else freed, counting in their hours and days only if `counts`. `heldBack` says what at
+     * the step held it back, for the user to let it past, on top of what they already did there. All or none.
      */
     endWithStep(
       itemId: string,
@@ -951,7 +1076,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
       status: IntakeEndStatus,
       outcome: IntakeOutcomeKind,
       reason: string,
-      through: { agent?: string | null; job?: string | null; counts?: boolean } = {},
+      through: { agent?: string | null; job?: string | null; counts?: boolean; heldBack?: IntakeHoldBack } = {},
     ): IntakeItemSummary | undefined {
       return transaction(() => {
         addStep(itemId, step);
@@ -959,7 +1084,8 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
         const job = through.job ?? null;
         if (agent !== null || job !== null) bindSlots.run(agent, job, itemId);
         else freeItemSlots.run(clock.now(), through.counts === true ? 1 : 0, itemId);
-        return endItem(itemId, status, outcome, reason);
+        const back = through.heldBack === undefined ? null : { at: step.nodeId, by: [...store.letPast(itemId, step.nodeId), through.heldBack] };
+        return endItem(itemId, status, outcome, reason, back);
       });
     },
     /** Parks a running item at the limit it is at, waiting for a slot: since now, or since it first began to wait there. */
@@ -984,12 +1110,23 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
     /**
      * Frees the slots agent `sessionId` holds that `event` frees, each once, and returns the flows they were in. Its
      * huddle closing (`gone`) frees every slot of its own as well, as no other event can come now; a queue job's slot
-     * frees on its own job's events, as its job goes back to its queue for another to take.
+     * frees on its own job's events, as its job goes back to its queue for another to take. A messaged agent's frees as
+     * the turn that took its message ends, unless it waits for the huddle to close.
      */
     freeAgent(sessionId: string, event: IntakeLimitFrees, gone = false): string[] {
       // No transaction of its own: it may run inside a caller's, and each statement stands alone.
       const rows = freeAgentSlots.all(clock.now(), sessionId, event, gone ? 1 : 0, event === 'finished' ? 0 : 1) as { flow_id: string }[];
       if (gone) unbindTaker.run(sessionId);
+      if (event === 'turnEnded') rows.push(...(freeMessagedSlots.all(clock.now(), sessionId) as { flow_id: string }[]));
+      return [...new Set(rows.map((row) => row.flow_id))];
+    },
+    /**
+     * Frees the slots agent `sessionId` was messaged through that no turn's end will free: with no turn of its own under
+     * way or to carry on (`stopped`), each whose message no longer waits to be typed; else each whose message was handed back. Returns
+     * the flows they were in.
+     */
+    freeMessaged(sessionId: string, stopped: boolean): string[] {
+      const rows = (stopped ? freeStoppedSlots : freeHandedBackSlots).all(clock.now(), sessionId) as { flow_id: string }[];
       return [...new Set(rows.map((row) => row.flow_id))];
     },
     /**
@@ -1008,25 +1145,27 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
     },
     /**
      * Frees the slots no event will free now: those of queue jobs that are gone (their queue card deleted, and its jobs
-     * with it) and of agents that are gone (removed before the slot was bound to them, or while the daemon was down).
+     * with it), of agents that are gone (removed before the slot was bound to them, or while the daemon was down), and of
+     * messaged agents whose turn on the message went with the daemon before, unless cut off, to be carried on. For the daemon's start, before any turn.
      */
     freeLost(): void {
       freeLostJobSlots.run(clock.now());
       freeLostAgentSlots.run(clock.now());
+      freeLostMessagedSlots.run(clock.now());
     },
     /** Each limit of `graph` as it stands in flow `flowId`: its slots held, the items waiting for one, and its last hour and day. */
     limits(flowId: string, graph: IntakeGraph): IntakeLimitState[] {
       const now = clock.now();
       return graph.nodes.flatMap((node) => {
         if (node.kind !== 'limit') return [];
-        const slots = selectSlots.all(flowId, node.id) as { item_id: string; agent: string | null; job: string | null; taken_at: number; title: string }[];
+        const slots = selectSlots.all(flowId, node.id) as { item_id: string; agent: string | null; job: string | null; taken_at: number; title: string; cut_off: string | null; live: number }[];
         const waiting = selectWaitingAt.all(flowId, node.id) as { id: string; title: string; waiting_since: number }[];
         return [
           {
             nodeId: node.id,
             name: node.name,
             config: node.config,
-            slots: slots.map((row) => ({ itemId: row.item_id, title: row.title, agent: row.agent, job: row.job, since: iso(row.taken_at) })),
+            slots: slots.map((row) => ({ itemId: row.item_id, title: row.title, agent: row.agent, job: row.job, since: iso(row.taken_at), cutOff: row.cut_off === null ? null : cutOffWhy(row.cut_off, row.live === 1) })),
             waiting: waiting.map((row) => ({ itemId: row.id, title: row.title, since: iso(row.waiting_since) })),
             lastHour: (slotsTaken.get(flowId, node.id, now - HOUR_MS) as { n: number }).n,
             lastDay: (slotsTaken.get(flowId, node.id, now - DAY_MS) as { n: number }).n,
@@ -1194,6 +1333,24 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
     broadcast({ type: 'intake.updated', flowId: flow.id, flow });
     return flow;
   };
+  const mustBeItem = (itemId: string) => {
+    const item = store.item(itemId);
+    if (item === undefined) throw invalidParams(`there is no intake item ${itemId}: it was let go, or its flow deleted`);
+    return item;
+  };
+  /** The held item a press names, its flow and its way, refused when it isn't as the user saw it: gone on, held again, or its flow saved. */
+  const pressed = (params: unknown) => {
+    const fields = paramsObject(params);
+    const item = mustBeItem(stringParam(fields, 'itemId'));
+    const heldAt = stringParam(fields, 'heldAt');
+    const version = optionalCountParam(fields, 'version');
+    if (version === undefined) throw invalidParams('version must be the flow version the item was shown on');
+    if (item.status !== 'held') throw invalidParams(`${item.title} is not waiting for your approval: it has gone on already`);
+    if (item.endedAt !== heldAt) throw invalidParams(`${item.title} went on and was held again since: read why before you let it go on`);
+    const flow = store.mustFlow(item.flowId);
+    if (flow.version !== version) throw invalidParams(`${flow.name} was changed since: check where ${item.title} goes now, and press again`);
+    return { item, flow, way: store.wayOf(flow, item) };
+  };
   return {
     'intake.list': (params) => {
       const fields = paramsObject(params ?? {});
@@ -1272,6 +1429,7 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
       return { item, steps: store.steps(itemId), made: store.made(itemId) };
     },
     'intake.origin': (params) => store.origin(stringParam(paramsObject(params), 'ref')),
+    'intake.origins': () => ({ origins: store.origins() }),
     'intake.counts': (params) => store.counts(store.mustFlow(stringParam(paramsObject(params), 'flowId')).id),
     'intake.log': (params) => {
       const fields = paramsObject(params);
@@ -1290,6 +1448,29 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
       if (flow.paused) throw invalidParams(`${flow.name} is paused: resume it to send an item on`);
       runner.sendOn(flow.id, item.id);
       return null;
+    },
+    'intake.ok': (params) => {
+      const { item, flow, way } = pressed(params);
+      if (way.does === 'done') throw invalidParams(`${item.title} has no one way on in ${flow.name}: mark it done, or drop it`);
+      if (flow.paused) throw invalidParams(`${flow.name} is paused: resume it to let an item go on`);
+      const after = store.letOn(item.id, flow, way)!;
+      broadcast({ type: 'intake.item', item: after });
+      runner.wake(flow.id);
+      return after;
+    },
+    'intake.done': (params) => {
+      const { item, way } = pressed(params);
+      if (way.does !== 'done') throw invalidParams(`${item.title} has a way on: give it your approval, or drop it`);
+      const after = store.endHeld(item.id, 'routed', 'you marked it done');
+      broadcast({ type: 'intake.item', item: after });
+      return after;
+    },
+    'intake.drop': (params) => {
+      const item = mustBeItem(stringParam(paramsObject(params), 'itemId'));
+      if (item.status !== 'held' && item.status !== 'stuck') throw invalidParams(`${item.title} is not held: it has gone on already`);
+      const after = store.endHeld(item.id, 'dropped', 'you dropped it');
+      broadcast({ type: 'intake.item', item: after });
+      return after;
     },
   };
 }

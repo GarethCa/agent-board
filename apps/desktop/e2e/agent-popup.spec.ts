@@ -639,6 +639,17 @@ test("a notification's click opens the agent's pop-up; ⌘K on the board moves t
     await expect(popup.locator('.session-window-head')).toContainText('Alpha');
     await expect(sessionWindow(window)).toHaveCount(0);
 
+    // Reached again from the board behind it, the pop-up is the same one, not opened anew, and takes the keys back.
+    await popup.evaluate((element) => {
+      element.dataset.sameOne = 'yes';
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+    const hasKeys = () => popup.evaluate((element) => element.contains(document.activeElement));
+    expect(await hasKeys()).toBe(false);
+    await pick('Alpha', process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
+    await expect.poll(hasKeys).toBe(true);
+    await expect(popup).toHaveAttribute('data-same-one', 'yes');
+
     // ⌘K in the pop-up switches it to Bravo, at the size it had.
     const size = await settledBox(popup);
     await pick('Bravo', 'Enter');

@@ -166,6 +166,9 @@ const readsIn = (source: string) =>
  */
 const LOCAL = [
   '--note', // the room a flow's step has for why its change wasn't saved, from the layout
+  '--chip-from', // the part of its line an item's chip goes along, worked out as it goes
+  '--chip-to',
+  '--trail-color', // the colour of a step's mark on an item's trail, by its kind
   // A chat look's own sizes and spacing: each look sets them once, and the stream's rules are written in them.
   '--ask-top', // a Document question's, as it sticks
   '--ask-end',
@@ -434,6 +437,7 @@ const SAME_IN_EVERY_THEME = new Set([
   '--window-disabled',
   '--window-disabled-ink',
   '--window-notice',
+  '--window-notice-edge',
   '--window-chat-you',
   '--window-chat-you-ink',
   '--agent-note-term-strong',
@@ -1048,7 +1052,7 @@ describe.each(THEME_SCOPES.filter(({ scheme }) => scheme === 'dark'))("the focus
   });
 });
 
-/** The message box, left to its halo and its caret: a coloured edge is each chat look's own choice, and only some have one. Its halo is 30% in a session window, but the fainter 15% one in the Captain's panel and on a huddle's board. */
+/** The message box, left to its halo and its caret, as a coloured edge would be a chat look's own choice. Its halo is the 30% one wherever a look dresses it: a session window and the Captain's panel. On a huddle's board, where none does, it has an edge too. */
 const HALO_ALONE = new Set(['.composer-field:focus-within']);
 
 /**
@@ -1074,6 +1078,12 @@ function faintFocusMarks(sheets: [file: string, css: string][]): string[] {
 }
 
 describe('a control that has the keyboard', () => {
+  it("has an edge in the focus colour when it is the message box on a huddle's board, which no chat look dresses", () => {
+    const marks: string[] = [];
+    postcss.parse(read('app.css')).walkRules('.huddle-board-composer .composer-field:focus-within', (rule) => rule.walkDecls('border-color', ({ value }) => void marks.push(value)));
+    expect(marks).toEqual(['var(--focus)']);
+  });
+
   it('is marked in the shared focus colour, never in the accent or by a soft halo alone', () => {
     expect(faintFocusMarks(sourceFiles().filter((file) => file.endsWith('.css')).map((file) => [file, read(file)]))).toEqual([]);
   });
@@ -1287,6 +1297,11 @@ describe.each(LOOKS)("the Captain's chat in the $id look", ({ stack: look }) => 
   it('works out the window aliases again from its own literals', () => {
     for (const name of WINDOW_ALIASES) expect(scopes.get('.master-panel-chat')?.has(name), name).toBe(true);
   });
+
+  it("marks the message box's focus as a session window's matching chat does", () => {
+    const matching = ["[data-chat-theme='match']", WINDOW, ...look];
+    for (const name of ['--focus-halo', '--shadow-focus']) expect(resolve(name, [...stack, ':root'], 0), name).toBe(resolve(name, [...matching, ':root'], 0));
+  });
 });
 
 // A chat that matches the app sits inside the dark window but reads the app theme's roles, in every look.
@@ -1310,6 +1325,50 @@ describe.each(LOOKS)('the matching chat in the $id look', ({ stack: look }) => {
   it("is the app theme's own page, not the window's", () => {
     expect(hexOf('--window-bg', stack)).toBe(hexOf('--raised', look));
     expect(hexOf('--text', stack)).toBe(hexOf('--text', look));
+  });
+});
+
+// A review page and a finding in the diff sit in the dark session window, whatever the app's theme.
+describe.each(LOOKS)('a review page in the $id look', ({ stack: look }) => {
+  const stack = ['.review-page', WINDOW, ...look];
+
+  it.each([
+    // A code block's lines, their numbers, and inline code.
+    ['--text', '--success-soft'],
+    ['--text', '--state-failed-soft'],
+    ['--muted', '--success-soft'],
+    ['--muted', '--state-failed-soft'],
+    ['--window-ink', '--window-raised'],
+    // Links and chips, the severity badges, line counts and what a press came to.
+    ...['--accent-ink', '--success', '--state-failed-ink', '--state-waiting-ink'].flatMap((text) => ['--raised', '--surface'].map((background) => [text, background])),
+    ['--raised', '--state-failed'],
+    ['--raised', '--state-waiting-ink'],
+    ['--accent-ink', '--accent-soft'],
+    ['--success', '--success-soft'],
+    ['--state-failed-ink', '--state-failed-soft'],
+    ['--text-soft', '--state-waiting-soft'],
+    ['--state-waiting-ink', '--state-waiting-soft'],
+    // A callout or a note in a tone.
+    ...['blue', 'green', 'violet', 'teal'].map((tone) => ['--text-soft', `--shape-fill-${tone}`]),
+  ])('%s on %s meets WCAG AA', (text, background) => {
+    expect(contrast(hexOf(text!, stack), hexOf(background!, stack))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(['blue', 'green', 'violet', 'teal'])("draws a %s callout's icon at the 3:1 a graphic needs", (tone) => {
+    expect(contrast(hexOf(`--shape-ink-${tone}`, stack), hexOf(`--shape-fill-${tone}`, stack))).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(['--finding-mark', '--finding-mark-failed', '--finding-mark-waiting'])('draws %s at 3:1 on a plain and an added line', (mark) => {
+    const colour = /#[0-9a-f]{6}$/i.exec(resolve(mark, ['.pr-diff', ...stack, ':root'], 0))![0];
+    for (const line of ['--window-bg', '--window-diff-added']) expect(contrast(colour, hexOf(line, stack)), line).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(['.pr-diff-finding', '.simulator-tab'])('gives %s, in the window too, the same colours', (scope) => {
+    expect(scopes.get(scope)).toEqual(scopes.get('.review-page'));
+  });
+
+  it("keeps its markdown in the window's own colours", () => {
+    expect(scopes.has('.review-block-markdown')).toBe(false);
   });
 });
 

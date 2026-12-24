@@ -131,6 +131,6 @@ function Draft({ tool, drawing: { points, dragged, item } }: { tool: DrawTool; d
     const start = sideMiddle(item, nearestSide(item, to));
     return <line x1={start.x} y1={start.y} x2={to.x} y2={to.y} />;
   }
-  if (tool !== 'shape' && tool !== 'section') return null;
+  if (tool === 'sticky' || tool === 'text' || tool === 'connector') return null;
   return <rect x={Math.min(from.x, to.x)} y={Math.min(from.y, to.y)} width={Math.abs(to.x - from.x)} height={Math.abs(to.y - from.y)} />;
 }

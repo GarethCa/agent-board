@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -92,6 +92,27 @@ describe('daemon lifetime', () => {
     const client = await connectDaemon(daemon.socketPath);
     await client.call('agent.setSchedule', { sessionId: 'scheduled', schedule: { cron: '@daily', prompt: 'Sweep', enabled: false } });
     client.close();
+    await expect(daemon.closed).resolves.toEqual({ reason: 'idle' });
+  });
+
+  it('stays up while a flow has a clock source to fire, and exits once the flow is deleted', async () => {
+    const daemon = await startTestDaemon(IDLE);
+    const client = await connectDaemon(daemon.socketPath);
+    const board = await client.call('boards.create', { name: 'Intake', kind: 'flow' });
+    const flow = await client.call('intake.save', {
+      boardId: board.id,
+      name: 'Mornings',
+      graph: {
+        sources: [{ id: 'clk', kind: 'clock', name: 'Yearly', next: 'hold', config: { cron: '@yearly' } }],
+        nodes: [{ id: 'hold', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} }],
+      },
+    });
+    client.close();
+    expect(await stillRunningAfter(daemon, 600)).toBe(true);
+
+    const again = await connectDaemon(daemon.socketPath);
+    await again.call('intake.delete', { id: flow.id });
+    again.close();
     await expect(daemon.closed).resolves.toEqual({ reason: 'idle' });
   });
 
@@ -246,6 +267,12 @@ describe('spawnDetachedDaemon', () => {
 
     await expect(started).rejects.toThrow('daemon exited with code 1: [agent-board daemon] could not start: file is not a database');
     await expect(started).rejects.not.toThrow(/older run/);
+  });
+
+  it.skipIf(process.platform === 'win32')('makes a log only the user can read', async () => {
+    const logPath = daemonPaths(tempDataDir()).log;
+    await spawnDetachedDaemon({ command: process.execPath, args: ['-e', ''], logPath });
+    expect(statSync(logPath).mode & 0o777).toBe(0o600);
   });
 
   it('lists the descriptors a child would inherit: open ones past stdio without close-on-exec', () => {

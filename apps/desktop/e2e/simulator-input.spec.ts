@@ -58,14 +58,26 @@ test("a Simulator tile whose ask for its screen fails says so, and Try again bri
   try {
     // Folded, the tile lists the devices but asks for no screen, so the tools can fail between the two. It is
     // placed clear of the board's menu, which would take the click that unfolds it.
-    await window.evaluate(
+    // What the window hears of it is kept: this pill once never showed, with the tile made and the board drawn empty.
+    const making = await window.evaluateHandle(
       async ({ udid, size }) => {
-        await globalThis.window.agentBoard.items.create({ kind: 'simulator', zoneId: null, x: 480, y: 140, ...size, data: { udid, deviceName: 'iPhone 17 Pro', folded: true } });
+        const { items } = globalThis.window.agentBoard;
+        const drawnEmpty = () => document.querySelector('[data-testid="empty-board"]') !== null;
+        const heard: unknown[] = [];
+        items.onChanged((change) => heard.push(change));
+        const emptyBefore = drawnEmpty();
+        const made = await items.create({ kind: 'simulator', zoneId: null, x: 480, y: 140, ...size, data: { udid, deviceName: 'iPhone 17 Pro', folded: true } });
+        return { emptyBefore, emptyOnceMade: drawnEmpty(), heardOnceMade: heard.length, made, heard };
       },
       { udid: IPHONE, size: SIMULATOR_PILL_SIZE },
     );
     const pill = window.getByTestId('simulator-pill');
-    await expect(pill).toHaveAttribute('data-state', 'starting');
+    await expect(pill)
+      .toHaveAttribute('data-state', 'starting')
+      .catch(async (error: unknown) => {
+        const known = await making.evaluate(async (making) => ({ ...making, listed: await globalThis.window.agentBoard.items.list() }));
+        throw new Error(`${String(error)}\n\nThe window's side of it: ${JSON.stringify(known, null, 2)}`, { cause: error });
+      });
 
     phone.setState({ xcodeSelectFails: 'xcode-select: error: something else' });
     await pill.getByRole('button', { name: 'Unfold the simulator' }).click();

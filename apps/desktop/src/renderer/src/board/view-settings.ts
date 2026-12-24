@@ -1,11 +1,12 @@
 // The board's view settings: what a double-click on a tile opens, how agent notes look, which connections and
-// tethers are drawn, whether terminals draw with the GPU, what an agent's tile shows, how a huddle opens, and when the chat's Expand all / Collapse all show. Kept in the daemon's view state, and held here once per window, so the board and the Settings window read
+// tethers are drawn, whether whiteboards show who drew what, whether terminals draw with the GPU, what an agent's tile shows, how a huddle opens, and when the chat's Expand all / Collapse all show. Kept in the daemon's view state, and held here once per window, so the board and the Settings window read
 // and set the same values. Main tells every window of a change, so each follows live.
 import { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
 import { VIEW_KEYS } from '../../../shared/view-saver';
 import { clickOpensFrom, type ClickOpens } from './click-opens';
 import { connectionsViewFrom, tethersShownFrom, type ConnectionsView } from './connections-view';
 import { agentNoteLookFrom, type AgentNoteLook } from './items/agent-note-look';
+import { whiteboardMarksFrom } from './items/whiteboard-frame';
 import { gpuTerminalsFrom } from '../session/terminal-gpu';
 import { keepTerminalsFrom } from '../session/kept-terminals';
 import { chatRunsShowFrom, type ChatRunsShow } from '../session/chat-runs-show';
@@ -18,6 +19,8 @@ export interface ViewSettings {
   connections: ConnectionsView;
   /** Whether the tethers (the Captain's, clocks' and agent notes' lines to their agents) are drawn. */
   tethers: boolean;
+  /** Whether a whiteboard on the board shows who drew what on it. */
+  whiteboardMarks: boolean;
   agentNoteLook: AgentNoteLook;
   gpuTerminals: boolean;
   keepTerminals: boolean;
@@ -33,6 +36,7 @@ export const DEFAULT_VIEW_SETTINGS: ViewSettings = {
   clickOpens: clickOpensFrom(undefined),
   connections: connectionsViewFrom(undefined),
   tethers: tethersShownFrom(undefined),
+  whiteboardMarks: whiteboardMarksFrom(undefined),
   agentNoteLook: agentNoteLookFrom(undefined),
   gpuTerminals: gpuTerminalsFrom(undefined),
   keepTerminals: keepTerminalsFrom(undefined),
@@ -47,6 +51,7 @@ const SETTINGS = {
   clickOpens: { key: VIEW_KEYS.clickOpens, from: clickOpensFrom },
   connections: { key: VIEW_KEYS.connections, from: connectionsViewFrom },
   tethers: { key: VIEW_KEYS.tethers, from: tethersShownFrom },
+  whiteboardMarks: { key: VIEW_KEYS.whiteboardMarks, from: whiteboardMarksFrom },
   agentNoteLook: { key: VIEW_KEYS.agentNoteLook, from: agentNoteLookFrom },
   gpuTerminals: { key: VIEW_KEYS.gpuTerminals, from: gpuTerminalsFrom },
   keepTerminals: { key: VIEW_KEYS.keepTerminals, from: keepTerminalsFrom },

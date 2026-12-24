@@ -251,6 +251,8 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'rest', command: 'rest', positional: ['line'] },
     { tool: 'needs_you', command: 'needs-you', positional: ['reason'] },
     { tool: 'alert', command: 'alert', positional: ['line'] },
+    { tool: 'subscribe', command: 'subscribe', positional: ['kinds'] },
+    { tool: 'unsubscribe', command: 'unsubscribe', positional: ['kinds'] },
     { tool: 'open_pr', command: 'open-pr' },
     // The tool holds your turn for a plan's decision, up to timeout_minutes; `doc --plan` returns at once.
     { tool: 'show_doc', command: 'doc', positional: ['path'], renamed: { on_board: 'board' }, options: ['title', 'board', 'plan', 'timeout_minutes'] },
@@ -268,6 +270,7 @@ describe('the board MCP tools and the agent-board CLI', () => {
       options: ['clear', 'file', 'file', 'file', 'file', 'pr'],
     },
     // `review reply` takes the press and the text as words, and --failed for ok false.
+    { tool: 'reviews_read', command: 'reviews', positional: ['of'] },
     { tool: 'review_reply', command: 'review', positional: ['press', 'text'], renamed: { ok: 'failed' }, options: ['failed', 'link'] },
     // The tool's caller is an agent, whose `new` is never a huddle of its own, so it has no --solo to ask for.
     { tool: 'new_agent', command: 'new', renamed: { prompt: 'file', template: 'no-template', on_board: 'on-board' } },
@@ -286,8 +289,8 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'rename', command: 'rename', positional: ['agent', 'name'] },
     // The CLI's --pin and --unpin are the tool's pinned.
     { tool: 'pin_expanded', command: 'expand', positional: ['agent'], renamed: { pinned: 'pin' }, options: ['pin'] },
-    // The CLI's <kind>=<mode> words are the tool's watches object.
-    { tool: 'huddle_watches', command: 'watches', positional: ['agent', 'watches'], renamed: { every_minutes: 'every' } },
+    // The CLI's <kind>=<mode> words are the tool's watches object, and its next-round=on|off word is next_round.
+    { tool: 'huddle_watches', command: 'watches', positional: ['agent', 'watches', 'next_round'], renamed: { every_minutes: 'every' } },
     { tool: 'new_agents_on', command: 'new-agents-on', positional: ['agent', 'on'] },
     { tool: 'give_role', command: 'role', positional: ['agent', 'role'], renamed: { send_template: 'send-template' } },
     { tool: 'continue_on_credits', command: 'continue', positional: ['agent'] },

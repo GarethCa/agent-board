@@ -1,14 +1,16 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefCallback } from 'react';
 import { onRestyle } from './on-restyle';
-import { FOOTER_LINES, footerFold, type FooterItem } from './tile-footer';
+import { FOOTER_LINES, footerFold, foldsDetail, foldsPlus, type FooterItem } from './tile-footer';
 
 /**
  * Keeps a tile's footer to its one line (`FOOTER_LINES`): the lowest-ranked badges fold into the "+N" chip, which is the child
  * with `data-folded-chip` (always drawn, so it can be measured; hidden while nothing it holds is folded). The first `badges`
- * children are badges and `ranking` their indexes in the order they fold (see `foldRanking`); any later child that can
- * fold carries `data-fold-rank` (see `EXTRA_FOLD_RANK`, the lower folding first); a button shown only on hover
+ * children without a rank of their own are badges and `ranking` their indexes in the order they fold (see `foldRanking`); any
+ * other child that can fold, among them or after, carries `data-fold-rank` (see `EXTRA_FOLD_RANK`, the lower folding first); a button shown only on hover
  * (`data-on-hover`) gives way before any of them, quietly (see `footerFold`). The rest stay. `plusShown` is whether pull requests past the second are in the chip already, and the
  * "+N" shows only once a child ranked `plusFrom` or above has folded (a huddle's band: its pull request). It
+ * hides a chip's part marked `data-fold-detail` when the row is still too long (see `foldsDetail`), then a "+N" marked
+ * `data-fold-plus` (see `foldsPlus`). It
  * measures with every child showing at its natural width, then hides the folded ones with `data-folded`, before the
  * browser paints, so nothing flickers. It measures again whenever `key` (what the footer says) or the footer's width
  * changes, and when the page restyles (`onRestyle`), and returns how many badges and chips folded.
@@ -24,28 +26,35 @@ export function useFooterFold({ key, badges, ranking, plusShown, plusFrom = 0 }:
     if (element === null) return;
     const { badges, ranking, plusShown, plusFrom } = latest.current;
     const children = [...element.children] as (HTMLElement | SVGElement)[];
-    const rankOf = (child: HTMLElement | SVGElement, index: number): number | undefined => {
+    const unranked = children.filter((child) => child.dataset.foldRank === undefined);
+    const rankOf = (child: HTMLElement | SVGElement): number | undefined => {
       if (child.dataset.foldRank !== undefined) return Number(child.dataset.foldRank);
+      const index = unranked.indexOf(child);
       const rank = index < badges ? ranking.indexOf(index) : -1;
       return rank >= 0 ? rank : undefined;
     };
     // Everything showing, so each child has its own width.
-    for (const child of children) child.removeAttribute('data-folded');
+    const detail = element.querySelector('[data-fold-detail]');
+    for (const child of [...children, detail]) child?.removeAttribute('data-folded');
     // Each child at its natural width, none shrunk: a footer that doesn't wrap squeezes its state word to fit, which
     // would hide that the line is too long.
     element.setAttribute('data-fold-measuring', '');
-    const items: FooterItem[] = children.map((child, index) => {
+    const items: FooterItem[] = children.map((child) => {
       const width = widthOf(child);
       if (child.hasAttribute('data-folded-chip')) return { kind: 'plus', width };
       if (child.hasAttribute('data-on-hover')) return { kind: 'hover', width };
-      const rank = rankOf(child, index);
+      const rank = rankOf(child);
       return rank === undefined ? { kind: 'fixed', width } : { kind: 'badge', width, rank };
     });
+    const detailWidth = detail === null ? 0 : widthOf(detail);
     element.removeAttribute('data-fold-measuring');
     const style = getComputedStyle(element);
-    const { hoverHidden, folded: count } = footerFold({ items, available: contentWidth(element.clientWidth, style), gap: parseFloat(style.columnGap) || 0, maxLines: FOOTER_LINES, plusShown, plusFrom });
-    const foldable = children.flatMap((child, index) => {
-      const rank = rankOf(child, index);
+    const fit = { items, available: contentWidth(element.clientWidth, style), gap: parseFloat(style.columnGap) || 0, maxLines: FOOTER_LINES, plusShown, plusFrom };
+    const { hoverHidden, folded: count } = footerFold(fit);
+    if (detail !== null && foldsDetail(fit, count)) detail.setAttribute('data-folded', '');
+    if (foldsPlus(fit, count, detailWidth)) element.querySelector('[data-fold-plus]')?.setAttribute('data-folded', '');
+    const foldable = children.flatMap((child) => {
+      const rank = rankOf(child);
       return rank === undefined ? [] : [{ child, rank }];
     });
     const gone = foldable.sort((a, b) => a.rank - b.rank).slice(0, count);

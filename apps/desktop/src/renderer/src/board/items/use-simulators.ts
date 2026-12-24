@@ -2,7 +2,8 @@
 // the first of them starts and each time the window comes back, one subscription to the daemon's changes while any is
 // drawn.
 import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react';
-import type { SimulatorsState } from '@agent-board/daemon/protocol';
+import type { SimulatorDevice, SimulatorsState, WindowOwner } from '@agent-board/daemon/protocol';
+import { paneOfSurface, surfaceKey, type SimulatorSurface } from '@agent-board/daemon/window-layout';
 
 let simulators: SimulatorsState | null = null;
 const listeners = new Set<() => void>();
@@ -62,7 +63,36 @@ function subscribe(listener: () => void): () => void {
 
 /** The simulators, kept current while drawn: null till the first list comes. */
 export function useSimulators(): SimulatorsState | null {
-  return useSyncExternalStore(subscribe, () => simulators);
+  return useSyncExternalStore(subscribe, () => simulators, () => simulators);
+}
+
+/**
+ * Boots the device if it is off. `on` is called once, as soon as it is booted or booting, by when a tab may show it;
+ * `failed` if it couldn't boot, before that or after.
+ */
+export function turnOnSimulator({ udid }: Pick<SimulatorDevice, 'udid'>, { on, failed }: { on(): void; failed(error: unknown): void }): void {
+  let done = false;
+  const check = () => {
+    const state = simulators?.devices.find((each) => each.udid === udid)?.state;
+    if (done || (state !== 'booted' && state !== 'booting')) return;
+    done = true;
+    on();
+  };
+  check();
+  if (done) return;
+  const stop = subscribe(check);
+  window.agentBoard.simulators
+    .boot(udid)
+    .then(refreshSimulators)
+    .then(check, failed)
+    .finally(stop);
+}
+
+/** Puts the simulator in a popped-out window's tabs through the daemon, which tells that window; one there already stays. */
+export async function addToWindow(owner: WindowOwner, surface: SimulatorSurface): Promise<void> {
+  const layout = await window.agentBoard.shells.windowLayout(owner);
+  if (layout !== null && paneOfSurface(layout, surfaceKey(surface)) !== undefined) return;
+  await window.agentBoard.shells.moveSurface(surface, null, { owner });
 }
 
 /**

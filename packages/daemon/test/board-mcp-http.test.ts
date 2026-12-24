@@ -1,8 +1,9 @@
-import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { BOARD_MCP_INSTRUCTIONS, CREW_HELP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_MCP_TOOLS, type McpCall, type McpMethods } from '../src/board-mcp.ts';
 import { createBoardMcpHttp } from '../src/board-mcp-http.ts';
@@ -101,7 +102,7 @@ describe('the board MCP over HTTP', () => {
     // and listed the control tools.
     expect((await mcp.initialize()).instructions).toBe(`${BOARD_MCP_INSTRUCTIONS} ${ORCHESTRATOR_INSTRUCTIONS}`);
     expect(await mcp.listTools()).toEqual([
-      'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'whiteboard_new', 'whiteboard_read', 'whiteboard_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'set_review', 'review_reply', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template',
+      'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'subscribe', 'unsubscribe', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'whiteboard_new', 'whiteboard_read', 'whiteboard_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'set_review', 'review_reply', 'reviews_read', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template',
       ...ORCHESTRATOR_MCP_TOOLS.map((tool) => tool.name),
     ]);
     // It adds a clock of its own.
@@ -225,6 +226,124 @@ describe('the board MCP over HTTP', () => {
     call.catch(() => {});
     expect((await until(agent.sessionId, (seen) => seen.plan !== null)).plan).toMatchObject({ title: 'Move the ids' });
     hangUp.abort();
+  });
+
+  it('drafts only from a .json file in the agent’s worktree, its repo or $TMPDIR, and tells nothing of any other', async () => {
+    const { client, zone, agentWithToken, mcpAs } = await httpDaemon();
+    const { agent, token } = await agentWithToken('Drafter');
+    const mcp = mcpAs(token);
+    const temp = tempDataDir();
+    const outside = tempDataDir();
+    vi.stubEnv('TMPDIR', temp);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const flow = JSON.stringify({
+      name: 'Inbox',
+      graph: { sources: [{ id: 'hook', kind: 'webhook', name: 'Webhook', next: 'hold', config: {} }], nodes: [{ id: 'hold', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} }] },
+    });
+    for (const folder of [agent.worktree, zone.repoRoot!, temp]) {
+      writeFileSync(join(folder, 'inbox.json'), flow);
+      expect(await mcp.callTool('intake_draft', { file: join(folder, 'inbox.json') })).toMatchObject({ isError: false });
+    }
+
+    writeFileSync(join(outside, 'secret.json'), 'KEY=hunter2');
+    writeFileSync(join(outside, 'big.json'), 'x'.repeat(3 * 1024 * 1024));
+    symlinkSync(join(outside, 'secret.json'), join(temp, 'link.json'));
+    symlinkSync(outside, join(temp, 'folder'));
+    writeFileSync(join(temp, '.env'), 'KEY=hunter2');
+    symlinkSync(join(temp, '.env'), join(temp, 'env.json'));
+    // A folder whose name starts as an allowed one's does is not in it.
+    mkdirSync(`${temp}-other`);
+    onTestFinished(() => rmdirSync(`${temp}-other`));
+    const refused = [
+      join(outside, 'secret.json'),
+      join(outside, 'big.json'),
+      join(outside, 'missing.json'),
+      join(temp, 'missing.json'),
+      join(temp, 'link.json'),
+      join(temp, 'folder', 'secret.json'),
+      join(temp, 'folder', 'missing.json'),
+      join(temp, '..', 'secret.json'),
+      join(`${temp}-other`, 'missing.json'),
+      join(temp, '.env'),
+      join(temp, 'env.json'),
+    ];
+    for (const tool of ['intake_draft', 'prefab_draft']) {
+      for (const file of refused) {
+        const answer = await mcp.callTool(tool, { file });
+        expect(answer.isError).toBe(true);
+        // The same words whether it is there or not, and where to put it instead.
+        expect(answer.text).toContain(`can't read ${file}: this tool reads only a .json file that is in `);
+        for (const folder of [agent.worktree, zone.repoRoot!, temp]) expect(answer.text).toContain(folder);
+        expect(answer.text).not.toContain('hunter2');
+      }
+      // A pipe would hold the daemon up for good.
+      const pipe = join(temp, `${tool}.json`);
+      execFileSync('mkfifo', [pipe]);
+      expect(await mcp.callTool(tool, { file: pipe })).toMatchObject({ isError: true, text: expect.stringContaining('not a plain file') });
+    }
+
+    writeFileSync(join(temp, 'broken.json'), '{\n  "name": "hunter2",\n}');
+    expect((await mcp.callTool('intake_draft', { file: join(temp, 'broken.json') })).text).toMatch(/broken\.json is not JSON \(line 3\)$/);
+    writeFileSync(join(temp, 'broken.json'), 'hunter2');
+    expect((await mcp.callTool('intake_draft', { file: join(temp, 'broken.json') })).text).toMatch(/broken\.json is not JSON$/);
+    expect((await client.call('intake.list', {})).flows).toHaveLength(3);
+  });
+
+  it('shows a plan only from a Markdown or HTML file in the agent’s worktree, its repo or $TMPDIR, and tells nothing of any other', async () => {
+    const { client, zone, agentWithToken, mcpAs } = await httpDaemon();
+    const { agent, token } = await agentWithToken('Planner');
+    const { sessionId } = agent;
+    const mcp = mcpAs(token);
+    const temp = tempDataDir();
+    const outside = tempDataDir();
+    vi.stubEnv('TMPDIR', temp);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const plans = () => client.call('plan.list', { sessionId });
+
+    const shown = [join(agent.worktree, 'plan.md'), join(zone.repoRoot!, 'plan.md'), join(temp, 'plan.html'), 'plan.md'];
+    for (const [index, path] of shown.entries()) {
+      if (path !== 'plan.md') writeFileSync(path, `# Plan ${index}`);
+      const answer = mcp.callTool('show_doc', { path, plan: true, title: `Plan ${index}` });
+      await expect.poll(async () => (await plans()).map((plan) => plan.title)).toContain(`Plan ${index}`);
+      const plan = (await plans()).find(({ title }) => title === `Plan ${index}`)!;
+      // The last names the first's file, relative to the agent's folder.
+      expect(plan.body).toBe(`# Plan ${path === 'plan.md' ? 0 : index}`);
+      await client.call('plan.decide', { sessionId, planId: plan.id, outcome: 'approved' });
+      expect(await answer).toMatchObject({ isError: false });
+    }
+
+    writeFileSync(join(outside, 'secret.md'), 'KEY=hunter2');
+    writeFileSync(join(outside, 'big.md'), 'x'.repeat(5 * 1024 * 1024));
+    symlinkSync(join(outside, 'secret.md'), join(temp, 'link.md'));
+    symlinkSync(outside, join(temp, 'folder'));
+    writeFileSync(join(temp, '.env'), 'KEY=hunter2');
+    symlinkSync(join(temp, '.env'), join(temp, 'env.md'));
+    const refused = [
+      join(outside, 'secret.md'),
+      join(outside, 'big.md'),
+      join(outside, 'missing.md'),
+      outside,
+      join(temp, 'missing.md'),
+      join(temp, 'link.md'),
+      join(temp, 'folder', 'secret.md'),
+      join(temp, 'folder', 'missing.md'),
+      join(temp, '..', 'secret.md'),
+      join(temp, '.env'),
+      join(temp, 'env.md'),
+    ];
+    for (const path of refused) {
+      const answer = await mcp.callTool('show_doc', { path, plan: true });
+      expect(answer.isError).toBe(true);
+      // The whole answer, so it is the same whether the file is there or not, and says where to put it instead.
+      const folders = [agent.worktree, zone.repoRoot!, temp].join(' or ');
+      expect(answer.text).toBe(`can't read ${path}: this tool reads only a .md or .markdown or .html or .htm file that is in ${folders}. Write it there, then call this again`);
+    }
+    writeFileSync(join(temp, 'big.md'), 'x'.repeat(5 * 1024 * 1024));
+    expect(await mcp.callTool('show_doc', { path: join(temp, 'big.md'), plan: true })).toMatchObject({ isError: true, text: expect.stringContaining('too big for a plan') });
+    // A pipe would hold the daemon up for good.
+    execFileSync('mkfifo', [join(temp, 'pipe.md')]);
+    expect(await mcp.callTool('show_doc', { path: join(temp, 'pipe.md'), plan: true })).toMatchObject({ isError: true, text: expect.stringContaining('not a plain file') });
+    expect(await plans()).toHaveLength(shown.length);
   });
 
   it('keeps a long tool call alive with a comment line until it answers', async () => {

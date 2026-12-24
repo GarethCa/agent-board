@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import type { Agent } from '@agent-board/daemon/protocol';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Agent, ReviewPage } from '@agent-board/daemon/protocol';
 import type { PullRequestSurface, Surface } from '@agent-board/daemon/window-layout';
 import type { ReviewedPullRequest } from '../review/reviews';
-import { boardOpening, switcherPick, type SwitcherBoard } from './switcher-host';
+import { openPopUpOn } from '../review/open-review-page';
+import { takeTabRequests } from '../session/tab-request';
+import { boardOpening, openInHost, switcherPick, type SwitcherBoard } from './switcher-host';
 
 const agent = (sessionId: string, more: Partial<Agent> = {}): Agent => ({ sessionId, pullRequests: [], pushedPullRequests: [], ...more }) as Agent;
 const pr: PullRequestSurface = { kind: 'pr', repo: 'Acme/App', number: 7 };
@@ -82,5 +84,23 @@ describe('what a pick on the board opens', () => {
   it('leaves a session with no host to the board', () => {
     expect(boardOpening(sessionOf('b'), board(), nonePoppedOut)).toEqual({ opens: 'nothing' });
     expect(boardOpening(sessionOf('b'), board({ selected: 's', beside: true }), (sessionId) => sessionId === 's')).toEqual({ opens: 'nothing' });
+  });
+});
+
+describe('a pick opened in a huddle’s pop-up', () => {
+  const idle = { state: 'idle', endedAt: null, permissions: [], messagesWaiting: 0, ask: null, removeAsk: null, plan: null, flag: null } as unknown as Partial<Agent>;
+  const chat = agent('a', idle);
+  const helper = agent('r', idle);
+  const review: ReviewPage = { sessionId: 'r', pr: 'acme/app#7', verdict: 'changes', round: 1, tabs: [], buttons: [], presses: [], writtenAt: '2026-01-01T09:00:00.000Z', commit: null };
+
+  afterEach(() => ['a', 'r'].forEach(takeTabRequests));
+
+  it('shows the pick on its host’s tab, not the review a helper wrote', () => {
+    let on: unknown;
+    openInHost({ host: chat, surface: pr }, false, (host) => {
+      on = openPopUpOn({ chat: host, helpers: [helper], on: undefined, pages: [review], up: false });
+    });
+    expect(on).toEqual({ on: undefined });
+    expect(takeTabRequests('a').at(-1)?.surface).toEqual(pr);
   });
 });

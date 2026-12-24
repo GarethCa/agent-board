@@ -1005,7 +1005,8 @@
 /* A row with a line under it saying what it leaves alone. */
 .ui-menu-item[data-hinted='true'] {
   flex-wrap: wrap;
-  row-gap: var(--space-0-5);
+  /* The space between the two lines is the hint's: the break between them is a line of its own. */
+  row-gap: 0;
   height: auto;
   min-height: var(--control-row);
   padding-block: var(--space-1-5);
@@ -1016,9 +1017,22 @@
   max-width: calc(100% - var(--icon-sm) - var(--space-2-25));
 }
 
-.ui-menu-hint {
+/* A line break before the hint: capped as it is while the menu is sized, beside a short label it would otherwise share the first line. */
+.ui-menu-item[data-hinted='true']::after {
+  content: '';
+  /* Gives back the column gap it would otherwise add to the menu's width. */
+  margin-left: calc(-1 * var(--space-2-25));
+  order: 1;
   flex-basis: 100%;
+}
+
+.ui-menu-hint {
+  order: 2;
+  flex-basis: 100%;
+  margin-top: var(--space-0-5);
+  /* The cap keeps a long hint from widening the menu; the minimum, which wins over it once that is sized, fills a wider row. */
   max-width: var(--size-menu);
+  min-width: 100%;
   color: var(--muted);
   font-size: var(--font-size-xs);
   white-space: normal;

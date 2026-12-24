@@ -15,7 +15,7 @@ const codex = (fresh: Partial<HarnessUsage> = {}): HarnessUsage => ({
   stale: false,
   ...fresh,
 });
-const meters = (...harnesses: HarnessUsage[]) => usageMeters({ harnesses, fiveHour: null, sevenDay: null, readAt: null, stale: true } satisfies UsageReading, NOW, when);
+const meters = (...harnesses: HarnessUsage[]) => usageMeters({ harnesses, latest: harnesses, fiveHour: null, sevenDay: null, readAt: null, stale: true } satisfies UsageReading, NOW, when);
 const meter = (fresh: Partial<HarnessUsage> = {}) => meters(claude(fresh))[0]!;
 
 describe('the usage pill', () => {
@@ -76,6 +76,12 @@ describe('the usage pill', () => {
     expect(meter({ readAt: '2026-10-28T09:40:00.000Z' })).toMatchObject({ stale: true, hot: false, fresh: 'Stale: last read 20 min ago. Updates when an agent runs.' });
   });
 
+  it('says how old a window is that the newest reading left out', () => {
+    const windows = [FIVE, { ...WEEK, readAt: '2026-10-28T07:55:00.000Z' }];
+    expect(meter({ windows }).fresh).toBe('Read 1 min ago, Weekly 2 h 5 min ago');
+    expect(meter({ windows, stale: true }).fresh).toBe('Stale: last read 1 min ago, Weekly 2 h 5 min ago. Updates when an agent runs.');
+  });
+
   it('says a stale reading is stale, and how old', () => {
     expect(meter({ readAt: '2026-10-28T09:08:00.000Z', stale: true })).toMatchObject({
       stale: true,
@@ -89,7 +95,7 @@ describe('when a window resets', () => {
   const now = new Date(2026, 9, 28, 10, 0);
   const resets = (at: Date, minutes: number) =>
     usageMeters(
-      { harnesses: [codex({ windows: [{ minutes, usedPercent: 1, remainingPercent: 99, resetsAt: at.toISOString() }] })], fiveHour: null, sevenDay: null, readAt: null, stale: true },
+      { harnesses: [codex({ windows: [{ minutes, usedPercent: 1, remainingPercent: 99, resetsAt: at.toISOString() }] })], latest: [], fiveHour: null, sevenDay: null, readAt: null, stale: true },
       now.getTime(),
     )[0]!.windows[0]!;
 

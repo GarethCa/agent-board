@@ -162,12 +162,16 @@ export function gatedOwner<Facts extends GateOwnerFacts>({
 /** Whether a pull request is open, as a draft or not: one the header's Merge acts on. */
 export const isOpenPullRequest = (pr: { state: string }): boolean => pr.state === 'open' || pr.state === 'draft';
 
+/** How many files a worktree has uncommitted, and what else there is to say of them. */
+export const uncommittedFiles = ({ uncommitted, uncommittedWhy }: { uncommitted: number; uncommittedWhy?: string }): string =>
+  `${uncommitted} uncommitted file${uncommitted === 1 ? '' : 's'}${uncommittedWhy === undefined ? '' : ` (${uncommittedWhy})`}`;
+
 /**
  * Why Open PR can't be pressed yet, or undefined when it can: nothing uncommitted, and, in a zone with a gate (`gated`),
  * the gate passed on the worktree's head.
  */
-export function openPullRequestBlocked(facts: { run: GateRun | undefined; head: string; uncommitted: number; gated: boolean }): string | undefined {
-  if (facts.uncommitted > 0) return `Commit or stash first: the worktree has ${facts.uncommitted} uncommitted file${facts.uncommitted === 1 ? '' : 's'}.`;
+export function openPullRequestBlocked(facts: { run: GateRun | undefined; head: string; uncommitted: number; uncommittedWhy?: string; gated: boolean }): string | undefined {
+  if (facts.uncommitted > 0) return `Commit or stash first: the worktree has ${uncommittedFiles(facts)}.`;
   return facts.gated ? gateBlocked(facts.run, facts.head, 'Run the gate first: the PR carries its table for the head commit.') : undefined;
 }
 

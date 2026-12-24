@@ -37,6 +37,17 @@ The rest of ADR 0029 (versions, the engine, trails, drafts, proposals, the instr
   another source's fields came from outside, so a webhook's payload never picks who an item goes to. Saving has
   nothing to check there; an item that names no agent, comes from another source, or names one gone since, is stuck
   as above.
+- **A message outcome goes to the agent behind the item's pull request.** `config.to` is `prAuthorAgent` (from a
+  changes requested source) or `prReviewerAgent` (from a new push one); an item from any other source is stuck there.
+  The message is a fixed ask, then the item quoted as data, sent through the outbox (ADR 0034) under the item's own
+  key: it wakes a resting agent, and waits behind a busy turn or a permission prompt, never answering one. An agent
+  that was removed has a new one started in its huddle, with the huddle's zone, repo and harness and no prompt: the
+  message is its first, through the outbox too. Later items for the removed agent go to the one started in its place,
+  a start still under way too, so there is only ever one. With `config.ifGone: hold`, or no huddle left, the item is
+  held with why; the user's OK on one `hold` held starts the new agent. Such starts keep to the usage hold, and to 3
+  an hour where no limit counts them, as huddles do. An agent that
+  ended but is still on the board is not gone: it refuses the message, and the item is held, saying to resume it or
+  remove it first. A send refused with nothing typed is forgotten, so the item run again sends afresh; one typed is not.
 - **Deleting a zone deletes no flow.** Its flows' items still reaching it are stuck, as above. **Deleting a flow
   board deletes its flows**, one by one as `intake.delete` does: each stops its runs, removes its webhook secrets and
   sends its `intake.updated`. A draft goes as `intake.discard` does, which also closes a drafter started only to draft

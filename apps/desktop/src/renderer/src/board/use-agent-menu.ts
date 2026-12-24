@@ -1,5 +1,6 @@
 import { useContext } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
+import { FlowLinksContext, useFlowOrigin } from '../flowboard/flow-links';
 import { useGateRun } from '../gate/GatesProvider';
 import { useReviews } from '../review/ReviewsProvider';
 import { roundsOf } from '../review/reviews';
@@ -18,5 +19,7 @@ export function useAgentMenuContext(agent: Agent | undefined, nodeId: string, re
   const clickOpens = useContext(ClickOpensContext);
   const rounds = roundsOf(useReviews(), agent?.sessionId ?? '');
   const gate = useGateRun(agent?.sessionId);
-  return { nodeId, clickOpens, gate, rounds, rename, actions };
+  const { show } = useContext(FlowLinksContext);
+  const origin = useFlowOrigin(agent?.sessionId);
+  return { nodeId, clickOpens, gate, rounds, started: origin === undefined ? undefined : { origin, show }, rename, actions };
 }

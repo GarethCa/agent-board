@@ -9,8 +9,6 @@ import { deliverSend } from './deliver-send.ts';
 import { MESSAGE_RULES, planMessage, sendTargetOf, type MessagePlan } from './message-plan.ts';
 import { agentTarget, boardCaller, sessionCaller, type ActivityLogger, type BoardCallerSources, type BoardConnection } from './board.ts';
 import type { FlowEdgeHost } from './flow-edges.ts';
-import { runGit } from './git.ts';
-import { checkedBranchName, configSpellingRefusal, localBaseBranch, PROJECT_CONFIG_PATHS } from './worktrees.ts';
 import { roleChoice } from './role-templates.ts';
 import type { SpawnUsed } from './agent-types.ts';
 import type { ActivityEntry, Orchestrator, OrchestratorAccess } from './orchestrator-types.ts';
@@ -72,13 +70,14 @@ import {
 } from './protocol.ts';
 import { watchesSummary, type HuddleWatchHost } from './huddle-watches.ts';
 import type { HuddleChatHost } from './huddle-chat.ts';
+import { startsAs } from './agent-starts.ts';
 import { DEFAULT_NEW_AGENTS_ON, keepsPlace, startAskedError, startPlace, type HuddleOf, type StartPlace } from './start-place.ts';
 import type { LayoutMethods } from './orchestrator-layout.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import { keptAll, type RemoveAskEnd, type RemoveAskStore } from './remove-asks.ts';
 import { flagLeadOf, helpersOf } from './huddles.ts';
 import { isWorking } from './turn-status.ts';
-import { unfinishedWhy } from './remove-unasked.ts';
+import { NO_PROCESS_LIST, unfinishedWhy } from './remove-unasked.ts';
 import { checkAgentLaunchSettings } from './launch-settings.ts';
 
 /** Launch settings an agent gave, refused if they hold any an agent may not set; their shape is checked as it starts. */
@@ -222,7 +221,7 @@ export interface OrchestratorHostOptions extends BoardCallerSources {
   db: DatabaseSync;
   agents: Pick<
     AgentHost,
-    'get' | 'list' | 'announce' | 'handCrew' | 'removedOrchestrator' | 'fallbackOwner' | 'spawn' | 'answer' | 'interrupt' | 'setEffort' | 'setPinnedExpanded' | 'setRole' | 'roleTemplate' | 'continueOnCredits' | 'resume' | 'restartWith' | 'stop' | 'pause' | 'finalMessage' | 'waitsAtPrompt' | 'setStatus' | 'restedWith' | 'setName' | 'setPurpose' | 'clearFlag' | 'sendUnsent' | 'clearUnsent' | 'queueAfterTurn' | 'deliveryOf' | 'dropNotices' | 'deliverAfterTurn' | 'userTyping'
+    'get' | 'list' | 'announce' | 'handCrew' | 'removedOrchestrator' | 'fallbackOwner' | 'spawn' | 'answer' | 'interrupt' | 'setEffort' | 'setPinnedExpanded' | 'setRole' | 'roleTemplate' | 'continueOnCredits' | 'resume' | 'restartWith' | 'stop' | 'pause' | 'finalMessage' | 'waitsAtPrompt' | 'lookForCommands' | 'commandsUnknown' | 'setStatus' | 'restedWith' | 'setName' | 'setPurpose' | 'clearFlag' | 'sendUnsent' | 'clearUnsent' | 'queueAfterTurn' | 'deliveryOf' | 'dropNotices' | 'deliverAfterTurn' | 'userTyping'
   >;
   zones: () => Zone[];
   flowEdges: Pick<FlowEdgeHost, 'create' | 'get' | 'link' | 'remove'>;
@@ -254,6 +253,11 @@ export interface OrchestratorHostOptions extends BoardCallerSources {
   replyWindowMs?: number;
   /** The agent `by` read these agents in its wait's answer: a finish they show is not typed at its prompt as well. */
   heardFinished?(by: string, agents: readonly Agent[]): void;
+  /**
+   * The agent `by` is sending `to` a message: call the answer as it reaches `to`, so what it answers is not told to
+   * `by` after; with its outbox key, if `to` is yet to start a turn on it.
+   */
+  answering?(by: string, to: string): (waitingAs?: string) => void;
   /** A crew's reviewer's round and last review, for its role's template; undefined for no crew's reviewer. */
   crewReview?: (sessionId: string) => { round: number; previous: string | null } | undefined;
   broadcast(event: DaemonEvent): void;
@@ -363,14 +367,22 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
   /**
    * Keyed calls (`send`, `wake`) under way, or done in the last `KEYED_KEPT_MS`, by method and key, with the agent each
    * was for and when it settled: a caller that tries one again, its connection dropped, is answered with how the first
-   * went, its answer or its refusal, once it has gone; never run a second time.
+   * went, its answer or its refusal, once it has gone; never run a second time. Only a refusal that left nothing behind
+   * (`leftNothing`) is forgotten as it settles: what stood in its way may have gone, so the call is made afresh.
    */
   const keyedCalls = new Map<string, { sessionId: string; result: Promise<unknown>; settledAt?: number }>();
   /**
    * Runs `run` for the call `method` under `key`, or, the key known already, answers with what its first run came to
    * (`again` of its answer). A key used for another agent is refused. Without a key it just runs.
    */
-  const byKey = <T,>(method: string, key: string | undefined, sessionId: string, run: () => Promise<T>, again: (first: T) => T): Promise<T> => {
+  const byKey = <T,>(
+    method: string,
+    key: string | undefined,
+    sessionId: string,
+    run: () => Promise<T>,
+    again: (first: T) => T,
+    leftNothing: (refusal: unknown) => boolean = () => false,
+  ): Promise<T> => {
     if (key === undefined) return run();
     const now = Date.now();
     for (const [known, call] of keyedCalls) if (call.settledAt !== undefined && now - call.settledAt >= KEYED_KEPT_MS) keyedCalls.delete(known);
@@ -382,8 +394,11 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
     }
     const call: { sessionId: string; result: Promise<unknown>; settledAt?: number } = { sessionId, result: run() };
     const settle = () => void (call.settledAt = Date.now());
-    call.result.then(settle, settle);
     keyedCalls.set(name, call);
+    call.result.then(settle, (error: unknown) => {
+      if (leftNothing(error)) keyedCalls.delete(name);
+      else settle();
+    });
     return call.result as Promise<T>;
   };
   /** What happened to each agent, once each: what a wait with `since` answers with. */
@@ -642,16 +657,24 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
 
   /**
    * Why `agent` is not finished, for a remove that asks no one (`unfinishedWhy`), or undefined if it is: nor is one with
-   * an agent it started still at work, which would lose its lead. `all` is the board's agents.
+   * an agent it started not finished, which would lose its lead. `all` is the board's agents.
    */
   const unfinishedRefusal = (agent: Agent, all: readonly Agent[]): string | undefined => {
-    const finished = (each: Agent) => unfinishedWhy(each, { userTyping: agents.userTyping(each.sessionId), waitsAtPrompt: agents.waitsAtPrompt(each.sessionId) });
+    const finished = (each: Agent) =>
+      unfinishedWhy(each, {
+        userTyping: agents.userTyping(each.sessionId),
+        waitsAtPrompt: agents.waitsAtPrompt(each.sessionId),
+        commandsUnknown: agents.commandsUnknown(each.sessionId),
+      });
     const why = finished(agent);
     if (why !== undefined) return why;
     // Its whole crew, any depth: one at work under a finished agent it started would lose its lead all the same.
-    const busy = all.find((each) => each.sessionId !== agent.sessionId && inCrewOf(agent, each.spawnedBy) && finished(each) !== undefined);
-    if (busy === undefined) return undefined;
-    return `${busy.name}, ${busy.spawnedBy === agent.sessionId ? 'an agent it started' : 'an agent of its crew'}, is still at work`;
+    for (const each of all) {
+      if (each.sessionId === agent.sessionId || !inCrewOf(agent, each.spawnedBy)) continue;
+      const crewWhy = finished(each);
+      if (crewWhy !== undefined) return `${each.name}, ${each.spawnedBy === agent.sessionId ? 'an agent it started' : 'an agent of its crew'}, is not finished: ${crewWhy}`;
+    }
+    return undefined;
   };
 
   /**
@@ -679,10 +702,11 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           : of.as === 'reviewer'
             ? `${agent.name} has a reviewer you did not start (${of.agent.name}), and ${why}: removing ${agent.name} would remove that too`
             : `${agent.name} is a huddle's chat with a helper you did not start (${of.agent.name}), and ${why}: removing ${agent.name} would remove that too`;
+    // A crew member's reason ends the same way.
+    const instead = why.endsWith(NO_PROCESS_LIST) ? "Waiting won't change that: ask" : 'Wait for it, or save its work, or ask';
     return (
-      `${which}. An agent removes one it did not start only once it is finished and holds nothing unsaved. Wait for it, or ` +
-      'save its work, or ask the user to remove it instead (agent-board close <ref…> --remove --ask, or ask_to_remove): ' +
-      'they allow or deny it.'
+      `${which}. An agent removes one it did not start only once it is finished and holds nothing unsaved. ${instead} ` +
+      'the user to remove it instead (agent-board close <ref…> --remove --ask, or ask_to_remove): they allow or deny it.'
     );
   };
 
@@ -808,6 +832,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
    */
   const submitUnsent = async (me: Orchestrator, to: Agent): Promise<OrchestratorSent> => {
     awaitingTurn.add(to.sessionId);
+    const reached = me.agent === null ? undefined : options.answering?.(me.agent.sessionId, to.sessionId);
     let submitted: Awaited<ReturnType<AgentHost['sendUnsent']>>;
     try {
       submitted = await agents.sendUnsent(to.sessionId, false);
@@ -820,6 +845,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
       awaitingTurn.delete(to.sessionId);
       throw invalidParams(`${to.name}'s unsent message was not sent (${sent.why}): it is still at its prompt. Try \`submit: true\` (--submit) again, or \`clear: true\` (--clear)`);
     }
+    reached?.();
     return sentTo(to, me.agent, 'started');
   };
 
@@ -842,6 +868,8 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
    * Sends `text` to `to` for `me` under `key` (`askedKey` if its sender chose it): kept for after its turn, or typed now,
    * or woken with it. A key the outbox knows already (a daemon since restarted) answers how that one stands.
    */
+  /** Refusals of a send whose text was typed and stands unsent at the agent's prompt: made again, it would go in twice. */
+  const leftAtPrompt = new WeakSet<Error>();
   const sendNow = async (me: Orchestrator, to: Agent, text: string, key: string, askedKey: string | undefined): Promise<OrchestratorSent> => {
     /** Sent before under its key, by a daemon since restarted: that one stands, and nothing is typed again. */
     const standing = (duplicate: 'waiting' | 'delivered'): OrchestratorSent => ({
@@ -877,6 +905,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
     if (fromAgent !== undefined) agents.dropNotices(fromAgent, to.sessionId);
     // Kept until the agent's turn ends, or the user at its prompt has sent or cleared what they typed there and
     // stopped typing: then typed as a message of its own, never run into theirs.
+    const reached = fromAgent === undefined ? undefined : options.answering?.(fromAgent, to.sessionId);
     const sent = await deliverSend(
       agents,
       to,
@@ -888,7 +917,10 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
         typing: () => awaitingTurn.add(to.sessionId),
         settled: (started) => {
           if (!started) awaitingTurn.delete(to.sessionId);
-          else if (sender !== null && opens) replies.open(to.sessionId, sender.sessionId);
+          else {
+            reached?.();
+            if (sender !== null && opens) replies.open(to.sessionId, sender.sessionId);
+          }
         },
         answering: () => awaitingTurn.add(to.sessionId),
         unanswered: () => awaitingTurn.delete(to.sessionId),
@@ -902,9 +934,12 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
         me === undefined
           ? 'The user is flagged to send or clear it'
           : `Send it with \`send\` and \`submit: true\` (\`agent-board send ${refOf(to)} --submit\`), or clear it with \`clear: true\` (\`--clear\`)`;
-      throw invalidParams(`${to.name}: your message was typed at its prompt but not sent (${sent.unsent}). ${next}`);
+      const refusal = invalidParams(`${to.name}: your message was typed at its prompt but not sent (${sent.unsent}). ${next}`);
+      leftAtPrompt.add(refusal);
+      throw refusal;
     }
     const kept = sent.delivery === 'queued-after-turn' || sent.delivery === 'queued-while-typing';
+    if (!kept) reached?.(sent.delivery === 'started' ? undefined : key);
     if (!kept && sender !== null && opens) replies.open(to.sessionId, sender.sessionId);
     return { ...sentTo(to, sender, sent.delivery), typed };
   };
@@ -919,59 +954,6 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
     const plan = planMessage(sendTargetOf(to), MESSAGE_RULES.send);
     if (plan.do === 'refuse') throw invalidParams(plan.reason);
     return plan;
-  };
-
-  /**
-   * The repo's branch `base` names (a remote's made local first, as `localBaseBranch` does), when its
-   * project config is the repo's HEAD's; else throws: an agent cut from it would otherwise run under settings the
-   * orchestrator chose. It is checked as `addWorktree` cuts it, by `refs/heads/<branch>` alone (never a tag or another
-   * ref of that name), or, for a remote's, by `refs/remotes/<remote>/<branch>` before the local branch is made or moved
-   * there; and reaches git only as a checked branch name after `--end-of-options`, so no name is ever read as an option.
-   * Anything git can't answer refuses the spawn.
-   *
-   * A `reviewer`'s base is never refused for its config: it answers, too, the repo HEAD's commit, whose project config
-   * the reviewer's checkout gets in place of the branch's (`addDetachedWorktree`), so it reads the branch's code under
-   * the repo's own settings. A repo with no commits has no such config to put back: its reviewers are checked as others.
-   * Either way a base whose config a case-insensitive disk would read by a name git doesn't check is refused
-   * (`configSpellingRefusal`).
-   */
-  const checkBaseConfig = async (repoRoot: string, base: string, reviewer: boolean): Promise<{ name: string; configFrom?: string }> => {
-    const asked = await checkedBranchName(base).catch(() => {
-      throw invalidParams(`${JSON.stringify(base)} is not a branch name`);
-    });
-    const repoHead = await runGit(repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
-    // A repo with no commits yet has no HEAD to compare with: against the empty tree, any project config differs.
-    const head = repoHead.ok ? repoHead.stdout : (await runGit(repoRoot, ['hash-object', '-t', 'tree', '/dev/null'])).stdout;
-    // Config the disk opens by a name git doesn't check (`.CLAUDE/…` on macOS) refuses every role: none is put back.
-    const spelledAsGit = async (ref: string, name: string) => {
-      const why = await configSpellingRefusal(repoRoot, [head, ref]);
-      if (why !== undefined) throw outOfScope(`${name} can't be checked for project config: ${why}. Only the user can start it, with New agent.`);
-    };
-    if (reviewer && repoHead.ok) {
-      const name = await localBaseBranch(repoRoot, asked, spelledAsGit).catch((error: unknown) => {
-        if (error instanceof RpcMethodError) throw error;
-        throw invalidParams(error instanceof Error ? error.message : String(error));
-      });
-      return { name, configFrom: head };
-    }
-    // The base's config is checked at the commit the branch will be at, before a branch of a remote is made or moved
-    // to it, so a refused base leaves the repo's branches as they were.
-    const sameConfigAsHead = async (ref: string, name: string) => {
-      await spelledAsGit(ref, name);
-      const diff = await runGit(repoRoot, ['diff', '--name-only', '--end-of-options', head, ref, '--', ...PROJECT_CONFIG_PATHS]);
-      if (!diff.ok) throw invalidParams(`could not compare ${name} with the repo's HEAD: ${diff.stderr.trim()}`);
-      if (diff.stdout.trim() !== '') {
-        throw outOfScope(
-          `${name}'s project config differs from the repo's HEAD (${diff.stdout.trim().split('\n').join(', ')}): an agent ` +
-            "started from it would run under that branch's settings. Only the user can start it, with New agent.",
-        );
-      }
-    };
-    const name = await localBaseBranch(repoRoot, asked, sameConfigAsHead).catch((error: unknown) => {
-      if (error instanceof RpcMethodError) throw error;
-      throw invalidParams(error instanceof Error ? error.message : String(error));
-    });
-    return { name };
   };
 
   const notifyWaiters = () => {
@@ -1093,16 +1075,9 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             const askedBase = optionalStringParam(p, 'baseBranch');
             const edgesParam = p.edges === undefined ? undefined : oneOf(p, 'edges', ['auto', 'manual'] as const);
             if (edgesParam !== undefined && askedBase === undefined) throw invalidParams('--edges joins a reviewer to the agent whose branch it reviews: give --base');
-            const repoRoot = repo ?? zone.repoRoot ?? zone.defaultRepo;
-            let baseBranch: string | undefined;
-            const used: SpawnUsed = { template: null };
-            if (askedBase !== undefined) {
-              if (repoRoot === null) throw invalidParams(`${zone.name} has no repo to cut a branch from`);
-              const reviewer = role !== undefined && REVIEWER_ROLES.includes(roleChoice(role).role);
-              const base = await checkBaseConfig(repoRoot, askedBase, reviewer);
-              baseBranch = base.name;
-              if (base.configFrom !== undefined) used.configFrom = base.configFrom;
-            }
+            if (askedBase !== undefined && (repo ?? zone.repoRoot ?? zone.defaultRepo) === null) throw invalidParams(`${zone.name} has no repo to cut a branch from`);
+            // A base named here is checked whoever names it: the user's own command, and the daemon's next review round.
+            const used: SpawnUsed = { template: null, sessionId: startsAs(p), ...(askedBase === undefined ? {} : { repoConfig: true }) };
             const asked: SpawnAgentParams = {
               zoneId,
               harness: harness as Harness,
@@ -1114,7 +1089,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
               name: startNameParam(p, 'name'),
               ...(repo === undefined ? {} : { repo: { path: repo } }),
               branch: optionalStringParam(p, 'branch'),
-              baseBranch,
+              baseBranch: askedBase,
               issueId: optionalStringParam(p, 'issueId'),
               issueAsTyped: optionalBooleanParam(p, 'issueAsTyped'),
               purpose: optionalStringParam(p, 'description'),
@@ -1167,7 +1142,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
               const duplicate = now === 'waiting' || now === 'delivered' ? now : first.delivery === 'started' ? 'delivered' : 'waiting';
               const delivery = now === 'delivered' ? 'started' : first.delivery;
               return { ...sentTo(to, me.agent, delivery), ...(first.typed === undefined ? {} : { typed: first.typed }), duplicate };
-            });
+            }, (error) => error instanceof RpcMethodError && !leftAtPrompt.has(error));
           });
         },
 
@@ -1394,7 +1369,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             entry.on = agentTarget(agent);
             if (options.huddleWatches === undefined) throw invalidParams('this board has no huddle watches');
             // A huddle's chat sets its own huddle's watches too, as the user would on its tile.
-            const chatId = options.huddleWatches.set(agent.sessionId, { watches: p.watches as HuddleWatchChange['watches'], everyMinutes: p.everyMinutes as HuddleWatchChange['everyMinutes'] });
+            const chatId = options.huddleWatches.set(agent.sessionId, { watches: p.watches as HuddleWatchChange['watches'], everyMinutes: p.everyMinutes as HuddleWatchChange['everyMinutes'], nextRound: p.nextRound as boolean | undefined });
             const chat = agentNamed(chatId);
             entry.detail = chat.watch === undefined ? '' : watchesSummary(chat.watch.settings);
             return { agent: chat };
@@ -1622,8 +1597,14 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             }
             // Removing an agent removes its reviewers first, and a huddle's chat its helpers. Each of these, and the agent,
             // that `me` did not start goes unasked only when nothing would be lost (`unaskedRefusal`); else the user decides.
+            const unasked = (all: readonly Agent[]) => takenByRemove(agent, all).filter((each) => !startedBy(me, each.agent));
+            // A command one of them, or of their crews, left running may not show: the process table is read first.
+            const before = agents.list();
+            const looked = unasked(before);
+            const mayRun = before.filter((each) => each.endedAt === null && looked.some((one) => one.agent.sessionId === each.sessionId || inCrewOf(one.agent, each.spawnedBy)));
+            await agents.lookForCommands(mayRun.map((each) => each.sessionId));
             const all = agents.list();
-            const checked = takenByRemove(agent, all).filter((each) => !startedBy(me, each.agent));
+            const checked = unasked(all);
             for (const each of checked) {
               const why =
                 unfinishedRefusal(each.agent, all) ??

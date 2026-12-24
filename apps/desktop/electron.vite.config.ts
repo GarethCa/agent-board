@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import { defineConfig } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 import type { BuildInfo } from '@agent-board/daemon/protocol';
@@ -39,5 +40,9 @@ export default defineConfig({
   },
   renderer: {
     plugins: [react()],
+    // Mermaid's other layout is under the Eclipse licence, and isn't shipped.
+    resolve: { alias: { 'elkjs/lib/elk.bundled.js': join(import.meta.dirname, 'src/renderer/src/mermaid-page/no-elk.ts') } },
+    // `mermaid` is the hidden page that draws Mermaid (src/main/mermaid-page.ts): nothing of it is in the app's own.
+    build: { rollupOptions: { input: { index: 'src/renderer/index.html', mermaid: 'src/renderer/mermaid.html' } } },
   },
 });

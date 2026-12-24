@@ -84,6 +84,24 @@ describe('the live state at the end of the chat, from a recorded transcript and 
     expect(liveOf(facts(), gate + 1, background)).toEqual({ kind: 'done', ms: 8_000 });
   });
 
+  test("a background task's notification that came in the middle of a turn doesn't start its time again", () => {
+    const at = (seconds: number) => new Date(Date.UTC(2026, 9, 20, 10, 0, seconds)).toISOString();
+    const result = { kind: 'tool-result', output: '', isError: false } as const;
+    const turn: ChatEntry[] = [
+      { kind: 'user', text: 'Go.', at: at(0) },
+      { kind: 'tool-call', id: 't1', name: 'Bash', input: {}, at: at(1) },
+      { ...result, id: 't1', at: at(20) },
+      // Two that ended during the call.
+      { kind: 'notified', at: at(20) },
+      { kind: 'notified', shell: { toolUseId: 't0', outcome: 'finished', exitCode: 0 }, at: at(21) },
+      { kind: 'assistant', text: 'Done.', at: at(30) },
+    ];
+    expect(liveState(facts(), chatItems(turn), turn)).toEqual({ kind: 'done', ms: 30_000 });
+    // One that comes after the reply starts the next turn.
+    const next: ChatEntry[] = [...turn, { kind: 'notified', at: at(50) }, { kind: 'assistant', text: 'And that passed.', at: at(55) }];
+    expect(liveState(facts(), chatItems(next), next)).toEqual({ kind: 'done', ms: 5_000 });
+  });
+
   test('at work: the call with no result yet, from when it was written, or thinking since the transcript last heard from it', () => {
     const running = through('"pnpm lint"');
     expect(liveOf(facts({ state: 'running' }), running)).toMatchObject({ kind: 'tool', call: { name: 'Bash', input: { command: 'pnpm lint' } }, since: '2026-10-10T21:10:14.000Z' });

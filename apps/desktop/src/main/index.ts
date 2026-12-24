@@ -1,6 +1,6 @@
 import './app-only-ipc';
 import { app, BrowserWindow, ipcMain, nativeTheme, session } from 'electron';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createDaemonLink, ensureDaemon, type EnsureDaemonOptions } from '@agent-board/daemon/client';
 import { daemonPaths } from '@agent-board/daemon/paths';
@@ -29,6 +29,9 @@ import { registerBoardIpc } from './boards';
 import { registerConnectorIpc } from './connectors';
 import { registerFlowEdgeIpc } from './flow-edges';
 import { registerWhiteboardIpc } from './whiteboards';
+import { registerMermaidIpc } from './mermaid';
+import { createMermaidDrawer } from './mermaid-drawer';
+import { openMermaidPage } from './mermaid-page';
 import { registerIntakeIpc } from './intake';
 import { registerSimulatorIpc } from './simulators';
 import { registerPullRequestIpc } from './pull-requests';
@@ -41,7 +44,7 @@ import { VIEW_KEYS } from '../shared/view-saver';
 import { registerUnsavedPlanEditIpc } from './unsaved-plan-edits';
 import { registerReviewIpc } from './reviews';
 import { registerOrchestratorIpc } from './orchestrators';
-import { registerImageProtocol, registerImageScheme, registerItemIpc } from './items';
+import { registerImageProtocol, registerSchemes, registerItemIpc } from './items';
 import { guardWindow } from './links';
 import { lockDownBoardSession } from './board-lockdown';
 import { honoursTestOverrides } from './test-overrides';
@@ -294,11 +297,13 @@ ipcMain.handle(DAEMON_IPC.restart, async (event, force: unknown): Promise<Restar
 registerSessionIpc(daemon, () => ensureDaemon(daemonConnection));
 registerZoneIpc(daemon);
 registerBoardIpc(daemon);
-registerImageScheme();
+registerSchemes();
 registerItemIpc(daemon, dataDir);
 registerConnectorIpc(daemon);
 registerFlowEdgeIpc(daemon);
 registerWhiteboardIpc(daemon);
+const mermaidDrawer = createMermaidDrawer({ openPage: () => openMermaidPage(dirname(rendererPath())) });
+registerMermaidIpc(mermaidDrawer);
 registerIntakeIpc(daemon);
 registerSimulatorIpc(daemon);
 registerReviewIpc(daemon);
@@ -401,7 +406,7 @@ app.on('second-instance', () => {
 
 void app.whenReady().then(() => {
   lockDownBoardSession(session.defaultSession);
-  registerImageProtocol(dataDir);
+  registerImageProtocol(dataDir, mermaidDrawer.picture);
   const openFromNotification = (sessionId: string) => {
     traceNotificationClick(daemonPaths(dataDir).log, sessionId, liveBoard(), BrowserWindow.getAllWindows().length);
     openAgent(sessionId);
@@ -424,5 +429,6 @@ app.on('window-all-closed', () => {
 // Disconnecting lets the daemon exit once it is idle; it keeps running while sessions are alive.
 app.on('will-quit', () => {
   stopNotifications?.();
+  mermaidDrawer.close();
   daemon.close();
 });

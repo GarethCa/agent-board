@@ -6,6 +6,7 @@ The fake `claude` and `codex` (`bin/`) every test runs instead of the real CLIs.
 |---|---|
 | The entry points | `src/cli/claude.ts`, `src/cli/codex.ts`, `src/cli/run.ts`; `src/index.ts` exports what tests import (`fakeHarnessEnv`, `startHookRecorder`, …) |
 | Each harness's behaviour | `claude.ts`, `codex.ts`, `session.ts`, `args.ts`, `toml.ts`, `mcp.ts` |
+| Accounts: a sign-in, usage and limit per config folder | `accounts.ts` |
 | Scripted runs | `scenarios.ts` (pick one with `FAKE_HARNESS_SCENARIO`), `demo-scenarios.ts`, `demo.ts` |
 | Screens copied from the real TUIs | `trust-screen.ts`, `rate-limit-menu.ts`, `codex-screens.ts` |
 | Hooks and what they send | `hooks.ts`, `recorder.ts`, `tool-output.ts`, `jsonl.ts` |

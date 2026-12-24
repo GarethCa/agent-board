@@ -1,22 +1,17 @@
-import { useEffect, useState } from 'react';
 import { ARRANGE_SPACINGS, DEFAULT_ARRANGE_SPACING, type ArrangeSpacing } from '@agent-board/daemon/protocol';
 import { SPACING_LABELS } from '../board/menu-model';
 import { Fieldset, Hint, Segmented } from '../ui';
+import { useDaemonSettings } from '../followed-setting';
 
 /**
  * Settings › Board › Arrange spacing: how far apart a new zone's Tidy and its orchestrators' arrange put things. Each
  * zone keeps its own, picked from its tab's ▾; this is only what a new zone starts with. The daemon keeps it.
  */
 export function ArrangeSpacingSetting({ onError }: { onError: (action: string) => (error: unknown) => void }) {
-  const [spacing, setSpacing] = useState<ArrangeSpacing>();
-
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then((settings) => setSpacing(settings.arrangeSpacing), onError('read the arrange spacing'));
-    return window.agentBoard.flowEdges.onSettingsChanged((event) => setSpacing(event.settings.arrangeSpacing));
-  }, [onError]);
+  const spacing = useDaemonSettings(onError, 'read the arrange spacing')?.arrangeSpacing;
 
   const change = (arrangeSpacing: ArrangeSpacing) =>
-    window.agentBoard.flowEdges.setSettings({ arrangeSpacing }).then((settings) => setSpacing(settings.arrangeSpacing), onError('change the arrange spacing'));
+    window.agentBoard.flowEdges.setSettings({ arrangeSpacing }).catch(onError('change the arrange spacing'));
 
   return (
     <Fieldset legend="Arrange spacing">

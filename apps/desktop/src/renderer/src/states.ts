@@ -52,10 +52,10 @@ export function agentPill(
 /**
  * An ended agent's pill: `ended · exit N`, coloured by its exit code, or plain `ended` when a signal ended it,
  * coloured by its state then (done when the user stopped it, failed when it was killed otherwise). Not one a restart
- * stopped, nor one paused, which keep their own look until resumed or woken.
+ * stopped, nor one paused, which keep their own look until resumed or woken, nor one already starting again.
  */
 function endedPill(agent: Pick<Agent, 'endedAt' | 'exitCode' | 'state'>): { state: AgentState; label: string } | undefined {
-  if (agent.endedAt === null || agent.state === 'stopped-by-restart' || agent.state === 'hibernated') return undefined;
+  if (agent.endedAt === null || agent.state === 'stopped-by-restart' || agent.state === 'hibernated' || agent.state === 'starting') return undefined;
   if (agent.exitCode === null) return { state: agent.state === 'done' ? 'done' : 'failed', label: 'ended' };
   return { state: agent.exitCode === 0 ? 'done' : 'failed', label: `ended · exit ${agent.exitCode}` };
 }

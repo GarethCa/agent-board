@@ -25,6 +25,14 @@ asked to look over someone else's pull request, has nowhere to put a review the 
 - **Rounds are the board's.** Each write keeps what the one before it said (its verdict, round, count of findings by
   severity, and when), up to twenty, and a `rounds` block, written with no fields, is filled from them as it is read.
   Clearing the review page drops them too.
+- **The commit is the daemon's to say.** Just after a write, the daemon reads the pull request's head commit with `gh` and
+  keeps it with the page (`commit`); the agent isn't asked, so it can't get it wrong or leave it out. The write never
+  waits for `gh` or fails with it: the page is stored first, and a second `reviewPage.updated` brings the commit. A page
+  whose head couldn't be read, or from before this, has none and says nothing of one. A window compares it with the head
+  it read from GitHub. Once a read begun after the write gives another commit, the page and its findings on the PR tab's
+  diff say they are from an older commit. When the read shown began before the write, the diff may be the older of the
+  two: the findings say so, and the window reads the pull request once more. The commit is the head as the page was
+  written, so a push between the agent reading the code and writing the page isn't noticed.
 - **Colours are the app's, chosen from words.** A review's own blocks take no tone, and no field anywhere sets a
   colour: the app picks it from the severity, the verdict or the line's sign, so a review always reads the same way and
   an agent cannot dress a minor finding as a blocker.
@@ -40,7 +48,8 @@ asked to look over someone else's pull request, has nowhere to put a review the 
   the user. The chat reads it back as the user's own message, never a board notice. Each press is kept on the review
   page (its state, sent, queued, answered or no answer, when, and the answer), across the agent's rewrites, the newest
   fifty. A turn that ends with a press unanswered marks it no answer, and the user may press it again; while it is sent
-  or queued, the same button again is refused. A press is queued while its message still waits, and one typed into a
+  or queued, the same button again is refused. A window sends which writing of the page it showed (`writtenAt`), and a
+  press of one written again since is refused, as its button may now say something else. A press is queued while its message still waits, and one typed into a
   turn under way, or kept over a daemon restart, counts from the agent's next turn end, never the one under way. One
   typed at the prompt but never sent is refused, saying why, and marked no answer. The agent answers once (`review_reply`, `agent-board review reply`,
   `board.reviewReply`): a line of at most 200 characters, whether it did it, and a link that must be an
@@ -51,6 +60,18 @@ asked to look over someone else's pull request, has nowhere to put a review the 
 - **Its own event and method.** Windows hear `reviewPage.updated` (the page, or null once it is dropped) and read
   with `reviewPage.read`. The names `review.updated` and `review.*` were already a review round's, so a review page
   does not share them. Devices are not sent it yet.
+- **On the tile, a chip, never a flag.** The agent's tile shows its newest review page's verdict as a chip before its
+  pull request's, in every tile design, drawn from the pages the daemon keeps: one written while the app was closed
+  shows at the next start. The chip opens the page's tab, and the agent's pop-up opens on it. A tab the user asked for
+  wins over that, an agent that waits on the user (a permission, a question or a plan) opens on its own tab with the
+  review beside it, and a pop-up already open stays where it is. The chip never takes the place of the agent's state:
+  where there is little room, the pull request folds into the "+N", then what follows the verdict's word goes, then the
+  "+N" itself. The time the tile has been in its state stays, and the verdict's word shortens only past all that. A
+  verdict never raises Needs you by itself; only the agent's `needs_you` does.
+- **A review never covers a waiting agent.** Wherever an agent's tabs show (its session window, its tile expanded in
+  place, its pop-up, a helper's tab in one), a review page written while the agent waits on the user is added as a tab
+  behind what is shown, its pull request in a pane beside it unless it is open already, and the keyboard stays where it
+  was. A window opened later, left on that review, shows the agent's own tab. A tab the user asked for always shows.
 
 ## Considered
 

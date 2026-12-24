@@ -52,7 +52,7 @@ export interface BoardsHomeProps {
   onNew(): void;
   /** Makes a flow board and opens it. */
   onNewFlow(): void;
-  /** Each flow board's flows and what waits at its Your OK, by id. */
+  /** Each flow board's flows and what waits at its Your approval, by id. */
   flowBoards?: ReadonlyMap<string, FlowBoardSummary>;
   onClose(): void;
   /** Drawn open in place, not over the board: for a gallery. */
@@ -211,7 +211,7 @@ interface BoardCardProps {
   /** The board's own agents, shells and zones (`listsByBoard`). */
   own: BoardLists;
   shows: NeedsYouShows;
-  /** For a flow board: its flows and what waits at its Your OK, once read. */
+  /** For a flow board: its flows and what waits at its Your approval, once read. */
   flow: FlowBoardSummary | undefined;
   dragging: boolean;
   over: boolean;
@@ -242,7 +242,7 @@ function BoardCard({ board, current, count, own, shows, flow, dragging, over, on
       {renaming.editing ? name : <span className="boards-home-name-wrap">{name}</span>}
       <span className="boards-home-count">
         {/* A paused board's Resume sits here, drawn over the card as a button can't be inside its button. */}
-        {/* A flow board has no agents to need you: what waits at its Your OK is in its meta line. */}
+        {/* A flow board has no agents to need you: what waits at its Your approval is in its meta line. */}
         {paused ? (
           <span className="boards-home-resume-room" />
         ) : board.kind === 'flow' ? null : (
@@ -273,7 +273,7 @@ function BoardCard({ board, current, count, own, shows, flow, dragging, over, on
           </span>
         )}
         {board.kind === 'flow' && <Tag className="boards-home-flow">Flow board</Tag>}
-        <span className="boards-home-tally">{board.kind === 'flow' ? (flow === undefined ? '' : heldLine(flow.held) || 'Nothing at Your OK') : board.pausedAt !== null ? <PausedAgo pausedAt={board.pausedAt} muted={board.muted} /> : board.muted ? `Muted · ${tallyText(tally)}` : tallyText(tally)}</span>
+        <span className="boards-home-tally">{board.kind === 'flow' ? (flow === undefined ? '' : heldLine(flow.held) || 'Nothing at Your approval') : board.pausedAt !== null ? <PausedAgo pausedAt={board.pausedAt} muted={board.muted} /> : board.muted ? `Muted · ${tallyText(tally)}` : tallyText(tally)}</span>
       </span>
     </>
   );

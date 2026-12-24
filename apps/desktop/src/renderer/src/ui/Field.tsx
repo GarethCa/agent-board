@@ -189,7 +189,7 @@ type SliderProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & {
   end: ReactNode;
 };
 
-/** A setting picked on a scale that takes effect as it moves: its name leads the row, its track ends it, with a word at each end. */
+/** A setting picked on a scale: its name leads the row, its track ends it, with a word at each end. */
 export function Slider({ label, start, end, className, ...rest }: SliderProps) {
   return (
     <label className={cx('ui-slider', className)}>

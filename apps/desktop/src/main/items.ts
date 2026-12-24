@@ -7,6 +7,7 @@ import { IMAGE_SCHEME } from '../shared/image-url';
 import { forwardEvents } from './broadcast';
 import { imageFile } from './image-file';
 import { handImage } from './image-staging';
+import { MERMAID_SCHEME } from './mermaid-page';
 import { passthrough, passthroughVoid } from './passthrough';
 
 /** The board item IPC the preload's `items` API calls. Every window hears every change, so boards stay in step. */
@@ -31,14 +32,25 @@ export function registerItemIpc(daemon: DaemonLink, dataDir: string): void {
   passthrough(daemon, ITEM_IPC.changeTodo, 'todo.change', (id: string, change: TodoChange) => ({ id, change }));
 }
 
-/** `agent-board-image://<sha256>.<ext>` is a scheme the renderer loads images through; this must run before `app` is ready. */
-export function registerImageScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: IMAGE_SCHEME, privileges: { standard: true, secure: true } }]);
+/**
+ * `agent-board-image://<sha256>.<ext>` is a scheme the renderer loads images through, and `agent-board-mermaid:` the one
+ * the page that draws Mermaid is served on (mermaid-page.ts). Electron takes one such list, before `app` is ready.
+ */
+export function registerSchemes(): void {
+  protocol.registerSchemesAsPrivileged([IMAGE_SCHEME, MERMAID_SCHEME].map((scheme) => ({ scheme, privileges: { standard: true, secure: true } })));
 }
 
-/** Serves the image store's files and the simulators' screenshots under the image scheme, and nothing else, once `app` is ready. */
-export function registerImageProtocol(dataDir: string): void {
+/** An SVG drawn for a window is only ever a picture: opened as a page, nothing in it would run or load. */
+const PICTURE_HEADERS = { 'content-type': 'image/svg+xml', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" };
+
+/**
+ * Serves the image store's files, the simulators' screenshots and the pictures drawn from Mermaid (`drawn`) under the
+ * image scheme, and nothing else, once `app` is ready.
+ */
+export function registerImageProtocol(dataDir: string, drawn: (url: string) => string | undefined): void {
   protocol.handle(IMAGE_SCHEME, (request) => {
+    const picture = drawn(request.url);
+    if (picture !== undefined) return new Response(picture, { headers: PICTURE_HEADERS });
     const file = imageFile(dataDir, request.url);
     if (file === undefined) return new Response('not found', { status: 404 });
     return net.fetch(pathToFileURL(file).href);

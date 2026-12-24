@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { configFolder, isSignedIn, rateLimitsOf, signIn } from './accounts.ts';
 import { hasFlag, listFlag, parseArgs, stringFlag, type FlagSpec } from './args.ts';
 import { ConfigError, mergeHooks, readHooksFile, validateMatchers, type HooksConfig, type MatcherGroup } from './hooks.ts';
-import { refuseRealConfigDir } from './home-guard.ts';
 import { codexMcpServers } from './mcp.ts';
 import { parseTomlValue } from './toml.ts';
 import { appendJsonl, readJsonlFile } from './jsonl.ts';
@@ -42,15 +41,15 @@ export function codexInvocation(argv: string[], env: NodeJS.ProcessEnv, processC
   if (hasFlag(args, '-V', '--version')) return { reply: `codex-cli ${CODEX_VERSION}` };
   // `codex login status` answers on stderr, as the real one does.
   if (args.positionals[0] === 'login' && args.positionals[1] === 'status') {
-    return env.FAKE_HARNESS_LOGGED_OUT === '1'
-      ? { reply: 'Not logged in', stream: 'stderr', exitCode: 1 }
-      : { reply: 'Logged in using ChatGPT', stream: 'stderr' };
+    return isSignedIn('codex', env)
+      ? { reply: 'Logged in using ChatGPT', stream: 'stderr' }
+      : { reply: 'Not logged in', stream: 'stderr', exitCode: 1 };
   }
+  if (args.positionals[0] === 'login' && args.positionals.length === 1) return signIn('codex', env);
   const subcommand = ['exec', 'e', 'resume'].includes(args.positionals[0] ?? '') ? args.positionals.shift() : undefined;
   const resumeId = subcommand === 'resume' && !hasFlag(args, '--last') ? args.positionals.shift() : undefined;
   const cwd = stringFlag(args, '-C', '--cd') ?? processCwd;
-  const codexHome = env.CODEX_HOME ?? join(env.HOME ?? homedir(), '.codex');
-  refuseRealConfigDir('codex', codexHome, env);
+  const codexHome = configFolder('codex', env);
   const sessionId = resumeId ?? randomUUID();
   const model = stringFlag(args, '-m', '--model') ?? 'gpt-5-codex';
   const warnings: string[] = [];
@@ -71,6 +70,7 @@ export function codexInvocation(argv: string[], env: NodeJS.ProcessEnv, processC
   return {
     prompt: args.positionals.join(' ') || undefined,
     warnings,
+    configDir: codexHome,
     dialect: {
       harness: 'codex',
       displayName: 'Codex',
@@ -91,7 +91,7 @@ export function codexInvocation(argv: string[], env: NodeJS.ProcessEnv, processC
         defaultTimeoutSeconds: 600,
         eventTimeouts: { SessionEnd: { defaultSeconds: 1, maxSeconds: 3 }, Interrupt: { defaultSeconds: 1, maxSeconds: 3 } },
       },
-      transcript: new CodexRollout(codexHome, sessionId, cwd, model, resumeId !== undefined, codexRateLimits(env), env.FAKE_HARNESS_CODEX_APPROVALS_REVIEWER || 'user'),
+      transcript: new CodexRollout(codexHome, sessionId, cwd, model, resumeId !== undefined, () => rateLimitsOf(codexHome, env, 'FAKE_HARNESS_CODEX_RATE_LIMITS'), env.FAKE_HARNESS_CODEX_APPROVALS_REVIEWER || 'user'),
       sessionStartWithFirstPrompt: true,
       notificationEvents: false,
       interruptEvent: true,
@@ -107,11 +107,6 @@ export function codexInvocation(argv: string[], env: NodeJS.ProcessEnv, processC
       sessionEndReason: 'other',
     },
   };
-}
-
-/** The plan usage `FAKE_HARNESS_CODEX_RATE_LIMITS` gives its rollout's `token_count` events, if any. */
-function codexRateLimits(env: NodeJS.ProcessEnv): Record<string, unknown> | undefined {
-  return env.FAKE_HARNESS_CODEX_RATE_LIMITS ? (JSON.parse(env.FAKE_HARNESS_CODEX_RATE_LIMITS) as Record<string, unknown>) : undefined;
 }
 
 /** The reasoning effort a `model_reasoning_effort` override sets, the last one winning, as Codex reads them. */
@@ -184,13 +179,14 @@ class CodexRollout implements Transcript {
   private readonly codexHome: string;
   private readonly cwd: string;
   private readonly model: string;
-  private readonly rateLimits: Record<string, unknown> | undefined;
+  /** The plan usage its `token_count` events carry at the time, if any. */
+  private readonly rateLimits: () => Record<string, unknown> | undefined;
   private readonly approvalsReviewer: string;
   /** The calls run through `exec`, whose results are the script's report. */
   private readonly execCalls = new Set<string>();
 
   /** A resumed session carries on in the rollout it resumes; throws if there is none. */
-  constructor(codexHome: string, sessionId: string, cwd: string, model: string, resume: boolean, rateLimits?: Record<string, unknown>, approvalsReviewer = 'user') {
+  constructor(codexHome: string, sessionId: string, cwd: string, model: string, resume: boolean, rateLimits: () => Record<string, unknown> | undefined, approvalsReviewer = 'user') {
     this.codexHome = codexHome;
     this.cwd = cwd;
     this.model = model;
@@ -288,7 +284,8 @@ class CodexRollout implements Transcript {
 
   /** Like Codex, which writes a reply's usage after the result of the tool it called, or as the turn ends. */
   replied(): void {
-    if (this.rateLimits !== undefined) this.tokenCount(this.rateLimits);
+    const limits = this.rateLimits();
+    if (limits !== undefined) this.tokenCount(limits);
   }
 
   turnComplete(turnId: string, lastMessage: string): void {
@@ -299,7 +296,7 @@ class CodexRollout implements Transcript {
   rateLimited(turnId: string): void {
     const resetsAt = Math.round(Date.now() / 1000) + 3600;
     const full = { limit_id: 'codex', primary: { used_percent: 100, window_minutes: 300, resets_at: resetsAt }, secondary: null };
-    this.tokenCount({ ...(this.rateLimits ?? full), rate_limit_reached_type: 'rate_limit_reached' });
+    this.tokenCount({ ...(this.rateLimits() ?? full), rate_limit_reached_type: 'rate_limit_reached' });
     this.append('event_msg', { type: 'task_complete', turn_id: turnId, last_agent_message: null });
   }
 

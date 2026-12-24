@@ -33,7 +33,7 @@ import {
   type ReviewPress,
   type ReviewPageUpdatedEvent,
 } from './protocol.ts';
-import { createReviewPageStore, reviewFor, reviewPullRequest } from './review-page.ts';
+import { createReviewPageStore, keepReviewedCommit, reviewFor, reviewPullRequest } from './review-page.ts';
 
 const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'review-page-')));
 
@@ -395,6 +395,51 @@ describe('a stored review page', () => {
     const page = reviews.get('s', 'a/b#1')!;
     expect(page.tabs).toHaveLength(MAX_REVIEW_TABS);
     expect(page.tabs[0]!.blocks).toHaveLength(MAX_REVIEW_TAB_BLOCKS);
+  });
+
+  const A = 'a'.repeat(40);
+
+  it('keeps the commit it was written on across presses, and a new write starts with none', () => {
+    const { reviews, events } = store();
+    const page = reviews.put('s', 'a/b#1', written([{ kind: 'rounds' }]));
+    expect(page.commit).toBeNull();
+    reviews.keepCommit(page, A);
+    expect(events.at(-1)).toEqual({ type: 'reviewPage.updated', sessionId: 's', pr: 'a/b#1', review: { ...page, commit: A } });
+    expect(reviews.updatePresses('s', 'a/b#1', () => [press('0000000a')])!.commit).toBe(A);
+    expect(reviews.put('s', 'a/b#1', written([{ kind: 'rounds' }])).commit).toBeNull();
+  });
+
+  it('never gives a commit to a page written again or cleared meanwhile, nor takes what is no commit', () => {
+    const { reviews, events } = store();
+    const page = reviews.put('s', 'a/b#1', written([{ kind: 'rounds' }]));
+    const heard = events.length;
+    reviews.keepCommit({ ...page, writtenAt: '2020-01-01T00:00:00.000Z' }, A);
+    reviews.keepCommit(page, 'main');
+    expect(reviews.get('s', 'a/b#1')!.commit).toBeNull();
+    reviews.clear('s', 'a/b#1');
+    reviews.keepCommit(page, A);
+    expect(reviews.get('s', 'a/b#1')).toBeUndefined();
+    expect(events).toHaveLength(heard + 1);
+  });
+
+  it('has no commit when its pull request can’t be read, and logs why', async () => {
+    const { reviews } = store();
+    const page = reviews.put('s', 'a/b#12', written([{ kind: 'rounds' }]));
+    const logged: string[] = [];
+    await keepReviewedCommit(reviews, page, () => Promise.reject(new Error('gh is not logged in')), (line) => logged.push(line));
+    expect(logged).toEqual(['could not keep the commit of the review page of a/b#12: gh is not logged in']);
+    expect(reviews.get('s', 'a/b#12')!.commit).toBeNull();
+    await keepReviewedCommit(reviews, page, ({ repo, number }) => Promise.resolve(repo === 'a/b' && number === 12 ? A : ''), () => {});
+    expect(reviews.get('s', 'a/b#12')!.commit).toBe(A);
+  });
+
+  it('reads a stored page with no commit, or one it can’t read, as having none', () => {
+    const { reviews, write } = store();
+    const data = { verdict: 'approve', tabs: [{ name: 'T', icon: 'eye', blocks: [{ kind: 'rounds' }] }] };
+    write(data);
+    expect(reviews.get('s', 'a/b#1')!.commit).toBeNull();
+    write({ ...data, commit: 7 });
+    expect(reviews.get('s', 'a/b#1')!.commit).toBeNull();
   });
 
   const press = (id: string, fields: Partial<ReviewPress> = {}): ReviewPress => ({

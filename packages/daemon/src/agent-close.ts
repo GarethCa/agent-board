@@ -61,6 +61,8 @@ export interface AgentCloserDeps {
     get(sessionId: string): Agent | undefined;
     list(): Agent[];
     stop(sessionId: string, why: string): Promise<unknown>;
+    /** What a clean-up left of its worktree on disk, with `why` when deleting it would lose something. */
+    leftOf(sessionId: string): Promise<{ path: string; why?: string } | undefined>;
     delete(sessionId: string, why: string, force: boolean, keepWorktree?: boolean, keepBranch?: boolean): Promise<unknown>;
   };
   reviews: {
@@ -77,14 +79,14 @@ export interface AgentCloserDeps {
 export interface AgentCloser {
   /** Closes or deletes `sessionId` as `how` says, or refuses before any agent goes. What a `keep` close kept, else null. */
   closeAgent(sessionId: string, how: CloseHow): Promise<ClosedKept | null>;
-  /** What deleting `agent`'s worktree and branch would lose, by the one rule, or undefined: nothing, or it owns none. */
+  /** What deleting `agent`'s worktree and branch would lose, by the one rule, or undefined: nothing, or it has none. */
   unsaved(agent: Agent): Promise<string | undefined>;
 }
 
 export function createAgentCloser(deps: AgentCloserDeps): AgentCloser {
   const { agents, reviews, log } = deps;
   const unsavedOfAny = deps.unsaved ?? unsavedOf;
-  const unsaved = async (agent: Agent) => (agent.ownsWorktree ? unsavedOfAny(agent) : undefined);
+  const unsaved = async (agent: Agent) => (agent.ownsWorktree ? unsavedOfAny(agent) : (await agents.leftOf(agent.sessionId))?.why);
   /** Whether `how` lets unsaved work refuse it: a worktree kept loses nothing. */
   const refuses = (how: CloseHow) => how.unsaved === 'refuse' && how.keep?.worktree !== true;
 
@@ -112,8 +114,9 @@ export function createAgentCloser(deps: AgentCloserDeps): AgentCloser {
       const reason = await unsaved(agents.get(sessionId) ?? agent);
       if (reason !== undefined) {
         keep = { worktree: true, branch: true };
-        log(`kept ${agent.name}'s worktree ${agent.worktree} and branch ${agent.ownedBranch} at its close: ${reason}`);
-        kept = { worktree: agent.worktree, branch: agent.ownedBranch, why: reason };
+        const worktree = (agent.ownsWorktree ? undefined : (await agents.leftOf(sessionId))?.path) ?? agent.worktree;
+        log(`kept ${agent.name}'s worktree ${worktree} and branch ${agent.ownedBranch} at its close: ${reason}`);
+        kept = { worktree, branch: agent.ownedBranch, why: reason };
       }
     }
     // A delete looks once more just before the kill: helpers and reviewers went since its first look.

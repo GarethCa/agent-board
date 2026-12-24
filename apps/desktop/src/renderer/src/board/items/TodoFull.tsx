@@ -59,6 +59,7 @@ const BOARD_KEYS: FullScreenKey[] = [
   { keys: '⌥←→', label: 'to the next lane' },
   { keys: '⌥↑⌥↓', label: 'reorder' },
   { keys: 'N', label: 'add' },
+  { keys: '⇧⌫', label: 'clear ticked' },
   { keys: '/', label: 'search' },
   { keys: 'V', label: 'list or board' },
   { keys: 'esc', label: 'back to the board' },

@@ -69,3 +69,5 @@ export const LOOKED_AT = {
   preventScrolling: false,
   panActivationKeyCode: null,
 } as const;
+/** A section presented: Esc ends that first. */
+export const LOOKED_AT_PRESENTED = { ...LOOKED_AT, 'data-own-escape': '' } as const;

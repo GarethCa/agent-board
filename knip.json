@@ -19,6 +19,8 @@
         "src/main/daemon.ts!",
         "src/preload/index.ts!",
         "src/renderer/src/main.tsx!",
+        "src/renderer/src/mermaid-page/page.ts!",
+        "src/renderer/src/mermaid-page/no-elk.ts!",
         "e2e/**/*.spec.ts",
         "src/renderer/src/ui/index.ts!",
         "electron.vite.config.ts"

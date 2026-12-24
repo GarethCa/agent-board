@@ -3,8 +3,8 @@
 import type { IntakeDeciderKind, IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeLoose, IntakeNode, IntakeOutcomeKind, IntakePlace, IntakeSource, IntakeSourceKind } from '@agent-board/daemon/protocol';
 import { answersOf, quickAgentAnswers } from './flow-board-words';
 
-/** What the toolbar adds to a flow. */
-export type AddKind = 'source' | 'rule' | 'quickAgent' | 'router' | 'limit' | Exclude<IntakeOutcomeKind, 'huddle'>;
+/** What the toolbar adds to a flow: not a huddle or a message, which come with a flow's starter or draft. */
+export type AddKind = 'source' | 'rule' | 'quickAgent' | 'router' | 'limit' | Exclude<IntakeOutcomeKind, 'huddle' | 'message'>;
 
 /** Each kind the toolbar adds, by its name there; a new step is called that too. */
 export const ADD_NAMES: Record<AddKind, string> = {
@@ -15,7 +15,7 @@ export const ADD_NAMES: Record<AddKind, string> = {
   limit: 'Limit',
   queue: 'Queue',
   agent: 'Agent',
-  hold: 'Your OK',
+  hold: 'Your approval',
   drop: 'Drop',
 };
 

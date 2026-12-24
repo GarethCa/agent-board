@@ -133,6 +133,8 @@ function leadBrief(prefab: CrewPrefab): string {
 }
 
 export interface PrefabLibrary {
+  /** Every prefab that can be read: the built-ins, then those saved. */
+  list(): LibraryPrefab[];
   handlers<Context extends BoardConnection>(options: PrefabLibraryOptions<Context>): RpcHandlers<PrefabMethods, Context>;
 }
 
@@ -167,7 +169,10 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
     return read;
   };
 
+  const readable = (rows: ReturnType<typeof readRow>[]) => [...BUILT_IN_PREFABS.map(builtIn), ...rows.filter((row): row is LibraryPrefab => !('reason' in row))];
+
   return {
+    list: () => readable((selectAll.all() as unknown as PrefabRow[]).map(readRow)),
     handlers<Context extends BoardConnection>({ access, harnessModels, spawn, startCrew, crewQueue }: PrefabLibraryOptions<Context>): RpcHandlers<PrefabMethods, Context> {
       const logged = (name: string) => ({ id: `prefab:${name}`, name });
       /** The prefab `name`, else why not. */
@@ -181,7 +186,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
           access.caller('orchestrator.prefabs', paramsObject(params), connection);
           const rows = (selectAll.all() as unknown as PrefabRow[]).map(readRow);
           return {
-            prefabs: [...BUILT_IN_PREFABS.map(builtIn), ...rows.filter((row): row is LibraryPrefab => !('reason' in row))],
+            prefabs: readable(rows),
             unreadable: rows.filter((row): row is { name: string; reason: string } => 'reason' in row),
           };
         },

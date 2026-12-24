@@ -6,9 +6,10 @@ import { holdAgentMessages } from './chat-filter';
 import { ChatControls, type ChatControlsProps } from './ChatControls';
 import { ChatViewMenu } from './ChatViewButton';
 import { CHAT_STYLES } from './chat-style';
+import type { WidthPlace } from './chat-width';
 
 const render = (props: Partial<ChatControlsProps> = {}) =>
-  renderToStaticMarkup(createElement(TooltipProvider, null, createElement(ChatControls, { sessionId: 'a', runs: 'auto', runsShow: 'always', onRuns: () => {}, ...props })));
+  renderToStaticMarkup(createElement(TooltipProvider, null, createElement(ChatControls, { sessionId: 'a', widthPlace: 'fullScreen', runs: 'auto', runsShow: 'always', onRuns: () => {}, ...props })));
 
 describe('ChatControls', () => {
   it('has one button for every call, which closes them once it has opened them', () => {
@@ -30,7 +31,7 @@ describe('ChatControls', () => {
   });
 });
 
-const menu = (captain = false, rail = false) => renderToStaticMarkup(createElement(ChatViewMenu, { sessionId: 'a', captain, rail }));
+const menu = (captain = false, rail = false, widthPlace: WidthPlace = 'fullScreen') => renderToStaticMarkup(createElement(ChatViewMenu, { sessionId: 'a', widthPlace, captain, rail }));
 
 describe('the View menu', () => {
   it('offers every look, the one in use picked, and the chat’s colours', () => {
@@ -39,6 +40,13 @@ describe('the View menu', () => {
     expect(html).toMatch(/checked=""[^>]*\/><svg.*?<\/svg><svg[^>]*chat-view-look-mark.*?<\/svg>Column/);
     expect(html.match(/chat-view-look-mark/g)).toHaveLength(1);
     expect(html).toContain('aria-label="Chat colours"');
+  });
+
+  it('has one width slider, named for where its chat is', () => {
+    expect(menu(false, false, 'board')).toContain('Width on the board');
+    expect(menu(false, false, 'board')).not.toContain('Width in full screen');
+    expect(menu()).toContain('Width in full screen');
+    expect(menu()).not.toContain('Width on the board');
   });
 
   it('has colours but no looks over the Timeline rail, which is drawn one way', () => {

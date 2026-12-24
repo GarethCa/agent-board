@@ -12,10 +12,14 @@ import { HandoffsContext } from './flow-edges';
 import { helperIcon, huddleHead, huddleAsk, namedAsIssue, type HuddleButton, type HuddleAsk } from './huddle';
 import { OneButton as HuddleOneButton } from './huddle-parts';
 import { useHuddleWhiteboards, WhiteboardChip } from '../whiteboard/whiteboards';
-import { badgeLine, GLANCE_FOLD_RANK } from './tile-footer';
+import { SimulatorOnBoardChip } from './items/SimulatorOnBoardChip';
+import { useSimulatorsOnBoard, type SimulatorOnBoard } from './items/simulators-on-board';
+import { badgeLine, GLANCE_FOLD_RANK, isStarting } from './tile-footer';
 import { useFooterFold } from './use-footer-fold';
 import { useHuddleTileMenu } from './use-huddle-chat-menu';
 import { JobTicket, useHeldJobs } from './items/taken-jobs';
+import { useFlowOrigin } from '../flowboard/flow-links';
+import { FlowOriginChip } from '../flowboard/FlowLinkChips';
 import { useJobDropOver } from './items/queue-board';
 import { useBoardCommands } from './commands';
 import { useAgentTileMenu } from './agent-tile-menu';
@@ -24,7 +28,8 @@ import { calmTimes, QUIET_TILE, tileProgress, type TileTimes } from './tile-show
 import { ReviewerMark } from './ReviewerMark';
 import { poseOfStatus } from './tile-pose';
 import { PullRequestChip } from './PullRequestChip';
-import { PlusChip } from './PlusChip';
+import { ReviewVerdictChip, useTileReview, type TileReview } from './ReviewVerdictChip';
+import { PlusChip, type PlusItem } from './PlusChip';
 import { SubagentPerch } from './SubagentPerch';
 import { ClickOpensContext, TileActionsContext, type TileActions, type TileData } from './tile';
 import { agentTileTip, answerHuddle } from './click-opens';
@@ -91,8 +96,10 @@ export interface SimpleTileParts<F extends SimpleFace> {
   times: TileTimes | undefined;
   /** Its repo, when it works outside every zone of it. */
   repo: ReactNode;
-  /** Its issue and its pull request (the open one, else the latest), each a chip that opens it. */
+  /** Its issue, its review's verdict and its pull request (the open one, else the latest), each a chip that opens it. */
   tags: ReactNode;
+  /** Its review's verdict alone, for Calm, which gives it a line of its own above its foot. */
+  verdict: ReactNode;
   /** For the element that holds its line, so the line takes the room left and no more. */
   fitted: ReturnType<typeof useFittedLines>;
   /** Its crew's flags and the jobs it holds. */
@@ -100,10 +107,10 @@ export interface SimpleTileParts<F extends SimpleFace> {
   /** Whether it is handing work on along an edge now. */
   sending: boolean;
   /**
-   * For the element that holds its state, chips and age, on a huddle's Porthole or Shelf tile: when they don't fit, its issue and
-   * pull request chips fold, so the row stays inside the card. Undefined on any other tile.
+   * For the element that holds its state, chips and age: when they don't fit, a huddle's issue and pull request chips fold,
+   * and any tile's fold round a review's verdict, so the row stays inside the card.
    */
-  band: RefCallback<HTMLElement> | undefined;
+  band: RefCallback<HTMLElement>;
 }
 
 /** Each design's own class names: its root's, and the prefix its repo, crew flags and more-jobs count take. */
@@ -139,7 +146,7 @@ export function SimpleTileFrame<F extends SimpleFace>({
 }) {
   const shows = useNeedsYouShows();
   const tileActions = useContext(TileActionsContext);
-  const { expand, rename, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered } = tileActions;
+  const { expand, rename, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered, openReviewPage } = tileActions;
   const clickOpens = useContext(ClickOpensContext);
   const dropOver = dropOverValue.use();
   const jobDrop = useJobDropOver() === agent.sessionId;
@@ -151,6 +158,7 @@ export function SimpleTileFrame<F extends SimpleFace>({
   const huddle = useHuddleTileMenu(id, agent, helpers, menu.entries, huddleHead(agent).id ?? agent.name, selected);
   const fitted = useFittedLines();
   const held = useHeldJobs(agent.sessionId);
+  const origin = useFlowOrigin(agent.sessionId);
   const commands = useBoardCommands();
   // A huddle's chat speaks for a helper it holds that needs the user, as the helper has no tile: its state, who asks and
   // what, and its action, which answers the helper.
@@ -219,15 +227,19 @@ export function SimpleTileFrame<F extends SimpleFace>({
       <HuddleAskButton nodeId={id} chat={agent} own={own} button={own.button} actions={tileActions} className={`${classes.part}-action`} />
     ) : null;
   const pr = shownPullRequest(agent);
+  const review = useTileReview(agent, helpers);
   // A huddle's Porthole or Shelf band folds its chips when they don't fit. Calm's foot wraps instead.
   const folds = helpers !== undefined && design !== 'calm';
+  // Any agent's folds its issue and pull request round a review's verdict, which stays.
+  const yields = review !== undefined && design !== 'calm';
   // Its name is its ticket: a Porthole or Shelf foot leaves the ticket out, as it would say it again.
   const named = agent.issue !== null && namedAsIssue(shown, agent.issue);
   // Selected, its action shows in the corner at its whole width, and the band folds again round it.
   const actionShown = selected && action !== null;
   const whiteboards = useHuddleWhiteboards(helpers === undefined ? undefined : agent.sessionId);
+  const simulatorsOut = useSimulatorsOnBoard(agent.sessionId);
   const band = useFooterFold({
-    key: JSON.stringify([face.word, times?.text, action !== null, actionShown, named, agent.issue?.id, pr?.number, pr?.state, pr?.checks, helpers?.map((each) => `${each.sessionId} ${helperIcon(each, shows).state}`), whiteboards.map((each) => each.title)]),
+    key: JSON.stringify([face.word, times?.text, action !== null, actionShown, named, agent.issue?.id, pr?.number, pr?.state, pr?.checks, review?.face, helpers?.map((each) => `${each.sessionId} ${helperIcon(each, shows).state}`), whiteboards.map((each) => each.title), simulatorsOut.length]),
     badges: 0,
     ranking: [],
     plusShown: false,
@@ -268,8 +280,10 @@ export function SimpleTileFrame<F extends SimpleFace>({
       ) : null,
     action,
     times,
-    tags: <SimpleTileTags agent={agent} whiteboards={whiteboards} pr={pr} folds={folds} named={named} />,
-    band: folds ? band.ref : undefined,
+    tags: <SimpleTileTags agent={agent} whiteboards={whiteboards} simulatorsOut={simulatorsOut} pr={pr} review={review} folds={folds} yields={yields} folded={band.folded} named={named} />,
+    verdict: review !== undefined && <ReviewVerdictChip face={review.face} open={() => openReviewPage(review.author, review.page)} />,
+    // On every tile, so what folded round a review's verdict shows again when it goes.
+    band: band.ref,
     fitted,
     repo: repo !== undefined && (
       // Outside every zone of its repo, the tile says which repo it works in.
@@ -290,6 +304,7 @@ export function SimpleTileFrame<F extends SimpleFace>({
             ⚑ {crewFlags}
           </span>
         )}
+        {origin !== undefined && !isStarting(agent) && <FlowOriginChip origin={origin} wholeOnly={design !== 'calm'} />}
         {held[0] !== undefined && <JobTicket taken={held[0]} onOpen={commands.showItem} />}
         {held.length > 1 && (
           <span className={`${classes.part}-more`} title={held.slice(1).map((taken) => `Its job from “${taken.queueTitle}”: ${taken.job.text}`).join('\n')}>
@@ -352,14 +367,16 @@ function shownPullRequest(agent: Agent): PullRequest | undefined {
 }
 
 /**
- * Its issue, whiteboard and pull request chips; on a huddle's Porthole or Shelf tile (`folds`) they fold, in `GLANCE_FOLD_RANK`'s
- * order, when its band is full. A tile named as its issue (`named`) has no issue chip. The issue folds quietly, and so do
- * the whiteboards (its pop-up's tabs); a folded pull request leaves a "+1"
- * that lists and opens it.
+ * Its issue, whiteboard, simulator, verdict and pull request chips; on a huddle's Porthole or Shelf tile (`folds`) and on any with a review
+ * (`yields`), they fold round its verdict, in `GLANCE_FOLD_RANK`'s order, when its band is full. A tile named as its issue (`named`) has no issue chip. The issue folds
+ * quietly, and so do the whiteboards (its pop-up's tabs); the simulator, an icon, stays, as nothing else would say it is out; a pull request folded leaves a "+N" that lists and opens it, which gives way too before the verdict's word would be cut.
  */
-function SimpleTileTags({ agent, whiteboards, pr, folds, named }: { agent: Agent; whiteboards: readonly Whiteboard[]; pr: PullRequest | undefined; folds: boolean; named: boolean }) {
-  const { openLink, openPullRequest, openWhiteboard } = useContext(TileActionsContext);
+function SimpleTileTags({ agent, whiteboards, simulatorsOut, pr, review, folds, yields, folded, named }: { agent: Agent; whiteboards: readonly Whiteboard[]; simulatorsOut: readonly SimulatorOnBoard[]; pr: PullRequest | undefined; review: TileReview | undefined; folds: boolean; yields: boolean; folded: number; named: boolean }) {
+  const { openLink, openPullRequest, openReviewPage, openWhiteboard, showItem } = useContext(TileActionsContext);
   const { issue } = agent;
+  // What its "+N" can hold: the issue and the whiteboards fold before it, quietly.
+  const listed: PlusItem[] = pr === undefined ? [] : [{ line: badgeLine({ kind: 'pr', pr }, 0), open: () => openPullRequest(agent, pr) }];
+  const quiet = (issue !== null && !named ? 1 : 0) + (whiteboards.length > 0 ? 1 : 0);
   return (
     <>
       {issue !== null && !named && (
@@ -368,7 +385,7 @@ function SimpleTileTags({ agent, whiteboards, pr, folds, named }: { agent: Agent
           mono
           className="glance-tile-ticket nodrag"
           data-testid="tile-issue"
-          data-fold-rank={folds ? GLANCE_FOLD_RANK.issue : undefined}
+          data-fold-rank={folds || yields ? GLANCE_FOLD_RANK.issue : undefined}
           title={`${issue.title}\nOpen ${issue.id} in ${TRACKER_PROVIDERS[issue.provider].name}`}
           onClick={() => openLink(issue.url)}
           onDoubleClick={stopPropagation}
@@ -377,8 +394,10 @@ function SimpleTileTags({ agent, whiteboards, pr, folds, named }: { agent: Agent
         </Chip>
       )}
       {whiteboards.length > 0 && <WhiteboardChip list={whiteboards} open={(id) => openWhiteboard(agent, id)} foldRank={folds ? GLANCE_FOLD_RANK.whiteboards : undefined} compact={folds} />}
-      {pr !== undefined && <PullRequestChip pr={pr} open={() => openPullRequest(agent, pr)} foldRank={folds ? GLANCE_FOLD_RANK.pr : undefined} />}
-      {pr !== undefined && folds && <PlusChip items={[{ line: badgeLine({ kind: 'pr', pr }, 0), open: () => openPullRequest(agent, pr) }]} name={agent.name} />}
+      <SimulatorOnBoardChip list={simulatorsOut} show={showItem} compact={folds} />
+      {review !== undefined && <ReviewVerdictChip face={review.face} open={() => openReviewPage(review.author, review.page)} detailFolds />}
+      {pr !== undefined && <PullRequestChip pr={pr} open={() => openPullRequest(agent, pr)} foldRank={folds || yields ? GLANCE_FOLD_RANK.pr : undefined} />}
+      {listed.length > 0 && (folds || yields) && <PlusChip items={listed.slice(0, Math.max(1, folded - quiet))} name={agent.name} folds={yields} />}
     </>
   );
 }

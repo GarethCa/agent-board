@@ -23,7 +23,7 @@ for (const design of ['classic', 'simplified'] as const) {
         });
         const gallery = window.getByTestId('review-blocks-gallery');
         await expect(gallery).toBeVisible();
-        await expect(gallery.locator('.review-block')).toHaveCount(7);
+        await expect(gallery.locator('.review-block')).toHaveCount(8);
         if (design === 'classic') await pinFonts(window);
         else await window.evaluate(() => document.fonts.ready);
         await ignorePointer(window);

@@ -101,6 +101,8 @@ interface ListCardIconViewProps {
   count: number;
   /** A line under the name in place of the scope chip: what an agent just did, or what an empty one asks for. */
   sub?: string;
+  /** What stands in the scope chip's place, when there is no such line. */
+  foot?: ReactNode;
   /** What an empty one's line says. */
   empty: string;
   pulse?: boolean;
@@ -118,7 +120,7 @@ interface ListCardIconViewProps {
  * drags the card, face and all, as the face is most of what is drawn (React Flow eats the click that ends a drag, so the
  * peek stays shut).
  */
-export function ListCardIconView({ glyph, title, scope, zoneColor, count, sub, empty, pulse, tab, testId, onOpen, onFull, children }: ListCardIconViewProps) {
+export function ListCardIconView({ glyph, title, scope, zoneColor, count, sub, foot, empty, pulse, tab, testId, onOpen, onFull, children }: ListCardIconViewProps) {
   return (
     <div
       className="listcard listcard-icon"
@@ -131,7 +133,7 @@ export function ListCardIconView({ glyph, title, scope, zoneColor, count, sub, e
         <ListCardFace glyph={glyph} count={count} big pulse={pulse} tab={tab} />
       </button>
       <b className="listcard-icon-name" title={title}>{title}</b>
-      {sub !== undefined || count === 0 ? <span className="listcard-icon-sub" title={sub ?? empty}>{sub ?? empty}</span> : <ScopeChip scope={scope} zoneColor={zoneColor} />}
+      {sub !== undefined || count === 0 ? <span className="listcard-icon-sub" title={sub ?? empty}>{sub ?? empty}</span> : (foot ?? <ScopeChip scope={scope} zoneColor={zoneColor} />)}
     </div>
   );
 }

@@ -14,7 +14,7 @@ const GRAPH: IntakeGraph = {
     { id: 'gate', kind: 'limit', name: 'All agents', config: { atATime: 1, freesWhen: 'finished' }, next: 'sort' },
     { id: 'sort', kind: 'quickAgent', name: 'Bug?', config: {}, next: { bug: 'huddle', other: 'hold' } },
     { id: 'huddle', kind: 'outcome', name: 'Start a huddle', outcome: 'huddle', config: {} },
-    { id: 'hold', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+    { id: 'hold', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
   ],
 };
 const MINUTE = 60_000;
@@ -100,7 +100,7 @@ describe('a flow live', () => {
       { itemId: running, title: 'Login fails', place: 'running', nodeId: 'huddle', why: null, since: null },
       { itemId: atLimit, title: 'Crash', place: 'waiting', nodeId: 'gate', why: 'waiting for a slot at All agents', since: '2026-11-29T09:00:00.000Z' },
       { itemId: turn, title: 'Later', place: 'waiting', nodeId: null, why: 'waiting its turn', since: '2026-11-29T09:00:00.000Z' },
-      { itemId: held, title: 'Typo', place: 'held', nodeId: null, why: 'not a bug', since: '2026-11-29T09:00:00.000Z' },
+      { itemId: held, title: 'Typo', place: 'held', nodeId: null, why: 'not a bug', since: '2026-11-29T09:00:00.000Z', way: { does: 'on', from: 'sort', answer: 'bug', to: 'huddle', version: 1 } },
     ]);
     expect(live().heldCount).toBe(1);
   });

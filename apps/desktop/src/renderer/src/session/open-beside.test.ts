@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { paneOfSurface, singlePane, windowPanes, type Surface, type WindowLayout } from '@agent-board/daemon/window-layout';
-import { placeBeside, placeBesideOf, sideOf, splitSurfaces } from './open-beside';
+import { placeBeside, placeBesideOf, sideOf, splitBeside, splitSurfaces } from './open-beside';
 
 const own: Surface = { kind: 'own' };
 const pr: Surface = { kind: 'pr', repo: 'acme/app', number: 7 };
@@ -62,6 +62,43 @@ describe('opening a tab beside another', () => {
     const next = placeBesideOf(layout, review, pr, 'p', ids(), () => 0.5);
     expect(windowPanes(next).map((pane) => pane.tabs)).toEqual([[own], [review], [pr]]);
     expect(paneOfSurface(next, 'pr:acme/app#7')?.active).toBe('pr:acme/app#7');
+  });
+});
+
+describe('opening a tab beside another in a narrow window', () => {
+  it('stacks the tab below the other', () => {
+    const layout: WindowLayout = { ...singlePane([own]), id: 'p' };
+    const next = placeBesideOf(layout, review, pr, 'p', ids(), () => 0.5, 'bottom');
+    expect(next).toMatchObject({ type: 'split', direction: 'vertical', ratio: 0.5, first: { tabs: [own, review], active: 'review:a' }, second: { tabs: [pr] } });
+  });
+
+  it("keeps the two panes there are when the pull request's holds the focus: the review joins the other", () => {
+    const layout: WindowLayout = { type: 'split', id: 's', direction: 'horizontal', ratio: 0.5, first: { type: 'pane', id: 'a', tabs: [own], active: 'own' }, second: { type: 'pane', id: 'b', tabs: [pr], active: 'pr:acme/app#7' } };
+    const next = placeBesideOf(layout, review, pr, 'b', ids(), () => 0.5);
+    expect(windowPanes(next).map((pane) => [pane.tabs, pane.active])).toEqual([
+      [[own, review], 'review:a'],
+      [[pr], 'pr:acme/app#7'],
+    ]);
+  });
+});
+
+// At 13px, a pane under 624 px has no room for two sides of 40 columns.
+describe('how a pane is split for a tab beside it', () => {
+  const simulator: Surface = { kind: 'simulator', udid: 'phone' };
+
+  it('puts a simulator to its right however narrow the pane, where another tab goes below', () => {
+    expect(splitBeside(simulator, 560, 13).edge).toBe('right');
+    expect(splitBeside(pr, 560, 13).edge).toBe('bottom');
+    expect(splitBeside(pr, 900, 13).edge).toBe('right');
+  });
+
+  it('rests the divider at 120 columns of terminal on a wide screen, and halfway below or in a pane not drawn', () => {
+    const wide = splitBeside(pr, 2400, 13).ratioOf(own, pr);
+    expect(wide).toBeGreaterThan(0.3);
+    expect(wide).toBeLessThan(0.5);
+    expect(splitBeside(pr, 560, 13).ratioOf(own, pr)).toBe(0.5);
+    expect(splitBeside(pr, 0, 13)).toMatchObject({ edge: 'right' });
+    expect(splitBeside(pr, 0, 13).ratioOf(own, pr)).toBe(0.5);
   });
 });
 

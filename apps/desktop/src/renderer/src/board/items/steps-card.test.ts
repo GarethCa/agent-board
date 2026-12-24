@@ -75,5 +75,10 @@ describe('a choice question leads with its state dot, its kind after the text', 
       expect(ascending(order(todo, ['steps-full-place', 'steps-full-text', 'steps-kind', 'steps-full-state']))).toBe(true);
       expect(todo).not.toContain('steps-kind-trail');
     });
+
+    it("keeps React Flow's keys out of it, so an arrow there doesn't move the card behind it", () => {
+      const html = renderToStaticMarkup(createElement(StepsFull, { data, lookup: LOOKUP, actions: ACTIONS, onClose: () => {}, inline: true }));
+      expect(html).toMatch(/class="[^"]*\bsteps-full\b[^"]*\bnokey\b[^"]*" role="dialog"/);
+    });
   });
 });

@@ -16,9 +16,27 @@ export function surfaceDrag(surface: Surface, owner: WindowOwner, options: { alo
   return { kind: 'surface', surface, from: owner };
 }
 
-/** The surface a drag from `owner`'s own window moves among its panes, if it is one of its tabs: `surfaceOf` finds it by key. */
+/** What a simulator's tab in the window of the agent `sessionId` drags as. */
+export const simulatorDrag = (udid: string, sessionId: string): TabDrag => ({ kind: 'surface', surface: { kind: 'simulator', udid }, from: { kind: 'agent', id: sessionId } });
+
+/** Whether `drag` is a simulator's tab: it goes on the board or stays, and joins no window's tabs. */
+export const isSimulatorDrag = (drag: TabDrag | undefined): boolean => drag?.kind === 'surface' && drag.surface.kind === 'simulator';
+
+/**
+ * The simulator a tab let go on the board puts there, and the agent whose tab it was. Let go over a tile too, as its
+ * place is beside its huddle wherever that was; `overWindow`, over the pop-up or a window, the drag is given up.
+ */
+export function simulatorDrop(drag: TabDrag, overWindow: boolean): { udid: string; sessionId: string } | undefined {
+  if (overWindow || drag.kind !== 'surface' || drag.surface.kind !== 'simulator' || drag.from.kind !== 'agent') return undefined;
+  return { udid: drag.surface.udid, sessionId: drag.from.id };
+}
+
+/**
+ * The surface a drag from `owner`'s own window moves among its panes, if it is one of its tabs: `surfaceOf` finds it by
+ * key. Never a simulator's, which let go over its window stays as it was.
+ */
 export function draggedWithin(drag: TabDrag, owner: WindowOwner, surfaceOf: (key: string) => Surface | undefined): Surface | undefined {
-  if (!sameOwner(drag.from, owner)) return undefined;
+  if (!sameOwner(drag.from, owner) || isSimulatorDrag(drag)) return undefined;
   if (drag.kind === 'surface') return surfaceOf(surfaceKey(drag.surface));
   if (drag.kind === 'tab') return surfaceOf(drag.shellId === owner.id ? OWN_SURFACE : surfaceKey({ kind: 'shell', shellId: drag.shellId }));
   return undefined;
@@ -27,12 +45,12 @@ export function draggedWithin(drag: TabDrag, owner: WindowOwner, surfaceOf: (key
 /**
  * The move a tab from another window makes, dropped in `to`'s at `placement`: a pull request, web page or session
  * moves there, unless the window already `shows` it, or it is the session whose window it is. Undefined for anything
- * else: a window's own tab stays in it, and shells move by `dropMove`.
+ * else: a window's own tab stays in it, a simulator's is its huddle's alone, and shells move by `dropMove`.
  */
 export function surfaceMoveInto(drag: TabDrag, to: WindowOwner, shows: (key: string) => boolean, placement?: Placement): SurfaceMove | undefined {
   if (drag.kind !== 'surface' || sameOwner(drag.from, to)) return undefined;
   const { surface } = drag;
-  if (!isLooseSurface(surface)) return undefined;
+  if (!isLooseSurface(surface) || isSimulatorDrag(drag)) return undefined;
   if (surface.kind === 'session' && sameOwner(surface.target, to)) return undefined;
   if (shows(surfaceKey(surface))) return undefined;
   return { kind: 'surface', surface, from: drag.from, to: { owner: to, ...(placement === undefined ? {} : { placement }) } };

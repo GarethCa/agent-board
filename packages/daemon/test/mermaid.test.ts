@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { layOutDiagram, MAX_DIAGRAM_LINKS, MAX_MERMAID_LENGTH, parseMermaid, toMermaid, type Diagram } from '../src/mermaid.ts';
+import { layOutDiagram, MAX_DIAGRAM_LINKS, MAX_MERMAID_LENGTH, opensAsDiagram, parseMermaid, toMermaid, type Diagram } from '../src/mermaid.ts';
 import { FILL_SLOT_COLORS, MAX_TEXT_LENGTH, newShapeData, type ShapeData } from '../src/protocol.ts';
 
 /** The shapes of a diagram by id, as `id: kind "text"`. */
@@ -151,6 +151,37 @@ describe('parseMermaid: flowcharts', () => {
 
   it('reads a circle or cross end written against the next node', () => {
     expect(linksOf(parseMermaid('flowchart LR\n  C--oD\n  E--xF\n  G---oH\n  I==oJ'))).toEqual(['C → D none/dot', 'E → F none/arrow', 'G → H none/dot', 'I → J none/dot']);
+  });
+
+  it('says which crosses it draws as arrows, and which links to a node itself it leaves out', () => {
+    expect(parseMermaid('flowchart LR\n  A --x B\n  B --> B\n  B -->|again| B')?.skipped).toEqual(['the cross on A --x B', 'the link from B to itself']);
+    expect(parseMermaid('classDiagram\n  Node --> Node : next')?.skipped).toEqual(['the link from Node to itself']);
+  });
+
+  it('reads a link with an id, and passes over what is said of the link by it', () => {
+    const diagram = parseMermaid('flowchart LR\n  A e1@--> B\n  B e2@-- yes --> C[See]\n  e1@{ animate: true }');
+    expect(shapesOf(diagram)).toEqual(['A: rectangle "A"', 'B: rectangle "B"', 'C: rectangle "See"']);
+    expect(linksOf(diagram)).toEqual(['A → B none/arrow', 'B → C none/arrow "yes"']);
+    expect(diagram?.skipped).toEqual(['e1@{ animate: true }']);
+  });
+
+  it('reads past settings over several lines, a header with more on its line, and a label over two lines', () => {
+    expect(shapesOf(parseMermaid('%%{init: {\n  "theme": "dark"\n}}%%\nflowchart LR\n  A[Start] --> B'))).toEqual(['A: rectangle "Start"', 'B: rectangle "B"']);
+    expect(linksOf(parseMermaid('flowchart LR; A-->B; B-->C'))).toEqual(['A → B none/arrow', 'B → C none/arrow']);
+    const diagram = parseMermaid('flowchart LR\n  A["One\n  two"] --> B');
+    expect(shapesOf(diagram)).toEqual(['A: rectangle "One\\ntwo"', 'B: rectangle "B"']);
+    expect(diagram?.skipped).toEqual([]);
+  });
+
+  it('leaves a quote that never closes to its own line', () => {
+    expect(linksOf(parseMermaid('flowchart LR\n  A["One\n  B --> C'))).toEqual(['B → C none/arrow']);
+  });
+
+  it('reads bare nodes as a diagram only when told it is Mermaid', () => {
+    expect(parseMermaid('flowchart LR\n  A')).toBeUndefined();
+    expect(shapesOf(parseMermaid('flowchart LR\n  A', { known: true }))).toEqual(['A: rectangle "A"']);
+    expect(parseMermaid('sequenceDiagram\n  A->>B: Hello', { known: true })).toBeUndefined();
+    expect(['%% Mine\nflowchart-elk LR', 'classDiagram', 'sequenceDiagram\n  A->>B: Hello', ''].map(opensAsDiagram)).toEqual([true, true, false, false]);
   });
 
   it('reads a link’s label, between pipes or in the line', () => {

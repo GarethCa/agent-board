@@ -331,6 +331,10 @@ export interface Zone {
    * agent-board. On by default. Every session gets the `agent-board` CLI and its env either way.
    */
   boardMcp: boolean;
+  /** The account (`Account.id`) its new Claude agents start on; changing it moves no agent already started. */
+  claudeAccount: string;
+  /** The account its new Codex agents start on, as `claudeAccount`. */
+  codexAccount: string;
   /**
    * The merge gate: the command that checks an agent's work before it is merged, such as `pnpm check:local`, run
    * in the agent's worktree only when the user asks; null for none. It runs through `sh -c` (`gateCommandArgv`), and may
@@ -419,12 +423,12 @@ export type ZoneSnapshot = Pick<
   Zone,
   'id' | 'name' | 'color' | 'fillOpacity' | 'x' | 'y' | 'width' | 'height' | 'codexBypassHookTrust' | 'boardMcp' | 'gateCommand' | 'tracker' | 'defaultRepo'
 > &
-  Partial<Pick<Zone, 'boardId' | 'repoRoot' | 'folder' | 'spacing' | 'groupFolder' | 'trustsFolder' | 'layoutMode' | 'layoutRule' | 'lanes' | 'sizedByHand'>>;
+  Partial<Pick<Zone, 'boardId' | 'repoRoot' | 'folder' | 'spacing' | 'groupFolder' | 'trustsFolder' | 'layoutMode' | 'layoutRule' | 'lanes' | 'sizedByHand' | 'claudeAccount' | 'codexAccount'>>;
 
 /** What `zone.restore` needs to make `zone` again: the fields of a `ZoneSnapshot`, and no others. */
 export function zoneSnapshot(zone: ZoneSnapshot): ZoneSnapshot {
-  const { id, boardId, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes, sizedByHand } = zone;
-  return { id, boardId, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes, sizedByHand };
+  const { id, boardId, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes, sizedByHand, claudeAccount, codexAccount } = zone;
+  return { id, boardId, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, repoRoot, folder, spacing, groupFolder, trustsFolder, layoutMode, layoutRule, lanes, sizedByHand, claudeAccount, codexAccount };
 }
 
 /**
@@ -600,6 +604,9 @@ export interface ZoneSettings {
   codexBypassHookTrust: boolean;
   trustsFolder: boolean;
   boardMcp: boolean;
+  /** An account in use, of its own CLI. */
+  claudeAccount: string;
+  codexAccount: string;
   gateCommand: string | null;
   spacing: ArrangeSpacing;
   /** Set kind by kind: a kind not given keeps what it had. */
@@ -698,12 +705,15 @@ export interface UsageWindow {
 /** A window of a harness's plan, named by its length: which windows there are is the plan's to say. */
 export interface HarnessUsageWindow extends UsageWindow {
   minutes: number;
+  /** ISO time its figure was read, when that is before the reading's `readAt`: the newer reading left this window out. */
+  readAt?: string;
 }
 
 /** The newest plan usage reading of one harness, its windows the shortest first. */
 export interface HarnessUsage {
   harness: Harness;
   windows: HarnessUsageWindow[];
+  /** When the newest reading was taken; a window it left out has its own, older `readAt`. */
   readAt: string;
   /** Whether it is too old, or one of its windows has reset since, to go by. */
   stale: boolean;
@@ -736,6 +746,8 @@ export interface UsageReading {
    * another has some, so a board of one harness shows just that one.
    */
   harnesses: HarnessUsage[];
+  /** Every harness with a reading, on a board or not: what usage pacing goes by (`usagePause`). */
+  latest: HarnessUsage[];
   fiveHour: UsageWindow | null;
   sevenDay: UsageWindow | null;
   /** When it was read; null with no reading yet. */
@@ -1984,6 +1996,49 @@ export interface ReviewRound {
   dismissedAt: string | null;
 }
 
+/** A `KeptReview` as its implementer's record has it (`Agent.reviewRounds`), without its text. */
+export interface KeptReviewRound {
+  round: number;
+  status: 'reviewing' | 'kept' | 'failed';
+  verdict: 'approve' | 'changes-requested' | null;
+  /** The commit it covers. */
+  head: string;
+  /** Its reviewer's name, still there or not. */
+  reviewer: string;
+  /** Why it `failed`. */
+  failedBecause: string | null;
+  /** Whether its reviewer ever started on it. */
+  started: boolean;
+  /** Whether a later review in its reviewer's place on the branch follows it. One that nothing follows still waits, unless it approves. */
+  followedUp: boolean;
+}
+
+/**
+ * A review a reviewer left of a branch, which the daemon keeps with the commit it covered, whatever becomes of the
+ * reviewer and its worktree (`keptReview.list`). Reviews of the same commit are one round.
+ */
+export interface KeptReview {
+  id: string;
+  repoRoot: string;
+  branch: string;
+  /** The branch's pull request, once one was seen. */
+  pullRequest: PullRequestRef | null;
+  round: number;
+  /** The commit it covered, or covers while it is under way. */
+  head: string;
+  status: 'reviewing' | 'kept' | 'failed';
+  /** What it says of the work; null while under way, and for one that doesn't say. */
+  verdict: 'approve' | 'changes-requested' | null;
+  /** The review, markdown, once it is `kept`. */
+  review: string | null;
+  /** Why it `failed`: it ended with no review. */
+  failedBecause: string | null;
+  /** Its reviewer: the session is null until that agent has started on it, and once it is removed. */
+  reviewer: { sessionId: string | null; name: string };
+  startedAt: string;
+  finishedAt: string | null;
+}
+
 /**
  * A change to an edge's rules, or its shape: only the fields given change. Changing its payload resets its path unless
  * one is given. A hand-off it holds is dropped when its payload changes or it is made manual; one it queued, when it is
@@ -2019,6 +2074,41 @@ export const CREW_USAGE_HOLD_RANGE = { min: 50, max: 100 } as const;
 
 /** The smallest and largest compact window Claude Code accepts for `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, in tokens. */
 export const COMPACT_WINDOW_RANGE = { min: 100_000, max: 1_000_000 } as const;
+
+/** The disk agents' worktrees take (`worktree.usage`). */
+export interface WorktreeUsage {
+  /** Whether folders are still being measured: ask again for the rest. */
+  measuring: boolean;
+  /** The agents' own worktrees on disk, and how many of them `bytes` counts so far. */
+  worktrees: number;
+  measured: number;
+  bytes: number;
+  /** Those whose pull request has merged, still there, whole or in part, largest first. */
+  kept: KeptWorktree[];
+  /** The last ones cleaned up, newest first, of agents still on the board. */
+  cleaned: CleanedWorktree[];
+}
+
+/** A worktree the daemon removed, its pull request merged. */
+export interface CleanedWorktree {
+  sessionId: string;
+  name: string;
+  /** When, as an ISO time. */
+  at: string;
+  /** The folder its handover and reviews were copied into, or null when it had none. */
+  keptIn: string | null;
+}
+
+/** A worktree still there though its pull request has merged. */
+export interface KeptWorktree {
+  sessionId: string;
+  name: string;
+  worktree: string;
+  /** Null when it couldn't be measured. */
+  bytes: number | null;
+  /** Why, in words that read on from "Kept: ". */
+  why: string;
+}
 
 /** The settings the daemon keeps and acts on. */
 export interface DaemonSettings {
@@ -2071,11 +2161,26 @@ export interface DaemonSettings {
    */
   placeDocTiles: boolean;
   /**
+   * Whether a simulator an agent boots, installs on or launches on gets a tile beside that agent by itself, saying who
+   * drove it last. On by default. Off, no agent's command puts one on the board or changes one there.
+   */
+  placeSimulatorTiles: boolean;
+  /**
    * Whether ⌘K finds an agent by what was said in its conversation: its messages, its replies and what its tools were
    * asked to do, read into a word index on this Mac (`search.db`). On by default. Off, nothing is read and the index is
    * emptied.
    */
   searchChats: boolean;
+  /**
+   * Whether the daemon removes an agent's worktree once its pull request has merged, its session has ended and nothing
+   * unsaved is in it. The tile and the branch stay (`Agent.cleanedUp`).
+   */
+  cleanUpWorktrees: boolean;
+  /**
+   * Whether a push to a pull request whose last review asked for changes starts the next review round: its reviewer
+   * woken, or a new one started. On by default; a huddle can turn its own off (`HuddleWatchSettings.nextRound`).
+   */
+  nextReviewRounds: boolean;
   /** The reasoning effort a new agent starts at when it is not asked for one; null (the default) for its harness's own. */
   defaultEffort: Effort | null;
   /**
@@ -2090,7 +2195,7 @@ export interface DaemonSettings {
   boardToolsOnly: string[];
   /**
    * The weekly usage window's used percent (as `agent-board usage` reads it) at which a crew fed by a queue or a clock
-   * starts no new run: a tick or a job waits until the reading drops. 90 by default, a whole number from 50 to 100.
+   * starts no new run, and a push no review round: a tick, a job or a push waits until the reading drops. 90 by default, a whole number from 50 to 100.
    */
   crewUsageHold: number;
   /** The model a new flow drafter runs on, started for Describe a flow… with no agent picked: Sonnet by default. */
@@ -2102,7 +2207,35 @@ export interface DaemonSettings {
    * agent's lead, as its own `needs_you` would, or to Needs you when it has none. The daemon never acts on the agent.
    */
   stuckWatch: StuckWatchSettings;
+  /**
+   * The usage levels past which queues, flows and review rounds start no new work until the window resets
+   * (`usagePause`): off by default. `crewUsageHold` holds review rounds as well, whatever these say. Running agents
+   * carry on. `settings.set` changes only the fields given; a board set to null goes by everyone's levels again.
+   */
+  usagePacing: UsagePacingSettings;
 }
+
+/** Used percent at which new work is held, for the 5-hour window and the week; null for no hold. */
+export interface UsageLevels {
+  fiveHour: number | null;
+  week: number | null;
+}
+
+/** Everyone's levels, and by board id those of boards with their own. */
+export interface UsagePacingSettings extends UsageLevels {
+  boards: Record<string, UsageLevels>;
+}
+
+/** What `settings.set` takes of `usagePacing`: the fields to change. */
+export interface UsagePacingChange extends Partial<UsageLevels> {
+  boards?: Record<string, Partial<UsageLevels> | null>;
+}
+
+/** What `settings.set` changes: the fields given. */
+export type SettingsChange = Partial<Omit<DaemonSettings, 'usagePacing'>> & { usagePacing?: UsagePacingChange };
+
+/** The lowest and highest used percent usage pacing may be set to. */
+export const USAGE_LEVEL_RANGE = { min: 10, max: 100 } as const;
 
 /** A stall the daemon watches for, after `minutes` of it, while `on`. */
 export interface TimedStuckWatch {
@@ -2235,6 +2368,21 @@ export type Harness = (typeof HARNESSES)[number];
 
 /** Each harness's name, as the app and the daemon's messages show it. */
 export const HARNESS_LABELS: Record<Harness, string> = { claude: 'Claude', codex: 'Codex' };
+
+/**
+ * An account agents run on (ADR-0036): a sign-in to one agent CLI. The first of each CLI is the one the user's terminal
+ * uses. Where an added one keeps its config stays in the daemon: nothing here says it.
+ */
+export interface Account {
+  id: string;
+  harness: Harness;
+  /** What the user calls it. */
+  name: string;
+  state: AccountState;
+}
+
+/** `removed` once the user has removed it: no project can be put on it, and the agents that started on it stay on it. */
+export type AccountState = 'active' | 'removed';
 
 /**
  * How hard an agent's model thinks before it answers: its reasoning effort, lowest first. Claude Code takes every
@@ -2417,17 +2565,22 @@ export function isWaitingOnYou(agent: Pick<Agent, 'state' | 'ask' | 'removeAsk' 
   return agent.state === 'needs-permission' || agent.permissions.length > 0 || waitsOnUser(agent) || asksToRemove(agent) || planPending(agent);
 }
 
+/** Whether a command the agent left in the background still runs: `on-command`, or beside a turn that failed or ended on a question. */
+export function runsCommand(agent: Pick<Agent, 'state' | 'commands'>): boolean {
+  return agent.state === 'on-command' || agent.commands.length > 0;
+}
+
 /**
  * Why the agent can't be paused (hibernated) now, or undefined if it can: only a live agent between turns, asking the
  * user nothing, pauses. The daemon checks its prompt too (the user typing there, a message never sent).
  */
-export function pauseRefusal(agent: Pick<Agent, 'endedAt' | 'state' | 'ask' | 'removeAsk' | 'plan' | 'permissions'>): string | undefined {
+export function pauseRefusal(agent: Pick<Agent, 'endedAt' | 'state' | 'ask' | 'removeAsk' | 'plan' | 'permissions' | 'commands'>): string | undefined {
   if (agent.state === 'hibernated') return 'it is already paused';
   if (agent.endedAt !== null) return 'it has ended';
   if (isWaitingOnYou(agent)) return 'it is waiting on you';
   if (agent.state === 'rate-limited') return 'it is rate-limited';
   // A pause would end the command with its session.
-  if (agent.state === 'on-command') return 'a command it left running still runs';
+  if (runsCommand(agent)) return 'a command it left running still runs';
   if (!PAUSABLE_STATES.has(agent.state)) return 'it is mid-turn: finish its turn first';
   return undefined;
 }
@@ -2595,6 +2748,24 @@ export const FIRST_PROMPT = 'Its first prompt';
 export const HUDDLE_WATCH_KINDS = ['reviews', 'approvals', 'merge', 'checks'] as const;
 export type HuddleWatchKind = (typeof HUDDLE_WATCH_KINDS)[number];
 
+/**
+ * The board events an agent can ask to be woken for (`board.subscribe`): a pull request of an agent in its zone or its
+ * crew approved, or its checks gone green; a review finished; the last gate run under way ending; and one of its crew
+ * finished, or stuck (a flag, or quiet). Nobody is subscribed until they ask.
+ */
+export const BOARD_EVENT_KINDS = ['pr-approved', 'pr-green', 'review-landed', 'test-slot-free', 'crew-done', 'crew-stuck'] as const;
+export type BoardEventKind = (typeof BOARD_EVENT_KINDS)[number];
+
+/** What each event kind is, in a few words, as the lists of them say. */
+export const BOARD_EVENT_WORDS: Record<BoardEventKind, string> = {
+  'pr-approved': 'a pull request in your zone or your crew is approved',
+  'pr-green': "a pull request in your zone or your crew has all its checks green",
+  'review-landed': 'a review in your zone or your crew is finished',
+  'test-slot-free': 'the last gate run under way ended',
+  'crew-done': 'one of your crew finished its work',
+  'crew-stuck': 'one of your crew needs you, or has gone quiet',
+};
+
 /** Where one watch's news goes: onto the huddle's tile, to its chat, or both. Both off is the watch off. */
 export interface HuddleWatchSwitch {
   tile: boolean;
@@ -2630,12 +2801,17 @@ export type HuddleWatchEvery = (typeof HUDDLE_WATCH_EVERY_MINUTES)[number];
 export const DEFAULT_HUDDLE_WATCH_EVERY: HuddleWatchEvery = 5;
 
 /** A huddle's watches: each kind's switches, and how often they read its pull request (and once after a push). */
-export type HuddleWatchSettings = Record<HuddleWatchKind, HuddleWatchSwitch> & { everyMinutes: HuddleWatchEvery };
+export type HuddleWatchSettings = Record<HuddleWatchKind, HuddleWatchSwitch> & {
+  everyMinutes: HuddleWatchEvery;
+  /** Whether a push after a review that asked for changes starts the next review round. On unless turned off. */
+  nextRound: boolean;
+};
 
 /** A change to a huddle's watches: the kinds named, as switches or a word, and how often; the rest stay as they are. */
 export interface HuddleWatchChange {
   watches?: Partial<Record<HuddleWatchKind, HuddleWatchSwitch | HuddleWatchMode>>;
   everyMinutes?: HuddleWatchEvery;
+  nextRound?: boolean;
 }
 
 /** One thing a watch saw change: a review, an approval, a merge, a conflict, checks failing or passing again. */
@@ -2701,6 +2877,8 @@ export interface Agent {
    */
   repoRoot: string;
   harness: Harness;
+  /** The account (`Account.id`) it started on, which it keeps while its tile exists. */
+  account: string;
   /** The model it was started with, or null for its harness's default. */
   model: string | null;
   /**
@@ -2856,10 +3034,12 @@ export interface Agent {
   /** The subagents it has spawned that are still running, or finished a moment ago; oldest first. */
   subagents: Subagent[];
   /**
-   * The commands it left running in the background that still run, longest-running first, while it is `on-command`;
-   * empty otherwise.
+   * The commands it left running in the background that still run, longest-running first, once its turn is over: while
+   * it is `on-command`, and beside the state of one whose turn failed, hit its limit or ended on a question. Empty mid-turn.
    */
   commands: BackgroundCommand[];
+  /** The shells a Claude agent left running, oldest first, while it works too; empty for Codex. They say nothing of its state. */
+  shells: AgentShell[];
   /**
    * What it last said to the user, the context for answering it: its final message from the turn it last finished
    * (`Stop`), or the message of a mid-turn request for input. Null before then, and from each new prompt until then.
@@ -2919,6 +3099,8 @@ export interface Agent {
    * in its own folder (`external.resume`): deleting it only takes it off the board.
    */
   ownsWorktree: boolean;
+  /** When the daemon removed its worktree, its pull request merged and nothing in it unsaved. Its branch stays. Absent otherwise. */
+  cleanedUp?: { at: string };
   /** Whether it is the Captain (ADR-0019): the one agent the user asks for work, at most one per board. */
   master: boolean;
   /**
@@ -2969,6 +3151,8 @@ export interface Agent {
   chatSwitch?: HuddleChatKind;
   /** A huddle's chat's watches on its pull request (`huddle.setWatches`); left out for every other agent. */
   watch?: HuddleWatch;
+  /** The reviews kept of its branch, by round (`keptReview.list` has their text); left out for a reviewer, and with none. */
+  reviewRounds?: KeptReviewRound[];
   /**
    * Where its tile sits on its huddle's own board (`agent.placeOnHuddle`): a helper's on its huddle's, a huddle chat's
    * on its own. Board coordinates on that board, apart from `position`, its place on the main board. Left out until it
@@ -3952,7 +4136,7 @@ export interface DocumentSummary {
   sessionId: string;
   /** The file, its real path: a link the agent named is shown as the file it leads to. */
   path: string;
-  /** As the agent named it; else the first heading (or an HTML page's title), else the file's name. */
+  /** As the agent named it; else, for a file in its worktree, the first heading (or an HTML page's title); else the file's name. */
   title: string;
   format: PlanFormat;
   /** 1 as it is first shown, then one more for each write seen, the agent's or the user's. */
@@ -4315,6 +4499,24 @@ export type QueueChange =
 export interface SimulatorItemData {
   udid: string;
   deviceName: string;
+  /** The agent that last booted, installed on or launched on the device, by the name it had then; null or unset for none. */
+  lastDriver?: SimulatorDriver | null;
+  /** Whether the board made this tile for the agent's simulator: it may show that agent's next one once this has shut down. */
+  byItself?: boolean | null;
+  /** The huddle whose pop-up this phone was pulled out of, by its chat and the name that had then: its tab there waits, dimmed, while this tile is on the board. Null or unset for none. */
+  huddle?: SimulatorHuddle | null;
+}
+
+/** The huddle a simulator tile came from, by its chat. */
+export interface SimulatorHuddle {
+  sessionId: string;
+  name: string;
+}
+
+/** An agent that drove a simulator. */
+export interface SimulatorDriver {
+  sessionId: string;
+  name: string;
 }
 
 /** A new simulator tile's size: its head, a phone's screen in its well, and its foot. */
@@ -4431,6 +4633,16 @@ export interface BackgroundCommand {
   startedAt: string;
 }
 
+/** A shell a Claude agent left running, known while the agent works too. Not what makes it `on-command`: see `commands`. */
+export interface AgentShell {
+  /** The tool call that started it, whose badge it is in the chat; null when the hook named none. */
+  toolUseId: string | null;
+  /** The command line, as the agent ran it. */
+  command: string;
+  /** When it started, or was moved to the background. */
+  startedAt: string;
+}
+
 /**
  * How a message the board typed at an agent's prompt reached it. From another agent: a `send`, an answer to its
  * message, flag or question (`reply`), or an edge's `hand-off`. From no agent: a `clock`'s run, an item an `intake`
@@ -4483,8 +4695,11 @@ export type ChatEntry = (
   | { kind: 'compacted' }
   /** `input` is the call's arguments, or the raw text of a tool that takes free text (Codex's `exec`). */
   | { kind: 'tool-call'; id: string; name: string; input: unknown }
-  /** `agentId` names the subagent a Claude Agent call ran, whose own transcript `agent.subagentTranscript` reads. */
-  | { kind: 'tool-result'; id: string; output: string; isError: boolean; agentId?: string }
+  /**
+   * `agentId` names the subagent a Claude Agent call ran, whose own transcript `agent.subagentTranscript` reads.
+   * `background` is there when the call left its shell running, by Claude's id for it.
+   */
+  | { kind: 'tool-result'; id: string; output: string; isError: boolean; agentId?: string; background?: { taskId: string } }
   /** A message between Codex agents: a task handed to a subagent (its text is encrypted, so empty) or its answer. */
   | { kind: 'subagent-message'; from: string; to: string; text: string }
   /**
@@ -4492,14 +4707,26 @@ export type ChatEntry = (
    * or stopped, the call whose result comes just before it.
    */
   | { kind: 'notice'; text: string; forToolUse?: true }
-  /** A background task's report reached the model, a prompt the user didn't type and the chat doesn't show: it can start a turn. */
-  | { kind: 'notified' }
+  /**
+   * A background task's report reached the model, a prompt the user didn't type and the chat doesn't show: it can start a
+   * turn, or come in the middle of one. `shell` is there when it says how a shell the agent left running ended.
+   */
+  | { kind: 'notified'; shell?: ShellEnd }
   /** The turn ended, after `ms`, from its prompt to its last reply, as Claude counts it. */
   | { kind: 'turn-ended'; ms: number }
 ) & {
   /** When the harness wrote it (ISO 8601), from its line of the transcript; missing from a line with no timestamp. */
   at?: string;
 };
+
+/** How a shell a Claude agent left running ended, as Claude's notice of it says. */
+export interface ShellEnd {
+  /** The tool call that started it. */
+  toolUseId: string;
+  outcome: 'finished' | 'failed' | 'stopped';
+  /** What its command exited with, when the notice says. */
+  exitCode?: number;
+}
 
 /**
  * What `agent.transcript` read: the entries from `since` on, at most the latest 200. `none` until the agent's harness
@@ -4522,6 +4749,12 @@ export interface TranscriptChunk {
    */
   notice?: string;
 }
+
+/**
+ * What `agent.shellOutput` read: a shell's last lines, as plain text, oldest first; `gone` once the harness has cleared
+ * its output file, `unreadable` when the daemon knows no file for the call, or won't open the one it names.
+ */
+export type ShellOutput = { status: 'ok'; lines: string[] } | { status: 'gone' } | { status: 'unreadable' };
 
 /** One message of an agent's conversation that a chat search matched: the words around the match, not the message. */
 export interface ChatSearchHit {
@@ -4941,6 +5174,12 @@ export interface ReviewPage {
   tabs: ReviewTab[];
   buttons: ReviewButton[];
   writtenAt: string;
+  /**
+   * The pull request's head commit as the page was written, in full, which the daemon reads with gh just after the
+   * write (a second `reviewPage.updated` brings it). Null until then, when gh couldn't say, and for a page written by a
+   * daemon that kept none.
+   */
+  commit: string | null;
   /** The user's presses of its buttons, oldest first, kept across its writes. */
   presses: ReviewPress[];
 }
@@ -4993,10 +5232,14 @@ export interface PressMessage {
   label: string;
 }
 
-/** What `reviewPage.press` takes: the agent's review page of `pr`, its button, the finding it is on, and a note. */
+/**
+ * What `reviewPage.press` takes: the agent's review page of `pr`, its button, the finding it is on, and a note. With
+ * `writtenAt`, the page's as the user read it, a press of a page written again since is refused.
+ */
 export interface ReviewPressParams {
   sessionId: string;
   pr: string;
+  writtenAt?: string;
   buttonId: string;
   findingId?: string;
   note?: string;
@@ -6316,7 +6559,8 @@ export interface CrewClash {
  * A recurring crew's runs: a crew whose prefab has a clock or a queue isn't stopped at its end, which ends a run.
  * `runs` counts the runs ended; `doneAt` is when the last one ended, null while the first goes on or a run is under way;
  * `nextRun` is its clock's next tick, null with no clock; `heldAt` the weekly usage percent it is held at, null when it
- * isn't held; `queue` the queue item it takes jobs from, null with none.
+ * isn't held; `queue` the queue item it takes jobs from, null with none; `queueHarness` the harness of the member those
+ * jobs go to, absent with no queue and from an older daemon.
  */
 export interface CrewFeeds {
   runs: number;
@@ -6324,6 +6568,7 @@ export interface CrewFeeds {
   nextRun: string | null;
   heldAt: number | null;
   queue: string | null;
+  queueHarness?: Harness;
 }
 
 /** A record of a crew worktree's uncommitted work: when, at what, and the files it held. */
@@ -6582,9 +6827,10 @@ export interface AfterRestart {
  * Where an intake flow's items come from. Each kind turns what comes in into an item (`IntakeItemInput`). The pull
  * request sources watch the board's agents' pull requests: `prChangesRequested` makes an item of each review that
  * requests changes on one the user opened, and `prNewPush` of each new push to one they reviewed; each item's
- * `fields.agent` names the agent.
+ * `fields.agent` names the agent. A `clock` makes one each time it fires, by its config: `cron`, `tz` (a zone's name, the
+ * machine's without) and `title`.
  */
-export const INTAKE_SOURCE_KINDS = ['webhook', 'github', 'linear', 'slack', 'incidentio', 'prChangesRequested', 'prNewPush'] as const;
+export const INTAKE_SOURCE_KINDS = ['webhook', 'github', 'linear', 'slack', 'incidentio', 'prChangesRequested', 'prNewPush', 'clock'] as const;
 export type IntakeSourceKind = (typeof INTAKE_SOURCE_KINDS)[number];
 
 /**
@@ -6607,9 +6853,18 @@ export type QuickAgentModel = FlowDrafterModel;
 export const QUICK_AGENT_DEFAULTS = { answers: ['yes', 'no', 'unsure'], model: 'haiku', maxCost: 0.02, timeoutSeconds: 60 } as const;
 export const QUICK_AGENT_CAPS = { maxCost: 1, minTimeoutSeconds: 1, timeoutSeconds: 60 } as const;
 
-/** How an item ends: a new huddle, a row on a queue, a message to an agent, a hold for the user's OK, or a drop. */
-export const INTAKE_OUTCOME_KINDS = ['huddle', 'queue', 'agent', 'hold', 'drop'] as const;
+/**
+ * How an item ends: a new huddle, a row on a queue, a message to an agent (`agent`: the one its step picked; `message`:
+ * the one behind the item's pull request, or a new one in its huddle), a hold for the user's OK, or a drop.
+ */
+export const INTAKE_OUTCOME_KINDS = ['huddle', 'queue', 'agent', 'message', 'hold', 'drop'] as const;
 export type IntakeOutcomeKind = (typeof INTAKE_OUTCOME_KINDS)[number];
+
+/** Whom a message outcome messages (`config.to`): the agent that wrote the item's pull request, or the one that reviewed it. */
+export const INTAKE_MESSAGE_TO = ['prAuthorAgent', 'prReviewerAgent'] as const;
+export type IntakeMessageTo = (typeof INTAKE_MESSAGE_TO)[number];
+/** What it does when that agent was removed (`config.ifGone`, `start` unless it says): starts one in its huddle, or holds the item. */
+export const INTAKE_MESSAGE_IF_GONE = ['start', 'hold'] as const;
 
 /** A source of a flow: where items come in, and the node each goes to first. Its config never holds a secret. */
 export interface IntakeSource {
@@ -6642,12 +6897,13 @@ export interface IntakeOutcomeNode {
    * What the outcome needs (the lane, the queue), as its kind reads it. A huddle or queue outcome's `zoneId` names the
    * zone it lands in, on any board, and `zoneName` what it was called, for when it is gone; an agent outcome's
    * `agentId` the session id of the agent it sends to, or `itemAgent: true` to send to the agent the item names
-   * (`fields.agent.sessionId`; only a pull request source's items name one). Saving checks each is there.
+   * (`fields.agent.sessionId`; only a pull request source's items name one); a message outcome's `to` whom it messages (`INTAKE_MESSAGE_TO`) and
+   * `ifGone` what it does when they are gone (`INTAKE_MESSAGE_IF_GONE`). Saving checks each is there.
    */
   config: Record<string, unknown>;
 }
 
-/** What frees a limit's slot: the agent finished its item (its pull request opened, or its queue job done), its huddle closed, or its turn ended. */
+/** What frees a limit's slot: the agent finished its item (its pull request opened, or its queue job done; for an agent it messaged, the turn that took the message ended), its huddle closed, or its turn ended. */
 export const INTAKE_LIMIT_FREES = ['finished', 'huddleClosed', 'turnEnded'] as const;
 export type IntakeLimitFrees = (typeof INTAKE_LIMIT_FREES)[number];
 
@@ -6678,6 +6934,12 @@ export interface IntakeLimitNode {
   config: IntakeLimitConfig;
   /** Its one line out: the id of the node an item goes to once let through. */
   next: string;
+}
+
+/** The crew prefab a huddle outcome starts: the one its step names, else the built-in huddle. */
+export function intakeHuddlePrefab({ config }: Pick<IntakeOutcomeNode, 'config'>): string {
+  const named = typeof config.prefab === 'string' ? config.prefab.trim() : '';
+  return named === '' ? 'Huddle' : named;
 }
 
 export type IntakeNode = IntakeDeciderNode | IntakeLimitNode | IntakeOutcomeNode;
@@ -6807,6 +7069,8 @@ export interface IntakeScriptChange {
   name: string;
   diff: string[];
   tried: IntakeScriptTry[];
+  /** How many of those items the script was never run on, as the replay's script runs were used up. None when there are none. */
+  untried?: number;
 }
 
 /** A change run on the flow's last items (at most `INTAKE_REPLAY_ITEMS`), now and changed: how many, and those that end elsewhere. */
@@ -6815,12 +7079,18 @@ export interface IntakeReplay {
   changed: IntakeReplayChange[];
   /**
    * How many items a replay could not tell about, left out of `changed`: a quick agent step had no answer from when
-   * the item came in (or none to the question it asks now) on one of the runs. None when there are none.
+   * the item came in (or none to the question it asks now) on one of the runs, or the replay's script runs were used
+   * up before one of its script steps. None when there are none.
    */
   unreplayed?: number;
+  /** Set when the replay used up its script runs, so some script steps were not run on some of the items. */
+  scriptsCutShort?: true;
   /** The script steps the change writes, each with its diff and its tries; none when it writes no script. */
   scripts?: IntakeScriptChange[];
-  /** Asked for one step (`intake.replay`'s `nodeId`): how many of the items each of its answers gets, as changed. */
+  /**
+   * Asked for one step (`intake.replay`'s `nodeId`): how many of the items each of its answers gets, as changed. Only
+   * that is worked out then: `changed` is empty whatever the change does, and there are no `scripts`.
+   */
   answers?: Record<string, number>;
 }
 
@@ -6893,11 +7163,18 @@ export interface IntakeItem extends IntakeItemSummary {
 /** One step of an item's trail: the node it passed, what it answered and why. */
 export interface IntakeTrailStep {
   seq: number;
-  /** The source or node the step was at; '' for a hold or a drop the flow made itself, when a step could not go on. */
+  /**
+   * The source or node the step was at; '' for a hold or a drop the flow made itself, when a step could not go on. For
+   * the user's own step, the one they let the item go on from.
+   */
   nodeId: string;
   name: string;
-  kind: 'source' | IntakeDeciderKind | 'limit' | 'outcome';
-  /** The decider's answer, or the outcome's kind; null for the source, a limit, and a step that failed. */
+  /** `user`: the user let a held item go on. */
+  kind: 'source' | IntakeDeciderKind | 'limit' | 'outcome' | 'user';
+  /**
+   * The decider's answer, or the outcome's kind; null for the source, a limit, and a step that failed. For the user's
+   * own, the line they let it along in place of the step's answer; null when it only went on again.
+   */
   answer: string | null;
   reason: string;
   at: string;
@@ -6934,6 +7211,11 @@ export interface IntakeMade {
   at: string;
 }
 
+/** Something a flow started, and the version of the flow its item ran on: null when it ran on none. */
+export interface IntakeOrigin extends IntakeMade {
+  version: number | null;
+}
+
 /** An item holding a limit's slot: through which agent or queue job, once its outcome gave one, and since when. */
 export interface IntakeLimitSlot {
   itemId: string;
@@ -6943,6 +7225,8 @@ export interface IntakeLimitSlot {
   /** The queue job it became; null for a huddle. */
   job: string | null;
   since: string;
+  /** Held by a messaged agent a restart cut off mid-turn: whom it waits on, and what frees it. Null for any other. */
+  cutOff: string | null;
 }
 
 /** A limit of a flow as it stands: the slots held, the items waiting for one (oldest first), and how many it let through lately. */
@@ -6979,7 +7263,22 @@ export interface IntakeLiveItem {
   why: string | null;
   /** Since when it waits or is held; null while it runs. */
   since: string | null;
+  /** Which way it goes when the user lets it, while it is held. */
+  way?: IntakeHeldWay;
+  /** The step whose destination is gone, while it is stuck there: only a save of the flow lets it go on, or the user drops it. */
+  goneAt?: string;
 }
+
+/**
+ * Which way a held item goes when the user lets it, on the flow as it stands at `version`. `again`: its flow held it
+ * itself, as a step failed or a huddle was held back, and it goes on again from step `from`. `on`: the check `from`
+ * sent it to Your OK, and it goes along that check's `answer` line to `to` instead, the only other that leads to
+ * neither a Your OK nor a Drop. `done`: there is no one way on, so the user marks it done (`intake.done`).
+ */
+export type IntakeHeldWay =
+  | { does: 'again'; from: string; version: number }
+  | { does: 'on'; from: string; answer: string; to: string; version: number }
+  | { does: 'done'; version: number };
 
 /**
  * Why a step or source is stuck: a limit full for longer than its stuck time (`limitFull`), an outcome whose destination
@@ -7463,7 +7762,10 @@ export interface DaemonMethods {
    * Fails with `invalidParams` for an unknown zone or a bad role.
    */
   'zone.resetRoleTemplate': { params: { id: string; role: string }; result: RoleTemplate };
-  /** Changes the zone's settings given. Fails with `invalidParams` for an unknown id, or none given. */
+  /**
+   * Changes the zone's settings given. Fails with `invalidParams` for an unknown id, or none given, and for an account
+   * that is unknown, removed or of the other CLI.
+   */
   'zone.configure': { params: { id: string } & Partial<ZoneSettings>; result: Zone };
   /**
    * Folds the zone to a chip while it is not needed: pauses (`agent.pause`) each agent of it that can be, and keeps what
@@ -7530,9 +7832,10 @@ export interface DaemonMethods {
    * reviewers. Fails with `AGENT_ERROR.unsavedWork` when the worktree of the agent or of a helper has uncommitted
    * changes (the board's own files under `.agent-board/` aside) or its branch has commits no other branch has, unless
    * `force`: before any agent goes, and once more just before the agent itself goes. With `keepWorktree` it leaves every
-   * worktree and branch as they are (and so never stops short for unsaved work).
+   * worktree and branch as they are (and so never stops short for unsaved work). Its huddle's whiteboards that are only
+   * its tabs go on the board, but for `dropWhiteboards`, by id, which are left in no place once the agent has gone.
    */
-  'agent.delete': { params: SessionRef & { force?: boolean; keepWorktree?: boolean }; result: null };
+  'agent.delete': { params: SessionRef & { force?: boolean; keepWorktree?: boolean; dropWhiteboards?: string[] }; result: null };
   /**
    * Sends `text` to the agent as the user's next message and submits it. One line is typed at its prompt; text of
    * several lines, or one line with `paste` (the composer sets it for a pasted image's path, as a dropped file is
@@ -7555,6 +7858,13 @@ export interface DaemonMethods {
    * when known, finds it faster). `none` for Codex, whose subagents talk in the agent's own transcript.
    */
   'agent.subagentTranscript': { params: SessionRef & { toolUseId: string; agentId?: string }; result: TranscriptChunk };
+  /**
+   * The last lines (20 at most) of the shell the Claude agent's call `toolUseId` left running, from the output file the
+   * agent's own transcript names for it. Read when a person asks to see them, and never logged, kept, or told in an event,
+   * as output can hold secrets. `unreadable` for Codex, whose transcript names no such file. Fails with `invalidParams` for an
+   * unknown agent.
+   */
+  'agent.shellOutput': { params: SessionRef & { toolUseId: string }; result: ShellOutput };
   /**
    * Interrupts the agent's turn, as Ctrl-C in its terminal would, and resolves with it `idle` at its prompt, its
    * permission prompts released. Fails with `invalidParams` for an unknown or ended agent, or one with no turn under
@@ -8146,6 +8456,8 @@ export interface DaemonMethods {
   'intake.trail': { params: { itemId: string }; result: { item: IntakeItem; steps: IntakeTrailStep[]; made: IntakeMade[] } };
   /** The flow and item that made a huddle, a message to an agent or a job, by its session id or job id; null for none. */
   'intake.origin': { params: { ref: string }; result: IntakeMade | null };
+  /** Every agent and job a flow started, while its item is kept: huddles, agents in place of removed ones, jobs. Never an agent it only messaged. */
+  'intake.origins': { params: undefined; result: { origins: IntakeOrigin[] } };
   /** Today's counts of a flow's items: those that came in since local midnight, by where they are now. */
   'intake.counts': { params: { flowId: string }; result: IntakeCounts };
   /**
@@ -8160,6 +8472,17 @@ export interface DaemonMethods {
    * does. Refused for an item not waiting at a limit, and on a paused flow. The user's alone.
    */
   'intake.sendNow': { params: { itemId: string }; result: null };
+  /**
+   * Lets a held item go on the way its `IntakeLiveItem.way` says, `again` or `on`: past what held it once, and held as
+   * any item is by what comes after. `heldAt` and `version` are the item's `since` and its way's `version` as the user
+   * saw them. Refused for an item not held or held again since, for a flow saved since or paused, and for one with no
+   * way on. The user's alone.
+   */
+  'intake.ok': { params: { itemId: string; heldAt: string; version: number }; result: IntakeItemSummary };
+  /** Marks a held item with no way on (`done`) dealt with: it ends, `routed`, and nothing starts. Refused as `intake.ok` is, but on a paused flow it goes. The user's alone. */
+  'intake.done': { params: { itemId: string; heldAt: string; version: number }; result: IntakeItemSummary };
+  /** Drops a held item, or one stuck as its destination is gone. Refused for any other. The user's alone. */
+  'intake.drop': { params: { itemId: string }; result: IntakeItemSummary };
   /** A flow's log, newest first: `limit` lines (50; 200 at most). */
   'intake.log': { params: { flowId: string; limit?: number }; result: { lines: IntakeLogLine[] } };
   /**
@@ -8181,7 +8504,8 @@ export interface DaemonMethods {
   /**
    * Drafts an intake flow for the user, from `graph` (checked whole, as `intake.save` checks one) with what the caller
    * assumed (each a line, or a line and the id it is about): a new draft on flow board `boardId` (without, the only flow
-   * board; a `zoneId` is refused, as `intake.list` refuses it), or, with `flowId`, a new version of that draft. Given a live flow's id, it proposes the change instead, replayed on the
+   * board; a `zoneId` is refused, as `intake.list` refuses it), or, with `flowId`, a new version of that draft, which only its drafter (or a session on
+   * the user's side) may change. Given a live flow's id, it proposes the change instead, replayed on the
    * flow's last items, for the user to apply. Nothing live changes. Any agent may call it, for itself.
    */
   'board.draftIntake': {
@@ -8191,8 +8515,8 @@ export interface DaemonMethods {
   };
   /**
    * Changes one step or source of a flow, by its id: `node` in its place (or added, with an id the flow lacks), or the
-   * one with `remove`'s id taken out. A draft takes it as its next version; a live flow gets it as a proposal, as
-   * `board.draftIntake` makes one. Any agent may call it, for itself.
+   * one with `remove`'s id taken out. A draft takes it as its next version, from its drafter only; a live flow
+   * gets it as a proposal, as `board.draftIntake` makes one. Any agent may call it, for itself.
    */
   'board.setIntake': {
     params: { token: string; flowId: string; node?: unknown; remove?: string; why?: string };
@@ -8205,8 +8529,8 @@ export interface DaemonMethods {
   'intake.testFire': { params: { flowId: string; version?: number; itemId?: string; sample?: IntakeItemInput; sourceId?: string }; result: IntakeTestFire };
   /**
    * Replays a change to a flow, `graph`, on the flow's last items, as a proposal is replayed: nothing is done or written,
-   * and a quick agent step answers as it did when each came in. With `nodeId`, how many of them each answer of that
-   * step gets on `graph`. The user's alone.
+   * and a quick agent step answers as it did when each came in. With `nodeId`, only how many of them each answer
+   * of that step gets on `graph`. A flow's replays run one at a time, this one next. The user's alone.
    */
   'intake.replay': { params: { flowId: string; graph: IntakeGraph; nodeId?: string }; result: IntakeReplay };
   /** Keeps a draft: it goes live, and its drafter closes if it was started only to draft it. The user's alone. */
@@ -8358,6 +8682,15 @@ export interface DaemonMethods {
    * (and no `run`), it drops its flag instead. Only a live agent, from its own session. Fails as `board.setStatus` does.
    */
   'board.needsYou': { params: { token: string; reason?: string; via?: string; run?: string; clear?: boolean }; result: Agent };
+  /**
+   * Subscribes the agent holding `token` to `kinds` of board event, on top of those it has: as each fires, the daemon
+   * wakes it with a message (ADR-0039). Resolves with every kind it is subscribed to now; without `kinds`, only that.
+   * Only a live agent, from its own session. Fails with `invalidParams` for a kind there isn't, and for the Captain
+   * with `crew-stuck`: what its leads need goes to the user.
+   */
+  'board.subscribe': { params: { token: string; kinds?: BoardEventKind[] }; result: BoardEventKind[] };
+  /** Ends the caller's subscription to `kinds`, or to all without them. Resolves with the kinds left. */
+  'board.unsubscribe': { params: { token: string; kinds?: BoardEventKind[] }; result: BoardEventKind[] };
   /** Tells the user something is done (`AgentAlert`): `line` trimmed to one line, `link` an https URL. */
   'board.alert': { params: { token: string; line: string; link?: string }; result: Agent };
   /**
@@ -8551,8 +8884,12 @@ export interface DaemonMethods {
   'whiteboard.list': { params: undefined; result: Whiteboard[] };
   'whiteboard.read': { params: { id: string }; result: WhiteboardView };
   'whiteboard.change': { params: { id: string; seen?: number; ops: WhiteboardOp[] }; result: WhiteboardChanged };
-  /** Moves a whiteboard: `huddle` to that huddle's tab (null for none), `place` onto the board there (null for off it). */
-  'whiteboard.place': { params: { id: string; huddle?: string | null; place?: BoardPlace | null }; result: Whiteboard };
+  /**
+   * Moves a whiteboard: `huddle` to that huddle's tab (null for none), `place` onto the board there (null for off it).
+   * `beside` puts it beside the tile of the huddle it is in, or goes to; one on the board already stays where it is.
+   * With `onlyTabOf`, a huddle's chat, one that is no longer only a tab there stays as it is, and is answered so.
+   */
+  'whiteboard.place': { params: { id: string; huddle?: string | null; place?: BoardPlace | 'beside' | null; onlyTabOf?: string }; result: Whiteboard };
   'whiteboard.undo': { params: { id: string; change: number }; result: WhiteboardChanged };
   'whiteboard.history': { params: { id: string; before?: number }; result: WhiteboardChange[] };
   /** The queue `id` with its jobs, for the user. */
@@ -8783,10 +9120,21 @@ export interface DaemonMethods {
   'chats.search': { params: { query: string }; result: ChatSearchResult };
   /** Empties the conversation index and reads every agent's conversation into it again, while `searchChats` is on. */
   'chats.clearIndex': { params: undefined; result: { ok: true } };
+  /**
+   * The disk the agents' own worktrees take, and those of merged pull requests still there, with why. Measured in the
+   * background, a folder at a time: a call starts that when the last one is over a minute old, and answers with what is
+   * known so far (`measuring`).
+   */
+  'worktree.usage': { params: undefined; result: WorktreeUsage };
   /** Changes the settings given. Keeping only paths drops the copies held now. */
-  'settings.set': { params: Partial<DaemonSettings>; result: DaemonSettings };
+  'settings.set': { params: SettingsChange; result: DaemonSettings };
   /** The newest plan usage reading. */
   'usage.get': { params: { token?: string } | undefined; result: UsageReading };
+  /**
+   * The accounts agents run on, each CLI's first one first, removed ones among them. It names them and never says where
+   * their config is.
+   */
+  'account.list': { params: { token?: string } | undefined; result: Account[] };
   /** The models offered for each harness now, and the reasoning efforts each takes: Codex's from its own list. */
   'harness.models': { params: undefined; result: HarnessModels };
   /**
@@ -8830,8 +9178,26 @@ export interface DaemonMethods {
    * screenshots (its Desktop by default), and says where it went. Refused (`notBooted`) for a device that isn't booted.
    */
   'simulators.screenshot': { params: { udid: string }; result: { path: string } };
+  /**
+   * Puts a simulator that is a tab in agent `sessionId`'s window on the board as a tile, right of that agent's huddle and
+   * remembering it (`SimulatorItemData.huddle`). The tab stays in the window. A tile of the user's that shows the device
+   * on that board already stays where it is, and is that huddle's from now on; one on another board or on a huddle's own,
+   * or out from another huddle, goes. Fails with `invalidParams` for an agent or a tab there isn't.
+   */
+  'simulators.putOnBoard': { params: { udid: string; sessionId: string }; result: BoardItem };
+  /**
+   * Takes the tile of a simulator put on the board from a huddle, any huddle, off it and shows the simulator in the
+   * window of agent `sessionId`'s huddle, with a tab put back if it was closed meanwhile. No such tile is no error.
+   * Refused (`notBooted`) for a device that is off, whose tab wouldn't stay.
+   */
+  'simulators.bringBack': { params: { udid: string; sessionId: string }; result: null };
   /** Every implementer's review rounds, by implementer and round. */
   'review.list': { params: undefined; result: ReviewRound[] };
+  /**
+   * The reviews the daemon keeps, by branch and round: every one, or those of the branch `sessionId` works on or
+   * reviews.
+   */
+  'keptReview.list': { params: { sessionId?: string } | undefined; result: KeptReview[] };
   /** The review pages agents wrote (`board.setReview`), every agent's or one's, oldest first. */
   'reviewPage.read': { params: { sessionId?: string } | undefined; result: ReviewPage[] };
   /**
@@ -9066,6 +9432,7 @@ export const BOARD_CALLER_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'clockTemplate.save',
   'clockTemplate.remove',
   'connector.list',
+  'keptReview.list',
   // Each board's id, name, muted, paused and open, so an agent can name one (`new --board`) and see where its lists
   // stop; not `boards.list`, whose records hold the boards' paths and owner.
   'boards.summary',
@@ -9077,6 +9444,9 @@ export const BOARD_CALLER_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'board.setReview',
   'board.reviewReply',
   'board.needsYou',
+  // Only its own: what wakes the caller itself.
+  'board.subscribe',
+  'board.unsubscribe',
   'board.alert',
   // Only its own pause, as its own turn ends: the pause path's guards hold.
   'board.rest',
@@ -9121,6 +9491,7 @@ export const BOARD_CALLER_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'board.setIntake',
   'orchestrator.activity',
   'usage.get',
+  'account.list',
   'harness.models',
 ]);
 
@@ -9344,6 +9715,12 @@ export interface SettingsUpdatedEvent {
   settings: DaemonSettings;
 }
 
+/** Sent to every client when an account is added or changes, with all of them as they are now. */
+export interface AccountsUpdatedEvent {
+  type: 'accounts.updated';
+  accounts: Account[];
+}
+
 /** Sent to every client when a newer usage reading comes in, or the last one goes stale. */
 export interface UsageUpdatedEvent {
   type: 'usage.updated';
@@ -9408,6 +9785,8 @@ export interface SimulatorDevice {
    * another app, which a tile may want to leave running.
    */
   bootedHere: boolean;
+  /** The agent that drove it last since it came on, as far as the daemon saw since it started; an older daemon doesn't say. */
+  lastDriver?: SimulatorDriver;
 }
 
 /** Every simulator, or none and why. */
@@ -9771,6 +10150,7 @@ export type DaemonEvent =
   | AgentStartEndedEvent
   | SettingsUpdatedEvent
   | UsageUpdatedEvent
+  | AccountsUpdatedEvent
   | SimulatorsUpdatedEvent
   | OrchestratorActivityEvent
   | PrefabDraftAddedEvent

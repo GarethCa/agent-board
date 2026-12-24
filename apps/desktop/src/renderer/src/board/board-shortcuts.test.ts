@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setExtendedShortcuts } from '../keys/extended-shortcuts';
-import { appKeysReach, boardKey, boardShortcut, escapeCollapsesFront, quickInsertAt, SESSION_SURFACES } from './board-shortcuts';
+import { appKeysReach, boardKey, boardKeysBlocked, boardShortcut, escapeCollapsesFront, quickInsertAt, SESSION_SURFACES } from './board-shortcuts';
 
 const press = (key: string, keys: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'repeat', boolean>> = {}) => ({
   key,
@@ -10,6 +10,33 @@ const press = (key: string, keys: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftK
   altKey: false,
   repeat: false,
   ...keys,
+});
+
+describe('⌫, an arrow or a paste', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A page with something matching `open` on it, and the focus inside something matching `focus`. */
+  const page = ({ open, focus }: { open?: string; focus?: string }) => {
+    const matching = (one?: string) => (selectors: string) => (one !== undefined && selectors.split(',').some((each) => each.trim() === one) ? {} : null);
+    vi.stubGlobal('document', { activeElement: { closest: matching(focus) }, querySelector: matching(open) });
+  };
+
+  it('is for the board with nothing open over it', () => {
+    page({ focus: '.react-flow' });
+    expect(boardKeysBlocked()).toBe(false);
+  });
+
+  it('is not with a dialog or a session window open, wherever the focus is', () => {
+    for (const open of ['[role="dialog"]', '[role="alertdialog"]', '[data-testid="session-window"]']) {
+      page({ open, focus: '.react-flow' });
+      expect(boardKeysBlocked()).toBe(true);
+    }
+  });
+
+  it('is not from inside a menu', () => {
+    page({ focus: '[role="menu"]' });
+    expect(boardKeysBlocked()).toBe(true);
+  });
 });
 
 describe("the board's single-key shortcuts", () => {
@@ -23,9 +50,10 @@ describe("the board's single-key shortcuts", () => {
     expect(boardShortcut(press('I', { shiftKey: true }))).toEqual({ kind: 'simulator' });
   });
 
-  it('arm the text, shape, zone, agent and shell tools with T, S, Z, A and `', () => {
+  it('arm the text, shape, whiteboard, zone, agent and shell tools with T, S, W, Z, A and `', () => {
     expect(boardShortcut(press('t'))).toEqual({ kind: 'tool', tool: 'text' });
     expect(boardShortcut(press('S', { shiftKey: true }))).toEqual({ kind: 'tool', tool: 'shape' });
+    expect(boardShortcut(press('w'))).toEqual({ kind: 'tool', tool: 'whiteboard' });
     expect(boardShortcut(press('z'))).toEqual({ kind: 'tool', tool: 'zone' });
     expect(boardShortcut(press('a'))).toEqual({ kind: 'tool', tool: 'agent' });
     expect(boardShortcut(press('`'))).toEqual({ kind: 'tool', tool: 'shell' });

@@ -40,6 +40,12 @@ describe("a Codex rollout's plan usage", () => {
     expect(usage([count(1, limits(0, { primary: window(1, 43200) }))])?.windows).toEqual([{ minutes: 43200, used: 1, resetsAt: RESETS }]);
   });
 
+  it('takes a reset further ahead than its window is long, from when the line was written, as not given', () => {
+    const resets = (ahead: number) => usage([count(600, limits(100, { primary: window(100, 300, NOW / 1000 - 600 + ahead) }))])?.windows[0]?.resetsAt;
+    expect(resets(6 * 3600)).toBe(NOW / 1000 - 600 + 6 * 3600);
+    expect(resets(6 * 3600 + 1)).toBeNull();
+  });
+
   it('falls back to the last good line, at its own age, when newer ones are malformed or say nothing', () => {
     const good = count(600, limits(33));
     const bad = [
@@ -159,8 +165,8 @@ describe('the watch on Codex agents\' rollouts', () => {
   });
 
   it("says a limit is over at its reset, though the rollout's later lines no longer say", async () => {
-    const weekOff = RESETS + 7 * 86_400;
-    const { clock, write, watch, limits: seen } = watching([count(5, limits(0, { ...REACHED, primary: window(100, 10080, weekOff) }))]);
+    const daysOff = RESETS + 6 * 86_400;
+    const { clock, write, watch, limits: seen } = watching([count(5, limits(0, { ...REACHED, primary: window(100, 10080, daysOff) }))]);
     watch.onHook('a', 'Stop');
     await vi.waitFor(() => expect(seen()).toHaveLength(1));
     write(event(3, { type: 'task_started' }), event(2, { type: 'task_complete' }));
@@ -168,7 +174,7 @@ describe('the watch on Codex agents\' rollouts', () => {
     await vi.waitFor(() => expect(seen()).toHaveLength(2));
 
     // Read again each day of the wait, and still waiting.
-    for (let day = 1; day <= 7; day += 1) {
+    for (let day = 1; day <= 6; day += 1) {
       clock.advance(86_400_000);
       await vi.waitFor(() => expect(seen()).toHaveLength(2 + day));
       expect(seen().at(-1)).toBeUndefined();

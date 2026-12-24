@@ -846,6 +846,26 @@ describe('orchestrator.arrange', () => {
     expect((await sticky()).data.members).not.toContain(review.sessionId);
   });
 
+  it('puts what goes beside a huddle right of its tile, over the place a helper on its own board keeps here', async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    const chat = await me.connection.call('orchestrator.spawn', { token: me.token, name: 'chat', role: 'implementer', huddleChat: true });
+    const review = await me.connection.call('orchestrator.spawn', {
+      token: me.token, name: 'review', role: 'reviewer', baseBranch: chat.branch, baseAgent: chat.sessionId,
+    });
+    const at = gridPoint(0, 1);
+    await setup.client.call('agent.move', { sessionId: chat.sessionId, zoneId: setup.zone.id, ...at });
+    const right = { x: at.x + AGENT_TILE_SIZE.width + TILE_GAP, y: at.y };
+    // The helper keeps a place on this board too, though it is drawn on the huddle's own.
+    const db = new DatabaseSync(daemonPaths(setup.dataDir).database);
+    db.prepare('UPDATE agents SET x = ?, y = ? WHERE session_id = ?').run(right.x, right.y, review.sessionId);
+    db.close();
+    const helper = (await setup.client.call('agent.list')).find((agent) => agent.sessionId === review.sessionId)!;
+    expect(helper).toMatchObject({ huddle: chat.sessionId, position: right });
+    const call = ((method: DaemonMethod, params: unknown) => setup.client.call(method, params as never)) as DaemonCall;
+    expect(await spotBesideAgent(call, chat.sessionId, CREW_CARD_SIZE)).toMatchObject({ zoneId: setup.zone.id, ...right });
+  });
+
   it('starts a reviewer all the same when writing its cluster’s sticky fails after it has moved', async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);

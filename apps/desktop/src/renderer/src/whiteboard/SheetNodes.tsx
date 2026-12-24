@@ -8,10 +8,19 @@ import { withConnectorHandles } from '../board/connectors/ConnectorHandles';
 import { HarnessMark } from '../board/HarnessMark';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from '../board/items/items';
 import { ItemResizer } from '../board/items/ItemHandles';
-import { ITEM_NODE_TYPES } from '../board/items/kinds';
+import { ImageNode } from '../board/items/ImageNode';
+import { ShapeNode } from '../board/items/ShapeNode';
+import { StickyNode } from '../board/items/StickyNode';
 import { withRotation } from '../board/items/Rotatable';
-import { DeleteButton } from '../board/items/TextNode';
+import { DeleteButton, TextNode } from '../board/items/TextNode';
+import { CodeCard, MarkdownCard } from './BlockCards';
+import { CardEditor } from './CardEditor';
+import { MermaidCard } from './MermaidCard';
+import { authorName, inkOf, type Inks } from './sections';
 import { penPath, type SheetOnlyNode } from './sheet-nodes';
+
+/** The colour of each who drew on the sheet, for the dot on a card; without it, a card has no dot. */
+export const SheetInksContext = createContext<Inks | undefined>(undefined);
 
 /** The agents a sheet's chips name, and what a click on one does; without `open` a chip only shows its agent. */
 export interface SheetAgents {
@@ -156,27 +165,50 @@ const AgentChipNode = memo(function AgentChipNode({ data, selected, dragging }: 
   );
 });
 
-const BLOCK_NAMES: Record<string, string> = { mermaid: 'Mermaid', markdown: 'Markdown' };
-
-/** A block as its source. An agent wrote it, so it is only ever text: never markup, and its path a name, not a link. */
-const BlockNode = memo(function BlockNode({ data, selected, dragging }: NodeProps<SheetOnlyNode>) {
-  const { item } = data;
-  const { source, language, path } = item.data as unknown as WhiteboardBlockData;
+/** Double-clicked, or Enter pressed on it, a card is typed in. */
+const BlockNode = memo(function BlockNode({ id, data, selected, dragging }: NodeProps<SheetOnlyNode>) {
+  const { item, editing = false } = data;
+  const block = item.data as unknown as WhiteboardBlockData;
+  const { openLink } = useContext(ItemActionsContext);
+  const { updateNodeData } = useReactFlow<SheetOnlyNode>();
+  const inks = useContext(SheetInksContext);
+  const author = inks && { name: authorName(item.madeBy), ink: inkOf(inks, item.madeBy) };
   return (
-    <figure className="whiteboard-block" data-testid="whiteboard-block" data-kind={item.kind}>
-      <figcaption className="whiteboard-block-name">{BLOCK_NAMES[item.kind] ?? path ?? language ?? 'Code'}</figcaption>
-      <pre className="whiteboard-block-source">{source}</pre>
+    <>
+      {/* Picked, it scrolls; otherwise the wheel is the sheet's. */}
+      <figure
+        className={selected ? 'whiteboard-block nowheel' : 'whiteboard-block'}
+        data-testid="whiteboard-block"
+        data-kind={item.kind}
+        // Its code's colours are the page's, not a terminal's.
+        data-chat-theme="match"
+        onDoubleClick={!editing ? () => updateNodeData(id, { editing: true }) : undefined}
+      >
+        {item.kind === 'mermaid' ? (
+          <MermaidCard nodeId={id} item={item} author={author} editing={editing} picked={selected} />
+        ) : editing ? (
+          <CardEditor nodeId={id} item={item} author={author} />
+        ) : item.kind === 'markdown' ? (
+          <MarkdownCard source={block.source} onOpenLink={openLink} author={author} />
+        ) : (
+          <CodeCard data={block} author={author} />
+        )}
+      </figure>
       <Tools data={data} selected={selected} dragging={dragging} />
-    </figure>
+    </>
   );
 });
 
 /** `Node` at its item's angle, with the handles a connector is drawn from and its ends are fixed to. */
 const placed = (Node: ComponentType<NodeProps<SheetOnlyNode>>) => withRotation(withConnectorHandles(Node) as unknown as ComponentType<NodeProps<ItemNodeType>>);
 
-// Module-level so React Flow never sees a new object and re-mounts every node.
+// Module-level so React Flow never sees a new object and re-mounts every node. The board's own nodes are named here, not
+// looked up in its kinds: one of those kinds draws a sheet.
 export const SHEET_NODE_TYPES = {
-  ...Object.fromEntries((['item:shape', 'item:sticky', 'item:text', 'item:image'] as const).map((type) => [type, withRotation(withConnectorHandles(ITEM_NODE_TYPES[type]))])),
+  'item:shape': withRotation(withConnectorHandles(ShapeNode)),
+  'item:sticky': withRotation(withConnectorHandles(StickyNode)),
+  'item:text': withRotation(withConnectorHandles(TextNode)),
+  'item:image': withRotation(withConnectorHandles(ImageNode)),
   pen: placed(PenNode),
   section: placed(SectionNode),
   agent: placed(AgentChipNode),

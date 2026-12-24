@@ -1,17 +1,12 @@
 import { useState } from 'react';
 import { Check, CircleDot, ExternalLink, GitMerge, GitPullRequest, Minus, RefreshCw, X } from 'lucide-react';
-import type {
-  PullRequestCheck,
-  PullRequestComment,
-  PullRequestDetails,
-  PullRequestFile,
-  PullRequestRef,
-  PullRequestReview,
-} from '@agent-board/daemon/protocol';
+import type { PullRequestCheck, PullRequestComment, PullRequestDetails, PullRequestRef, PullRequestReview } from '@agent-board/daemon/protocol';
 import { Button, Dialog, ErrorText } from '../ui';
 import { shortWhen } from '../when';
 import { Markdown } from './Markdown';
-import { diffLines } from './pr-diff';
+import { PullRequestFiles } from './PullRequestFiles';
+import { useAllReviewPages } from '../review/ReviewPagesProvider';
+import { writesAfter } from '../review/review-page';
 import { usePullRequest } from './use-pull-request';
 import { pastGateWhy } from '@agent-board/daemon/gate-rules';
 import { pullRequestUrl } from '@agent-board/tracker/pull-request-ref';
@@ -24,20 +19,18 @@ const CHECK_ICONS: Record<PullRequestCheck['state'], typeof Check> = { passing: 
 
 const REVIEW_LABELS: Record<string, string> = { APPROVED: 'approved', CHANGES_REQUESTED: 'requested changes', COMMENTED: 'reviewed', DISMISSED: 'reviewed (dismissed)' };
 
-/** A file's diff shorter than this shows open; a longer one is a click away, so the files after it stay in reach. */
-const OPEN_DIFF_LENGTH = 20_000;
-
 /** Which action waits for the user to say so. */
 type Asking = 'approve' | 'merge';
 
 /**
  * A PR tab: a GitHub pull request drawn by the app from what the daemon reads with gh, with no web content
  * loaded. Its description (Markdown, nothing in it loading or running, links to the OS browser), its checks, its
- * changed files each with its diff, and its reviews and comments. Read as it shows, as the app is focused, and by
- * Refresh; never on a timer. Approve and Merge show only when GitHub would allow them, and each asks first.
+ * changed files each with its diff, and its reviews and comments. Read as it shows, as the app is focused, by
+ * Refresh, and once for a review page written on a commit newer than the one shown; never over and over on a timer. Approve and Merge show only when GitHub would allow them, and each asks first.
  */
 export function PullRequestTab({ pr, visible }: { pr: PullRequestRef; visible: boolean }) {
-  const state = usePullRequest(pr, visible);
+  const pages = useAllReviewPages();
+  const state = usePullRequest(pr, visible, (head) => writesAfter(pages, pr, head));
   const [asking, setAsking] = useState<Asking>();
   const { details } = state;
   const answer = (confirmed: boolean) => {
@@ -92,7 +85,7 @@ export function PullRequestTab({ pr, visible }: { pr: PullRequestRef; visible: b
             {details.body.trim() === '' ? <p className="pr-quiet">No description.</p> : <Markdown text={details.body} onOpenLink={openLink} />}
           </section>
           <Checks checks={details.checks} />
-          <Files details={details} />
+          <PullRequestFiles pr={pr} details={details} head={state.head} visible={visible} />
           <Conversation reviews={details.reviews} comments={details.comments} />
         </div>
       )}
@@ -201,53 +194,6 @@ function Checks({ checks }: { checks: readonly PullRequestCheck[] }) {
         </ul>
       )}
     </section>
-  );
-}
-
-function Files({ details }: { details: PullRequestDetails }) {
-  const { files, filesShown, changedFiles, additions, deletions } = details;
-  return (
-    <section className="pr-section" aria-label="Files changed" data-testid="pr-files">
-      <h4 className="pr-section-head">
-        Files changed {changedFiles}
-        <span className="pr-additions"> +{additions}</span>
-        <span className="pr-deletions"> −{deletions}</span>
-        {filesShown < changedFiles && <span className="pr-quiet"> · the first {filesShown} shown</span>}
-      </h4>
-      {files.map((file) => (
-        <FileDiff key={file.path} file={file} />
-      ))}
-    </section>
-  );
-}
-
-function FileDiff({ file }: { file: PullRequestFile }) {
-  return (
-    <details className="pr-file" data-testid="pr-file" open={file.patch !== undefined && file.patch.length < OPEN_DIFF_LENGTH}>
-      <summary className="pr-file-head">
-        <span className="pr-file-path">{file.previousPath === undefined ? file.path : `${file.previousPath} → ${file.path}`}</span>
-        <span className="pr-additions">+{file.additions}</span>
-        <span className="pr-deletions">−{file.deletions}</span>
-      </summary>
-      {file.patch === undefined ? (
-        <p className="pr-quiet pr-file-note">{file.patchTooLarge ? 'Too large to show here: open it on GitHub.' : 'No diff to show (a binary file, or one GitHub won’t show).'}</p>
-      ) : (
-        <table className="pr-diff" data-testid="pr-diff">
-          <tbody>
-            {diffLines(file.patch).map((line, index) => (
-              <tr key={index} data-kind={line.kind}>
-                <td className="pr-diff-number">{'old' in line ? line.old : ''}</td>
-                <td className="pr-diff-number">{'new' in line ? line.new : ''}</td>
-                <td className="pr-diff-text">
-                  {line.kind === 'addition' ? '+' : line.kind === 'deletion' ? '-' : line.kind === 'context' ? ' ' : ''}
-                  {line.text}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </details>
   );
 }
 

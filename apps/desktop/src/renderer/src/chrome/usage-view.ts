@@ -78,6 +78,8 @@ function usageMeter(usage: HarnessUsage, name: string | undefined, now: number, 
   const stale = usage.stale || old > USAGE_STALE_MS;
   const fullest = usage.windows.reduce((most, each) => (fuller(each, most) ? each : most));
   const windows = usage.windows.map((window) => meterWindow(window, { stale, lesser: window !== fullest }, now, when));
+  // A window the newest reading left out is older than it.
+  const older = usage.windows.flatMap(({ readAt }, index) => (readAt === undefined ? [] : [`, ${windows[index]!.name} ${age(now - Date.parse(readAt))} ago`])).join('');
   return {
     harness: usage.harness,
     ...(name === undefined ? {} : { name }),
@@ -85,7 +87,7 @@ function usageMeter(usage: HarnessUsage, name: string | undefined, now: number, 
     stale,
     hot: windows.some((window) => window.hot),
     full: windows.some((window) => window.full),
-    fresh: stale ? `Stale: last read ${ago} ago. Updates when ${name === undefined ? 'an' : `a ${name}`} agent runs.` : `Read ${ago} ago`,
+    fresh: stale ? `Stale: last read ${ago} ago${older}. Updates when ${name === undefined ? 'an' : `a ${name}`} agent runs.` : `Read ${ago} ago${older}`,
   };
 }
 

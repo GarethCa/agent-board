@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Button, Hint, Switch } from '../ui';
+import { useDaemonSettings } from '../followed-setting';
 
 type OnError = (action: string) => (error: unknown) => void;
 
@@ -8,14 +9,9 @@ type OnError = (action: string) => (error: unknown) => void;
  * default; off, the index is emptied. Clearing it reads every agent's conversation into it again.
  */
 export function ChatSearchSetting({ onError }: { onError: OnError }) {
-  const [on, setOn] = useState<boolean>();
+  const on = useDaemonSettings(onError, 'read the search setting')?.searchChats;
   const [clearing, setClearing] = useState(false);
   const [cleared, setCleared] = useState(false);
-
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then((settings) => setOn(settings.searchChats), onError('read the search setting'));
-    return window.agentBoard.flowEdges.onSettingsChanged((event) => setOn(event.settings.searchChats));
-  }, [onError]);
 
   const clear = () => {
     setClearing(true);
@@ -33,7 +29,7 @@ export function ChatSearchSetting({ onError }: { onError: OnError }) {
         disabled={on === undefined}
         data-testid="search-chats"
         onChange={(event) =>
-          void window.agentBoard.flowEdges.setSettings({ searchChats: event.target.checked }).then((settings) => setOn(settings.searchChats), onError('change the search setting'))
+          void window.agentBoard.flowEdges.setSettings({ searchChats: event.target.checked }).catch(onError('change the search setting'))
         }
       />
       <Hint>

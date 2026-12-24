@@ -8,11 +8,12 @@ import type { IntakeFlow, IntakeGraph } from '@agent-board/daemon/protocol';
 import { Button, ErrorText, Select } from '../../ui';
 import { inOverlay } from '../../keys';
 import { isTyping } from '../../keys/typing';
-import { OPEN_FOOT, OPEN_ROW, type FlowOut } from '../flow-board-layout';
+import { OPEN_FOOT, OPEN_ROW, stepName, type FlowOut } from '../flow-board-layout';
 import { AgentRuleSheet } from './AgentRuleSheet';
 import { LimitSheet } from './LimitSheet';
 import { RouterSheet, RuleSheet } from './RuleSheets';
 import { goesToChoices, goTo, mayWaitForYourOk } from './sheet-edits';
+import { stoppedStep } from '../FlowsMenu';
 import type { SheetReads } from './sheet-parts';
 
 
@@ -26,7 +27,13 @@ export const intakeReads = (): SheetReads => {
     limits: async (flowId) => (await intake.get(flowId)).limits,
     replay: (flowId, graph, nodeId) => intake.replay(flowId, graph, nodeId),
     answers: async (flowId, nodeId) => (await intake.answers(flowId, nodeId, LAST_ANSWERS)).answers,
+    trail: (itemId) => intake.trail(itemId),
+    testFire: (flowId, itemId) => intake.testFire(flowId, itemId),
+    stoppedAt: async (itemId) => stoppedStep((await intake.trail(itemId)).steps),
     sendNow: (itemId) => intake.sendNow(itemId),
+    ok: (itemId, heldAt, version) => intake.ok(itemId, heldAt, version),
+    done: (itemId, heldAt, version) => intake.done(itemId, heldAt, version),
+    drop: (itemId) => intake.drop(itemId),
     onMoved: (listener) => {
       const offFlows = intake.onChanged((change) => listener(change.flowId));
       const offItems = intake.onItem(({ item }) => listener(item.flowId));
@@ -174,12 +181,12 @@ export function StepSheet({ flow, stepId, outs, change, onClose, onDelete, reads
             <Select size="sm" aria-label={out.answer === null ? 'Where its items go' : `Where ${out.answer} goes`} value={out.to ?? ''} onChange={(event) => send(out.answer, event.target.value)}>
               {(waits(out.answer) || out.to === null) && (
                 <option value="" disabled={!waits(out.answer)}>
-                  {waits(out.answer) ? 'Your OK, until joined' : 'No step yet'}
+                  {waits(out.answer) ? 'Your approval, until joined' : 'No step yet'}
                 </option>
               )}
               {[...flow.graph.nodes.filter((node) => node.id === out.to && !choices.includes(node)), ...choices].map((node) => (
                 <option key={node.id} value={node.id}>
-                  {node.name}
+                  {stepName(node.name)}
                 </option>
               ))}
             </Select>

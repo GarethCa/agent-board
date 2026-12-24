@@ -2,10 +2,10 @@ import { useState } from 'react';
 import type { Point } from '../geometry';
 
 /**
- * A tool the user arms (T, S, Z, A, `, or its button) before clicking, or dragging, on the board. The Agent and Shell
+ * A tool the user arms (T, S, W, Z, A, `, or its button) before clicking, or dragging, on the board. The Agent and Shell
  * tools carry a ghost tile under the pointer to where it lands.
  */
-export type ArmedTool = 'text' | 'shape' | 'zone' | 'agent' | 'shell';
+export type ArmedTool = 'text' | 'shape' | 'whiteboard' | 'zone' | 'agent' | 'shell';
 
 /** What the Agent and Shell tools' ghost tile says. */
 export const GHOST_LABELS: Partial<Record<ArmedTool, string>> = { agent: 'New agent', shell: 'New shell' };
@@ -13,9 +13,17 @@ export const GHOST_LABELS: Partial<Record<ArmedTool, string>> = { agent: 'New ag
 /** How far, px, a pointer must travel for a press to be a drag rather than a click. */
 export const TOOL_DRAG_MIN = 6;
 
+/** The box dragged out from `from` to `to`, whichever way, as the board makes an item of it: never smaller than `least`. */
+export function draggedBox(from: Point, to: Point, least: { width: number; height: number }) {
+  return {
+    centre: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 },
+    size: { width: Math.max(least.width, Math.abs(to.x - from.x)), height: Math.max(least.height, Math.abs(to.y - from.y)) },
+  };
+}
+
 /**
  * Takes the board's next click or drag while a tool is armed, over everything else, and reports it in screen
- * coordinates. A shape's or a zone's drag shows the box being sized.
+ * coordinates. A shape's, a whiteboard's or a zone's drag shows the box being sized.
  */
 export function ToolOverlay({
   tool,
@@ -60,7 +68,7 @@ export function ToolOverlay({
       }}
       onPointerCancel={() => setDrag(undefined)}
     >
-      {(tool === 'shape' || tool === 'zone') && drag !== undefined && <Rubber from={drag.from} to={drag.to} zone={tool === 'zone'} />}
+      {(tool === 'shape' || tool === 'whiteboard' || tool === 'zone') && drag !== undefined && <Rubber from={drag.from} to={drag.to} zone={tool === 'zone'} />}
       {ghost !== undefined && hover !== undefined && ghostSize !== undefined && <ToolGhost at={hover} size={ghostSize} label={ghost} />}
     </div>
   );

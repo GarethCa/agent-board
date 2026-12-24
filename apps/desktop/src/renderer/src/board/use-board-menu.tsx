@@ -40,6 +40,8 @@ interface BoardMenuOptions {
   addQueue(at: { x: number; y: number }): void;
   /** Adds a to-do list of the user's centred at `at`, a point on the screen. */
   addTodo(at: { x: number; y: number }): void;
+  /** A new whiteboard centred there. */
+  addWhiteboard(at: { x: number; y: number }): void;
   /** Opens the prompt box of a crew from the prefab named, its Zone on the one nearest `at`, a point on the screen. */
   startCrew(prefab: string, at: { x: number; y: number }): void;
   /** Opens the crew library, a crew from it starting on the zone nearest `at`. */
@@ -98,6 +100,7 @@ export function useBoardMenu({
   addSteps,
   addQueue,
   addTodo,
+  addWhiteboard,
   startCrew,
   crewLibrary,
   leadPinned,
@@ -151,6 +154,10 @@ export function useBoardMenu({
     addQueue: () => {
       const at = contextMenu?.at;
       if (at !== undefined) setTimeout(() => addQueue(at), MENU_FOCUS_RETURN_MS);
+    },
+    addWhiteboard: () => {
+      const at = contextMenu?.at;
+      if (at !== undefined) addWhiteboard(at);
     },
     addTodo: () => {
       const at = contextMenu?.at;

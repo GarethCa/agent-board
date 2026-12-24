@@ -41,6 +41,7 @@ import {
   renameAgent,
   pinAgentExpanded,
   huddleWatches,
+  keptReviews,
   newAgentsOn,
   giveAgentRole,
   continueAgent,
@@ -59,6 +60,7 @@ import {
   flagOwn,
   alertLine,
   alertUser,
+  changeSubscriptions,
   restOwn,
   openOwnPullRequest,
   recordEntry,
@@ -182,6 +184,8 @@ import {
   MAX_ALERT_LENGTH,
   MAX_PRESS_REPLY,
   ALERT_INTERVAL_MS,
+  BOARD_EVENT_KINDS,
+  BOARD_EVENT_WORDS,
   MAX_REST_LENGTH,
   MAX_PURPOSE_LENGTH,
   MAX_STATUS_LENGTH,
@@ -381,9 +385,9 @@ export const BOARD_MCP_TOOLS: Tool[] = [
       type: 'object',
       properties: {
         path: { type: 'string', description: 'The file, relative to your working directory.' },
-        title: { type: 'string', maxLength: MAX_PLAN_TITLE_LENGTH, description: 'What it is, in a line; else its first heading.' },
+        title: { type: 'string', maxLength: MAX_PLAN_TITLE_LENGTH, description: 'What it is, in a line; else its first heading, or its file name if it is outside your worktree.' },
         on_board: { type: 'boolean', description: 'Also put it on the board, as a card beside your tile (a plan card, with plan), if the user puts docs on the board: off by default.' },
-        plan: { type: 'boolean', description: 'It is your plan, to approve, send back with changes, or reject: waits for their decision.' },
+        plan: { type: 'boolean', description: 'It is your plan, to approve, send back with changes, or reject: waits for their decision. Its file must be in your worktree, its repo or $TMPDIR.' },
         timeout_minutes: { type: 'integer', minimum: 1, maximum: MAX_ASK_WAIT_MS / 60_000, description: 'With plan, how long to wait.' },
       },
       required: ['path'],
@@ -477,6 +481,33 @@ export const BOARD_MCP_TOOLS: Tool[] = [
         },
         clear: { type: 'boolean', description: 'Drop your flag instead: you no longer need a look.' },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'subscribe',
+    description:
+      'Be woken by a short message when a board event fires, in place of a clock that looks for it. Events that fire ' +
+      'together come as one message, and one that fires while you work waits for your turn to end. Without kinds, lists ' +
+      'them and which are on.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kinds: {
+          type: 'array',
+          items: { type: 'string', enum: [...BOARD_EVENT_KINDS] },
+          description: `What to be woken by, added to what is on: ${BOARD_EVENT_KINDS.map((kind) => `${kind} (${BOARD_EVENT_WORDS[kind]})`).join('; ')}.`,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'unsubscribe',
+    description: 'Stop board events waking you: the kinds you give, or all without them. One that fired before is still told.',
+    inputSchema: {
+      type: 'object',
+      properties: { kinds: { type: 'array', items: { type: 'string', enum: [...BOARD_EVENT_KINDS] } } },
       additionalProperties: false,
     },
   },
@@ -754,7 +785,7 @@ export const BOARD_MCP_TOOLS: Tool[] = [
               height: { type: 'number' },
               z: { type: 'number', description: 'Higher is in front.' },
               rotation: { type: 'number', description: 'Degrees.' },
-              parent: { type: ['string', 'null'], description: 'The mermaid, markdown or code block a shape was made from.' },
+              parent: { type: ['string', 'null'], description: 'The mermaid, markdown or code block an item was made from. Shapes made from a mermaid block take its place: the app draws them and hides the diagram.' },
               data: { type: 'object', description: `By kind:\n${WHITEBOARD_KINDS_TEXT.replace('see below', 'only from your shell: `agent-board help whiteboard`')}` },
               title: { type: 'string', maxLength: MAX_WHITEBOARD_TITLE, description: 'For rename.' },
             },
@@ -966,6 +997,21 @@ export const BOARD_MCP_TOOLS: Tool[] = [
         ok: { type: 'boolean', description: 'true when you did what the button asks, false when you could not (say why in text).' },
       },
       required: ['press', 'text', 'ok'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'reviews_read',
+    description:
+      "The reviews the board kept of a pull request, by round: each one's verdict, the commit it covered and who wrote it, then " +
+      "the last one whole, or round's. They stay when their reviewer is closed or removed.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        of: { type: 'string', description: 'An agent (its own branch, or the one it reviews; `me` is you), a pull request (#214 or owner/repo#214), or a branch.' },
+        round: { type: 'number', description: "The round whose review to read; the last one's if left out." },
+      },
+      required: ['of'],
       additionalProperties: false,
     },
   },
@@ -1305,6 +1351,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
           additionalProperties: false,
         },
         every_minutes: { type: 'number', enum: [...HUDDLE_WATCH_EVERY_MINUTES], description: 'How often to read the pull request.' },
+        next_round: { type: 'boolean', description: 'Whether a push after a review that asked for changes starts the next review round; true unless turned off.' },
       },
       required: ['agent'],
       additionalProperties: false,
@@ -1788,7 +1835,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        file: { type: 'string', description: 'The absolute path of the .crew.json file.' },
+        file: { type: 'string', description: 'The absolute path of the .crew.json file, in your worktree, its repo or $TMPDIR.' },
         assumed: {
           type: 'array',
           items: { type: 'string' },
@@ -1824,13 +1871,13 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
     description:
       'Draft an intake flow for the user from a JSON file you wrote, { "name", "graph": { "sources", "nodes" } }, with ' +
       "a line for each thing you assumed that they didn't say. New, it is a draft on the flow board (board; " +
-      'with none yet, it makes one, Intake) that runs nothing until the user keeps it. With flow, a draft takes the file as its next version; a live flow only the ' +
+      'with none yet, it makes one, Intake) that runs nothing until the user keeps it. With flow, a draft of your own takes the file as its next version (another agent\'s is refused); a live flow only the ' +
       'user changes, so yours waits as a proposal, replayed on its last 50 items. `agent-board help intake` opens ' +
       'with an example to copy, then has the shape of a graph.',
     inputSchema: {
       type: 'object',
       properties: {
-        file: { type: 'string', description: 'The absolute path of the JSON file.' },
+        file: { type: 'string', description: 'The absolute path of the .json file, in your worktree, its repo or $TMPDIR.' },
         flow: { type: 'string', description: 'The flow it changes; a new draft without.' },
         board: { type: 'string', description: 'The flow board a new draft goes on, by its id or name. Without, the only one, made if there is none.' },
         zone: { type: 'string', description: 'Refused: flows are on flow boards, and the error names the one.' },
@@ -1849,7 +1896,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
     name: 'intake_set',
     description:
       'Change one step or source of an intake flow: node is added, or put in place of the one with its id; remove ' +
-      'takes one out. A draft takes it at once; a live flow gets it as a proposal for the user, as intake_draft does.',
+      'takes one out. A draft of your own takes it at once (another agent\'s is refused); a live flow gets it as a proposal for the user, as intake_draft does.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2015,6 +2062,13 @@ function stringArg(args: Record<string, unknown>, name: string, optional = false
   return value;
 }
 
+/** The event kinds a tool's `kinds` lists, if it was given: which kinds there are is checked by the op. */
+function eventKinds(kinds: unknown): string[] | undefined {
+  if (kinds === undefined) return undefined;
+  if (!Array.isArray(kinds) || !kinds.every((kind) => typeof kind === 'string')) throw new BoardError('kinds must be a list of event kinds');
+  return kinds as string[];
+}
+
 /** An agent note's line budget, from `args.lines`, if given: checked as a number by the note ops. */
 function linesArgOf(args: Record<string, unknown>): { lines?: number } {
   if (args.lines === undefined) return {};
@@ -2147,6 +2201,8 @@ function timeoutArg(args: Record<string, unknown>): { timeoutMs?: number } {
 export interface BoardMcpContext {
   openSession(): Promise<BoardSession>;
   cwd(): string;
+  /** The only folders a draft's file, or a plan's, is read from, when this server isn't the agent's own process (`BoardSession.fileFolders`). */
+  fileFolders?(): string[];
 }
 
 /** Every tool's input schema, by name, to check a call's arguments against. */
@@ -2256,6 +2312,11 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     const review = { pr, verdict, round, tabs, buttons } as ReviewParams;
     return (await setOwnReview(session, Object.fromEntries(Object.entries(review).filter(([, value]) => value !== undefined)), cwd)).text;
   },
+  reviews_read: async (session, args) => {
+    const { round } = args;
+    if (round !== undefined && !Number.isInteger(round)) throw new BoardError('round must be a whole number');
+    return (await keptReviews(session, stringArg(args, 'of'), round as number | undefined)).text;
+  },
   review_reply: async (session, args) => {
     const press = stringArg(args, 'press');
     const text = stringArg(args, 'text');
@@ -2268,6 +2329,8 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     if (link !== undefined && typeof link !== 'string') throw new BoardError('link must be a string');
     return alertLine(await alertUser(session, line, link));
   },
+  subscribe: async (session, { kinds }) => (await changeSubscriptions(session, 'subscribe', eventKinds(kinds))).text,
+  unsubscribe: async (session, { kinds }) => (await changeSubscriptions(session, 'unsubscribe', eventKinds(kinds))).text,
   rest: async (session, args) => (await restOwn(session, stringArg(args, 'line'))).text,
   needs_you: async (session, { reason, via, run, clear }) => {
     if (clear === true) {
@@ -2406,6 +2469,7 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
       await huddleWatches(session, stringArg(args, 'agent'), {
         ...(args.watches === undefined ? {} : { watches: args.watches as HuddleWatchChange['watches'] }),
         ...(args.every_minutes === undefined ? {} : { everyMinutes: args.every_minutes as HuddleWatchEvery }),
+        ...(args.next_round === undefined ? {} : { nextRound: booleanArg(args, 'next_round') }),
       })
     ).text,
   new_agents_on: async (session, args) => {
@@ -2500,7 +2564,7 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     const title = stringArg(args, 'title', true);
     if (args.on_board !== undefined && typeof args.on_board !== 'boolean') throw new BoardError('on_board must be true or false');
     if (args.plan === true) {
-      const source = readPlanSource({ path }, cwd);
+      const source = readPlanSource({ path }, cwd, session.fileFolders);
       return (await presentPlan(session, { title: title ?? documentTitle(path, source.format, source.body), ...source, ...onBoardArg(args), ...timeoutArg(args) })).text;
     }
     if (args.timeout_minutes !== undefined) throw new BoardError('timeout_minutes is for a plan: give plan too');
@@ -2847,7 +2911,7 @@ async function callTool(
   context: BoardMcpContext,
   signal: AbortSignal,
 ): Promise<ToolAnswer> {
-  const session: BoardSession = { ...(await context.openSession()), face: 'mcp' };
+  const session: BoardSession = { ...(await context.openSession()), face: 'mcp', fileFolders: context.fileFolders?.() };
   if (signal.aborted) session.close();
   else signal.addEventListener('abort', () => session.close(), { once: true });
   try {

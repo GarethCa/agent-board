@@ -117,7 +117,7 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onSta
   const hint = useBoardsHint(loaded, boards.length);
   /** Counts the hint's Rename this one presses: the board menu renames in its island at each. */
   const [renameAsked, setRenameAsked] = useState(0);
-  const { connections, tethers } = useViewSettings();
+  const { connections, tethers, whiteboardMarks } = useViewSettings();
 
   const spotlight = useRef<SpotlightHandle>(null);
   const [settingsOf, setSettingsOf] = useState<Board>();
@@ -275,7 +275,7 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onSta
           {!zoomedIn && (
             <>
               <ZoneJump zones={zones} current={currentZone} onJump={onJump} onKeyboardHelp={onKeyboardHelp} />
-              <ZoomControls look={minimap} grid={grid} onGrid={onGrid} connections={connections} onConnections={(value) => setViewSetting('connections', value)} tethers={tethers} onTethers={(on) => setViewSetting('tethers', on)} />
+              <ZoomControls look={minimap} grid={grid} onGrid={onGrid} connections={connections} onConnections={(value) => setViewSetting('connections', value)} tethers={tethers} onTethers={(on) => setViewSetting('tethers', on)} marks={whiteboardMarks} onMarks={(on) => setViewSetting('whiteboardMarks', on)} />
             </>
           )}
           {empty && !zoomedIn && !onboarding.open && <EmptyBoard onAddZone={onAddZone} onTool={toolbar.onTool} />}

@@ -26,6 +26,7 @@ function checker(sources: Partial<ConditionSources> = {}) {
   const runs: { command: string; cwd: string }[] = [];
   const check = createConditionChecker({
     pullRequests: () => [],
+    strangersPullRequest: () => undefined,
     issueLabels: async () => [],
     plan: async (command) => ({ command, shown: command, fingerprint: fp(command) }),
     run: async (command, cwd) => {
@@ -47,6 +48,16 @@ describe('the PR checks condition', () => {
     expect(await seen([pr('failing')])).toEqual({ passed: false, at: AT, detail: 'PR #214 checks failing' });
     expect(await seen([pr('none')])).toEqual({ passed: false, at: AT, detail: 'PR #214 has no checks yet' });
     expect(await seen([])).toEqual({ passed: false, at: AT, detail: 'no pull request yet' });
+  });
+
+  it("says so when the only pull request is from a fork the agent didn't push to, and never judges it", async () => {
+    const stranger = pr('passing', { number: 300 });
+    const { check } = checker({ strangersPullRequest: () => stranger });
+    const detail = "PR #300 is from a fork the agent isn't known to have pushed to: if it is the agent's, it can record it";
+    expect(await check.one({ kind: 'pr-checks' }, AGENT, OK)).toEqual({ passed: false, at: AT, detail });
+    // Beside one of the agent's own, it isn't mentioned.
+    const both = checker({ pullRequests: () => [pr('failing')], strangersPullRequest: () => stranger });
+    expect(await both.check.one({ kind: 'pr-checks' }, AGENT, OK)).toEqual({ passed: false, at: AT, detail: 'PR #214 checks failing' });
   });
 });
 

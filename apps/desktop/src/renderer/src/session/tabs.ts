@@ -2,8 +2,9 @@
 // shell tabs, each a pane tree that can be split. Pure, so the rules are unit-tested; SessionBody and the agent tile's
 // shells chip draw them.
 import { paneIds, type PaneLayout } from '@agent-board/daemon/pane-layout';
-import { inTabOrder, isOwnedBy, isOwnTab, pullRequestOfUrl, type Agent, type DocumentSummary, type PullRequest, type Shell, type ShellOwner, type WindowOwner } from '@agent-board/daemon/protocol';
-import { OWN_SURFACE, surfaceKey, type DocSurface, type DocumentSurface, type GateSurface, type PlanSurface, type PullRequestSurface, type ReviewSurface, type Surface, type TodoSurface, type WebSurface } from '@agent-board/daemon/window-layout';
+import { inTabOrder, isOwnedBy, isOwnTab, pullRequestOfUrl, type Agent, type DocumentSummary, type PullRequest, type Shell, type ShellOwner, type SimulatorDevice, type SimulatorsState, type WindowOwner } from '@agent-board/daemon/protocol';
+import { OWN_SURFACE, surfaceKey, type DocSurface, type DocumentSurface, type GateSurface, type PlanSurface, type PullRequestSurface, type ReviewPageSurface, type ReviewSurface, type SimulatorSurface, type Surface, type TodoSurface, type WebSurface } from '@agent-board/daemon/window-layout';
+import type { PullRequestRef } from '@agent-board/tracker/pull-request-ref';
 import { webTabLabel } from '@agent-board/daemon/web-url';
 import { paneLabel } from '../board/rename';
 
@@ -174,12 +175,16 @@ export interface SessionTargets {
   agents: readonly Agent[];
   /** Shells, of which those that are tiles (no owner) count. */
   tiles: readonly Shell[];
+  /** Xcode's simulators; null or undefined until they are listed. */
+  simulators?: SimulatorsState | null;
+  /** The devices this window's agent has on the board: their tabs stay, on or off. */
+  onBoard?: readonly string[];
 }
 
 /**
  * What one of a window's tabs shows, named as its tab is: one of `windowTabs` (its own, or a shell
  * tab), another agent's session, a shell tile's panes, a pull request, a web page, an agent's gate
- * or its plans, one of its hand-off docs, or its to-do list.
+ * or its plans, one of its hand-off docs, its to-do list, its review rounds or its review page of a pull request.
  */
 export type WindowSurface = { key: string; surface: Surface; label: string } & (
   | { kind: 'tab'; tab: WindowTab }
@@ -191,8 +196,10 @@ export type WindowSurface = { key: string; surface: Surface; label: string } & (
   | { kind: 'plan'; plan: PlanSurface; agent: Agent }
   | { kind: 'todo'; todo: TodoSurface; agent: Agent }
   | { kind: 'review'; review: ReviewSurface; agent: Agent }
+  | { kind: 'review-page'; page: ReviewPageSurface; agent: Agent }
   | { kind: 'doc'; doc: DocSurface; agent: Agent }
   | { kind: 'document'; agent: Agent; document: DocumentSummary }
+  | { kind: 'simulator'; simulator: SimulatorSurface; device: SimulatorDevice | undefined; /** It is on the board, its tab dimmed until it is brought back. */ away: boolean }
 );
 
 /** The surface of an agent's gate. */
@@ -203,6 +210,12 @@ export const planSurfaceOf = (sessionId: string): PlanSurface => ({ kind: 'plan'
 
 /** The surface of an implementer's review rounds. */
 export const reviewSurfaceOf = (sessionId: string): ReviewSurface => ({ kind: 'review', sessionId });
+
+/** The surface of an agent's review page of a pull request. */
+export const reviewPageSurfaceOf = (sessionId: string, pr: PullRequestRef): ReviewPageSurface => ({ kind: 'review-page', sessionId, repo: pr.repo, number: pr.number });
+
+/** What a review page's tab is called, after its pull request's "PR #n". */
+const reviewPageLabel = (page: Pick<ReviewPageSurface, 'number'>): string => `Review #${page.number}`;
 
 /** The surface of an agent's own to-do list. */
 export const todoSurfaceOf = (sessionId: string): TodoSurface => ({ kind: 'todo', sessionId });
@@ -233,19 +246,20 @@ export const docSurfaceOf = (sessionId: string, path: string): DocSurface => ({ 
 export const docName = (path: string): string => path.split('/').filter(Boolean).at(-1) ?? path;
 
 /**
- * An agent's gate's, plans', to-do list's, review rounds' or doc's surface, named as its tab is: Gate, Plan, To do,
- * Review or the doc's file name, in its own window; else after its agent. Undefined once its agent has gone.
+ * An agent's gate's, plans', to-do list's, review rounds', review page's or doc's surface, named as its tab is: Gate,
+ * Plan, To do, Review, Review #n or the doc's file name, in its own window; else after its agent. Undefined once its agent has gone.
  */
 function agentToolSurface(owner: TabOwner, surface: Surface, agents: readonly Agent[]): WindowSurface | undefined {
-  if (surface.kind !== 'gate' && surface.kind !== 'plan' && surface.kind !== 'todo' && surface.kind !== 'review' && surface.kind !== 'doc') return undefined;
+  if (surface.kind !== 'gate' && surface.kind !== 'plan' && surface.kind !== 'todo' && surface.kind !== 'review' && surface.kind !== 'review-page' && surface.kind !== 'doc') return undefined;
   const agent = agents.find((each) => each.sessionId === surface.sessionId);
   if (agent === undefined) return undefined;
   const own = owner.kind === 'agent' && owner.agent.sessionId === agent.sessionId;
-  const name = surface.kind === 'gate' ? 'Gate' : surface.kind === 'plan' ? 'Plan' : surface.kind === 'todo' ? 'To do' : surface.kind === 'review' ? 'Review' : docName(surface.path);
+  const name = surface.kind === 'gate' ? 'Gate' : surface.kind === 'plan' ? 'Plan' : surface.kind === 'todo' ? 'To do' : surface.kind === 'review' ? 'Review' : surface.kind === 'review-page' ? reviewPageLabel(surface) : docName(surface.path);
   const base = { key: surfaceKey(surface), label: own ? name : `${name} · ${agent.name}`, agent };
   if (surface.kind === 'gate') return { ...base, surface, kind: 'gate', gate: surface };
   if (surface.kind === 'todo') return { ...base, surface, kind: 'todo', todo: surface };
   if (surface.kind === 'review') return { ...base, surface, kind: 'review', review: surface };
+  if (surface.kind === 'review-page') return { ...base, surface, kind: 'review-page', page: surface };
   return surface.kind === 'plan' ? { ...base, surface, kind: 'plan', plan: surface } : { ...base, surface, kind: 'doc', doc: surface };
 }
 
@@ -260,6 +274,31 @@ const pullRequestSurface = (surface: PullRequestSurface): WindowSurface => ({
 
 /** A web page's surface, named by its host as its tab is. */
 const webSurface = (surface: WebSurface): WindowSurface => ({ key: surfaceKey(surface), surface, label: webTabLabel(surface.url), kind: 'web', web: surface });
+
+/** The simulator's surface, named after its device, while that is on, or on the board (`away`); until the simulators are listed it is taken to be on. */
+function simulatorSurface(surface: SimulatorSurface, open: readonly Surface[], { simulators, onBoard = [] }: SessionTargets): WindowSurface | undefined {
+  const device = simulators?.devices.find((each) => each.udid === surface.udid);
+  const away = onBoard.includes(surface.udid);
+  if (simulators != null && !isDeviceOn(device) && !away) return undefined;
+  return { key: surfaceKey(surface), surface, label: simulatorLabel(device, open, simulators), kind: 'simulator', simulator: surface, device, away };
+}
+
+/** What a simulator's tab says: its device's name, with its iOS version where another of the `open` tabs' devices has that name. */
+export function simulatorLabel(device: SimulatorDevice | undefined, open: readonly Surface[], simulators: SimulatorsState | null | undefined): string {
+  if (device === undefined) return 'Simulator';
+  const namesake = simulators?.devices.some((each) => each.udid !== device.udid && each.name === device.name && isDeviceOn(each) && open.some((surface) => surface.kind === 'simulator' && surface.udid === each.udid));
+  return namesake === true ? `${device.name} · ${device.runtime}` : device.name;
+}
+
+/** Whether the surface `key` is in a pane beside the one that holds the window's own (the chat): not so for a tab over the chat, whatever else is split. */
+export function isBesideOwn(panes: readonly { surfaces: readonly { key: string }[] }[], key: string): boolean {
+  const paneOf = (wanted: string) => panes.find((pane) => pane.surfaces.some((surface) => surface.key === wanted));
+  const own = paneOf(OWN_SURFACE);
+  return own !== undefined && paneOf(key) !== own;
+}
+
+/** Whether a simulator is booted or booting: one that isn't has no tab. */
+export const isDeviceOn = (device: SimulatorDevice | undefined): boolean => device?.state === 'booted' || device?.state === 'booting';
 
 /** The session `surface` shows, if it is another session's and that is still there to show, never the window's own. */
 function sessionSurface(owner: TabOwner, surface: Surface, targets: SessionTargets): WindowSurface | undefined {
@@ -279,7 +318,7 @@ function sessionSurface(owner: TabOwner, surface: Surface, targets: SessionTarge
 /**
  * Every surface the window has: its own and its shell tabs (`windowTabs`), then those of `shown` (its layout's) that
  * show another session still there, then its pull requests and web pages, which are there for as long as their tabs
- * are. A tile that became a tab is no longer one to show.
+ * are, then what its agents show, and the simulators that are on. A tile that became a tab is no longer one to show.
  */
 export function windowSurfaces(owner: TabOwner, shells: readonly Shell[], shown: readonly Surface[], targets: SessionTargets): WindowSurface[] {
   const tabs = windowTabs(owner, shells).map((tab): WindowSurface => {
@@ -292,6 +331,7 @@ export function windowSurfaces(owner: TabOwner, shells: readonly Shell[], shown:
     ...shown.flatMap((surface) => (surface.kind === 'pr' ? [pullRequestSurface(surface)] : surface.kind === 'web' ? [webSurface(surface)] : [])),
     ...shown.flatMap((surface) => agentToolSurface(owner, surface, targets.agents) ?? []),
     ...shown.flatMap((surface) => documentSurface(owner, surface, targets.agents) ?? []),
+    ...shown.flatMap((surface) => (surface.kind === 'simulator' ? (simulatorSurface(surface, shown, targets) ?? []) : [])),
   ];
 }
 
@@ -303,8 +343,10 @@ export function tabWindowTitle(surface: Surface): string {
   if (surface.kind === 'plan') return 'Plan';
   if (surface.kind === 'todo') return 'To do';
   if (surface.kind === 'review') return 'Review';
+  if (surface.kind === 'review-page') return reviewPageLabel(surface);
   if (surface.kind === 'doc') return docName(surface.path);
   if (surface.kind === 'document') return 'Document';
+  if (surface.kind === 'simulator') return 'Simulator';
   return 'Tabs';
 }
 
@@ -335,7 +377,7 @@ export function surfaceAgentIds(owner: TabOwner | undefined, shown: readonly Sur
   const ids = new Set<string>(owner?.kind === 'agent' ? [owner.agent.sessionId] : []);
   for (const surface of shown) {
     if (surface.kind === 'session' && surface.target.kind === 'agent') ids.add(surface.target.id);
-    else if (surface.kind === 'gate' || surface.kind === 'plan' || surface.kind === 'todo' || surface.kind === 'review' || surface.kind === 'doc' || surface.kind === 'document') ids.add(surface.sessionId);
+    else if (surface.kind === 'gate' || surface.kind === 'plan' || surface.kind === 'todo' || surface.kind === 'review' || surface.kind === 'review-page' || surface.kind === 'doc' || surface.kind === 'document') ids.add(surface.sessionId);
   }
   return [...ids].sort();
 }

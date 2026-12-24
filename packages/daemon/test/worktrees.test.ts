@@ -1,9 +1,11 @@
-import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { addDetachedWorktree, addWorktree, agentWorktreePath, localBaseBranch, removeWorktree, unsavedWork } from '../src/worktrees.ts';
-import { git, gitWritesBefore, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
+import { unsavedReposInside } from '../src/repos-inside.ts';
+import { projectConfigRecord } from '../src/project-config.ts';
+import { addDetachedWorktree, addWorktree, agentWorktreePath, localBaseBranch, removeWorktree, unsavedWork, WorktreeRefused } from '../src/worktrees.ts';
+import { git, gitWritesBefore, repoInside, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
 
 /** A repo and a worktree of it, in the folder an agent's would be in. */
 async function worktreeOf(branch = 'busy'): Promise<{ repo: string; worktree: string }> {
@@ -101,6 +103,140 @@ describe("unsavedWork in a repo whose own config names a filter", () => {
     const branch = git(repo, 'symbolic-ref', '--short', 'HEAD');
     expect(await unsavedWork(repo, repo, branch)).toBe('its worktree has 1 uncommitted file');
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe('unsavedWork with another repo inside the worktree', () => {
+  /** A worktree on `busy` with a repo inside it, its commit on another branch too, so only uncommitted work counts. */
+  async function withRepoInside() {
+    const { repo, worktree } = await worktreeOf();
+    const inside = repoInside(worktree);
+    git(repo, 'branch', 'kept', 'busy');
+    return { ...inside, worktree, unsaved: () => unsavedWork(repo, worktree, 'busy') };
+  }
+
+  it('finds nothing in a clean one, and what is uncommitted in a changed one, running no filter its config names', async () => {
+    const { path, ran, unsaved } = await withRepoInside();
+    expect(await unsaved()).toBeUndefined();
+    writeFileSync(join(path, 'lib.ts'), 'later\n');
+    expect(await unsaved()).toBe('the repo inside its worktree at vendor has 1 uncommitted file');
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it('finds an untracked file in it, though its config hides them', async () => {
+    const { path, unsaved } = await withRepoInside();
+    git(path, 'config', 'status.showUntrackedFiles', 'no');
+    writeFileSync(join(path, 'new.ts'), 'mine\n');
+    expect(await unsaved()).toBe('the repo inside its worktree at vendor has 1 uncommitted file');
+  });
+
+  it('finds what is uncommitted in a repo inside that one, running no filter either config names', async () => {
+    const { path, ran, worktree, unsaved } = await withRepoInside();
+    const deeper = repoInside(path);
+    // Making that one's commit ran the filter, as the test's own git, and told git the file is the same.
+    rmSync(ran, { force: true });
+    utimesSync(join(path, 'lib.ts'), 2, 2);
+    // Its commit has moved on from the one the worktree has.
+    expect(await unsaved()).toBe('its worktree has 1 uncommitted file');
+    git(worktree, 'update-index', '--cacheinfo', `160000,${git(path, 'rev-parse', 'HEAD')},vendor`);
+    git(worktree, 'commit', '--quiet', '-m', 'Vendor again');
+    git(worktree, 'branch', '--force', 'kept', 'busy');
+    rmSync(ran, { force: true });
+    utimesSync(join(path, 'lib.ts'), 3, 3);
+    utimesSync(join(deeper.path, 'lib.ts'), 3, 3);
+    rmSync(deeper.ran, { force: true });
+    expect(await unsaved()).toBeUndefined();
+    writeFileSync(join(deeper.path, 'lib.ts'), 'later\n');
+    expect(await unsaved()).toBe('the repo inside its worktree at vendor has 1 uncommitted file');
+    expect([existsSync(ran), existsSync(deeper.ran)]).toEqual([false, false]);
+  });
+
+  it.each([
+    ['whose .git is gone', (path: string) => rmSync(join(path, '.git'), { recursive: true }), /has files but no \.git/],
+    ['whose .git is broken', (path: string) => rmSync(join(path, '.git', 'HEAD')), /not a git repository/],
+    ['whose config names another folder as its files', (path: string) => void git(path, 'config', 'core.worktree', tempDataDir()), /its config names another folder/],
+  ])('takes one %s as holding unsaved work, and says why', async (_, breakIt, why) => {
+    const { path, ran, unsaved } = await withRepoInside();
+    writeFileSync(join(path, 'lib.ts'), 'later\n');
+    breakIt(path);
+    const reason = await unsaved();
+    expect(reason).toContain('the repo inside its worktree at vendor could not be checked for changes: ');
+    expect(reason).toMatch(why);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it.each([
+    ['a line separator', 'e\u2028vil', 'the repo inside its worktree at vendor has 1 uncommitted file'],
+    ['a byte that is not UTF-8', '\u00ff', /at vendor could not be checked for changes: .*isn't UTF-8/],
+  ])('runs no filter whose name holds %s', async (_, name, expected) => {
+    const { path, ran, unsaved } = await withRepoInside();
+    // As bytes: U+00FF alone is 0xff, which git takes in a name as it takes any other.
+    const bytes = Buffer.from(name, name === '\u00ff' ? 'latin1' : 'utf8');
+    writeFileSync(join(path, '.git', 'info', 'attributes'), Buffer.concat([Buffer.from('*.ts filter='), bytes, Buffer.from('\n')]));
+    appendFileSync(join(path, '.git', 'config'), Buffer.concat([Buffer.from('[filter "'), bytes, Buffer.from(`"]\n\tclean = "touch '${ran}'; cat"\n`)]));
+    writeFileSync(join(path, 'lib.ts'), 'later\n');
+    expect(await unsaved()).toMatch(expected);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it('follows no link to a repo, so links that lead back to one they are in end the check', { timeout: 15_000 }, async () => {
+    const { path, unsaved } = await withRepoInside();
+    symlinkSync('..', join(path, 'up1'));
+    symlinkSync('..', join(path, 'up2'));
+    const head = git(path, 'rev-parse', 'HEAD');
+    for (const link of ['up1', 'up2']) git(path, 'update-index', '--add', '--cacheinfo', `160000,${head},${link}/vendor`);
+    expect(await unsaved()).toMatch(/^the repo inside its worktree at vendor has \d uncommitted files$/);
+  });
+
+  it.each([
+    ['is reached through a link', (worktree: string) => symlinkSync(tempRepo(), join(worktree, 'link')), 'link/repo', /goes through a symbolic link/],
+    ['is not UTF-8', () => {}, Buffer.from([0x61, 0xff]), /isn't UTF-8/],
+  ])('takes one as holding unsaved work when its path %s', async (_, prepare, inside, why) => {
+    const { repo, worktree } = await worktreeOf();
+    git(repo, 'branch', 'kept', 'busy');
+    prepare(worktree);
+    const entry = Buffer.concat([Buffer.from(`160000 ${git(repo, 'rev-parse', 'HEAD')}\t`), Buffer.from(inside), Buffer.from('\0')]);
+    execFileSync('git', ['-C', worktree, 'update-index', '-z', '--index-info'], { input: entry });
+    const [found] = await unsavedReposInside(worktree);
+    expect(found?.why).toMatch(why);
+    expect(await unsavedWork(repo, worktree, 'busy')).toBeDefined();
+  });
+
+  it('leaves a worktree there, unforced, when the filters its repo names cannot all be turned off', async () => {
+    const { repo, worktree } = await worktreeOf();
+    appendFileSync(join(repo, '.git', 'config'), Buffer.from('[filter "\u00ff"]\n\tclean = cat\n', 'latin1'));
+    await expect(removeWorktree(repo, worktree, 'busy', false, { force: false })).rejects.toThrow(WorktreeRefused);
+    expect(existsSync(worktree)).toBe(true);
+  });
+
+  it('stops at its time limit, and takes what it has not read as holding unsaved work', async () => {
+    const { worktree } = await withRepoInside();
+    await expect(unsavedReposInside(worktree, 1)).rejects.toThrow(/took longer than/);
+  });
+
+  it('ends at its time limit part way through the repos, not after one limit for each', { timeout: 15_000 }, async () => {
+    const { path, worktree } = await withRepoInside();
+    const head = git(path, 'rev-parse', 'HEAD');
+    for (const copy of ['vendor2', 'vendor3']) {
+      cpSync(path, join(worktree, copy), { recursive: true });
+      git(worktree, 'update-index', '--add', '--cacheinfo', `160000,${head},${copy}`);
+    }
+    // Every status hangs: the first one takes all the time there is.
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const bin = tempDataDir();
+    const statuses = join(bin, 'statuses');
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *' status '*) echo one >> '${statuses}'; exec sleep 60 ;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH ?? ''}`);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    await expect(unsavedReposInside(worktree, 3000)).rejects.toThrow('the repos inside it took longer than 3 s to check');
+    expect(readFileSync(statuses, 'utf8')).toBe('one\n');
+  });
+
+  it('finds nothing in a submodule never checked out: its folder is empty, or gone', async () => {
+    const { path, unsaved } = await withRepoInside();
+    rmSync(path, { recursive: true });
+    mkdirSync(path);
+    expect(await unsaved()).toBeUndefined();
   });
 });
 
@@ -316,6 +452,7 @@ describe('addDetachedWorktree with the project config of another commit', () => 
     expect(made).toEqual({
       commit: git(repo, 'rev-parse', 'feat'),
       configPutBack: ['.claude/hooks/guard.sh', '.claude/hooks/new.sh', '.claude/settings.json', '.mcp.json'],
+      configRecord: projectConfigRecord(worktree),
     });
     expect(readFileSync(join(worktree, '.claude', 'settings.json'), 'utf8')).toBe('{"permissions":{"defaultMode":"default"}}\n');
     expect(statSync(join(worktree, '.claude', 'hooks', 'guard.sh')).mode & 0o111).not.toBe(0);
@@ -386,7 +523,11 @@ describe('addDetachedWorktree with the project config of another commit', () => 
     git(repo, 'branch', 'same', head);
     const worktree = agentWorktreePath(tempDataDir(), repo, 'same-review');
 
-    expect(await addDetachedWorktree(repo, worktree, 'same', head)).toEqual({ commit: head, configPutBack: [] });
+    expect(await addDetachedWorktree(repo, worktree, 'same', head)).toEqual({
+      commit: head,
+      configPutBack: [],
+      configRecord: projectConfigRecord(worktree),
+    });
     expect(git(worktree, 'ls-files', '-v').split('\n').filter((line) => !line.startsWith('H '))).toEqual([]);
   });
 
@@ -444,5 +585,134 @@ describe('addDetachedWorktree with the project config of another commit', () => 
 
     await expect(addDetachedWorktree(repo, worktree, 'feat', head)).rejects.toThrow(/submodule/);
     expect(existsSync(worktree)).toBe(false);
+  });
+});
+
+describe("addDetachedWorktree with another commit's project config, for a folder of the repo", () => {
+  /** Commits what `change` does to the files of `branch` (made from HEAD when it is new), leaving the checkout as it was. */
+  function commitOn(repo: string, branch: string, change: (checkout: string) => void): void {
+    const checkout = join(tempDataDir(), 'checkout');
+    const exists = git(repo, 'branch', '--list', branch) !== '';
+    git(repo, 'worktree', 'add', '-q', ...(exists ? [checkout, branch] : ['-b', branch, checkout]));
+    change(checkout);
+    git(checkout, 'add', '-A');
+    git(checkout, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'work');
+    git(repo, 'worktree', 'remove', '--force', checkout);
+  }
+  const write = (root: string, path: string, text: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  /** A repo whose HEAD has project config in `apps`, `apps/web` and `docs`, and HEAD's commit. */
+  function repoWithFolders(): { repo: string; head: string } {
+    const repo = tempRepo();
+    write(repo, 'apps/.claude/settings.json', '{"model":"ours"}\n');
+    write(repo, 'apps/web/.mcp.json', '{"mcpServers":{}}\n');
+    write(repo, 'docs/.mcp.json', '{"mcpServers":{}}\n');
+    git(repo, 'add', '-A');
+    git(repo, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'config');
+    return { repo, head: git(repo, 'rev-parse', 'HEAD') };
+  }
+
+  it('puts back that of each folder from the root down to it, and leaves the rest as the branch has it', async () => {
+    const { repo, head } = repoWithFolders();
+    commitOn(repo, 'feat', (checkout) => {
+      write(checkout, 'apps/.claude/settings.json', '{"model":"theirs"}\n');
+      rmSync(join(checkout, 'apps', 'web', '.mcp.json'));
+      write(checkout, 'apps/web/.codex/config.toml', 'model = "theirs"\n');
+      write(checkout, 'docs/.mcp.json', '{"mcpServers":{"theirs":{}}}\n');
+    });
+    const worktree = agentWorktreePath(tempDataDir(), repo, 'feat-review');
+
+    const made = await addDetachedWorktree(repo, worktree, 'feat', head, 'apps/web');
+
+    expect(made.configPutBack).toEqual(['apps/.claude/settings.json', 'apps/web/.codex/config.toml', 'apps/web/.mcp.json']);
+    expect(made.configRecord).toBe(projectConfigRecord(worktree, 'apps/web'));
+    expect(readFileSync(join(worktree, 'apps', '.claude', 'settings.json'), 'utf8')).toBe('{"model":"ours"}\n');
+    expect(readFileSync(join(worktree, 'apps', 'web', '.mcp.json'), 'utf8')).toBe('{"mcpServers":{}}\n');
+    expect(existsSync(join(worktree, 'apps', 'web', '.codex', 'config.toml'))).toBe(false);
+    expect(readFileSync(join(worktree, 'docs', '.mcp.json'), 'utf8')).toContain('theirs');
+    expect(git(worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+  });
+
+  it('puts it back where the branch no longer has the folder', async () => {
+    const { repo, head } = repoWithFolders();
+    commitOn(repo, 'feat', (checkout) => rmSync(join(checkout, 'apps'), { recursive: true }));
+    const worktree = agentWorktreePath(tempDataDir(), repo, 'feat-review');
+    await addDetachedWorktree(repo, worktree, 'feat', head, 'apps/web');
+    expect(readFileSync(join(worktree, 'apps', 'web', '.mcp.json'), 'utf8')).toBe('{"mcpServers":{}}\n');
+    expect(git(worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+  });
+
+  it("refuses, leaving no worktree, when the branch has a link on the way to it", async () => {
+    const { repo, head } = repoWithFolders();
+    commitOn(repo, 'feat', (checkout) => {
+      rmSync(join(checkout, 'apps'), { recursive: true });
+      write(checkout, 'theirs/web/.mcp.json', '{"mcpServers":{"theirs":{}}}\n');
+      symlinkSync('theirs', join(checkout, 'apps'));
+    });
+    const worktree = agentWorktreePath(tempDataDir(), repo, 'feat-review');
+    await expect(addDetachedWorktree(repo, worktree, 'feat', head, 'apps/web')).rejects.toThrow(/"apps", in the path of its zone's folder, is not a folder/);
+    expect(existsSync(worktree)).toBe(false);
+  });
+
+  it.each([
+    ['its config', 'apps/web/.MCP.json', /"apps\/web\/\.MCP\.json" is project config to a case-insensitive disk/],
+    ['the folder', 'Apps/web/.mcp.json', /"Apps" and "apps", its zone's folder, are one path to a case-insensitive disk/],
+  ])('refuses, leaving no worktree, when the branch spells %s another way', async (_, path, why) => {
+    const { repo, head } = repoWithFolders();
+    const blob = git(repo, 'rev-parse', 'HEAD:docs/.mcp.json');
+    commitOn(repo, 'feat', (checkout) => git(checkout, 'rm', '-rq', 'apps'));
+    git(repo, 'worktree', 'add', '-q', '--no-checkout', join(tempDataDir(), 'spelled'), 'feat');
+    const spelled = git(repo, 'worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree ')).at(-1)!.slice('worktree '.length);
+    git(spelled, 'read-tree', 'HEAD');
+    git(spelled, 'update-index', '--add', '--cacheinfo', `100644,${blob},${path}`);
+    git(spelled, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'config spelled another way');
+    const worktree = agentWorktreePath(tempDataDir(), repo, 'feat-review');
+    await expect(addDetachedWorktree(repo, worktree, 'feat', head, 'apps/web')).rejects.toThrow(why);
+    expect(existsSync(worktree)).toBe(false);
+  });
+
+  /** A repo whose HEAD has a link at `path` to `target`, a branch of it with a change of its own, and where a reviewer of that goes. */
+  function linked(path: string, target: string): { repo: string; head: string; worktree: string } {
+    const { repo } = repoWithFolders();
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    symlinkSync(target, join(repo, path));
+    git(repo, 'add', '-A');
+    git(repo, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'a link');
+    commitOn(repo, 'feat', (checkout) => write(checkout, 'src/work.ts', 'export {};\n'));
+    return { repo, head: git(repo, 'rev-parse', 'HEAD'), worktree: agentWorktreePath(tempDataDir(), repo, 'feat-review') };
+  }
+
+  it.each([
+    ['a folder of the repo', '.claude', 'tools/claude'],
+    ['a file of the repo', '.claude/settings.json', '../tools/settings.json'],
+    ['nothing yet', '.mcp.json', 'missing.json'],
+    ['the repo itself', '.claude/repo', '..'],
+    ['a folder above that of its zone', '.claude/apps', '../apps'],
+    ['the config of another folder', '.mcp.json', 'docs/.mcp.json'],
+    ['a way back up from a named folder', '.claude/link', 'hooks/../../tools'],
+    ["the harness's own worktrees", '.claude/link', 'worktrees/one'],
+    ['the config by a name only the disk takes for it', '.claude/link', '../.CODEX/config.toml'],
+  ])('refuses, leaving no worktree, when the config has a link to %s', async (_, path, target) => {
+    const { repo, head, worktree } = linked(path, target);
+    await expect(addDetachedWorktree(repo, worktree, 'feat', head, 'apps/web')).rejects.toThrow(`${JSON.stringify(path)}, a link to ${JSON.stringify(target)}`);
+    expect(existsSync(worktree)).toBe(false);
+  });
+
+  it.each([
+    ['a file of the same config', '.claude/guard', 'hooks/guard.sh'],
+    ["the root's config from the folder", 'apps/web/.codex/config.toml', '../../../.codex/config.toml'],
+    ["the folder's config from the root", '.claude/web.json', '../apps/web/.mcp.json'],
+    ['a file outside the repo', '.claude/settings.local.json', '../../shared/settings.json'],
+    ['a file by its full path', '.claude/settings.local.json', '/etc/claude/settings.json'],
+  ])('starts one when the config has a link to %s', async (_, path, target) => {
+    const { repo, head, worktree } = linked(path, target);
+    expect(await addDetachedWorktree(repo, worktree, 'feat', head, 'apps/web')).toMatchObject({ configPutBack: [] });
+  });
+
+  it('starts one when only something else in the repo is a link', async () => {
+    const { repo, head, worktree } = linked('docs/.claude', '../tools/claude');
+    expect(await addDetachedWorktree(repo, worktree, 'feat', head, 'apps/web')).toMatchObject({ configPutBack: [] });
   });
 });

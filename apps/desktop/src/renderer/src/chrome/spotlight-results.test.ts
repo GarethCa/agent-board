@@ -380,7 +380,8 @@ describe('spotlightGroups and windows', () => {
     const found = (query: string) => groups(query).find((group) => group.label === 'Windows')?.rows ?? [];
     expect(found('rvw 1265').map((row) => row.marks)).toEqual([[4, 5, 6, 7, 9, 11, 14]]);
     expect(found('reveiw')).toEqual([]);
-    expect(names(groups('reveiw').flatMap((group) => group.rows))).toEqual(['Reveiw notes', 'ENG-1265 review']);
+    // Settings about reviews are found too, in their own group.
+    expect(names(groups('reveiw').filter((group) => group.label !== 'Settings').flatMap((group) => group.rows))).toEqual(['Reveiw notes', 'ENG-1265 review']);
   });
 
   it('lists the window of the session the view shows last, so ↵ lands on another', () => {
@@ -532,8 +533,8 @@ describe('ranking matches as good as each other', () => {
   it('lifts the actions picked often', () => {
     const sources = { agents: [], shells: [], zones, shows: 'turns' as const, canStartAgent: true, simplified: true, boards: [{ id: 'b1', name: 'Main' } as Board], board: 'b1', now };
     const actions = (picks: ReadonlyMap<string, SpotlightPick>) => names(spotlightGroups('new', { ...sources, picks }).find((group) => group.label === 'Actions')?.rows ?? []);
-    expect(actions(new Map())).toEqual(['New agent', 'New board…']);
-    expect(actions(new Map([['action:newBoard', { count: 4, last: now - 10 * day }]]))).toEqual(['New board…', 'New agent']);
+    expect(actions(new Map())).toEqual(['New agent', 'New whiteboard', 'New board…']);
+    expect(actions(new Map([['action:newBoard', { count: 4, last: now - 10 * day }]]))).toEqual(['New board…', 'New agent', 'New whiteboard']);
   });
 });
 
@@ -985,6 +986,20 @@ describe('spotlightGroups across boards', () => {
     expect(groups[0]!.rows[1]!.board?.name).toBe('Website');
     expect(names(groups[1]!.rows)).toEqual(['Busy here']);
     expect(names(groups[2]!.rows)).toEqual(['agent-board']);
+  });
+
+  it('offers New whiteboard on the board shown, by its words too, but not on a flow board or in a window without the boards', () => {
+    const actions = (query: string, board?: Partial<Board>) =>
+      names(
+        spotlightGroups(query, {
+          agents: [], shells: [], zones, shows: 'turns',
+          ...(board !== undefined && { boards: [{ id: 'b1', name: 'Main', ...board } as Board], board: 'b1' }),
+        }).find((group) => group.label === 'Actions')?.rows ?? [],
+      );
+    expect(actions('new white', {})).toEqual(['New whiteboard']);
+    expect(actions('sketch', {})).toEqual(['New whiteboard']);
+    expect(actions('new white', { kind: 'flow' })).toEqual([]);
+    expect(actions('new white')).toEqual([]);
   });
 
   it('offers New board… among the actions, under either design, only with the boards', () => {

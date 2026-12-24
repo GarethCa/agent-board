@@ -6,7 +6,7 @@ import { wakeAct } from '../paused';
 export type NowActionKind = 'stop' | 'pause' | 'wake' | 'merge';
 
 /** What the header needs of an agent to say what it offers, and to wake it. */
-type NowAgent = Pick<Agent, 'endedAt' | 'state' | 'reviewOf' | 'shellHarness' | 'schedule' | 'ask' | 'removeAsk' | 'plan' | 'permissions'>;
+type NowAgent = Pick<Agent, 'endedAt' | 'state' | 'reviewOf' | 'shellHarness' | 'schedule' | 'ask' | 'removeAsk' | 'plan' | 'permissions' | 'commands'>;
 
 /**
  * What the header of an open agent offers for what it is doing now, in order: Stop while a turn is under way (its state

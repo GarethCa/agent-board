@@ -1,7 +1,8 @@
 import { Expand } from 'lucide-react';
 import { SIMULATOR_PILL_SIZE, SIMULATOR_TILE_SIZE, type SimulatorDevice, type SimulatorsState } from '@agent-board/daemon/protocol';
 import { TileButton, TileMenu } from '../tile-parts';
-import { SimulatorCardView, SimulatorPillView, type SimulatorCardActions } from './SimulatorCard';
+import { SimulatorCardView, SimulatorPillView } from './SimulatorCard';
+import type { SimulatorCardActions, SimulatorScreenView } from './SimulatorScreen';
 import { FixedNow } from '../../inbox/use-now';
 import { afterAsk, simulatorTile, type SimulatorTileState } from './simulator-tile';
 import type { PhoneView } from './use-phone';
@@ -28,7 +29,7 @@ const withPro = (more: Partial<SimulatorDevice>) => installed([{ ...PRO, ...more
 const ACTIONS: SimulatorCardActions = { pick: () => {}, boot: () => {}, retry: () => {}, tryLive: async () => {} };
 
 /** The time every card is drawn at, so a screenshot's age stays put. */
-const NOW = Date.UTC(2026, 0, 5, 9);
+export const NOW = Date.UTC(2026, 0, 5, 9);
 
 /** A phone as the tile has it once its screen is clicked, its controls inert. */
 const phone = (more: Partial<PhoneView> = {}): PhoneView => ({
@@ -38,6 +39,20 @@ const phone = (more: Partial<PhoneView> = {}): PhoneView => ({
   actions: { home: () => {}, rotate: () => {}, screenshot: () => {}, keyboard: () => {} },
   ...more,
 });
+
+/** A live phone as a huddle's tab shows it, with the keyboard or without. */
+export const livePhone = (focused: boolean): SimulatorScreenView => ({
+  state: simulatorTile({ simulators: withPro({ state: 'booted', stream: 'live', streamUrl: still }), udid: PRO.udid }),
+  actions: ACTIONS,
+  screen: true,
+  phone: phone({ focused }),
+});
+
+/** A phone whose live screen stopped working, as a huddle's tab shows it: its newest screenshot. */
+export const viewOnlyPhone = (): SimulatorScreenView => {
+  const state = simulatorTile({ simulators: withPro({ state: 'booted', stream: 'view-only', viewOnly: { why: 'stopped', stillAt: NOW - 2_000 } }), udid: PRO.udid });
+  return { state: state.kind === 'view-only' ? { ...state, still: { url: still, at: NOW - 2_000 } } : state, actions: ACTIONS, screen: true, phone: phone({ focused: false }) };
+};
 
 /** Each state of a simulator tile, by the name its screenshot gives it, from the simulators as the daemon would list them. */
 const CARDS: { name: string; simulators: SimulatorsState | null; udid: string; corner?: boolean; phone?: PhoneView; then?: (state: SimulatorTileState) => SimulatorTileState }[] = [

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
@@ -18,7 +18,7 @@ import {
   type StepsAskEnd,
 } from '../src/protocol.ts';
 import { createFakeClock } from './fake-clock.ts';
-import { tempDataDir } from './helpers.ts';
+import { namedPipe, tempDataDir } from './helpers.ts';
 
 const START = new Date('2026-10-14T14:00:00.000Z');
 
@@ -459,6 +459,19 @@ describe('a plan the user edits before deciding', () => {
     expect(readFileSync(file, 'utf8')).toBe(edited);
   });
 
+  it('never waits on a plan’s file replaced by a named pipe', async () => {
+    const worktree = tempDataDir();
+    const file = join(worktree, 'migration.md');
+    writeFileSync(file, steps);
+    const { host } = asks(memoryDb(), worktree);
+    const waited = host.presentPlan('s1', { title: 'Plan', body: steps, format: 'markdown', path: file }, never());
+    const mine = host.edit('s1', host.latestPlan('s1')!.id, edited);
+    unlinkSync(file);
+    namedPipe(file);
+    host.decide('s1', mine.id, 'approved', '');
+    expect((await waited).edits).toMatchObject({ written: false, problem: "can't read the file: it is not a plain file" });
+  });
+
   it('never writes over a file that changed while the plan waited: the agent applies the edit itself', async () => {
     const worktree = tempDataDir();
     const file = join(worktree, 'migration.md');
@@ -560,7 +573,7 @@ describe('a plan an agent leaves instead of waiting on', () => {
   it('is not a call waiting on the user: its agent is not mid-turn for it, yet its plan still waits for review', () => {
     const { host } = asks();
     host.leavePlan('s1', plan);
-    const agent = { ask: null, removeAsk: null, plan: host.latestPlan('s1')!, state: 'idle' as const, endedAt: null, permissions: [] };
+    const agent = { ask: null, removeAsk: null, plan: host.latestPlan('s1')!, state: 'idle' as const, endedAt: null, permissions: [], commands: [] };
     expect(waitsOnUser(agent)).toBe(false);
     expect(isMidTurn(agent)).toBe(false);
     expect(planPending(agent)).toBe(true);

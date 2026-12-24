@@ -27,7 +27,7 @@ import {
   withQuickAgent,
 } from './sheet-edits';
 
-/** Tickets go by team through a router, severe ones by a rule to a limit, the rest to Your OK. */
+/** Tickets go by team through a router, severe ones by a rule to a limit, the rest to Your approval. */
 const GRAPH: IntakeGraph = {
   sources: [{ id: 'in', kind: 'linear', name: 'Tickets', next: 'team', config: {} }],
   nodes: [
@@ -41,7 +41,7 @@ const GRAPH: IntakeGraph = {
     { id: 'sev', kind: 'rule', name: 'Severe?', config: { answers: [{ answer: 'yes', when: { all: [{ field: 'labels', test: 'has', value: 'bug' }, { field: 'title', test: 'exists', not: true }] } }], otherwise: 'no' }, next: { yes: 'cap', no: 'ok' } },
     { id: 'ask', kind: 'quickAgent', name: 'Small?', config: { question: 'Is it small?' }, next: { yes: 'ok', no: 'ok', unsure: 'ok' } },
     { id: 'cap', kind: 'limit', name: 'Two', config: { atATime: 2, freesWhen: 'huddleClosed' }, next: 'ok' },
-    { id: 'ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+    { id: 'ok', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
     { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
   ],
 };
@@ -221,10 +221,11 @@ describe('routerEnds', () => {
 });
 
 describe('inSheet', () => {
-  const at = (inside: boolean) => ({ closest: (selector: string) => (inside && selector === '.flow-sheet' ? {} : null) }) as unknown as EventTarget;
-  it('is true only for a target inside a step sheet', () => {
-    expect(inSheet(at(true))).toBe(true);
-    expect(inSheet(at(false))).toBe(false);
+  const at = (inside: string) => ({ closest: (selector: string) => (selector.split(', ').includes(inside) ? {} : null) }) as unknown as EventTarget;
+  it('is true only for a target inside a step sheet or a trail', () => {
+    expect(inSheet(at('.flow-sheet'))).toBe(true);
+    expect(inSheet(at('.flow-trail'))).toBe(true);
+    expect(inSheet(at('.react-flow'))).toBe(false);
     expect(inSheet(null)).toBe(false);
     expect(inSheet({} as EventTarget)).toBe(false);
   });
@@ -250,7 +251,7 @@ describe('a step\'s goes-to menu', () => {
     expect(goTo(GRAPH, 'cap', null, 'sev')?.nodes.find((node) => node.id === 'cap')).toMatchObject({ next: 'sev' });
   });
 
-  it('leaves an answer going to no step, to wait for your OK, but never a limit\'s line', () => {
+  it('leaves an answer going to no step, to wait for your approval, but never a limit\'s line', () => {
     const next = goTo(GRAPH, 'sev', 'no', null);
     expect(next?.nodes.find((node) => node.id === 'sev')).toMatchObject({ next: { yes: 'cap' } });
     expect(goTo(GRAPH, 'cap', null, null)).toBeNull();
@@ -263,7 +264,7 @@ describe('a step\'s goes-to menu', () => {
     expect(goTo(GRAPH, 'team', 'web', null)).toBeNull();
   });
 
-  it('never takes a step\'s only line away, as a step needs one; an answer with no line yet already waits for your OK', () => {
+  it('never takes a step\'s only line away, as a step needs one; an answer with no line yet already waits for your approval', () => {
     const rule = (next: Record<string, string>): IntakeGraph => ({
       sources: [],
       nodes: [

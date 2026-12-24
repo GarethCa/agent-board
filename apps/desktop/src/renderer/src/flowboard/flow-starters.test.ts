@@ -13,7 +13,7 @@ describe('what a blank flow board starts from', () => {
     expect(parseIntakeGraph(graph)).toEqual(graph);
   });
 
-  it.each(SOURCE_STARTS)('$name is saved as one source, its instruction check, one Your OK and the tagged hold', ({ graph }) => {
+  it.each(SOURCE_STARTS)('$name is saved as one source, its instruction check, one Your approval and the tagged hold', ({ graph }) => {
     expect(withInstructionCheck(graph)).toBe(graph);
     expect(graph.sources).toHaveLength(1);
     const [check, ok, held, ...rest] = graph.nodes;

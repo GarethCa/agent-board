@@ -34,6 +34,7 @@ export function viewMenu(packaged: boolean, technical: TechnicalItem, keys = men
       { label: 'Tool', submenu: [keys.key('Select', 'move.select'), keys.key('Box Select', 'move.box'), keys.key('Hand', 'move.hand')] },
       keys.key('Cycle Connections', 'move.connections'),
       keys.action('Show Tethers', 'tethers', true),
+      keys.action('Show Marks', 'whiteboardMarks', true),
       keys.action('Snap to Grid', 'snapToGrid', true),
       keys.action('Show Minimap', 'minimap', true),
       { type: 'separator' },

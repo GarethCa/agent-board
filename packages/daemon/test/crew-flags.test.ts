@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CREW_FLAG_GATHER_MS, LEAD_UNTOLD_MS, QUIET_CREW_MS, createCrewFlags } from '../src/crew-flags.ts';
-import type { Agent, AgentFlag, AgentState } from '../src/protocol.ts';
+import type { Agent, AgentFlag, AgentState, BoardEventKind } from '../src/protocol.ts';
 import type { RunStart } from '../src/schedules.ts';
 import { flagLeadOf } from '../src/huddles.ts';
 import { createFakeClock } from './fake-clock.ts';
@@ -49,13 +49,61 @@ function agentOf(
   } as Agent;
 }
 
+/** The event subscriptions, with the lead subscribed to `kinds`: each event it is given by key, or was `heard`. */
+function eventStore(kinds: readonly BoardEventKind[], leads: readonly string[] = [LEAD]) {
+  const given: { to: string; kind: BoardEventKind; line: string }[] = [];
+  /** What each was given and has not had yet, unless `reached`. */
+  const waiting = new Map<string, { to: string; kind: BoardEventKind; key: string; event: (typeof given)[number] }>();
+  const keys = new Set<string>();
+  const take = (id: string) => {
+    const event = waiting.get(id)?.event;
+    if (event === undefined || store.reached) return;
+    waiting.delete(id);
+    given.splice(given.indexOf(event), 1);
+  };
+  const store = {
+    given,
+    lines: (to = LEAD) => given.filter((each) => each.to === to).map((each) => each.line),
+    /** The agents whose flag is for the user alone. */
+    forUser: new Set<string>(),
+    /** Whether the lead has had what it was given, and whether it still waits at its prompt. */
+    reached: true,
+    waits: false,
+    events: {
+      hears: (sessionId: string, kind: BoardEventKind) => leads.includes(sessionId) && kinds.includes(kind),
+      tell: (to: string, kind: BoardEventKind, key: string, line: string) => {
+        if (keys.has(`${to} ${key}`)) return;
+        keys.add(`${to} ${key}`);
+        const event = { to, kind, line };
+        given.push(event);
+        waiting.set(`${to} ${key}`, { to, kind, key, event });
+      },
+      heard: (to: string, _kind: BoardEventKind, key: string) => {
+        keys.add(`${to} ${key}`);
+        take(`${to} ${key}`);
+      },
+      unheard: (to: string, prefix: string) => (store.reached ? [] : [...waiting.values()].filter((each) => each.to === to && each.key.startsWith(prefix)).map(({ kind, key }) => ({ kind, key }))),
+      takeBack: (to: string, key: string) => {
+        take(`${to} ${key}`);
+        keys.delete(`${to} ${key}`);
+      },
+      owes: (to: string, kind: BoardEventKind, key: string) => store.events.hears(to, kind) && !keys.has(`${to} ${key}`),
+      reached: () => store.reached,
+      crewNewsWaits: (sessionId: string) => store.waits && leads.includes(sessionId),
+    },
+  };
+  return store;
+}
+
 /** Crew flags over a board of agents the test changes, with the lead's every `tell` recorded and answered by `answer`. */
-function board(leadState: AgentState, driven: ReadonlySet<string> = new Set(), seed: readonly Agent[] = []) {
+function board(leadState: AgentState, driven: ReadonlySet<string> = new Set(), seed: readonly Agent[] = [], events?: ReturnType<typeof eventStore>) {
   const raised: [string, string][] = [];
   const clock = createFakeClock(new Date(2026, 10, 12, 21, 0));
   const agents = new Map<string, Agent>([[LEAD, agentOf(LEAD, { state: leadState, name: 'lead' })]]);
   const told: string[] = [];
   let answer: () => Promise<RunStart> = () => Promise.resolve({ started: true });
+  /** How each message kept in the outbox stands, by key. */
+  const deliveries = new Map<string, 'waiting' | 'delivered'>();
   const flags = createCrewFlags({
     agent: (sessionId) => agents.get(sessionId),
     crewOf: (sessionId) => [...agents.values()].filter((agent) => flagLeadOf(agent) === sessionId),
@@ -64,7 +112,9 @@ function board(leadState: AgentState, driven: ReadonlySet<string> = new Set(), s
       return answer();
     },
     drivenByCrew: (sessionId) => driven.has(sessionId),
+    deliveryOf: (key) => deliveries.get(key),
     raise: (sessionId, reason) => raised.push([sessionId, reason]),
+    ...(events === undefined ? {} : { events: events.events, flagForUser: (sessionId: string) => events.forUser.has(sessionId) }),
     seed,
     clock,
     log: () => {},
@@ -81,6 +131,7 @@ function board(leadState: AgentState, driven: ReadonlySet<string> = new Set(), s
     clock,
     told,
     raised,
+    deliveries,
     /** A crew member of the lead ending a turn at `state` on `message`, which may carry a STATUS marker. */
     endTurn: (sessionId: string, message: string, fields: { state?: AgentState; at?: string; flag?: Pick<AgentFlag, 'id' | 'reason'> | null; finished?: string | null } = {}) =>
       set(
@@ -111,6 +162,8 @@ function board(leadState: AgentState, driven: ReadonlySet<string> = new Set(), s
     prompt: (sessionId: string) => set(agentOf(sessionId, { spawnedBy: LEAD, state: 'running', name: `crew ${sessionId}` })),
     /** `by` heard the crew member's finish in an answer of its own (`wait`). */
     heard: (sessionId: string, by: string) => flags.heardFinished(by, [agents.get(sessionId)!]),
+    /** `by` sending the crew member a message: call what it answers as the message reaches it. */
+    answering: (sessionId: string, by: string) => flags.answering(by, sessionId),
     set,
     close: () => flags.close(),
     /** The lead moving to `state`: its crew loses its `ledBy` while it is paused, and is announced again as it comes back. */
@@ -611,5 +664,207 @@ describe('crew flags', () => {
       await settle();
       expect(b.raised).toEqual([]);
     });
+  });
+});
+
+describe('an orchestrator subscribed to its crew', () => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const tellNow = async (b: ReturnType<typeof board>) => {
+    b.clock.advance(CREW_FLAG_GATHER_MS);
+    await settle();
+  };
+
+  it('has a flag and a finish as events, at once and mid-turn, and never typed as well', async () => {
+    const store = eventStore(['crew-stuck', 'crew-done']);
+    const b = board('running', undefined, undefined, store);
+    b.flag('crew-1', 'which port?');
+    b.finish('crew-2', 'PR #7 is open');
+    expect(store.given).toEqual([
+      { to: LEAD, kind: 'crew-stuck', line: 'crew crew-1 (agent:crew-1) needs you: which port?' },
+      { to: LEAD, kind: 'crew-done', line: 'crew crew-2 (agent:crew-2) finished: PR #7 is open' },
+    ]);
+    b.lead('idle');
+    await tellNow(b);
+    expect(b.told).toEqual([]);
+    expect(store.given).toHaveLength(2);
+  });
+
+  it('keeps a flag its crew member moved on from before the lead was ready', () => {
+    const store = eventStore(['crew-stuck']);
+    const b = board('running', undefined, undefined, store);
+    b.flag('crew-1', 'which port?');
+    b.prompt('crew-1');
+    expect(store.lines()).toHaveLength(1);
+  });
+
+  it('is not told what its crew member said before a message of its own reached it, but is what it said since', () => {
+    const store = eventStore(['crew-stuck', 'crew-done']);
+    store.reached = false;
+    const b = board('running', undefined, undefined, store);
+    b.flag('crew-1', 'which port?');
+    b.flag('crew-2', 'which name?');
+    const reached = b.answering('crew-1', LEAD);
+    b.flag('crew-1', 'and which host?');
+    expect(store.lines()).toHaveLength(3);
+    reached();
+    expect(store.lines()).toEqual([expect.stringContaining('which name?'), expect.stringContaining('and which host?')]);
+  });
+
+  it('is still told what its crew member said when it is another agent that messages it', () => {
+    const store = eventStore(['crew-stuck']);
+    store.reached = false;
+    const b = board('running', undefined, undefined, store);
+    b.flag('crew-1', 'which port?');
+    b.answering('crew-1', 'crew-2')();
+    expect(store.lines()).toEqual([expect.stringContaining('which port?')]);
+  });
+
+  it('is not told of a quiet that is over', () => {
+    const store = eventStore(['crew-stuck']);
+    store.reached = false;
+    const b = board('running', undefined, undefined, store);
+    b.endTurn('crew-1', 'Still waiting on the build.');
+    b.endTurn('crew-2', 'Still waiting on the build.');
+    b.clock.advance(QUIET_CREW_MS);
+    expect(store.lines()).toHaveLength(2);
+    b.prompt('crew-1');
+    expect(store.lines()).toEqual([expect.stringContaining('crew-2')]);
+  });
+
+  it('hears them while it is paused too', () => {
+    const store = eventStore(['crew-stuck', 'crew-done']);
+    const b = board('idle', undefined, undefined, store);
+    b.lead('hibernated');
+    b.flag('crew-1', 'which port?');
+    b.finish('crew-2', 'PR #7 is open');
+    b.endTurn('crew-3', 'STATUS: blocked | waiting on review');
+    expect(store.lines()).toEqual([
+      expect.stringContaining('needs you: which port?'),
+      expect.stringContaining('finished: PR #7 is open'),
+      expect.stringContaining('needs you: waiting on review'),
+    ]);
+  });
+
+  it('has only the kinds it asked for as events, the rest typed as ever', async () => {
+    const store = eventStore(['crew-done']);
+    const b = board('idle', undefined, undefined, store);
+    b.flag('crew-1', 'which port?');
+    b.finish('crew-2', 'PR #7 is open');
+    await tellNow(b);
+    expect(store.lines()).toEqual([expect.stringContaining('finished: PR #7 is open')]);
+    expect(b.told).toEqual([expect.stringContaining('needs you: which port?')]);
+    expect(b.told[0]).not.toContain('PR #7');
+  });
+
+  it('hears of a crew member gone quiet, once, and not after its flag', () => {
+    const store = eventStore(['crew-stuck']);
+    const b = board('running', undefined, undefined, store);
+    b.endTurn('crew-1', 'Still waiting on the build.');
+    b.flag('crew-2', 'which port?');
+    b.clock.advance(3 * QUIET_CREW_MS);
+    expect(store.lines()).toEqual([expect.stringContaining('which port?'), expect.stringContaining('idle 20 min, last said: Still waiting')]);
+  });
+
+  it('is not given a flag raised for the user alone', () => {
+    const store = eventStore(['crew-stuck']);
+    const b = board('running', undefined, undefined, store);
+    store.forUser.add('crew-1');
+    b.flag('crew-1', 'its answers were dropped');
+    expect(store.given).toEqual([]);
+  });
+
+  it('is not given a finish it had from a message or its own wait, after a restart either', () => {
+    const store = eventStore(['crew-done']);
+    const b = board('running', undefined, undefined, store);
+    b.prompt('crew-1');
+    b.sent('crew-1', LEAD);
+    b.finish('crew-1', 'PR #7 is open');
+    b.finish('crew-2', 'PR #8 is open', 'running');
+    b.heard('crew-2', LEAD);
+    b.finish('crew-2', 'PR #8 is open');
+    const crew = (id: string) => agentOf(id, { spawnedBy: LEAD, finished: FINISHED_AT, summary: 'done' });
+    board('idle', undefined, [crew('crew-1'), crew('crew-2')], store);
+    expect(store.given).toEqual([]);
+  });
+
+  it('is given, as the daemon starts, a finish the last one never gave it, and no other again', () => {
+    const store = eventStore(['crew-done']);
+    const crew = (id: string) => agentOf(id, { spawnedBy: LEAD, finished: FINISHED_AT, summary: `${id} is done` });
+    board('running', undefined, undefined, store).finish('crew-1', 'crew-1 is done');
+    board('idle', undefined, [crew('crew-1'), crew('crew-2')], store);
+    expect(store.lines()).toEqual([expect.stringContaining('crew-1 is done'), expect.stringContaining('crew-2 is done')]);
+  });
+
+  it('that hands its crew over before it heard a flag leaves it to the new lead', () => {
+    const NEXT = 'next-0000-0000';
+    const store = eventStore(['crew-stuck'], [LEAD, NEXT]);
+    store.reached = false;
+    const b = board('running', undefined, undefined, store);
+    const flagged = agentOf('crew-1', { spawnedBy: LEAD, flag: { id: 1, reason: 'which port?' } });
+    b.set(flagged);
+    b.set({ ...flagged, spawnedBy: NEXT, ledBy: NEXT });
+    expect(store.lines(NEXT)).toEqual([expect.stringContaining('which port?')]);
+    expect(store.lines()).toEqual([]);
+    // And handed back before the new lead heard it either.
+    b.set(flagged);
+    expect(store.lines()).toEqual([expect.stringContaining('which port?')]);
+    expect(store.lines(NEXT)).toEqual([]);
+  });
+
+  it.each([
+    ['is not subscribed', []],
+    ['is subscribed to finishes only', ['crew-done']],
+  ] as const)('that hands its crew over keeps what it was not told while the new lead %s, which has no copy kept', (_, kinds) => {
+    const NEXT = 'next-0000-0000';
+    const store = eventStore(['crew-stuck']);
+    store.reached = false;
+    const { hears } = store.events;
+    store.events.hears = (sessionId, kind) => (sessionId === NEXT ? (kinds as readonly BoardEventKind[]).includes(kind) : hears(sessionId, kind));
+    const b = board('running', undefined, undefined, store);
+    const flagged = agentOf('crew-1', { spawnedBy: LEAD, flag: { id: 1, reason: 'which port?' } });
+    b.set(flagged);
+    b.set({ ...flagged, spawnedBy: NEXT, ledBy: NEXT });
+    expect(store.lines()).toEqual([expect.stringContaining('which port?')]);
+    expect(store.lines(NEXT)).toEqual([]);
+  });
+
+  it('that wakes a crew member with a message has answered it only once a turn starts on that message', () => {
+    const store = eventStore(['crew-stuck']);
+    store.reached = false;
+    const b = board('running', undefined, undefined, store);
+    for (const id of ['crew-1', 'crew-2']) {
+      b.flag(id, `${id} asks`);
+      b.deliveries.set(`to-${id}`, 'waiting');
+      b.answering(id, LEAD)(`to-${id}`);
+    }
+    b.prompt('crew-1');
+    b.prompt('crew-2');
+    expect(store.lines()).toHaveLength(2);
+    b.deliveries.set('to-crew-1', 'delivered');
+    // The other's wake is refused for good, its message handed back.
+    b.deliveries.delete('to-crew-2');
+    b.prompt('crew-1');
+    b.prompt('crew-2');
+    expect(store.lines()).toEqual([expect.stringContaining('crew-2 asks')]);
+  });
+
+  it('that hands its crew over is still told a flag no longer up, which the new lead never hears', () => {
+    const NEXT = 'next-0000-0000';
+    const store = eventStore(['crew-stuck'], [LEAD, NEXT]);
+    store.reached = false;
+    const b = board('running', undefined, undefined, store);
+    b.flag('crew-1', 'which port?');
+    b.prompt('crew-1');
+    b.set(agentOf('crew-1', { spawnedBy: NEXT, state: 'running' }));
+    expect(store.lines()).toEqual([expect.stringContaining('which port?')]);
+  });
+
+  it('is raised to the user when its events wait untyped at its prompt', () => {
+    const store = eventStore(['crew-stuck']);
+    const b = board('idle', undefined, undefined, store);
+    store.waits = true;
+    b.flag('crew-1', 'which port?');
+    b.clock.advance(LEAD_UNTOLD_MS);
+    expect(b.raised).toEqual([[LEAD, expect.stringContaining('20 min untyped at its prompt')]]);
   });
 });

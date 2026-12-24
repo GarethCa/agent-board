@@ -6,7 +6,7 @@ import { PointerTools, type PointerMode } from '../chrome/toolbar-parts';
 import { Button, Island, IslandSeparator, Menu, ToolButton, type MenuEntry } from '../ui';
 import { ADD_HINTS, ADD_NAMES, type AddKind } from './flow-board-edit';
 
-/** What the toolbar adds, in its order, each by the mark the legend gives it. */
+/** What the toolbar adds, in its order, each by its step's mark. */
 const ADDS: readonly { kind: AddKind; icon: LucideIcon }[] = [
   { kind: 'source', icon: Webhook },
   { kind: 'rule', icon: Split },
@@ -89,7 +89,7 @@ function AddButtons({ adds }: { adds: FlowAdds }) {
       <div className="create-toolbar-add">
         {tools.at(-1)}
         <Menu entries={addEntries(adds, OWN_BUTTONS)} align="end">
-          <ToolButton label="More to add" className="create-toolbar-add-more" icon={<ChevronDown />} hint="Add a queue, an agent, your OK or a drop" />
+          <ToolButton label="More to add" className="create-toolbar-add-more" icon={<ChevronDown />} hint="Add a queue, an agent, your approval or a drop" />
         </Menu>
       </div>
     </>
@@ -125,7 +125,7 @@ export function FlowToolbar({ mode, onMode, adds }: FlowToolbarProps) {
             </>
           )}
           <IslandSeparator />
-          <Button variant="primary" icon={<Plus />} aria-label="New flow" tooltip="Add a flow: a lane of its own" onClick={adds.onNewFlow}>
+          <Button variant="primary" icon={<Plus />} aria-label="New flow" tooltip="Add a flow, with a name of its own" onClick={adds.onNewFlow}>
             <span className="create-toolbar-word">New flow</span>
           </Button>
         </>

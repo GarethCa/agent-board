@@ -42,6 +42,8 @@ export const VIEW_KEYS = {
   connections: 'connections',
   /** Whether the board draws its tethers: the Captain's to the orchestrators it watches, and clocks' and agent notes' lines to their agents. Off by default. */
   tethers: 'tethers',
+  /** Whether a whiteboard on the board shows who drew what on it. Off by default; opened, it always does. */
+  whiteboardMarks: 'whiteboardMarks',
   /** How agent notes look: document cards or terminal cards. */
   agentNoteLook: 'agentNoteLook',
   /** Whether terminals draw with the GPU (xterm's WebGL renderer), falling back to the DOM renderer: on unless turned off. */

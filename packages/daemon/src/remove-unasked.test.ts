@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent } from './protocol.ts';
-import { unfinishedWhy, type PromptNow } from './remove-unasked.ts';
+import { NO_PROCESS_LIST, unfinishedWhy, type PromptNow } from './remove-unasked.ts';
 
 const agent = (patch: Partial<Agent> = {}): Agent =>
   ({
@@ -15,13 +15,15 @@ const agent = (patch: Partial<Agent> = {}): Agent =>
     hibernated: null,
     master: false,
     schedule: null,
+    commands: [],
+    shells: [],
     ...patch,
   }) as Agent;
 
 /** At its prompt, its turn over, the user typing nothing. */
-const resting: PromptNow = { userTyping: false, waitsAtPrompt: true };
+const resting: PromptNow = { userTyping: false, waitsAtPrompt: true, commandsUnknown: false };
 /** `waiting` with something up over its prompt: a dialog, a question, a failed turn. */
-const overPrompt: PromptNow = { userTyping: false, waitsAtPrompt: false };
+const overPrompt: PromptNow = { userTyping: false, waitsAtPrompt: false, commandsUnknown: false };
 
 const ask = { id: 'q1', question: 'Which cache?', options: [], freeText: true } as unknown as Agent['ask'];
 const permission = { id: 'p', tool: 'Bash', input: {}, at: '' } as unknown as Agent['permissions'][number];
@@ -60,6 +62,8 @@ describe('whether an agent is finished, for a remove that asks no one', () => {
     expect(unfinishedWhy(agent({ state: 'starting' }), resting)).toBe('it is running a turn');
     expect(unfinishedWhy(agent({ state: 'handing-off' }), resting)).toBe('it is running a turn');
     expect(unfinishedWhy(agent({ state: 'on-command' }), resting)).toBe('a command it left running still runs');
+    const commands = [{ command: 'pnpm dev', startedAt: ended }];
+    expect(unfinishedWhy(agent({ state: 'idle', commands }), resting)).toBe('a command it left running still runs');
     expect(unfinishedWhy(agent({ state: 'rate-limited' }), resting)).toBe('it is waiting out its usage limit');
     expect(unfinishedWhy(agent({ state: 'needs-permission' }), resting)).toBe('it is waiting on the user');
     expect(unfinishedWhy(agent({ permissions: [permission] }), resting)).toBe('it is waiting on the user');
@@ -70,6 +74,14 @@ describe('whether an agent is finished, for a remove that asks no one', () => {
 
   it('holds back an idle agent the user is typing to', () => {
     expect(unfinishedWhy(agent(), { ...resting, userTyping: true })).toBe('the user is typing at its prompt');
+  });
+
+  it('holds back an agent at its prompt whose commands could not be looked for, but not one that has ended', () => {
+    expect(unfinishedWhy(agent(), { ...resting, commandsUnknown: 'unread' })).toContain("the list of running processes couldn't be read");
+    const unlisted = unfinishedWhy(agent(), { ...resting, commandsUnknown: 'no-list' });
+    expect(unlisted).toBe(NO_PROCESS_LIST);
+    expect(unlisted).not.toContain('try again');
+    expect(unfinishedWhy(agent({ endedAt: ended, state: 'done' }), { ...resting, commandsUnknown: 'no-list' })).toBeUndefined();
   });
 
   it('never counts the Captain as finished', () => {

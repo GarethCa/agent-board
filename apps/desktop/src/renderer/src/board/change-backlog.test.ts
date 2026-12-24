@@ -13,6 +13,14 @@ describe('changeBacklog', () => {
     expect(backlog.replayOver(['listed'], append)).toEqual(['listed', 'a', 'b']);
   });
 
+  it('gives `apply` the list and the change, and nothing else: one that takes more keeps its own default', () => {
+    const backlog = changeBacklog<string>();
+    backlog.hold('a');
+    const appendTo = (list: string[], change: string, end = 'default') => [...list, `${change} ${end}`];
+
+    expect(backlog.replayOver([], appendTo)).toEqual(['a default']);
+  });
+
   it('keeps nothing once it has replayed: later changes are applied directly', () => {
     const backlog = changeBacklog<string>();
     backlog.replayOver([], append);

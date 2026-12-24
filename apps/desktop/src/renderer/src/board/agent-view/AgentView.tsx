@@ -4,6 +4,11 @@ import type { SessionWindows } from '../../windows/session-windows';
 import { Expand, Hammer } from 'lucide-react';
 import { isOpenPullRequest } from '@agent-board/daemon/gate-rules';
 import { chatBuilds } from '@agent-board/daemon/huddles';
+import { surfaceKey } from '@agent-board/daemon/window-layout';
+import { reviewPageOfKey, surfaceOfPage } from '../../review/open-review-page';
+import { chipPageOf } from '../../review/review-chip';
+import { pullRequestOfPage } from '../../review/review-page';
+import { useAllReviewPages } from '../../review/ReviewPagesProvider';
 import { useReviewTabAsked, useReviewTabRequests } from '../../review/review-tab';
 import { gated } from '../../gate/gate-view';
 import { pendingTab, requestTab, useTabRequestCount } from '../../session/tab-request';
@@ -21,7 +26,7 @@ import { useNeedsYouShows } from '../../needs-you-setting';
 import { Chip, IconButton, IslandSeparator, PopOutButton, useToast, type MenuEntry } from '../../ui';
 import { REVIEW_TAB, viewsOpenAtFirst, whiteboardTab } from '../agent-popup';
 import { useChatRunsShow } from '../view-settings';
-import { rowBesideShelves, soloRow } from '../popup-tab-row';
+import { rowBesideShelves, soloRow, switchPressed } from '../popup-tab-row';
 import { HuddleBoard, type ExpandedMember } from '../HuddleBoard';
 import { BackToTileButton } from '../BackToTile';
 import { huddleFace } from '../huddle';
@@ -29,13 +34,14 @@ import { WatchIcons } from '../HuddleWatches';
 import { ClickOpensContext, TileActionsContext } from '../tile';
 import { openAgentTile } from '../click-opens';
 import { drawnIn, tileNodeId } from '../tiles';
-import { PopupViewSwitch, SplitButton, PopupPlus, AgentViewHeader } from './AgentViewHeader';
+import { PopupViewSwitch, SplitButton, PopupPlus, AgentViewHeader, type SwitchReview } from './AgentViewHeader';
 import { WhiteboardSheet } from '../../whiteboard/WhiteboardSheet';
 import { useHuddleWhiteboards, useWhiteboardAdds } from '../../whiteboard/whiteboards';
 import { PopupPanes } from './AgentViewPanes';
 import { PANEL_ID, AgentViewTabs } from './AgentViewTabs';
 import { type PopUpMenuHooks, AgentViewMenu, HuddleMoreMenu } from './AgentViewMenu';
 import { usePaneTabs, type PopUpSplitting, usePopUpSplit, useViewKit, usePopUpRow } from './use-agent-view-row';
+import { useSimulatorTabs } from './use-simulator-tabs';
 import { NowAction } from './NowAction';
 import { useAgentViewKeys, useRowKeys, viewKeysEverywhere } from './agent-view-keys';
 import { askedAgain, reviewAsksSeenAtOpen } from './window-asks';
@@ -198,7 +204,9 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
   const tabAsks = useTabRequestCount(own.sessionId);
   const seenTabAsks = useRef(tabAsks);
   useEffect(() => {
-    if (tabAsks > seenTabAsks.current && row.view !== undefined) row.pick(own.sessionId);
+    // A simulator is asked for by the user, so it shows over a helper too; a document an agent shows waits for the chat.
+    const covered = row.view !== undefined || (row.shown.sessionId !== own.sessionId && pendingTab(own.sessionId)?.kind === 'simulator');
+    if (tabAsks > seenTabAsks.current && covered) row.pick(own.sessionId);
     seenTabAsks.current = tabAsks;
   }, [tabAsks]);
   const { shown, order } = row;
@@ -228,11 +236,13 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
   const runsShow = useChatRunsShow();
   // ⌘T, ⌘D, ⌘W and the rest, pressed in the header or on a tab of the row, go to the body's panes as in the body.
   useRowKeys(root, () => document.getElementById(panelId), (event) => paneRow?.key(event) ?? false);
-  const tabs = usePaneTabs(row, paneRow);
+  const tabs = usePaneTabs(row, paneRow, own.sessionId);
+  const paneTabs = useSimulatorTabs(own.sessionId, shown.sessionId, paneRow);
   const split = usePopUpSplit(splitting, row, tabs, isHuddle ? popped : (splitting.popped ?? []));
   const chatShown = split.live?.focused === 'right' ? besideChat : mainChat;
   const rowTabs = [...row.row, ...split.extra];
-  const solo = soloRow([...rowTabs, ...(paneRow?.tabs ?? []).map((tab) => ({ key: tab.id, kind: 'shell' as const }))], picked === 'terminal' ? 'terminal' : 'chat');
+  const bodyTabs = [...paneTabs.simulators.map((tab) => ({ key: tab.id, kind: 'simulator' as const })), ...paneTabs.shells.map((tab) => ({ key: tab.id, kind: 'shell' as const }))];
+  const solo = soloRow([...rowTabs, ...bodyTabs], picked === 'terminal' ? 'terminal' : 'chat');
   // Rename from ⋯ opens the header's name field, the one name one agent alone shows.
   const [renameAsk, setRenameAsk] = useState(0);
   // Any other (the one beside, a huddle's) is renamed in place on its tab.
@@ -280,12 +290,35 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
   // A window of its own under the Simplified design opens on the view Settings names, and answers ⌥⌘T.
   const agentWindow = simplified && frame !== undefined && tile === undefined;
   const opensOn = useOpeningView(agentWindow);
+  // The newest review page of the agent shown, for the header's switch. An expanded tile's narrow header goes without.
+  const page = chipPageOf(useAllReviewPages(), [shown.sessionId]);
+  const pagePr = page === undefined ? undefined : pullRequestOfPage(page.pr);
+  const pageSurface = page === undefined ? undefined : surfaceOfPage(page);
+  const hasReview = tile === undefined && pagePr !== undefined && pageSurface !== undefined;
+  const pressed = switchPressed({
+    active: tabs.active,
+    // A view covers every pane.
+    showing: row.view === undefined ? paneRow?.showing : undefined,
+    beside: split.live !== undefined,
+    partOf: (key) => (!hasReview ? undefined : reviewPageOfKey(key) !== undefined ? 'review' : key === surfaceKey({ kind: 'pr', ...pagePr }) ? 'pr' : undefined),
+  });
+  const switchReview: SwitchReview | undefined = !hasReview
+    ? undefined
+    : {
+        on: pressed === 'own' ? undefined : pressed,
+        show: (part) => {
+          if (row.view !== undefined) row.pick(shown.sessionId);
+          requestTab(shown.sessionId, part === 'review' ? pageSurface : { kind: 'pr', ...pagePr });
+        },
+      };
   // The row of tabs: in the body, over the terminal's column and beside the shelves, unless split or stood in for.
   const inBody = rowBesideShelves(split.live !== undefined, tile?.standIn !== undefined);
   const tabRow = solo.shows ? (
     <AgentViewTabs
       row={rowTabs}
-      shells={paneRow?.tabs ?? []}
+      ownId={own.sessionId}
+      simulators={paneTabs.simulators}
+      shells={paneTabs.shells}
       active={split.active}
       from={row.from}
       nodeId={nodeId}
@@ -320,7 +353,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
         onDoubleClick={frame?.onHeadDoubleClick}
         views={
           <>
-            <PopupViewSwitch viewKey={viewKey} agentOn={tabs.agentOn || split.live !== undefined} opensOn={opensOn} />
+            <PopupViewSwitch viewKey={viewKey} agentOn={pressed !== undefined && (tabs.agentOn || split.live !== undefined)} nonePressed={pressed === undefined} opensOn={opensOn} review={switchReview} leave={() => tabs.select(shown.sessionId)} />
             {chatShown && <ChatControls {...chatShown} runsShow={runsShow} />}
             <SplitButton split={split.live} beside={split.beside} onEnd={split.end} />
             {/* With no row yet, its + sits in the header: the way to a first shell or view. */}
@@ -357,6 +390,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
           <SessionBody
             key={shown.sessionId}
             content={content}
+            widthPlace={tile === undefined ? 'fullScreen' : 'board'}
             detailsCollapsed={detailsCollapsed}
             onDetailsCollapsed={setDetailsCollapsed}
             shelves={shelves}

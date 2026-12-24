@@ -114,6 +114,7 @@ const BLOCKS: ReviewBlock[] = [
     ],
   },
   { kind: 'callout', title: null, icon: 'lightbulb', tone: 'neutral', text: 'A page block, as an agent page draws it.' },
+  { kind: 'callout', title: null, icon: 'lightbulb', tone: 'blue', text: 'The same in a tone the agent picked.' },
 ];
 
 /** Every state a button's press can be in, one button each. */
@@ -127,9 +128,10 @@ const PRESSES: [string, ReviewButtonState][] = [
   ['Approve', { kind: 'off', reason: 'it has ended' }],
 ];
 
-function Column({ title, children }: { title: string; children: ReactNode }) {
+/** Blocks as a review page draws them, in the dark session window; `onCard` for what the press's dialog shows. */
+function Column({ title, onCard = false, children }: { title: string; onCard?: boolean; children: ReactNode }) {
   return (
-    <section className="review-blocks-gallery-column" aria-label={title}>
+    <section className="review-blocks-gallery-column" data-surface={onCard ? undefined : 'window'} aria-label={title}>
       <h2>{title}</h2>
       {children}
     </section>
@@ -140,7 +142,7 @@ export function ReviewBlocksGallery() {
   const counts = countFindings(FINDINGS);
   const pressButtons = PRESSES.map(([label], index) => button(`press-${index}`, label, index === 0));
   const pressStates = Object.fromEntries(PRESSES.map(([, state], index) => [`press-${index}`, state]));
-  const block = (kind: ReviewBlock['kind']) => BLOCKS.filter((each) => each.kind === kind).map((each) => <ReviewBlockView key={kind} block={each} agent={AGENT} actions={NO_ACTIONS} {...EVENTS} />);
+  const block = (kind: ReviewBlock['kind']) => BLOCKS.filter((each) => each.kind === kind).map((each, index) => <ReviewBlockView key={index} block={each} agent={AGENT} actions={NO_ACTIONS} {...EVENTS} />);
   return (
     <div className="review-blocks-gallery" data-testid="review-blocks-gallery">
       <Column title="Verdict">
@@ -163,6 +165,9 @@ export function ReviewBlocksGallery() {
       </Column>
       <Column title="Buttons">
         <ReviewButtons buttons={pressButtons} states={pressStates} onPress={EVENTS.onPress} />
+      </Column>
+      <Column title="A draft in the press's dialog" onCard>
+        {block('draft')}
       </Column>
     </div>
   );

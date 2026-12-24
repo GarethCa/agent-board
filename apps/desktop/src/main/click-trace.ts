@@ -16,7 +16,7 @@ export function describeBoard(window: BrowserWindow | undefined): string {
  */
 export function traceNotificationClick(logPath: string, sessionId: string, board: BrowserWindow | undefined, windows: number): void {
   try {
-    appendFileSync(logPath, `[agent-board app] notification clicked: session ${sessionId}, board window ${describeBoard(board)}, ${windows} windows open\n`);
+    appendFileSync(logPath, `[agent-board app] notification clicked: session ${sessionId}, board window ${describeBoard(board)}, ${windows} windows open\n`, { mode: 0o600 });
   } catch {
     // Nothing to do about it.
   }

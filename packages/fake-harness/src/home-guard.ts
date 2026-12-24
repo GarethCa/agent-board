@@ -1,6 +1,6 @@
-import { appendFileSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
-import { basename, delimiter, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { ConfigError } from './hooks.ts';
 import { GUARD_DIR_ENV, GUARD_DIR_PREFIX, type HarnessName } from './paths.ts';
 
@@ -20,9 +20,31 @@ export function realConfigDirs(env: NodeJS.ProcessEnv, home: string = userInfo()
   return [...homes.flatMap((dir) => [join(dir, '.claude'), join(dir, '.codex')]), ...own];
 }
 
+/** Where the link at `path` points, as written; undefined if it isn't a link. */
+function linkTarget(path: string): string | undefined {
+  try {
+    return readlinkSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/** `path` with its links followed, one to something that doesn't exist (yet) too; `links` is how many more it follows, as links can loop. */
+export function realPath(path: string, links = 40): string {
+  const full = resolve(path);
+  if (existsSync(full)) return realpathSync.native(full);
+  if (dirname(full) === full) return full;
+  const parent = realPath(dirname(full), links);
+  const target = links > 0 ? linkTarget(full) : undefined;
+  return target === undefined ? join(parent, basename(full)) : realPath(resolve(parent, target), links - 1);
+}
+
+/** Whether `dir` is `parent` or in it, as spelled or once links are followed; in any case on macOS, whose disks ignore it. */
 function inside(dir: string, parent: string): boolean {
-  const path = relative(parent, resolve(dir));
-  return path === '' || (!path.startsWith('..') && !isAbsolute(path));
+  const cased = (path: string) => (process.platform === 'darwin' ? path.toLowerCase() : path);
+  return [relative(cased(resolve(parent)), cased(resolve(dir))), relative(cased(realPath(parent)), cased(realPath(dir)))].some(
+    (path) => path === '' || (!path.startsWith('..') && !isAbsolute(path)),
+  );
 }
 
 /** The run's tripwire dir: named in the env, else found on PATH, where the harness guard keeps it for every child. */
@@ -38,7 +60,7 @@ function guardDir(env: NodeJS.ProcessEnv): string | undefined {
  * tripwire log, so the run fails even when the test that spawned this fake ignores how it exited.
  */
 export function refuseRealConfigDir(
-  harness: HarnessName,
+  harness: HarnessName | 'account',
   configDir: string,
   env: NodeJS.ProcessEnv,
   realDirs: string[] = realConfigDirs(env),

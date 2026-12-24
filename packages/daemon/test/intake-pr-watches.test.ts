@@ -18,8 +18,8 @@ const graphOf = (...sources: IntakeSource[]): IntakeGraph => ({
 const changesRequested = (config: Record<string, unknown> = {}): IntakeSource => ({ id: 'cr', kind: 'prChangesRequested', name: 'Changes requested', next: 'drop', config });
 const newPush = (config: Record<string, unknown> = {}): IntakeSource => ({ id: 'push', kind: 'prNewPush', name: 'New pushes', next: 'drop', config });
 
-const IMPLEMENTER = { sessionId: 'sess-impl', name: 'Cap the retries' };
-const REVIEWER = { sessionId: 'sess-rev', name: 'Review the cache' };
+const IMPLEMENTER = { sessionId: 'sess-impl', name: 'Cap the retries', huddle: 'sess-chat' };
+const REVIEWER = { sessionId: 'sess-rev', name: 'Review the cache', huddle: null };
 
 /** Ours: opened by the fake's user, octocat, from the implementer's branch. */
 const OURS: FakeGitHubPullRequest = {
@@ -128,7 +128,7 @@ describe('a changes-requested source', () => {
           by: 'sam',
           trusted: true,
           at: '2026-12-02T09:00:30Z',
-          agent: { sessionId: 'sess-impl', name: 'Cap the retries' },
+          agent: { sessionId: 'sess-impl', name: 'Cap the retries', huddle: 'sess-chat' },
         },
       },
     });
@@ -219,7 +219,7 @@ describe('a new-push source', () => {
         rewritten: false,
         cut: false,
         compare: 'https://github.com/acme/app/compare/bbb1111111111...ddd3333333333',
-        agent: { sessionId: 'sess-rev', name: 'Review the cache' },
+        agent: { sessionId: 'sess-rev', name: 'Review the cache', huddle: null },
       },
     });
     minutes(1);
@@ -315,8 +315,8 @@ describe("the board's agents' pull requests", () => {
     const agents = [
       { ...IMPLEMENTER, ended: false },
       { ...REVIEWER, ended: false },
-      { sessionId: 'sess-gone', name: 'Gone', ended: true },
-      { sessionId: 'sess-hook', name: 'Hooked', ended: false },
+      { sessionId: 'sess-gone', name: 'Gone', huddle: null, ended: true },
+      { sessionId: 'sess-hook', name: 'Hooked', huddle: null, ended: false },
     ];
     const found = boardPullRequests(
       agents,
@@ -333,18 +333,18 @@ describe("the board's agents' pull requests", () => {
       { repo: 'acme/app', number: 41, how: 'fixItem', agent: IMPLEMENTER, ended: false },
       { repo: 'acme/app', number: 52, how: 'recorded', title: 'PR 52', agent: REVIEWER, ended: false },
       { repo: 'acme/app', number: 52, how: 'pushItem', agent: REVIEWER, ended: false },
-      { repo: 'acme/app', number: 60, how: 'own', title: 'PR 60', agent: { sessionId: 'sess-gone', name: 'Gone' }, ended: true },
+      { repo: 'acme/app', number: 60, how: 'own', title: 'PR 60', agent: { sessionId: 'sess-gone', name: 'Gone', huddle: null }, ended: true },
     ]);
   });
 
   it('name an agent that runs before one that has ended, and changes requested never to a reviewer', () => {
-    const ended = { ...ours, agent: { sessionId: 'sess-old', name: 'Old implementer' }, ended: true };
-    const fixer = { ...ours, how: 'fixItem' as const, agent: { sessionId: 'sess-fix', name: 'Fixer' } };
+    const ended = { ...ours, agent: { sessionId: 'sess-old', name: 'Old implementer', huddle: null }, ended: true };
+    const fixer = { ...ours, how: 'fixItem' as const, agent: { sessionId: 'sess-fix', name: 'Fixer', huddle: null } };
     const recorder = { ...ours, how: 'recorded' as const, agent: REVIEWER };
     expect(pullRequestsFor('prChangesRequested', [ended, recorder, fixer], [])).toEqual([fixer]);
     expect(pullRequestsFor('prChangesRequested', [recorder, ended], [])).toEqual([ended]);
     expect(pullRequestsFor('prChangesRequested', [recorder], [])).toEqual([]);
-    const oldReviewer = { ...recorder, agent: { sessionId: 'sess-old-rev', name: 'Old reviewer' }, ended: true };
+    const oldReviewer = { ...recorder, agent: { sessionId: 'sess-old-rev', name: 'Old reviewer', huddle: null }, ended: true };
     expect(pullRequestsFor('prNewPush', [oldReviewer, recorder], [])).toEqual([recorder]);
     expect(pullRequestsFor('prNewPush', [{ ...recorder, how: 'fixItem' }], [])).toEqual([]);
   });

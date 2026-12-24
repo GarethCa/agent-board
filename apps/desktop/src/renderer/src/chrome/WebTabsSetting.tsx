@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Button, Dialog, ErrorText, Hint, Switch } from '../ui';
 import { ipcErrorMessage } from '../../../shared/errors';
+import { useDaemonSettings } from '../followed-setting';
 
 type OnError = (action: string) => (error: unknown) => void;
 
@@ -13,19 +14,14 @@ type Asking = 'off' | 'clear';
  * session (its cookies, storage and cache) and leaves the switch as it is. Both ask first.
  */
 export function WebTabsSetting({ onError }: { onError: OnError }) {
-  const [on, setOn] = useState<boolean>();
+  const on = useDaemonSettings(onError, 'read the web tabs setting')?.keepWebLogins;
   const [asking, setAsking] = useState<Asking>();
   const [busy, setBusy] = useState(false);
   const [cleared, setCleared] = useState(false);
   const [problem, setProblem] = useState<string>();
 
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then((settings) => setOn(settings.keepWebLogins), onError('read the web tabs setting'));
-    return window.agentBoard.flowEdges.onSettingsChanged((event) => setOn(event.settings.keepWebLogins));
-  }, [onError]);
-
   const save = (keepWebLogins: boolean) =>
-    window.agentBoard.flowEdges.setSettings({ keepWebLogins }).then((settings) => setOn(settings.keepWebLogins), onError('change the web tabs setting'));
+    window.agentBoard.flowEdges.setSettings({ keepWebLogins }).catch(onError('change the web tabs setting'));
 
   const answer = async (confirmed: boolean) => {
     const was = asking;

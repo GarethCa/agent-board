@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { IntakeDeciderNode, IntakeLimitConfig, IntakeSource } from '@agent-board/daemon/protocol';
-import { answersOf, functionLine, limitLines, quickAgentChips, ruleLines, sourceLine } from './flow-board-words';
+import type { IntakeDeciderNode, IntakeGraph, IntakeLimitConfig, IntakeSource } from '@agent-board/daemon/protocol';
+import { answersOf, functionLine, laneStatus, limitLines, limitNow, quickAgentChips, ruleLines, sourceLine } from './flow-board-words';
 
 const decider = (kind: IntakeDeciderNode['kind'], config: Record<string, unknown>, next: Record<string, string> = {}): IntakeDeciderNode => ({ id: 'd', kind, name: 'Step', config, next });
 const source = (kind: IntakeSource['kind'], config: Record<string, unknown> = {}): IntakeSource => ({ id: 's', kind, name: 'In', next: 'd', config });
@@ -86,6 +86,15 @@ describe('sourceLine', () => {
     expect(sourceLine(source('prChangesRequested', { repos: ['acme/web'] }))).toBe('Changes requested · acme/web · every min');
     expect(sourceLine(source('prNewPush'))).toBe('New push · pull requests your agents reviewed · every min');
   });
+
+  it('says when a clock fires, unless its name does, and by which time zone', () => {
+    const clock = (config: Record<string, unknown>, name = 'Morning triage') => sourceLine({ ...source('clock', config), name });
+    expect(clock({ cron: '0 9 * * 1-5', tz: 'Europe/London' })).toBe('Clock · Weekdays 09:00 · Europe/London');
+    expect(clock({ cron: '0 9 * * 1-5', tz: 'Europe/London' }, 'Weekdays 09:00')).toBe('Clock · Europe/London');
+    expect(clock({ cron: '0 9 * * 1-5' })).toBe('Clock · Weekdays 09:00');
+    expect(clock({})).toBe('Clock · no times set');
+    expect(clock({ cron: 'at nine' })).toBe('Clock · at nine');
+  });
 });
 
 describe('limitLines', () => {
@@ -97,5 +106,52 @@ describe('limitLines', () => {
 
   it('reads a config it can’t make sense of as saying less, the default for what frees a slot', () => {
     expect(limitLines({ atATime: 'six', freesWhen: 'never' } as unknown as IntakeLimitConfig)).toEqual({ counts: 'No limit set', frees: 'Frees as its agent finishes' });
+  });
+});
+
+describe('limitNow', () => {
+  const slot = { itemId: 'i', title: 'Checkout errors', agent: null, job: null, since: '', cutOff: null };
+  const waits = (title: string) => ({ itemId: title, title, since: '' });
+
+  it('says how many are running, and how many wait and which goes next', () => {
+    expect(limitNow({ slots: [slot, slot], waiting: [waits('Payments webhook'), waits('Search index')] })).toEqual({ running: 'Running now: 2', waiting: '2 waiting, next is Payments webhook' });
+    expect(limitNow({ slots: [], waiting: [waits('Payments webhook')] })).toEqual({ running: 'Running now: 0', waiting: '1 waiting, next is Payments webhook' });
+    expect(limitNow({ slots: [slot], waiting: [] })).toEqual({ running: 'Running now: 1', waiting: null });
+  });
+
+  it('says nothing while it holds nothing, or before it is read', () => {
+    expect(limitNow({ slots: [], waiting: [] })).toBeNull();
+    expect(limitNow(undefined)).toBeNull();
+  });
+});
+
+describe('laneStatus', () => {
+  const held = { resumesAt: null };
+  const graph = (repos: string[]): IntakeGraph => ({ sources: [source('github', { repos })], nodes: [decider('quickAgent', { question: 'Worth building?' })] });
+  const filled = graph(['acme/web']);
+  const blank = graph([]);
+
+  it('says one state: draft, then not set up, then paused by the user, then paused for usage, then live', () => {
+    expect(laneStatus({ draft: true, paused: true, graph: blank }, held)).toEqual({ state: 'draft', text: 'draft' });
+    expect(laneStatus({ draft: false, paused: true, graph: blank }, held)).toEqual({ state: 'unset', text: 'not set up' });
+    expect(laneStatus({ draft: false, paused: true, graph: filled }, held)).toEqual({ state: 'paused', text: 'paused' });
+    expect(laneStatus({ draft: false, paused: false, graph: filled }, held)).toEqual({ state: 'usage', text: 'Paused for usage' });
+    expect(laneStatus({ draft: false, paused: false, graph: filled }, null)).toEqual({ state: 'live', text: 'live' });
+  });
+
+  it('says a flow with blanks left is not set up, never live or held for usage', () => {
+    for (const pause of [held, null]) expect(laneStatus({ draft: false, paused: false, graph: blank }, pause)).toEqual({ state: 'unset', text: 'not set up' });
+  });
+
+  it('says a clock flow is not set up until its zone is picked, its times on its own card either way', () => {
+    const clock = source('clock', { cron: '0 9 * * 1-5', tz: 'Europe/London' });
+    const into = (zoneId: string): IntakeGraph => ({ sources: [clock], nodes: [{ id: 'd', kind: 'outcome', outcome: 'huddle', name: 'Huddle', config: { zoneId } }] });
+    expect(laneStatus({ draft: false, paused: false, graph: into('') }, null).text).toBe('not set up');
+    expect(laneStatus({ draft: false, paused: false, graph: into('z') }, null).text).toBe('live');
+    expect(sourceLine(clock)).toBe('Clock · Weekdays 09:00 · Europe/London');
+  });
+
+  it('says when a flow held for usage resumes', () => {
+    expect(laneStatus({ draft: false, paused: false, graph: filled }, { resumesAt: new Date().toISOString() }).text).toMatch(/^Paused for usage, resumes at \d/);
   });
 });

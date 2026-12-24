@@ -11,6 +11,8 @@ export type ReviewTone = 'failed' | 'waiting' | 'success' | 'muted' | 'neutral';
 /** A finding's colour by how much it matters: a blocker the failed red, a major the waiting ink, a minor muted. */
 export const SEVERITY_TONE: Record<FindingSeverity, ReviewTone> = { blocker: 'failed', major: 'waiting', minor: 'muted' };
 
+export const SEVERITY_LABEL: Record<FindingSeverity, string> = { blocker: 'Blocker', major: 'Major', minor: 'Minor' };
+
 /** A verdict's colour: approve the success green, changes the waiting orange, the others plain. */
 export const VERDICT_TONE: Record<ReviewVerdict, ReviewTone> = { approve: 'success', changes: 'waiting', comment: 'neutral', none: 'neutral' };
 
@@ -22,11 +24,12 @@ export const VERDICT_WORD: Record<ReviewVerdict, string> = { approve: 'Approve',
 /** What a draft would post as, in the words GitHub's own button uses. */
 export const DRAFT_EVENT_LABEL: Record<DraftEvent, string> = { approve: 'Approve', request_changes: 'Request changes', comment: 'Comment' };
 
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+/** How many findings there are of one severity: "1 blocker", "2 majors". */
+export const severityCount = (count: number, severity: FindingSeverity): string => `${count} ${severity}${count === 1 ? '' : 's'}`;
 
 /** The findings by severity, worst first, leaving out the severities with none: "1 blocker · 2 majors"; "no findings". */
 export function findingCounts(counts: Record<FindingSeverity, number>): string {
-  const parts = FINDING_SEVERITIES.filter((severity) => counts[severity] > 0).map((severity) => plural(counts[severity], severity));
+  const parts = FINDING_SEVERITIES.filter((severity) => counts[severity] > 0).map((severity) => severityCount(counts[severity], severity));
   return parts.length === 0 ? 'no findings' : parts.join(' · ');
 }
 

@@ -31,9 +31,9 @@ import { graphOf, roundLimitOf, startsOf } from '@agent-board/daemon/prefab-grap
 import { graphProblem } from '@agent-board/daemon/prefab-graph-checks';
 import { gateWait, graphLayout, graphSentence, MAX_PREFAB_NAME, memberBranch, memberLabel, SOURCE_NAMES, type GraphPrefab, type Size, type Words } from './prefab-flow';
 
-/** An agent tile's size on the board, an input's pill, and a loop gate's diamond. */
+/** An agent tile's size on the board, an input's pill (`Your approval` with room by both its dots), and a loop gate's diamond. */
 export const AGENT_TILE = { width: 240, height: 150 } as const;
-export const PROMPT_PILL = { width: 132, height: 40 } as const;
+export const PROMPT_PILL = { width: 152, height: 40 } as const;
 /** An End pill: wider, for `Ready to merge` with its icon and its in-dot clear, in the widest type. */
 export const END_PILL = { width: 160, height: 40 } as const;
 
