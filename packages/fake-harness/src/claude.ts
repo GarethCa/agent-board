@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { configFolder, isSignedIn, rateLimitsOf, signIn } from './accounts.ts';
 import { hasFlag, listFlag, parseArgs, stringFlag, type FlagSpec } from './args.ts';
 import { ConfigError, mergeHooks, parseHooksJson, readHooksFile, validateMatchers, type HooksConfig } from './hooks.ts';
-import { refuseRealConfigDir } from './home-guard.ts';
 import { appendJsonl, readJsonlFile } from './jsonl.ts';
 import { parseClaudeMcpConfig, type McpServerConfig } from './mcp.ts';
-import type { ConversationMessage, Invocation, Transcript } from './session.ts';
+import type { BackgroundReport, ConversationMessage, Dialect, Invocation, Transcript } from './session.ts';
 import { toolOutput } from './tool-output.ts';
 
 const FLAGS: FlagSpec = {
@@ -33,8 +32,8 @@ export function claudeInvocation(argv: string[], env: NodeJS.ProcessEnv, cwd: st
   const args = parseArgs(argv, FLAGS);
   if (hasFlag(args, '-v', '--version')) return { reply: `${CLAUDE_VERSION} (Claude Code)` };
   if (args.positionals[0] === 'auth' && args.positionals[1] === 'status') return authStatus(env);
-  const configDir = env.CLAUDE_CONFIG_DIR ?? join(env.HOME ?? homedir(), '.claude');
-  refuseRealConfigDir('claude', configDir, env);
+  if (args.positionals[0] === 'auth' && args.positionals[1] === 'login') return signIn('claude', env);
+  const configDir = configFolder('claude', env);
   const resumeId = stringFlag(args, '--resume', '-r');
   const sessionId = resumeId ?? stringFlag(args, '--session-id') ?? randomUUID();
   const model = stringFlag(args, '--model') ?? 'claude-opus-5';
@@ -63,6 +62,7 @@ export function claudeInvocation(argv: string[], env: NodeJS.ProcessEnv, cwd: st
 
   return {
     prompt: args.positionals.join(' ') || undefined,
+    configDir,
     dialect: {
       harness: 'claude',
       displayName: 'Claude',
@@ -95,7 +95,7 @@ export function claudeInvocation(argv: string[], env: NodeJS.ProcessEnv, cwd: st
       shellToolName: 'Bash',
       backgroundFlag: true,
       mcpServers: mcpConfigFlags(listFlag(args, '--mcp-config'), env),
-      ...statusLineOf(stringFlag(args, '--settings'), env, cwd, model),
+      ...statusLineOf(stringFlag(args, '--settings'), () => rateLimitsOf(configDir, env, 'FAKE_HARNESS_RATE_LIMITS'), cwd, model),
       // Claude's Bash tool runs with its own env.
       shellEnv: env,
     },
@@ -103,11 +103,11 @@ export function claudeInvocation(argv: string[], env: NodeJS.ProcessEnv, cwd: st
 }
 
 /**
- * `claude auth status`, as JSON (its default): signed in with claude.ai, or not with `FAKE_HARNESS_LOGGED_OUT=1`, when
- * it exits 1 as the real one does.
+ * `claude auth status`, as JSON (its default), of its config folder: signed in with claude.ai, or not, when it exits 1
+ * as the real one does.
  */
 function authStatus(env: NodeJS.ProcessEnv): Invocation {
-  const loggedIn = env.FAKE_HARNESS_LOGGED_OUT !== '1';
+  const loggedIn = isSignedIn('claude', env);
   const status = loggedIn ? { loggedIn, authMethod: 'claude.ai', apiProvider: 'firstParty' } : { loggedIn, authMethod: 'none', apiProvider: 'firstParty' };
   return { reply: JSON.stringify(status, null, 2), exitCode: loggedIn ? 0 : 1 };
 }
@@ -135,14 +135,17 @@ function hooksDisabled(path: string): boolean {
 }
 
 /**
- * The status line `--settings` gives, when `FAKE_HARNESS_RATE_LIMITS` gives plan usage to pass it: what the real Claude
- * passes, with those `rate_limits`.
+ * The status line `--settings` gives, passed what the real Claude passes, with `rateLimits`' figures at the time as its
+ * `rate_limits`; it isn't run while there are none.
  */
-function statusLineOf(settings: string | undefined, env: NodeJS.ProcessEnv, cwd: string, model: string): { statusLine?: { command: string; input: Record<string, unknown> } } {
-  if (!env.FAKE_HARNESS_RATE_LIMITS || settings === undefined || !settings.trim().startsWith('{')) return {};
+function statusLineOf(settings: string | undefined, rateLimits: () => Record<string, unknown> | undefined, cwd: string, model: string): Pick<Dialect, 'statusLine'> {
+  if (settings === undefined || !settings.trim().startsWith('{')) return {};
   const statusLine = (JSON.parse(settings) as { statusLine?: { type?: string; command?: string } }).statusLine;
   if (statusLine?.type !== 'command' || typeof statusLine.command !== 'string') return {};
-  const input = { model: { id: model, display_name: model }, workspace: { current_dir: cwd }, cwd, rate_limits: JSON.parse(env.FAKE_HARNESS_RATE_LIMITS) };
+  const input = () => {
+    const limits = rateLimits();
+    return limits && { model: { id: model, display_name: model }, workspace: { current_dir: cwd }, cwd, rate_limits: limits };
+  };
   return { statusLine: { command: statusLine.command, input } };
 }
 
@@ -174,6 +177,8 @@ class ClaudeTranscript implements Transcript {
   history(): ConversationMessage[] {
     return readJsonlFile(this.path).flatMap((entry): ConversationMessage[] => {
       const message = entry.message as { content: unknown } | undefined;
+      // A background command's report is Claude's own prompt, not one a resumed session shows.
+      if ((entry.origin as { kind: string } | undefined)?.kind === 'task-notification') return [];
       if (entry.type === 'user' && typeof message?.content === 'string') return [{ role: 'user', text: message.content }];
       if (entry.type !== 'assistant' || !Array.isArray(message?.content)) return [];
       return (message.content as { type: string; text?: string }[]).flatMap((part) =>
@@ -193,6 +198,23 @@ class ClaudeTranscript implements Transcript {
     });
   }
 
+  backgroundReport({ taskId, toolUseId, command, exitCode }: BackgroundReport, midTurn: boolean): void {
+    const [status, how] =
+      exitCode === null ? ['killed', 'was stopped'] : exitCode === 0 ? ['completed', 'completed (exit code 0)'] : ['failed', `failed with exit code ${exitCode}`];
+    const text = [
+      '<task-notification>',
+      `<task-id>${taskId}</task-id>`,
+      `<tool-use-id>${toolUseId}</tool-use-id>`,
+      `<output-file>${this.taskOutput(taskId)}</output-file>`,
+      `<status>${status}</status>`,
+      `<summary>Background command "${command}" ${how}</summary>`,
+      '</task-notification>',
+    ].join('\n');
+    const origin = { kind: 'task-notification' };
+    if (!midTurn) this.append({ type: 'user', message: { role: 'user', content: text }, origin });
+    else this.append({ type: 'attachment', attachment: { type: 'queued_command', prompt: text, commandMode: 'task-notification', origin, timestamp: now() } });
+  }
+
   interruptedForToolUse(): void {
     this.append({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] } });
   }
@@ -209,13 +231,29 @@ class ClaudeTranscript implements Transcript {
     this.append({ type: 'assistant', message: this.assistantMessage([{ type: 'tool_use', id, name, input }], 'tool_use') });
   }
 
-  /** Like Claude: a shell's output as the result's text, and what the tool returned beside it. */
+  /**
+   * Like Claude: a shell's output as the result's text, and what the tool returned beside it. For one left running, both
+   * say where its output goes, as Claude Code 2.1.334 does.
+   */
   toolResult(id: string, response: unknown, isError: boolean): void {
+    const taskId = (response as { backgroundTaskId?: unknown } | undefined)?.backgroundTaskId;
+    const path = typeof taskId === 'string' ? this.taskOutput(taskId) : undefined;
+    const content =
+      path === undefined
+        ? toolOutput(response)
+        : `Command running in background with ID: ${taskId as string}. Output is being written to: ${path}. You will be notified when it completes.`;
     this.append({
       type: 'user',
-      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: toolOutput(response), is_error: isError }] },
-      toolUseResult: response,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] },
+      toolUseResult: path === undefined ? response : { ...(response as object), backgroundOutputPath: path },
     });
+  }
+
+  /** Under its config folder, a test's own, where Claude uses the system's temporary one: the same from the project's folder down. */
+  taskOutput(taskId: string): string {
+    const folder = join(this.projectDir, '../../tasks-output', basename(this.projectDir), this.sessionId, 'tasks');
+    mkdirSync(folder, { recursive: true });
+    return join(realpathSync(folder), `${taskId}.output`);
   }
 
   subagent(agentId: string, agentType: string, task: string, result: string, toolUseId: string): string {

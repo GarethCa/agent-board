@@ -87,3 +87,30 @@ Each agent's git worktree is created at `~/.agent-board/worktrees/<repo-name>-<r
 - A folder outside git can be a zone: a group whose own folder it is. Its agents work in that folder itself, with no
   worktree or branch, as in a group's own folder (ADR-0011). A zone's **Make it a git repo** runs `git init` there on the
   user's click, with no commit, and binds the zone to it; its agents from then on get worktrees as above.
+
+**Update**: merged worktrees are cleaned up.
+
+- Once an agent has ended and its pull request has merged, the daemon removes its worktree, while Settings › Advanced ›
+  Worktrees has that turned on. The tile stays, and so does the local branch. As its session is closed, the tile folds to
+  its chip, which says "cleaned up"; unfolded, the tile says "worktree cleaned up". It cannot be started again.
+- "Merged" is GitHub's word on the pull request, never git ancestry: a squash merge leaves no trace of the branch in the
+  base. The worktree may hold no commit past the pull request's merged head.
+- It is kept, with the reason shown in Settings, when anything is unsaved, in use or unreadable: uncommitted or untracked
+  files, commits of its own or on no branch, an open pull request, an agent still open, paused or scheduled, another
+  agent, a zone or any process working in the folder or with a file there open. Everything is checked again, with GitHub
+  asked afresh, right before the removal, and git is never told to force it.
+- It is moved aside first, to `.removing/<session id>` beside the repo's other worktrees, checked once more there, as a
+  program that started in it moves with it, and recorded as cleaned up. Only then is it deleted: a deletion cut short never
+  leaves half a worktree that an agent could start in. When the check or git says no, it is moved back. A daemon that
+  stopped part way puts back or finishes at its next start. What could not be deleted is listed in Settings, and goes
+  with the agent's tile. A worktree that could not be put back is listed too, tried again at each start, and deleted
+  with the tile only when the user forces it.
+- Of the files git ignores, dependency folders go, and so do files the same as the main checkout's. In build and test
+  output and `.cache`, only the kinds of file a build makes go (a list: scripts, styles, objects and the like), with
+  copies of committed files, links and empty files: any other kind keeps the worktree, and so does a name that says credentials
+  (`credentials.json`, `client_secret.json`). So does a repo, bare or not, anywhere among the ignored files, and an
+  `.env` file or a database among the installed packages. Credentials aren't looked for there, as packages come with
+  certificates and test keys. `.agent-board/` (handovers, reviews) is copied to `cleaned-worktrees/<session id>` in the
+  data directory first, and goes when the agent is deleted. Any other ignored file keeps the worktree.
+- Only a worktree the daemon made for an agent still on the board is looked at. A folder under the worktree root with no
+  agent is never removed.

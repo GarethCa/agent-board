@@ -687,6 +687,7 @@
   --window-disabled: #333333;
   --window-disabled-ink: #858585;
   --window-notice: #3f3420; /* a notice over the terminal, e.g. a held permission prompt */
+  --window-notice-edge: #6a4526; /* a notice's edge in the dark window, quieter than its words */
   --window-warning: #f0a46c; /* a warning, as text over the terminal or on a notice */
   --window-chat-you: #26315c; /* your message in the chat view */
   --window-chat-you-ink: #dbe4ff;
@@ -941,6 +942,11 @@
   --size-flow-blank-column: 400px; /* either of them, before they stack */
   --size-flow-guide: 760px; /* the guide on a flow just made */
   --size-gallery-flow-board: 900px; /* the gallery's flow board, every lane at its least zoom */
+  --size-flow-item-chip: 160px; /* an item's chip on a flow's line, its title cut to fit */
+  --size-flow-item-dot: 14px; /* the same where there is no room for its title */
+  --size-flow-trail: 360px; /* one item's trail, down the side of a flow board */
+  --size-flow-trail-dot: 28px; /* a step's mark on a trail */
+  --flow-trail-width: 3px; /* a line on an item's lit path */
   --size-quick-insert-list: 260px; /* its results' tallest, before they scroll */
   --size-role-templates: 760px; /* a zone's role templates dialog: the roles beside the editor */
   --size-prefab-editor: 1080px; /* a crew prefab's flow editor: the diagram beside the picked member */
@@ -1248,6 +1254,47 @@
   --shadow-input: none;
 }
 
+/*
+ * A review page, a finding in the diff, and a simulator's tab sit in the dark session window: the roles their blocks
+ * read beyond a control's (links, tones, severities, a callout's fill) take the window's colours too. The dialog a
+ * button opens is drawn over the app, outside the page, and keeps the app theme's.
+ */
+.review-page,
+.pr-diff-finding,
+.simulator-tab,
+.review-blocks-gallery-column[data-surface='window'] {
+  --accent: var(--window-focus);
+  --accent-ink: var(--window-code-title);
+  --accent-soft: var(--window-diff-hunk);
+  --success: var(--window-added);
+  --success-soft: var(--window-diff-added);
+  --state-failed: var(--window-danger);
+  --state-failed-ink: var(--window-danger);
+  --state-failed-soft: var(--window-danger-soft);
+  --state-waiting-ink: var(--window-warning);
+  --state-waiting-soft: var(--window-notice);
+  --shape-ink-blue: var(--window-code-title);
+  --shape-ink-green: var(--window-added);
+  --shape-ink-violet: var(--window-code-keyword);
+  --shape-ink-teal: var(--window-code-attr);
+  --shape-fill-blue: color-mix(in srgb, var(--shape-ink-blue) 14%, var(--window-bg));
+  --shape-fill-green: color-mix(in srgb, var(--shape-ink-green) 14%, var(--window-bg));
+  --shape-fill-violet: color-mix(in srgb, var(--shape-ink-violet) 14%, var(--window-bg));
+  --shape-fill-teal: color-mix(in srgb, var(--shape-ink-teal) 14%, var(--window-bg));
+}
+
+/* A simulator's notes in its tab (view only, Device Hub): their edge, too, is the dark window's. */
+.simulator-tab :is(.simulator-hub, .simulator-view-only) {
+  --warning-edge: var(--window-notice-edge);
+}
+
+/* Beside a diff's line a review found something on, by how serious it is. Set here, not on the root, to take the window's colours. */
+.pr-diff {
+  --finding-mark: inset 3px 0 0 var(--window-ink-soft);
+  --finding-mark-failed: inset 3px 0 0 var(--window-danger);
+  --finding-mark-waiting: inset 3px 0 0 var(--window-warning);
+}
+
 /* The reading view's own colours, worked out from the window's on it, so a theme's window reaches them. */
 .read-view {
   --read-fraction: 0; /* how far down the reader is, 0 to 1: set as they scroll */
@@ -1300,13 +1347,12 @@
 }
 
 /*
- * The Captain's chat is part of the app's chrome, and a review page's markdown block sits on the board, so both take
- * the app theme's roles (light in light mode) where a session window's chat takes the window's own. The chat rules read
+ * The Captain's chat is part of the app's chrome, so it takes the app theme's roles (light in light mode) where a
+ * session window's chat takes the window's own. The chat rules read
  * the --window-* names, so they are pointed at the roles here; the code colours borrow the state inks, which are held
  * to the page's contrast in every theme.
  */
 .master-panel-chat,
-.review-block-markdown,
 [data-chat-theme='match'] {
   --window-bg: var(--app-raised);
   --window-chrome: var(--app-raised);
@@ -1355,11 +1401,16 @@
   --window-composer: var(--app-raised);
 }
 
+/* The Captain's chat marks a field's focus by the session window's halo, not the board's fainter one. */
+.master-panel-chat {
+  --focus-halo: color-mix(in srgb, var(--window-focus) 30%, transparent);
+  --shadow-focus: 0 0 0 3px var(--focus-halo);
+}
+
 /* What the chat reads that :root worked out from the dark literals, worked out again from these. */
 [data-chat-theme='light'],
 [data-chat-theme='match'],
-.master-panel-chat,
-.review-block-markdown {
+.master-panel-chat {
   --window-divider-hover: color-mix(in srgb, var(--window-focus) 50%, transparent);
   --window-pressed: var(--window-edge);
   --window-think: var(--window-code-title);

@@ -115,6 +115,41 @@ export function takeBack(draft: Draft, edits: Edit[], historyOf: HistoryOf, chec
 
   const sinceOf = (edit: Edit) => sinceEdit(edit, historyOf(edit.id));
 
+  /** The edit that last said item `child` was made from its block. */
+  const linkOf = (child: WhiteboardItem): Edit | undefined => {
+    const history = historyOf(child.id);
+    const { stands } = workIn(history);
+    const linked = stands.get('parent') ?? stands.get(THERE);
+    return history.find((each) => each.change === linked);
+  };
+
+  /** What was there before anything is taken back. */
+  const were = [...items.values()];
+  /**
+   * What someone else than who undoes has made of Mermaid block `blockId` since `change`, if it stands and shows: a new
+   * source, or shapes. A block that other shapes hid all along shows nothing that one more could cover.
+   */
+  const remadeSince = (blockId: string, change: number): string | undefined => {
+    const isTheirs = (edit?: Edit): edit is Edit => edit !== undefined && edit.change > change && !same(edit.by, draft.by);
+    const links = were.filter(({ kind, parent }) => kind === 'shape' && parent === blockId).map(linkOf);
+    if (!links.every(isTheirs)) return undefined;
+    const history = historyOf(blockId);
+    const source = history.find((each) => each.change === workIn(history).stands.get('data.source'));
+    if (isTheirs(source)) return `${whoName(source.by)} changed the source of item ${shortId(blockId)} in change ${source.change}`;
+    const [made] = links;
+    return made && `${whoName(made.by)} made shapes from item ${shortId(blockId)} in change ${made.change}`;
+  };
+  const remade = new Map<string, string | undefined>();
+
+  /** Why shape `item` can't be given its Mermaid block back, which it would hide: a write by one who had not read what became of that is refused too. */
+  const whyApart = ({ kind, parent }: WhiteboardItem, { change }: Edit): string | undefined => {
+    if (kind !== 'shape' || parent === null || items.get(parent)?.kind !== 'mermaid') return undefined;
+    if (!remade.has(parent)) remade.set(parent, remadeSince(parent, change));
+    return remade.get(parent);
+  };
+  /** The blocks whose shapes did not come back. */
+  const shown = new Set<string | null>();
+
   const putBack = (edit: Edit) => {
     const since = sinceOf(edit);
     if (since.undone(THERE)) return;
@@ -123,7 +158,9 @@ export function takeBack(draft: Draft, edits: Edit[], historyOf: HistoryOf, chec
     if (pictureGone(edit)) return leave(edit.id, "can't come back: its picture is gone, let go to make room for newer ones");
     // Its block may have gone before it did: it comes back as it was.
     const item = { ...snapshotOf(edit), mark: null };
-    const why = refused(item, false);
+    const apart = whyApart(item, edit);
+    if (apart !== undefined) shown.add(item.parent);
+    const why = apart ?? refused(item, false);
     if (why !== undefined) return leave(edit.id, `can't come back: ${why}`);
     items.set(edit.id, item);
   };
@@ -147,15 +184,17 @@ export function takeBack(draft: Draft, edits: Edit[], historyOf: HistoryOf, chec
     const whose = changed.flatMap((key) => [key, PAIRED[key] ?? key]);
     if (changed.length > 0) leave(edit.id, `had its ${changed.map(plain).join(', ')} changed ${since.by(whose)}`);
     if (Object.keys(fields).length === 0) return;
+    if (shown.has(edit.id)) return leave(edit.id, 'stays as it is, as the shapes made from it do not come back');
+    const unfit = (next: WhiteboardItem, givesParent: boolean) => refused(next, givesParent) ?? (givesParent ? whyApart(next, edit) : undefined);
     // All of it; or, where a write of it all would be refused, each field that would not be, with the one it goes with.
     const all = withFields(item, fields);
-    if (refused(all, 'parent' in fields) === undefined) return void items.set(edit.id, all);
+    if (unfit(all, 'parent' in fields) === undefined) return void items.set(edit.id, all);
     let next = item;
     const rest = new Set(Object.keys(fields));
     for (const key of rest) {
       const together = [key, PAIRED[key]].filter((each): each is string => each !== undefined && rest.delete(each));
       const given = withFields(next, Object.fromEntries(together.map((each) => [each, fields[each]])));
-      const why = refused(given, key === 'parent');
+      const why = unfit(given, key === 'parent');
       if (why === undefined) next = given;
       else leave(edit.id, `can't have its ${together.map(plain).join(', ')} back: ${why}`);
     }
@@ -174,12 +213,9 @@ export function takeBack(draft: Draft, edits: Edit[], historyOf: HistoryOf, chec
 
   /** Why a block `edit` added must stay for an item made from it: someone else has said since that it was. */
   const whyBlockStays = (child: WhiteboardItem, edit: Edit): string | undefined => {
-    const history = historyOf(child.id);
-    const { stands } = workIn(history);
-    const linked = stands.get('parent') ?? stands.get(THERE);
-    const by = history.find((each) => each.change === linked)?.by;
-    if (linked === undefined || by === undefined || linked <= edit.change || same(by, edit.by)) return undefined;
-    return `made from it by ${whoName(by)} in change ${linked}`;
+    const link = linkOf(child);
+    if (link === undefined || link.change <= edit.change || same(link.by, edit.by)) return undefined;
+    return `made from it by ${whoName(link.by)} in change ${link.change}`;
   };
 
   const takeAway = (edit: Edit) => {

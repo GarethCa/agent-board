@@ -106,7 +106,8 @@ function FullBody({ data, lookup, actions, error, onClose, inline = false, ...fr
   return (
     <div
       {...frame}
-      className="ui-card steps-full"
+      // `nokey`: React Flow leaves its keys alone in here, those of the card this is drawn from too.
+      className="ui-card steps-full nokey"
       role="dialog"
       aria-label={`${data.title}: every step`}
       data-inline={inline || undefined}

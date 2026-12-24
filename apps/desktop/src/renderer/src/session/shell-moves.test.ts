@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import type { DragEvent } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaneLayout } from '@agent-board/daemon/pane-layout';
 import type { Shell, ShellOwner } from '@agent-board/daemon/protocol';
-import { dropMove, foreignFolder, placeOf, surfaceMoveChanges, tabMoveChanges, tilesFirst, type TabDrag } from './shell-moves';
+import { dropMove, endDrag, foreignFolder, placeOf, startDrag, surfaceMoveChanges, tabDrag, tabMoveChanges, tilesFirst, type TabDrag } from './shell-moves';
 
 const agentA: ShellOwner = { kind: 'agent', id: 'agent-a' };
 const agentB: ShellOwner = { kind: 'agent', id: 'agent-b' };
@@ -11,6 +12,62 @@ const board = { tile: { zoneId: 'zone', x: 10, y: 20, toFront: true } };
 const pane = (sessionId: string): PaneLayout => ({ type: 'pane', sessionId });
 const shell = (id: string, fields: Partial<Shell> = {}): Shell =>
   ({ id, name: id, layout: pane(`${id}-pane`), owner: agentA, zoneId: null, position: null, tabOrder: 1, paneFolders: {}, ...fields }) as Shell;
+
+describe('a drag', () => {
+  const drag: TabDrag = { kind: 'tab', shellId: 'sh', from: agentA };
+  const untaken = vi.fn(async () => {});
+  const page = () => Object.assign(new EventTarget(), { agentBoard: { tabDrags: { set: vi.fn(), untaken } } });
+  const moved = (buttons: number) => window.dispatchEvent(Object.assign(new Event('mousemove'), { buttons }));
+  const started = () => {
+    const tab = new EventTarget();
+    startDrag({ currentTarget: tab, dataTransfer: { setData: () => {}, setDragImage: () => {} } } as unknown as DragEvent, drag, 'sh');
+    expect(tabDrag()).toEqual(drag);
+    return tab;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    untaken.mockClear();
+    vi.stubGlobal('window', page());
+    vi.stubGlobal('document', { createElement: () => ({ remove: () => {} }), body: { append: () => {} } });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('is over when only its tab, off the page by then, hears the end', () => {
+    const tab = started();
+    tab.dispatchEvent(new Event('dragend'));
+    vi.runAllTimers();
+    expect(tabDrag()).toBeUndefined();
+    expect(window.agentBoard.tabDrags.set).toHaveBeenLastCalledWith(undefined);
+    expect(untaken).not.toHaveBeenCalled();
+  });
+
+  it('is over once the pointer moves with no button down, when nothing hears the end', () => {
+    started();
+    moved(1);
+    expect(tabDrag()).toEqual(drag);
+    moved(0);
+    expect(tabDrag()).toBeUndefined();
+  });
+
+  it('still pops out where it was let go when its tab is there to say so, and leaves the next drag be', () => {
+    const tab = started();
+    tab.dispatchEvent(new Event('dragend'));
+    endDrag({ dataTransfer: { dropEffect: 'none' }, screenX: 5, screenY: 6 } as unknown as DragEvent, drag);
+    vi.runAllTimers();
+    expect(untaken).toHaveBeenCalledExactlyOnceWith(drag, { x: 5, y: 6 });
+    const next = started();
+    tab.dispatchEvent(new Event('dragend'));
+    vi.runAllTimers();
+    expect(tabDrag()).toEqual(drag);
+    next.dispatchEvent(new Event('dragend'));
+    vi.runAllTimers();
+  });
+});
 
 describe('dropMove', () => {
   const tab: TabDrag = { kind: 'tab', shellId: 'sh', from: agentA };

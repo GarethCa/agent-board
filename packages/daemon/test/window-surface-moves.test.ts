@@ -108,7 +108,7 @@ describe('moving a tab that is only a place in a window, between windows (slice 
     await client.call('shell.setWindowLayout', { owner: one, layout: singlePane([{ kind: 'own' }, { kind: 'shell', shellId: tab.id }, pr]) });
     await client.call('shell.setWindowLayout', { owner: two, layout: singlePane([{ kind: 'own' }, pr]) });
 
-    await rejects(client.call('shell.moveSurface', { surface: { kind: 'own' }, from: one, to: { owner: two } }), /only a pull request, a web page, a gate, plans or another session/);
+    await rejects(client.call('shell.moveSurface', { surface: { kind: 'own' }, from: one, to: { owner: two } }), /only a pull request, a web page, a gate, plans, a simulator or another session/);
     await rejects(client.call('shell.moveSurface', { surface: { kind: 'shell', shellId: tab.id }, from: one, to: { owner: two } }), /only a pull request/);
     await rejects(client.call('shell.moveSurface', { surface: web, from: one, to: { owner: two } }), /is not in agent/);
     await rejects(client.call('shell.moveSurface', { surface: pr, from: one, to: { owner: two } }), /already shows/);

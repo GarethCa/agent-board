@@ -3,7 +3,8 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { isObject } from './json.ts';
 import { keyedQueue } from './keyed-queue.ts';
-import type { ChatEntry, Harness, TranscriptChunk } from './protocol.ts';
+import type { ChatEntry, Harness, ShellOutput, TranscriptChunk } from './protocol.ts';
+import { readShellOutput } from './shell-output.ts';
 import { createTranscriptParser, harnessName, type TranscriptParser, type TranscriptParserOptions } from './transcript-adapters.ts';
 
 /**
@@ -34,6 +35,11 @@ export interface TranscriptReader {
    * Codex's subagents talk in their parent's rollout, so there is none for Codex.
    */
   readSubagent(harness: Harness, path: string | null, toolUseId: string, agentId?: string): Promise<TranscriptChunk>;
+  /**
+   * The last lines of the shell the call `toolUseId` left running, from the file the session's transcript names for it,
+   * as far back as the transcript is read. One a subagent started is in that subagent's transcript, so it is `unreadable`.
+   */
+  shellOutput(key: string, harness: Harness, path: string | null, toolUseId: string): Promise<ShellOutput>;
   /** Drops what was read of the session's transcript, and stops watching it. */
   forget(key: string): void;
   /** Stops watching every transcript. */
@@ -156,30 +162,43 @@ export function createTranscriptReader(onChange?: (key: string) => void, log?: (
     pending.delete(key);
   };
 
+  /** The session's transcript, read to its end as it is now; undefined while there is none. One call at a time a session. */
+  const upToDate = async (key: string, harness: Harness, path: string | null): Promise<Tail | undefined> => {
+    const info = path === null ? undefined : await stat(path).catch(() => undefined);
+    if (path === null || info === undefined) {
+      drop(key);
+      return undefined;
+    }
+    let tail = tails.get(key);
+    if (tail === undefined || tail.path !== path || tail.ino !== info.ino || info.size < tail.offset) tail = fresh(harness, path, info.ino);
+    // Most recently read last, so the first is the one to drop.
+    tails.delete(key);
+    tails.set(key, tail);
+    if (tails.size > MAX_CACHED) drop(tails.keys().next().value!);
+    watchFile(key, path);
+
+    await readNewLines(tail, info.size);
+    const version = tail.parser.newerVersion;
+    if (version !== undefined && !logged.has(key)) {
+      logged.add(key);
+      log?.(`${key}'s transcript is from ${harnessName(harness)} ${version}, a newer major version than the chat was built for`);
+    }
+    return tail;
+  };
+
   return {
     read(key, harness, path, since, generation) {
       return queue(key, async () => {
-        const info = path === null ? undefined : await stat(path).catch(() => undefined);
-        if (path === null || info === undefined) {
-          drop(key);
-          return none();
-        }
-        let tail = tails.get(key);
-        if (tail === undefined || tail.path !== path || tail.ino !== info.ino || info.size < tail.offset) tail = fresh(harness, path, info.ino);
-        // Most recently read last, so the first is the one to drop.
-        tails.delete(key);
-        tails.set(key, tail);
-        if (tails.size > MAX_CACHED) drop(tails.keys().next().value!);
-        watchFile(key, path);
-
-        await readNewLines(tail, info.size);
-        const version = tail.parser.newerVersion;
-        if (version !== undefined && !logged.has(key)) {
-          logged.add(key);
-          log?.(`${key}'s transcript is from ${harnessName(harness)} ${version}, a newer major version than the chat was built for`);
-        }
-        return chunkOf(tail, generation === tail.generation ? since : 0);
+        const tail = await upToDate(key, harness, path);
+        return tail === undefined ? none() : chunkOf(tail, generation === tail.generation ? since : 0);
       });
+    },
+
+    async shellOutput(key, harness, path, toolUseId) {
+      const tail = await queue(key, () => upToDate(key, harness, path));
+      const file = tail?.parser.shellOutputs.get(toolUseId);
+      // Claude names a transcript after its session, as it does the folder its shells' output goes in.
+      return tail === undefined || file === undefined ? { status: 'unreadable' } : readShellOutput(file, basename(tail.path, '.jsonl'));
     },
 
     async readSubagent(harness, path, toolUseId, agentId) {

@@ -2,22 +2,18 @@
 // crew worktree the crew owns, cut from its builder's branch as it starts. Each maker after the builder is cut from it;
 // where makers' work meets (a member that takes the work of two, the next maker, an end) each maker's branch is merged
 // into it with --no-ff. A merge that conflicts is aborted, with the files it was in, for the crew to send back. A ready
-// end opens one pull request, of the crew branch. Git is run without a shell, on branch names it resolves to commits, with the repo's hooks off,
+// end opens one pull request, of the crew branch. Git is run without a shell, on branch names it resolves to commits, with hooks off (`runGit`),
 // and not at all when the repo's own config names a merge driver or filter.
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { createPullRequest, listPullRequests } from '@agent-board/tracker';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createPullRequest, findOwnOpenPullRequest } from '@agent-board/tracker';
 import { changedFiles, samePath } from './crew-worktree.ts';
+import { STOP_AT_REPOS, unsavedReposInside } from './repos-inside.ts';
 import { checkCheckoutConfig, pushBranch, runGit } from './git.ts';
 import type { PrefabLine } from './protocol.ts';
 import { call as trackerCall } from './trackers.ts';
 import { addCheckedWorktree, addWorktree, agentWorktreePath, freeBranchName, freeWorktreePath, neverCheckedOut, removeWorktree, unsavedWork } from './worktrees.ts';
-
-/**
- * Git with the repo's hooks off: a hooks path that isn't a folder runs none, so a hook a maker committed (husky's
- * `.husky`, any in-tree `core.hooksPath`) never runs as the board merges or pushes its work, outside its permissions.
- */
-const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
 
 /** A crew's own branch: where it is, and the pull request the crew opened of it, once it has. */
 export interface CrewBranch {
@@ -117,11 +113,13 @@ export function gitCrewBranches(worktreesDir: string): CrewBranches {
       const checked = await checkCheckoutConfig(crew.worktree, 'merge', { trees: ['HEAD', tip.stdout], worktree: true });
       if ('refused' in checked) return { error: checked.refused };
       const { env } = checked;
+      // What the config came to name since the check comes before any other reason: its program may have run.
+      const failed = async (why: string) => ({ error: (await checked.after()) ?? why });
       // A merge left half-done (the daemon stopped between a conflict and its abort) is no one's now: it goes first.
       const mergeHead = () => runGit(crew.worktree, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']);
       if ((await mergeHead()).ok) {
-        const aborted = await runGit(crew.worktree, [...NO_HOOKS, 'merge', '--abort'], undefined, env);
-        if (!aborted.ok) return { error: `its crew worktree is mid-merge, and that merge wouldn't abort: ${aborted.stderr}` };
+        const aborted = await runGit(crew.worktree, ['merge', '--abort'], undefined, env);
+        if (!aborted.ok) return failed(`its crew worktree is mid-merge, and that merge wouldn't abort: ${aborted.stderr}`);
       }
       const done = await runGit(crew.worktree, ['merge-base', '--is-ancestor', tip.stdout, 'HEAD']);
       if (done.ok) return { merged: false };
@@ -132,8 +130,8 @@ export function gitCrewBranches(worktreesDir: string): CrewBranches {
         return { error: `could not read its crew worktree's status: ${(error as Error).message}` };
       }
       const base = await runGit(crew.worktree, ['merge-base', 'HEAD', tip.stdout]);
-      const touched = await runGit(crew.worktree, ['diff', '--name-only', '--no-renames', '-z', base.ok ? base.stdout : '4b825dc642cb6eb9a060e54bf8d69288fbee4904', tip.stdout]);
-      if (!touched.ok) return { error: `could not read what ${branch} changes: ${touched.stderr}` };
+      const touched = await runGit(crew.worktree, ['diff', '--name-only', '--no-renames', '-z', base.ok ? base.stdout : '4b825dc642cb6eb9a060e54bf8d69288fbee4904', tip.stdout], undefined, env);
+      if (!touched.ok) return failed(`could not read what ${branch} changes: ${touched.stderr}`);
       const files = zPaths(touched.stdout);
       const brought = new Set(files.map(samePath));
       const waits = dirty.filter((path) => brought.has(samePath(path)));
@@ -141,22 +139,23 @@ export function gitCrewBranches(worktreesDir: string): CrewBranches {
       // A merge refuses an index that differs from HEAD: what an agent staged is unstaged, its files left as they are.
       const staged = await runGit(crew.worktree, ['diff', '--cached', '--quiet']);
       if (!staged.ok) {
-        const unstaged = await runGit(crew.worktree, [...NO_HOOKS, 'reset', '--quiet'], undefined, env);
-        if (!unstaged.ok) return { error: `could not unstage its crew worktree's index: ${unstaged.stderr}` };
+        const unstaged = await runGit(crew.worktree, ['reset', '--quiet'], undefined, env);
+        if (!unstaged.ok) return failed(`could not unstage its crew worktree's index: ${unstaged.stderr}`);
       }
-      const merged = await runGit(crew.worktree, [...NO_HOOKS, 'merge', '--no-ff', '--no-edit', '--no-verify', '--no-gpg-sign', '-m', message, tip.stdout], undefined, env);
+      const merged = await runGit(crew.worktree, ['merge', '--no-ff', '--no-edit', '--no-verify', '--no-gpg-sign', '-m', message, tip.stdout], undefined, env);
       const changed = await checked.after();
       if (changed !== undefined) {
-        if (!merged.ok && (await mergeHead()).ok) await runGit(crew.worktree, [...NO_HOOKS, 'merge', '--abort'], undefined, env);
+        // Fetching nothing now: that would run the program the config came to name. The files it puts back were checked out here.
+        if (!merged.ok && (await mergeHead()).ok) await runGit(crew.worktree, ['merge', '--abort'], undefined, { ...env, GIT_NO_LAZY_FETCH: '1' });
         return { error: merged.ok ? `${branch} merged, but ${changed}` : changed };
       }
       if (merged.ok) return { merged: true, files };
       const why = merged.stderr || merged.stdout;
       // A merge git refused before it began (a file in the way) left nothing to abort.
       if (!(await mergeHead()).ok) return { error: why };
-      const unmerged = await runGit(crew.worktree, ['diff', '--name-only', '--diff-filter=U'], undefined, env);
+      const unmerged = await runGit(crew.worktree, ['diff', '--name-only', '--diff-filter=U', STOP_AT_REPOS], undefined, env);
       const conflicts = unmerged.ok ? unmerged.stdout.split('\n').filter((file) => file !== '') : [];
-      const aborted = await runGit(crew.worktree, [...NO_HOOKS, 'merge', '--abort'], undefined, env);
+      const aborted = await runGit(crew.worktree, ['merge', '--abort'], undefined, env);
       if (!aborted.ok) return { error: `the merge of ${branch} failed (${why}), and so did its abort: ${aborted.stderr}` };
       return conflicts.length > 0 ? { conflicts } : { error: why };
     },
@@ -166,7 +165,9 @@ export function gitCrewBranches(worktreesDir: string): CrewBranches {
       // One whose status can't be read is kept, as it may hold some.
       const dirty = existsSync(crew.worktree) ? await changedFiles(crew.worktree).catch((error: Error) => [`(its status: ${error.message})`]) : [];
       if (dirty.length > 0) {
-        const files = `${dirty.length} ${dirty.length === 1 ? 'file' : 'files'}: ${dirty.slice(0, 5).join(', ')}${dirty.length > 5 ? ', …' : ''}`;
+        const inside = new Map((await unsavedReposInside(crew.worktree).catch(() => [])).map(({ path, why }) => [path, why]));
+        const named = dirty.slice(0, 5).map((path) => (inside.has(path) ? `${path} (${inside.get(path)})` : path));
+        const files = `${dirty.length} ${dirty.length === 1 ? 'file' : 'files'}: ${named.join(', ')}${dirty.length > 5 ? ', …' : ''}`;
         return { why: `its crew worktree ${crew.worktree} has uncommitted changes in ${files}, so the worktree is kept too: commit or drop them, then remove it`, worktree: true };
       }
       const unsaved = keepBranch ? undefined : await unsavedWork(crew.repoRoot, crew.worktree, crew.branch);
@@ -178,17 +179,43 @@ export function gitCrewBranches(worktreesDir: string): CrewBranches {
   };
 }
 
+/** How long to wait before each further look at a pull request GitHub doesn't show the push on yet: 10 seconds in all. */
+const LOOK_AGAIN_MS = [500, 1000, 1500, 3000, 4000];
+
+/** The repo has an open pull request of the crew branch, but GitHub shows it at another commit than the one pushed. */
+export class PullRequestAtAnotherCommit extends Error {
+  readonly url: string;
+  constructor(url: string) {
+    super(`${url} is open at another commit than the one pushed`);
+    this.url = url;
+  }
+}
+
 /**
  * Pushes the crew branch to origin, never forced, and opens a draft pull request of it: resolves to its URL. A branch
- * that has moved on at origin is the user's to sort out.
+ * that has moved on at origin is the user's to sort out. `wait` is for tests.
  */
-export async function openCrewPullRequest(crew: CrewBranch, options: { gh: string; repo?: string; title: string; body: string }): Promise<string> {
-  const pushed = await pushBranch(crew.worktree, 'origin', `refs/heads/${crew.branch}`, crew.branch);
+export async function openCrewPullRequest(
+  crew: CrewBranch,
+  options: { gh: string; repo?: string; title: string; body: string; wait?: (ms: number) => Promise<unknown> },
+): Promise<string> {
+  const tip = await runGit(crew.worktree, ['rev-parse', '--verify', '--quiet', `refs/heads/${crew.branch}^{commit}`]);
+  if (!tip.ok) throw new Error(`could not push ${crew.branch}: ${tip.stderr.trim() || 'there is no such branch'}`);
+  const commit = tip.stdout.trim();
+  const pushed = await pushBranch(crew.worktree, 'origin', commit, crew.branch);
   if (!pushed.ok) throw new Error(`could not push ${crew.branch}: ${pushed.stderr}`);
   await runGit(crew.worktree, ['branch', `--set-upstream-to=origin/${crew.branch}`, crew.branch]);
-  // One open of it already is the crew's: a daemon that stopped after opening it, before saving it, opened it.
-  const of = await trackerCall(() => listPullRequests(crew.branch, { gh: options.gh, cwd: crew.worktree, repo: options.repo }));
-  const open = of.find((pr) => pr.state === 'open' || pr.state === 'draft');
+  // One open at that commit is the crew's: a daemon that stopped after opening it, before saving it, opened it, or the
+  // builder did, on a branch it shares. One of the same name from a fork may be anyone's. GitHub takes a moment to show
+  // a push on a pull request already open, so the repo's own at another commit is looked at again.
+  const look = () => trackerCall(() => findOwnOpenPullRequest(crew.branch, commit, { gh: options.gh, cwd: crew.worktree, repo: options.repo }));
+  let open = await look();
+  for (const ms of LOOK_AGAIN_MS) {
+    if (open === undefined || open.atCommit) break;
+    await (options.wait ?? sleep)(ms);
+    open = await look();
+  }
+  if (open?.atCommit === false) throw new PullRequestAtAnotherCommit(open.url);
   if (open !== undefined) return open.url;
   return trackerCall(() =>
     createPullRequest({ gh: options.gh, cwd: crew.worktree, repo: options.repo, head: crew.branch, title: options.title, body: options.body, draft: true }),

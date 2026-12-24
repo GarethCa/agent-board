@@ -78,7 +78,7 @@ describe("an open agent's view", () => {
   it("puts the watches a huddle has on after its name, its pull request and Watches… in ⋯ only, and no watches on one agent alone", () => {
     const off = { tile: false, chat: false };
     const watch: HuddleWatch = {
-      settings: { reviews: { tile: true, chat: false }, approvals: off, merge: off, checks: off, everyMinutes: 5 },
+      settings: { reviews: { tile: true, chat: false }, approvals: off, merge: off, checks: off, everyMinutes: 5, nextRound: true },
       pullRequest: { repo: 'acme/app', number: 214, url: '', state: 'open' },
       seen: null,
       news: [],

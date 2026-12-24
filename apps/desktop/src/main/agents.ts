@@ -52,8 +52,10 @@ export function registerAgentIpc(daemon: DaemonLink, dataDir: string): void {
   passthrough(daemon, AGENT_IPC.startMaster, 'master.start', (params: StartMasterParams) => params);
   passthrough(daemon, AGENT_IPC.searchChats, 'chats.search', (query: string) => ({ query }));
   passthroughVoid(daemon, AGENT_IPC.clearChatIndex, 'chats.clearIndex');
+  passthrough(daemon, AGENT_IPC.worktreeUsage, 'worktree.usage');
   passthrough(daemon, AGENT_IPC.transcript, 'agent.transcript', (sessionId: string, since: number, generation?: number) => ({ sessionId, since, generation }));
   passthrough(daemon, AGENT_IPC.subagentTranscript, 'agent.subagentTranscript', (sessionId: string, toolUseId: string, agentId?: string) => ({ sessionId, toolUseId, agentId }));
+  passthrough(daemon, AGENT_IPC.shellOutput, 'agent.shellOutput', (sessionId: string, toolUseId: string) => ({ sessionId, toolUseId }));
   passthrough(daemon, AGENT_IPC.interrupt, 'agent.interrupt', (sessionId: string) => ({ sessionId }));
   passthrough(daemon, AGENT_IPC.continueOnCredits, 'agent.continueOnCredits', (sessionId: string) => ({ sessionId }));
   passthrough(daemon, AGENT_IPC.carryOn, 'agent.carryOn', (sessionId: string) => ({ sessionId }));
@@ -109,9 +111,9 @@ export function registerAgentIpc(daemon: DaemonLink, dataDir: string): void {
     if (moveAnswerDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, moveAnswerDelayMs));
     return moved;
   });
-  ipcMain.handle(AGENT_IPC.delete, async (_event, sessionId: string, force: boolean, keepWorktree: boolean): Promise<DeleteAgentResult> => {
+  ipcMain.handle(AGENT_IPC.delete, async (_event, sessionId: string, force: boolean, keepWorktree: boolean, dropWhiteboards: string[]): Promise<DeleteAgentResult> => {
     try {
-      await daemon.call('agent.delete', { sessionId, force, keepWorktree });
+      await daemon.call('agent.delete', { sessionId, force, keepWorktree, dropWhiteboards });
       return { status: 'deleted' };
     } catch (error) {
       if (error instanceof DaemonRpcError && error.code === AGENT_ERROR.unsavedWork) {

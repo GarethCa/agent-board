@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { BOARD_ERROR, CREW_PLAN_PATH, CREW_QUESTION_PATH, MAX_FLAG_LENGTH, RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent, type SettingsUpdatedEvent } from '../src/protocol.ts';
 import { runBoardCommand } from '../src/board-cli.ts';
@@ -77,6 +77,17 @@ async function untilAgent(recorder: Setup['recorder'], sessionId: string, match:
     (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent),
   );
   return event.agent;
+}
+
+/** Waits until the agent is at its prompt now, its turn over: `untilAgent` would take an update from before that turn. */
+async function untilAtPrompt(client: Setup['client'], sessionId: string): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      const agent = (await client.call('agent.list')).find((each) => each.sessionId === sessionId);
+      expect(['idle', 'waiting']).toContain(agent?.state);
+    },
+    { timeout: 10_000, interval: 20 },
+  );
 }
 
 /** Connects as the agent `sessionId`, started with the prompt `Print your board identity`: its board token presented. */
@@ -402,7 +413,9 @@ describe('the user dismissing a flag', () => {
     const since = setup.recorder.events.length;
     expect((await setup.client.call('agent.dismissFlag', { sessionId: agent.sessionId, flagId: first.flag!.id })).flag?.reason).toBe('Second look');
     await setup.client.call('daemon.health');
-    expect(setup.recorder.events.slice(since).some((e) => e.type === 'agent.updated' && e.agent.sessionId === agent.sessionId)).toBe(false);
+    // Its own turn may still be ending, which updates it too: the flag shown stays the second through every update.
+    const updates = setup.recorder.events.slice(since).filter((e): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === agent.sessionId);
+    expect(updates.filter((e) => e.agent.flag?.reason !== 'Second look')).toEqual([]);
 
     await connection.call('board.needsYou', { token, clear: true });
     expect((await setup.client.call('agent.dismissFlag', { sessionId: agent.sessionId, flagId: first.flag!.id })).flag).toBeNull();
@@ -755,6 +768,8 @@ describe("a crew member's flag", () => {
     const { setup, lead, member } = await crew();
     await setup.client.call('agent.stop', { sessionId: lead.agent.sessionId });
     await untilAgent(setup.recorder, lead.agent.sessionId, (a) => a.endedAt !== null);
+    // Its token is on its screen before its turn ends, and a turn's end drops the question it waits on.
+    await untilAtPrompt(setup.client, member.agent.sessionId);
     const answer = member.connection.call('board.ask', { token: member.token, question: 'Still there?', timeoutMs: 300 });
     expect((await untilAgent(setup.recorder, member.agent.sessionId, (a) => a.ask !== null)).ask?.question).toBe('Still there?');
     expect(await answer).toEqual({ outcome: 'timed-out', answer: null });

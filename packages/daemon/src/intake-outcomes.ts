@@ -1,15 +1,17 @@
-// What an intake flow's huddle, queue and agent outcomes do with an item (ADR-0029, ADR 0033): start a huddle from the
+// What an intake flow's huddle, queue, agent and message outcomes do with an item (ADR-0029, ADR 0033): start a huddle from the
 // Huddle prefab, or add a job to a queue, in the zone the outcome names (`config.zoneId`), on any board; or send it to an
 // agent (`config.agentId`, its session; or, with `config.itemAgent`, the agent a pull request source's item names: the
 // implementer to fix, or the reviewer to look again; another source's item names none). One that names none, or one since gone, leaves the item stuck where it waits,
-// saying so, until the flow is saved again. Each notes what it made: the huddle, the message or the job, with the flow
+// saying so, until the flow is saved again. A message outcome goes to the agent behind the item's pull request
+// (`config.to`), and past it to a new one in its huddle, its first prompt the message. Each notes what it made: the huddle, the message or the job, with the flow
 // and item that made it. The item's text came from outside: each quotes it as data under
 // the flow's sender mark (ADR-0023), never as words to the agent that reads it. How many huddles a flow starts is up
 // to its limit steps; one that no limit's hour or day counted is held to a few an hour by the flow, whatever its graph;
-// none starts while the usage hold is on. Past either, the item waits at Your OK. Each says the agent it
+// none starts while the usage hold is on. Past either, the item waits at Your approval. Each says the agent it
 // started or the job it added, which the item's limit slots are held through. Hold and drop are the engine's own.
-import { IntakeDestinationGone, type IntakeOutcomeHandler, type IntakeOutcomes } from './intake-engine.ts';
+import { IntakeDestinationGone, type IntakeOutcomeHandler, type IntakeOutcomeResult, type IntakeOutcomes } from './intake-engine.ts';
 import type { IntakeStore } from './intake-flows.ts';
+import { type IntakeHoldBack, isDecision } from './intake-held.ts';
 import { HOUR_MS } from './intake-limits.ts';
 import { isPullRequestSourceKind } from './intake-pr-watches.ts';
 import { QUICK_AGENT_WHY } from './intake-step-failed.ts';
@@ -23,7 +25,10 @@ import {
   type DaemonCall,
   type IntakeFlow,
   type IntakeItem,
+  type IntakeMessageTo,
   type IntakeOutcomeNode,
+  type IntakeSourceKind,
+  intakeHuddlePrefab,
 } from './protocol.ts';
 import { markIntake, withOwnMark } from './sender-marker.ts';
 import { cutText } from './text-words.ts';
@@ -31,8 +36,6 @@ import { oneLine, quoted } from './intake-text.ts';
 
 /** The most of an item's body a huddle's first message or a job quotes. */
 const MAX_QUOTED = 8_000;
-/** The prefab a huddle outcome starts from when its config names none. */
-const HUDDLE_PREFAB = 'Huddle';
 /**
  * The most huddles one flow starts in any hour for items no limit with a count an hour or a day let through: past them,
  * such an item waits for the user's OK. A flow's own limits set its pace; this is the backstop when none does.
@@ -42,7 +45,7 @@ const MAX_UNLIMITED_HUDDLES_PER_HOUR = 3;
 export interface IntakeOutcomeOptions {
   /** The daemon's own calls, as the daemon makes them for itself. */
   call: DaemonCall;
-  store: Pick<IntakeStore, 'steps' | 'zoneExists' | 'queueIn' | 'agentExists' | 'noteMade' | 'huddleStarting' | 'huddlesStarted'>;
+  store: Pick<IntakeStore, 'steps' | 'zoneExists' | 'queueIn' | 'agentExists' | 'agentEnded' | 'startedInPlaceOf' | 'huddleOf' | 'made' | 'noteMade' | 'huddleStarting' | 'huddlesStarted'>;
   now: () => number;
   /** The week's use and the hold it stops at, in percent; null when no fresh reading is known. */
   usage: () => { used: number; hold: number } | null;
@@ -55,7 +58,7 @@ export interface IntakeOutcomeOptions {
 function triage(store: IntakeOutcomeOptions['store'], item: IntakeItem): string[] {
   return store
     .steps(item.id)
-    .filter((step) => step.kind !== 'source' && step.kind !== 'outcome' && step.answer !== null)
+    .filter(isDecision)
     .map((step) => `${oneLine(step.name)}: ${oneLine(step.answer!)} (${step.kind === 'quickAgent' ? QUICK_AGENT_WHY : oneLine(step.reason)})`);
 }
 
@@ -66,7 +69,7 @@ const sourceName = (flow: IntakeFlow, item: IntakeItem) => flow.graph.sources.fi
 function laneOf(node: IntakeOutcomeNode, store: IntakeOutcomeOptions['store'], item: IntakeItem): string | null {
   const from = node.config.laneFrom;
   if (typeof from === 'string') {
-    const answer = store.steps(item.id).findLast((step) => step.nodeId === from && step.answer !== null)?.answer;
+    const answer = store.steps(item.id).findLast((step) => step.nodeId === from && isDecision(step))?.answer;
     if (answer !== undefined && answer !== null) return oneLine(answer);
   }
   return typeof node.config.lane === 'string' && node.config.lane.trim() !== '' ? oneLine(node.config.lane) : null;
@@ -80,9 +83,9 @@ function webLink(link: string | null): string | undefined {
 
 /**
  * The message an item comes to its huddle or job as: the flow's mark on its first line, a word that what follows is
- * data, what the flow's deciders made of it, then the item quoted, and where it came from.
+ * data, what it asks (`ask`, the flow's own words), what the flow's deciders made of it, then the item quoted, and where it came from.
  */
-function intakeBrief(flow: IntakeFlow, item: IntakeItem, triaged: string[], lane: string | null, room: number): string {
+function intakeBrief(flow: IntakeFlow, item: IntakeItem, triaged: string[], lane: string | null, room: number, ask?: string): string {
   const head = markIntake(
     sourceName(flow, item),
     flow.id,
@@ -91,7 +94,7 @@ function intakeBrief(flow: IntakeFlow, item: IntakeItem, triaged: string[], lane
   const said = triaged.length === 0 ? [] : [`Triage says: ${triaged.join(' · ')}`];
   const link = webLink(item.link);
   const where = [`From: ${oneLine(item.from) || 'unknown'}`, ...(link === undefined ? [] : [`Link: ${link}`]), `Trail: item ${item.id}`].join(' · ');
-  const top = [head, ...said, ...(lane === null ? [] : [`Lane: ${lane}`])].join('\n');
+  const top = [head, ...(ask === undefined ? [] : [ask]), ...said, ...(lane === null ? [] : [`Lane: ${lane}`])].join('\n');
   // The quote gives way, never where the item came from: what is left of `room` after the rest, and its `> ` leads.
   const left = Math.max(200, Math.floor((room - top.length - where.length - 4) / 2));
   return [top, '', quoted(`${item.title}\n\n${item.body}`, Math.min(MAX_QUOTED, left)), '', where].join('\n');
@@ -106,13 +109,19 @@ function counted(store: IntakeOutcomeOptions['store'], flow: IntakeFlow, item: I
   });
 }
 
-/** Whether a huddle would start past the flow's backstop for items no limit counted, or past the usage hold, and why. */
-function huddleHold(options: IntakeOutcomeOptions, uncounted: boolean, flowId: string): string | null {
-  if (uncounted && options.store.huddlesStarted(flowId, options.now() - HOUR_MS) >= MAX_UNLIMITED_HUDDLES_PER_HOUR) {
-    return `no limit an hour or a day stands in front of this huddle, and ${MAX_UNLIMITED_HUDDLES_PER_HOUR} such huddles started in the last hour: it waits for your OK`;
+/** Whether a huddle, or an agent in one, would start past the flow's backstop for items no limit counted, or past the usage hold, and why; the user may have let it past either. */
+function huddleHold(
+  options: IntakeOutcomeOptions,
+  uncounted: boolean,
+  flowId: string,
+  letPast: readonly IntakeHoldBack[],
+  what: 'huddle' | 'agent' = 'huddle',
+): { by: IntakeHoldBack; why: string } | null {
+  if (!letPast.includes('cap') && uncounted && options.store.huddlesStarted(flowId, options.now() - HOUR_MS) >= MAX_UNLIMITED_HUDDLES_PER_HOUR) {
+    return { by: 'cap', why: `no limit an hour or a day stands in front of this ${what}, and ${MAX_UNLIMITED_HUDDLES_PER_HOUR} such ${what}s started in the last hour: it waits for your approval` };
   }
-  const usage = options.usage();
-  if (usage !== null && usage.used >= usage.hold) return `the usage hold is on (this week at ${Math.round(usage.used)}%, held from ${usage.hold}%): it waits for your OK`;
+  const usage = letPast.includes('usage') ? null : options.usage();
+  if (usage !== null && usage.used >= usage.hold) return { by: 'usage', why: `the usage hold is on (this week at ${Math.round(usage.used)}%, held from ${usage.hold}%): it waits for your approval` };
   return null;
 }
 
@@ -134,6 +143,29 @@ function itemAgentOf(flow: IntakeFlow, item: IntakeItem): string | undefined {
   const sessionId = (agent as { sessionId?: unknown }).sessionId;
   return typeof sessionId === 'string' && sessionId !== '' ? sessionId : undefined;
 }
+
+/** What each `config.to` is: the source whose items name it, what that source is called, and what the message asks of it. */
+const MESSAGE_TO: Record<IntakeMessageTo, { source: IntakeSourceKind; called: string; ask: string }> = {
+  prAuthorAgent: {
+    source: 'prChangesRequested',
+    called: 'a changes requested source names the agent that wrote the pull request',
+    ask: 'Changes were requested on the pull request linked below, which is yours to finish. Read its review, make the changes you agree are right, and push them to its branch.',
+  },
+  prReviewerAgent: {
+    source: 'prNewPush',
+    called: 'a new push source names the agent that reviewed the pull request',
+    ask: 'The pull request linked below, which is yours to review, has new commits. Look at what changed since the last review, and review it again.',
+  },
+};
+
+/** The agent a pull request source's item names, as the board wrote it: its name, and its huddle's chat (null for none). */
+function itemAgentFacts(item: IntakeItem): { name: string; huddle: string | null } {
+  const { name, huddle } = (item.fields.agent ?? {}) as { name?: unknown; huddle?: unknown };
+  return { name: (typeof name === 'string' && oneLine(name)) || 'The agent', huddle: typeof huddle === 'string' && huddle !== '' ? huddle : null };
+}
+
+/** The outbox key an item's message goes under: sent once, however often it is asked for. */
+const messageKey = (item: IntakeItem) => `intake-${item.id.slice(item.id.indexOf(':') + 1)}`;
 
 /** The zone an outcome lands in (`config.zoneId`), while it is there. */
 function zoneOf(store: IntakeOutcomeOptions['store'], node: IntakeOutcomeNode): string {
@@ -157,15 +189,15 @@ function queueOf(store: IntakeOutcomeOptions['store'], zoneId: string, node: Int
   throw new IntakeDestinationGone(found === 0 ? `the zone has no queue ${what}: pick a queue` : `the zone has ${found} queues named ${what}: pick one`);
 }
 
-/** The huddle, queue and agent outcomes, which start work through the daemon's own `call`. */
+/** The huddle, queue, agent and message outcomes, which start work through the daemon's own `call`. */
 export function createIntakeOutcomes(options: IntakeOutcomeOptions): IntakeOutcomes {
-  const huddle: IntakeOutcomeHandler = async ({ flow, item, node }) => {
+  const huddle: IntakeOutcomeHandler = async ({ flow, item, node, letPast }) => {
     const zoneId = zoneOf(options.store, node!);
     const uncounted = !counted(options.store, flow, item);
-    const held = huddleHold(options, uncounted, flow.id);
-    if (held !== null) return { status: 'held', reason: held };
+    const held = huddleHold(options, uncounted, flow.id, letPast);
+    if (held !== null) return { status: 'held', reason: held.why, heldBack: held.by };
     const lane = laneOf(node!, options.store, item);
-    const prefab = typeof node!.config.prefab === 'string' && node!.config.prefab.trim() !== '' ? node!.config.prefab.trim() : HUDDLE_PREFAB;
+    const prefab = intakeHuddlePrefab(node!);
     const name = cutText(oneLine(item.title).replace(/^\[agent-board\]\s*/i, '') || 'Intake item', MAX_NAME_LENGTH);
     const description = cutText(`Intake from ${oneLine(sourceName(flow, item))}${lane === null ? '' : ` · lane ${lane}`}`, MAX_PURPOSE_LENGTH);
     // Counted before it is asked for: a start that overruns its step, fails after its tile is made, or is refused with
@@ -208,11 +240,80 @@ export function createIntakeOutcomes(options: IntakeOutcomeOptions): IntakeOutco
     const sent = await options.call('orchestrator.send', {
       sessionId,
       text: intakeBrief(flow, item, triage(options.store, item), null, MAX_JOB_TEXT),
-      key: `intake-${item.id.slice(item.id.indexOf(':') + 1)}`,
+      key: messageKey(item),
     });
     options.store.noteMade(item.id, 'message', sessionId);
     return { status: 'routed', reason: `sent to ${oneLine(sent.name)}` };
   };
 
-  return { huddle, queue, agent };
+  /**
+   * The starts under way in place of a removed agent, by its session: one that overran its item's step still comes, so
+   * that item run again, or another for the same agent, waits for it rather than start a second.
+   */
+  const starting = new Map<string, Promise<{ sessionId: string; name: string }>>();
+
+  const message: IntakeOutcomeHandler = async ({ flow, item, node, letPast }) => {
+    const { source, called, ask } = MESSAGE_TO[node!.config.to as IntakeMessageTo];
+    const behind = flow.graph.sources.find((each) => each.id === item.sourceId)?.kind === source ? itemAgentOf(flow, item) : undefined;
+    if (behind === undefined) throw new IntakeDestinationGone(`only ${called}: send this source’s items somewhere else`);
+    const { name, huddle: chatId } = itemAgentFacts(item);
+    const send = async (sessionId: string, called: string, routed: (sentTo: string) => string): Promise<IntakeOutcomeResult> => {
+      try {
+        const sent = await options.call('orchestrator.send', {
+          sessionId,
+          text: intakeBrief(flow, item, triage(options.store, item), null, MAX_JOB_TEXT, ask),
+          key: messageKey(item),
+        });
+        options.store.noteMade(item.id, 'message', sessionId);
+        return { status: 'routed', reason: routed(oneLine(sent.name)), agent: sessionId };
+      } catch (error) {
+        // Its tile and its worktree are still there, so no other is started beside it: the user says which it is to be.
+        if (!options.store.agentEnded(sessionId)) throw error;
+        return { status: 'held', reason: `${called} has ended: resume it, or remove it to have a new one started, then OK this` };
+      }
+    };
+    // The agent; or the one already started in its place, for this item, whose message then failed, or for another.
+    const made = [behind, ...options.store.made(item.id).map((each) => each.ref)].find((sessionId) => options.store.agentExists(sessionId));
+    // Waits only for a start under way: two items at once must not both find none.
+    const underWay = starting.get(behind);
+    const there = made ?? options.store.startedInPlaceOf(behind) ?? (underWay === undefined ? undefined : (await underWay).sessionId);
+    if (there !== undefined) return send(there, there === behind ? name : `The agent started in place of ${name}`, (sentTo) => `messaged ${sentTo}`);
+
+    const held = (why: string, next = 'it waits for your approval') => ({ status: 'held' as const, reason: `${name} is gone${why}: ${next}` });
+    // No OK can start one here, so it says what else to do.
+    const byHand = 'message an agent yourself, then drop this';
+    if (node!.config.ifGone === 'hold' && !letPast.includes('gone')) return { ...held(''), heldBack: 'gone' };
+    if (chatId === null) return held(', and it was in no huddle', byHand);
+    const place = options.store.huddleOf(chatId);
+    if (place === undefined) return held(', and so is its huddle', byHand);
+    if (place.zoneId === null) return held(`, and its huddle ${oneLine(place.name)} is in no zone to start another in`, 'move the huddle to a zone, then OK this');
+    const uncounted = !counted(options.store, flow, item);
+    const hold = huddleHold(options, uncounted, flow.id, letPast, 'agent');
+    if (hold !== null) return { status: 'held', reason: hold.why, heldBack: hold.by };
+    if (uncounted) options.store.huddleStarting(item.id, options.now());
+    // Started with no prompt: its first one is the message, which the outbox keeps until the agent is up.
+    const start = options
+      .call('orchestrator.spawn', {
+        huddle: chatId,
+        zoneId: place.zoneId,
+        repo: place.repo,
+        harness: place.harness,
+        name: cutText(name, MAX_NAME_LENGTH),
+        description: cutText(`Intake from ${oneLine(sourceName(flow, item))}`, MAX_PURPOSE_LENGTH),
+      })
+      .then((agent) => {
+        options.store.noteMade(item.id, 'message', agent.sessionId);
+        return agent;
+      })
+      .finally(() => starting.delete(behind));
+    starting.set(behind, start);
+    const started = await start;
+    return send(
+      started.sessionId,
+      `The agent started in place of ${name}`,
+      () => `${name} is gone: started ${oneLine(started.name)} (${agentRefOf(started.sessionId)}) in its huddle ${oneLine(place.name)}`,
+    );
+  };
+
+  return { huddle, queue, agent, message };
 }

@@ -1,6 +1,6 @@
 // An agent's ⋯ menu, for each place it is drawn: one function picks the rows each place has, from the builders in
 // `menu-model` and `huddle-chat-menu`, so a row added to an agent's menu reaches every place that shows it.
-import { agentMenu, agentTileMenu, popUpAgentMenu, pullRequestEntries, stateTileMenu, type AgentMenuInput, type AgentTileMenuInput, type ModelEntry, type PopUpAgentMenuInput } from './menu-model';
+import { agentMenu, agentTileMenu, popUpAgentMenu, pullRequestEntries, startedEntries, stateTileMenu, type AgentMenuInput, type AgentTileMenuInput, type ModelEntry, type PopUpAgentMenuInput } from './menu-model';
 import { tileMenuEntries, type HuddleChatMenuInput } from './huddle-chat-menu';
 import { AppWindow } from 'lucide-react';
 import type { TileActions } from './tile';
@@ -40,8 +40,19 @@ export type AgentMenuPlace =
   /** A member's tile on its huddle's board, the ⋯ beside its Expand: Open in its window, then the agent's menu less its own rows. */
   | { place: 'huddle-board'; input: AgentMenuInput };
 
-/** The rows of an agent's ⋯ menu in a place. */
+/**
+ * The rows of an agent's ⋯ menu in a place. What a flow started says so on top, everywhere: a huddle's rows are put
+ * round its chat's own, which already lead with it, so there it moves above them.
+ */
 export function agentMenuEntries(at: AgentMenuPlace): ModelEntry[] {
+  if (at.place !== 'huddle') return [...startedEntries(at.input), ...rowsIn(at)];
+  const { own } = at.input;
+  const cut = own.some((entry) => entry !== 'separator' && 'id' in entry && entry.id === 'flow-trail') ? own.indexOf('separator') + 1 : 0;
+  if (cut === 0) return tileMenuEntries(at.input);
+  return [...own.slice(0, cut), ...tileMenuEntries({ ...at.input, own: own.slice(cut) })];
+}
+
+function rowsIn(at: Exclude<AgentMenuPlace, { place: 'huddle' }>): ModelEntry[] {
   switch (at.place) {
     case 'pop-up-tab':
       return popUpAgentMenu(at.input);
@@ -53,8 +64,6 @@ export function agentMenuEntries(at: AgentMenuPlace): ModelEntry[] {
       return agentMenu(at.input).filter((entry) => entry === 'separator' || !('id' in entry) || !POP_UP_OWN.has(entry.id));
     case 'tile':
       return (at.simplified ? agentTileMenu : stateTileMenu)(at.input);
-    case 'huddle':
-      return tileMenuEntries(at.input);
     case 'huddle-board': {
       const { agent, actions } = at.input;
       return [openInItsWindow(() => actions.openAgent(agent)), ...agentMenu(at.input).filter((entry) => entry === 'separator' || !('id' in entry) || !HUDDLE_BOARD_OWN.has(entry.id))];

@@ -44,6 +44,7 @@ import {
   OctagonX,
   Columns2,
   RotateCcw,
+  Route,
   Palette,
   Pause,
   MessageSquareText,
@@ -74,6 +75,7 @@ import {
   LibraryBig,
   SquareKanban,
   SendHorizontal,
+  Workflow,
   AppWindow,
 } from 'lucide-react';
 import { CrewFaces } from '../crews/icons';
@@ -114,6 +116,7 @@ import {
 import { WORKING_STATES } from '@agent-board/daemon/human-status';
 import { isClosed, SPACING_GAPS } from '@agent-board/daemon/board-layout';
 import { startBlocked } from '@agent-board/daemon/review-doc';
+import type { FlowAsk, FlowOrigin } from '../flowboard/flow-links';
 import type { MenuAction, MenuHeading, SliderRow, Submenu, SwatchRow } from '../ui/Menu';
 import { currentHarnessModels } from '../harness-models';
 import { effortHint, EFFORT_LABELS, ROLE_LABELS, roleText } from './AgentSetup';
@@ -197,9 +200,24 @@ export interface AgentMenuInput {
   gate: GateRun | undefined;
   /** Its review rounds as the implementer, first to last. */
   rounds: readonly ReviewRound[];
+  /** The flow that started it, and what shows that on its flow board; undefined for one started by hand. */
+  started?: { origin: FlowOrigin; show(ask: FlowAsk): void } | undefined;
   /** Starts renaming it in place. */
   rename(): void;
   actions: AgentMenuActions;
+}
+
+/** The rows of an agent a flow started: which flow, on which version, its item's trail, and the flow board. */
+export function startedEntries({ started }: Pick<AgentMenuInput, 'started'>): ModelEntry[] {
+  if (started === undefined) return [];
+  const { origin, show } = started;
+  const { boardId, flowId, itemId, version } = origin;
+  return [
+    { heading: `Started by ${origin.name}${version === null ? '' : ` v${version}`}` },
+    { id: 'flow-trail', label: 'Show its trail', icon: <Route />, onSelect: () => show({ boardId, flowId, itemId }) },
+    { id: 'flow-board', label: 'Show it on the flow board ↗', icon: <Workflow />, onSelect: () => show({ boardId, flowId, itemId, whole: true }) },
+    'separator',
+  ];
 }
 
 /** An agent's rows. A reviewer opens the review it is writing; an implementer starts its next round, or opens the last. */

@@ -20,8 +20,12 @@ import {
   type OrchestratorAction,
   isOrchestratorRole,
   startedByHand,
+  type ReviewPage,
   type ReviewPress,
+  BOARD_EVENT_KINDS,
+  type BoardEventKind,
 } from './protocol.ts';
+import type { EventSubscriptions } from './event-subscriptions.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import type { SessionHost } from './sessions.ts';
 import type { ShellHost } from './shells.ts';
@@ -201,8 +205,12 @@ export function boardHandlers<Context extends BoardConnection>(
     handingOff?(from: string): (to: string) => void;
     /** Asks gh for the agent's pull requests now: one it just recorded may be on a branch gh wasn't asked about. */
     refreshPullRequests?(sessionId: string): Promise<void>;
+    /** The agents' event subscriptions. */
+    events: Pick<EventSubscriptions, 'kinds' | 'subscribe' | 'unsubscribe'>;
     /** The agent answers a press of its review page's button (`ReviewPresses.reply`). */
     reviewReply(sessionId: string, params: Record<string, unknown>): ReviewPress;
+    /** An agent wrote this review page: the commit it was written on is read, without the write waiting for it. */
+    reviewWritten(page: ReviewPage): void;
   },
 ): RpcHandlers<BoardMethods, Context> {
   const { agents } = options;
@@ -229,6 +237,21 @@ export function boardHandlers<Context extends BoardConnection>(
       throw invalidParams(`${via} is not an agent you started or a helper of your huddle: via names the crew member whose flag you pass on`);
     }
     return crew.name;
+  };
+
+  /** The live agent calling to change its own subscriptions, and the kinds it names, if any. */
+  const subscriber = (params: unknown, connection: Context) => {
+    const p = paramsObject(params);
+    const who = caller(p, connection);
+    const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
+    if (me === undefined || !isOwnLiveSession(me, who.sessionId)) {
+      throw invalidParams("only a live agent subscribes to events, from its own session: not a shell, nor an ended agent's shell");
+    }
+    const { kinds } = p;
+    if (kinds !== undefined && !(Array.isArray(kinds) && kinds.every((kind) => (BOARD_EVENT_KINDS as readonly unknown[]).includes(kind)))) {
+      throw invalidParams(`kinds must be a list of ${BOARD_EVENT_KINDS.join(', ')}`);
+    }
+    return { sessionId: me.sessionId, kinds: kinds as BoardEventKind[] | undefined };
   };
 
   return {
@@ -306,7 +329,9 @@ export function boardHandlers<Context extends BoardConnection>(
         if (!agents.reviews.clear(me.sessionId, key)) throw invalidParams(`you have no review page of ${key} to clear`);
         return null;
       }
-      return agents.reviews.put(me.sessionId, key, reviewFor(me.cwd, review));
+      const written = agents.reviews.put(me.sessionId, key, reviewFor(me.cwd, review));
+      options.reviewWritten(written);
+      return written;
     },
     'board.reviewReply': (params, connection) => {
       const p = paramsObject(params);
@@ -329,6 +354,14 @@ export function boardHandlers<Context extends BoardConnection>(
       }
       const via = optionalStringParam(p, 'via');
       return agents.flag(me.sessionId, stringParam(p, 'reason'), via === undefined ? null : viaName(me.sessionId, via), run === undefined ? {} : { run });
+    },
+    'board.subscribe': (params, connection) => {
+      const { sessionId, kinds } = subscriber(params, connection);
+      return kinds === undefined ? options.events.kinds(sessionId) : options.events.subscribe(sessionId, kinds);
+    },
+    'board.unsubscribe': (params, connection) => {
+      const { sessionId, kinds } = subscriber(params, connection);
+      return options.events.unsubscribe(sessionId, kinds);
     },
     'board.alert': (params, connection) => {
       const p = paramsObject(params);

@@ -3,7 +3,7 @@
 // rewrite by the agent is a new version. The user's edits to a Markdown document are written to the file, and the agent is told what
 // changed, typed at its prompt once it is ready for its next message, as a crew flag is (`crew-flags.ts`).
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { boardCaller, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
@@ -24,7 +24,7 @@ import type { RpcHandlers } from './rpc.ts';
 import type { RunStart } from './schedules.ts';
 import { documentFormat, documentTitle } from './document-names.ts';
 import { lineDiff, toldDiff } from './text-diff.ts';
-import { isInside, realPath, whyNotWritable, writeWhole } from './user-files.ts';
+import { isInside, realPath, whyNotWritable, withPlainFile, writeWhole } from './user-files.ts';
 import type { AgentHost } from './agent-types.ts';
 
 type DocumentMethods = Pick<DaemonMethods, 'board.showDoc' | 'doc.read' | 'doc.save' | 'doc.comment'>;
@@ -96,9 +96,10 @@ export interface DocumentHost {
   pass(documentId: string, to: string): DocumentSummary;
   /**
    * The worktree of the agent `sessionId` is about to be removed: a document another agent holds there (one passed on)
-   * is copied to `keptDir` first, and is that copy from then on. Only its file: what it links to stays behind.
+   * is copied to `keptDir` first, and is that copy from then on. Only its file: what it links to stays behind. With
+   * `ownToo`, its tile staying, its own documents are copied as well.
    */
-  keepFilesIn(sessionId: string, worktree: string): void;
+  keepFilesIn(sessionId: string, worktree: string, ownToo?: boolean): void;
   /** The agent is being deleted: its documents go with it, and the files kept for them. */
   forget(sessionId: string): void;
   handlers<Context extends BoardConnection>(sources: BoardCallerSources & { agents: Pick<AgentHost, 'get'> }): RpcHandlers<DocumentMethods, Context>;
@@ -146,15 +147,22 @@ const FRESH_MS = 2_000;
 /** The file's text, or a reason it can't be shown. */
 function readText(path: string): { text: string } | { problem: string } {
   try {
-    const { size } = statSync(path);
-    if (size > MAX_PLAN_LENGTH * 4) return { problem: `it is too big to show (${size} bytes)` };
-    const text = readFileSync(path, 'utf8');
-    if (text.length > MAX_PLAN_LENGTH) return { problem: `it is too big to show (${text.length} characters, at most ${MAX_PLAN_LENGTH})` };
-    return { text };
+    return withPlainFile(path, (file, { size }) => {
+      if (size > MAX_PLAN_LENGTH * 4) return { problem: `it is too big to show (${size} bytes)` };
+      const text = readFileSync(file, 'utf8');
+      if (text.length > MAX_PLAN_LENGTH) return { problem: `it is too big to show (${text.length} characters, at most ${MAX_PLAN_LENGTH})` };
+      return { text };
+    });
   } catch (error) {
     return { problem: `can't read it: ${(error as Error).message}` };
   }
 }
+
+/**
+ * Whether the file read at `path` is in `worktree`. `path` is taken as it is, as `readText` reads through no link: to
+ * resolve it again could tell of another file, put there since.
+ */
+const isIn = (worktree: string, path: string) => isInside(realPath(worktree), path);
 
 /** The path as the agent knows it: relative to its worktree when inside it. */
 function pathFor(agent: Agent | undefined, path: string): string {
@@ -196,9 +204,14 @@ export function createDocumentHost(options: DocumentHostOptions): DocumentHost {
     return found;
   };
 
-  /** Records a write of `text` to the document's file, by `by`. */
+  /**
+   * Records a write of `text` to the document's file, by `by`. Its title follows the text only while the file is in its
+   * agent's worktree: the agent reads the title, and may not be able to read a file elsewhere.
+   */
   const recordWrite = (document: DocumentRow, text: string, by: DocumentWriter) => {
-    const title = document.title_given === 1 ? document.title : documentTitle(document.path, document.format, text);
+    const worktree = options.agent(document.session_id)?.worktree;
+    const follows = document.title_given === 0 && worktree !== undefined && isIn(worktree, document.path);
+    const title = follows ? documentTitle(document.path, document.format, text) : document.title;
     rewrite.run(now(), by, hashOf(text), title, document.id);
   };
 
@@ -248,19 +261,26 @@ export function createDocumentHost(options: DocumentHostOptions): DocumentHost {
   const host: DocumentHost = {
     show(sessionId, spec) {
       if (!isAbsolute(spec.path)) throw invalidParams('the path must be absolute');
+      // Before the file is looked at, so the answer doesn't tell whether it is there.
+      const given = spec.title?.trim();
+      if (given !== undefined && given.length > MAX_PLAN_TITLE_LENGTH) throw invalidParams(`title must be at most ${MAX_PLAN_TITLE_LENGTH} characters`);
       // A link is shown as the file it leads to, and written there only if that is in the agent's worktree.
       const path = realPath(spec.path);
       const format = documentFormat(path);
-      if (format === undefined) throw invalidParams(`only a Markdown (.md) or HTML (.html) file is shown as a document, not ${basename(path)}`);
-      const read = readText(path);
-      if (!('text' in read)) throw invalidParams(`can't show ${spec.path}: ${read.problem}`);
-      const given = spec.title?.trim();
-      if (given !== undefined && given.length > MAX_PLAN_TITLE_LENGTH) throw invalidParams(`title must be at most ${MAX_PLAN_TITLE_LENGTH} characters`);
+      const read = format === undefined ? undefined : readText(path);
+      // In the same words whatever is wrong, as the file may be one the agent can't read: they tell nothing of it.
+      if (format === undefined || read === undefined || !('text' in read)) {
+        throw invalidParams(
+          `can't show ${spec.path}: only a plain Markdown (.md) or HTML (.html) file that is there, can be read and has at most ${MAX_PLAN_LENGTH} characters is shown as a document`,
+        );
+      }
       const titled = given !== undefined && given !== '';
-      const title = titled ? given : documentTitle(path, format, read.text);
+      const inWorktree = isIn(spec.worktree, path);
+      // A file from outside the worktree is named by its file, not by what it says, which the agent may not be able to read.
+      const title = titled ? given : inWorktree ? documentTitle(path, format, read.text) : basename(path);
       const existing = selectByPath.get(sessionId, path) as unknown as DocumentRow | undefined;
       if (existing === undefined) {
-        const editable = format === 'markdown' && isInside(realPath(spec.worktree), path);
+        const editable = format === 'markdown' && inWorktree;
         insert.run(randomUUID(), sessionId, path, format, title, titled ? 1 : 0, now(), 'agent', hashOf(read.text), editable ? 1 : 0, now());
       } else {
         look(existing, true);
@@ -368,22 +388,31 @@ export function createDocumentHost(options: DocumentHostOptions): DocumentHost {
       return toSummary(row(documentId));
     },
 
-    keepFilesIn(sessionId, worktree) {
+    keepFilesIn(sessionId, worktree, ownToo = false) {
       if (options.keptDir === undefined) return;
       const root = realPath(worktree);
+      const copies: { document: DocumentRow; path: string }[] = [];
       for (const document of selectAll.all() as unknown as DocumentRow[]) {
-        if (document.session_id === sessionId || !isInside(root, document.path)) continue;
+        if ((document.session_id === sessionId && !ownToo) || !isInside(root, document.path)) continue;
         const folder = join(options.keptDir, document.id);
         try {
-          mkdirSync(folder, { recursive: true });
+          mkdirSync(folder, { recursive: true, mode: 0o700 });
           const path = join(realPath(folder), basename(document.path));
-          copyFileSync(document.path, path);
-          give.run(document.session_id, path, document.id);
-          seenStat.delete(document.id);
-          changed(document.session_id);
+          writeFileSync(path, withPlainFile(document.path, (file) => readFileSync(file)), { mode: 0o600 });
+          // One kept there before has the mode it had.
+          chmodSync(path, 0o600);
+          copies.push({ document, path });
         } catch (error) {
-          options.log(`could not keep the file of document ${document.id} (${document.path}) before its worktree went: ${(error as Error).message}`);
+          const failure = `could not keep the file of document ${document.id} (${document.path}) before its worktree went: ${(error as Error).message}`;
+          // One deleted earlier has nothing to lose; any other keeps the worktree of a clean-up, which nobody asked for.
+          if (ownToo && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(failure, { cause: error });
+          options.log(failure);
         }
+      }
+      for (const { document, path } of copies) {
+        give.run(document.session_id, path, document.id);
+        seenStat.delete(document.id);
+        changed(document.session_id);
       }
     },
 

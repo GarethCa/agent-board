@@ -10,7 +10,7 @@ import { liveCallId, liveState } from './chat-live';
 import { ChatPlace, heldStill, onceDrawn } from './chat-place';
 import { ChatSettingContext, useChatSetting, type ChatSetting } from './chat-parts';
 import { useChatStyle } from './chat-style';
-import { chatWidthStyle, drawnChatWidth, useChatWidths } from './chat-width';
+import { chatWidthStyle, useDrawnChatWidth, type WidthPlace } from './chat-width';
 import { ChatAsksBelow, ChatDoing, ChatPrompt, isPrompt, LiveCard } from './ChatLive';
 import { CHAT_LOOKS, type ChatLook } from './chat-looks';
 import { ChipsStream } from './ChatChips';
@@ -30,6 +30,8 @@ import { chatJumpDone, findJumpTarget, jumpNeedles, useChatJump } from './chat-j
 
 export interface ChatViewProps {
   agent: Agent;
+  /** Where it is, for how wide its words run: on the board, or in full screen. */
+  widthPlace: WidthPlace;
   /** Whether it is on show: it reads the transcript only then. */
   active: boolean;
   /** Shows the terminal instead, for a transcript the chat can't read. */
@@ -58,7 +60,7 @@ export interface ChatViewProps {
  * strict mode and tooltips and nothing else: its tree reads no other context from around it (no toasts), or it fails
  * only there.
  */
-export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOpenPlan, rail = false, onPromptSeen, asksBelow = false }: ChatViewProps) {
+export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOpenLink, onOpenPlan, rail = false, onPromptSeen, asksBelow = false }: ChatViewProps) {
   const { sessionId, harness, name } = agent;
   const transcript = useTranscript(active, (since, generation) => window.agentBoard.agents.transcript(sessionId, since, generation), {
     // The daemon says when the transcript changes; a change of state (its hooks) may come before it can watch the file.
@@ -102,8 +104,8 @@ export function ChatView({ agent, active, onShowTerminal, runs, onOpenLink, onOp
   const style = useChatStyle();
   const look = CHAT_LOOKS[style];
   const drawnAs = rail ? 'rail' : style;
-  // How wide its words run, when a width is set for its look (or the one width set stands for it); the message box keeps its own.
-  const width = drawnChatWidth(style, useChatWidths(), rail);
+  // How wide its words run, when a width is set that its look takes where it is; the message box keeps its own.
+  const width = useDrawnChatWidth(style, widthPlace, rail);
   // What the agent is doing now, from its hooks and its transcript, at the end of the chat.
   const live = useMemo(() => liveState(agent, items, transcript?.status === 'ok' ? transcript.entries : []), [agent, items, transcript]);
   // The call the live state stands for is drawn there; a running one too, but for the rail, which keeps it in its row.

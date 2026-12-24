@@ -4,6 +4,7 @@
 // or a click on the dimmed board closes it, and the focus goes back to the object.
 import { useState, type HTMLAttributes, type ReactNode, type Ref } from 'react';
 import * as RadixDialog from '@radix-ui/react-dialog';
+import { ChevronRight } from 'lucide-react';
 import { CloseButton, Kbd } from '../../ui';
 import { focusBack } from './full-screen';
 
@@ -19,6 +20,8 @@ interface FrameProps {
   className: string;
   testId: string;
   title: string;
+  /** What it is in, before the title as a breadcrumb: a board's name. */
+  within?: string;
   /** The icon on its round face. */
   face: ReactNode;
   /** A line under the title. */
@@ -94,12 +97,23 @@ export function FullScreen({ initialFocus, escapeStays, object, ...frame }: Full
 /** What the dialog's content puts on the card it wraps: its ref, for the focus trap, and its own attributes and keys. */
 type Passed = Omit<HTMLAttributes<HTMLDivElement>, keyof FrameProps> & { ref?: Ref<HTMLDivElement> };
 
-function Frame({ className, testId, title, face, sub, count, beside, headEnd, bar, side, detail, children, keys, onClose, inline = false, onKeyDown, ...passed }: FrameProps & Passed) {
-  const named = <RadixDialog.Title className="full-screen-title">{title}</RadixDialog.Title>;
+function Frame({ className, testId, title, within, face, sub, count, beside, headEnd, bar, side, detail, children, keys, onClose, inline = false, onKeyDown, ...passed }: FrameProps & Passed) {
+  const heading = <RadixDialog.Title className="full-screen-title">{title}</RadixDialog.Title>;
+  const named =
+    within === undefined ? (
+      heading
+    ) : (
+      <span className="full-screen-crumb">
+        <span className="full-screen-within">{within}</span>
+        <ChevronRight aria-hidden />
+        {heading}
+      </span>
+    );
   return (
     <div
       {...passed}
-      className={`ui-card full-screen ${className}`}
+      // `nokey`: React Flow leaves its keys alone in here, those of a node this is drawn from too.
+      className={`ui-card full-screen nokey ${className}`}
       role="dialog"
       aria-label={`${title}: full screen`}
       data-inline={inline || undefined}

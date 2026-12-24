@@ -47,7 +47,7 @@ export function FlowBoardBlank({ onStart, trackers, setUps, onConnect }: FlowBoa
           </Fragment>
         ))}
       </Island>
-      {onStart === undefined ? <p className="flow-blank-ask">Ask an agent for one: each flow shows here as a lane.</p> : <Starts onStart={onStart} trackers={trackers} setUps={setUps} onConnect={onConnect} />}
+      {onStart === undefined ? <p className="flow-blank-ask">Ask an agent for one: each flow shows here under its name.</p> : <Starts onStart={onStart} trackers={trackers} setUps={setUps} onConnect={onConnect} />}
     </div>
   );
 }

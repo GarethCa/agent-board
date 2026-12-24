@@ -2,10 +2,13 @@ import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
 import { ToolButton } from '../ui';
 import type { RunsMode } from './chat';
 import type { ChatRunsShow } from './chat-runs-show';
+import type { WidthPlace } from './chat-width';
 import { ChatViewButton } from './ChatViewButton';
 
 export interface ChatControlsProps {
   sessionId: string;
+  /** Where the chat is, for its width: on the board, or in full screen. */
+  widthPlace: WidthPlace;
   /** What Expand all or Collapse all last did to the chat. */
   runs: RunsMode;
   /** Whether Expand all always shows, or waits for the pointer over the chat or its header (the setting). */
@@ -18,10 +21,10 @@ export interface ChatControlsProps {
 }
 
 /** What a window's header needs of the chat its body shows, to hold the chat's controls. */
-export type ChatHead = Pick<ChatControlsProps, 'sessionId' | 'runs' | 'onRuns' | 'rail'>;
+export type ChatHead = Pick<ChatControlsProps, 'sessionId' | 'widthPlace' | 'runs' | 'onRuns' | 'rail'>;
 
 /** The chat's own controls, while the chat shows: Expand all, which turns to Collapse all once pressed, and View. */
-export function ChatControls({ sessionId, runs, runsShow, onRuns, captain, rail }: ChatControlsProps) {
+export function ChatControls({ sessionId, widthPlace, runs, runsShow, onRuns, captain, rail }: ChatControlsProps) {
   const expanded = runs === 'expanded';
   return (
     <span className="chat-controls">
@@ -34,7 +37,7 @@ export function ChatControls({ sessionId, runs, runsShow, onRuns, captain, rail 
           onClick={() => onRuns(expanded ? 'collapsed' : 'expanded')}
         />
       </span>
-      <ChatViewButton sessionId={sessionId} captain={captain} rail={rail} />
+      <ChatViewButton sessionId={sessionId} widthPlace={widthPlace} captain={captain} rail={rail} />
     </span>
   );
 }

@@ -54,6 +54,7 @@ export function ZoomControls({
   useMenuBarAction('snapToGrid', onGrid, grid);
   useMenuBarAction('minimap', () => setMinimap(!minimap), minimap);
   useMenuBarAction('tethers', () => view.onTethers(!view.tethers), view.tethers);
+  useMenuBarAction('whiteboardMarks', () => view.onMarks(!view.marks), view.marks);
   return (
     <>
       {minimap && (

@@ -1,5 +1,34 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { DaemonSettings } from '@agent-board/daemon/protocol';
+
+/**
+ * The daemon's settings, followed: `take` hears each change from any window, and the first read's answer unless a change
+ * came first, as that answer may be older than the change however late it arrives. `answered` or `failed` says the read
+ * is over. Returns what stops the following.
+ */
+export function followSettings(take: (settings: DaemonSettings) => void, failed: (error: unknown) => void, answered?: () => void): () => void {
+  let changed = false;
+  const off = window.agentBoard.flowEdges.onSettingsChanged((event) => {
+    changed = true;
+    take(event.settings);
+  });
+  window.agentBoard.flowEdges.settings().then((settings) => {
+    if (!changed) take(settings);
+    answered?.();
+  }, failed);
+  return off;
+}
+
+/**
+ * The daemon's settings for one component, read as it mounts and followed until it goes: undefined until the daemon
+ * says. A save needs no answer applied: the daemon says the change to every window, this one included. A failed read
+ * is reported as `onError(action)`.
+ */
+export function useDaemonSettings(onError: (action: string) => (error: unknown) => void, action: string): DaemonSettings | undefined {
+  const [settings, setSettings] = useState<DaemonSettings>();
+  useEffect(() => followSettings(setSettings, onError(action)), [onError, action]);
+  return settings;
+}
 
 /**
  * The daemon's setting `key` for every component of the window: read once, as the first listener subscribes, then
@@ -30,14 +59,7 @@ export function settingStore<K extends keyof DaemonSettings>(key: K, fallback: D
       loaded = true;
       return;
     }
-    window.agentBoard.flowEdges.onSettingsChanged((event) => take(event.settings));
-    window.agentBoard.flowEdges.settings().then(
-      (settings) => {
-        take(settings);
-        load();
-      },
-      load,
-    );
+    followSettings(take, load, load);
   };
   return {
     subscribe(listener: () => void) {

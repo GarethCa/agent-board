@@ -67,22 +67,28 @@ export interface Diagram {
 
 // Reading.
 
-const FLOWCHART_HEADER = /^(?:flowchart|graph)(?:\s+(TB|TD|BT|LR|RL|tb|td|bt|lr|rl))?\s*;?$/;
+/** The first statement may follow on its line, after a `;`. */
+const FLOWCHART_HEADER = /^(?:flowchart(?:-elk)?|graph)(?:\s+(TB|TD|BT|LR|RL|tb|td|bt|lr|rl))?\s*(?:;\s*(.*))?$/;
 const CLASS_HEADER = /^classDiagram(?:-v2)?\s*;?$/;
+const isRead = (header = ''): boolean => FLOWCHART_HEADER.test(header) || CLASS_HEADER.test(header);
+
+/** Whether `text` opens as a kind of diagram that is read here, whatever the rest of it says. */
+export const opensAsDiagram = (text: string): boolean => isRead(meaningfulLines(text).lines[0]);
 
 /**
  * The diagram `text` is, if it opens (past a code fence, front matter and comments) with a flowchart or class diagram
- * header; a flowchart only if a line of it has a link or a bracketed node, so a list under the word `graph` is none.
+ * header; a flowchart only if a line of it has a link or a bracketed node, so a list under the word `graph` is none,
+ * unless it is `known` to be Mermaid.
  * Throws for a diagram over `MAX_MERMAID_LENGTH`; other text that long is no diagram.
  */
-export function parseMermaid(text: string): Diagram | undefined {
+export function parseMermaid(text: string, { known = false }: { known?: boolean } = {}): Diagram | undefined {
   const { lines, after } = meaningfulLines(text);
   const [header, ...body] = lines;
-  if (header === undefined) return undefined;
+  if (header === undefined || !isRead(header)) return undefined;
   const flowchart = FLOWCHART_HEADER.exec(header);
-  if (flowchart === null && !CLASS_HEADER.test(header)) return undefined;
   if (text.length > MAX_MERMAID_LENGTH) throw new Error(`a Mermaid diagram is at most ${MAX_MERMAID_LENGTH} characters`);
-  const diagram = flowchart !== null ? readFlowchart(body, (flowchart[1]?.toUpperCase() ?? 'TB').replace('TD', 'TB') as Diagram['direction']) : CLASS_HEADER.test(header) ? readClassDiagram(body) : undefined;
+  const direction = (flowchart?.[1]?.toUpperCase() ?? 'TB').replace('TD', 'TB') as Diagram['direction'];
+  const diagram = flowchart === null ? readClassDiagram(body) : readFlowchart([flowchart[2] ?? '', ...body], direction, known);
   if (diagram === undefined) return undefined;
   return after ? { ...diagram, skipped: [...diagram.skipped, 'the text after the first diagram'] } : diagram;
 }
@@ -108,7 +114,14 @@ function meaningfulLines(text: string): { lines: string[]; after: boolean } {
     const close = lines.indexOf('---', 1);
     if (close !== -1) lines = lines.slice(close + 1);
   }
-  return { lines: lines.filter((line) => line !== '' && !line.startsWith('%%')), after };
+  // Settings, `%%{init: …}%%`, may run over several lines.
+  let inSettings = false;
+  const said = lines.filter((line) => {
+    const settings = inSettings || line.startsWith('%%{');
+    inSettings = settings && !line.includes('}%%');
+    return !settings && line !== '' && !line.startsWith('%%');
+  });
+  return { lines: said, after };
 }
 
 /** `line` as `skipped` names it: whole, or its start for one too long to read. */
@@ -204,10 +217,11 @@ class Links {
   }
 }
 
-/** The diagram read: its shapes, the links among them, and what it passed over, the limits' counts last. */
+/** The diagram read: its shapes, the links among them, and what it passed over, links from a shape to itself among it, the limits' counts last. */
 function finished(kind: Diagram['kind'], direction: Diagram['direction'], shapes: Shapes, links: Links, skipped: string[]): Diagram {
   const drawn = links.done();
-  return { kind, direction, shapes: shapes.done(), links: drawn.links, skipped: [...skipped, ...shapes.cut(), ...drawn.cut] };
+  const toItself = new Set(drawn.links.filter(({ from, to }) => from === to).map(({ from }) => `the link from ${from} to itself`));
+  return { kind, direction, shapes: shapes.done(), links: drawn.links, skipped: [...skipped, ...toItself, ...shapes.cut(), ...drawn.cut] };
 }
 
 /** The diagram's shapes as they are read: each added once, at its first mention, and given a shape by its first. */
@@ -305,6 +319,10 @@ const NODE_ID = /^[\p{L}\p{N}_]+(?:[-.][\p{L}\p{N}_]+)*/u;
 interface FlowStatement {
   groups: { id: string; shape?: ShapeType; text?: string }[][];
   looks: LinkLook[];
+  /** The ids its links are given, as in `A e1@--> B`. */
+  linkIds: string[];
+  /** Whether a link of it ends in a cross, which the board has none of. */
+  crossed: boolean;
 }
 
 /** A reader along one flowchart statement. */
@@ -421,9 +439,12 @@ function readTextLink(cursor: Cursor): { start?: string; line: string; end?: str
   return { start: open[1], line: open[2]!, end: close[2], label: decoded(cursor.text.slice(from, close.index)) };
 }
 
-/** A link at `cursor`, and its label between pipes after it. */
-function readLink(cursor: Cursor): LinkLook | undefined {
+const LINK_ID = /^([\p{L}\p{N}_-]+)@(?=[<ox]?(?:--|==|-\.))/u;
+
+/** A link at `cursor`, with any id before it, and its label between pipes after it. */
+function readLink(cursor: Cursor): { look: LinkLook; id: string | undefined; crossed: boolean } | undefined {
   cursor.skipSpace();
+  const id = cursor.take(LINK_ID)?.[1];
   const withText = readTextLink(cursor);
   const before = cursor.at;
   let plain = withText === undefined ? cursor.take(LINK) : undefined;
@@ -438,7 +459,7 @@ function readLink(cursor: Cursor): LinkLook | undefined {
   cursor.skipSpace();
   const piped = cursor.take(/^\|((?:[^|"]|"[^"]*")*)\|/);
   if (piped !== undefined) label = unquoted(piped[1]!);
-  return {
+  const look: LinkLook = {
     startEnd: start === undefined ? 'none' : FLOW_START_END[start]!,
     endEnd: end === undefined ? 'none' : FLOW_END[end]!,
     dashed: line.startsWith('-.'),
@@ -446,22 +467,28 @@ function readLink(cursor: Cursor): LinkLook | undefined {
     startLabel: '',
     endLabel: '',
   };
+  return { look, id, crossed: start === 'x' || end === 'x' };
 }
 
 /** A flowchart statement's nodes and links: a chain of groups joined by links; undefined if it is not one. */
 function readFlowStatement(text: string): FlowStatement | undefined {
   const cursor = new Cursor(text);
   const groups = [readGroup(cursor)];
-  const looks: LinkLook[] = [];
+  const links: NonNullable<ReturnType<typeof readLink>>[] = [];
   for (;;) {
-    const look = readLink(cursor);
-    if (look === undefined) break;
-    looks.push(look);
+    const link = readLink(cursor);
+    if (link === undefined) break;
+    links.push(link);
     groups.push(readGroup(cursor));
   }
   cursor.skipSpace();
   if (cursor.rest !== '' || groups.some((group) => group === undefined)) return undefined;
-  return { groups: groups as FlowStatement['groups'], looks };
+  return {
+    groups: groups as FlowStatement['groups'],
+    looks: links.map(({ look }) => look),
+    linkIds: links.flatMap(({ id }) => id ?? []),
+    crossed: links.some(({ crossed }) => crossed),
+  };
 }
 
 /** `line` split at each `;` that ends a statement: not one in quotes or brackets, nor one ending an entity. */
@@ -485,11 +512,32 @@ function statements(line: string): string[] {
   return parts.filter((part) => part !== '');
 }
 
-function readFlowchart(lines: string[], direction: Diagram['direction']): Diagram | undefined {
+/** An opening bracket or pipe, then a quote with no other after it: the label goes on, on the next line. */
+const OPEN_LABEL = /[[({|>/\\]\s*"[^"]*$/;
+
+/** `lines` with each label that is quoted over several of them on one. A quote that never closes is left where it is. */
+function joined(lines: string[]): string[] {
+  const whole: string[] = [];
+  let from = 0;
+  while (from < lines.length) {
+    let to = from;
+    if (OPEN_LABEL.test(lines[from]!)) {
+      const close = lines.findIndex((line, n) => n > from && line.includes('"'));
+      if (close === -1) return [...whole, ...lines.slice(from)];
+      to = close;
+    }
+    whole.push(lines.slice(from, to + 1).join('\n'));
+    from = to + 1;
+  }
+  return whole;
+}
+
+function readFlowchart(lines: string[], direction: Diagram['direction'], known: boolean): Diagram | undefined {
   const shapes = new Shapes();
   const links = new Links(shapes);
   const skipped: string[] = [];
-  const read = lines.flatMap((line) => {
+  const linkIds = new Set<string>();
+  const read = joined(lines).flatMap((line) => {
     if (line.length <= MAX_LINE) return statements(line);
     skipped.push(tooLong(line));
     return [];
@@ -504,11 +552,14 @@ function readFlowchart(lines: string[], direction: Diagram['direction']): Diagra
       else shapes.styles.set(style[1]!, fill);
       continue;
     }
-    const flow = /^(classDef|class|click|linkStyle)\s/.test(statement) ? undefined : readFlowStatement(statement);
+    const ofLink = linkIds.has(/^([^\s@]+)@\{/.exec(statement)?.[1] ?? '');
+    const flow = ofLink || /^(classDef|class|click|linkStyle)\s/.test(statement) ? undefined : readFlowStatement(statement);
     if (flow === undefined) {
       skipped.push(statement);
       continue;
     }
+    for (const id of flow.linkIds) linkIds.add(id);
+    if (flow.crossed) skipped.push(`the cross on ${statement}`);
     for (const node of flow.groups.flat()) {
       const shape = shapes.get(node.id, node.shape ?? 'rectangle');
       if (shapes.given.has(node.id) || (node.shape === undefined && node.text === undefined)) continue;
@@ -520,7 +571,7 @@ function readFlowchart(lines: string[], direction: Diagram['direction']): Diagra
     });
   }
   // A list under the word `graph` is no diagram: one has a bracketed node, a link or a style.
-  if (shapes.given.size === 0 && !links.read && shapes.styles.size === 0) return undefined;
+  if (!known && shapes.given.size === 0 && !links.read && shapes.styles.size === 0) return undefined;
   return finished('flowchart', direction, shapes, links, skipped);
 }
 

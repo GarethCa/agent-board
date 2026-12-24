@@ -1,7 +1,7 @@
 // A limit's sheet: its caps, what frees a slot, who holds one now and who waits, oldest first, each with Send now.
 import { useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
-import type { IntakeLimitConfig, IntakeLimitNode } from '@agent-board/daemon/protocol';
+import type { IntakeLimitConfig, IntakeLimitNode, IntakeLimitSlot } from '@agent-board/daemon/protocol';
 import { Button, Dialog, ErrorText, Hint, IconButton, Radio } from '../../ui';
 import { changeStep, durationWords, LIMIT_CAPS, setCap, stepCap, type LimitCap } from './sheet-edits';
 import { SheetSection, useMoved, useRead, type SheetProps } from './sheet-parts';
@@ -14,6 +14,26 @@ const FREES: { value: NonNullable<IntakeLimitConfig['freesWhen']>; label: string
   { value: 'huddleClosed', label: 'Its huddle closes' },
   { value: 'turnEnded', label: 'Its turn ends', detail: 'for quick checks only' },
 ];
+
+/** Who holds a limit's slots, and under them each agent a restart cut off, with what frees its slot. */
+export function RunningSlots({ slots, now }: { slots: IntakeLimitSlot[]; now: number }) {
+  if (slots.length === 0) return <Hint>Nothing holds a slot now.</Hint>;
+  return (
+    <>
+      <ul className="flow-sheet-rows">
+        {slots.map((slot) => (
+          <li key={slot.itemId} className="flow-sheet-row">
+            <span className="flow-sheet-row-title">{slot.title}</span>
+            <span className="flow-sheet-quiet">
+              {slot.job !== null ? 'a queue job' : slot.agent !== null ? 'its huddle' : 'starting'} · {durationWords(slot.since, now)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {slots.map((slot) => slot.cutOff !== null && <Hint key={slot.itemId}>{slot.cutOff}.</Hint>)}
+    </>
+  );
+}
 
 export function LimitSheet({ flow, step, change, reads, now }: SheetProps<IntakeLimitNode>) {
   const { config } = step;
@@ -74,20 +94,7 @@ export function LimitSheet({ flow, step, change, reads, now }: SheetProps<Intake
       </SheetSection>
       {problem !== undefined && <ErrorText>{problem}</ErrorText>}
       <SheetSection label={`Running · ${state?.slots.length ?? 0}${config.atATime === undefined ? '' : ` of ${config.atATime}`}`} testId="flow-sheet-running">
-        {state === undefined || state.slots.length === 0 ? (
-          <Hint>Nothing holds a slot now.</Hint>
-        ) : (
-          <ul className="flow-sheet-rows">
-            {state.slots.map((slot) => (
-              <li key={slot.itemId} className="flow-sheet-row">
-                <span className="flow-sheet-row-title">{slot.title}</span>
-                <span className="flow-sheet-quiet">
-                  {slot.job !== null ? 'a queue job' : slot.agent !== null ? 'its huddle' : 'starting'} · {durationWords(slot.since, now)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
+        <RunningSlots slots={state?.slots ?? []} now={now} />
       </SheetSection>
       <SheetSection label="Waiting · oldest first" end="nothing is dropped" testId="flow-sheet-waiting">
         {state === undefined || state.waiting.length === 0 ? (

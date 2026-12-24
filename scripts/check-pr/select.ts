@@ -37,6 +37,7 @@ export const SCANNERS: ReadonlyArray<{ tests: readonly string[]; globs: readonly
       'apps/desktop/src/renderer/src/board/click-opens.test.ts',
       'apps/desktop/src/renderer/src/board/hybrid-tile-body.test.ts',
       'apps/desktop/src/renderer/src/board/popup-view-switch.test.ts',
+      'apps/desktop/src/renderer/src/board/review-verdict-chip.test.ts',
       'apps/desktop/src/renderer/src/board/simple-tile-frame.test.ts',
       'apps/desktop/src/renderer/src/board/use-footer-fold.test.ts',
       'apps/desktop/src/renderer/src/board/use-shrinking-line.test.ts',
@@ -63,6 +64,7 @@ export const SCANNERS: ReadonlyArray<{ tests: readonly string[]; globs: readonly
   { tests: ['scripts/worker-hooks/test-budget.test.ts'], globs: ['.claude/worker-hooks/**'], why: 'the worker hooks it runs' },
   { tests: ['packages/daemon/test/recorded-startup-screens.test.ts'], globs: ['fixtures/claude/tui/**'], why: "Claude Code's start-up screens it replays" },
   { tests: ['scripts/gate-stamp/stamp.test.ts'], globs: ['scripts/**/*.{ts,sh}'], why: 'the scripts it scans for a writer of green stamps' },
+  { tests: ['scripts/try-accounts/try-accounts.test.ts'], globs: ['scripts/try-accounts.sh'], why: 'the second-account script it runs' },
 ];
 
 /** Files whose change falls back to the full gate. */
@@ -171,6 +173,7 @@ export const E2E_MAP: ReadonlyArray<readonly [glob: string, specs: readonly stri
   ['apps/desktop/src/renderer/src/board/*Zone*', ['zones.spec.ts', 'add-zone.spec.ts', 'zoneless-agents.spec.ts', 'zone-fold.spec.ts']],
   ['apps/desktop/src/renderer/src/board/*flow-edge*', ['flow-edges.spec.ts']],
   ['apps/desktop/src/renderer/src/board/*FlowEdge*', ['flow-edges.spec.ts']],
+  ['apps/desktop/src/renderer/src/flowboard/{FlowBoard.tsx,FlowLinkChips.tsx,flow-links.ts}', ['flow-links.spec.ts']],
   ['apps/desktop/src/renderer/src/board/*rename*', ['rename.spec.ts']],
   ['apps/desktop/src/renderer/src/board/*schedule*', ['schedules.spec.ts']],
   ['apps/desktop/src/renderer/src/board/*Schedule*', ['schedules.spec.ts']],

@@ -76,7 +76,7 @@ export function tileState(agent: Agent, shows: NeedsYouShows, pill: AgentState):
   // Stopped by a restart, it waits to be woken as a paused one does, asking nothing.
   if (pill === 'hibernated' || agent.state === 'stopped-by-restart') return 'paused';
   if (pill === 'failed' || agent.startup?.failed === true) return 'failed';
-  if (pill === 'done' || agent.endedAt !== null) return 'done';
+  if (pill === 'done' || (agent.endedAt !== null && agent.state !== 'starting')) return 'done';
   if (WORKING_STATES.has(pill)) return 'thinking';
   if (pill === 'rate-limited' || pill === 'scheduled') return 'waiting';
   if (agent.workFinishedAt !== null) return 'done';

@@ -23,7 +23,9 @@ export function changeBacklog<C>({ keeping = true }: { keeping?: boolean } = {})
       return true;
     },
     replayOver(listed, apply) {
-      const replayed = (kept ?? []).reduce(apply, listed);
+      // `apply` is called with these two only: handed to `reduce` itself it would get the index too, which
+      // `withItemChange` would read as a huddle, and take every item off the board.
+      const replayed = (kept ?? []).reduce((current, change) => apply(current, change), listed);
       kept = undefined;
       return replayed;
     },

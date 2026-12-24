@@ -42,7 +42,7 @@ export function registerFileSetting<T>({ dataDir, name, channels, fallback, from
     if (!is(picked)) throw new Error(`no such ${name}: ${JSON.stringify(picked)}`);
     // Saved first, whole or not at all: a pick that can't be kept changes nothing.
     const staged = `${file}.${process.pid}.tmp`;
-    writeFileSync(staged, JSON.stringify({ [name]: picked }));
+    writeFileSync(staged, JSON.stringify({ [name]: picked }), { mode: 0o600 });
     renameSync(staged, file);
     value = picked;
     apply?.(value);

@@ -8,7 +8,8 @@ import { agent as agentFixture } from './shelf-fixtures.ts';
 /**
  * A migrated database with two boards, `b` and `other`, and a board pause over fake agents: each pause and resume the
  * pause asks of them is recorded, and moves the agent to `hibernated` or back to `idle`. An agent in `held` takes its
- * time: its pause or wake is under way until `release` lets it finish, as a session's stop can take seconds.
+ * time: its pause or wake is under way until `release` lets it finish, as a session's stop can take seconds. The pause of
+ * one in `looking` waits, before it starts to stop the agent, until `looked` ends its look for background commands.
  */
 function setUp() {
   const db = new DatabaseSync(':memory:');
@@ -26,6 +27,14 @@ function setUp() {
   const held = new Set<string>();
   const releases = new Map<string, () => void>();
   const pausings = new Map<string, Promise<void>>();
+  const looking = new Set<string>();
+  const looks = new Map<string, (() => void)[]>();
+  const looked = async (sessionId: string) => {
+    looking.delete(sessionId);
+    for (const done of looks.get(sessionId) ?? []) done();
+    looks.delete(sessionId);
+    await settle();
+  };
   /** Runs `done` at once, or once released if the agent is held. */
   const inTime = (sessionId: string, done: () => void): Promise<void> => {
     if (!held.has(sessionId)) return Promise.resolve().then(done);
@@ -41,10 +50,15 @@ function setUp() {
     get: (sessionId) => agents.get(sessionId),
     restRefusal: (sessionId) => refusals.get(sessionId),
     pausing: (sessionId) => pausings.get(sessionId),
-    pause: async (sessionId, by, why) => {
+    pause: async (sessionId, by, why, wanted) => {
+      if (looking.has(sessionId)) await new Promise<void>((resolve) => looks.set(sessionId, [...(looks.get(sessionId) ?? []), resolve]));
+      if (!wanted()) throw new Error('it is no longer asked to pause');
       if (failing.has(sessionId)) throw new Error('its session would not stop');
       if (pausings.has(sessionId)) throw new Error('it is already being paused');
+      if (agents.get(sessionId)?.state === 'hibernated') throw new Error('it is already paused');
       paused.push({ sessionId, by, why });
+      // Saved before its session stops, as the lifecycle does.
+      db.prepare("UPDATE agents SET hibernated_at = '2026-12-03T19:00:00.000Z' WHERE session_id = ?").run(sessionId);
       const stopped = inTime(sessionId, () => void set(sessionId, { state: 'hibernated' }));
       pausings.set(sessionId, stopped);
       await stopped;
@@ -55,14 +69,14 @@ function setUp() {
       resumed.push(sessionId);
       // Woken, it is no longer one its board's pause paused, as the lifecycle clears it.
       await inTime(sessionId, () => {
-        db.prepare('UPDATE agents SET board_pause = NULL WHERE session_id = ?').run(sessionId);
+        db.prepare('UPDATE agents SET board_pause = NULL, hibernated_at = NULL WHERE session_id = ?').run(sessionId);
         set(sessionId, { state: 'idle' });
       });
       return agents.get(sessionId)!;
     },
   };
   const log: string[] = [];
-  const pause = createBoardPause({ db, agents: host, clockPlanned: (id) => planned.has(id), log: (line) => log.push(line) });
+  let pause = createBoardPause({ db, agents: host, clockPlanned: (id) => planned.has(id), log: (line) => log.push(line) });
 
   function set(sessionId: string, fields: Partial<Agent>): Agent {
     const next = { ...agents.get(sessionId)!, ...fields };
@@ -105,8 +119,23 @@ function setUp() {
     pause.mayPause(sessionId);
     await settle();
   }
+  /**
+   * The daemon stops, which ends every agent awake, and starts again: a new pause over the same database, with the agents
+   * it stopped back at their prompts, or as `back` has them.
+   */
+  async function restart(back: Record<string, Partial<Agent>> = {}) {
+    db.exec("UPDATE sessions SET stopped_by_restart = 1, ended_at = '2026-12-03T20:00:00.000Z' WHERE ended_at IS NULL");
+    pause = createBoardPause({ db, agents: host, clockPlanned: (id) => planned.has(id), log: (line) => log.push(line) });
+    for (const [sessionId, agent] of agents) {
+      if (agent.endedAt !== null || agent.state === 'hibernated') continue;
+      db.prepare('UPDATE sessions SET stopped_by_restart = 0, ended_at = NULL WHERE id = ?').run(sessionId);
+      set(sessionId, { state: 'idle', ...back[sessionId] });
+    }
+    pause.backAfterRestart();
+    await settle();
+  }
   const marker = (sessionId: string) => (db.prepare('SELECT board_pause FROM agents WHERE session_id = ?').get(sessionId) as { board_pause: string | null }).board_pause;
-  return { db, pause, add, addClock, set, pauseBoard, resumeBoard, turnEnds, wokenByMessage, moveTo, paused, resumed, refusals, failing, held, release, marker, log };
+  return { db, pause, add, addClock, set, pauseBoard, resumeBoard, turnEnds, wokenByMessage, moveTo, restart, paused, resumed, refusals, failing, held, release, looking, looked, marker, log };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -275,6 +304,73 @@ describe('board pause', () => {
     expect(resumed).toEqual(['slow']);
   });
 
+  it('never pauses an agent whose pause still looks for background commands as the board resumes', async () => {
+    const { add, looking, looked, pauseBoard, resumeBoard, paused, resumed, marker } = setUp();
+    add('slow');
+    looking.add('slow');
+    pauseBoard();
+    await settle();
+
+    resumeBoard();
+    await looked('slow');
+    expect(paused).toEqual([]);
+    expect(resumed).toEqual([]);
+    expect(marker('slow')).toBeNull();
+  });
+
+  it('pauses that agent once when the board is paused again meanwhile, and the next resume wakes it', async () => {
+    const { add, looking, looked, pauseBoard, resumeBoard, paused, resumed, marker } = setUp();
+    add('slow');
+    looking.add('slow');
+    pauseBoard();
+    await settle();
+    resumeBoard();
+    pauseBoard();
+    await settle();
+
+    await looked('slow');
+    expect(pausedIds(paused)).toEqual(['slow']);
+    expect(marker('slow')).toBe('rested');
+
+    resumeBoard();
+    await settle();
+    expect(resumed).toEqual(['slow']);
+  });
+
+  it('wakes an agent whose first pause stopped it while the next one still looked for background commands', async () => {
+    const { add, held, release, looking, looked, pauseBoard, resumeBoard, resumed, marker } = setUp();
+    add('slow');
+    held.add('slow');
+    pauseBoard();
+    await settle();
+    looking.add('slow');
+    resumeBoard();
+    pauseBoard();
+    await settle();
+
+    await release('slow');
+    await looked('slow');
+    expect(marker('slow')).toBe('rested');
+
+    held.delete('slow');
+    resumeBoard();
+    await settle();
+    expect(resumed).toEqual(['slow']);
+  });
+
+  it('never pauses an agent moved to another board while its pause still looks for background commands', async () => {
+    const { add, looking, looked, moveTo, pauseBoard, paused, marker } = setUp();
+    add('slow');
+    looking.add('slow');
+    pauseBoard();
+    await settle();
+    moveTo('slow', 'other');
+
+    await looked('slow');
+    expect(paused).toEqual([]);
+    expect(marker('slow')).toBeNull();
+  });
+
   it('keeps an agent still stopping as the board is paused again: the new pause rested it, and its resume wakes it', async () => {
     const { add, held, release, pauseBoard, resumeBoard, resumed, marker } = setUp();
     add('slow');
@@ -349,5 +445,94 @@ describe('board pause', () => {
     pause.resumed('other');
     await settle();
     expect(resumed).toEqual([]);
+  });
+
+  it('pauses an agent the daemon stopped with its pause still to stop it, once it is back after the restart', async () => {
+    const { add, pauseBoard, resumeBoard, restart, looking, paused, resumed, marker } = setUp();
+    add('a');
+    looking.add('a');
+    pauseBoard();
+    await settle();
+    expect(marker('a')).toBe('rested');
+
+    looking.delete('a');
+    await restart();
+    expect(pausedIds(paused)).toEqual(['a']);
+    expect(marker('a')).toBe('rested');
+
+    resumeBoard();
+    await settle();
+    expect(resumed).toEqual(['a']);
+  });
+
+  it('leaves an agent asleep from the pause as it is through a restart, and the resume wakes it', async () => {
+    const { add, pauseBoard, resumeBoard, restart, paused, resumed } = setUp();
+    add('a');
+    pauseBoard();
+    await settle();
+
+    await restart();
+    expect(pausedIds(paused)).toEqual(['a']);
+    resumeBoard();
+    await settle();
+    expect(resumed).toEqual(['a']);
+  });
+
+  it('pauses no agent after a restart whose board was resumed before it', async () => {
+    const { add, pauseBoard, resumeBoard, restart, looking, paused, marker } = setUp();
+    add('a');
+    looking.add('a');
+    pauseBoard();
+    await settle();
+    resumeBoard();
+
+    looking.delete('a');
+    await restart();
+    expect(paused).toEqual([]);
+    expect(marker('a')).toBeNull();
+  });
+
+  it('leaves one the restart cut off mid-turn at its prompt for your Continue, and pauses it as that turn ends', async () => {
+    const { add, pauseBoard, restart, turnEnds, paused, marker } = setUp();
+    add('working', { state: 'running' });
+    pauseBoard();
+    await settle();
+
+    await restart({ working: { cutOffMidTurn: true } });
+    // The process list can be read again, or a flag of its clears.
+    await turnEnds('working', {});
+    expect(paused).toEqual([]);
+    expect(marker('working')).toBe('pending');
+
+    await turnEnds('working', { state: 'idle', cutOffMidTurn: false });
+    expect(pausedIds(paused)).toEqual(['working']);
+  });
+
+  it('leaves one that had its needs-you flag up awake through a restart, which drops the flag, until a turn of its ends', async () => {
+    const { add, refusals, pauseBoard, restart, turnEnds, paused, marker } = setUp();
+    add('asking');
+    refusals.set('asking', 'your needs_you flag is up');
+    pauseBoard();
+    await settle();
+
+    refusals.delete('asking');
+    await restart();
+    expect(paused).toEqual([]);
+    expect(marker('asking')).toBe('pending');
+    await turnEnds('asking');
+    expect(pausedIds(paused)).toEqual(['asking']);
+  });
+
+  it('leaves alone an agent you closed as it slept, whatever a restart finds of its mark', async () => {
+    const { db, add, set, pauseBoard, restart, marker } = setUp();
+    add('a');
+    pauseBoard();
+    await settle();
+    // Closed: ended for good, no longer asleep, its mark still there.
+    db.exec("UPDATE sessions SET ended_at = '2026-12-03T19:30:00.000Z'; UPDATE agents SET hibernated_at = NULL");
+    set('a', { state: 'done', endedAt: '2026-12-03T19:30:00.000Z' });
+
+    await restart();
+    expect(marker('a')).toBe('rested');
   });
 });

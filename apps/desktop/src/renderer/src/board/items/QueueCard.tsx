@@ -1,16 +1,18 @@
 // A queue's looks, apart from the board: the open card, the folded icon and the peek. They take what to show and what
 // to do as props, so the gallery draws them as the board does.
-import { useEffect, useRef, useState, type ComponentProps, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { ArrowUpFromLine, ArrowUpToLine, Check, ClockArrowDown, Hand, Inbox, NotebookText, Search, Ticket, Trash2, Undo2 } from 'lucide-react';
+import { Fragment, useContext, useEffect, useRef, useState, type ComponentProps, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { ArrowUpFromLine, ArrowUpToLine, Check, ClockArrowDown, Hand, Inbox, NotebookText, Route, Search, Ticket, Trash2, Undo2, Workflow } from 'lucide-react';
 import { jobsFrom } from '@agent-board/daemon/queue-lines';
-import { MAX_DRAIN_DROPS, MAX_JOB_TEXT, isQueueWork, type Agent, type QueueAudience, type QueueJob, type QueueRowKind } from '@agent-board/daemon/protocol';
+import { MAX_JOB_TEXT, isQueueWork, type Agent, type QueueAudience, type QueueJob, type QueueRowKind } from '@agent-board/daemon/protocol';
 import { Button, IconButton, Segmented } from '../../ui';
 import type { NeedsYouEntry } from '../../../../shared/needs-you';
 import { itemKind, needsLine } from './to-look-at';
 import { JOB_DRAG, setJobDropOver, startJobDrag } from './queue-board';
 import { peekKeys, ScopeChip, ListCardAddBox, ListCardFace, ListCardIconView } from './ListCardParts';
+import { FlowLinksContext, flowWords, useFlowOrigin } from '../../flowboard/flow-links';
+import { trailOf } from '../../flowboard/FlowLinkChips';
 import { useScrollFade } from './CardSizing';
-import { countsText, DONE_SHOWN, doneJobs, isLaterRow, jobCorner, jobLine, jobState, matchingJobs, moveTarget, nextJob, openInCardOrder, handable, puttable } from './queue-card';
+import { countsText, DONE_SHOWN, doneJobs, isLaterRow, jobCorner, jobLine, jobState, leftJobs, matchingJobs, moveTarget, nextJob, openInCardOrder, handable, puttable } from './queue-card';
 
 /** A job or note to add: its text, and its link when the line ends ` -> link`. */
 /** What the add box adds: the queue's own kind (a task, or backlog on the user's queue), or a note, read, never taken. */
@@ -72,7 +74,20 @@ export function rowChip(job: QueueJob, next: QueueJob | undefined, audience: Que
 /** One row: its chip, its text on one line, and its corner (its taker, its link, who queued it), with `end` after it. */
 function JobRow({ job, next, audience, end }: { job: QueueJob; next: QueueJob | undefined; audience: QueueAudience; end?: ReactNode }) {
   const state = rowChip(job, next, audience);
-  const corner = jobCorner(job);
+  const origin = useFlowOrigin(job.id);
+  const corner = jobCorner(job, origin?.name);
+  const title = [origin === undefined ? '' : `Added by ${flowWords(origin.name)}`, job.link ?? ''].filter((part) => part !== '').join('\n') || undefined;
+  const who = corner.length > 0 && (
+    <span className="listcard-who" title={title}>
+      {corner.map(({ text, flow }, index) => (
+        <Fragment key={index}>
+          {index > 0 && ' · '}
+          {flow && <Workflow className="queue-flow-mark" role="img" aria-label="Added by" />}
+          {text}
+        </Fragment>
+      ))}
+    </span>
+  );
   return (
     <>
       <span className="queue-state" data-tone={state.tone}>
@@ -82,23 +97,23 @@ function JobRow({ job, next, audience, end }: { job: QueueJob; next: QueueJob | 
         {jobLine(job)}
       </span>
       {end === undefined ? (
-        corner !== '' && (
-          <span className="listcard-who" title={job.link ?? undefined}>
-            {corner}
-          </span>
-        )
+        who
       ) : (
         <span className="queue-row-end">
-          {corner !== '' && (
-            <span className="listcard-who" title={job.link ?? undefined}>
-              {corner}
-            </span>
-          )}
+          {who}
           {end}
         </span>
       )}
     </>
   );
+}
+
+/** On a job a flow added: shows its trail on the flow board. */
+function JobTrail({ job }: { job: QueueJob }) {
+  const { origins, show } = useContext(FlowLinksContext);
+  const origin = origins.get(job.id);
+  if (origin === undefined) return null;
+  return <IconButton icon={<Route />} size="sm" aria-label={`Show the trail of ${jobLine(job)}`} tooltip={`Added by ${flowWords(origin.name)}: show its trail`} onClick={() => show(trailOf(origin))} />;
 }
 
 /** An agent's request from Needs you, on the user's queue: its tag, what it asks, and the agent; a click opens the agent. */
@@ -118,12 +133,15 @@ function NeedsRow({ entry }: { entry: NeedsYouEntry }) {
 }
 
 /**
- * What a card's foot says, for a work queue with jobs waiting: that agents start for them (its drain on, whatever waits;
- * or that it left jobs dropped twice for the user), that no one is taking them, or that agents take them in order.
+ * What a card's foot says, for a work queue with jobs waiting: that usage pacing holds the next one (`paused`), that
+ * agents start for them (its drain on, whatever waits), that no one is taking them, or that agents take them in order.
+ * The first two say too how many jobs were dropped twice and left for the user.
  */
-function footText({ audience, next, drain, idle, left }: { audience: QueueAudience; next: QueueJob | undefined; drain?: { on: boolean; most: number }; idle: boolean; left: number }): string {
+export function footText({ audience, next, drain, paused, idle, left }: { audience: QueueAudience; next: QueueJob | undefined; drain?: { on: boolean; most: number }; paused?: string; idle: boolean; left: number }): string {
   if (audience !== 'agents') return '';
-  if (drain?.on === true) return left > 0 ? `Agents start for its jobs · ${left} dropped twice, for you` : `Agents start for its jobs · at most ${drain.most}`;
+  const dropped = left > 0 ? ` · ${left} dropped twice, for you` : '';
+  if (paused !== undefined) return `${paused}${dropped}`;
+  if (drain?.on === true) return `Agents start for its jobs${dropped || ` · at most ${drain.most}`}`;
   if (next === undefined) return '';
   return idle ? 'No one is taking these' : 'Agents take them in order';
 }
@@ -216,6 +234,8 @@ interface QueueCardViewProps {
   dragFrom?: DragFrom;
   /** A work queue's drain: how many it starts at most while on, and the sheet that turns it on. */
   drain?: { on: boolean; most: number };
+  /** What it says while usage pacing holds its next job from its drain and the crews it feeds. */
+  paused?: string;
   onDrain?(): void;
   /** Moves a job marked Later up: it waits in its place again. Without it, its rows have no Move up. */
   onMoveUp?(job: QueueJob): void;
@@ -228,7 +248,7 @@ interface QueueCardViewProps {
  * the foot with Move up, and a box to add one.
  */
 export function QueueCardView(props: QueueCardViewProps) {
-  const { title, scope, zoneColor, zoneName, audience, jobs, count, loaded = true, onAdd, onOpen, onFull = onOpen, onAudience, fresh, focusAdd, needs = [], onOpenAgent, onStart, dragFrom, drain, onDrain, onMoveUp, children } = props;
+  const { title, scope, zoneColor, zoneName, audience, jobs, count, loaded = true, onAdd, onOpen, onFull = onOpen, onAudience, fresh, focusAdd, needs = [], onOpenAgent, onStart, dragFrom, drain, paused, onDrain, onMoveUp, children } = props;
   const open = openInCardOrder(jobs);
   const next = nextJob(jobs);
   const fade = useScrollFade<HTMLUListElement>({ whole: true });
@@ -282,7 +302,7 @@ export function QueueCardView(props: QueueCardViewProps) {
       <div className="listcard-foot">
         <QueueAddBox audience={audience} onAdd={onAdd} autoFocus={focusAdd} />
         <span className="listcard-foot-line">
-          <span>{footText({ audience, next, drain, idle: !open.some((job) => job.state === 'taken'), left: open.filter((job) => job.state === 'queued' && isQueueWork(job.kind) && !isLaterRow(job) && job.drops >= MAX_DRAIN_DROPS).length })}</span>
+          <span>{footText({ audience, next, drain, paused, idle: !open.some((job) => job.state === 'taken'), left: leftJobs(open).length })}</span>
           <span className="queue-foot-actions">
             {audience === 'agents' && onDrain !== undefined && (drain?.on === true || (next !== undefined && !open.some((job) => job.state === 'taken'))) && (
               <Button size="sm" variant={drain?.on === true ? 'ghost' : 'primary'} className="nodrag" data-testid="queue-drain" onClick={onDrain}>
@@ -449,6 +469,7 @@ export function QueuePeek(props: QueuePeekProps) {
   };
   const actions = (job: QueueJob) => (
     <span className="listcard-row-actions">
+      <JobTrail job={job} />
       {job.state === 'queued' && !isLaterRow(job) && open[0]?.id !== job.id && (
         <IconButton icon={<ArrowUpToLine />} size="sm" aria-label={`Move ${jobLine(job)} to the top`} tooltip="Move to the top" onClick={() => onMove(job, open[0] ?? null)} />
       )}

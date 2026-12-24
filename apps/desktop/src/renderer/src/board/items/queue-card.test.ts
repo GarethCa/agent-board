@@ -5,8 +5,10 @@ import {
   countsText,
   doneJobs,
   freshJob,
+  hasJobToStart,
   jobCorner,
   jobState,
+  leftJobs,
   linkText,
   matchingJobs,
   moveTarget,
@@ -17,7 +19,9 @@ import {
   openInCardOrder,
   queueData,
   queueTitle,
+  takerHarnesses,
 } from './queue-card';
+import { footText } from './QueueCard';
 
 const agent = { kind: 'agent', sessionId: 's1', name: 'impl-2' } as const;
 
@@ -44,6 +48,12 @@ function job(id: string, fields: Partial<QueueJob> = {}): QueueJob {
     ...fields,
   };
 }
+
+/** What a row's corner says, on one line. */
+const cornerText = (...asked: Parameters<typeof jobCorner>): string =>
+  jobCorner(...asked)
+    .map(({ text }) => text)
+    .join(' · ');
 
 describe('a queue card', () => {
   it('reads its saved data, filling in what an older card lacks, and names itself for its audience and zone', () => {
@@ -96,8 +106,8 @@ describe('a queue card', () => {
     expect(jobState(job('b'), next)).toEqual({ text: 'queued', tone: 'queued' });
     expect(jobState(job('b', { drops: 1 }), next)).toEqual({ text: 'queued', tone: 'back' });
     expect(jobState(job('a', { drops: 1 }), next)).toEqual({ text: 'next', tone: 'back' });
-    expect(jobCorner(job('b', { drops: 1, link: '#4' }))).toBe('#4 · 2nd try');
-    expect(jobCorner(job('b', { drops: 3 }))).toBe('4th try');
+    expect(cornerText(job('b', { drops: 1, link: '#4' }))).toBe('#4 · 2nd try');
+    expect(cornerText(job('b', { drops: 3 }))).toBe('4th try');
     expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111, 112].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd', '101st', '111th', '112th']);
     expect(jobState(job('t', { state: 'taken' }), next).text).toBe('taken');
     expect(jobState(job('d', { state: 'done' }), next).text).toBe('done');
@@ -105,11 +115,16 @@ describe('a queue card', () => {
   });
 
   it('names its taker, who finished it, its link said short, or the agent that queued it: never the user', () => {
-    expect(jobCorner(job('t', { state: 'taken', takenBy: agent }))).toBe('impl-2');
-    expect(jobCorner(job('d', { state: 'done', doneBy: { kind: 'user' } }))).toBe('you');
-    expect(jobCorner(job('l', { link: 'https://example.test/acme/api/issues/12' }))).toBe('#12');
-    expect(jobCorner(job('m', { madeBy: agent }))).toBe('impl-2');
-    expect(jobCorner(job('u'))).toBe('');
+    expect(cornerText(job('t', { state: 'taken', takenBy: agent }))).toBe('impl-2');
+    expect(cornerText(job('d', { state: 'done', doneBy: { kind: 'user' } }))).toBe('you');
+    expect(cornerText(job('l', { link: 'https://example.test/acme/api/issues/12' }))).toBe('#12');
+    expect(cornerText(job('m', { madeBy: agent }))).toBe('impl-2');
+    expect(cornerText(job('u'))).toBe('');
+    // A flow's job names the flow, not who added it for the flow, after its link; once taken, its taker.
+    expect(cornerText(job('f'), 'Implementers')).toBe('Implementers');
+    expect(jobCorner(job('f'), 'Implementers')).toEqual([{ text: 'Implementers', flow: true }]);
+    expect(cornerText(job('f', { link: 'https://example.test/acme/api/issues/12' }), 'Implementers')).toBe('#12 · Implementers');
+    expect(cornerText(job('f', { state: 'taken', takenBy: agent }), 'Implementers')).toBe('impl-2');
     expect(linkText('https://example.test/acme/api/pull/7/')).toBe('#7');
     expect(linkText('#31')).toBe('#31');
     expect(linkText('docs/plan.md')).toBe('plan.md');
@@ -157,5 +172,40 @@ describe('moveTarget', () => {
   it('goes nowhere past either end', () => {
     expect(moveTarget(open, open[0]!, -1)).toBeUndefined();
     expect(moveTarget(open, open[2]!, 1)).toBeUndefined();
+  });
+});
+
+describe("a queue's foot while usage pacing holds its next job", () => {
+  const paused = 'Paused for usage, resumes at 17:40';
+  const drain = { on: true, most: 2 };
+  const next = job('j1');
+  it('says so for its drain and for a crew it feeds, beside the jobs left for the user', () => {
+    expect(footText({ audience: 'agents', next, drain, paused, idle: true, left: 0 })).toBe(paused);
+    expect(footText({ audience: 'agents', next, drain: { on: false, most: 2 }, paused, idle: true, left: 0 })).toBe(paused);
+    expect(footText({ audience: 'agents', next, drain, paused, idle: true, left: 1 })).toBe(`${paused} · 1 dropped twice, for you`);
+  });
+  it('says what it did before when nothing is held', () => {
+    expect(footText({ audience: 'agents', next, drain, idle: true, left: 0 })).toBe('Agents start for its jobs · at most 2');
+    expect(footText({ audience: 'agents', next, drain, idle: true, left: 1 })).toBe('Agents start for its jobs · 1 dropped twice, for you');
+    expect(footText({ audience: 'agents', next, idle: true, left: 0 })).toBe('No one is taking these');
+  });
+});
+
+describe('what a queue waits on', () => {
+  const drain = { on: true, harness: 'codex', model: null, role: null, closeWhenDone: true, most: 1, started: [] } as const;
+  const queue = { audience: 'agents', noAgents: false } as const;
+  const crews = [{ queueId: 'q1', harness: 'claude' }, { queueId: 'q2', harness: 'codex' }] as const;
+  it('is its drain and the crews it feeds, on a queue agents may take from', () => {
+    expect(takerHarnesses('q1', queue, crews)).toEqual(['claude']);
+    expect(takerHarnesses('q1', { ...queue, drain: { ...drain, started: [] } }, crews)).toEqual(['codex', 'claude']);
+    expect(takerHarnesses('q1', { ...queue, drain: { ...drain, on: false, started: [] } }, [])).toEqual([]);
+    expect(takerHarnesses('q1', { ...queue, noAgents: true }, crews)).toEqual([]);
+    expect(takerHarnesses('q1', { ...queue, audience: 'user' }, crews)).toEqual([]);
+  });
+  it('has a job to start only with one waiting that was not dropped twice', () => {
+    expect(hasJobToStart([job('j1', { drops: 2 })])).toBe(false);
+    expect(hasJobToStart([job('j1', { drops: 2 }), job('j2')])).toBe(true);
+    expect(hasJobToStart([job('j1', { state: 'taken' }), job('j2', { kind: 'info' }), job('j3', { hiddenUntil: QUEUE_LATER })])).toBe(false);
+    expect(leftJobs([job('j1', { drops: 2 }), job('j2')]).map((each) => each.id)).toEqual(['j1']);
   });
 });

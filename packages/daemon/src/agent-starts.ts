@@ -2,6 +2,18 @@
 import { invalidParams } from './params.ts';
 import type { AgentStart, DaemonEvent, StartStep, StartStepKind } from './protocol.ts';
 
+/**
+ * The session id a start is to have, where the daemon chose it before asking (a review round, which writes down whose it
+ * is first). A symbol, so no caller's params can carry it: any other start gets an id of its own.
+ */
+const STARTS_AS: unique symbol = Symbol('the session id a start is to have');
+
+/** A copy of `params` that starts its agent as session `sessionId`; `params` is left as it was. */
+export const startingAs = <T extends object>(params: T, sessionId: string): T => ({ ...params, [STARTS_AS]: sessionId });
+
+/** The session id chosen for a start (`startingAs`), if one was. */
+export const startsAs = (params: object): string | undefined => (params as { [STARTS_AS]?: string })[STARTS_AS];
+
 /** What a start's tile was asked for with, less what its steps fill in. */
 export type NewStart = Omit<AgentStart, 'steps' | 'error' | 'confirm'>;
 

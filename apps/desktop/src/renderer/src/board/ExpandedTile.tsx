@@ -256,7 +256,7 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
           <div className="expanded-tile-body nodrag nowheel nopan">
             {hidden ??
               (shell ? (
-                <SessionBody content={{ kind: 'shell', shellId: shell.id, shell }} detailsCollapsed={detailsCollapsed} onDetailsCollapsed={setDetailsCollapsed} autoFocus={false} shelves={false} />
+                <SessionBody content={{ kind: 'shell', shellId: shell.id, shell }} widthPlace="board" detailsCollapsed={detailsCollapsed} onDetailsCollapsed={setDetailsCollapsed} autoFocus={false} shelves={false} />
               ) : external ? (
                 <ExternalBody session={external} detailsCollapsed={detailsCollapsed} onDetailsCollapsed={setDetailsCollapsed} />
               ) : null)}

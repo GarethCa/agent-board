@@ -1,6 +1,7 @@
 // What a crew card draws (a `crew` item), from what the daemon wrote of its crew and the board's agents as they are
 // now: its rounds, a row for each member of its prefab, its last hand-off, and where it stopped with what the user can
 // do there. Nothing here changes a crew: each action names a call the card's node makes for the user.
+import type { FedCrew } from './queue-card';
 import {
   needsYouKind,
   type Agent,
@@ -23,6 +24,13 @@ export const crewCardData = (data: Record<string, unknown>): CrewCardData => dat
 
 /** Whether `item` is the card of a crew still running: one the daemon keeps on the board until its crew stops. */
 export const cardOfRunningCrew = (item: Pick<BoardItem, 'kind' | 'data'>) => item.kind === 'crew' && crewCardData(item.data).crew.stopped === null;
+
+/** The running crews among `items` that a queue feeds, each with the harness its jobs go to. */
+export const fedCrewsOf = (items: readonly Pick<BoardItem, 'kind' | 'data'>[]): FedCrew[] =>
+  items.filter(cardOfRunningCrew).flatMap((item) => {
+    const feeds = crewCardData(item.data).crew.feeds;
+    return feeds?.queue == null || feeds.queueHarness === undefined ? [] : [{ queueId: feeds.queue, harness: feeds.queueHarness }];
+  });
 
 /**
  * The card's look: a crew at work, ready to merge, waiting on the user, stopped at its round limit (the user's to choose

@@ -3,8 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSyn
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { RPC_ERROR, zoneSnapshot } from '../src/protocol.ts';
-import { connectTestClient, startTestDaemon, tempDataDir } from './helpers.ts';
+import { RPC_ERROR, zoneSnapshot, type ZoneSnapshot } from '../src/protocol.ts';
+import { accountsOf, connectTestClient, startTestDaemon, tempDataDir } from './helpers.ts';
 
 /** A fresh git repo named `name` with an `apps/web` folder, removed when the test ends. */
 function tempRepo(name = 'monorepo'): string {
@@ -331,6 +331,80 @@ describe('zones over the socket', () => {
     await expect(client.call('zone.restore', { id, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo })).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
     });
+  });
+
+  it('is on the first account of each CLI until it is put on another, and back on it when told', async () => {
+    const dataDir = tempDataDir();
+    const client = await connectTestClient(await startTestDaemon({ dataDir }));
+    const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
+    expect(zone).toMatchObject({ claudeAccount: 'claude', codexAccount: 'codex' });
+
+    const work = accountsOf(dataDir).add({ harness: 'claude', name: 'Work', folder: '/accounts/work' });
+    expect(await client.call('zone.configure', { id: zone.id, claudeAccount: work.id })).toEqual({ ...zone, claudeAccount: work.id });
+    expect(await client.call('zone.list')).toEqual([{ ...zone, claudeAccount: work.id }]);
+    expect(await client.call('zone.configure', { id: zone.id, claudeAccount: 'claude' })).toEqual(zone);
+  });
+
+  it("refuses an account of the other CLI, an unknown one and a removed one, and changes nothing", async () => {
+    const dataDir = tempDataDir();
+    const client = await connectTestClient(await startTestDaemon({ dataDir }));
+    const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
+    const accounts = accountsOf(dataDir);
+    const claude = accounts.add({ harness: 'claude', name: 'Work', folder: '/accounts/work' });
+    const gone = accounts.add({ harness: 'codex', name: 'Old', folder: '/accounts/old' });
+    accounts.remove(gone.id);
+
+    for (const [settings, why] of [
+      [{ codexAccount: claude.id }, /Work is a Claude account, not a Codex one/],
+      [{ claudeAccount: 'codex' }, /Codex is a Codex account, not a Claude one/],
+      [{ claudeAccount: 'nope' }, /no account nope/],
+      [{ codexAccount: gone.id }, /Old has been removed/],
+      [{ claudeAccount: claude.id, codexAccount: 'nope' }, /no account nope/],
+    ] as const) {
+      await expect(client.call('zone.configure', { id: zone.id, boardMcp: false, ...settings })).rejects.toMatchObject({
+        code: RPC_ERROR.invalidParams,
+        message: expect.stringMatching(why),
+      });
+    }
+    expect(await client.call('zone.list')).toEqual([zone]);
+  });
+
+  it('starts new zones on the accounts marked for new projects, and leaves the others where they are', async () => {
+    const dataDir = tempDataDir();
+    const client = await connectTestClient(await startTestDaemon({ dataDir }));
+    const before = await client.call('zone.addUnbound', { name: 'Before', ...at });
+    const accounts = accountsOf(dataDir);
+    const work = accounts.add({ harness: 'claude', name: 'Work', folder: '/accounts/work', newProjects: true });
+
+    expect(await client.call('zone.addUnbound', { name: 'Ideas', ...at })).toMatchObject({ claudeAccount: work.id, codexAccount: 'codex' });
+    expect(await client.call('zone.add', { path: tempRepo(), ...at })).toMatchObject({ claudeAccount: work.id, codexAccount: 'codex' });
+    expect((await client.call('zone.list'))[0]).toEqual(before);
+
+    accounts.remove(work.id);
+    expect(await client.call('zone.addUnbound', { name: 'After', ...at })).toMatchObject({ claudeAccount: 'claude' });
+  });
+
+  it('brings both accounts of a deleted zone back, whichever new projects start on, and one removed since', async () => {
+    const dataDir = tempDataDir();
+    const client = await connectTestClient(await startTestDaemon({ dataDir }));
+    const accounts = accountsOf(dataDir);
+    const claude = accounts.add({ harness: 'claude', name: 'Work', folder: '/accounts/work' });
+    const codex = accounts.add({ harness: 'codex', name: 'Work', folder: '/accounts/codex' });
+    const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
+    const kept = await client.call('zone.configure', { id: zone.id, claudeAccount: claude.id, codexAccount: codex.id });
+    const plain = await client.call('zone.addUnbound', { name: 'Plain', ...at });
+    accounts.add({ harness: 'claude', name: 'New', folder: '/accounts/new', newProjects: true });
+    accounts.remove(codex.id);
+
+    await client.call('zone.dissolve', { id: kept.id });
+    await client.call('zone.dissolve', { id: plain.id });
+    // The removed account is not swapped for another: its agents' starts say it has gone.
+    expect(await client.call('zone.restore', zoneSnapshot(kept))).toMatchObject({ claudeAccount: claude.id, codexAccount: codex.id });
+    // A snapshot from before zones had accounts is of a zone on the first ones.
+    const older: ZoneSnapshot = { ...zoneSnapshot(plain), claudeAccount: undefined, codexAccount: undefined };
+    expect(await client.call('zone.restore', older)).toMatchObject({ claudeAccount: 'claude', codexAccount: 'codex' });
+    await client.call('zone.dissolve', { id: plain.id });
+    await expect(client.call('zone.restore', { ...older, claudeAccount: codex.id })).rejects.toThrow(/not a Claude one/);
   });
 
   it('restores a deleted repo zone bound to its repo, and unbound if the repo has gone', async () => {

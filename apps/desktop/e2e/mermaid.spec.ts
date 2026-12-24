@@ -40,7 +40,7 @@ test('pasting a Mermaid class diagram draws its classes and relations laid out, 
     await expect(shapes).toHaveCount(3);
     await expect(window.locator('.react-flow__edge-path.connector-line')).toHaveCount(2);
     // What it left out, it says.
-    await expect(window.getByText('Drew the diagram without one line it can\'t draw: note for Order "kept"')).toBeVisible();
+    await expect(window.getByText('Drew the diagram without one part it can\'t draw: note for Order "kept"')).toBeVisible();
     await expect.poll(async () => (await stored(dataDir)).items.length).toBe(3);
     const { items, connectors } = await stored(dataDir);
     const byText = (text: string) => items.find((item) => item.data.text === text)!;

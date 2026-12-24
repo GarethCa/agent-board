@@ -3,6 +3,7 @@ import { open, stat } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate as yieldToEvents } from 'node:timers/promises';
 import { keyedQueue } from './keyed-queue.ts';
+import { makePrivateFile } from './private-files.ts';
 import type { ChatEntry, ChatSearchHit, ChatSearchResult, ChatSearchSession, Harness } from './protocol.ts';
 import { createTranscriptParser } from './transcript-adapters.ts';
 
@@ -343,6 +344,7 @@ export function createChatIndex({ path, log, maxSessionBytes = MAX_SESSION_BYTES
 /** Opens the index, made afresh if it is missing, can't be read, or was written by another version of this. */
 function openDatabase(path: string, log: (message: string) => void): DatabaseSync {
   const make = () => {
+    if (path !== ':memory:') makePrivateFile(path);
     const db = new DatabaseSync(path);
     const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
     const empty = db.prepare("SELECT count(*) AS count FROM sqlite_master").get() as { count: number };

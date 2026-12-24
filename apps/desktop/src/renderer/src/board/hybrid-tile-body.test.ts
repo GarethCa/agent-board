@@ -259,6 +259,14 @@ describe('the parts Settings turns back on', () => {
   });
 });
 
+describe('a tile whose worktree was cleaned up', () => {
+  it('says so, and no other tile does', () => {
+    const done = { ...idle, state: 'done', endedAt: AT } as Agent;
+    expect(render({ ...done, cleanedUp: { at: AT } })).toMatch(/data-testid="tile-cleaned-up"[^>]*>worktree cleaned up</);
+    expect(render(done)).not.toContain('tile-cleaned-up');
+  });
+});
+
 describe('the card of its last message', () => {
   it('has the message, with the time its turn ended, while the body says what it does', () => {
     expect(lastMessageCard({ ...idle, finishedAt: AT })).toEqual({ text: idle.lastMessage, label: expect.stringMatching(/^Last message · \d/) });

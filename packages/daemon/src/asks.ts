@@ -49,7 +49,7 @@ import { oneLine } from './terminal-input.ts';
 import { cutText } from './text-words.ts';
 import { lineDiff } from './text-diff.ts';
 import { flagLeadOf } from './huddles.ts';
-import { isInside, realPath, whyNotWritable, writeWhole } from './user-files.ts';
+import { isInside, realPath, whyNotWritable, withPlainFile, writeWhole } from './user-files.ts';
 import type { AgentHost } from './agent-types.ts';
 
 type AskMethods = Pick<DaemonMethods, 'board.ask' | 'board.presentPlan' | 'ask.answer' | 'ask.send' | 'ask.toCard' | 'plan.list' | 'plan.decide' | 'plan.edit'>;
@@ -249,7 +249,7 @@ function planBody(body: string): string {
  */
 function whyChanged(path: string, body: string): string | undefined {
   try {
-    if (readFileSync(path, 'utf8') === body) return undefined;
+    if (withPlainFile(path, (file) => readFileSync(file, 'utf8')) === body) return undefined;
   } catch (error) {
     return `can't read the file: ${(error as Error).message}`;
   }

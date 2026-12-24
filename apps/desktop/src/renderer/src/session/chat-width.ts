@@ -1,6 +1,6 @@
-// How wide a chat's words run, kept for each look: picked on a slider from Narrow (about 60 characters a line) to Full
-// (the whole pane), in a chat's View menu or in Settings › Agents › Chat beside the look, and heard by every window.
-// A look never set takes the one width set, when exactly one look has one; otherwise its own default.
+// How wide a chat's words run, kept for each look twice: on the board, and in full screen. Each is picked on a slider from
+// Narrow (about 60 characters a line) to Full (the whole pane), in a chat's View menu or in Settings › Agents › Chat
+// beside the look, and heard by every window. `chatWidthFor` says which width a chat takes.
 
 import { useSyncExternalStore, type CSSProperties } from 'react';
 import { storedValue } from '../stored-value';
@@ -28,8 +28,21 @@ export const LOOK_WIDTHS: Record<ChatStyle, number> = {
   column: 720,
 };
 
-/** The widths set, by look: a look missing has never had one set. */
-export type ChatWidths = Partial<Record<ChatStyle, number>>;
+/**
+ * Where a chat is, for its width: on the board (a tile opened in place, the Captain's panel), or in full screen (an
+ * agent's pop-up, or a window of its own).
+ */
+export const WIDTH_PLACES = ['board', 'fullScreen'] as const;
+export type WidthPlace = (typeof WIDTH_PLACES)[number];
+
+/** What each place's slider is called. */
+export const WIDTH_PLACE_LABELS: Record<WidthPlace, string> = { board: 'Width on the board', fullScreen: 'Width in full screen' };
+
+/** A look's widths set, by place: a place missing has never had one set. */
+type PlaceWidths = Partial<Record<WidthPlace, number>>;
+
+/** The widths set, by look: a look missing has never had one set, in either place. */
+export type ChatWidths = Partial<Record<ChatStyle, PlaceWidths>>;
 
 const stored = storedValue('agent-board.chat-width');
 
@@ -41,7 +54,17 @@ function onNotch(width: number): number {
 /** How Full is kept, so a change to the widest width or the step leaves it Full. */
 const KEPT_FULL = 'full';
 
-/** The widths a stored value keeps, each on its notch short of Full, and Full as `full`; what isn't a look's width is dropped. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** One kept width, on its notch short of Full, and Full as `full`; undefined for what isn't a width. */
+function readWidth(kept: unknown): number | undefined {
+  if (kept === KEPT_FULL) return CHAT_WIDTH_FULL;
+  return typeof kept === 'number' && Number.isFinite(kept) ? Math.min(CHAT_WIDTH_WIDEST, onNotch(kept)) : undefined;
+}
+
+/** The widths a stored value keeps. A look with one width, as earlier versions kept it, has it set in both places; what isn't a look's width is dropped. */
 export function chatWidthsOf(value: string | undefined): ChatWidths {
   if (value === undefined) return {};
   let read: unknown;
@@ -50,36 +73,40 @@ export function chatWidthsOf(value: string | undefined): ChatWidths {
   } catch {
     return {};
   }
-  if (typeof read !== 'object' || read === null || Array.isArray(read)) return {};
+  if (!isRecord(read)) return {};
   const widths: ChatWidths = {};
   for (const look of CHAT_STYLES) {
-    const width = (read as Record<string, unknown>)[look];
-    if (width === KEPT_FULL) widths[look] = CHAT_WIDTH_FULL;
-    else if (typeof width === 'number' && Number.isFinite(width)) widths[look] = Math.min(CHAT_WIDTH_WIDEST, onNotch(width));
+    const kept = read[look];
+    const set: PlaceWidths = {};
+    for (const place of WIDTH_PLACES) {
+      const width = readWidth(isRecord(kept) ? kept[place] : kept);
+      if (width !== undefined) set[place] = width;
+    }
+    if (Object.keys(set).length > 0) widths[look] = set;
   }
   return widths;
 }
 
 /** What is stored for the widths: nothing while no look has one. */
 export function storedChatWidths(widths: ChatWidths): string | undefined {
-  const entries = Object.entries(widths).map(([look, width]) => [look, width >= CHAT_WIDTH_FULL ? KEPT_FULL : width]);
-  return entries.length === 0 ? undefined : JSON.stringify(Object.fromEntries(entries));
+  if (Object.keys(widths).length === 0) return undefined;
+  return JSON.stringify(widths, (_key, value: unknown) => (typeof value === 'number' && value >= CHAT_WIDTH_FULL ? KEPT_FULL : value));
+}
+
+/** A look's width for a place: the place's own, else the other place's, which it follows until it is set too. */
+function placeWidth(set: PlaceWidths, place: WidthPlace): number | undefined {
+  return set[place] ?? set[place === 'board' ? 'fullScreen' : 'board'];
 }
 
 /**
- * The width a look is drawn at: its own once set; else, when exactly one look has a width set, that one; else none,
- * and the look keeps its own default.
+ * The width a look is drawn at in a place: the look's own, once set in either place; else, when exactly one look has
+ * been set, that look's; else none, and the look keeps its own default.
  */
-export function chatWidthFor(look: ChatStyle, widths: ChatWidths): number | undefined {
+export function chatWidthFor(look: ChatStyle, place: WidthPlace, widths: ChatWidths): number | undefined {
   const own = widths[look];
-  if (own !== undefined) return own;
-  const set = Object.values(widths);
-  return set.length === 1 ? set[0] : undefined;
-}
-
-/** Where the slider sits for a look: the width it is drawn at, its default included. */
-export function shownChatWidth(look: ChatStyle, widths: ChatWidths): number {
-  return chatWidthFor(look, widths) ?? LOOK_WIDTHS[look];
+  if (own !== undefined) return placeWidth(own, place);
+  const [only, ...others] = Object.values(widths);
+  return only !== undefined && others.length === 0 ? placeWidth(only, place) : undefined;
 }
 
 /** A width in words, for beside the slider and for a screen reader. */
@@ -96,22 +123,23 @@ export function chatWidthStyle(width: number | undefined): CSSProperties | undef
   return { '--chat-width': value } as CSSProperties;
 }
 
-/** Sets how wide a look's words run, in every window. */
-export function setChatWidth(look: ChatStyle, width: number): void {
-  stored.set(storedChatWidths({ ...chatWidthsOf(stored.get()), [look]: onNotch(width) }));
+/** Sets how wide a look's words run in a place, in every window. */
+export function setChatWidth(look: ChatStyle, place: WidthPlace, width: number): void {
+  const widths = chatWidthsOf(stored.get());
+  stored.set(storedChatWidths({ ...widths, [look]: { ...widths[look], [place]: onNotch(width) } }));
 }
 
-/** A width a menu's slider shows while it is dragged: drawn in this window, and kept only once the drag is let go. */
-let preview: { look: ChatStyle; width: number } | undefined;
+/** A width a slider shows while it is dragged: drawn in this window, in its place alone, and kept only once the drag is let go. */
+let preview: { look: ChatStyle; place: WidthPlace; width: number } | undefined;
 const previewListeners = new Set<() => void>();
 
 function previewChanged(): void {
   for (const listener of previewListeners) listener();
 }
 
-/** Shows a width as a menu's slider is dragged, without keeping it. */
-export function previewChatWidth(look: ChatStyle, width: number): void {
-  preview = { look, width: onNotch(width) };
+/** Shows a width as a slider is dragged, without keeping it. */
+export function previewChatWidth(look: ChatStyle, place: WidthPlace, width: number): void {
+  preview = { look, place, width: onNotch(width) };
   previewChanged();
 }
 
@@ -122,15 +150,28 @@ export function endChatWidthPreview(): void {
   previewChanged();
 }
 
-/** The widths set, with the one a menu's slider previews over them. */
-export function chatWidthsShown(kept: string | undefined): ChatWidths {
-  const widths = chatWidthsOf(kept);
-  return preview === undefined ? widths : { ...widths, [preview.look]: preview.width };
+/** Keeps what is previewed, as its drag is let go, and ends the preview. A drag put back where it began sets nothing. */
+export function keepChatWidthPreview(): void {
+  if (preview === undefined) return;
+  const { look, place, width } = preview;
+  preview = undefined;
+  if (width !== shownChatWidth(look, place, stored.get())) setChatWidth(look, place, width);
+  previewChanged();
 }
 
-/** The width a chat is drawn at: none on the rail, which keeps its own, else its look's. */
-export function drawnChatWidth(look: ChatStyle, widths: ChatWidths, rail: boolean): number | undefined {
-  return rail ? undefined : chatWidthFor(look, widths);
+/**
+ * The width a chat is drawn at: the one previewed for its look and place, else what is kept for them. A place that
+ * follows the one previewed moves only once it is kept. None on the rail, which keeps its own.
+ */
+export function drawnChatWidth(look: ChatStyle, place: WidthPlace, kept: string | undefined, rail = false): number | undefined {
+  if (rail) return undefined;
+  if (preview?.look === look && preview.place === place) return preview.width;
+  return chatWidthFor(look, place, chatWidthsOf(kept));
+}
+
+/** Where the slider sits for a look in a place: the width it is drawn at, its default included. */
+export function shownChatWidth(look: ChatStyle, place: WidthPlace, kept: string | undefined): number {
+  return drawnChatWidth(look, place, kept) ?? LOOK_WIDTHS[look];
 }
 
 function subscribe(listener: () => void): () => void {
@@ -142,10 +183,12 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-const snapshot = () => `${stored.get() ?? ''}|${preview === undefined ? '' : `${preview.look}:${preview.width}`}`;
+/** The width a chat is drawn at, kept current as one is picked here or in another window, and as a slider previews one. */
+export function useDrawnChatWidth(look: ChatStyle, place: WidthPlace, rail: boolean): number | undefined {
+  return useSyncExternalStore(subscribe, () => drawnChatWidth(look, place, stored.get(), rail), () => undefined);
+}
 
-/** The widths set, kept current as one is picked here or in another window, and as a menu's slider previews one. */
-export function useChatWidths(): ChatWidths {
-  useSyncExternalStore(subscribe, snapshot, () => '');
-  return chatWidthsShown(stored.get());
+/** Where the slider sits for a look in a place, kept current the same way. */
+export function useShownChatWidth(look: ChatStyle, place: WidthPlace): number {
+  return useSyncExternalStore(subscribe, () => shownChatWidth(look, place, stored.get()), () => LOOK_WIDTHS[look]);
 }

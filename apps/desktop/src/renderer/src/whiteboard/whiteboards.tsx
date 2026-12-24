@@ -1,4 +1,4 @@
-import { createContext, useContext, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from 'react';
 import { FolderOpen, Presentation } from 'lucide-react';
 import type { Agent, Whiteboard } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
@@ -63,6 +63,34 @@ export function WhiteboardChip({ list, open, foldRank, compact = false }: { list
   );
 }
 
+/** Makes a whiteboard, a tab of `huddle` or in none, and answers its id; undefined once it has said why it could not. */
+function useMakeWhiteboard(): (huddle: string | undefined) => Promise<string | undefined> {
+  const store = useContext(WhiteboardStoreContext);
+  const toast = useToast();
+  return useCallback(
+    async (huddle) => {
+      try {
+        const { id, sectionError } = await makeWhiteboard(window.agentBoard.whiteboards, huddle, store.all().values());
+        if (sectionError !== undefined) toast.show({ tone: 'error', message: `Made the whiteboard, but could not add its first section: ${errorMessage(sectionError)}` });
+        return id;
+      } catch (error) {
+        toast.show({ tone: 'error', message: `Could not make a whiteboard: ${errorMessage(error)}` });
+        return undefined;
+      }
+    },
+    [store, toast],
+  );
+}
+
+/** Makes a whiteboard for the board, in no huddle. */
+export function useNewWhiteboard(): () => Promise<string | undefined> {
+  const store = useContext(WhiteboardStoreContext);
+  // Kept read, so a new one's title is not another's, without drawing the board again as they change.
+  useEffect(() => store.subscribe(() => {}), [store]);
+  const make = useMakeWhiteboard();
+  return useCallback(() => make(undefined), [make]);
+}
+
 /** What a huddle's + offers for whiteboards, `open` going to the tab of the one made or brought in. */
 export interface WhiteboardAdds {
   create(): void;
@@ -74,20 +102,13 @@ export function useWhiteboardAdds(huddle: string | undefined, agents: readonly A
   const store = useContext(WhiteboardStoreContext);
   const all = useSyncExternalStore(store.subscribe, store.all, store.all);
   const toast = useToast();
+  const make = useMakeWhiteboard();
   if (huddle === undefined) return undefined;
-  const api = () => window.agentBoard.whiteboards;
-  const then = (action: string, done: Promise<string>) =>
-    void done.then(
-      (id) => open(whiteboardTab(id)),
-      (error: unknown) => toast.show({ tone: 'error', message: `Could not ${action}: ${errorMessage(error)}` }),
-    );
-  const create = () =>
-    then(
-      'make a whiteboard',
-      makeWhiteboard(api(), huddle, all.values()).then(({ id, sectionError }) => {
-        if (sectionError !== undefined) toast.show({ tone: 'error', message: `Made the whiteboard, but could not add its first section: ${errorMessage(sectionError)}` });
-        return id;
-      }),
+  const create = () => void make(huddle).then((id) => id !== undefined && open(whiteboardTab(id)));
+  const bringIn = (id: string) =>
+    void window.agentBoard.whiteboards.place({ id, huddle }).then(
+      () => open(whiteboardTab(id)),
+      (error: unknown) => toast.show({ tone: 'error', message: `Could not open the whiteboard: ${errorMessage(error)}` }),
     );
   const others = othersToOpen(all.values(), huddle, agents);
   return {
@@ -104,7 +125,7 @@ export function useWhiteboardAdds(huddle: string | undefined, agents: readonly A
               entries: others.map(({ id, title, from }) => ({
                 label: title,
                 hint: from === undefined ? undefined : `Moves here from ${from}`,
-                onSelect: () => then('open the whiteboard', api().place({ id, huddle }).then(() => id)),
+                onSelect: () => bringIn(id),
               })),
             },
           ]),

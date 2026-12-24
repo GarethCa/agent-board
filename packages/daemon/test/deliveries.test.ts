@@ -107,6 +107,8 @@ function setup(
   const fresh: { starting: boolean; answer: () => Promise<RunStart> } = { starting: false, answer: async () => ({ started: true }) };
   /** What was handed back, never typed: `sessionId what: text (reason)`, and ` from <sender>` for an agent's. */
   const undelivered: string[] = [];
+  /** The agents a message typed before a restart was found taken up by. */
+  const takenBefore: string[] = [];
   /** What the user was told of messages given up on at a prompt, and of them going: `notSent`'s arguments. */
   const notSent: unknown[][] = [];
   const byId = new Map(rows.map((each) => [each.session_id, each]));
@@ -169,6 +171,7 @@ function setup(
     announce: (sessionId) => void announced.push({ sessionId, handingOff: deliveries.isHandingOff(sessionId) }),
     undelivered: (sessionId, what, text, reason, from) =>
       void undelivered.push(`${sessionId} ${what}: ${text} (${reason})${from === undefined ? '' : ` from ${from}`}`),
+    takenBefore: (sessionId) => void takenBefore.push(sessionId),
     notSent: (...args) => void notSent.push(args),
     promptsFromNow() {
       const mark = transcript.length;
@@ -208,7 +211,7 @@ function setup(
     database.closed = true;
   };
 
-  return { deliveries, writes, wakes, waking, freshStarts, fresh, announced, undelivered, notSent, prompt, shown, ready, failing, held, database, transcript, clock, advance, land, closeDaemon };
+  return { deliveries, writes, wakes, waking, freshStarts, fresh, announced, undelivered, takenBefore, notSent, prompt, shown, ready, failing, held, database, transcript, clock, advance, land, closeDaemon };
 }
 
 describe('a long message at a Claude prompt', () => {
@@ -1579,6 +1582,7 @@ describe('messages waiting for a turn to end', () => {
       ['a', '\r'],
     ]);
     expect(store.all()).toEqual([]);
+    expect(again.takenBefore).toEqual(['a']);
   });
 
   it('types again, once, one typed as the daemon was killed mid-send that its transcript shows never taken up', async () => {

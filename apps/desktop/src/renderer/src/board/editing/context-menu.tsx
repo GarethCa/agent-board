@@ -3,6 +3,7 @@ import type { BoardItemKind } from '@agent-board/daemon/protocol';
 import { covers } from '../../board-colors';
 import {
   AlarmClock,
+  Presentation,
   SquareCheckBig,
   Ticket,
   AlignCenterVertical,
@@ -78,6 +79,8 @@ export interface ContextActions {
   addQueue(): void;
   /** A new to-do list of the user's where the menu was opened, its add field focused. */
   addTodo(): void;
+  /** A new whiteboard where the menu was opened. */
+  addWhiteboard(): void;
   /** Opens the prompt box of a crew from the prefab named. */
   startCrew(prefab: string): void;
   /** Opens the crew library. */
@@ -194,6 +197,7 @@ export function boardEntries(actions: ContextActions): MenuEntry[] {
     { label: 'Add a clock', icon: <AlarmClock />, hint: 'A schedule that messages an agent, or starts one', onSelect: actions.addClock },
     { label: 'Add a queue', icon: <Ticket />, shortcut: keyText('make.queue'), hint: 'Jobs in order, for agents to take one at a time', onSelect: actions.addQueue },
     { label: 'Add a to-do list', icon: <SquareCheckBig />, hint: 'Things for you to do; agents add them with remind', onSelect: actions.addTodo },
+    { label: 'New whiteboard', icon: <Presentation />, shortcut: keyText('make.whiteboard'), hint: 'A sheet you and your agents draw on', onSelect: actions.addWhiteboard },
     crewMenu(currentPrefabs(), (prefab) => (prefab === null ? actions.crewLibrary() : actions.startCrew(prefab))),
     { label: 'Select all', icon: <SquareDashedMousePointer />, shortcut: keyText('edit.selectAll'), onSelect: actions.selectAll },
     { label: actions.grid ? 'Stop snapping to the grid' : 'Snap to the grid', icon: <Grid3x3 />, onSelect: actions.toggleGrid },

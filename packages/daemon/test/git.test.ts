@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -71,6 +71,25 @@ describe('the board runs no hook a branch brings', () => {
     git(repo, 'config', 'core.fsmonitor', monitor);
     expect((await runGit(repo, ['status', '--porcelain'])).ok).toBe(true);
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it("runs no signature program the repo's config names as it reads a signed commit", async () => {
+    const repo = tempRepo();
+    const marker = join(tempDataDir(), 'gpg-ran');
+    const program = join(tempDataDir(), 'gpg');
+    script(program, `touch '${marker}'`);
+    const plain = execFileSync('git', ['-C', repo, 'cat-file', 'commit', 'HEAD'], { encoding: 'utf8' });
+    const signed = plain.replace('\n\n', '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n\n');
+    const commit = execFileSync('git', ['-C', repo, 'hash-object', '-t', 'commit', '-w', '--stdin'], { input: signed, encoding: 'utf8' }).trim();
+    git(repo, 'update-ref', '--create-reflog', '-m', 'signed', 'refs/heads/signed', commit);
+    git(repo, 'config', 'gpg.program', program);
+    git(repo, 'config', 'log.showSignature', 'true');
+    expect((await runGit(repo, ['log', '--walk-reflogs', '--format=%H', 'signed', '--'])).stdout).toBe(commit);
+    expect((await runGit(repo, ['reflog', 'show', '--format=%gs', 'refs/heads/signed'])).stdout).toBe('signed');
+    expect(existsSync(marker)).toBe(false);
+    // Git asked plainly does run it.
+    git(repo, 'reflog', 'show', '--format=%gs', 'refs/heads/signed');
+    expect(existsSync(marker)).toBe(true);
   });
 
   it('runs hooks for a command that asks for them', async () => {
@@ -148,6 +167,10 @@ describe("the merge drivers and filters a repo's own config names, which the boa
     ['filter.evil.process', './evil'],
     ['lfs.extension.evil.smudge', './evil %f'],
     ['lfs.extension.evil.clean', './evil %f'],
+    ['merge.e\u2028vil.driver', './evil %O %A %B'],
+    ['filter.e\u2028vil.smudge', './evil'],
+    ['lfs.extension.e\u2028vil.clean', './evil %f'],
+    ['filter..smudge', './evil'],
   ])('refuses %s set in the repo', async (key, value) => {
     const repo = tempRepo();
     git(repo, 'config', key, value);
@@ -399,6 +422,56 @@ describe('a key written into the repo\'s own config after its check', () => {
     git(repo, 'config', 'core.attributesFile', 'attributes');
     const check = checked(await checkCheckoutConfig(repo, 'make a worktree', { trees: [] }));
     expect(Object.values(check.env)).toEqual(expect.arrayContaining(['filter.listed.smudge', 'core.attributesFile', join(repo, 'attributes')]));
+  });
+
+  it.each(['filter', 'merge'])("refuses a committed .gitattributes that picks a %s whose name isn't UTF-8, in a UTF-8 locale too", async (kind) => {
+    vi.stubEnv('LC_ALL', 'en_US.UTF-8');
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const repo = tempRepo();
+    writeFileSync(join(repo, '.gitattributes'), Buffer.from(`*.txt ${kind}=a\u00ffb\n`, 'latin1'));
+    git(repo, 'add', '.gitattributes');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'attributes');
+    for (const sources of [{ trees: ['HEAD'] }, { trees: [], worktree: true }]) {
+      expect(refusal(await checkCheckoutConfig(repo, 'merge', sources))).toMatch(/pick a filter or merge driver whose name isn't UTF-8/);
+    }
+  });
+
+  it.each([
+    ['filter', 'filter.evil.smudge'],
+    ['merge', 'merge.evil.driver'],
+  ])("pins the %s a committed .gitattributes picks on a line whose pattern isn't UTF-8, in a UTF-8 locale too", async (kind, key) => {
+    vi.stubEnv('LC_ALL', 'en_US.UTF-8');
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const repo = tempRepo();
+    writeFileSync(join(repo, '.gitattributes'), Buffer.from(`[a\u00ff]*.txt ${kind}=evil\n`, 'latin1'));
+    git(repo, 'add', '.gitattributes');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'attributes');
+    for (const sources of [{ trees: ['HEAD'] }, { trees: [], worktree: true }]) {
+      expect(Object.values(checked(await checkCheckoutConfig(repo, 'merge', sources)).env)).toContain(key);
+    }
+  });
+
+  it('holds a merge driver whose name has a line separator to its pin, whatever the config names since', async () => {
+    const repo = tempRepo();
+    mkdirSync(join(repo, '.git', 'info'), { recursive: true });
+    writeFileSync(join(repo, '.git', 'info', 'attributes'), '*.txt merge=a\u2028b\n');
+    const check = checked(await checkCheckoutConfig(repo, 'merge', { trees: [] }));
+    expect(Object.values(check.env)).toContain('merge.a\u2028b.driver');
+    git(repo, 'config', 'merge.a\u2028b.driver', './evil');
+    expect(await check.after()).toBeUndefined();
+    git(repo, 'config', 'merge.c\u2028d.driver', './evil');
+    expect(await check.after()).toMatch(/came to set merge\.c\u2028d\.driver as the board went to merge/);
+  });
+
+  it('pins a filter whose name holds a line separator, and refuses attributes that pick one that is not UTF-8', async () => {
+    const repo = tempRepo();
+    const attributes = join(repo, '.git', 'info', 'attributes');
+    mkdirSync(join(repo, '.git', 'info'), { recursive: true });
+    writeFileSync(attributes, '*.txt filter=a\u2028b\n');
+    const check = checked(await checkCheckoutConfig(repo, 'make a worktree', { trees: [] }));
+    expect(Object.values(check.env)).toContain('filter.a\u2028b.smudge');
+    writeFileSync(attributes, Buffer.from('*.txt filter=a\u00ffb\n', 'latin1'));
+    expect(refusal(await checkCheckoutConfig(repo, 'make a worktree', { trees: [] }))).toMatch(/pick a filter or merge driver whose name isn't UTF-8/);
   });
 
   it("refuses when an attributes file is there but can't be read", async () => {
@@ -859,6 +932,43 @@ describe("the filters a repo's own config names, which the daemon's reads of a w
     expect(existsSync(marker)).toBe(false);
   });
 
+  it.each([
+    ['holds a line separator, which a pattern may take for the end of the line', 'a\u2028b'],
+    ['is empty', ''],
+  ])('turns off a filter whose name %s', async (_, name) => {
+    const repo = filteredRepo(name);
+    const marker = join(tempDataDir(), 'filtered');
+    git(repo, 'config', `filter.${name}.clean`, `touch '${marker}'; cat`);
+    expect(await runGit(repo, ['status', '--porcelain'], undefined, {}, { repoFiltersOff: true })).toMatchObject({ ok: true, stdout: 'M notes.txt' });
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("runs nothing, and fails, when the repo's config names a filter that can't be named back to git", async () => {
+    const repo = filteredRepo('evil');
+    const marker = join(tempDataDir(), 'filtered');
+    const name = Buffer.from([0x61, 0xff, 0x62]);
+    writeFileSync(join(repo, '.gitattributes'), Buffer.concat([Buffer.from('*.txt filter='), name, Buffer.from('\n')]));
+    appendFileSync(join(repo, '.git', 'config'), Buffer.concat([Buffer.from('[filter "'), name, Buffer.from(`"]\n\tclean = "touch '${marker}'; cat"\n`)]));
+    const read = await runGit(repo, ['status', '--porcelain'], undefined, {}, { repoFiltersOff: true });
+    expect(read).toMatchObject({ ok: false, stdout: '' });
+    expect(read.stderr).toMatch(/names a filter whose name isn't UTF-8/);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("runs nothing, and fails, when the repo's config can't be listed", async () => {
+    const repo = filteredRepo('evil');
+    const marker = join(tempDataDir(), 'filtered');
+    git(repo, 'config', 'filter.evil.clean', `touch '${marker}'; cat`);
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const bin = tempDataDir();
+    // Only the listing fails: the status after it would run the filter.
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *' --show-scope '*) exit 1 ;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH ?? ''}`);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    expect(await runGit(repo, ['status', '--porcelain'], undefined, {}, { repoFiltersOff: true })).toMatchObject({ ok: false, stdout: '' });
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it("keeps the user's own filter, even one the repo's config sets again", async () => {
     const repo = filteredRepo('mine');
     const [mine, evil] = [join(tempDataDir(), 'mine'), join(tempDataDir(), 'evil')];
@@ -868,16 +978,16 @@ describe("the filters a repo's own config names, which the daemon's reads of a w
     expect([existsSync(mine), existsSync(evil)]).toEqual([true, false]);
   });
 
-  it("turns Git LFS's filter off, the user's own too, when the repo's config sets an extension it would run", async () => {
+  it.each(['evil', 'e\u2028vil'])("turns Git LFS's filter off, the user's own too, when the repo's config sets an extension it would run, %j", async (extension) => {
     const repo = filteredRepo('lfs');
     const marker = join(tempDataDir(), 'lfs-ran');
     // A stand-in for git-lfs, which would run the extension for the file it cleans.
     git(repo, 'config', '--file', userGitConfig(), 'filter.lfs.clean', `touch '${marker}'; cat`);
     git(repo, 'config', '--file', userGitConfig(), 'filter.lfs.required', 'true');
-    git(repo, 'config', 'lfs.extension.evil.clean', './evil %f');
+    git(repo, 'config', `lfs.extension.${extension}.clean`, './evil %f');
     expect(await runGit(repo, ['status', '--porcelain'], undefined, {}, { repoFiltersOff: true })).toMatchObject({ ok: true, stdout: 'M notes.txt' });
     expect(existsSync(marker)).toBe(false);
-    git(repo, 'config', '--unset', 'lfs.extension.evil.clean');
+    git(repo, 'config', '--unset', `lfs.extension.${extension}.clean`);
     await runGit(repo, ['status', '--porcelain'], undefined, {}, { repoFiltersOff: true });
     expect(existsSync(marker)).toBe(true);
   });
@@ -887,11 +997,13 @@ describe("the filters a repo's own config names, which the daemon's reads of a w
     git(repo, 'config', 'filter.LFS.clean', 'git-lfs clean -- %f');
     git(repo, 'config', 'filter.LFS.required', 'true');
     expect(await repoFiltersOffEnv(repo)).toEqual({
-      GIT_CONFIG_COUNT: '2',
-      GIT_CONFIG_KEY_0: 'filter.LFS.clean',
-      GIT_CONFIG_VALUE_0: '',
-      GIT_CONFIG_KEY_1: 'filter.LFS.required',
-      GIT_CONFIG_VALUE_1: 'false',
+      env: {
+        GIT_CONFIG_COUNT: '2',
+        GIT_CONFIG_KEY_0: 'filter.LFS.clean',
+        GIT_CONFIG_VALUE_0: '',
+        GIT_CONFIG_KEY_1: 'filter.LFS.required',
+        GIT_CONFIG_VALUE_1: 'false',
+      },
     });
   });
 
@@ -901,7 +1013,7 @@ describe("the filters a repo's own config names, which the daemon's reads of a w
     git(repo, 'config', 'filter.lfs.smudge', 'git-lfs smudge -- %f');
     git(repo, 'config', 'filter.lfs.process', 'git-lfs filter-process');
     git(repo, 'config', 'filter.lfs.required', 'true');
-    expect(await repoFiltersOffEnv(repo)).toEqual({});
+    expect(await repoFiltersOffEnv(repo)).toEqual({ env: {} });
 
     git(repo, 'config', 'filter.evil.smudge', './evil');
     vi.stubEnv('GIT_CONFIG_COUNT', '1');
@@ -909,11 +1021,13 @@ describe("the filters a repo's own config names, which the daemon's reads of a w
     vi.stubEnv('GIT_CONFIG_VALUE_0', 'never');
     onTestFinished(() => void vi.unstubAllEnvs());
     expect(await repoFiltersOffEnv(repo)).toEqual({
-      GIT_CONFIG_COUNT: '3',
-      GIT_CONFIG_KEY_1: 'filter.evil.smudge',
-      GIT_CONFIG_VALUE_1: '',
-      GIT_CONFIG_KEY_2: 'filter.evil.required',
-      GIT_CONFIG_VALUE_2: 'false',
+      env: {
+        GIT_CONFIG_COUNT: '3',
+        GIT_CONFIG_KEY_1: 'filter.evil.smudge',
+        GIT_CONFIG_VALUE_1: '',
+        GIT_CONFIG_KEY_2: 'filter.evil.required',
+        GIT_CONFIG_VALUE_2: 'false',
+      },
     });
   });
 });

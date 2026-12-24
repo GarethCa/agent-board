@@ -1,6 +1,7 @@
 // A whiteboard's change as it is worked out, and what it did to each item, field by field: what the history keeps, and
 // what an undo takes back (ADR-0035).
 import { isDeepStrictEqual } from 'node:util';
+import { plainMarkdownLine } from './markdown-line.ts';
 import { BOARD_ERROR, type WhiteboardConnectorData, type WhiteboardItem, type WhiteboardMark, type WhiteboardWho } from './protocol.ts';
 import { RpcMethodError } from './rpc.ts';
 
@@ -95,17 +96,28 @@ export const endsOf = (item: WhiteboardItem) => {
 export const connectorsOn = (items: Items, id: string) => [...items.values()].filter((item) => item.kind === 'connector' && endsOf(item).includes(id));
 export const snapshotOf = (edit: Edit) => edit.before as unknown as WhiteboardItem;
 const MAX_NAME = 40;
+/** How far into an item's words its name is looked for: a note's own limit. */
+const NAMED_WITHIN = 20_000;
 /**
  * What an item is called in a line of the history: the first line of its words, cut short; empty when it has none.
- * A Markdown block goes by its first line, without the marks of a heading. A Mermaid block has no name: its first line
- * only says what kind of diagram it is.
+ * A note and a Markdown block go by the words they show, without the marks each draws as formatting, or by their first
+ * line as written when no line shows any (`2026.`, `---`). Every other kind's words are drawn as written. A Mermaid
+ * block has no name: its first line only says what kind of diagram it is.
  */
 export function itemName({ kind, data }: Pick<WhiteboardItem, 'kind' | 'data'>): string {
   const words = kind === 'section' ? data.title : kind === 'agent' ? data.name : kind === 'connector' ? data.label : kind === 'code' ? data.path : kind === 'markdown' ? data.source : data.text;
   if (typeof words !== 'string') return '';
-  const line = words.split('\n').map((each) => (kind === 'markdown' ? each.replace(/^\s*#+(?=\s|$)/, '') : each).trim()).find((each) => each !== '') ?? '';
-  const letters = [...line];
-  return letters.length > MAX_NAME ? `${letters.slice(0, MAX_NAME - 1).join('')}…` : line;
+  const drawn = kind === 'sticky' || kind === 'markdown';
+  // A line at a time, up to the first with words, and only so far in: a block's source may be megabytes of lines with none.
+  let line = '';
+  let written = '';
+  for (const each of words.slice(0, NAMED_WITHIN).split('\n')) {
+    written ||= each.trim();
+    line = (drawn ? plainMarkdownLine(each, { note: kind === 'sticky' }) : each).trim();
+    if (line !== '') break;
+  }
+  const letters = [...(line || written)];
+  return letters.length > MAX_NAME ? `${letters.slice(0, MAX_NAME - 1).join('')}…` : letters.join('');
 }
 /** Whether a removed item was an image whose picture the history has let go of, to make room for newer ones. */
 export const pictureGone = (edit: Edit) => snapshotOf(edit).kind === 'image' && snapshotOf(edit).data.sha256 === undefined;

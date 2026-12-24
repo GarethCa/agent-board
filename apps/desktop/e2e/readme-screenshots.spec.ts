@@ -1327,7 +1327,7 @@ test('the README screenshots: a flow board that sorts issues and incidents to ag
       const { boards, intake, items } = window.agentBoard;
       const queue = await items.create({ kind: 'queue', zoneId, x: 40, y: 60, width: 360, height: 280, data: { title: 'Bugs', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 } });
       const board = await boards.create({ name: 'Intake', kind: 'flow' });
-      const yourOk = { id: 'ok', kind: 'outcome' as const, name: 'Your OK', outcome: 'hold' as const, config: {} };
+      const yourOk = { id: 'ok', kind: 'outcome' as const, name: 'Your approval', outcome: 'hold' as const, config: {} };
       const drop = { id: 'drop', kind: 'outcome' as const, name: 'Drop', outcome: 'drop' as const, config: {} };
       await intake.save({
         boardId: board.id,

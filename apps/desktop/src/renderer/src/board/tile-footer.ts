@@ -112,12 +112,13 @@ const FOLD_ORDER: TileBadge['kind'][] = ['shells', 'schedule', 'role', 'effort',
 
 /**
  * The order a huddle's Porthole or Shelf band folds when its row is full: the issue first, then its whiteboards (tabs of its
- * pop-up), then the pull request, last as it is what a ready-to-merge huddle is opened for. Its age never folds.
+ * pop-up), then the pull request a ready-to-merge huddle is opened for. Its simulator on the board, an icon, never folds. Any other tile's folds its issue and pull request so
+ * round a review's verdict, which stays; the "+N" gives way last of all (see `foldsPlus`), and its age never does.
  */
 export const GLANCE_FOLD_RANK = { issue: 0, whiteboards: 1, pr: 2 } as const;
 
-/** Where the chips beside the badges fold, after every badge (those rank from 0), the lower first: docs go before the review. */
-export const EXTRA_FOLD_RANK = { docs: 100, whiteboards: 101, plan: 102, review: 103, gate: 104, queued: 105, messages: 106 } as const;
+/** Where the chips beside the badges fold, after every badge (those rank from 0), the lower first: docs go before the review, and the flow that started it nearly last. */
+export const EXTRA_FOLD_RANK = { docs: 100, whiteboards: 101, simulator: 102, plan: 103, review: 104, gate: 105, queued: 106, messages: 107, flow: 108, verdict: 109 } as const;
 
 /** The indexes in `shown` of the badges that can fold, in the order they do. */
 export function foldRanking(shown: TileBadge[]): number[] {
@@ -195,6 +196,31 @@ export function foldCount({ items, available, gap, maxLines, plusShown, plusFrom
   return badges.length;
 }
 
+/**
+ * Whether a review's verdict leaves out what follows its word (its count, or an answer's text): when the row is still too
+ * long with its `folded` badges gone, and the "+N" that holds one of them in its place. So the pull request goes first, then
+ * the count, then a Porthole or Shelf tile's "+N" (see `foldsPlus`).
+ */
+export function foldsDetail(fit: FooterFit, folded: number): boolean {
+  return staysTooLong(fit, folded);
+}
+
+/**
+ * Whether a Porthole or Shelf tile's "+N" gives way to its review's verdict: when the row is still too long without what
+ * follows the verdict's word, `detail` wide. Only past that does the word shorten; the tile's own state and its time never do.
+ */
+export function foldsPlus(fit: FooterFit, folded: number, detail: number): boolean {
+  return staysTooLong({ ...fit, available: fit.available + detail }, folded);
+}
+
+/** Whether the row takes more than its lines with its `folded` badges gone, and the "+N" in their place if one brings it. */
+function staysTooLong({ items, available, gap, maxLines, plusShown, plusFrom = 0 }: FooterFit, folded: number): boolean {
+  const badges = items.filter((item): item is Extract<FooterItem, { kind: 'badge' }> => item.kind === 'badge').sort((a, b) => a.rank - b.rank);
+  const gone = new Set<FooterItem>(badges.slice(0, folded));
+  const plus = plusShown || badges.slice(0, folded).some((badge) => badge.rank >= plusFrom);
+  return linesTaken(items.filter((item) => !gone.has(item) && (item.kind !== 'plus' || plus) && item.kind !== 'hover'), available, gap) > maxLines;
+}
+
 /** A footer to fit: its items as measured, its room and gap, its lines, and when its "+N" shows (see `foldCount`). */
 export type FooterFit = { items: FooterItem[]; available: number; gap: number; maxLines: number; plusShown: boolean; plusFrom?: number };
 
@@ -212,6 +238,9 @@ export function setupText(badge: Extract<TileBadge, { kind: 'setup' }>): string 
  */
 export function footerFold(fit: FooterFit): { hoverHidden: boolean; folded: number } {
   const folded = foldCount(fit);
-  if (folded === 0 || !fit.items.some((item) => item.kind === 'hover')) return { hoverHidden: false, folded };
+  if (!fit.items.some((item) => item.kind === 'hover')) return { hoverHidden: false, folded };
+  // With no badge to fold, a row too long still folds none: its own length says whether the button fits.
+  const { items, available, gap, maxLines, plusShown } = fit;
+  if (folded === 0 && linesTaken(items.filter((item) => item.kind !== 'plus' || plusShown), available, gap) <= maxLines) return { hoverHidden: false, folded };
   return { hoverHidden: true, folded: foldCount({ ...fit, items: fit.items.filter((item) => item.kind !== 'hover') }) };
 }

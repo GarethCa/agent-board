@@ -7,10 +7,12 @@ files:
   - out/**
   - package.json
 # serve-sim's npm package carries no licence file: its Apache-2.0 licence, from its repository, goes in the app's
-# Resources (THIRD_PARTY.md).
+# Resources (THIRD_PARTY.md). Mermaid and what it draws with are built into the app's scripts, so theirs go there too.
 extraResources:
   - from: ../../licenses/serve-sim/LICENSE
     to: licenses/serve-sim/LICENSE
+  - from: ../../licenses/mermaid/LICENSES.txt
+    to: licenses/mermaid/LICENSES.txt
 # Unpacked, so the daemon and Codex's hook forwarder (this executable run as Node), node-pty's spawn-helper, and
 # serve-sim's native addon and helper binaries (the simulator stream host) run from plain files.
 asar: false

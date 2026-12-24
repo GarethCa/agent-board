@@ -847,8 +847,10 @@ export async function spotBesideAgent(call: DaemonCall, sessionId: string, size:
   const tile = placedOf(board).find((each) => each.kind === 'agent' && each.id === sessionId);
   if (tile === undefined) return undefined;
   const zone = board.zones.find((each) => each.id === tile.zoneId);
+  // A huddle's helpers are drawn on its own board, so they take no room here.
+  const helpers = new Set(board.agents.filter((each) => heldByHuddle(each, board.agents)).map((each) => tileSizeKey('agent', each.sessionId)));
   const blocking = placedOf(board)
-    .filter((each) => each.zoneId === tile.zoneId)
+    .filter((each) => each.zoneId === tile.zoneId && !helpers.has(each.key))
     .map(takenBy);
   if (zone === undefined) blocking.push(...zoneRooms(board));
   const region =

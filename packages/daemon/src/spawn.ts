@@ -21,7 +21,7 @@ export interface SpawnDaemonOptions {
 export function spawnDetachedDaemon(options: SpawnDaemonOptions): Promise<void> {
   mkdirSync(dirname(options.logPath), { recursive: true, mode: 0o700 });
   const logStart = fileSize(options.logPath);
-  const log = openSync(options.logPath, 'a');
+  const log = openSync(options.logPath, 'a', 0o600);
   const inheritable = inheritableDescriptors();
   // Only where there is something to cover: Windows has no /dev/null.
   const devNull = inheritable.length > 0 ? openSync('/dev/null', 'r') : undefined;

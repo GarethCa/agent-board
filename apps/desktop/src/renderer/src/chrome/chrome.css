@@ -676,8 +676,11 @@
   font-size: var(--font-size-sm);
 }
 
-/* The Settings… row, last in the panel, under Help and Quick settings: inset and spaced as a section's actions are. */
+/* The Crew library and Settings… rows, last in the panel, under Help and Quick settings: one under the other with their
+   icons in line, inset and spaced as a section's actions are. */
 .board-menu-settings {
+  flex-direction: column;
+  align-items: flex-start;
   margin: 0;
   padding: var(--space-2) var(--space-3-5);
   border-top: 1px solid var(--separator);
@@ -1186,7 +1189,7 @@
 
 /* At most about a third of the bar, and less when the dock needs the room (`useDockScroll` sets --dock-right): the dock keeps
    its minimum, the zones pill keeps its own. With no zones it is just the help button. The zones scroll sideways inside, fading
-   at an edge with more past it (`data-more`, from `useSidewaysScroll`), as a flow board's legend does in the same place. */
+   at an edge with more past it (`data-more`, from `useSidewaysScroll`). */
 .zone-jump {
   max-width: max(var(--size-zones-min), min(32%, var(--size-zones-max), calc(100% - var(--dock-right, 0px) - var(--size-dock-min) - var(--island-inset) - var(--size-dock-gap))));
 }
@@ -1195,7 +1198,7 @@
   min-width: var(--size-zones-min);
 }
 
-:is(.zone-jump-track, .flow-board-legend) {
+.zone-jump-track {
   display: flex;
   flex: 0 1 auto;
   gap: var(--space-0-5);
@@ -1205,24 +1208,24 @@
   scrollbar-width: none;
 }
 
-:is(.zone-jump-track, .flow-board-legend)::-webkit-scrollbar {
+.zone-jump-track::-webkit-scrollbar {
   display: none;
 }
 
-:is(.zone-jump-track, .flow-board-legend) > * {
+.zone-jump-track > * {
   flex: none;
 }
 
 /* A mask reads only its colour's alpha, so the opaque text token stands in for the solid. */
-:is(.zone-jump, .flow-board-foot)[data-more='end'] :is(.zone-jump-track, .flow-board-legend) {
+.zone-jump[data-more='end'] .zone-jump-track {
   mask-image: linear-gradient(to right, var(--text) calc(100% - var(--space-6)), transparent);
 }
 
-:is(.zone-jump, .flow-board-foot)[data-more='start'] :is(.zone-jump-track, .flow-board-legend) {
+.zone-jump[data-more='start'] .zone-jump-track {
   mask-image: linear-gradient(to right, transparent, var(--text) var(--space-6));
 }
 
-:is(.zone-jump, .flow-board-foot)[data-more='both'] :is(.zone-jump-track, .flow-board-legend) {
+.zone-jump[data-more='both'] .zone-jump-track {
   mask-image: linear-gradient(to right, transparent, var(--text) var(--space-6), var(--text) calc(100% - var(--space-6)), transparent);
 }
 

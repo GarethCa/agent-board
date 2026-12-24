@@ -772,6 +772,9 @@ for (const { theme, suffix } of [
       await spawnAgent(window, 'monorepo', 'Pick a database');
       await expect(tile(window)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
 
+      // The count and the minimap follow the setting `listFinishedTurns` made: the shot waits for them.
+      await expect(window.getByTestId('inbox-count')).toHaveAttribute('data-count', '1');
+
       await tile(window).click({ position: { x: 40, y: 70 } });
       await window.keyboard.press('?');
       await expect(window.getByRole('dialog', { name: 'Keyboard' })).toBeVisible();
@@ -886,7 +889,7 @@ for (const { label, theme, design, width, suffix } of [
 
 /**
  * The board menu's Boards section, drawn open in the gallery: the board shown ticked, counts of the agents that need
- * you, a muted board's count grey with its bell off, a paused board, a long name cut short, a flow board with what waits at its Your OK,
+ * you, a muted board's count grey with its bell off, a paused board, a long name cut short, a flow board with what waits at its Your approval,
  * then New board, New flow board and All boards. Then the same searched, with only the board it finds and no grip. Beside them a board's settings sheet with a
  * default repo and folder, each with its ×.
  */
@@ -1018,7 +1021,7 @@ for (const { theme, suffix: themed } of THEMES) {
 /**
  * The Boards home, drawn open in the gallery: a card per board with its map, the board shown ringed, a count of the
  * agents that need you, a muted board's count grey with its bell off, a paused board veiled, an empty board, a flow board with what waits at
- * its Your OK, and the line in the head with how many need you on how many boards. Under Classic in both themes, and under Simplified.
+ * its Your approval, and the line in the head with how many need you on how many boards. Under Classic in both themes, and under Simplified.
  */
 for (const { label, theme, design, suffix } of [
   ...THEMES.map((each) => ({ ...each, label: each.theme, design: 'classic' as const })),
@@ -1091,8 +1094,21 @@ test('the compact window setting: Off by default, then a custom window with its 
     await expect(select).toHaveValue('0');
     await select.selectOption('custom');
     const custom = menu.getByLabel('Custom window, in tokens');
+    // Settings takes a save up as the daemon tells its window, which can be after the daemon holds it: text typed before
+    // then is overwritten with the saved window, and Enter then changes nothing. Listen before saving.
+    await settings.evaluate(() => {
+      const heard = new Promise<void>((resolve) => {
+        const off = globalThis.window.agentBoard.flowEdges.onSettingsChanged((change) => {
+          if (change.settings.compactWindow !== 300_000) return;
+          off();
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
+      });
+      Object.assign(globalThis, { compactWindowHeard: heard });
+    });
     await custom.fill('300000');
     await custom.press('Enter');
+    await settings.evaluate(() => (globalThis as unknown as { compactWindowHeard: Promise<void> }).compactWindowHeard);
     await expect.poll(() => window.evaluate(() => globalThis.window.agentBoard.flowEdges.settings().then((settings) => settings.compactWindow))).toBe(300_000);
     // The range comes from one place: a window outside it is refused and the field goes back.
     await custom.fill('50000');

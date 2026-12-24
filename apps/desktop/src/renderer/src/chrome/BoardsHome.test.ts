@@ -94,10 +94,10 @@ describe('the Boards home’s cards', () => {
 });
 
 describe('the Boards home’s flow boards', () => {
-  it('marks a flow board’s card as one, with how many items wait at its Your OK in place of its agents', () => {
+  it('marks a flow board’s card as one, with how many items wait at its Your approval in place of its agents', () => {
     expect(cards().get('Intake')).toContain('Flow board');
-    expect(cards().get('Intake')).toContain('boards-home-tally">2 at Your OK<');
-    expect(cards().get('Alerts')).toContain('boards-home-tally">Nothing at Your OK<');
+    expect(cards().get('Intake')).toContain('boards-home-tally">2 at Your approval<');
+    expect(cards().get('Alerts')).toContain('boards-home-tally">Nothing at Your approval<');
     expect(cards().get('Live')).not.toContain('Flow board');
   });
 

@@ -2,6 +2,7 @@ import { Choice, Choices, Fieldset, Hint, Segmented, Switch, Tag } from '../ui';
 import { keyText } from '../keys/registry';
 import { PARTS_TO_TURN_ON, tileShowsWith } from '../board/tile-shows';
 import { setViewSetting, useTileShows, useViewSettings } from '../board/view-settings';
+import { READING_WIDTHS } from '../doc/reading-width';
 
 /** Settings › Board › Opening tiles: what a double-click on an agent's or shell's tile opens. */
 export function ClickOpensSetting() {
@@ -154,6 +155,17 @@ export function ChatRunsShowSetting() {
         onChange={(value) => setViewSetting('chatRunsShow', value)}
       />
       <Hint>In an agent&apos;s window and its expanded tile, while the chat shows. On hover, it waits until the pointer is over the chat or its header.</Hint>
+    </Fieldset>
+  );
+}
+
+/** Settings › Board › Agent tiles: how wide a Markdown document's text reads, the same setting as the control in the document's header. */
+export function ReadingWidthSetting() {
+  const { readingWidth } = useViewSettings();
+  return (
+    <Fieldset legend="Document text width">
+      <Segmented aria-label="Document text width" options={READING_WIDTHS} value={readingWidth} onChange={(value) => setViewSetting('readingWidth', value)} />
+      <Hint>A Markdown document&apos;s text in a reading column, or the pane&apos;s full width. The control in a document&apos;s header changes this too.</Hint>
     </Fieldset>
   );
 }

@@ -1,5 +1,5 @@
 import { useBoardCommands } from './commands';
-import { memo, useContext, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, memo, useContext, type CSSProperties, type ReactNode } from 'react';
 import {
   shortIssueId,
   statusLine,
@@ -35,15 +35,20 @@ import { useCharacterStyle } from './characters';
 import { TileCharacter } from './TileCharacter';
 import { PortholeTile } from './PortholeTile';
 import { PullRequestChip } from './PullRequestChip';
+import { ReviewVerdictChip, useTileReview } from './ReviewVerdictChip';
 import { useTileDesign } from './tile-design';
 import { lookShown } from '@agent-board/daemon/character';
 import { poseOfPill } from './tile-pose';
 import { TileRobot } from './CommandFigure';
 import { JobTicket, useHeldJobs } from './items/taken-jobs';
+import { FlowLinksContext, flowWords, useFlowOrigin } from '../flowboard/flow-links';
+import { FlowOriginChip, trailOf } from '../flowboard/FlowLinkChips';
 import { useJobDropOver } from './items/queue-board';
 import { HandoffsContext } from './flow-edges';
 import { PlusChip, type PlusItem } from './PlusChip';
 import { chipOpens } from '../whiteboard/whiteboard-adds';
+import { onBoardLine, SimulatorOnBoardChip } from './items/SimulatorOnBoardChip';
+import { useSimulatorsOnBoard } from './items/simulators-on-board';
 import { useHuddleWhiteboards, WhiteboardChip, WhiteboardStoreContext } from '../whiteboard/whiteboards';
 import { badgeLine, EXTRA_FOLD_RANK, foldRanking, isStarting, setupText, tileFooter } from './tile-footer';
 import { useFooterFold } from './use-footer-fold';
@@ -134,7 +139,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const crewView = useContext(CrewViewContext);
   const chip = from !== undefined && !crewView.framed.has(agent.sessionId);
   const tileActions = useContext(TileActionsContext);
-  const { expand, deleteAgent, openLink, openPullRequest, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered, restartAgent, wakeAgent, rename, openReview, openGate, openPlan, openDoc, openWhiteboard, retryAgentStart, continueOnCredits, readWatches } =
+  const { expand, deleteAgent, openLink, openPullRequest, openReviewPage, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered, restartAgent, wakeAgent, rename, openReview, openGate, openPlan, openDoc, openWhiteboard, showItem, retryAgentStart, continueOnCredits, readWatches } =
     tileActions;
   const commands = useBoardCommands();
   const gate = useGateRun(agent.sessionId);
@@ -150,6 +155,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   // long name's clamp can't cut it off.
   // A huddle's chat named after its issue alone shows the issue's title, its id leading its about line.
   const whiteboardStore = useContext(WhiteboardStoreContext);
+  const simulatorsOut = useSimulatorsOnBoard(agent.sessionId);
   const whiteboards = useHuddleWhiteboards(helpers === undefined ? undefined : agent.sessionId);
   const head = helpers === undefined ? undefined : huddleHead(agent);
   const split = agent.reviewOf === null ? { name: head?.name ?? agent.name } : splitReviewerName(agent.name);
@@ -162,6 +168,8 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const handoffs = useContext(HandoffsContext);
   const shells = windowShells({ kind: 'agent', agent }, tabs ?? []);
   const held = useHeldJobs(agent.sessionId);
+  const origin = useFlowOrigin(agent.sessionId);
+  const { show: showFlow } = useContext(FlowLinksContext);
   // What the tile shows at rest: the quiet tile unless Settings › Board › Agent tiles turns parts back on; the rest is in its hover card.
   const look: TileShows = useTileShows();
   const { shown, overflow } = tileFooter(agent, shells.length, held, look, { issueInAbout: helpers !== undefined });
@@ -235,6 +243,13 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   // The chips beside the badges (its review, plan, docs, gate and what waits for it) fold too, after the badges, the least
   // urgent first: an orchestrator holds many, and none may run past the tile. One list draws each chip and words its line
   // in the "+N" list, so the two can't disagree. Its crew's flags never fold: they are what a lead looks for.
+  // Its review page's verdict shows on the quiet tile too, where it never folds: it is what the page is written for.
+  const written = useTileReview(agent, helpers);
+  const verdict = starting ? undefined : written;
+  const openVerdict = () => verdict !== undefined && openReviewPage(verdict.author, verdict.page);
+  const verdictChip = verdict !== undefined && <ReviewVerdictChip key="verdict" face={verdict.face} open={openVerdict} foldRank={look.chips ? EXTRA_FOLD_RANK.verdict : undefined} detailFolds={!look.chips} />;
+  // Before its first pull request, which it is a review of, else after its badges.
+  const firstPr = look.chips ? shown.findIndex((badge) => badge.kind === 'pr') : -1;
   const extras: { key: string; rank: number; line: string; open?(): void; chip: ReactNode }[] = [];
   if (!starting && latestRound !== undefined) {
     extras.push({
@@ -316,6 +331,28 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       chip: <WhiteboardChip key="whiteboards" list={whiteboards} open={(whiteboard) => openWhiteboard(agent, whiteboard)} foldRank={EXTRA_FOLD_RANK.whiteboards} />,
     });
   }
+  // Its simulator on the board shows on the quiet tile too, where it never folds: the phone has left its pop-up, and this is
+  // the way to it. Short of room its words go, or beside a verdict, whose own words fold, it is its icon alone.
+  const lastOut = simulatorsOut.at(-1);
+  const simulatorChip = !starting && lastOut !== undefined && (
+    <SimulatorOnBoardChip
+      key="simulator"
+      list={simulatorsOut}
+      show={showItem}
+      foldRank={look.chips ? EXTRA_FOLD_RANK.simulator : undefined}
+      compact={!look.chips && verdict !== undefined}
+      wordsFold={!look.chips}
+    />
+  );
+  if (!starting && lastOut !== undefined) {
+    extras.push({
+      key: 'simulator',
+      open: () => showItem(lastOut.itemId),
+      rank: EXTRA_FOLD_RANK.simulator,
+      line: onBoardLine(simulatorsOut),
+      chip: simulatorChip,
+    });
+  }
   const waiting = messagesWaitingChip(agent, waitNow);
   if (waiting !== undefined) {
     extras.push({
@@ -330,10 +367,22 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       ),
     });
   }
+  // The flow that started it, on the quiet tile too, where it never folds, but not beside a verdict or its simulator.
+  const fromFlow = starting ? undefined : origin;
+  const quietFlowChip = fromFlow !== undefined && !look.chips && verdict === undefined && lastOut === undefined && <FlowOriginChip key="flow" origin={fromFlow} />;
+  if (fromFlow !== undefined) {
+    extras.push({
+      key: 'flow',
+      rank: EXTRA_FOLD_RANK.flow,
+      line: `Started by ${flowWords(fromFlow.name)}`,
+      open: () => showFlow(trailOf(fromFlow)),
+      chip: <FlowOriginChip key="flow" origin={fromFlow} foldRank={EXTRA_FOLD_RANK.flow} />,
+    });
+  }
   const continues = !sending && !receiving && continuesOnCredits(agent);
   const footer = useFooterFold({
     key: footerFoldKey(
-      [shown, shells.length, latestRound?.round, gate?.status, gate === undefined ? '' : gateBadge(gate), agent.state, receiving, sending, agent.shellSessionId, agent.endedAt, crewFlags, extras.map((each) => each.line)],
+      [shown, shells.length, latestRound?.round, gate?.status, verdict?.face, gate === undefined ? '' : gateBadge(gate), agent.state, receiving, sending, agent.shellSessionId, agent.endedAt, crewFlags, extras.map((each) => each.line)],
       { mark, statePill: look.statePill, age, stateTime, character: markCharacter, onCredits: continuesOnCredits(agent) },
     ),
     badges: look.chips ? shown.length : 0,
@@ -350,6 +399,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       return { rank, line: badgeLine(badge, shells.length), ...(open === undefined ? {} : { open }) };
     }),
     ...extras.map(({ rank, line, open }) => ({ rank, line, ...(open === undefined ? {} : { open }) })),
+    ...(verdict === undefined ? [] : [{ rank: EXTRA_FOLD_RANK.verdict, line: `Review: ${verdict.face.text}`, open: openVerdict }]),
   ];
   const foldedItems: PlusItem[] = [
     ...ranked.sort((a, b) => a.rank - b.rank).slice(0, footer.folded),
@@ -362,11 +412,11 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   // Its branch row when its look shows it always, else in its hover card; that it isn't isolated always shows.
   const branchShown = startup === null && (look.branchAlways || notIsolated !== undefined);
   // What the quiet tile leaves off, under its last message in its hover card.
-  // With its chips off, the card lists each of them, worded as the "+N" list words them.
+  // With its chips off, the card lists each of them, worded as the "+N" list words them, but for the one still on the tile.
   const chipLines = [
     ...shown.filter((badge) => badge.kind !== 'muted').map((badge) => badgeLine(badge, shells.length)),
     ...overflow.pullRequests.map((badge) => badgeLine(badge, shells.length)),
-    ...extras.map((each) => each.line),
+    ...extras.filter((each) => each.key !== 'simulator' && (each.key !== 'flow' || !quietFlowChip)).map((each) => each.line),
     ...overflow.jobs,
   ];
   const details = starting ? [] : [...tileDetails(agent, look, branchShown, chipLines), ...tileHistory(agent, stateNow)];
@@ -615,14 +665,15 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
             </span>
           )}
           {look.bubble && agent.hibernated !== null && <PausedLine hibernated={agent.hibernated} />}
-          {agent.state === 'on-command' && <CommandRow agent={agent} />}
+          {agent.cleanedUp !== undefined && <CleanedUpLine at={agent.cleanedUp.at} />}
+          {agent.commands.length > 0 && <CommandRow agent={agent} />}
         </div>
       </div>
       {startup?.failed === true ? (
         <StartFailedActions onRetry={() => retryAgentStart(agent.sessionId)} onDelete={() => deleteAgent(agent.sessionId)} />
       ) : (
         <span className="hybrid-tile-footer" ref={footer.ref}>
-            {shown.map((badge) => {
+            {shown.map((badge, index) => {
               // Its chips only when its look shows them; a muted bell it puts in its footer is no chip.
               if (!look.chips && badge.kind !== 'muted') return null;
               switch (badge.kind) {
@@ -692,7 +743,12 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
                     </Tag>
                   );
                 case 'pr':
-                  return <PullRequestChip key={badge.pr.number} pr={badge.pr} pushed={badge.pushed} open={() => openPullRequest(agent, badge.pr)} />;
+                  return (
+                    <Fragment key={badge.pr.number}>
+                      {index === firstPr && verdictChip}
+                      <PullRequestChip pr={badge.pr} pushed={badge.pushed} open={() => openPullRequest(agent, badge.pr)} />
+                    </Fragment>
+                  );
                 case 'schedule':
                   return <ClockChip key="schedule" schedule={badge.schedule} ended={agent.endedAt !== null} inWords={look.wakeInWords} open={() => commands.showItem(badge.schedule.clockId)} />;
                 case 'shells':
@@ -701,7 +757,8 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
                   return <MutedBell key="muted" />;
               }
             })}
-            {look.chips && extras.map((each) => each.chip)}
+            {firstPr === -1 && verdictChip}
+            {look.chips ? extras.map((each) => each.chip) : simulatorChip || quietFlowChip}
             {look.chips && <PlusChip items={foldedItems} name={agent.name} />}
             {!starting && crewFlags !== undefined && (
               <Chip className="hybrid-tile-crew-flags" data-testid="crew-flags" title={`${crewFlags} crew member${crewFlags === 1 ? '' : 's'} waiting for its answer: sending each a message clears its flag`} aria-label={`${crewFlags} crew flag${crewFlags === 1 ? '' : 's'}`}>
@@ -855,6 +912,20 @@ function ContinueButton({ onContinue }: { onContinue(): Promise<void> }) {
   );
 }
 
+/** The line of a tile whose worktree was removed once its pull request merged. */
+function CleanedUpLine({ at }: { at: string }) {
+  return (
+    <span
+      className="hybrid-tile-byline"
+      data-testid="tile-cleaned-up"
+      data-yields=""
+      title={`Its pull request merged and nothing was unsaved, so its worktree was removed, ${new Date(at).toLocaleString()}. Its branch is kept.`}
+    >
+      worktree cleaned up
+    </span>
+  );
+}
+
 /** A paused tile's line, who paused it and how long ago, kept current while it shows. */
 function PausedLine({ hibernated }: { hibernated: NonNullable<Agent['hibernated']> }) {
   const { who, when } = pausedLine(hibernated, useNowForSince(hibernated.at));
@@ -952,7 +1023,7 @@ function ExternalTile({ id, session }: { id: string; session: ExternalSession })
 }
 
 /**
- * What an agent on a command runs, in a row of its own under its status: the longest-running command, how many more
+ * What an agent left running, in a row of its own under its status: the longest-running command, how many more
  * run beside it, and how long it has run.
  */
 function CommandRow({ agent }: { agent: Agent }) {

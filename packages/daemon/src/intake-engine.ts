@@ -3,6 +3,7 @@
 // outcome does is not the engine's to know: each kind registers a handler, and a kind with none holds the item.
 import type { Clock } from './clock.ts';
 import { intakeItemInput, trailReason, type IntakeStore } from './intake-flows.ts';
+import { goesOnFrom, type IntakeHoldBack } from './intake-held.ts';
 import { limitRoom, type IntakeLimitRoom } from './intake-limits.ts';
 import { IntakeStepFailed, QUICK_AGENT_WHY, ranOutOfTime } from './intake-step-failed.ts';
 import {
@@ -46,6 +47,8 @@ export interface IntakeDecider {
   timeoutMs?(node: IntakeDeciderNode): number;
 }
 
+/** The outcomes that start or send something, which can't be called back once asked for. */
+const STARTS_WORK: ReadonlySet<IntakeOutcomeKind> = new Set<IntakeOutcomeKind>(['huddle', 'queue', 'agent', 'message']);
 
 export interface IntakeOutcomeInput {
   flow: IntakeFlow;
@@ -54,19 +57,23 @@ export interface IntakeOutcomeInput {
   node: IntakeOutcomeNode | null;
   /** Why the item came here: the last step's reason, or why the flow holds it. */
   reason: string;
+  /** What held the item back at this step and the user let it past since: that lets it by, and nothing else does. */
+  letPast: readonly IntakeHoldBack[];
   /** Aborted when the outcome runs out of time, or the flow stops running: let go of the work then. */
   signal: AbortSignal;
 }
 
 /**
  * Where an outcome left the item, and why; for one routed, the agent it started (`agent`, a session id) or the queue
- * job it became (`job`): the slots the item holds at limits are held through them until their events free them.
+ * job it became (`job`): the slots the item holds at limits are held through them until their events free them. `heldBack`
+ * says which cap or hold held it, for the user to let it past that one; a step that failed has none.
  */
 export interface IntakeOutcomeResult {
   status: 'routed' | 'held' | 'dropped';
   reason: string;
   agent?: string;
   job?: string;
+  heldBack?: IntakeHoldBack;
 }
 
 /**
@@ -121,6 +128,9 @@ export interface IntakeWalkOptions {
    */
   limit?(node: IntakeLimitNode): boolean;
 }
+
+/** Why an item that may have a huddle or a job already is held. What to do comes first: a board cuts a long reason short. */
+const checkFirst = (why: string) => `it may have been routed: check first (${why})`;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -230,9 +240,14 @@ export interface IntakeEngineOptions {
   /** Where the engine reports a fault of its own, as distinct from an item it held. */
   log?(message: string): void;
   stepTimeoutMs?: number;
+  /**
+   * Whether usage pacing holds now the items that run on `flow`, which is at the version they run on: they wait, and it
+   * wakes the flow by itself (`UsagePacing.holds`).
+   */
+  heldForUsage?(flow: IntakeFlow): boolean;
 }
 
-/** A reason headed by the hold node's tag (`config.tag`), when it has one: what the user sees first at Your OK. */
+/** A reason headed by the hold node's tag (`config.tag`), when it has one: what the user sees first at Your approval. */
 const tagged = (node: IntakeOutcomeNode | null, reason: string) => {
   const tag = typeof node?.config.tag === 'string' ? node.config.tag.trim() : '';
   return tag === '' || reason.startsWith(`⚠ ${tag}`) ? reason : `⚠ ${tag}: ${reason}`;
@@ -292,21 +307,22 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
     let result: IntakeOutcomeResult;
     let mayHave = mayHaveRouted;
     try {
-      result = await guarded((given) => handler({ flow, item, node: target, reason, signal: given }), clock, stepTimeoutMs, signal);
+      result = await guarded((given) => handler({ flow, item, node: target, reason, letPast: target === null ? [] : store.letPast(item.id, target.id), signal: given }), clock, stepTimeoutMs, signal);
       if (!['routed', 'held', 'dropped'].includes(result?.status) || typeof result.reason !== 'string') throw new Error('it gave no result');
     } catch (error) {
       // The engine stopped or the flow went: the item stays where it was, and the next start holds it for the user's OK.
       if (signal.aborted) return;
       if (error instanceof IntakeDestinationGone) return stuck(item, target!, error.message, started);
-      // A huddle or job can't be called back once asked for, so one that overran may still come: the user checks first.
-      mayHave = error instanceof Overrun && (target?.outcome === 'huddle' || target?.outcome === 'queue' || target?.outcome === 'agent');
-      result = { status: 'held', reason: mayHave ? `it may have been routed, as ${message(error)}: check before you let it go on` : `it could not be routed: ${message(error)}` };
+      // A huddle, message or job can't be called back once asked for, so one that overran may still come: the user checks first.
+      mayHave = error instanceof Overrun && target !== null && STARTS_WORK.has(target.outcome);
+      result = { status: 'held', reason: mayHave ? checkFirst(message(error)) : `it could not be routed: ${message(error)}` };
     }
     const routed = result.status === 'routed';
     const through = {
       agent: routed && typeof result.agent === 'string' ? result.agent : null,
       job: routed && typeof result.job === 'string' ? result.job : null,
       counts: routed || mayHave,
+      heldBack: result.status === 'held' && target !== null ? result.heldBack : undefined,
     };
     if (signal.aborted && store.item(item.id) === undefined) return;
     const outcome: IntakeOutcomeKind = target?.outcome ?? 'hold';
@@ -354,17 +370,15 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
 
   /**
    * Whether items waiting at limits may go on now, asked once for each limit: every item waiting at one has the same
-   * answer, so the longest waiting of them goes first. An item's own version is read once for each version.
+   * answer, so the longest waiting of them goes first.
    */
-  function roomAt(flow: IntakeFlow) {
-    const graphs = new Map<number, IntakeGraph | undefined>();
+  function roomAt(flow: IntakeFlow, graphOf: (version: number) => IntakeGraph | undefined) {
     const rooms = new Map<string, IntakeLimitRoom>();
     return (place: { item: IntakeItem; atNode: string | null }): IntakeLimitRoom => {
       // The user sent it on: it goes through, full or not.
       if (sentOn.has(place.item.id)) return { room: true };
       const version = place.item.version;
-      if (version !== null && !graphs.has(version)) graphs.set(version, version === flow.version ? flow.graph : store.graphAt(flow.id, version));
-      const onVersion = version === null ? undefined : graphs.get(version)?.nodes.find((each) => each.id === place.atNode);
+      const onVersion = version === null ? undefined : graphOf(version)?.nodes.find((each) => each.id === place.atNode);
       // Its limit is gone from the flow: it goes on, and its walk holds it.
       if (onVersion?.kind !== 'limit') return { room: true };
       const node = ruling(flow, onVersion);
@@ -372,6 +386,35 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
       let room = rooms.get(key);
       if (room === undefined) rooms.set(key, (room = limitRoom(store, flow.id, node, clock.now())));
       return room;
+    };
+  }
+
+  /** The flow's graph at each version its items run on, read once for each. */
+  function graphsOf(flow: IntakeFlow) {
+    const graphs = new Map<number, IntakeGraph | undefined>([[flow.version, flow.graph]]);
+    return (version: number): IntakeGraph | undefined => {
+      if (!graphs.has(version)) graphs.set(version, store.graphAt(flow.id, version));
+      return graphs.get(version);
+    };
+  }
+
+  /**
+   * Whether an item may start or go on, or is held for usage: asked once for each version, as an item uses the harnesses
+   * of the one it runs on. One waiting its turn runs on the flow's current version.
+   */
+  function startsNow(flow: IntakeFlow, graphOf: (version: number) => IntakeGraph | undefined) {
+    const holds = new Map<number, boolean>();
+    return ({ item, pastUsage }: { item: IntakeItem; pastUsage: boolean }): boolean => {
+      // The user sent it on, or let it past the usage hold at its huddle: it goes, as what they start by hand starts.
+      if (sentOn.has(item.id) || pastUsage) return true;
+      const version = item.version ?? flow.version;
+      let holding = holds.get(version);
+      if (holding === undefined) {
+        const graph = graphOf(version);
+        // With its version gone it goes on, and its run holds it for the user.
+        holds.set(version, (holding = graph !== undefined && (options.heldForUsage?.({ ...flow, version, graph }) ?? false)));
+      }
+      return !holding;
     };
   }
 
@@ -392,8 +435,7 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
   /** Leaves `item` stuck at the step that sent it to `node`, whose destination is gone, saying why. */
   function stuck(item: IntakeItem, node: IntakeOutcomeNode, reason: string, started: number) {
     const why = trailReason(reason);
-    // Where it waits: the last step that answered it, else its source, which it goes on from to the source's next.
-    const from = store.steps(item.id).findLast((step) => step.kind !== 'source' && step.kind !== 'outcome' && step.answer !== null)?.nodeId ?? item.sourceId;
+    const from = goesOnFrom(store.steps(item.id), item.sourceId);
     const step = { nodeId: node.id, name: node.name, kind: 'outcome' as const, answer: node.outcome, reason: why, at: started, ms: clock.now() - started, cost: null };
     told(store.stickWithStep(item.id, step, from, node.outcome, why));
   }
@@ -418,10 +460,14 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
       // Moved on first, so a daemon that stops as it routes it finds it at the outcome, as for any other.
       if (fromSource !== undefined) told(store.startItem(item.id, item.version!, at));
       const node = fromSource === undefined ? graph.nodes.find((each) => each.id === at) : undefined;
-      // One that was stuck goes on from the step it waited at. A router or rule asks again, as it is pure and the save
-      // may have changed its rows; any other step keeps the answer it gave, so a quick agent is never asked twice.
-      if (node !== undefined && node.kind !== 'outcome' && node.kind !== 'limit' && !ASKS_AGAIN.has(node.kind) && store.steps(item.id).at(-1)?.kind === 'outcome') {
-        const answer = store.steps(item.id).findLast((step) => step.nodeId === node.id && step.answer !== null)?.answer;
+      // One that was stuck, or held, goes on from the step it waited at. A router or rule asks again, as it is pure and the
+      // save may have changed its rows; any other step keeps the answer it gave, so a quick agent is never asked twice.
+      // A step the user let it past is never asked again: it goes the way they let it.
+      const steps = store.steps(item.id);
+      const last = steps.at(-1)?.kind;
+      if (node !== undefined && node.kind !== 'outcome' && node.kind !== 'limit' && (last === 'outcome' || last === 'user')) {
+        const answered = steps.findLast((step) => step.nodeId === node.id && step.answer !== null);
+        const answer = answered?.kind === 'user' || !ASKS_AGAIN.has(node.kind) ? answered?.answer : undefined;
         if (answer != null) {
           const to = Object.hasOwn(node.next, answer) ? node.next[answer]! : undefined;
           if (to === undefined) return finish(onFlow, item, null, trailReason(`${node.name} answered "${answer}", which has no line out now`), signal);
@@ -434,8 +480,8 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
         const handler = outcomes[node.outcome];
         if (handler === held || handler === dropped) return finish(onFlow, item, node, lastReason(item.id) || 'it went on after the daemon stopped', signal);
         // The daemon stopped as it routed the item: it may have made its huddle already, so it waits for the user's OK.
-        store.log(flow.id, 'interrupted', null, `${item.title} was being routed when the daemon stopped: it waits for your OK`);
-        return finish(onFlow, item, null, 'the daemon stopped while it was being routed', signal, true);
+        store.log(flow.id, 'interrupted', null, `${item.title} was being routed when the daemon stopped: it waits for your approval`);
+        return finish(onFlow, item, null, checkFirst('the daemon stopped meanwhile'), signal, true);
       }
     }
     const end = await walkIntake({
@@ -461,8 +507,9 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
    * the model's words on the item, which the item could steer, so it stays in the trail, quoted where it is shown.
    */
   const lastReason = (itemId: string) => {
-    // A step that found its destination gone says why it waited, not why it went there; a limit only how long it waited.
-    const last = store.steps(itemId).findLast((step) => step.kind !== 'outcome' && step.kind !== 'limit');
+    // A step that found its destination gone says why it waited, not why it went there; a limit only how long it waited;
+    // the user's, letting it go on again, nothing of why it goes where it does.
+    const last = store.steps(itemId).findLast((step) => step.kind !== 'outcome' && step.kind !== 'limit' && (step.kind !== 'user' || step.answer !== null));
     if (last?.kind === 'quickAgent' && last.answer !== null) return `${last.name} answered ${last.answer} (${QUICK_AGENT_WHY})`;
     return last?.reason ?? '';
   };
@@ -478,12 +525,14 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
         if (flow === undefined || flow.paused || flow.draft !== null) return;
         // Items waiting at limits go on, the longest waiting first, as their limits have room.
         let opensAt: number | null = null;
-        const roomFor = roomAt(flow);
-        const next = store.next(flowId, (place) => {
+        const graphOf = graphsOf(flow);
+        const roomFor = roomAt(flow, graphOf);
+        const hasRoom = (place: { item: IntakeItem; atNode: string | null }) => {
           const room = roomFor(place);
           if (!room.room && room.opensAt !== null) opensAt = Math.min(opensAt ?? room.opensAt, room.opensAt);
           return room.room;
-        });
+        };
+        const next = store.next(flowId, hasRoom, startsNow(flow, graphOf));
         if (next === undefined) return reopenAt(flowId, opensAt);
         current = next.item.id;
         runningItem.set(flowId, current);

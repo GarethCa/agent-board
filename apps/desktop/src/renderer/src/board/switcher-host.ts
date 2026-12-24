@@ -1,8 +1,9 @@
 // Whose session window a pull request, page or session picked in ⌘K on the board opens in, with nothing open yet.
-// Pure, so it is unit-tested.
+// Pure but for the tab it asks for, so it is unit-tested.
 import { pullRequestKey, pullRequestOfUrl, type Agent } from '@agent-board/daemon/protocol';
 import type { Surface } from '@agent-board/daemon/window-layout';
 import type { ReviewedPullRequest } from '../review/reviews';
+import { requestTab } from '../session/tab-request';
 
 /** What the board knows when a pick lands on it. */
 export interface SwitcherBoard {
@@ -61,4 +62,13 @@ export function boardOpening(surface: Surface, board: SwitcherBoard, poppedOut: 
   const pick = switcherPick(surface, board);
   if (pick !== undefined && !poppedOut(pick.host.sessionId)) return { opens: 'window', ...pick };
   return surface.kind === 'session' ? { opens: 'nothing' } : { opens: 'tab-window' };
+}
+
+/**
+ * Opens a pick in its host's window, by `open`. Its tab is asked for first: what a pop-up opens on gives way to a tab
+ * already asked for, and one asked for after would leave it on a review instead.
+ */
+export function openInHost({ host, surface }: { host: Agent; surface: Surface }, beside: boolean, open: (host: Agent) => void): void {
+  requestTab(host.sessionId, surface, { beside });
+  open(host);
 }

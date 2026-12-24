@@ -146,6 +146,54 @@ describe('nextRun', () => {
   });
 });
 
+describe('nextRun in a named time zone', () => {
+  const iso = (expression: string, zone: string, from: string, count = 2) => {
+    const cron = parseCron(expression);
+    const times: string[] = [];
+    let after = new Date(from);
+    for (let i = 0; i < count; i++) times.push((after = nextRun(cron, after, zone)).toISOString().slice(0, 16));
+    return times;
+  };
+
+  it("reads the expression by that zone's clocks, not the machine's", () => {
+    // Friday evening in London: Monday 09:00 in New York is 14:00 there.
+    expect(iso('0 9 * * 1-5', 'America/New_York', '2026-12-04T18:00:00Z')).toEqual(['2026-12-07T14:00', '2026-12-08T14:00']);
+    // Already Tuesday in Tokyo.
+    expect(iso('0 0 * * 2', 'Asia/Tokyo', '2026-12-07T14:59:00Z', 1)).toEqual(['2026-12-07T15:00']);
+    expect(iso('30 9 1 1 *', 'Asia/Kolkata', '2026-12-07T00:00:00Z', 1)).toEqual(['2027-01-01T04:00']);
+  });
+
+  it.each([
+    '30 1 * * *',
+    '0 9 * * 1-5',
+    '*/20 * * * *',
+    '15 1,2 * * *',
+    '0 0 1 * *',
+    '0 12 29 2 *',
+  ])('fires %j as local time does in the same zone, over both changes of the clocks', (expression) => {
+    const cron = parseCron(expression);
+    for (const start of [Date.UTC(2026, 2, 28, 22), Date.UTC(2026, 9, 24, 22)]) {
+      let after = new Date(start);
+      for (let i = 0; i < 100; i++) {
+        const next = nextRun(cron, after, 'Europe/London');
+        expect(next).toEqual(nextRun(cron, after));
+        after = next;
+      }
+    }
+  });
+
+  it('fires at the first minute of a day whose midnight the clocks skip', () => {
+    // Santiago, 6 September 2026: 00:00 jumps to 01:00, which is 04:00 UTC.
+    expect(iso('0 0 * * *', 'America/Santiago', '2026-09-05T12:00:00Z')).toEqual(['2026-09-06T04:00', '2026-09-07T03:00']);
+    expect(iso('0 9 * * 0', 'America/Santiago', '2026-09-05T12:00:00Z', 1)).toEqual(['2026-09-06T12:00']);
+  });
+
+  it('refuses a zone that does not exist', () => {
+    expect(() => nextRun(parseCron('@daily'), new Date(), 'Europe/Londres')).toThrow(CronError);
+    expect(() => nextRun(parseCron('@daily'), new Date(), 'Europe/Londres')).toThrow('"Europe/Londres" is not a time zone');
+  });
+});
+
 describe('cronWords', () => {
   it.each([
     ['0 9 * * 1-5', 'Weekdays 09:00'],

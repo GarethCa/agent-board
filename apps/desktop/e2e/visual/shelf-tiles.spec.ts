@@ -34,6 +34,7 @@ for (const { theme, suffix } of THEMES) {
       `shelf-tile-reviewer-working${suffix}`,
       `shelf-tile-reviewer-long${suffix}`,
       `shelf-tile-reviewer-pair${suffix}`,
+      `shelf-tile-reviewer-long-hover${suffix}`,
       `shelf-tile-captain${suffix}`,
       `shelf-tile-long${suffix}`,
       `shelf-tile-scheduled-full${suffix}`,
@@ -111,6 +112,16 @@ for (const { theme, suffix } of THEMES) {
         expect(await tile.getByTestId('tile-band').evaluate(clearOfAction)).toBe(true);
         await expect.soft(tile).toHaveScreenshot(`shelf-tile-${state}-hover${suffix}.png`, SHOT);
       }
+      // A hovered reviewer shows its tray and its mark, the mark clear of the tray, a long name cut short before both.
+      for (const name of ['reviewer-working', 'reviewer-long'] as const) {
+        const tile = window.getByTestId(`shelf-tile-${name}`);
+        await tile.scrollIntoViewIfNeeded();
+        await tile.getByTestId('tile-band').hover();
+        await expect(tile.getByTestId('tile-controls')).toHaveCSS('opacity', '1');
+        await expect(tile.getByTestId('tile-reviewer-mark')).toHaveCount(1);
+        await expectControlsClear(tile);
+      }
+      await expect.soft(window.getByTestId('shelf-tile-reviewer-long')).toHaveScreenshot(`shelf-tile-reviewer-long-hover${suffix}.png`, SHOT);
       // The fullest band on hover: its action still has its own room.
       await full.scrollIntoViewIfNeeded();
       await full.getByTestId('tile-band').hover();

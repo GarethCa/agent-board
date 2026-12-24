@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PullRequestDetails } from '@agent-board/daemon/protocol';
-import { afterAction, NO_RUNS, REFRESH_GAP_MS, refreshDue, settleRun, startRun } from './use-pull-request';
+import { afterAction, NO_RUNS, REFRESH_GAP_MS, refreshDue, settleRun, startRun, untilRefresh } from './use-pull-request';
 
 describe('when a PR tab reads its pull request again: no polling', () => {
   const ended = (lastAt: number) => ({ ...NO_RUNS, lastAt });
@@ -21,6 +21,14 @@ describe('when a PR tab reads its pull request again: no polling', () => {
     const failed = settleRun(runs, id, 1000).runs;
     expect(refreshDue('focus', failed, 1000 + REFRESH_GAP_MS - 1)).toBe(false);
     expect(refreshDue('manual', failed, 1001)).toBe(true);
+  });
+
+  it('reads it again for a newer review once the gap since the last read, failed or not, has passed', () => {
+    expect(untilRefresh(NO_RUNS, 5)).toBe(0);
+    expect(untilRefresh(ended(1000), 3000)).toBe(REFRESH_GAP_MS - 2000);
+    expect(untilRefresh(ended(1000), 1000 + REFRESH_GAP_MS + 1)).toBe(0);
+    expect(refreshDue('review', ended(1000), 1000 + REFRESH_GAP_MS)).toBe(true);
+    expect(refreshDue('review', startRun(NO_RUNS, 'read').runs, 0)).toBe(false);
   });
 
   it('never reads it while a call is under way', () => {

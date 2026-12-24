@@ -48,12 +48,12 @@ const RECHECK_MS = 60_000;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-/** Why a full limit is full: the first of its caps it has reached, and how many wait. */
+/** Why a full limit is full: the first of its caps it has reached, whom a restart cut off with a slot, and how many wait. */
 function fullWhy(limit: IntakeLimitState): string {
   const { atATime, perHour, perDay } = limit.config;
   const cap =
     atATime !== undefined && limit.slots.length >= atATime
-      ? `all ${atATime} at a time are taken`
+      ? [`all ${atATime} at a time are taken`, ...limit.slots.flatMap((slot) => slot.cutOff ?? [])].join('; ')
       : perHour !== undefined && limit.lastHour >= perHour
         ? `it let ${perHour} through in the last hour`
         : perDay !== undefined && limit.lastDay >= perDay
@@ -100,9 +100,9 @@ function itemsOf(store: IntakeStore, flow: IntakeFlow): IntakeLiveItem[] {
   const names = new Map(flow.graph.nodes.map((node) => [node.id, node.name]));
   return store.liveItems(flow.id).map(({ item, atNode, stuckAt }): IntakeLiveItem => {
     const at = { itemId: item.id, title: item.title };
-    if (item.status === 'held') return { ...at, place: 'held', nodeId: null, why: item.reason, since: item.endedAt };
+    if (item.status === 'held') return { ...at, place: 'held', nodeId: null, why: item.reason, since: item.endedAt, way: store.wayOf(flow, item) };
     if (item.status === 'waiting') return { ...at, place: 'waiting', nodeId: null, why: flow.paused ? PAUSED : 'waiting its turn', since: item.receivedAt };
-    if (stuckAt !== null) return { ...at, place: 'waiting', nodeId: atNode, why: item.reason, since: iso(stuckAt) };
+    if (stuckAt !== null) return { ...at, place: 'waiting', nodeId: atNode, why: item.reason, since: iso(stuckAt), goneAt: store.steps(item.id).at(-1)?.nodeId };
     if (item.waitingAt !== null) {
       const limit = item.waitingAt.nodeId;
       return { ...at, place: 'waiting', nodeId: limit, why: flow.paused ? PAUSED : `waiting for a slot at ${names.get(limit) ?? limit}`, since: item.waitingAt.since };

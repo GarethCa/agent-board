@@ -21,6 +21,8 @@ export interface AgentPullRequests {
   own: PullRequest[];
   pushed: PullRequest[];
   recorded?: PullRequest[];
+  /** The `url`s of those in `own` and `pushed` that come from a fork the agent neither pushed to nor recorded one of: found by a branch's name, or a commit, that anyone could give theirs. */
+  strangers?: string[];
 }
 
 export interface PullRequestWatcherOptions {
@@ -49,6 +51,8 @@ export interface PullRequestWatcher {
   pushed(sessionId: string): PullRequest[];
   /** The pull requests it recorded that are neither its own nor pushed ones, as last seen: for its sidebar. */
   recorded(sessionId: string): PullRequest[];
+  /** Those of `get` and `pushed` that aren't a stranger's from a fork (`AgentPullRequests.strangers`): what the board may act on by itself. */
+  trusted(sessionId: string): PullRequest[];
   /** Whether the agent's pull requests have been read since the watcher started, so `get`'s empty means none. */
   read(sessionId: string): boolean;
   /** Asks for the agent's pull requests now, as when its turn has ended and it may just have opened one. */
@@ -146,6 +150,10 @@ export function watchPullRequests(options: PullRequestWatcherOptions): PullReque
     get: (sessionId) => seen.get(sessionId)?.pullRequests.own ?? [],
     pushed: (sessionId) => seen.get(sessionId)?.pullRequests.pushed ?? [],
     recorded: (sessionId) => seen.get(sessionId)?.pullRequests.recorded ?? [],
+    trusted: (sessionId) => {
+      const { own, pushed, strangers = [] } = seen.get(sessionId)?.pullRequests ?? { own: [], pushed: [] };
+      return [...own, ...pushed].filter((pr) => !strangers.includes(pr.url));
+    },
     read: (sessionId) => read.has(sessionId),
     start,
     async refresh(sessionId) {

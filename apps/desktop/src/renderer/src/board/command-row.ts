@@ -10,11 +10,11 @@ export function elapsedLabel(ms: number): string {
 }
 
 /**
- * What an agent `on-command` shows of its commands: the longest-running one and how long it has run, and how many more
+ * What an agent shows of the commands it left running, `on-command` or beside a failed turn: the longest-running one and how long it has run, and how many more
  * run beside it. Undefined while it runs none.
  */
-export function commandLine(agent: Pick<Agent, 'state' | 'commands'>, now: number): { command: string; more: number; elapsed: string } | undefined {
-  const [longest, ...rest] = agent.state === 'on-command' ? agent.commands : [];
+export function commandLine(agent: Pick<Agent, 'commands'>, now: number): { command: string; more: number; elapsed: string } | undefined {
+  const [longest, ...rest] = agent.commands;
   if (longest === undefined) return undefined;
   return { command: longest.command, more: rest.length, elapsed: elapsedLabel(now - Date.parse(longest.startedAt)) };
 }

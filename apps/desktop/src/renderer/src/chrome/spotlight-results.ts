@@ -43,7 +43,7 @@ export interface SpotlightPullRequest extends PullRequestRef {
 }
 
 /** What an action row does: start an agent, open the Settings window, park a thought, make a board, or pause or resume the board shown. */
-export type SpotlightAction = 'newAgent' | 'openSettings' | 'parkThought' | 'newBoard' | 'pauseBoard' | 'resumeBoard';
+export type SpotlightAction = 'newAgent' | 'openSettings' | 'parkThought' | 'newWhiteboard' | 'newBoard' | 'pauseBoard' | 'resumeBoard';
 
 /** A row's subject that the window ⌘K opened in shows: a session or a zone. */
 export type BoardSubject = Exclude<SpotlightSubject, { kind: 'setting' | 'action' | 'crew' | 'filter' | 'board' }>;
@@ -268,6 +268,7 @@ const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; al
   { action: 'newAgent', name: 'New agent', sub: 'Start an agent in a zone', also: 'start create run' },
   { action: 'openSettings', name: 'Open Settings', sub: 'Settings window', also: 'preferences options' },
   { action: 'parkThought', name: 'Park a thought', sub: 'A line at the back of your queue', also: 'note idea later remember jot', classic: true, key: 'move.parkThought' },
+  { action: 'newWhiteboard', name: 'New whiteboard', sub: 'On the board shown, for you and your agents', also: 'draw sketch canvas diagram', classic: true, key: 'make.whiteboard' },
   { action: 'newBoard', name: 'New board…', sub: 'A board of its own for a repo or project', also: 'create add make space project workspace', classic: true },
   // The board shown's: its sub line names it.
   { action: 'pauseBoard', name: 'Pause board…', sub: 'its agents rest, its clocks hold', also: 'stop hold rest sleep clocks', classic: true },
@@ -554,13 +555,15 @@ export function boardOfSubject(subject: SpotlightSubject, { zones, board, agents
 }
 
 /**
- * Whether an action is offered here: New agent where one can start, New board with the boards, and Pause or Resume board
- * as the board shown is (never on a flow board, which has no agents to pause).
+ * Whether an action is offered here: New agent where one can start, New board with the boards, New whiteboard on the board shown, and Pause or Resume board
+ * as that board is (neither on a flow board, which holds no whiteboards and has no agents to pause).
  */
 function offered(action: SpotlightAction, { canStartAgent, canMakeBoard, shown }: ActionsHere): boolean {
   switch (action) {
     case 'newAgent':
       return canStartAgent;
+    case 'newWhiteboard':
+      return shown !== undefined && shown.kind !== 'flow';
     case 'newBoard':
       return canMakeBoard;
     case 'pauseBoard':
@@ -577,7 +580,7 @@ interface ActionsHere {
   simplified: boolean;
   extended: boolean;
   canMakeBoard: boolean;
-  /** The board shown, which Pause or Resume board acts on; none in a window without the boards. */
+  /** The board shown, which New whiteboard and Pause or Resume board act on; none in a window without the boards. */
   shown: Board | undefined;
 }
 

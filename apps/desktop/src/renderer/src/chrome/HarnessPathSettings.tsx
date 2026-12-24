@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Field, Input } from '../ui';
+import { useDaemonSettings } from '../followed-setting';
 
 type HarnessPathKey = 'claudePath' | 'codexPath';
 type OnError = (action: string) => (error: unknown) => void;
@@ -9,14 +10,7 @@ type OnError = (action: string) => (error: unknown) => void;
  * finds the wrong one. Empty looks for them: on the login shell's PATH, then at the places installers use.
  */
 export function HarnessPathSettings({ onError }: { onError: OnError }) {
-  const [saved, setSaved] = useState<Record<HarnessPathKey, string>>();
-
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then(
-      (settings) => setSaved({ claudePath: settings.claudePath, codexPath: settings.codexPath }),
-      onError('read the paths of claude and codex'),
-    );
-  }, [onError]);
+  const saved = useDaemonSettings(onError, 'read the paths of claude and codex');
 
   return (
     <>
@@ -31,7 +25,7 @@ function HarnessPathField({
   name,
   label,
   harness,
-  saved: read,
+  saved,
   onError,
 }: {
   name: HarnessPathKey;
@@ -40,26 +34,16 @@ function HarnessPathField({
   saved: string | undefined;
   onError: OnError;
 }) {
-  const [saved, setSaved] = useState<string>();
   const [text, setText] = useState('');
 
-  useEffect(() => {
-    setSaved(read);
-    setText(read ?? '');
-  }, [read]);
+  useEffect(() => setText(saved ?? ''), [saved]);
 
   const save = () => {
     if (saved === undefined || text.trim() === saved) return;
-    window.agentBoard.flowEdges.setSettings({ [name]: text.trim() }).then(
-      (settings) => {
-        setSaved(settings[name]);
-        setText(settings[name]);
-      },
-      (error: unknown) => {
-        setText(saved);
-        onError(`change the path of ${harness}`)(error);
-      },
-    );
+    window.agentBoard.flowEdges.setSettings({ [name]: text.trim() }).catch((error: unknown) => {
+      setText(saved);
+      onError(`change the path of ${harness}`)(error);
+    });
   };
 
   return (

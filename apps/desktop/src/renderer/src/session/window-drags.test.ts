@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Surface } from '@agent-board/daemon/window-layout';
-import { boardDrop, draggedWithin, givesUp, surfaceDrag, surfaceMoveInto } from './window-drags';
+import { boardDrop, draggedWithin, givesUp, simulatorDrag, simulatorDrop, surfaceDrag, surfaceMoveInto } from './window-drags';
 
 const agent = { kind: 'agent', id: 'a' } as const;
 const tile = { kind: 'shell', id: 't' } as const;
@@ -108,5 +108,26 @@ describe('a drag that stays in its window', () => {
     expect(givesUp(pane, { pane: 'main', edge: 'left' }, ['p', 'q'])).toBe(false);
     expect(givesUp(pane, { pane: 'other' }, ['r'])).toBe(false);
     expect(givesUp({ kind: 'tab', shellId: 'x', from: agent }, { pane: 'main' }, ['p'])).toBe(false);
+  });
+});
+
+describe("a simulator's tab dragged out of its huddle", () => {
+  const phone = simulatorDrag('pro', 'a');
+
+  it('goes on the board let go over it, a tile included, and nowhere let go over a pop-up or a window', () => {
+    expect(simulatorDrop(phone, false)).toEqual({ udid: 'pro', sessionId: 'a' });
+    expect(simulatorDrop(phone, true)).toBeUndefined();
+  });
+
+  it('is the only tab that does, and only from an agent', () => {
+    expect(simulatorDrop({ kind: 'tab', shellId: 'x', from: agent }, false)).toBeUndefined();
+    expect(simulatorDrop({ kind: 'surface', surface: known.get('web:w1')!, from: agent }, false)).toBeUndefined();
+    expect(simulatorDrop({ kind: 'surface', surface: { kind: 'simulator', udid: 'pro' }, from: tile }, false)).toBeUndefined();
+  });
+
+  it('stays where it is let go over its own window, and joins no other', () => {
+    const shown = new Map<string, Surface>([['simulator:pro', { kind: 'simulator', udid: 'pro' }]]);
+    expect(draggedWithin(phone, agent, (key) => shown.get(key))).toBeUndefined();
+    expect(surfaceMoveInto(phone, { kind: 'agent', id: 'other' }, () => false)).toBeUndefined();
   });
 });

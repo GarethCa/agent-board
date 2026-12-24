@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 import type { Node } from '@xyflow/react';
-import type { Agent, DocumentSummary, Effort, ExternalSession, Harness, NewAgentsOn, PullRequest, RecentFolder, Shell, HuddleChatKind, HuddleWatchChange } from '@agent-board/daemon/protocol';
+import type { Agent, DocumentSummary, Effort, ExternalSession, Harness, NewAgentsOn, PullRequest, RecentFolder, ReviewPage, Shell, HuddleChatKind, HuddleWatchChange, SimulatorDevice } from '@agent-board/daemon/protocol';
 import type { ClickOpens } from './click-opens';
 import type { WindowPath } from './expanded';
 import type { HuddleView, HuddleViews } from './huddle-view';
@@ -209,6 +209,8 @@ export interface TileActions {
    * its session window; in the focused pane, or where its tab already is.
    */
   openPullRequest(agent: Agent, pr: PullRequest): void;
+  /** Opens a review page the agent wrote as its Review tab, where a PR tab would open. */
+  openReviewPage(agent: Agent, page: ReviewPage): void;
   /**
    * Opens the agent's Gate tab where a PR tab would open, and with `run`, runs its gate first (only ever
    * on the user's click), saying why when it can't.
@@ -216,6 +218,10 @@ export interface TileActions {
   openGate(agent: Agent, run: boolean): void;
   /** Opens the agent's Plan tab where a PR tab would open. */
   openPlan(agent: Agent): void;
+  /** Opens the device's screen as a tab of the agent's window, booting it first if it is off. */
+  openSimulator(agent: Agent, device: SimulatorDevice): void;
+  /** Goes to the item on the board, closing the pop-up over it. */
+  showItem(itemId: string): void;
   /** Opens a document the agent showed as its Document tab, where a PR tab would open. */
   openDoc(agent: Agent, document: DocumentSummary): void;
   /** Starts a failed start again, asking first when its warning must be confirmed (`AgentStart.confirm`). */
@@ -292,8 +298,11 @@ export const NO_TILE_ACTIONS: TileActions = {
   openTab: () => {},
   openGate: () => {},
   openPlan: () => {},
+  openSimulator: () => {},
+  showItem: () => {},
   openDoc: () => {},
   openPullRequest: () => {},
+  openReviewPage: () => {},
   retryStart: () => {},
   retryAgentStart: () => {},
   dismissStart: () => {},

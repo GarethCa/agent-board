@@ -5,24 +5,27 @@ import { setIncludeAgents, useHasAgentMessages, useIncludeAgents } from './chat-
 import { CHAT_LOOKS, LookPreview } from './chat-looks';
 import { CHAT_STYLES, setChatStyle, useChatStyle } from './chat-style';
 import { ChatWidthSlider } from './ChatWidthSlider';
+import type { WidthPlace } from './chat-width';
 import { CHAT_THEME_LABELS, CHAT_THEMES, setChatTheme, useChatTheme, type ChatTheme } from './chat-theme';
 
 interface ChatViewButtonProps {
   sessionId: string;
+  /** Where the chat is: its width's slider sets the width there. */
+  widthPlace: WidthPlace;
   /** In the Captain's panel: an icon alone, and no colours, as the chat there follows the app. */
   captain?: boolean;
   /** Over the Simplified design's Timeline: no looks, as it is drawn one way. */
   rail?: boolean;
 }
 
-/** How a chat is shown, from over it: its look, how wide its words run, and its colours, for every chat, and whose messages, for this one. */
-export function ChatViewButton({ sessionId, captain = false, rail = false }: ChatViewButtonProps) {
+/** How a chat is shown, from over it: its look and its colours, for every chat, how wide its words run, for every chat where it is, and whose messages, for this one. */
+export function ChatViewButton({ sessionId, widthPlace, captain = false, rail = false }: ChatViewButtonProps) {
   return (
     <Popover
       aria-label="View"
       align="end"
       className="chat-view-menu"
-      content={<ChatViewMenu sessionId={sessionId} captain={captain} rail={rail} />}
+      content={<ChatViewMenu sessionId={sessionId} widthPlace={widthPlace} captain={captain} rail={rail} />}
       onOpenAutoFocus={focusPicked}
     >
       {captain ? (
@@ -47,7 +50,7 @@ function focusPicked(event: Event): void {
 const COLOURS = CHAT_THEMES.map((id) => ({ id, label: CHAT_THEME_LABELS[id] }));
 
 /** What the View button opens. */
-export function ChatViewMenu({ sessionId, captain, rail }: Required<ChatViewButtonProps>) {
+export function ChatViewMenu({ sessionId, widthPlace, captain, rail }: Required<ChatViewButtonProps>) {
   const name = useId();
   const style = useChatStyle();
   const theme = useChatTheme();
@@ -68,7 +71,7 @@ export function ChatViewMenu({ sessionId, captain, rail }: Required<ChatViewButt
               </label>
             ))}
           </div>
-          <ChatWidthSlider look={style} className="chat-view-width" />
+          <ChatWidthSlider look={style} place={widthPlace} className="chat-view-width" />
         </fieldset>
       )}
       {captain ? (

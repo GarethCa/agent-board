@@ -450,45 +450,68 @@ export function scriptDiff(before: string, after: string): string[] {
   return lines;
 }
 
+/** What one replay may spend on running scripts, each run a process of its own: this many runs, or this long. */
+const REPLAY_SCRIPT_RUNS = 200;
+const REPLAY_SCRIPT_MS = 10_000;
+
+/** The script runs one replay has left, shared by all it runs a script for. */
+export interface ScriptBudget {
+  /** Takes one run: false when the runs or the time are used up, and the script must not be run. */
+  take(): boolean;
+  /** Whether a run was refused. */
+  readonly refused: boolean;
+}
+
+export function createScriptBudget(runs = REPLAY_SCRIPT_RUNS, ms = REPLAY_SCRIPT_MS, now: () => number = () => performance.now()): ScriptBudget {
+  const until = now() + ms;
+  let left = runs;
+  let refused = false;
+  return {
+    take() {
+      if (left <= 0 || now() >= until) {
+        refused = true;
+        return false;
+      }
+      left--;
+      return true;
+    },
+    get refused() {
+      return refused;
+    },
+  };
+}
+
 /**
- * The script steps `graph` writes or rewrites against `flow` as it is: each with its diff from the script as the user
- * last kept it, and what it answers for `items` (the flow's last ones), run on `graph`. An item the daemon couldn't
- * run it on has no answer, and the reason the step would fail with.
+ * Tries the script steps `graph` writes or rewrites against `flow` as it is, an item at a time (`tryOn`), each run
+ * taken from `budget`. `changes` gives each step with its diff from the script as the user last kept it, what it
+ * answered, run on `graph`, and how many items it was not tried on once the budget was used up. An item the daemon
+ * couldn't run it on has no answer, and the reason the step would fail with.
  */
-export async function tryScripts(
-  flow: IntakeFlow,
-  graph: IntakeGraph,
-  items: readonly IntakeItem[],
-  options: ScriptRunOptions = {},
-): Promise<IntakeScriptChange[]> {
+export function createScriptTrial(flow: IntakeFlow, graph: IntakeGraph, budget: ScriptBudget) {
   const now = new Map(flow.graph.nodes.map((node) => [node.id, node]));
   const proposed: IntakeFlow = { ...flow, graph };
-  const changes: IntakeScriptChange[] = [];
-  for (const node of graph.nodes.filter((each) => each.kind !== 'outcome' && each.kind !== 'limit')) {
+  const steps = graph.nodes.flatMap((node) => {
+    if (node.kind === 'outcome' || node.kind === 'limit') return [];
     const script = scriptOf(node);
-    if (script === undefined) continue;
     const was = now.get(node.id);
-    if (was !== undefined && scriptOf(was) === script) continue;
-    const tried: IntakeScriptTry[] = [];
-    for (const item of items) {
-      try {
-        const decision = await decideScript(node, item, proposed, options);
-        tried.push({ itemId: item.id, title: item.title, answer: decision.answer, reason: decision.reason });
-      } catch (error) {
-        tried.push({
-          itemId: item.id,
-          title: item.title,
+    if (script === undefined || (was !== undefined && scriptOf(was) === script)) return [];
+    return [{ node, diff: scriptDiff(diffBase(was), script), tried: [] as IntakeScriptTry[], untried: 0 }];
+  });
+  return {
+    async tryOn(item: IntakeItem): Promise<void> {
+      for (const step of steps) {
+        if (!budget.take()) {
+          step.untried++;
+          continue;
+        }
+        const { answer, reason } = await decideScript(step.node, item, proposed).catch((error: unknown) => ({
           answer: null,
           reason: error instanceof Error ? error.message : String(error),
-        });
+        }));
+        step.tried.push({ itemId: item.id, title: item.title, answer, reason });
       }
-    }
-    changes.push({
-      nodeId: node.id,
-      name: node.name,
-      diff: scriptDiff(diffBase(was), script),
-      tried,
-    });
-  }
-  return changes;
+    },
+    changes: (): IntakeScriptChange[] =>
+      steps.map(({ node, diff, tried, untried }) => ({ nodeId: node.id, name: node.name, diff, tried, ...(untried === 0 ? {} : { untried }) })),
+  };
 }

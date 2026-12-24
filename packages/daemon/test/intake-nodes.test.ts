@@ -191,7 +191,7 @@ describe('instruction-like text', () => {
 });
 
 describe('a new flow', () => {
-  it('puts Looks like instructions? first, a hit going to Your OK, tagged', () => {
+  it('puts Looks like instructions? first, a hit going to Your approval, tagged', () => {
     const graph = withInstructionCheck(GRAPH);
     expect(graph.sources[0]!.next).toBe('instruction-check');
     expect(graph.nodes[0]).toEqual({
@@ -201,7 +201,7 @@ describe('a new flow', () => {
       config: { builtin: 'looksLikeInstructions' },
       next: { no: 'triage', yes: 'instruction-hold' },
     });
-    expect(graph.nodes[1]).toEqual({ id: 'instruction-hold', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: { tag: INSTRUCTION_TAG } });
+    expect(graph.nodes[1]).toEqual({ id: 'instruction-hold', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: { tag: INSTRUCTION_TAG } });
     expect(graph.nodes.slice(2)).toEqual(GRAPH.nodes);
   });
 

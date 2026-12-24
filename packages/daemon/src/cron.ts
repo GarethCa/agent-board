@@ -1,4 +1,4 @@
-// Cron expressions for schedules: the standard five fields, in the daemon's local time. Pure and free of Node imports,
+// Cron expressions for schedules: the standard five fields, in the daemon's local time or a named time zone. Pure and free of Node imports,
 // so the app's schedule editor can check an expression and show its next run as it is typed.
 
 import { STILL_WORKING, STUCK_CLOCK_SKIPS, WAITING_FOR_YOU, type ClockSkips, type ClockStatus, type ScheduleRun } from './protocol.ts';
@@ -143,28 +143,83 @@ function number(text: string, fail: (why: string) => never): number {
   return Number(text);
 }
 
-/**
- * The first whole minute strictly after `after` at which `cron` fires, in local time. When the clocks go forward over
- * a time it would fire, it fires at the first minute after the jump instead. When they go back, a wall-clock time
- * that repeats fires only the first time, unless the hour field is `*` (then both passes are distinct runs).
- */
-export function nextRun(cron: Cron, after: Date): Date {
-  let t = Math.floor(after.getTime() / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
-  const lastYear = after.getFullYear() + MAX_YEARS_AHEAD;
-  for (;;) {
+/** How a time zone's clocks read: the wall-clock time at an instant, and the instant of a wall-clock time. */
+interface WallClock {
+  /** The wall-clock time at `t`, to the minute, as a number (its UTC fields are the wall clock's), so wall times can be compared and stepped through. */
+  at(t: number): number;
+  /** The instant the clocks show `wall`: the first time for one that repeats; for one that is skipped, as far past the jump as it is past the time jumped from. */
+  instantOf(wall: number): number;
+}
+
+/** The process's own time zone, whatever it is now. */
+const LOCAL: WallClock = {
+  at(t) {
     const date = new Date(t);
-    if (date.getFullYear() > lastYear) throw new CronError(`${cron.expression} has no run in the next ${MAX_YEARS_AHEAD} years`);
-    if (firesInSkippedTime(cron, t)) return date;
-    if (!cron.months.has(date.getMonth() + 1)) {
-      t = new Date(date.getFullYear(), date.getMonth() + 1, 1).getTime();
-    } else if (!dayMatches(cron, date.getDate(), date.getDay())) {
-      t = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
-    } else if (!cron.hours.has(date.getHours())) {
-      t += (60 - date.getMinutes()) * MINUTE_MS;
-    } else if (!cron.minutes.has(date.getMinutes()) || (cron.hoursRestricted && isRepeatedWallTime(t))) {
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), date.getHours(), date.getMinutes());
+  },
+  instantOf(wall) {
+    const date = new Date(wall);
+    return new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), date.getUTCHours(), date.getUTCMinutes()).getTime();
+  },
+};
+
+/** Each named zone's clock, kept as its formatter is slow to make. */
+const zoneClocks = new Map<string, WallClock>();
+
+/** The clock of a named time zone (`Europe/London`). Throws `CronError` for one that doesn't exist. */
+function zoneClock(timeZone: string): WallClock {
+  const known = zoneClocks.get(timeZone);
+  if (known !== undefined) return known;
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
+  } catch {
+    throw new CronError(`${JSON.stringify(timeZone).slice(0, 60)} is not a time zone (one is named like Europe/London)`);
+  }
+  const at = (t: number) => {
+    const parts: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {};
+    for (const { type, value } of format.formatToParts(t)) parts[type] = value;
+    return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute));
+  };
+  const instantOf = (wall: number) => {
+    // By the offset of the day before, which a change of the clocks near `wall` hasn't reached; else by the one after it.
+    const dayBefore = wall - 24 * 60 * MINUTE_MS;
+    const before = wall - (at(dayBefore) - dayBefore);
+    if (at(before) === wall) return before;
+    const after = wall - (at(before) - before);
+    return at(after) === wall ? after : before;
+  };
+  const clock = { at, instantOf };
+  zoneClocks.set(timeZone, clock);
+  return clock;
+}
+
+/**
+ * The first whole minute strictly after `after` at which `cron` fires, by the clocks of `timeZone` (`Europe/London`),
+ * else in local time. When the clocks go forward over a time it would fire, it fires at the first minute after the
+ * jump instead. When they go back, a wall-clock time that repeats fires only the first time, unless the hour field is
+ * `*` (then both passes are distinct runs). Throws `CronError` for a zone that doesn't exist.
+ */
+export function nextRun(cron: Cron, after: Date, timeZone?: string): Date {
+  const clock = timeZone === undefined ? LOCAL : zoneClock(timeZone);
+  let t = Math.floor(after.getTime() / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
+  const lastYear = new Date(clock.at(after.getTime())).getUTCFullYear() + MAX_YEARS_AHEAD;
+  for (;;) {
+    // The wall clock's fields, read as UTC's.
+    const wall = new Date(clock.at(t));
+    const [year, month, day] = [wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate()];
+    if (year > lastYear) throw new CronError(`${cron.expression} has no run in the next ${MAX_YEARS_AHEAD} years`);
+    if (firesInSkippedTime(cron, t, clock)) return new Date(t);
+    if (!cron.months.has(month + 1)) {
+      t = clock.instantOf(Date.UTC(year, month + 1, 1));
+    } else if (!dayMatches(cron, day, wall.getUTCDay())) {
+      t = clock.instantOf(Date.UTC(year, month, day + 1));
+    } else if (!cron.hours.has(wall.getUTCHours())) {
+      t += (60 - wall.getUTCMinutes()) * MINUTE_MS;
+    } else if (!cron.minutes.has(wall.getUTCMinutes()) || (cron.hoursRestricted && isRepeatedWallTime(t, clock))) {
       t += MINUTE_MS;
     } else {
-      return date;
+      return new Date(t);
     }
   }
 }
@@ -176,15 +231,10 @@ function dayMatches(cron: Cron, dayOfMonth: number, dayOfWeek: number): boolean 
   return byMonth && byWeek;
 }
 
-/** A local wall-clock time as a number, so wall times can be compared and stepped through. */
-function wallTime(date: Date): number {
-  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), date.getHours(), date.getMinutes());
-}
-
 /** Whether the clocks jumped forward just before `t`, over a wall-clock time at which `cron` fires. */
-function firesInSkippedTime(cron: Cron, t: number): boolean {
-  const now = wallTime(new Date(t));
-  for (let wall = wallTime(new Date(t - MINUTE_MS)) + MINUTE_MS; wall < now; wall += MINUTE_MS) {
+function firesInSkippedTime(cron: Cron, t: number, clock: WallClock): boolean {
+  const now = clock.at(t);
+  for (let wall = clock.at(t - MINUTE_MS) + MINUTE_MS; wall < now; wall += MINUTE_MS) {
     const skipped = new Date(wall);
     if (
       cron.months.has(skipped.getUTCMonth() + 1) &&
@@ -199,10 +249,10 @@ function firesInSkippedTime(cron: Cron, t: number): boolean {
 }
 
 /** Whether the wall-clock time at `t` already happened earlier, before the clocks went back. */
-function isRepeatedWallTime(t: number): boolean {
-  const date = new Date(t);
-  const shift = date.getTimezoneOffset() - new Date(t - 3 * 60 * MINUTE_MS).getTimezoneOffset();
-  return shift > 0 && wallTime(new Date(t - shift * MINUTE_MS)) === wallTime(date);
+function isRepeatedWallTime(t: number, clock: WallClock): boolean {
+  const earlier = t - 3 * 60 * MINUTE_MS;
+  const shift = clock.at(earlier) - earlier - (clock.at(t) - t);
+  return shift > 0 && clock.at(t - shift) === clock.at(t);
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

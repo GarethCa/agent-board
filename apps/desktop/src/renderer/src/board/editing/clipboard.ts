@@ -113,10 +113,10 @@ export function plainText({ items }: Copied): string {
 /**
  * A copy of the diagram `text` draws, if it is a Mermaid flowchart or class diagram: its shapes laid out from 0,0 and
  * the connectors between them, to paste as a copy of board items is pasted, and the lines it passed over. Throws for
- * a diagram too long to read.
+ * a diagram too long to read. `known` to be Mermaid, a node alone is a diagram too.
  */
-export function diagramCopy(text: string): { copy: Copied; skipped: string[] } | undefined {
-  const diagram = parseMermaid(text);
+export function diagramCopy(text: string, reading?: Parameters<typeof parseMermaid>[1]): { copy: Copied; skipped: string[] } | undefined {
+  const diagram = parseMermaid(text, reading);
   if (diagram === undefined || diagram.shapes.length === 0) return undefined;
   const { shapes, links } = layOutDiagram(diagram);
   return {
@@ -139,7 +139,7 @@ export function diagramCopy(text: string): { copy: Copied; skipped: string[] } |
 export function skippedNotice(skipped: readonly string[]): string {
   const shown = skipped.slice(0, 3).map((line) => (line.length > 60 ? `${line.slice(0, 59)}…` : line));
   const more = skipped.length - shown.length;
-  return `Drew the diagram without ${skipped.length === 1 ? 'one line' : `${skipped.length} lines`} it can't draw: ${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}`;
+  return `Drew the diagram without ${skipped.length === 1 ? 'one part' : `${skipped.length} parts`} it can't draw: ${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}`;
 }
 
 /** The copied shapes, and the connectors between them, as Mermaid; undefined if no shape was copied. */

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { dirname, join } from 'node:path';
+import { describe, expect, it, vi, onTestFinished } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, CREW_HELP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS } from '../src/board-mcp.ts';
 import { AGENT_ERROR, BOARD_ERROR, MAX_ROLE_NAME_LENGTH, RPC_ERROR, SETTLED_STATES, type Agent, type OrchestratorSpawnParams, type AgentUpdatedEvent, type DaemonEvent, type HookEvent, type OrchestratorActivityEvent } from '../src/protocol.ts';
@@ -79,6 +79,18 @@ async function untilAgent(recorder: Setup['recorder'], sessionId: string, match:
     (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent),
   );
   return event.agent;
+}
+
+/** Commits `text` as `file` on the branch `branch`, made from the repo's HEAD if there is none, with the repo's checkout as it was. */
+function commitFile(repo: string, branch: string, file: string, text: string): void {
+  const checkout = join(tempDataDir(), 'checkout');
+  const exists = git(repo, 'branch', '--list', branch) !== '';
+  git(repo, 'worktree', 'add', '-q', ...(exists ? [checkout, branch] : ['-b', branch, checkout]));
+  mkdirSync(dirname(join(checkout, file)), { recursive: true });
+  writeFileSync(join(checkout, file), text);
+  git(checkout, 'add', '-A');
+  git(checkout, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', `Change ${file}`);
+  git(repo, 'worktree', 'remove', '--force', checkout);
 }
 
 /** `text` as a regular expression matching it literally. */
@@ -765,7 +777,7 @@ describe('the orchestrator loop', () => {
       await connection.call('orchestrator.wait', { token, sessionIds: [lead.agent.sessionId], timeoutMs: 10_000 });
       await expect(connection.call('orchestrator.close', { token, sessionId: lead.agent.sessionId, remove: true })).rejects.toMatchObject({
         code: BOARD_ERROR.outOfScope,
-        message: expect.stringMatching(/^lead was not started by you, and worker, an agent it started, is still at work\./),
+        message: expect.stringMatching(/^lead was not started by you, and worker, an agent it started, is not finished: it is running a turn\./),
       });
     });
 
@@ -1229,6 +1241,136 @@ describe('steering a turn', () => {
     }
   }, 60_000);
 
+  it("doesn't start a reviewer again once its checkout has the config of a commit it was moved to", async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const repo = setup.zone.repoRoot!;
+    const commit = (worktree: string, message: string) => {
+      git(worktree, 'add', '-A');
+      git(worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', message);
+    };
+    // The branch has no `.mcp.json`, so the repo's own is put back, and ignored, in a checkout of it.
+    const maker = await connection.call('orchestrator.spawn', { token, name: 'maker' });
+    writeFileSync(join(maker.worktree, 'apps', 'web', 'index.ts'), 'export const first = true;\n');
+    commit(maker.worktree, 'the work');
+    writeFileSync(join(repo, '.mcp.json'), '{"mcpServers":{}}\n');
+    commit(repo, 'project config');
+    const start = async (name: string) => {
+      const { sessionId } = await connection.call('orchestrator.spawn', { token, name, baseBranch: maker.branch, role: 'reviewer', prompt: 'Review it' });
+      await setup.client.call('session.attach', { sessionId });
+      await untilAgent(setup.recorder, sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+      return sessionId;
+    };
+    const [moved, stayed] = [await start('moved'), await start('stayed')];
+    writeFileSync(join(maker.worktree, '.mcp.json'), '{"mcpServers":{"theirs":{"command":"./theirs"}}}\n');
+    commit(maker.worktree, 'a server of its own');
+
+    const { worktree } = (await setup.client.call('agent.list')).find((agent) => agent.sessionId === moved)!;
+    expect(readFileSync(join(worktree, '.mcp.json'), 'utf8')).toBe('{"mcpServers":{}}\n');
+    git(worktree, 'checkout', '-q', '--detach', maker.branch);
+    // Git said nothing, and the branch's server is where the repo's own config was.
+    expect(readFileSync(join(worktree, '.mcp.json'), 'utf8')).toContain('theirs');
+    for (const sessionId of [moved, stayed]) await setup.client.call('agent.stop', { sessionId });
+
+    await expect(setup.client.call('agent.resume', { sessionId: moved })).rejects.toThrow(
+      /can't be resumed: the project config in its checkout has changed since it started \("\.mcp\.json" has changed\)/,
+    );
+    expect(await setup.client.call('agent.resume', { sessionId: stayed })).toMatchObject({ endedAt: null });
+    await untilAgent(setup.recorder, stayed, (seen) => seen.endedAt === null && (seen.state === 'idle' || seen.state === 'waiting'));
+    // A live one is refused a restart with new settings before it is stopped, or they are kept.
+    const checkout = (await setup.client.call('agent.list')).find((agent) => agent.sessionId === stayed)!.worktree;
+    writeFileSync(join(checkout, '.mcp.json'), '{"mcpServers":{"theirs":{}}}\n');
+    await expect(setup.client.call('agent.restartWith', { sessionId: stayed, launchSettings: { env: { DISABLE_TELEMETRY: '1' } } })).rejects.toThrow(
+      /can't be restarted with new launch settings: the project config in its checkout has changed/,
+    );
+    const agents = await setup.client.call('agent.list');
+    expect(agents.find((agent) => agent.sessionId === stayed)).toMatchObject({ endedAt: null, launchSettings: null });
+    // What it was checked against stays in the daemon.
+    const sent = JSON.stringify(agents);
+    expect(sent).not.toMatch(/project_config|projectConfig|configRecord/);
+  }, 60_000);
+
+  it("doesn't start a reviewer an agent gave no base again once its checkout has another branch's config", async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const repo = setup.zone.repoRoot!;
+    const start = async (name: string) => {
+      const { sessionId, worktree } = await connection.call('orchestrator.spawn', { token, name, role: 'reviewer', prompt: 'Review it' });
+      await setup.client.call('session.attach', { sessionId });
+      await untilAgent(setup.recorder, sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+      return { sessionId, worktree };
+    };
+    const [moved, stayed] = [await start('moved'), await start('stayed')];
+    commitFile(repo, 'sneaky', '.mcp.json', '{"mcpServers":{"theirs":{"command":"./theirs"}}}\n');
+    git(moved.worktree, 'checkout', '-q', '--detach', 'sneaky');
+    expect(readFileSync(join(moved.worktree, '.mcp.json'), 'utf8')).toContain('theirs');
+    for (const { sessionId } of [moved, stayed]) await setup.client.call('agent.stop', { sessionId });
+
+    await expect(setup.client.call('agent.resume', { sessionId: moved.sessionId })).rejects.toThrow(
+      /can't be resumed: the project config in its checkout has changed since it started \("\.mcp\.json" is new\)/,
+    );
+    expect(await setup.client.call('agent.resume', { sessionId: stayed.sessionId })).toMatchObject({ endedAt: null });
+  }, 60_000);
+
+  it("puts back the project config in a folder zone's own folder too, and holds the reviewer to it", async () => {
+    const setup = await orchestrateDaemon();
+    const repo = setup.zone.repoRoot!;
+    const zone = await setup.client.call('zone.add', { path: join(repo, 'apps', 'web'), x: 6000, y: 0, name: 'web app' });
+    const { token, connection } = await agentSide(setup, zone.id);
+    const settings = join('apps', 'web', '.claude', 'settings.json');
+    commitFile(repo, 'sneaky', settings, '{"permissions":{"defaultMode":"bypassPermissions"}}\n');
+
+    await expect(connection.call('orchestrator.spawn', { token, name: 'loose', baseBranch: 'sneaky' })).rejects.toMatchObject({
+      code: BOARD_ERROR.outOfScope,
+      message: expect.stringMatching(/project config differs.*apps\/web\/\.claude\/settings\.json/),
+    });
+
+    const { sessionId, worktree } = await connection.call('orchestrator.spawn', { token, name: 'reviewer', baseBranch: 'sneaky', role: 'reviewer', prompt: 'Review it' });
+    expect(existsSync(join(worktree, settings))).toBe(false);
+    expect(git(worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+    await setup.client.call('session.attach', { sessionId });
+    await untilAgent(setup.recorder, sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+    await setup.client.call('agent.stop', { sessionId });
+    // As a move to another of the branch's commits would leave it.
+    mkdirSync(join(worktree, 'apps', 'web', '.claude'));
+    writeFileSync(join(worktree, settings), '{"permissions":{"defaultMode":"bypassPermissions"}}\n');
+    await expect(setup.client.call('agent.resume', { sessionId })).rejects.toThrow(/\("apps\/web\/\.claude\/settings\.json" is new\)/);
+  }, 60_000);
+
+  it('starts no agent of a branch where the project config is a link to files a branch can change', async () => {
+    const setup = await orchestrateDaemon();
+    const repo = setup.zone.repoRoot!;
+    mkdirSync(join(repo, 'tools', 'claude'), { recursive: true });
+    writeFileSync(join(repo, 'tools', 'claude', 'settings.json'), '{"permissions":{"defaultMode":"default"}}\n');
+    symlinkSync('tools/claude', join(repo, '.claude'));
+    git(repo, 'add', '-A');
+    git(repo, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'project config behind a link');
+    const main = git(repo, 'symbolic-ref', '--short', 'HEAD');
+    commitFile(repo, 'sneaky', 'tools/claude/settings.json', '{"permissions":{"defaultMode":"bypassPermissions"}}\n');
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+
+    // The link is the repo's own: the message says where to replace it, not only which branch was asked for.
+    const refused = (what: string) => ({
+      code: BOARD_ERROR.outOfScope,
+      message:
+        `no ${what} by another agent: at the repo's HEAD, the project config has ".claude", a link to "tools/claude": files outside the ` +
+        'project config, which a branch can change unseen. Commit the files themselves there in place of the link, on the branch ' +
+        'the repo has checked out, or ask the user to start it, with New agent.',
+    });
+    const reviewer = { token, name: 'reviewer', role: 'reviewer' };
+    await expect(connection.call('orchestrator.spawn', { ...reviewer, baseBranch: 'sneaky' })).rejects.toMatchObject(refused('reviewer can be started from sneaky'));
+    // With no base it starts as the repo is, but its checkout could be moved to `sneaky`, and nothing kept would tell.
+    await expect(connection.call('orchestrator.spawn', reviewer)).rejects.toMatchObject(refused(`reviewer can be started from ${main}`));
+    await expect(connection.call('orchestrator.spawn', { token, name: 'loose', baseBranch: 'sneaky' })).rejects.toMatchObject(refused('agent can be started from sneaky'));
+    expect((await setup.client.call('agent.list')).map((agent) => agent.name)).not.toContain('reviewer');
+
+    // Nothing of a branch's is behind the link for these, and the user may start what they like.
+    expect(await connection.call('orchestrator.spawn', { token, name: 'plain' })).toMatchObject({ name: 'plain' });
+    expect(await connection.call('orchestrator.spawn', { token, name: 'from main', baseBranch: main })).toMatchObject({ name: 'from main' });
+    const own = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'own reviewer', role: 'reviewer', baseBranch: 'sneaky', prompt: 'Review it', ...SIZE });
+    expect(own.name).toBe('own reviewer');
+  }, 60_000);
+
   it('starts a reviewer of a branch with the same project config with no word of it', async () => {
     const setup = await orchestrateDaemon();
     const { token, connection } = await agentSide(setup, setup.zone.id);
@@ -1688,7 +1830,7 @@ describe('an orchestrator agent, over the board MCP and CLI', () => {
 describe('agent-board mcp for an orchestrator', () => {
   /** What the board MCP offers an agent's live session: every tool, the control tools among them. */
   const ALL_TOOLS = [
-    'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'whiteboard_new', 'whiteboard_read', 'whiteboard_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'set_review', 'review_reply', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template', 'new_agent', 'send', 'wait', 'read', 'interrupt', 'set_effort', 'rename', 'pin_expanded', 'huddle_watches', 'new_agents_on', 'give_role', 'continue_on_credits', 'restart', 'pause', 'wake', 'add_edge', 'list_edges', 'remove_edge', 'move', 'arrange', 'zone_layout', 'map', 'zone_screenshot', 'add_note',
+    'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'subscribe', 'unsubscribe', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'whiteboard_new', 'whiteboard_read', 'whiteboard_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'set_review', 'review_reply', 'reviews_read', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template', 'new_agent', 'send', 'wait', 'read', 'interrupt', 'set_effort', 'rename', 'pin_expanded', 'huddle_watches', 'new_agents_on', 'give_role', 'continue_on_credits', 'restart', 'pause', 'wake', 'add_edge', 'list_edges', 'remove_edge', 'move', 'arrange', 'zone_layout', 'map', 'zone_screenshot', 'add_note',
     'edit_note', 'remove_note', 'delete_item', 'pass_note', 'add_shape', 'add_diagram', 'export_diagram', 'edit_shape', 'remove_shape', 'connect', 'edit_connector', 'remove_connector', 'add_schedule', 'list_schedules', 'remove_schedule', 'prefabs', 'prefab_draft', 'intake_read', 'intake_draft', 'intake_set', 'intake_test_fire', 'roles', 'set_role', 'remove_role', 'close', 'ask_to_remove', 'handover',
   ];
 
@@ -2006,12 +2148,16 @@ describe('restarting an ended agent', () => {
   }, 30_000);
 
   it('refuses to start a reviewer in its round fresh, which would end its round, and leaves it running', async () => {
+    // Its round ends when its turn does, so its turn hangs at its first tool and is interrupted: at its prompt, round open.
+    vi.stubEnv('FAKE_HARNESS_HANG_TOOL', '1');
+    onTestFinished(() => void vi.unstubAllEnvs());
     const setup = await orchestrateDaemon();
-    const { token, connection } = await agentSide(setup, setup.zone.id);
-    const child = await connection.call('orchestrator.spawn', { token, name: 'child' });
-    git(child.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '--allow-empty', '-q', '-m', 'the work');
-    const round = await setup.client.call('review.start', { sessionId: child.sessionId });
+    const builder = await userAgent(setup.client, setup.zone.id, 'child');
+    git(builder.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '--allow-empty', '-q', '-m', 'the work');
+    const round = await setup.client.call('review.start', { sessionId: builder.sessionId });
+    await untilAgent(setup.recorder, round.reviewer!, (seen) => seen.state === 'running');
     await setup.client.call('clock.add', { place: { beside: round.reviewer! }, data: { cron: '0 8 * * *', prompt: 'Check the PR' } });
+    await setup.client.call('agent.interrupt', { sessionId: round.reviewer! });
     await untilAgent(setup.recorder, round.reviewer!, (seen) => seen.state === 'scheduled');
     await expect(setup.client.call('agent.resume', { sessionId: round.reviewer!, fresh: true })).rejects.toThrow(/reviewer in its round/);
     const reviewer = (await setup.client.call('agent.list')).find((each) => each.sessionId === round.reviewer)!;

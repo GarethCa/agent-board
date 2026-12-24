@@ -29,6 +29,7 @@ import type { ClusterView, ShelfView } from './shelves';
 import { ClustersView, ShelvesView } from './ShelvesView';
 import { ClustersTidyChip } from './ClustersTidyChip';
 import { LanesArea } from './LanesArea';
+import { useLandings, ZoneFlowChip } from '../flowboard/FlowLinkChips';
 import { ZoneTodoBadge } from './items/ZoneTodoBadge';
 import { useMenuBarSection } from '../keys/menu-bar-bridge';
 import { MoveToBoardContext } from './use-move-to-board';
@@ -354,7 +355,8 @@ function ClassicZone({
       : []),
   ];
   const foldable = TAB_FOLD_ORDER.filter((key) => chips.some((chip) => chip.key === key));
-  const { stripRef, tabRef, folded } = useZoneTabFold(foldable);
+  const landings = useLandings(zone.id);
+  const { stripRef, tabRef, folded } = useZoneTabFold(foldable, landings.length > 0);
   const unfolded = chips.filter(({ key }) => !folded.has(key));
   const tools = unfolded.filter(({ key }) => !TAB_AT_REST.has(key));
   // Its New crew lists the library as it is now, and this zone is drawn only when something of its own changes.
@@ -445,6 +447,7 @@ function ClassicZone({
           {/* Last, and taking no room at rest, so nothing on the tab moves as they show (app.css). */}
           {tools.length > 0 && <span className="zone-tab-tools">{slots(tools)}</span>}
         </div>
+        <ZoneFlowChip landings={landings} />
       </div>
     </div>
   );

@@ -1,6 +1,10 @@
 // What a flow board's steps say on their cards: a rule's tests, a quick agent's model and caps, a function's job, a
 // limit's counts and a source's origin. Read from each step's config as saved; a config it can't read says less, never throws.
-import { QUICK_AGENT_DEFAULTS, type IntakeDeciderNode, type IntakeLimitConfig, type IntakeSource, type IntakeSourceKind } from '@agent-board/daemon/protocol';
+import { cronWords } from '@agent-board/daemon/cron';
+import type { UsagePause } from '@agent-board/daemon/usage-pacing';
+import { QUICK_AGENT_DEFAULTS, type IntakeDeciderNode, type IntakeGraph, type IntakeLimitConfig, type IntakeLimitState, type IntakeSource, type IntakeSourceKind } from '@agent-board/daemon/protocol';
+import { usagePauseText } from '../usage-pause';
+import { blanksOf } from './flow-blanks';
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const strings = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []);
@@ -107,6 +111,7 @@ export const SOURCE_NAMES: Record<IntakeSourceKind, string> = {
   incidentio: 'incident.io',
   prChangesRequested: 'Changes requested',
   prNewPush: 'New push',
+  clock: 'Clock',
 };
 
 /** The pull requests a pull request source watches when its config names no repos. */
@@ -115,8 +120,16 @@ const PULL_REQUESTS_WATCHED: Partial<Record<IntakeSourceKind, string>> = {
   prNewPush: 'pull requests your agents reviewed',
 };
 
-/** Where a source takes its items from: its kind, the repos, teams or pull requests it polls and how often. */
+/** When a clock fires, `Weekdays 09:00`, unless its source's name says so already, and the time zone it keeps to. */
+function clockTimes({ name, config }: IntakeSource): string[] {
+  const times = typeof config.cron === 'string' && config.cron.trim() !== '' ? cronWords(config.cron) : 'no times set';
+  const zone = typeof config.tz === 'string' && config.tz.trim() !== '' ? [config.tz.trim()] : [];
+  return name.toLowerCase().includes(times.toLowerCase()) ? zone : [times, ...zone];
+}
+
+/** Where a source takes its items from: its kind, when a clock fires, the repos, teams or pull requests it polls and how often. */
 export function sourceLine(source: IntakeSource): string {
+  if (source.kind === 'clock') return [SOURCE_NAMES.clock, ...clockTimes(source)].join(' · ');
   const watched = PULL_REQUESTS_WATCHED[source.kind];
   const polled = source.kind === 'github' || watched !== undefined ? strings(source.config.repos) : source.kind === 'linear' ? strings(source.config.teams) : null;
   if (polled === null) return SOURCE_NAMES[source.kind];
@@ -137,4 +150,27 @@ export function limitLines(config: IntakeLimitConfig): { counts: string; frees: 
   const counts = [...count(config.atATime, 'at a time'), ...count(config.perHour, 'an hour'), ...count(config.perDay, 'a day')];
   const frees = typeof config.freesWhen === 'string' && config.freesWhen in FREES_WORDS ? config.freesWhen : 'finished';
   return { counts: counts.length === 0 ? 'No limit set' : counts.join(' · '), frees: FREES_WORDS[frees]! };
+}
+
+/** What a limit holds, in words: how many are running, and how many wait and which goes next; null while it holds nothing or isn't read. */
+export function limitNow(state: Pick<IntakeLimitState, 'slots' | 'waiting'> | undefined): { running: string; waiting: string | null } | null {
+  if (state === undefined || (state.slots.length === 0 && state.waiting.length === 0)) return null;
+  const next = state.waiting[0];
+  return { running: `Running now: ${state.slots.length}`, waiting: next === undefined ? null : `${state.waiting.length} waiting, next is ${next.title}` };
+}
+
+/**
+ * How a flow stands, for the chip by its name: the one state that says most. `pause` is what usage pacing holds of it: a
+ * flow held for usage never reads live, but one that wouldn't run anyway says why it wouldn't. Blanks left to fill come
+ * before either pause, as its items have nowhere to come from or go.
+ */
+export function laneStatus(
+  { draft, paused, graph }: { draft: boolean; paused: boolean; graph: IntakeGraph },
+  pause: UsagePause | null,
+): { state: 'draft' | 'unset' | 'paused' | 'usage' | 'live'; text: string } {
+  if (draft) return { state: 'draft', text: 'draft' };
+  if (blanksOf(graph).length > 0) return { state: 'unset', text: 'not set up' };
+  if (paused) return { state: 'paused', text: 'paused' };
+  if (pause !== null) return { state: 'usage', text: usagePauseText(pause) };
+  return { state: 'live', text: 'live' };
 }

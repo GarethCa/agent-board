@@ -214,7 +214,7 @@
   bottom: var(--space-4);
   left: 50%;
   z-index: var(--layer-chrome);
-  /* On a sheet narrower than its tools, as beside another pane, they take a second row. */
+  /* On a sheet narrower than even its fewer tools, as beside another pane, they take a second row. */
   flex-wrap: wrap;
   justify-content: center;
   box-sizing: border-box;
@@ -651,6 +651,7 @@ button.whiteboard-agent:focus-visible {
 }
 
 .whiteboard-block {
+  position: relative;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -663,28 +664,359 @@ button.whiteboard-agent:focus-visible {
   background: var(--raised);
 }
 
-.whiteboard-block-name {
+.whiteboard-card-header {
   flex: none;
-  overflow: hidden;
-  padding: var(--space-1-5) var(--space-2-5);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  height: var(--space-10);
+  padding: 0 var(--space-3);
   border-bottom: 1px solid var(--border);
-  color: var(--muted);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-md);
+}
+
+.whiteboard-card-header svg {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  color: var(--accent-ink);
+}
+
+.whiteboard-card-path {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.whiteboard-block-source {
+.whiteboard-card-range {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+}
+
+.whiteboard-card-author {
+  flex: none;
+  width: var(--space-2);
+  height: var(--space-2);
+  margin-left: auto;
+  border-radius: var(--radius-pill);
+}
+
+.whiteboard-card-body {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  font-size: var(--font-size-md);
+  line-height: var(--leading-roomy);
+}
+
+/* Picked, it scrolls; the wheel is the sheet's until then. */
+.whiteboard-block.nowheel .whiteboard-card-body {
+  overflow: auto;
+}
+
+/* A drag on its words moves the card. */
+.whiteboard-card-body .chat-md,
+.whiteboard-card-body.whiteboard-card-code .chat-md {
+  user-select: none;
+}
+
+.whiteboard-card-body h1 {
+  font-size: var(--font-size-chat-h2);
+  font-weight: var(--weight-heavy);
+}
+
+.whiteboard-card-body h2 {
+  font-size: var(--font-size-2xl);
+}
+
+/* A table's headings stand out by more than their weight: the window's own colour for them is a card's too. */
+.whiteboard-card-body .chat-md th {
+  background: var(--hover);
+}
+
+.whiteboard-card-body.whiteboard-card-code {
+  padding: var(--space-3) 0;
+  background: var(--window-chrome);
+}
+
+.whiteboard-card-code pre {
+  width: max-content;
+  min-width: 100%;
   margin: 0;
-  padding: var(--space-2) var(--space-2-5);
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
-  line-height: var(--leading-body);
+  line-height: var(--leading-read);
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.whiteboard-card-line {
+  display: flex;
+}
+
+/* Its number is drawn, not written, so copying the lines leaves it out. */
+.whiteboard-card-line::before {
+  content: attr(data-line);
+  flex: none;
+  box-sizing: border-box;
+  min-width: var(--space-11);
+  padding: 0 var(--space-3-5) 0 var(--space-2);
+  color: var(--muted);
+  text-align: right;
+}
+
+.whiteboard-card-line > span {
+  padding-right: var(--space-4);
+}
+
+.whiteboard-card-more {
+  padding: var(--space-1) var(--space-3-5);
+  color: var(--muted);
+}
+
+.whiteboard-card-blank {
+  margin: 0;
+  padding: 0 var(--space-4);
+  color: var(--muted);
+}
+
+.whiteboard-card-body:not(.whiteboard-card-code) .whiteboard-card-blank {
+  padding: 0;
+}
+
+.whiteboard-card-too-much {
+  margin: 0 0 var(--space-2);
+  color: var(--muted);
+}
+
+.whiteboard-card-plain {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.whiteboard-card-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.whiteboard-card-typed {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.whiteboard-card-source {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  outline: none;
+  resize: none;
+  background: var(--window-chrome);
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-read);
+}
+
+.whiteboard-card-too-long {
+  margin: 0;
+  padding: var(--space-1-5) var(--space-4);
+  border-top: 1px solid var(--border);
+  color: var(--danger);
+  font-size: var(--font-size-sm);
+}
+
+.whiteboard-block:is([data-kind='code'], [data-kind='mermaid']) .whiteboard-card-source {
+  white-space: pre;
+}
+
+/* A diagram, its source, or both side by side. */
+.whiteboard-mermaid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  position: relative;
+  min-width: 0;
+}
+
+.whiteboard-mermaid img {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  object-fit: scale-down;
+}
+
+/* The last good one, while the source has a mistake. */
+.whiteboard-mermaid img[data-stale] {
+  opacity: 0.75;
+}
+
+.whiteboard-mermaid-error {
+  flex: none;
+  display: flex;
+  gap: var(--space-2);
+  overflow: auto;
+  max-height: 50%;
+  box-sizing: border-box;
+  margin: auto 0 0;
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid var(--danger-edge);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
+}
+
+/* What Mermaid says, under it in plain words. */
+.whiteboard-mermaid-error pre {
+  margin: var(--space-1) 0 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  white-space: pre-wrap;
+}
+
+.whiteboard-mermaid-error:has(> .ui-button) {
+  align-items: center;
+}
+
+/* Pressed on a sheet only looked at too, where React Flow lets nothing else be. */
+.whiteboard-mermaid-error > .ui-button {
+  margin-left: auto;
+  pointer-events: auto;
+}
+
+.whiteboard-mermaid-waiting {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: auto 0 0;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+}
+
+/* Over the foot of a drawing, which keeps its size as they come and go. */
+.whiteboard-mermaid img ~ :is(.whiteboard-mermaid-error, .whiteboard-mermaid-waiting) {
+  position: absolute;
+  right: var(--space-3);
+  bottom: var(--space-3);
+  left: var(--space-3);
+}
+
+.whiteboard-mermaid img ~ .whiteboard-mermaid-waiting {
+  right: auto;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+}
+
+:is(.whiteboard-mermaid-error, .whiteboard-mermaid-waiting) > svg {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.whiteboard-card-typed .whiteboard-mermaid {
+  flex: 1.5;
+  border-left: 1px solid var(--border);
+}
+
+.whiteboard-mermaid-views {
+  margin-left: auto;
+}
+
+.whiteboard-mermaid-views + .whiteboard-card-author {
+  margin-left: 0;
+}
+
+.whiteboard-mermaid-shapes {
+  /* Its widest size counts its padding and border, or on a narrow sheet its end is cut off. */
+  box-sizing: border-box;
+  color: var(--text);
+  font-size: var(--font-size-sm);
+}
+
+.whiteboard-mermaid-shapes button {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* The two answers stay side by side, under the question where there is no room beside it. */
+.whiteboard-mermaid-answers {
+  flex: none;
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* What going back loses can be long: it takes a line or two more, not a bar wider than a narrow sheet. */
+.whiteboard-mermaid-shapes > [role='alert'] {
+  max-width: 60ch;
+}
+
+.whiteboard-mermaid-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+/* Picked, it comes over the foot of the drawing too, and what the drawing has there goes above it. */
+.whiteboard-mermaid:has(> img) + .whiteboard-mermaid-foot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--raised);
+}
+
+.whiteboard-mermaid:has(+ .whiteboard-mermaid-foot) img ~ :is(.whiteboard-mermaid-error, .whiteboard-mermaid-waiting) {
+  bottom: var(--space-12);
+}
+
+.whiteboard-card-field {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--space-1) var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+
+.whiteboard-card-field:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+}
+
+.whiteboard-card-field[data-field='path'] {
+  flex: 1;
+}
+
+.whiteboard-card-field[data-field='startLine'] {
+  width: 6ch;
+}
+
+.whiteboard-card-field[data-field='language'] {
+  width: 12ch;
 }
 
 .whiteboard-chip-name {
@@ -712,6 +1044,19 @@ button.whiteboard-agent:focus-visible {
   right: 2px;
 }
 
+.whiteboard-left-behind {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.whiteboard-left-behind > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: var(--leading-body);
+}
+
 .whiteboard-writing {
   display: block;
   flex: none;
@@ -719,6 +1064,148 @@ button.whiteboard-agent:focus-visible {
   height: var(--size-dot);
   border-radius: var(--radius-pill);
   background: var(--harness-claude);
+}
+
+/* On the board: its frame, with a live picture of the sheet in it, and the pop-up it opens in. */
+.whiteboard-node {
+  width: 100%;
+  height: 100%;
+}
+
+.whiteboard-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+  box-shadow: var(--shadow-tile);
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+
+.react-flow__node.selected .whiteboard-frame {
+  box-shadow: var(--shadow-tile), var(--shadow-picked);
+}
+
+.whiteboard-frame-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  height: var(--space-9);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--font-size-md);
+  container: whiteboard-frame-head / inline-size;
+}
+
+.whiteboard-frame :is(.whiteboard-frame-head, .whiteboard-frame-name) > svg {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  color: var(--accent-ink);
+}
+
+.whiteboard-frame-title,
+.whiteboard-frame-name span {
+  overflow: hidden;
+  font-weight: var(--weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whiteboard-frame-count {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+/* It shortens before the whiteboard's own name does. The rate is this high because even a sliver off the name draws an ellipsis. */
+.whiteboard-frame-head .whiteboard-frame-huddle {
+  flex: 0 100000 auto;
+  min-width: var(--space-16);
+}
+
+.whiteboard-frame-huddle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whiteboard-frame-open {
+  flex: none;
+  margin-left: auto;
+}
+
+/* On a small frame its name has the room: the chip is its icon, and the count is left out. */
+@container whiteboard-frame-head (max-width: 300px) {
+  .whiteboard-frame-count,
+  .whiteboard-frame-huddle span {
+    display: none;
+  }
+
+  .whiteboard-frame-head .whiteboard-frame-huddle {
+    flex: none;
+    min-width: 0;
+  }
+}
+
+.whiteboard-frame-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--whiteboard-paper);
+}
+
+/* From further out, its header is too small to read: the canvas goes faint and the name is said at the foot. */
+.whiteboard-frame:not([data-look='full']) .whiteboard-frame-head {
+  display: none;
+}
+
+.whiteboard-frame[data-look='named'] .whiteboard-sheet {
+  opacity: 0.55;
+}
+
+.whiteboard-frame-name {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  box-sizing: border-box;
+  width: calc(100% / var(--whiteboard-unzoom));
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--border);
+  background: var(--raised);
+  font-size: var(--font-size-md);
+  transform: scale(var(--whiteboard-unzoom));
+  transform-origin: bottom left;
+}
+
+.whiteboard-frame-icon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--raised);
+  color: var(--accent-ink);
+}
+
+.whiteboard-frame-icon svg {
+  width: 40%;
+  height: 40%;
+}
+
+.whiteboard-full .full-screen-body {
+  position: relative;
+  overflow: hidden;
 }
 
 /* In the gallery (WhiteboardGallery.tsx): its tabs, its chips, a tile with one, then its sheets. */

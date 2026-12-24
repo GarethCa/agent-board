@@ -3,6 +3,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { flushCompileCache } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { readAccount } from '../accounts.ts';
 import { ConfigError } from '../hooks.ts';
 import type { HarnessName } from '../paths.ts';
 import { runPrint } from '../print.ts';
@@ -30,6 +31,7 @@ export async function runFakeCli(harness: HarnessName, invoke: () => Invocation)
   if ('reply' in invocation) {
     process[invocation.stream ?? 'stdout'].write(`${invocation.reply}\n`);
     process.exitCode = invocation.exitCode ?? 0;
+    if (invocation.hangs) waitUntilStopped();
     return;
   }
   if ('print' in invocation) {
@@ -47,7 +49,15 @@ export async function runFakeCli(harness: HarnessName, invoke: () => Invocation)
     typeMs: Number(process.env.FAKE_HARNESS_TYPE_MS ?? 0),
     demo: scenario.startsWith('demo-'),
   });
-  await play(session, scenario, invocation.prompt, process.env.FAKE_HARNESS_REPEAT === '1');
+  await play(session, scenario, invocation.prompt, process.env.FAKE_HARNESS_REPEAT === '1', () => readAccount(invocation.configDir).atLimit === true);
+}
+
+/** Keeps the process going until a signal ends it, or whatever started it is gone. */
+function waitUntilStopped(): void {
+  const parent = process.ppid;
+  setInterval(() => {
+    if (process.ppid !== parent) process.exit(1);
+  }, 500);
 }
 
 function fail(harness: HarnessName, message: string): never {

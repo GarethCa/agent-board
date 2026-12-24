@@ -369,6 +369,8 @@ interface DeliveryOptions<Row extends DeliveryRow> {
    * else for the user to see and resend.
    */
   undelivered(sessionId: string, what: string, text: string, reason: string, from?: string): void;
+  /** A message typed at the agent before the daemon last stopped was taken up then, so no turn on it is to come. */
+  takenBefore?(sessionId: string): void;
   /**
    * Marks the agent's transcript now, for what its harness takes as prompts from here on: a reader of the prompts
    * written to it since, each read at once, as a daemon shutting down needs. Undefined with no transcript to mark:
@@ -1539,6 +1541,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     options.log(`a message typed at ${sessionId} before a restart is in its transcript, taken up: delivered, not typed again`);
     takeItem(sessionId, item);
     if (item.keptAs !== undefined) options.waiting?.delivered(item.keptAs);
+    options.takenBefore?.(sessionId);
     item.settled(true);
     announce(sessionId);
     deliverAfterTurn(sessionId);

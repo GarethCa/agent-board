@@ -21,7 +21,7 @@ import { ClusterLayoutSetting } from './ClusterLayoutSetting';
 import { DockSetting } from './DockSetting';
 import { DocTilesSetting } from './DocTilesSetting';
 import { ChatSearchSetting } from './ChatSearchSetting';
-import { AgentNoteLookSetting, ChatRunsShowSetting, ClickOpensSetting, ConnectionsSetting, TethersSetting, HuddlesOpenAsSetting, TileShowsSetting } from './BoardViewSettings';
+import { AgentNoteLookSetting, ChatRunsShowSetting, ClickOpensSetting, ConnectionsSetting, TethersSetting, HuddlesOpenAsSetting, ReadingWidthSetting, TileShowsSetting } from './BoardViewSettings';
 import { ChatStyleSetting } from './ChatStyleSetting';
 import { ChatThemeSetting } from './ChatThemeSetting';
 import { ClickableLinksSetting } from './ClickableLinksSetting';
@@ -39,12 +39,16 @@ import { OpensOnSetting } from './OpensOnSetting';
 import { SETTINGS_GROUPS, settingsPaneFrom, settingsPaneText, type SettingsGroupId, type SettingsHome, type SettingsPane } from './settings-ia';
 import { drawnPane, drawnSections, searchable, searchSettings, type SettingsHit } from './settings-search';
 import { SimplifiedDesignSetting } from './SimplifiedDesignSetting';
+import { SimulatorTilesSetting } from './SimulatorTilesSetting';
 import { CharactersSetting } from './CharactersSetting';
 import { TodoLookSetting } from './TodoLookSetting';
 import { TileDesignSetting } from './TileDesignSetting';
 import { UsagePlanSetting } from './UsageSetting';
+import { UsagePacingSetting } from './UsagePacingSetting';
 import { WebTabsSetting } from './WebTabsSetting';
+import { WorktreesSetting } from './WorktreesSetting';
 import { AgentsRestSetting } from './AgentsRestSetting';
+import { ReviewRoundsSetting } from './ReviewRoundsSetting';
 import { StuckWatchSetting } from './StuckWatchSetting';
 
 type OnError = (action: string) => (error: unknown) => void;
@@ -86,7 +90,7 @@ function AgentsChatSettings() {
   );
 }
 
-/** Settings › Board › Agent tiles: under Classic, what a tile shows at rest; how a huddle opens; then when the chat's Expand all / Collapse all show. */
+/** Settings › Board › Agent tiles: under Classic, what a tile shows at rest; how a huddle opens; then when the chat's Expand all / Collapse all show, and how wide a document reads. */
 function AgentTilesSettings() {
   const simplified = useSimplified();
   return (
@@ -94,6 +98,7 @@ function AgentTilesSettings() {
       {!simplified && <TileShowsSetting />}
       <HuddlesOpenAsSetting />
       <ChatRunsShowSetting />
+      <ReadingWidthSetting />
     </>
   );
 }
@@ -155,6 +160,7 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
         <>
           <AgentTilesSettings />
           <DocTilesSetting onError={onError} />
+          <SimulatorTilesSetting onError={onError} />
           <NewAgentsOnSetting onError={onError} />
         </>
       );
@@ -181,6 +187,8 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
       );
     case 'agents.stuck':
       return <StuckWatchSetting onError={onError} />;
+    case 'agents.rounds':
+      return <ReviewRoundsSetting onError={onError} />;
     case 'agents.links':
       return <ClickableLinksSetting onError={onError} />;
     case 'prefabs.library':
@@ -191,6 +199,8 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
       return <MutedNotificationsSetting onError={onError} />;
     case 'usage.plan':
       return <UsagePlanSetting />;
+    case 'usage.pacing':
+      return <UsagePacingSetting onError={onError} />;
     case 'accounts.terminals':
       return <ExternalHooksToggle onError={onError} />;
     case 'advanced.programs':
@@ -208,6 +218,8 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
           <KeepTerminalsSetting />
         </>
       );
+    case 'advanced.worktrees':
+      return <WorktreesSetting onError={onError} />;
     case 'advanced.service':
       return <DaemonStatusSetting />;
     default:

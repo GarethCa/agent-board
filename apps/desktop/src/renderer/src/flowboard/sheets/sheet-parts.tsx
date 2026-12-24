@@ -1,7 +1,7 @@
 // What a flow step's sheet and the bodies for each kind share: what they read, what they are given, and the parts
 // they are built from. Kept apart from the sheet's frame, which imports each body, so imports go one way.
 import { useEffect, useState, type ReactNode } from 'react';
-import type { IntakeFlow, IntakeGraph, IntakeLimitState, IntakeNode, IntakeReplay, IntakeStepAnswer } from '@agent-board/daemon/protocol';
+import type { IntakeFlow, IntakeGraph, IntakeItem, IntakeLimitState, IntakeMade, IntakeNode, IntakeReplay, IntakeStepAnswer, IntakeTestFire, IntakeTrailStep } from '@agent-board/daemon/protocol';
 import { Input } from '../../ui';
 import type { InputProps } from '../../ui/Field';
 /** What a sheet reads and asks of the daemon: the window's intake calls, or the gallery's fakes. */
@@ -12,8 +12,18 @@ export interface SheetReads {
   replay(flowId: string, graph: IntakeGraph, nodeId: string): Promise<IntakeReplay>;
   /** A step's last answers, newest first. */
   answers(flowId: string, nodeId: string): Promise<IntakeStepAnswer[]>;
+  /** An item with every step it took and what was made for it. */
+  trail(itemId: string): Promise<{ item: IntakeItem; steps: IntakeTrailStep[]; made: IntakeMade[] }>;
+  /** An item run through a flow without anything done. */
+  testFire(flowId: string, itemId: string): Promise<IntakeTestFire>;
+  /** The step an item stopped at; null when it stopped at none in its flow. */
+  stoppedAt(itemId: string): Promise<string | null>;
   /** Lets an item waiting at a limit through it now, once. */
   sendNow(itemId: string): Promise<unknown>;
+  /** Lets an item held for the user's OK go on, or drops it. */
+  ok(itemId: string, heldAt: string, version: number): Promise<unknown>;
+  done(itemId: string, heldAt: string, version: number): Promise<unknown>;
+  drop(itemId: string): Promise<unknown>;
   /** Calls `listener` with a flow's id when its items move or its live state changes. */
   onMoved(listener: (flowId: string) => void): () => void;
 }
@@ -78,13 +88,34 @@ export function SavedInput({ value, onSave, ...rest }: Omit<InputProps, 'value' 
   );
 }
 
+/** `call` made once for each burst of `soon`s, `ms` after the first of them; `stop` drops the one due. */
+export function gathered(call: () => void, ms: number): { soon(): void; stop(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    soon: () => {
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        call();
+      }, ms);
+    },
+    stop: () => clearTimeout(timer),
+  };
+}
+
 /**
- * A count that goes up each time flow `flowId`'s items move, a key for what to read again; and a call to count one
- * more by hand, after the sheet moved one itself.
+ * A count that goes up each time flow `flowId`'s items move, or once for all that move within `gather` ms: a key for
+ * what to read again. And a call to count one more by hand, after the sheet moved one itself.
  */
-export function useMoved(reads: SheetReads, flowId: string): [number, () => void] {
+export function useMoved(reads: SheetReads, flowId: string, gather = 0): [number, () => void] {
   const [moved, setMoved] = useState(0);
-  useEffect(() => reads.onMoved((each) => each === flowId && setMoved((count) => count + 1)), [reads, flowId]);
+  useEffect(() => {
+    const { soon, stop } = gathered(() => setMoved((count) => count + 1), gather);
+    const off = reads.onMoved((each) => each === flowId && soon());
+    return () => {
+      off();
+      stop();
+    };
+  }, [reads, flowId, gather]);
   return [moved, () => setMoved((count) => count + 1)];
 }
 

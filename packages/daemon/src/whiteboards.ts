@@ -157,6 +157,9 @@ export function createWhiteboardHost(options: WhiteboardHostOptions) {
     }
   };
 
+  const onlyTabOf = (whiteboard: Whiteboard, huddle: string) => whiteboard.huddle === huddle && whiteboard.itemId === null;
+  /** The whiteboards to let go of with each agent being deleted, by its session id, and how many deletes of it are running. */
+  const lettingGo = new Map<string, { ids: ReadonlySet<string>; running: number }>();
   /** The rescues under way. */
   const rescues = new Set<Promise<void>>();
 
@@ -241,7 +244,8 @@ export function createWhiteboardHost(options: WhiteboardHostOptions) {
         if (tab === true && huddle === null) throw invalidParams('you are in no huddle, so it can be no tab of yours: put it on the board');
         if (huddle === null && !onBoard) throw invalidParams(`that would leave “${whiteboard.title}” in no place: keep it in your huddle's tab or on the board`);
         if (onBoard && whiteboard.itemId === null) await putBeside(whiteboard, me);
-        store.setHuddle(whiteboard.id, huddle);
+        // Not said which: the one it is in now, as it may have moved while it was put on the board.
+        store.setHuddle(whiteboard.id, tab === undefined ? store.get(whiteboard.id).huddle : huddle);
         if (!onBoard) await takeOff(whiteboard);
         return told(store.get(whiteboard.id));
       },
@@ -265,9 +269,15 @@ export function createWhiteboardHost(options: WhiteboardHostOptions) {
       'whiteboard.place': async (params) => {
         const p = paramsObject(params);
         const whiteboard = named(stringParam(p, 'id'));
+        const from = optionalStringParam(p, 'onlyTabOf');
+        if (from !== undefined && !onlyTabOf(whiteboard, from)) return whiteboard;
         const huddle = p.huddle === undefined ? whiteboard.huddle : p.huddle === null ? null : huddleParam(p.huddle);
-        const place = p.place === undefined || p.place === null ? p.place : placeParam(p.place);
-        if (place) {
+        const place = p.place === undefined || p.place === null || p.place === 'beside' ? p.place : placeParam(p.place);
+        if (place === 'beside') {
+          const chat = agents.get(huddle ?? whiteboard.huddle ?? '');
+          if (chat === undefined) throw invalidParams(`“${whiteboard.title}” is in no huddle to put it beside`);
+          if (whiteboard.itemId === null) await putBeside(whiteboard, chat);
+        } else if (place) {
           if (whiteboard.itemId === null) await putOnBoard(whiteboard, place);
           else {
             const object = (await call('item.list', undefined)).find((item) => item.id === whiteboard.itemId);
@@ -277,7 +287,8 @@ export function createWhiteboardHost(options: WhiteboardHostOptions) {
             await call('item.update', { id: whiteboard.itemId, ...place });
           }
         }
-        store.setHuddle(whiteboard.id, huddle);
+        // As above: a move made while it was put on the board stands.
+        store.setHuddle(whiteboard.id, p.huddle === undefined ? store.get(whiteboard.id).huddle : huddle);
         if (place === null) await takeOff(whiteboard);
         return told(store.get(whiteboard.id));
       },
@@ -317,15 +328,41 @@ export function createWhiteboardHost(options: WhiteboardHostOptions) {
       for (const [id, itemId] of objects) if ((before.get(id) ?? null) !== itemId) told(store.get(id));
     },
 
-    /** An agent is going from the board: what its huddle's tabs hold goes where its tile is. */
+    /**
+     * Runs `remove`, the delete of agent `sessionId`, with the whiteboards `ids` to be let go of as it goes, not put on
+     * the board. A delete that is refused, fails or is cut short leaves them all. Of two at once, only those both name
+     * are let go of.
+     */
+    async lettingGo(sessionId: string, ids: readonly string[], remove: () => Promise<unknown>): Promise<void> {
+      const asked = lettingGo.get(sessionId) ?? { ids: new Set(ids), running: 0 };
+      asked.ids = new Set(ids.filter((id) => asked.ids.has(id)));
+      asked.running += 1;
+      lettingGo.set(sessionId, asked);
+      try {
+        await remove();
+      } finally {
+        asked.running -= 1;
+        if (asked.running === 0) lettingGo.delete(sessionId);
+      }
+    },
+
+    /**
+     * An agent is going from the board: once it has, what its huddle's tabs hold goes where its tile was, but for those
+     * let go of with it. Its delete can still fail after this, and then no whiteboard of its moves.
+     */
     onRemoving(sessionId: string): void {
+      const asked = lettingGo.get(sessionId)?.ids;
       if (!store.list().some((each) => each.huddle === sessionId)) return;
       const agent = agents.get(sessionId);
       const at = agent === undefined ? undefined : { zoneId: agent.zoneId, boardId: agent.boardId, ...(agent.position ?? { x: 0, y: 0 }) };
       const spot = async (): Promise<BoardPlace | undefined> =>
         agent?.position === null && agent.zoneId !== null ? { ...at!, ...(await options.freeSpot(agent.zoneId, WHITEBOARD_OBJECT_SIZE)) } : at;
       const rescued = spot()
-        .then((place) => rescue(sessionId, place))
+        .then((place) => {
+          if (agents.get(sessionId) !== undefined) return;
+          for (const each of store.list()) if (asked?.has(each.id) && onlyTabOf(each, sessionId)) told(store.setHuddle(each.id, null));
+          return rescue(sessionId, place);
+        })
         .catch((error: unknown) => log(`could not put ${sessionId}'s whiteboards on the board: ${(error as Error).message}`))
         .finally(() => rescues.delete(rescued));
       rescues.add(rescued);

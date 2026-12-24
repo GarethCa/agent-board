@@ -1,7 +1,7 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { rmSync } from 'node:fs';
-import { agents, launch, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
+import { agents, launch, sessionWindow, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import type { FakeScenario } from '@agent-board/fake-harness';
@@ -17,6 +17,20 @@ async function spawn(window: Page, prompt: string, harness: 'Claude' | 'Codex' =
   const before = await agents(window);
   await spawnAgent(window, 'monorepo', prompt, { harness });
   return (await agents(window)).find((agent) => !before.some((known) => known.sessionId === agent.sessionId))!;
+}
+
+/**
+ * Opens the Codex agent's pane, then waits until the daemon holds its permission request. Codex runs four hook commands
+ * one after another to get there, each a process of its own, which together can outlast the 5 s a card gets. Once the
+ * request is held only the pane is left to wait for. One never held fails here, naming the state the agent stopped in.
+ */
+async function openAskingCodex(window: Page, agent: Agent): Promise<void> {
+  await tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`)).dblclick();
+  const reached = async () => {
+    const { state, permissions } = await latest(window, agent);
+    return permissions.some((prompt) => prompt.heldUntil !== null) ? 'request held' : state;
+  };
+  await expect.poll(reached, { message: 'the board holds the Codex permission request', timeout: TURN_MS }).toBe('request held');
 }
 
 /** Runs `body` with the app open on a fresh repo zone whose agents run the fake claude's `scenario`, suggesting a rule to allow. */
@@ -139,7 +153,7 @@ test('Esc puts a permission off without answering it, and a line brings it back'
 test('under Codex, Allow once and Deny reach the harness and there is no Allow for this session', async () => {
   await withApp('long-permission', async (window) => {
     const allowed = await spawn(window, 'pnpm test', 'Codex');
-    await tile(window).and(window.locator(`[data-session-id="${allowed.sessionId}"]`)).dblclick();
+    await openAskingCodex(window, allowed);
     const frame = decision(window);
     await expect(frame.getByTestId('permission-sentence')).toHaveText('Run a command: run it');
     await expect(frame.getByRole('button')).toHaveText([/^Decide later/, 'Answer in the terminal', 'Deny', 'Allow once']);
@@ -151,7 +165,7 @@ test('under Codex, Allow once and Deny reach the harness and there is no Allow f
     await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
 
     const denied = await spawn(window, 'pnpm install', 'Codex');
-    await tile(window).and(window.locator(`[data-session-id="${denied.sessionId}"]`)).dblclick();
+    await openAskingCodex(window, denied);
     await decision(window).getByRole('button', { name: 'Deny' }).click();
     await expect.poll(async () => (await latest(window, denied)).permissions).toHaveLength(0);
     await openTerminal(window);
@@ -162,7 +176,7 @@ test('under Codex, Allow once and Deny reach the harness and there is no Allow f
 test('under Codex the terminal says the prompt waits in Needs you, and Answer in the terminal has it ask there', async () => {
   await withApp('long-permission', async (window) => {
     const agent = await spawn(window, 'pnpm lint', 'Codex');
-    await tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`)).dblclick();
+    await openAskingCodex(window, agent);
     await expect(decision(window)).toBeVisible();
     await openTerminal(window);
     const banner = sessionWindow(window).getByTestId('agent-blocked-banner');
@@ -179,7 +193,7 @@ test('under Codex the terminal says the prompt waits in Needs you, and Answer in
 test('under Codex a destructive command has Review… and Deny, and Review… lets its terminal ask', async () => {
   await withApp('permission', async (window) => {
     const agent = await spawn(window, 'Clean up', 'Codex');
-    await tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`)).dblclick();
+    await openAskingCodex(window, agent);
     const frame = decision(window);
     await expect(frame.getByRole('button')).toHaveText([/^Decide later/, 'Deny', 'Review…']);
     await frame.getByRole('button', { name: 'Review…' }).click();

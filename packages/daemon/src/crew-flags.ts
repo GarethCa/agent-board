@@ -12,12 +12,18 @@
 // quiet at its prompt for `QUIET_CREW_MS` with nothing told since its turn ended is told as one line, once each time it
 // comes to rest; and an orchestrator that sits at its prompt for `LEAD_UNTOLD_MS` with its crew's news still untyped is
 // raised to the user.
+// An orchestrator subscribed to its crew's news (`crew-done`, `crew-stuck`: event-subscriptions.ts) has it as board
+// events instead, never both: kept at once, so a restart, a turn that runs long or a pause of its own loses none. An
+// event it was not yet told is withdrawn in three cases: a message of its own reached that crew member (`answering`),
+// the crew member was only quiet and works again, or the crew member has a new lead, subscribed too, which is given it
+// instead.
 import { systemClock, type Clock } from './clock.ts';
 import { oneLine } from './terminal-input.ts';
 import { agentRefOf, restsFinished, type Agent, type AgentState } from './protocol.ts';
 import { markerOfMessage } from './turn-status.ts';
 import type { RunStart } from './schedules.ts';
 import { flagLeadOf } from './huddles.ts';
+import type { EventSubscriptions } from './event-subscriptions.ts';
 
 /**
  * States of a live agent at its prompt: only these are worth asking the deliveries about. `scheduled` is an agent with
@@ -75,6 +81,12 @@ export interface CrewFlagOptions {
    * `LEAD_UNTOLD_MS`. Without it, nothing is raised.
    */
   raise?(sessionId: string, reason: string): void;
+  /** The orchestrators' event subscriptions: one subscribed to its crew's news has it there. Without it, none is. */
+  events?: Pick<EventSubscriptions, 'hears' | 'tell' | 'heard' | 'owes' | 'reached' | 'crewNewsWaits' | 'unheard' | 'takeBack'>;
+  /** How the message to `sessionId` kept in the outbox under `key` stands; undefined once it is handed back. */
+  deliveryOf?(key: string, sessionId: string): 'waiting' | 'delivered' | undefined;
+  /** Whether the agent's flag was raised for the user alone: its orchestrator is never told of it. */
+  flagForUser?(sessionId: string): boolean;
   /** Times the gathering of a burst of flags, and the quiet watches: the system clock by default. */
   clock?: Clock;
   log(message: string): void;
@@ -91,6 +103,13 @@ export interface CrewFlags {
    * as a checked hand-off can, tells nothing of that turn's finish.
    */
   sent(from: string, to: string, turn?: number): void;
+  /**
+   * The agent `by` is sending `to` a message. The answer is called as it reaches `to`: if `by` is its orchestrator,
+   * what `to` had told it by the time it was sent is answered, and not told if it wasn't yet. What came since still is.
+   * Called with the message's outbox key, one still to wake `to` or wait until it is up, it is answered once a turn
+   * starts on that message, and not at all if it is handed back.
+   */
+  answering(by: string, to: string): (waitingAs?: string) => void;
   /** Which of `sessionId`'s turns is under way, or was last ended: it changes each time the agent leaves its prompt. */
   turnOf(sessionId: string): number;
   /** Stops every gather under way, as the daemon shuts down: nothing more is typed. */
@@ -107,15 +126,21 @@ interface CaughtNews {
   line: string;
 }
 
+/** The kind of board event a crew member's caught news is. */
+const eventOf = (news: CaughtNews) => (news.kind === 'finished' ? 'crew-done' : 'crew-stuck');
+
+const flagLine = (agent: Agent) => `${agent.name} (${refOf(agent)}) needs you: ${agent.flag!.reason}`;
+const finishLine = (agent: Agent) => `${agent.name} (${refOf(agent)}) finished${agent.status === null ? '.' : `: ${oneLine(agent.status.summary)}`}`;
+const caughtLine = (agent: Agent, news: CaughtNews) =>
+  `${agent.name} (${refOf(agent)}) ${news.kind === 'finished' ? 'finished: ' : news.kind === 'needs' ? 'needs you: ' : ''}${news.line}`;
+
+/** The keys a crew member's flag and finish are kept under as board events, as all its news, by its id: the same after a restart. */
+const flagKey = (agent: Agent) => `${agent.sessionId}:flag:${agent.flag!.id}:${agent.flag!.at}`;
+const finishKey = (agent: Agent) => `${agent.sessionId}:finish:${agent.workFinishedAt}`;
+
 /** What the orchestrator reads of its crew's flags and finishes, and the news caught for it. */
 function crewFlagMessage(flagged: readonly Agent[], finished: readonly Agent[], caught: readonly (readonly [Agent, CaughtNews])[]): string {
-  const caughtLine = ([agent, news]: readonly [Agent, CaughtNews]) =>
-    `[agent-board] ${agent.name} (${refOf(agent)}) ${news.kind === 'finished' ? 'finished: ' : news.kind === 'needs' ? 'needs you: ' : ''}${news.line}`;
-  const lines = [
-    ...flagged.map((agent) => `[agent-board] ${agent.name} (${refOf(agent)}) needs you: ${agent.flag!.reason}`),
-    ...finished.map((agent) => `[agent-board] ${agent.name} (${refOf(agent)}) finished${agent.status === null ? '.' : `: ${oneLine(agent.status.summary)}`}`),
-    ...caught.map(caughtLine),
-  ];
+  const lines = [...flagged.map(flagLine), ...finished.map(finishLine), ...caught.map(([agent, news]) => caughtLine(agent, news))].map((line) => `[agent-board] ${line}`);
   const ref = (agents: readonly Agent[]) => (agents.length === 1 ? refOf(agents[0]!) : '<ref>');
   const others = [...finished, ...caught.map(([agent]) => agent)];
   return [
@@ -137,11 +162,22 @@ function lastSaid(agent: Pick<Agent, 'lastMessage'>): string {
 
 export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
   const clock = options.clock ?? systemClock;
+  const { events } = options;
+  /** Who is told the agent's news of this kind: its lead while its flags reach it (`ledBy`), or while subscribed, paused too. */
+  const toldTo = (agent: Agent, kind: 'crew-done' | 'crew-stuck'): string | null => {
+    const leadId = flagLeadOf(agent);
+    return leadId !== null && (agent.ledBy !== null || events?.hears(leadId, kind) === true) ? leadId : null;
+  };
+  /** Whether the agent holds a finish its subscribed lead was never given: one made as the last daemon stopped. */
+  const owed = (agent: Agent): boolean => {
+    const leadId = flagLeadOf(agent);
+    return leadId !== null && agent.workFinishedAt !== null && events?.owes(leadId, 'crew-done', finishKey(agent), agent.workFinishedAt) === true;
+  };
   /** Per crew member, the flag (by id) already typed to its orchestrator. */
   const told = new Map<string, number>();
   /** Per crew member, the finish (its `workFinishedAt`) already typed to its orchestrator, or heard in its wait. */
   const toldFinish = new Map<string, string>(
-    (options.seed ?? []).flatMap((agent) => (agent.workFinishedAt === null ? [] : [[agent.sessionId, agent.workFinishedAt] as const])),
+    (options.seed ?? []).flatMap((agent) => (agent.workFinishedAt === null || owed(agent) ? [] : [[agent.sessionId, agent.workFinishedAt] as const])),
   );
   /** The crew members that sent their orchestrator a message in the turn under way, or the one they last ended. */
   const sentToLead = new Set<string>();
@@ -172,16 +208,22 @@ export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
   const raised = new Set<string>();
   /**
    * Whether the agent rests finished, its finish not yet told, to a lead its flags reach (`ledBy`: live, never the
-   * Captain). A finish its lead already has (a message from it this turn) or a running crew's member's counts as told.
+   * Captain) or one subscribed to it. A finish its lead already has (a message from it this turn) or a running crew's member's counts as told.
    */
   const finishToTell = (agent: Agent): boolean => {
-    if (agent.ledBy === null || !restsFinished(agent) || toldFinish.get(agent.sessionId) === agent.workFinishedAt) return false;
+    const leadId = toldTo(agent, 'crew-done');
+    if (leadId === null || !restsFinished(agent) || toldFinish.get(agent.sessionId) === agent.workFinishedAt) return false;
     if (!sentToLead.has(agent.sessionId) && options.drivenByCrew?.(agent.sessionId) !== true) return true;
     toldFinish.set(agent.sessionId, agent.workFinishedAt!);
+    events?.heard(leadId, 'crew-done', finishKey(agent));
     return false;
   };
   /** Per crew member with a flag or finish not yet typed, its orchestrator: an orchestrator with none is never looked at. */
   const pending = new Map<string, string>();
+  /** Per crew member, the lead given its news as board events, and the keys of its last flag and finish there. */
+  const given = new Map<string, { leadId: string; flag?: string; finish?: string }>();
+  /** Per crew member, its orchestrator's messages it is yet to start a turn on, each with what it answers (`answering`). */
+  const answersWaiting = new Map<string, { key: string; answered(): void }[]>();
   /** The orchestrators being typed to now. */
   const typing = new Set<string>();
   /** Per orchestrator gathering a burst of new flags, the timer that tells them. */
@@ -197,36 +239,97 @@ export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
    */
   const judgeTurnEnd = (agent: Agent) => {
     if (!AT_PROMPT_OR_PAUSED.has(agent.state) || (agent.finishedAt ?? null) === null || judged.get(agent.sessionId) === agent.finishedAt) return;
-    // No lead to tell now (one paused has none): the turn is judged once its lead is back.
-    if (agent.ledBy === null) return;
+    const marker = markerOfMessage(agent.lastMessage);
+    // No lead to tell now (one paused has none, unless subscribed): the turn is judged once its lead is back.
+    if (toldTo(agent, marker?.state === 'done' ? 'crew-done' : 'crew-stuck') === null) return;
     judged.set(agent.sessionId, agent.finishedAt!);
     if (options.drivenByCrew?.(agent.sessionId) === true) return;
     if (agent.flag !== null || agent.workFinishedAt !== null || sentToLead.has(agent.sessionId)) return;
-    const marker = markerOfMessage(agent.lastMessage);
     if (marker === null || marker.state === null) return;
     caught.set(agent.sessionId, { kind: marker.state === 'done' ? 'finished' : 'needs', line: marker.summary });
   };
 
   /**
    * The crew member's quiet spell is up: told as a line once, unless its orchestrator has heard from it since. With no
-   * lead to tell now (one paused has none), the spell is left due, and told once its lead is back.
+   * lead to tell now (one paused has none, unless subscribed), the spell is left due, and told once its lead is back.
    */
   const quietFor = (sessionId: string) => {
     const spell = spells.get(sessionId);
     const agent = options.agent(sessionId);
     if (spell === undefined || spell.told || agent === undefined) return;
-    if (agent.ledBy === null && stays(agent)) {
+    const leadId = toldTo(agent, 'crew-stuck');
+    if (leadId === null && stays(agent)) {
       spell.due = true;
       return;
     }
     spell.told = true;
-    const leadId = flagLeadOf(agent);
-    if (leadId === null || agent.ledBy === null || !stays(agent) || options.drivenByCrew?.(sessionId) === true) return;
+    if (leadId === null || !stays(agent) || options.drivenByCrew?.(sessionId) === true) return;
     if (agent.flag !== null || (agent.ask ?? null) !== null || (agent.plan ?? null) !== null || restsFinished(agent) || sentToLead.has(sessionId) || hasNews(agent)) return;
     const minutes = Math.round((clock.now() - spell.since) / 60_000);
     caught.set(sessionId, { kind: 'quiet', line: `idle ${minutes} min, last said: ${lastSaid(agent)}` });
+    route(agent);
+    if (!caught.has(sessionId)) return;
     pending.set(sessionId, leadId);
     gather(leadId);
+  };
+
+  /**
+   * Gives a subscribed lead the crew member's news as board events, each marked told as it is kept there: it is typed
+   * from there, not from here. While a message from here is being typed to that lead, the news in it stays here.
+   */
+  const route = (agent: Agent) => {
+    const leadId = flagLeadOf(agent);
+    const { sessionId, flag } = agent;
+    // A new lead hears what the one before it never got.
+    const before = given.get(sessionId);
+    const moved = before !== undefined && before.leadId !== leadId;
+    if (moved) {
+      given.delete(sessionId);
+      if (before.flag !== undefined && events?.reached(before.leadId, before.flag) !== true) told.delete(sessionId);
+      if (before.finish !== undefined && events?.reached(before.leadId, before.finish) !== true) toldFinish.delete(sessionId);
+    }
+    if (events === undefined || leadId === null || typing.has(leadId)) return;
+    const mine = given.get(sessionId) ?? { leadId };
+    const give = (kind: 'crew-done' | 'crew-stuck', key: string, line: string) => {
+      events.tell(leadId, kind, key, line);
+      given.set(sessionId, mine);
+      // Its orchestrator hears from it this spell: its quiet is not told.
+      const spell = spells.get(sessionId);
+      if (spell !== undefined) spell.told = true;
+    };
+    if (flag !== null && told.get(sessionId) !== flag.id && events.hears(leadId, 'crew-stuck') && options.flagForUser?.(sessionId) !== true) {
+      told.set(sessionId, flag.id);
+      mine.flag = flagKey(agent);
+      give('crew-stuck', mine.flag, flagLine(agent));
+    }
+    if (events.hears(leadId, 'crew-done') && finishToTell(agent)) {
+      toldFinish.set(sessionId, agent.workFinishedAt!);
+      mine.finish = finishKey(agent);
+      give('crew-done', mine.finish, finishLine(agent));
+    }
+    const news = caught.get(sessionId);
+    if (news !== undefined && events.hears(leadId, eventOf(news))) {
+      caught.delete(sessionId);
+      const line = caughtLine(agent, news);
+      give(eventOf(news), `${sessionId}:${news.kind}:${agent.finishedAt}`, news.kind === 'quiet' ? line : `${line} (from its last message's STATUS line, with no board call)`);
+    }
+    // The lead before no longer hears what the new one was given. What the new one has no event of (it isn't subscribed,
+    // or is being typed to) stays the old one's: kept nowhere else, a restart would lose it.
+    if (moved) {
+      if (mine.flag !== undefined && mine.flag === before.flag) events.takeBack(before.leadId, mine.flag);
+      if (mine.finish !== undefined && mine.finish === before.finish) events.takeBack(before.leadId, mine.finish);
+    }
+  };
+
+  /** Sees to the messages the crew member was yet to start a turn on: one it did is answered, one handed back answers nothing. */
+  const settleAnswers = (sessionId: string) => {
+    const still = (answersWaiting.get(sessionId) ?? []).filter(({ key, answered }) => {
+      const state = options.deliveryOf?.(key, sessionId);
+      if (state === 'delivered') answered();
+      return state === 'waiting';
+    });
+    if (still.length > 0) answersWaiting.set(sessionId, still);
+    else answersWaiting.delete(sessionId);
   };
 
   /** Starts or ends the crew member's spell at rest, as it comes to rest or leaves it. */
@@ -236,7 +339,7 @@ export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
     const spell = spells.get(sessionId);
     if (atRest && spell === undefined && flagLeadOf(agent) !== null) {
       spells.set(sessionId, { since: clock.now(), cancel: clock.setTimer(() => quietFor(sessionId), QUIET_CREW_MS), told: false });
-    } else if (atRest && spell?.due === true && agent.ledBy !== null) {
+    } else if (atRest && spell?.due === true && toldTo(agent, 'crew-stuck') !== null) {
       spell.due = false;
       quietFor(sessionId);
     } else if (!atRest && spell !== undefined) {
@@ -244,6 +347,8 @@ export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
       spells.delete(sessionId);
       // A quiet not yet typed is of a rest that is over.
       if (caught.get(sessionId)?.kind === 'quiet') caught.delete(sessionId);
+      const leadId = flagLeadOf(agent);
+      if (leadId !== null) for (const { key } of events?.unheard(leadId, `${sessionId}:quiet:`) ?? []) events?.takeBack(leadId, key);
     }
   };
 
@@ -253,7 +358,7 @@ export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
    */
   const watchLead = (leadId: string) => {
     const lead = options.agent(leadId);
-    const untold = lead !== undefined && lead.endedAt === null && AT_PROMPT.has(lead.state) && [...pending.values()].includes(leadId);
+    const untold = lead !== undefined && lead.endedAt === null && AT_PROMPT.has(lead.state) && ([...pending.values()].includes(leadId) || events?.crewNewsWaits(leadId) === true);
     if (!untold) {
       leadWatches.get(leadId)?.();
       leadWatches.delete(leadId);
@@ -267,9 +372,9 @@ export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
         leadWatches.delete(leadId);
         const now = options.agent(leadId);
         const waiting = [...pending].filter(([, to]) => to === leadId).map(([sessionId]) => options.agent(sessionId)?.name ?? refOf({ sessionId }));
-        if (now === undefined || now.endedAt !== null || !AT_PROMPT.has(now.state) || waiting.length === 0) return;
+        if (now === undefined || now.endedAt !== null || !AT_PROMPT.has(now.state) || (waiting.length === 0 && events?.crewNewsWaits(leadId) !== true)) return;
         raised.add(leadId);
-        options.raise?.(leadId, oneLine(`Its crew's news has waited ${Math.round(LEAD_UNTOLD_MS / 60_000)} min untyped at its prompt: ${waiting.join(', ')}`).slice(0, 300));
+        options.raise?.(leadId, oneLine(`Its crew's news has waited ${Math.round(LEAD_UNTOLD_MS / 60_000)} min untyped at its prompt${waiting.length === 0 ? '' : `: ${waiting.join(', ')}`}`).slice(0, 300));
       }, LEAD_UNTOLD_MS),
     );
   };
@@ -328,6 +433,9 @@ export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
     );
   };
 
+  // A finish the last daemon never gave a subscribed lead.
+  for (const agent of options.seed ?? []) if (owed(agent)) route(agent);
+
   return {
     observe(agent) {
       const { flag } = agent;
@@ -345,8 +453,10 @@ export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
       }
       const gone = !stays(agent);
       if (gone) caught.delete(agent.sessionId);
+      settleAnswers(agent.sessionId);
       judgeTurnEnd(agent);
       watchQuiet(agent);
+      route(agent);
       // A helper's flag and finish go to its huddle's chat, whoever started it.
       const leadId = flagLeadOf(agent);
       if (leadId !== null && hasNews(agent)) pending.set(agent.sessionId, leadId);
@@ -354,6 +464,7 @@ export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
       if (flag === null) told.delete(agent.sessionId);
       if (agent.workFinishedAt === null) toldFinish.delete(agent.sessionId);
       if (gone) {
+        given.delete(agent.sessionId);
         sentToLead.delete(agent.sessionId);
         wasAtPrompt.delete(agent.sessionId);
         turns.delete(agent.sessionId);
@@ -367,13 +478,30 @@ export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
     sent(from, to, turn) {
       if (turn !== undefined && turn !== (turns.get(from) ?? 0)) return;
       const sender = options.agent(from);
-      if (sender !== undefined && flagLeadOf(sender) === to) sentToLead.add(from);
+      if (sender === undefined || flagLeadOf(sender) !== to) return;
+      sentToLead.add(from);
+      if (sender.workFinishedAt !== null) events?.heard(to, 'crew-done', finishKey(sender));
+    },
+    answering(by, to) {
+      const agent = options.agent(to);
+      if (agent === undefined || flagLeadOf(agent) !== by) return () => {};
+      const answered = events?.unheard(by, `${to}:`) ?? [];
+      if (answered.length === 0) return () => {};
+      const hear = () => {
+        for (const { kind, key } of answered) events?.heard(by, kind, key);
+      };
+      return (waitingAs) => {
+        if (waitingAs === undefined) return hear();
+        answersWaiting.set(to, [...(answersWaiting.get(to) ?? []), { key: waitingAs, answered: hear }]);
+        settleAnswers(to);
+      };
     },
     turnOf: (sessionId) => turns.get(sessionId) ?? 0,
     heardFinished(by, agents) {
       for (const agent of agents) {
         if (agent.workFinishedAt === null || flagLeadOf(agent) !== by) continue;
         toldFinish.set(agent.sessionId, agent.workFinishedAt);
+        events?.heard(by, 'crew-done', finishKey(agent));
         if (!hasNews(agent)) pending.delete(agent.sessionId);
       }
     },

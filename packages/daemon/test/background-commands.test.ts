@@ -1,6 +1,6 @@
 import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   childrenOf,
   createBackgroundCommands,
@@ -133,8 +133,8 @@ describe('liveCommands', () => {
 });
 
 describe('createBackgroundCommands', () => {
-  function setup(atPrompt: () => { sessionId: string; harness: 'claude' | 'codex' }[]) {
-    let table: ProcessEntry[] = [];
+  function setup(turnOver: () => { sessionId: string; harness: 'claude' | 'codex' }[]) {
+    let table: ProcessEntry[] | undefined = [];
     let now = T0;
     let reads = 0;
     let failure: Error | undefined;
@@ -144,7 +144,7 @@ describe('createBackgroundCommands', () => {
     const ended: { sessionId: string; command: string; startedAt: number }[] = [];
     const readable: string[] = [];
     const commands = createBackgroundCommands({
-      atPrompt,
+      turnOver,
       readable: (sessionId) => readable.push(sessionId),
       ended: (sessionId, run) => ended.push({ sessionId, ...run }),
       pidOf: (sessionId) => (sessionId === 'claude-agent' ? 100 : sessionId === 'codex-agent' ? 300 : undefined),
@@ -176,7 +176,8 @@ describe('createBackgroundCommands', () => {
         held = undefined;
         return () => (letGo(), read);
       },
-      setTable: (next: ProcessEntry[]) => (table = next),
+      /** `undefined` as on a machine with no process table. */
+      setTable: (next: ProcessEntry[] | undefined) => (table = next),
       advance: (ms: number) => (now += ms),
     };
   }
@@ -213,6 +214,15 @@ describe('createBackgroundCommands', () => {
     await at.commands.refresh();
     expect(at.commands.of('claude-agent')).toEqual([]);
     expect(at.changes).toEqual(['claude-agent']);
+  });
+
+  it.each(['StopFailure', 'Interrupt'])('looks once a turn ends on %s too', async (event) => {
+    const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
+    at.commands.onHook('claude-agent', backgroundBash('pnpm dev'));
+    at.commands.onHook('claude-agent', { hook_event_name: event });
+    expect(at.commands.of('claude-agent')).toEqual([{ command: 'pnpm dev', startedAt: new Date(T0).toISOString() }]);
+    await Promise.resolve();
+    expect(at.reads()).toBe(1);
   });
 
   it('waits for the read before showing a command its turn started long ago, which may have ended in the turn', async () => {
@@ -269,6 +279,64 @@ describe('createBackgroundCommands', () => {
     at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'KillShell', tool_input: { shell_id: 'b9' }, tool_response: {} });
     await at.commands.refresh();
     expect(at.reads()).toBe(0);
+  });
+
+  it('records a command moved to the background after it started, by the id its result gives', async () => {
+    const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
+    const input = { command: 'pnpm check:pr' };
+    at.commands.onHook('claude-agent', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: input });
+    expect(at.commands.hasRecorded('claude-agent')).toBe(false);
+    at.commands.onHook('claude-agent', {
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Bash',
+      tool_use_id: 'toolu_1',
+      tool_input: input,
+      tool_response: { stdout: '', backgroundTaskId: 'b1' },
+    });
+    expect(at.commands.hasRecorded('claude-agent')).toBe(true);
+    at.setTable([{ pid: 150, ppid: 100, elapsedMs: 90_000, args: CLAUDE_WRAPPER('pnpm check:pr') }]);
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    expect(at.commands.of('claude-agent').map((each) => each.command)).toEqual(['pnpm check:pr']);
+    await at.commands.refresh();
+    expect(at.commands.of('claude-agent').map((each) => each.command)).toEqual(['pnpm check:pr']);
+
+    at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'TaskStop', tool_input: { task_id: 'b1' }, tool_response: {} });
+    expect(at.commands.hasRecorded('claude-agent')).toBe(false);
+  });
+
+  it('records a moved command once, though its hook comes again with no tool call id', () => {
+    const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
+    const moved = { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'sleep 600' }, tool_response: { backgroundTaskId: 'b1' } };
+    at.commands.onHook('claude-agent', moved);
+    at.commands.onHook('claude-agent', moved);
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    expect(at.commands.of('claude-agent')).toHaveLength(1);
+  });
+
+  const failedBash = (isInterrupt: boolean) => ({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_use_id: 'toolu_1', is_interrupt: isInterrupt });
+
+  it('keeps the record of an interrupted call, whose command may run on: a read finds it, and with no process table it stays unknown', async () => {
+    const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    at.commands.onHook('claude-agent', failedBash(true));
+    at.commands.onHook('claude-agent', { hook_event_name: 'Stop' });
+    at.setTable([{ pid: 150, ppid: 100, elapsedMs: 0, args: CLAUDE_WRAPPER('sleep 600') }]);
+    at.advance(30_000);
+    await at.commands.refresh();
+    expect(at.commands.of('claude-agent').map((each) => each.command)).toEqual(['sleep 600']);
+
+    at.setTable(undefined);
+    await at.commands.refresh();
+    expect(at.commands.hasRecorded('claude-agent')).toBe(true);
+    expect(at.commands.isUnlooked('claude-agent')).toBe(true);
+    expect(at.commands.hasProcessList()).toBe(false);
+  });
+
+  it('drops the record of a background call that failed, which left nothing running', () => {
+    const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
+    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
+    at.commands.onHook('claude-agent', failedBash(false));
+    expect(at.commands.hasRecorded('claude-agent')).toBe(false);
   });
 
   it('holds a record of a command its hooks named, even long after its turn, until a read finds it ended or the agent stops it', async () => {
@@ -438,6 +506,27 @@ describe('createBackgroundCommands', () => {
     expect(at.ended).toEqual([]);
   });
 
+  it('says an agent is not looked at from its turn until a read works, and again once one fails', async () => {
+    const at = setup(() => [{ sessionId: 'codex-agent', harness: 'codex' }]);
+    expect(at.commands.isUnlooked('codex-agent')).toBe(false);
+    at.commands.onHook('codex-agent', { hook_event_name: 'Stop' });
+    expect(at.commands.isUnlooked('codex-agent')).toBe(true);
+    expect(await at.commands.refresh()).toBe(true);
+    expect(at.commands.isUnlooked('codex-agent')).toBe(false);
+
+    // Interrupted, with no hook.
+    at.commands.turnEnded('codex-agent');
+    expect(at.commands.isUnlooked('codex-agent')).toBe(true);
+    await at.commands.refresh();
+    expect(at.commands.isUnlooked('codex-agent')).toBe(false);
+
+    at.failReads(new Error('ps broke'));
+    expect(await at.commands.refresh()).toBe(false);
+    expect(at.commands.isUnlooked('codex-agent')).toBe(true);
+    at.commands.forget('codex-agent');
+    expect(at.commands.isUnlooked('codex-agent')).toBe(false);
+  });
+
   /** A Claude agent back in a turn, after the read at the end of the turn that left a command running failed. */
   async function backInATurn() {
     let atPrompt = true;
@@ -587,7 +676,7 @@ describe('createBackgroundCommands', () => {
     const logged: string[] = [];
     const ended: string[] = [];
     const commands = createBackgroundCommands({
-      atPrompt: () => [{ sessionId: 'claude-agent', harness: 'claude' }],
+      turnOver: () => [{ sessionId: 'claude-agent', harness: 'claude' }],
       pidOf: () => 100,
       changed: () => {},
       ended: (sessionId) => ended.push(sessionId),
@@ -610,12 +699,12 @@ describe('createBackgroundCommands', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('reads no processes on a machine with no ps, as on Windows, and says so once', async () => {
+  it.skipIf(process.platform === 'win32')('reads no processes on a machine with no ps, as on Windows: says so once, and leaves what may run unknown', async () => {
     vi.stubEnv('PATH', tempDataDir());
     const logged: string[] = [];
     let now = T0;
     const commands = createBackgroundCommands({
-      atPrompt: () => [{ sessionId: 'claude-agent', harness: 'claude' }],
+      turnOver: () => [{ sessionId: 'claude-agent', harness: 'claude' }],
       pidOf: () => 100,
       changed: () => {},
       now: () => now,
@@ -627,7 +716,9 @@ describe('createBackgroundCommands', () => {
       expect(await commands.refresh()).toBe(true);
       now += 60_000;
       expect(await commands.refresh()).toBe(true);
-      expect(commands.hasRecorded('claude-agent')).toBe(false);
+      expect(commands.hasRecorded('claude-agent')).toBe(true);
+      expect(commands.isUnlooked('claude-agent')).toBe(true);
+      expect(commands.hasProcessList()).toBe(false);
       expect(logged).toEqual([expect.stringContaining('no ps')]);
     } finally {
       commands.close();
@@ -635,12 +726,12 @@ describe('createBackgroundCommands', () => {
     }
   });
 
-  it('reads no processes on Windows, which is no failure: a command its hooks named is dropped', async () => {
+  it('reads no processes on Windows, which is no failure, and leaves what may run unknown', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     const logged: string[] = [];
     let now = T0;
     const commands = createBackgroundCommands({
-      atPrompt: () => [{ sessionId: 'claude-agent', harness: 'claude' }],
+      turnOver: () => [{ sessionId: 'claude-agent', harness: 'claude' }],
       pidOf: () => 100,
       changed: () => {},
       now: () => now,
@@ -651,11 +742,396 @@ describe('createBackgroundCommands', () => {
       commands.onHook('claude-agent', backgroundBash('sleep 600'));
       now += 60_000;
       expect(await commands.refresh()).toBe(true);
-      expect(commands.hasRecorded('claude-agent')).toBe(false);
+      expect(commands.hasRecorded('claude-agent')).toBe(true);
+      expect(commands.isUnlooked('claude-agent')).toBe(true);
+      expect(commands.hasProcessList()).toBe(false);
       expect(logged).toEqual([]);
     } finally {
       commands.close();
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe('the shells an agent left running, while it works too', () => {
+  const POLL = 5_000;
+  /** Where a claude agent's own shells are listed: under its pid. */
+  const shell = (command: string, startedAt: number, at: number, pid = 150): ProcessEntry => ({ pid, ppid: 100, elapsedMs: at - startedAt, args: CLAUDE_WRAPPER(command) });
+
+  function setup() {
+    vi.useFakeTimers({ now: T0 });
+    onTestFinished(() => void vi.useRealTimers());
+    /** The processes, by what the time is; undefined where there is no process table. */
+    let running: { command: string; startedAt: number }[] | undefined = [];
+    let failure: Error | undefined;
+    let reads = 0;
+    let held: Promise<void> | undefined;
+    let atPrompt = false;
+    const shellChanges: string[] = [];
+    const told: string[] = [];
+    const commands = createBackgroundCommands({
+      turnOver: () => (atPrompt ? [{ sessionId: 'a', harness: 'claude' }] : []),
+      pidOf: (sessionId) => (sessionId === 'a' ? 100 : undefined),
+      changed: () => told.push('changed'),
+      ended: () => told.push('ended'),
+      readable: () => told.push('readable'),
+      shellsChanged: (sessionId) => shellChanges.push(sessionId),
+      list: async () => {
+        reads += 1;
+        const [error, listed] = [failure, running?.map((each, index) => shell(each.command, each.startedAt, Date.now(), 150 + index))];
+        await held;
+        if (error !== undefined) throw error;
+        return listed;
+      },
+      pollMs: POLL,
+    });
+    onTestFinished(() => commands.close());
+    const hook = (hook_event_name: string, fields: Record<string, unknown> = {}) => commands.onHook('a', { hook_event_name, ...fields });
+    return {
+      commands,
+      hook,
+      shellChanges,
+      told,
+      reads: () => reads,
+      runs: (next: { command: string; startedAt: number }[] | undefined) => (running = next),
+      failReads: (error: Error | undefined) => (failure = error),
+      hold: () => {
+        let letGo!: () => void;
+        held = new Promise((resolve) => (letGo = resolve));
+        return () => {
+          held = undefined;
+          letGo();
+          return vi.advanceTimersByTimeAsync(0);
+        };
+      },
+      /** The turn starts or ends, as its hooks say. */
+      turn: (on: boolean) => {
+        atPrompt = !on;
+        hook(on ? 'UserPromptSubmit' : 'Stop');
+      },
+      pass: (ms: number) => vi.advanceTimersByTimeAsync(ms),
+      /** A Bash call that starts `command` in the background and returns at once, its shell running. */
+      starts: (command: string, id: string) => {
+        hook('PreToolUse', { tool_name: 'Bash', tool_use_id: id, tool_input: { command, run_in_background: true } });
+        running = [...(running ?? []), { command, startedAt: Date.now() }];
+        hook('PostToolUse', { tool_name: 'Bash', tool_use_id: id, tool_input: { command, run_in_background: true }, tool_response: { backgroundTaskId: `task-${id}` } });
+      },
+      ids: () => commands.shells('a').map((each) => each.toolUseId),
+    };
+  }
+
+  it('lists a shell from its call on, by the call that started it, while the agent works and at its prompt, until it ends', async () => {
+    const at = setup();
+    at.turn(true);
+    at.starts('pnpm check', 'toolu_1');
+    const running = [{ toolUseId: 'toolu_1', command: 'pnpm check', startedAt: new Date(T0).toISOString() }];
+    expect(at.commands.shells('a')).toEqual(running);
+    await at.pass(60_000);
+    expect(at.commands.shells('a')).toEqual(running);
+    // Through the turn's end, at the prompt, and into the next turn.
+    at.turn(false);
+    expect(at.commands.shells('a')).toEqual(running);
+    await at.pass(60_000);
+    expect(at.commands.shells('a')).toEqual(running);
+    at.turn(true);
+    expect(at.commands.shells('a')).toEqual(running);
+    await at.pass(60_000);
+    expect(at.commands.shells('a')).toEqual(running);
+    expect(at.shellChanges).toEqual(['a']);
+
+    at.runs([]);
+    await at.pass(POLL);
+    expect(at.commands.shells('a')).toEqual([]);
+    expect(at.shellChanges).toEqual(['a', 'a']);
+  });
+
+  it('changes nothing else as it looks mid-turn, whatever it finds', async () => {
+    const at = setup();
+    at.turn(true);
+    at.starts('sleep 600', 'toolu_1');
+    const known = () => ({
+      of: at.commands.of('a'),
+      recorded: at.commands.hasRecorded('a'),
+      unlooked: at.commands.isUnlooked('a'),
+      listed: at.commands.hasProcessList(),
+    });
+    const before = known();
+    expect(before).toEqual({ of: [], recorded: true, unlooked: true, listed: true });
+    const expectNothingNew = async () => {
+      expect(known()).toEqual(before);
+      expect(at.told).toEqual([]);
+      const reads = at.reads();
+      // Nobody at its prompt to look for: answered without a read, as a pause waits on it.
+      expect(await at.commands.refresh()).toBe(true);
+      expect(at.reads()).toBe(reads);
+      expect(at.commands.underWay()).toBeUndefined();
+    };
+    await at.pass(POLL);
+    expect(at.reads()).toBe(1);
+    await expectNothingNew();
+    at.failReads(new Error('ps took over 2 s'));
+    await at.pass(POLL);
+    await expectNothingNew();
+    at.failReads(undefined);
+    at.runs(undefined);
+    await at.pass(POLL);
+    await expectNothingNew();
+    at.runs([]);
+    await at.pass(POLL);
+    expect(at.ids()).toEqual([]);
+    await expectNothingNew();
+    expect(at.reads()).toBe(4);
+    // The read after the turn's end drops its record, and tells of no end: it was never seen at the prompt.
+    at.turn(false);
+    await at.pass(0);
+    expect(at.commands.hasRecorded('a')).toBe(false);
+    expect(at.told).toEqual([]);
+  });
+
+  it('keeps no answer waiting while a look mid-turn is slow', async () => {
+    const at = setup();
+    at.turn(true);
+    at.starts('sleep 600', 'toolu_1');
+    const letGo = at.hold();
+    await at.pass(POLL);
+    expect(at.reads()).toBe(1);
+    expect(at.commands.underWay()).toBeUndefined();
+    // Nor does another poll ask for one more.
+    await at.pass(POLL);
+    expect(at.reads()).toBe(1);
+    await letGo();
+    expect(at.ids()).toEqual(['toolu_1']);
+  });
+
+  it('serves the agents mid-turn with the read made for those at their prompt', async () => {
+    vi.useFakeTimers({ now: T0 });
+    onTestFinished(() => void vi.useRealTimers());
+    let reads = 0;
+    const commands = createBackgroundCommands({
+      turnOver: () => [{ sessionId: 'codex', harness: 'codex' }],
+      pidOf: (sessionId) => (sessionId === 'a' ? 100 : 300),
+      changed: () => {},
+      list: async () => ((reads += 1), []),
+      pollMs: POLL,
+    });
+    onTestFinished(() => commands.close());
+    commands.onHook('a', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'sleep 1', run_in_background: true } });
+    await vi.advanceTimersByTimeAsync(POLL);
+    expect(reads).toBe(1);
+    expect(commands.shells('a')).toEqual([]);
+  });
+
+  it('never reads the process table mid-turn for an agent that left nothing running', async () => {
+    const at = setup();
+    at.turn(true);
+    at.hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'pnpm test' } });
+    await at.pass(60_000);
+    expect(at.reads()).toBe(0);
+    expect(at.commands.shells('a')).toEqual([]);
+  });
+
+  it('stays through hooks that come while the process table is read, and counts one recorded during it', async () => {
+    const at = setup();
+    at.turn(true);
+    at.starts('sleep 600', 'toolu_1');
+    const letGo = at.hold();
+    await at.pass(POLL);
+    at.hook('PreToolUse', { tool_name: 'Read', tool_use_id: 'toolu_2' });
+    // The read under way began before this one, so lists it nowhere.
+    at.starts('pnpm dev', 'toolu_3');
+    await letGo();
+    expect(at.ids()).toEqual(['toolu_1', 'toolu_3']);
+  });
+
+  it("never counts a working agent's foreground command, though it runs the same as one that ended", async () => {
+    const at = setup();
+    at.turn(true);
+    at.starts('pnpm test', 'toolu_1');
+    await at.pass(30_000);
+    at.runs([{ command: 'pnpm lint', startedAt: Date.now() }, { command: 'pnpm test', startedAt: Date.now() }]);
+    await at.pass(POLL);
+    expect(at.commands.shells('a')).toEqual([]);
+  });
+
+  it('tells of a new shell only once the hook that named it has moved the agent on', async () => {
+    const at = setup();
+    at.turn(true);
+    at.starts('pnpm dev', 'toolu_1');
+    expect(at.shellChanges).toEqual([]);
+    await at.pass(0);
+    expect(at.shellChanges).toEqual(['a']);
+  });
+
+  it.each([
+    ['later in its turn', false],
+    ['in its next turn, moments after', true],
+  ])('never counts a foreground command run after a background call of the same was refused, %s', async (_when, turnEnds) => {
+    const at = setup();
+    at.turn(true);
+    // Refused: no hook says it returned.
+    at.hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'pnpm test', run_in_background: true } });
+    await at.pass(turnEnds ? 2_000 : 30_000);
+    if (turnEnds) {
+      at.turn(false);
+      await at.pass(1_000);
+      at.turn(true);
+    }
+    at.hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_2', tool_input: { command: 'pnpm test' } });
+    at.runs([{ command: 'pnpm test', startedAt: Date.now() }]);
+    await at.pass(2 * POLL);
+    expect(at.commands.shells('a')).toEqual([]);
+  });
+
+  it('never counts a command the user runs by hand after the turn a background call of the same was refused in', async () => {
+    const at = setup();
+    at.turn(true);
+    at.hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'pnpm test', run_in_background: true } });
+    at.turn(false);
+    await at.pass(1_000);
+    // No hook tells of it.
+    at.runs([{ command: 'pnpm test', startedAt: Date.now() }]);
+    await at.pass(2 * POLL);
+    expect(at.commands.shells('a')).toEqual([]);
+  });
+
+  it('lists two of the same command called at once, the first allowed late', async () => {
+    const at = setup();
+    at.turn(true);
+    const call = (id: string) => ({ tool_name: 'Bash', tool_use_id: id, tool_input: { command: 'pnpm dev', run_in_background: true } });
+    at.hook('PreToolUse', call('toolu_1'));
+    at.hook('PreToolUse', call('toolu_2'));
+    const second = { command: 'pnpm dev', startedAt: Date.now() };
+    at.runs([second]);
+    at.hook('PostToolUse', { ...call('toolu_2'), tool_response: { backgroundTaskId: 'b2' } });
+    await at.pass(60_000);
+    expect(at.ids()).toEqual(['toolu_2']);
+    at.runs([second, { command: 'pnpm dev', startedAt: Date.now() }]);
+    at.hook('PostToolUse', { ...call('toolu_1'), tool_response: { backgroundTaskId: 'b1' } });
+    await at.pass(POLL);
+    expect(at.ids()).toEqual(['toolu_1', 'toolu_2']);
+  });
+
+  it('keeps a shell that still runs through any number of later ones, until it ends', async () => {
+    const at = setup();
+    at.turn(true);
+    at.starts('pnpm dev', 'toolu_dev');
+    const dev = { command: 'pnpm dev', startedAt: T0 };
+    for (let count = 0; count < 25; count += 1) {
+      await at.pass(2 * POLL);
+      at.starts(`echo ${count}`, `toolu_${count}`);
+      at.runs([dev]);
+    }
+    await at.pass(2 * POLL);
+    expect(at.ids()).toEqual(['toolu_dev']);
+    // At the prompt too, where the read drops the records of all that ended.
+    at.turn(false);
+    await at.pass(2 * POLL);
+    expect(at.ids()).toEqual(['toolu_dev']);
+    at.turn(true);
+    await at.pass(2 * POLL);
+    expect(at.ids()).toEqual(['toolu_dev']);
+    at.runs([]);
+    await at.pass(POLL);
+    expect(at.ids()).toEqual([]);
+  });
+
+  it('keeps no more than its last 20 while the process table cannot be read', async () => {
+    const at = setup();
+    at.failReads(new Error('ps took over 2 s'));
+    at.turn(true);
+    for (let count = 0; count < 25; count += 1) {
+      at.starts('sleep 600', `toolu_${count}`);
+      await at.pass(POLL);
+    }
+    expect(at.ids()).toHaveLength(20);
+  });
+
+  it('lists a command moved to the background, once, from when it was', async () => {
+    const at = setup();
+    at.turn(true);
+    const call = { tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'pnpm check' } };
+    at.hook('PreToolUse', call);
+    at.runs([{ command: 'pnpm check', startedAt: Date.now() }]);
+    await at.pass(120_000);
+    expect(at.commands.shells('a')).toEqual([]);
+    at.hook('PostToolUse', { ...call, tool_response: { backgroundTaskId: 'b1' } });
+    const running = [{ toolUseId: 'toolu_1', command: 'pnpm check', startedAt: new Date(T0 + 120_000).toISOString() }];
+    expect(at.commands.shells('a')).toEqual(running);
+    await at.pass(60_000);
+    expect(at.commands.shells('a')).toEqual(running);
+  });
+
+  it.each([
+    ['first', 1, 'toolu_2'],
+    ['second', 0, 'toolu_1'],
+  ])('tells two of the same command apart as the %s ends', async (_which, left, id) => {
+    const at = setup();
+    at.turn(true);
+    at.starts('pnpm test', 'toolu_1');
+    await at.pass(30_000);
+    at.starts('pnpm test', 'toolu_2');
+    await at.pass(30_000);
+    expect(at.ids()).toEqual(['toolu_1', 'toolu_2']);
+    at.runs([{ command: 'pnpm test', startedAt: T0 + left * 30_000 }]);
+    await at.pass(POLL);
+    expect(at.ids()).toEqual([id]);
+  });
+
+  it('lists one the user was slow to allow once it runs', async () => {
+    const at = setup();
+    at.turn(true);
+    const call = { tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'pnpm dev', run_in_background: true } };
+    at.hook('PreToolUse', call);
+    await at.pass(60_000);
+    expect(at.commands.shells('a')).toEqual([]);
+    at.runs([{ command: 'pnpm dev', startedAt: Date.now() }]);
+    at.hook('PostToolUse', { ...call, tool_response: { backgroundTaskId: 'b1' } });
+    await at.pass(POLL);
+    expect(at.ids()).toEqual(['toolu_1']);
+  });
+
+  it('stays as it was while the process table cannot be read', async () => {
+    const at = setup();
+    at.turn(true);
+    at.starts('sleep 600', 'toolu_1');
+    at.failReads(new Error('ps took over 2 s'));
+    await at.pass(60_000);
+    expect(at.ids()).toEqual(['toolu_1']);
+    at.turn(false);
+    await at.pass(60_000);
+    expect(at.ids()).toEqual(['toolu_1']);
+    expect(at.shellChanges).toEqual(['a']);
+  });
+
+  it('lists none on a machine with no process table', async () => {
+    const at = setup();
+    at.runs(undefined);
+    at.turn(true);
+    at.hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'sleep 1', run_in_background: true } });
+    await at.pass(POLL);
+    expect(at.commands.shells('a')).toEqual([]);
+    at.hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_2', tool_input: { command: 'sleep 2', run_in_background: true } });
+    expect(at.commands.shells('a')).toEqual([]);
+  });
+
+  it('drops one as its agent stops it, its call fails, or its agent ends', async () => {
+    const at = setup();
+    at.turn(true);
+    at.starts('sleep 1', 'toolu_1');
+    at.starts('sleep 2', 'toolu_2');
+    await at.pass(0);
+    at.hook('PostToolUse', { tool_name: 'TaskStop', tool_use_id: 'toolu_3', tool_input: { task_id: 'task-toolu_1' }, tool_response: {} });
+    expect(at.ids()).toEqual(['toolu_2']);
+    await at.pass(0);
+    at.hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'toolu_4', tool_input: { command: 'sleep 4', run_in_background: true } });
+    expect(at.ids()).toEqual(['toolu_2', 'toolu_4']);
+    await at.pass(0);
+    at.hook('PostToolUseFailure', { tool_name: 'Bash', tool_use_id: 'toolu_4' });
+    expect(at.ids()).toEqual(['toolu_2']);
+    await at.pass(0);
+    // Once each: both that started, the stop, the third's start and its failure.
+    expect(at.shellChanges).toHaveLength(4);
+    at.commands.forget('a');
+    expect(at.commands.shells('a')).toEqual([]);
   });
 });

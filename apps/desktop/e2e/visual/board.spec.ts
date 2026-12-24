@@ -8,7 +8,7 @@ import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from 
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinNow, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
 import { showTethers, tokenOf, untilStill, withDaemon, zoomUntil } from '../board-helpers.ts';
-import { SHOT, needsBaselines, viewSettled, nodesStill, PACK_SHOTS, pinChatTimes, pinNoteSignatures, THEMES } from './shared.ts';
+import { SHOT, needsBaselines, viewSettled, nodesStill, PACK_SHOTS, pinChatTimes, pinNoteSignatures, THEMES, terminalFitted } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -952,10 +952,11 @@ for (const design of ['classic', 'simplified'] as const) {
         await orchestrator.click({ position: { x: 4, y: 4 } });
         await tileAction(orchestrator, 'Expand in place');
         await expect(window.getByTestId('expanded-tile')).toHaveCount(1);
-        await window.evaluate(async () => {
+        const leadId = await window.evaluate(async () => {
           const { agents } = globalThis.window.agentBoard;
           const lead = (await agents.list()).find((agent) => agent.spawnedBy === null);
           await agents.markSeen(lead!.sessionId);
+          return lead!.sessionId;
         });
         await expect(window.locator('[data-testid="expanded-tile"][data-opening]')).toHaveCount(0);
         await nodesStill(window);
@@ -966,6 +967,8 @@ for (const design of ['classic', 'simplified'] as const) {
         // The crew's notes are signed with the time of day the run made them.
         await pinNoteSignatures(window, dataDir);
         await nodesStill(window);
+        // The mask is the terminal's rows box, so the terminal must have fitted the expanded tile.
+        await terminalFitted(window.getByTestId('session-terminal'), leadId);
         await pinRandomText(window);
         const restorePointer = await ignorePointer(window);
         await settle(window);

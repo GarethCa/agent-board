@@ -40,8 +40,6 @@ export function FoldedZone({ data: { zone }, positionAbsoluteX, positionAbsolute
   const entries = () => chipMenu({ zone, rename: renaming.startSoon, actions: binding, simplified });
   const needsYou = summary?.needsYou ?? 0;
   const onContextMenu = (event: MouseEvent) => {
-    // A right-click in its own menu reaches here through the portal: it is the menu's, not a new one.
-    if (!event.currentTarget.contains(event.target as Node)) return;
     event.preventDefault();
     event.stopPropagation();
     setMenuAt({ x: event.clientX, y: event.clientY });

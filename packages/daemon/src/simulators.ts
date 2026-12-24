@@ -9,6 +9,7 @@ import {
   type DaemonMethods,
   type SimulatorDevice,
   type SimulatorDeviceState,
+  type SimulatorDriver,
   type SimulatorInput,
   type SimulatorOrientation,
   type SimulatorsState,
@@ -35,11 +36,16 @@ import { createSimulatorHost } from './simulator-host.ts';
  */
 export interface Simulators {
   readonly handlers: RpcHandlers<SimulatorMethods, BoardConnection>;
+  /** Notes that `driver` drove device `udid` last, until it is seen shut down. */
+  drove(udid: string, driver: SimulatorDriver): void;
+  /** The devices there are now, on or not, asking nothing of any of them; undefined with no Xcode. Rejects when they can't be listed. */
+  udids(): Promise<Set<string> | undefined>;
   /** Stops the host, if it runs, and the screenshots, and closes every input channel. */
   stop(): Promise<void>;
 }
 
-type SimulatorMethods = Pick<DaemonMethods, Extract<keyof DaemonMethods, `simulators.${string}`>>;
+/** The two that move a device between a huddle and the board are simulator-tabs.ts's. */
+type SimulatorMethods = Pick<DaemonMethods, Exclude<Extract<keyof DaemonMethods, `simulators.${string}`>, 'simulators.putOnBoard' | 'simulators.bringBack'>>;
 
 export interface SimulatorsOptions {
   broadcast: (event: SimulatorsUpdatedEvent) => void;
@@ -101,7 +107,8 @@ interface SimctlDevice {
 }
 
 interface InputChannel {
-  readonly port: number;
+  /** The device's `deviceBase` on the host it opened on. */
+  readonly base: string;
   send(frame: Uint8Array<ArrayBuffer>): Promise<void>;
   /** The orientation a quarter turn clockwise from the one last sent, or, before any, from the one the host's `config` reports. */
   turnedRight(): Promise<SimulatorOrientation>;
@@ -128,6 +135,8 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
   const deviceHubs = new Map<string, boolean | null>();
   /** Devices this daemon booted, until they are seen shut down. */
   const bootedHere = new Set<string>();
+  /** Who drove each device last, until it is seen shut down. */
+  const drivers = new Map<string, SimulatorDriver>();
   /** The boot or shutdown this daemon has under way per device, shown until `simctl list` catches up. */
   const changing = new Map<string, { to: 'booting' | 'shutting-down' }>();
   /** Each device's latest boot or shutdown, queued behind the one before. */
@@ -159,7 +168,10 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
   });
 
   /** Where the stream host serves a device's screen, or null while it isn't up. */
-  const hostUrl = (udid: string) => (host.state === 'live' && host.port !== null ? `http://127.0.0.1:${host.port}/helper/${udid}/stream.mjpeg` : null);
+  const hostUrl = (udid: string) => {
+    const base = host.deviceBase(udid);
+    return base === null ? null : `http://${base}/stream.mjpeg`;
+  };
 
   const streamOf = (udid: string, viewOnly: SimulatorViewOnly | null): SimulatorStreamState => {
     if (!holds.has(udid)) return 'off';
@@ -176,6 +188,7 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
     xcode,
     devices: devices.map((device): SimulatorDevice => {
       const viewOnly = fallback.viewOnly(device.udid);
+      const driver = drivers.get(device.udid);
       const stream = streamOf(device.udid, viewOnly);
       const to = changing.get(device.udid)?.to;
       const state = device.state === 'shutdown' && to === 'booting'
@@ -190,6 +203,7 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
         streamUrl: stream === 'live' ? hostUrl(device.udid) : null,
         viewOnly,
         bootedHere: bootedHere.has(device.udid),
+        ...(driver === undefined ? {} : { lastDriver: driver }),
       };
     }),
   });
@@ -212,9 +226,9 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
 
   host.onChange(() => {
     fallback.hostChanged();
-    // A channel is bound to the host it opened on: one that started again listens on another port.
+    // A channel is bound to the host it opened on: one that started again has another port and token.
     for (const [udid, channel] of channels) {
-      if (host.state !== 'live' || channel.port !== host.port) {
+      if (channel.base !== host.deviceBase(udid)) {
         channel.close();
         channels.delete(udid);
       }
@@ -236,6 +250,15 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
     throw new RpcMethodError(SIMULATOR_ERROR.failed, `xcode-select failed: ${lastLine(selected.stderr)}`);
   };
 
+  /** What `simctl list` says now; undefined with no Xcode. */
+  const listNow = async (): Promise<SimctlDevice[] | undefined> => {
+    if (!(await hasXcode())) return undefined;
+    const listed = await simctl(['list', '-j'], 15_000);
+    if (listed.ok) return parseSimctlList(listed.stdout);
+    if (NO_SIMCTL.test(listed.stderr)) return undefined;
+    throw new RpcMethodError(SIMULATOR_ERROR.failed, `simctl list failed: ${lastLine(listed.stderr)}`);
+  };
+
   /**
    * Lists the devices again and publishes them. Device Hub's flag is read for a booted device not read since it booted,
    * and for `readHub` (one device, or `all`). A refresh that finishes after a newer one has kept its list keeps nothing.
@@ -250,17 +273,13 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
       const booted = new Set(next.filter((device) => device.state === 'booted' || device.state === 'booting').map((device) => device.udid));
       for (const udid of [...deviceHubs.keys()]) if (!booted.has(udid)) deviceHubs.delete(udid);
       for (const udid of [...bootedHere]) if (!booted.has(udid)) bootedHere.delete(udid);
+      for (const udid of [...drivers.keys()]) if (!booted.has(udid)) drivers.delete(udid);
       for (const [udid, hub] of hubs) deviceHubs.set(udid, hub);
       for (const device of next) device.deviceHub = device.state === 'booted' ? (deviceHubs.get(device.udid) ?? null) : null;
       return publish();
     };
-    if (!(await hasXcode())) return keep([], 'missing', new Map());
-    const listed = await simctl(['list', '-j'], 15_000);
-    if (!listed.ok) {
-      if (NO_SIMCTL.test(listed.stderr)) return keep([], 'missing', new Map());
-      throw new RpcMethodError(SIMULATOR_ERROR.failed, `simctl list failed: ${lastLine(listed.stderr)}`);
-    }
-    const found = parseSimctlList(listed.stdout);
+    const found = await listNow();
+    if (found === undefined) return keep([], 'missing', new Map());
     const hubs = new Map<string, boolean | null>();
     await Promise.all(
       found
@@ -443,12 +462,13 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
       const input = inputParam(p.input);
       const device = deviceOf(udid, snapshot());
       if (device.state !== 'booted') throw new RpcMethodError(SIMULATOR_ERROR.notBooted, `${device.name} isn't booted`);
-      if (device.stream !== 'live' || host.port === null) {
+      const base = host.deviceBase(udid);
+      if (device.stream !== 'live' || base === null) {
         throw new RpcMethodError(SIMULATOR_ERROR.notStreaming, `${device.name}'s screen isn't streaming`);
       }
       let channel = channels.get(udid);
       if (channel === undefined) {
-        const opened = openInputChannel(host.port, udid, inputReadyMs, () => {
+        const opened = openInputChannel(base, inputReadyMs, () => {
           if (channels.get(udid) === opened) channels.delete(udid);
         });
         channel = opened;
@@ -467,6 +487,14 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
 
   return {
     handlers,
+    drove(udid, driver) {
+      drivers.set(udid, driver);
+      publish();
+    },
+    udids: async () => {
+      const found = await listNow();
+      return found && new Set(found.map((device) => device.udid));
+    },
     async stop() {
       holds.clear();
       fallback.stop();
@@ -600,13 +628,12 @@ export function encodeInput(input: Exclude<SimulatorInput, { kind: 'turn' }>): U
 }
 
 /**
- * A device's input WebSocket, opened from the daemon: from Node, so with no Origin header, the only kind the stream
- * host lets upgrade. Frames wait, in order, until the socket is open and the device's `config` reports a screen with a width:
- * before then serve-sim drops them. If that takes longer than `readyMs`, or the socket closes, what waits fails and the
- * channel ends; the next input opens another.
+ * A device's input WebSocket, opened from the daemon at the device's `base` on the stream host: from Node, so with no
+ * Origin header, the only kind the stream host lets upgrade. Frames wait, in order, until the socket is open and the
+ * device's `config` reports a screen with a width: before then serve-sim drops them. If that takes longer than `readyMs`,
+ * or the socket closes, what waits fails and the channel ends; the next input opens another.
  */
-function openInputChannel(port: number, udid: string, readyMs: number, ended: () => void): InputChannel {
-  const base = `127.0.0.1:${port}/helper/${udid}`;
+function openInputChannel(base: string, readyMs: number, ended: () => void): InputChannel {
   const socket = new WebSocket(`ws://${base}/ws`);
   socket.binaryType = 'arraybuffer';
   let waiting: Array<{ frame: Uint8Array<ArrayBuffer>; resolve: () => void; reject: (error: Error) => void }> = [];
@@ -669,7 +696,7 @@ function openInputChannel(port: number, udid: string, readyMs: number, ended: ()
   orientation.catch(() => {});
 
   return {
-    port,
+    base,
     send(frame) {
       if (over) return Promise.reject(new RpcMethodError(SIMULATOR_ERROR.failed, "The simulator's input closed"));
       return new Promise((resolve, reject) => {

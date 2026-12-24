@@ -18,7 +18,7 @@ import type { FolderPlace } from './agent-types.ts';
 import type { BoardConnection } from './board.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { nextRun, parseCron } from './cron.ts';
-import { upstreamMakers, type CrewBranch, type CrewBranches, type CrewKept } from './crew-branches.ts';
+import { PullRequestAtAnotherCommit, upstreamMakers, type CrewBranch, type CrewBranches, type CrewKept } from './crew-branches.ts';
 import { TURN_STATES, type CrewNewsKind } from './crew-events.ts';
 import { ownerOf, ownsPath, type SharedWorktree, type Sharer } from './crew-worktree.ts';
 import { parsePrefab, prefabFile } from './crew-prefabs.ts';
@@ -164,7 +164,7 @@ export interface CrewLoopOptions {
   queues?: CrewQueues;
   /** The tickets a crew reads, for a prefab with a ticket input. */
   tickets?: CrewTickets;
-  /** The weekly usage window's used percent, null when it isn't known or is stale. */
+  /** The weekly usage window's used percent, null when no reading of it counts (`countedWeek`). */
   usage?(): number | null;
   /** The weekly usage percent at which a fed crew starts no new work: 90 without. */
   usageHold?(): number;
@@ -212,7 +212,7 @@ const quoted = (text: string) =>
 export interface CrewLoop {
   /**
    * Starts a crew around the agent `builder`, just started from `prefab` with `prompt` by `startedBy` (null for the
-   * user), fed from `from`; null for a prefab with no member after its first and no Your OK.
+   * user), fed from `from`; null for a prefab with no member after its first and no Your approval.
    */
   start(prefab: CrewPrefab, builder: string, startedBy: string | null, prompt: string, from?: CrewFeedsFrom): Crew | null;
   /**
@@ -596,13 +596,20 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       waiting,
       ...(run.clashes === undefined || run.clashes.length === 0 ? {} : { clashes: run.clashes }),
       ...(run.records === undefined || run.records.length === 0 ? {} : { record: recordOf(run.records.at(-1)!) }),
-      ...(run.feeds === undefined || !recurs(plan.prefab) ? {} : { feeds: feedsOf(run.feeds) }),
+      ...(run.feeds === undefined || !recurs(plan.prefab) ? {} : { feeds: feedsOf(run.feeds, plan) }),
     };
   };
 
-  const feedsOf = (feeds: NonNullable<Run['feeds']>): CrewFeeds => {
+  /** The member the queue's line goes to: a job is taken for its agent, which marks it done itself. */
+  const queueMember = (plan: CrewPlan) => {
+    const input = plan.graph.inputs.find((each) => each.kind === 'queue');
+    return input === undefined ? undefined : plan.outs(input.id).map((line) => plan.member(line.to)).find((member) => member !== undefined);
+  };
+
+  const feedsOf = (feeds: NonNullable<Run['feeds']>, plan: CrewPlan): CrewFeeds => {
     const ticks = Object.values(feeds.clocks).sort();
-    return { runs: feeds.runs, doneAt: feeds.doneAt, nextRun: ticks[0] ?? null, heldAt: feeds.held, queue: feeds.queue ?? null };
+    const taker = queueMember(plan);
+    return { runs: feeds.runs, doneAt: feeds.doneAt, nextRun: ticks[0] ?? null, heldAt: feeds.held, queue: feeds.queue ?? null, ...(feeds.queue === undefined || taker === undefined ? {} : { queueHarness: taker.harness }) };
   };
 
   const recordOf = ({ at, why, files }: NonNullable<Run['records']>[number]) => ({ at, why, files });
@@ -830,8 +837,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     await readTicket(step, at);
     const input = plan.graph.inputs.find((each) => each.kind === 'queue');
     if (input === undefined || feeds.queue === undefined || feeds.doneAt === null || options.queues === undefined) return;
-    // The member the queue's line goes to: a job is taken for its agent, which marks it done itself.
-    const to = plan.outs(input.id).find((line) => plan.member(line.to) !== undefined)?.to;
+    const to = queueMember(plan)?.id;
     const session = to === undefined ? undefined : to === plan.first.id ? crew.builder : run.members[to]?.session;
     const agent = session === undefined ? undefined : options.agent(session);
     if (agent === undefined || agent.endedAt !== null || !turnOver(agent) || options.queues.holds(feeds.queue, agent.sessionId)) return;
@@ -898,6 +904,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       crewBranch.pr = await options.openPullRequest(crewBranch, crew.builder, title, body);
       return `: its draft pull request is ${crewBranch.pr}, of ${of}`;
     } catch (error) {
+      if (error instanceof PullRequestAtAnotherCommit) return `, but ${error.url}, the open pull request of ${of}, is at another commit than the one just pushed: check it before you merge it`;
       return `, but the pull request of ${of} couldn't be opened (${(error as Error).message}): open it yourself`;
     }
   };
@@ -1352,12 +1359,12 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     options.flag(crew.builder, `${crewFlag(crew.prefab)}${flag}: agent-board crew round crew:${crew.id} for one more try, or take it over`);
   };
 
-  /** Work that reaches Your OK: it waits there for the user's Go on or Send back. */
+  /** Work that reaches Your approval: it waits there for the user's Go on or Send back. */
   const awaitUser = (step: Step, input: string, item: Item) => {
     step.run.waits[input] = { ...item, at: now().toISOString() };
     const { crew } = step;
-    options.flag(crew.builder, `${crewFlag(crew.prefab)}waits for your OK on the work of ${nameOf(item.from)}: Go on or Send back`);
-    options.news(crew.builder, 'crew-waiting', `the work of ${nameOf(item.from)} waits for your OK`);
+    options.flag(crew.builder, `${crewFlag(crew.prefab)}waits for your approval on the work of ${nameOf(item.from)}: Go on or Send back`);
+    options.news(crew.builder, 'crew-waiting', `the work of ${nameOf(item.from)} waits for your approval`);
   };
 
   /**
@@ -1433,7 +1440,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     queue(step, { key: `join>${member}`, to: member, item: joined });
   };
 
-  /** `item` on along the lines out of `from` (a member, loop gate or Your OK): never a loop gate's again line. */
+  /** `item` on along the lines out of `from` (a member, loop gate or Your approval): never a loop gate's again line. */
   const route = async (step: Step, from: string, item: Item) => {
     const { plan, run } = step;
     const lines = plan.outs(from).filter((line) => line.way !== 'again' && plan.gate(line.to) === undefined);
@@ -1476,15 +1483,15 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     const doc = parseReviewDoc(text ?? '');
     const blockers = openFindings(doc).blocker;
     if (text !== undefined) {
-      mkdirSync(join(options.dir, step.crew.id), { recursive: true });
-      writeFileSync(keptReview(step.crew, reviewer.member, reviewer.round), text);
+      mkdirSync(join(options.dir, step.crew.id), { recursive: true, mode: 0o700 });
+      writeFileSync(keptReview(step.crew, reviewer.member, reviewer.round), text, { mode: 0o600 });
     }
     setReview.run(doc.verdict, text ?? '', blockers, step.crew.id, reviewer.session_id);
     return { again: !(doc.verdict === 'approve' && blockers === 0), text: text ?? '' };
   };
 
-  /** The user's note from Your OK, as the board types it. */
-  const userNote = (item: Item) => `[agent-board] The user let the work of ${nameOf(item.from)} go on from Your OK, and says: ${item.note}`;
+  /** The user's note from Your approval, as the board types it. */
+  const userNote = (item: Item) => `[agent-board] The user let the work of ${nameOf(item.from)} go on from Your approval, and says: ${item.note}`;
 
   /** An agent's name as its sender mark has it, one gone too: as a delivery names it. */
   const markName = (sessionId: string) => options.agent(sessionId)?.name ?? names.get(sessionId) ?? 'another agent';
@@ -1977,7 +1984,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
         const waiting = run.waits[action.input];
         if (waiting === undefined) continue;
         delete run.waits[action.input];
-        queue(step, { key: `${action.input}>back`, to: memberOf(run, waiting.back) ?? plan.first.id, item: { ...waiting, text: `The user sent your work back from Your OK: ${action.note}` }, tell: true });
+        queue(step, { key: `${action.input}>back`, to: memberOf(run, waiting.back) ?? plan.first.id, item: { ...waiting, text: `The user sent your work back from Your approval: ${action.note}` }, tell: true });
       } else if (action.kind === 'edited') {
         await edits(step, action.session, action.files);
       } else if (action.kind === 'merge-now') {
@@ -2369,14 +2376,14 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
             return view(row(crew.id)!);
           });
         };
-      /** The Your OK the user answers: the one named, or the only one with work waiting. */
+      /** The Your approval the user answers: the one named, or the only one with work waiting. */
       const waitingAt = (crew: CrewRow, run: Run, fields: Record<string, unknown>): string => {
         const input = optionalStringParam(fields, 'input');
         const waiting = Object.keys(run.waits);
         if (input !== undefined && waiting.includes(input)) return input;
         if (input === undefined && waiting.length === 1) return waiting[0]!;
-        if (waiting.length === 0) throw invalidParams(`crew:${crew.id} has no work waiting for your OK`);
-        throw invalidParams(`crew:${crew.id} has work waiting for your OK at ${listed(waiting)}: name one`);
+        if (waiting.length === 0) throw invalidParams(`crew:${crew.id} has no work waiting for your approval`);
+        throw invalidParams(`crew:${crew.id} has work waiting for your approval at ${listed(waiting)}: name one`);
       };
 
       return {

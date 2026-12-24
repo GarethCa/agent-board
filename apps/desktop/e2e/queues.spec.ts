@@ -115,6 +115,20 @@ test('Q puts a queue at the pointer ready to type; it queues jobs and notes, sho
     await expect(full.locator('.queue-full-item').first()).toContainText('Ask first');
     await expect(picked).toContainText('Fix the login page');
     await expect(picked).toBeFocused();
+    // Neither ⌫ nor an arrow reaches the queue itself, selected on the board behind.
+    const place = async () => {
+      const { x, y } = (await storedQueue(dataDir)).item;
+      return { x, y };
+    };
+    const before = await place();
+    await full.getByRole('button', { name: 'Close', exact: true }).focus();
+    await window.keyboard.press('Backspace');
+    await window.keyboard.press('ArrowRight');
+    // Longer than the pause before a nudged card's place is saved.
+    await window.waitForTimeout(600);
+    expect(await place()).toEqual(before);
+    await expect(card).toHaveCount(1);
+    await picked.focus();
     await window.keyboard.press('Escape');
     await expect(full).toBeHidden();
     await expect

@@ -29,13 +29,13 @@ describe('addStep', () => {
   it('adds an end on its own, with no lines', () => {
     const { graph, id } = addStep(ISSUES, 'hold');
     expect(id).toBe('your-ok');
-    expect(step(graph, id)).toEqual({ id: 'your-ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} });
+    expect(step(graph, id)).toEqual({ id: 'your-ok', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} });
     expect(graph.nodes).toHaveLength(ISSUES.nodes.length + 1);
   });
 
-  it("sends a new step's lines to the flow's Your OK, made when it has none", () => {
+  it("sends a new step's lines to the flow's Your approval, made when it has none", () => {
     const rule = addStep(ISSUES, 'rule');
-    expect(step(rule.graph, 'your-ok')).toEqual({ id: 'your-ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} });
+    expect(step(rule.graph, 'your-ok')).toEqual({ id: 'your-ok', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} });
     expect(step(rule.graph, rule.id)).toMatchObject({ kind: 'rule', name: 'Rule', config: { answers: [], otherwise: 'otherwise' }, next: { otherwise: 'your-ok' } });
     const limit = addStep(rule.graph, 'limit');
     expect(step(limit.graph, limit.id)).toMatchObject({ kind: 'limit', config: { atATime: 1 }, next: 'your-ok' });
@@ -44,7 +44,7 @@ describe('addStep', () => {
     expect(source.graph.sources.find((each) => each.id === source.id)).toMatchObject({ kind: 'webhook', next: 'your-ok' });
   });
 
-  it("uses the flow's own Your OK, whatever it is called", () => {
+  it("uses the flow's own Your approval, whatever it is called", () => {
     const held = { ...ISSUES, nodes: [...ISSUES.nodes, { id: 'wait', kind: 'outcome' as const, name: 'Wait for me', outcome: 'hold' as const, config: {} }] };
     const { graph, id } = addStep(held, 'router');
     expect(graph.nodes).toHaveLength(held.nodes.length + 1);
@@ -59,7 +59,7 @@ describe('addStep', () => {
     expect(Object.values(added.next).every((to) => to === 'your-ok')).toBe(true);
   });
 
-  it('makes a Your OK for an empty flow, so a router saves with its otherwise line', () => {
+  it('makes a Your approval for an empty flow, so a router saves with its otherwise line', () => {
     const { graph, id } = addStep(EMPTY, 'router');
     expect(graph.nodes.map((node) => node.id)).toEqual(['your-ok', 'router']);
     expect(step(graph, id)).toMatchObject({ next: { otherwise: 'your-ok' } });
@@ -95,7 +95,7 @@ describe('addAfter', () => {
     expect(step(graph, 'kind')).toMatchObject({ next: { bug: 'bugs', other: 'queue' } });
   });
 
-  it("joins a source's or a limit's one line, and sends the new step's own lines to Your OK", () => {
+  it("joins a source's or a limit's one line, and sends the new step's own lines to Your approval", () => {
     const fromSource = addAfter(ISSUES, 'issues', null, 'limit')!;
     expect(fromSource.graph.sources[0]!.next).toBe(fromSource.id);
     expect(step(fromSource.graph, fromSource.id)).toMatchObject({ next: 'your-ok' });
@@ -159,20 +159,20 @@ describe('loose steps', () => {
     expect(takeLoose(loose, 'nothing').step).toBeUndefined();
   });
 
-  it("joins a loose step into a flow under an id of its own, its lines out to the flow's Your OK", () => {
+  it("joins a loose step into a flow under an id of its own, its lines out to the flow's Your approval", () => {
     const rule = addLoose(NONE, 'rule', { x: 0, y: 0 }).loose.graph.nodes[0]!;
     const joined = joinLoose(ISSUES, rule);
     expect(joined.id).toBe('rule');
     expect(step(joined.graph, 'rule')).toEqual({ ...rule, next: { otherwise: 'your-ok' } });
     const named = joinLoose(ISSUES, { ...rule, id: 'kind' });
     expect(named.id).toBe('kind-2');
-    // A flow with no Your OK gets one; a source goes in with the sources.
+    // A flow with no Your approval gets one; a source goes in with the sources.
     const source = addLoose(NONE, 'source', { x: 0, y: 0 }).loose.graph.sources[0]!;
     const fresh = joinLoose(EMPTY, source);
     expect(fresh.graph.sources).toEqual([{ ...source, next: 'your-ok' }]);
-    expect(fresh.graph.nodes).toEqual([{ id: 'your-ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} }]);
-    // An end needs no Your OK.
-    expect(joinLoose(EMPTY, { id: 'ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} }).graph.nodes.map((node) => node.id)).toEqual(['ok']);
+    expect(fresh.graph.nodes).toEqual([{ id: 'your-ok', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} }]);
+    // An end needs no Your approval.
+    expect(joinLoose(EMPTY, { id: 'ok', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} }).graph.nodes.map((node) => node.id)).toEqual(['ok']);
   });
 });
 

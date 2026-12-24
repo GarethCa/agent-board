@@ -16,21 +16,28 @@ export async function withDaemon<T>(dataDir: string, use: (client: DaemonClient)
 }
 
 /**
- * The board token of the agent `sessionId`, which the fake harness prints when asked for its identity. Only a token's
+ * The board token of the agent `sessionId`, which the fake harness prints when asked for its identity, or as it starts
+ * with `FAKE_HARNESS_PRINT_IDENTITY=1`: with neither, this fails after 20 seconds, saying so. Only a token's
  * own characters are read: attached late, the snapshot ends the screen with cursor moves, not a new line, so the shell
  * call's line (`identity:$AGENT_BOARD_IDENTITY:end`) runs on into the printed token.
  */
 export async function tokenOf(client: DaemonClient, sessionId: string): Promise<string> {
   let text = '';
-  const printed = new Promise<string>((resolve) =>
+  let timer: NodeJS.Timeout | undefined;
+  const printed = new Promise<string>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`${sessionId} never printed its board token: prompt it with "Print your board identity", or launch with FAKE_HARNESS_PRINT_IDENTITY=1`)), 20_000);
     client.onEvent((event) => {
       if ((event.type === 'session.snapshot' || event.type === 'session.output') && event.sessionId === sessionId) text += event.data;
       const token = /identity:([\w-]+):end/.exec(text)?.[1];
       if (token !== undefined) resolve(token);
-    }),
-  );
-  await client.call('session.attach', { sessionId });
-  return printed;
+    });
+  });
+  try {
+    await client.call('session.attach', { sessionId });
+    return await printed;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export type Rect = { x: number; y: number; width: number; height: number };

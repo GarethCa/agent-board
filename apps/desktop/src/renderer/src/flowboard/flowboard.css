@@ -19,6 +19,149 @@
   opacity: 0.3;
 }
 
+/* One item's trail, down the board's right-hand side, over what is under it. */
+.flow-trail {
+  position: absolute;
+  /* Under the toolbar and over the zoom island, at any width. */
+  top: calc(var(--island-inset) + var(--island-height) + var(--space-3));
+  right: var(--island-inset);
+  bottom: calc(var(--island-inset) + var(--island-height) + var(--space-3));
+  z-index: var(--layer-chrome);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(var(--size-flow-trail), calc(100% - 2 * var(--island-inset)));
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--island);
+  color: var(--text);
+  box-shadow: var(--shadow-island);
+  font-size: var(--font-size-md);
+}
+
+.flow-trail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.flow-trail-mark,
+.flow-trail-dot {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--size-flow-trail-dot);
+  height: var(--size-flow-trail-dot);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--trail-color) 16%, transparent);
+  color: var(--trail-color);
+}
+
+.flow-trail-mark {
+  --trail-color: var(--accent-ink);
+}
+
+.flow-trail-mark svg,
+.flow-trail-dot svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+
+.flow-trail-title {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.flow-trail-title strong {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.flow-trail-steps {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.flow-trail-steps li {
+  --trail-color: var(--success);
+  position: relative;
+  display: flex;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+}
+
+.flow-trail-steps li[data-kind='limit'] {
+  --trail-color: var(--shape-ink-violet);
+}
+
+.flow-trail-steps li[data-last] {
+  --trail-color: var(--accent-ink);
+}
+
+.flow-trail-steps li[data-failed] {
+  --trail-color: var(--danger);
+}
+
+/* The line from one step's mark to the next. */
+.flow-trail-steps li:not([data-last])::before {
+  content: '';
+  position: absolute;
+  top: var(--size-flow-trail-dot);
+  bottom: 0;
+  left: calc(var(--size-flow-trail-dot) / 2);
+  border-left: 1px solid var(--border);
+}
+
+.flow-trail-words {
+  display: grid;
+  flex: 1;
+  gap: var(--space-0-5);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.flow-trail-words > span:last-child {
+  color: var(--text-soft);
+  font-size: var(--font-size-sm);
+}
+
+.flow-trail-step {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.flow-trail-step time {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+
+.flow-trail-note {
+  margin: 0;
+  color: var(--text-soft);
+}
+
+.flow-trail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .flow-board [data-path] {
   transition: opacity var(--motion-fast);
 }
@@ -36,15 +179,19 @@
   }
 }
 
-/* What waits at Your OK, on the button that lists the flows. */
+/* What needs your OK, beside the flows: a button when something does. */
 .flow-board-held {
-  color: var(--warning-ink);
   font-size: var(--font-size-sm);
-  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
+.flow-board-foot .flow-board-held:not([data-quiet]) {
+  color: var(--warning-ink);
+  font-weight: var(--weight-semibold);
+}
+
 .flow-board-held[data-quiet] {
+  padding: 0 var(--space-1);
   color: var(--muted);
   font-weight: var(--weight-regular);
 }
@@ -56,33 +203,91 @@
   background: var(--lane-color);
 }
 
-.flow-board-lane-paused {
-  color: var(--muted);
-  font-size: var(--font-size-xs);
-}
-
-/* A lane: a soft band in its flow's colour, its name along the top. */
+/* A flow's name and how it stands, up from the foot of its room so a line under them never covers its first step. */
 .flow-board-lane {
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid color-mix(in srgb, var(--lane-color) 35%, transparent);
-  border-radius: var(--radius-xl);
-  background: color-mix(in srgb, var(--lane-color) 6%, transparent);
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  max-width: 100%;
+  pointer-events: auto;
 }
 
-.flow-board-lane[data-paused] {
-  border-style: dashed;
+.flow-board-lane-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: var(--space-6);
+}
+
+/* Its words are long: they go under the name, with what follows them, and the name moves up, no higher than
+   `HEAD.wrapped` (flow-board-layout.ts) keeps clear. */
+.flow-board-lane-head:has(> [data-status='usage']) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+/* Ends the name's line, however short the name. */
+.flow-board-lane-head:has(> [data-status='usage'])::before {
+  flex-basis: 100%;
+  order: -1;
+  content: '';
+}
+
+.flow-board-lane-head:has(> [data-status='usage']) > .flow-board-lane-name {
+  order: -2;
 }
 
 .flow-board-lane-name {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-1-5);
+  overflow: hidden;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-md);
   color: color-mix(in srgb, var(--lane-color) 70%, var(--text));
-  font-size: var(--font-size-md);
-  font-weight: var(--weight-semibold);
+  font-size: var(--font-size-xl);
+  font-weight: var(--weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The flow the toolbar adds to. */
+.flow-board-lane[data-target] .flow-board-lane-name {
+  background: color-mix(in srgb, var(--lane-color) 14%, transparent);
+}
+
+.flow-board-lane-status {
+  flex: none;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-md);
+  background: var(--sunken);
+  color: var(--text-soft);
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-bold);
+}
+
+.flow-board-lane-status[data-status='live'] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.flow-board-lane-status[data-status='draft'] {
+  background: var(--shape-fill-violet);
+  color: var(--shape-ink-violet);
+}
+
+/* Blanks left to fill: pressed, the guide starts at the first. */
+.flow-board-lane-status[data-status='unset'] {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+button.flow-board-lane-status {
+  border: none;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+button.flow-board-lane-status:hover {
+  text-decoration: underline;
 }
 
 /* A step. Sources and ends are pills; rules, functions, limits and an agent's assessment are cards. */
@@ -107,7 +312,7 @@
   height: var(--icon-sm);
 }
 
-.flow-board-step:is([data-kind='source'], [data-kind='hold'], [data-kind='drop'], [data-kind='queue'], [data-kind='huddle'], [data-kind='agent']) {
+.flow-board-step:is([data-kind='source'], [data-kind='hold'], [data-kind='drop'], [data-kind='queue'], [data-kind='huddle'], [data-kind='agent'], [data-kind='message']) {
   align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-2) 0 var(--space-1-5);
@@ -196,16 +401,20 @@
   color: var(--state-waiting-ink);
 }
 
+/* How many items wait there, over the step's top right corner. */
 .flow-board-held-count {
-  flex: none;
-  min-width: var(--space-5);
+  position: absolute;
+  top: calc(-1 * var(--space-2-5));
+  right: calc(-1 * var(--space-2));
+  box-sizing: border-box;
+  min-width: var(--space-6);
   padding: 0 var(--space-1-5);
-  border: 1px solid var(--state-waiting);
   border-radius: var(--radius-pill);
-  background: var(--raised);
-  color: var(--state-waiting-ink);
-  font-size: var(--font-size-xs);
+  background: var(--badge);
+  color: var(--on-badge);
+  font-size: var(--font-size-sm);
   font-weight: var(--weight-bold);
+  line-height: var(--space-6);
   text-align: center;
 }
 
@@ -267,6 +476,16 @@
   color: var(--text-soft);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+/* How many a limit has running, then what it lets through, in full however many lines that takes. */
+.flow-board-limit-now {
+  color: var(--muted);
+}
+
+.flow-board-limit-now strong {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
 }
 
 .flow-board-question {
@@ -561,7 +780,7 @@
   font-size: var(--font-size-xs);
 }
 
-/* Bottom left, as far as the zoom island: the flows, then the legend, one mark for each kind of thing a lane holds. */
+/* Bottom left: the flows, and what needs you. */
 .flow-board-foot {
   box-sizing: border-box;
   max-width: calc(100% - var(--captain-push, 0px) - 2 * var(--space-24) - 2 * var(--island-inset));
@@ -573,58 +792,6 @@
 /* The button has padding of its own. */
 .flow-board-foot:has(.flow-board-flows) {
   padding-left: var(--space-1);
-}
-
-.flow-board-foot > :not(.flow-board-legend) {
-  flex: none;
-}
-
-.flow-board-legend {
-  gap: var(--space-3);
-}
-
-.flow-board-legend-row {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--text-soft);
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
-}
-
-.flow-board-legend-mark {
-  display: grid;
-  place-items: center;
-  width: var(--space-5);
-  height: var(--space-5);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--raised);
-}
-
-.flow-board-legend-mark svg {
-  width: var(--icon-xs);
-  height: var(--icon-xs);
-}
-
-.flow-board-legend-row:is([data-kind='source'], [data-kind='hold'], [data-kind='drop'], [data-kind='queue'], [data-kind='agent']) .flow-board-legend-mark {
-  border-radius: var(--radius-pill);
-}
-
-.flow-board-legend-row[data-kind='hold'] .flow-board-legend-mark {
-  border-color: var(--state-waiting);
-  background: var(--state-waiting-soft);
-  color: var(--state-waiting-ink);
-}
-
-.flow-board-legend-row[data-kind='quickAgent'] .flow-board-legend-mark {
-  background: var(--shape-fill-violet);
-  color: var(--shape-ink-violet);
-}
-
-.flow-board-legend-row[data-kind='drop'] .flow-board-legend-mark {
-  border-style: dashed;
-  background: var(--sunken);
 }
 
 .flow-board-zoom-level {
@@ -705,6 +872,23 @@
   pointer-events: none;
 }
 
+/* Off its row a little, clear of the count on the line beside it, with its stub still level with its answer. */
+.flow-board[data-editing] .flow-board-plus[data-clears='down'] {
+  transform: translate(calc(100% + var(--space-3)), calc(-50% + var(--space-1)));
+}
+
+.flow-board[data-editing] .flow-board-plus[data-clears='down']::before {
+  top: calc(50% - var(--space-1));
+}
+
+.flow-board[data-editing] .flow-board-plus[data-clears='up'] {
+  transform: translate(calc(100% + var(--space-3)), calc(-50% - var(--space-1)));
+}
+
+.flow-board[data-editing] .flow-board-plus[data-clears='up']::before {
+  top: calc(50% + var(--space-1));
+}
+
 .flow-board[data-editing] .flow-board-plus svg {
   width: var(--icon-xs);
   height: var(--icon-xs);
@@ -722,6 +906,12 @@
   outline: 2px dashed var(--accent-ink);
   outline-offset: 2px;
   cursor: pointer;
+}
+
+/* The one a dragged line's end is over, which it joins if let go. */
+.flow-board[data-joining] .flow-board-step[data-drop] {
+  outline-style: solid;
+  box-shadow: 0 0 0 var(--space-1-5) var(--accent-soft);
 }
 
 .flow-board-step[data-picked] {
@@ -811,6 +1001,7 @@
 }
 
 .flow-board-lane-to-fix {
+  flex: none;
   padding: 0 var(--space-1-5);
   border-radius: var(--radius-pill);
   background: var(--danger-soft);
@@ -818,21 +1009,6 @@
   font-size: var(--font-size-xs);
   font-weight: var(--weight-semibold);
   white-space: nowrap;
-}
-
-.flow-board-lane-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.flow-board-lane[data-target] {
-  border-color: color-mix(in srgb, var(--lane-color) 70%, transparent);
-}
-
-.flow-board-lane[data-draft] {
-  border-style: dashed;
-  border-width: 2px;
 }
 
 .flow-board-version-list {
@@ -866,32 +1042,52 @@
   white-space: nowrap;
 }
 
-/* A draft an agent made: its card beside its lane, to keep or discard. */
+/* A draft an agent made: a dashed outline round its steps, up from its foot, its banner along the top. */
 .flow-board-draft {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3) var(--space-3) 0;
+  border: 2px dashed color-mix(in srgb, var(--shape-ink-violet) 60%, transparent);
+  border-radius: var(--radius-2xl);
+  background: color-mix(in srgb, var(--shape-ink-violet) 4%, transparent);
+}
+
+.flow-board-draft-banner {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
   padding: var(--space-3);
-  border: 1px solid color-mix(in srgb, var(--shape-ink-violet) 35%, var(--border));
+  border: 1px solid var(--shape-ink-violet);
   border-radius: var(--radius-card);
   background: var(--raised);
   color: var(--text);
   font-size: var(--font-size-sm);
-  box-shadow: var(--shadow-raised);
+  line-height: var(--leading-snug);
+  pointer-events: auto;
 }
 
-.flow-board-draft-head {
-  display: inline-flex;
+.flow-board-draft-name {
+  display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  color: var(--shape-ink-violet);
-  font-weight: var(--weight-semibold);
+  min-width: 0;
 }
 
-.flow-board-draft-head svg {
-  width: var(--icon-xs);
-  height: var(--icon-xs);
+.flow-board-draft-name > svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--shape-ink-violet);
+}
+
+.flow-board-draft .flow-board-lane {
+  position: static;
+  min-width: 0;
 }
 
 .flow-board-draft-line {
@@ -899,10 +1095,20 @@
   color: var(--text-soft);
 }
 
-.flow-board-draft-assumptions {
+.flow-board-draft-guesses summary {
+  color: var(--text-soft);
+  font-weight: var(--weight-semibold);
+  cursor: default;
+}
+
+.flow-board-draft-guesses ul {
   margin: 0;
   padding-left: var(--space-4);
   color: var(--text-soft);
+}
+
+.flow-board-draft-guesses li {
+  margin-top: var(--space-0-5);
 }
 
 .flow-board-draft-actions {
@@ -1261,4 +1467,251 @@ textarea.flow-sheet-question {
   stroke-width: var(--flow-edge-width);
   stroke-dasharray: var(--connector-drag-dash);
   pointer-events: none;
+}
+
+/* How many items took a line in the last hour, beside its answer on the same chip. */
+.flow-board-line-count {
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+
+.flow-board-line-answer:has(.flow-board-line-count) {
+  display: inline-flex;
+  gap: var(--space-1-5);
+}
+
+/* The items a step works on now: on its top edge, over no more of it than its padding, so they cover none of its text. */
+.flow-board-step-items {
+  position: absolute;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  z-index: var(--layer-connector-label);
+  display: flex;
+  gap: var(--space-1);
+  box-sizing: border-box;
+  width: max-content;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  transform: translate(-50%, calc(-100% + var(--space-1)));
+  pointer-events: none;
+}
+
+.flow-board-step-items:focus-visible,
+.flow-board-held-words:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.flow-board-step-items .flow-board-item-chip {
+  min-width: 0;
+  pointer-events: auto;
+}
+
+.flow-board-step-items .flow-board-item-chip:hover {
+  border-color: color-mix(in srgb, var(--lane-color) 60%, var(--text));
+}
+
+.flow-board-step-items [data-more] {
+  flex: none;
+}
+
+/* An item, or how many more. Its size is what flow-item-chip.ts keeps clear of the steps: keep the two together. */
+.flow-board-item-chip {
+  box-sizing: border-box;
+  max-width: var(--size-flow-item-chip);
+  overflow: hidden;
+  padding: var(--space-0-5) var(--space-2);
+  border: 1px solid var(--lane-color);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--lane-color) 14%, var(--raised));
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: var(--shadow-tile);
+}
+
+/*
+ * One going along a line: `offset-path` is the line's own path, so the chip rides it whatever its bends. Over the lines'
+ * labels and the items at rest. With motion reduced none is sent (LiveChips).
+ */
+.flow-board-item-chip[data-going] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: calc(var(--layer-connector-label) + 1);
+  background: color-mix(in srgb, var(--lane-color) 35%, var(--raised));
+  pointer-events: none;
+  offset-rotate: 0deg;
+  animation: flow-board-item-goes var(--motion-handoff) var(--ease-out) both;
+}
+
+/* No room for its title clear of the steps: a ring in its flow's colour, unlike the solid dot a line starts at. */
+.flow-board-item-chip[data-dot] {
+  width: var(--size-flow-item-dot);
+  height: var(--size-flow-item-dot);
+  padding: 0;
+  border-width: var(--space-1);
+  background: var(--raised);
+}
+
+@keyframes flow-board-item-goes {
+  from {
+    offset-distance: var(--chip-from);
+  }
+
+  to {
+    offset-distance: var(--chip-to);
+  }
+}
+
+/*
+ * A step that shows something live keeps its own size, with the note in the room under it (`--note`); a Your OK's card
+ * grows round its rows instead. The heights are `stuckNoteHeight` and `heldRowsHeight`: keep the spacing with them.
+ */
+.flow-board-step[data-noted='under'] {
+  height: calc(100% - var(--note));
+}
+
+.flow-board-step[data-noted='inside'] {
+  padding-bottom: var(--note);
+  border-radius: var(--radius-card);
+}
+
+.flow-board-step[data-stuck] {
+  border-color: var(--danger);
+}
+
+.flow-board-step[data-stuck]:not(:focus-visible) {
+  outline: var(--space-1) solid color-mix(in srgb, var(--danger) 25%, transparent);
+}
+
+.flow-board-live-notes {
+  position: absolute;
+  right: 0;
+  left: 0;
+  cursor: default;
+}
+
+.flow-board-stuck-note {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2);
+  border: 1px solid var(--danger-edge);
+  border-radius: var(--radius-item);
+  background: var(--raised);
+  color: var(--text-soft);
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-snug);
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow-tile);
+}
+
+.flow-board-stuck-note strong {
+  color: var(--danger);
+  font-weight: var(--weight-semibold);
+}
+
+.flow-board-held-rows {
+  margin: 0;
+  padding: 0;
+  font-size: var(--font-size-sm);
+  line-height: var(--leading-snug);
+  list-style: none;
+}
+
+/* On a step that is no Your OK the rows are a card of their own, in the same amber. */
+.flow-board-live-notes:not([data-inside]) .flow-board-held-rows {
+  margin-top: var(--space-1-5);
+  border: 1px solid var(--state-waiting);
+  border-radius: var(--radius-item);
+  background: var(--state-waiting-soft);
+}
+
+/* Items with nowhere to go wait on a save of the flow, not on your OK: plain, under the red callout. */
+.flow-board-live-notes .flow-board-held-rows[data-gone] {
+  margin: var(--space-1-5) 0 0;
+  border: 1px solid var(--danger-edge);
+  border-radius: var(--radius-item);
+  background: var(--raised);
+}
+
+.flow-board-held-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-2-5);
+  border-top: 1px solid color-mix(in srgb, var(--state-waiting) 30%, transparent);
+}
+
+.flow-board-held-rows[data-gone] .flow-board-held-row {
+  border-top-color: var(--border);
+}
+
+.flow-board-live-notes:not([data-inside]) .flow-board-held-row:first-child,
+.flow-board-held-rows[data-gone] .flow-board-held-row:first-child {
+  border-top-color: transparent;
+}
+
+.flow-board-held-words {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.flow-board-held-words strong {
+  overflow: hidden;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-board-held-words:hover strong {
+  text-decoration: underline;
+}
+
+/* Two lines at most; all of it is in its tooltip. */
+.flow-board-held-words span {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.flow-board-held-more {
+  padding: var(--space-1) var(--space-2-5);
+  color: var(--state-waiting-ink);
+}
+
+.flow-board-held-rows[data-gone] .flow-board-held-more {
+  color: var(--text-soft);
+}
+
+/* How many steps are stuck, beside what needs your OK. */
+.flow-board-foot .flow-board-stuck {
+  color: var(--danger);
+  font-weight: var(--weight-semibold);
+}
+
+/* The gallery holds a chip partway along its line. */
+[data-testid='flow-board-live-gallery'] .flow-board-item-chip[data-going] {
+  offset-distance: 40%;
+  animation: none;
 }

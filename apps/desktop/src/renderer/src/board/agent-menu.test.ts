@@ -346,3 +346,40 @@ describe("an agent's ⋯ menu, by place", () => {
     expect(agentMenuEntries({ place: 'huddle', input: { chat: agent, helpers: undefined, views: [], own, actions: huddleActions } })).toBe(own);
   });
 });
+
+describe('the ⋯ menu of an agent a flow started', () => {
+  const origin = { flowId: 'f1', name: 'Implementers', boardId: 'brd_flows', itemId: 'itm_1', version: 12 };
+  const lead = ['# Started by Implementers v12', 'flow-trail', 'flow-board', '—'];
+  const asked: unknown[] = [];
+  const started = { origin, show: (ask: unknown) => void asked.push(ask) };
+
+  it('leads with the flow, its trail and the flow board, wherever the menu is', () => {
+    for (const at of [
+      { place: 'tile', simplified: true, input: { ...tile, started } },
+      { place: 'tile', simplified: false, input: { ...tile, started } },
+      { place: 'pop-up-tab', input: { ...input, started } },
+      { place: 'pop-up-header', input: { ...input, started } },
+      { place: 'huddle-pop-up', input: { ...input, started } },
+      { place: 'huddle-board', input: { ...input, started } },
+    ] as const) {
+      const without = agentMenuEntries({ ...at, input: { ...at.input, started: undefined } } as unknown as typeof at);
+      expect(rows(agentMenuEntries(at))).toEqual([...lead, ...rows(without)]);
+    }
+  });
+
+  it("leads a huddle's menu with it too, over the huddle's own rows, and says it once", () => {
+    const huddleActions = { openBoard: () => {}, openWatches: () => {}, openPullRequest: () => {}, setChatKind: () => {}, setNewAgentsOn: () => {}, closeHuddle: () => {} };
+    const own = agentMenuEntries({ place: 'tile', simplified: false, input: { ...tile, started } });
+    const shown = rows(agentMenuEntries({ place: 'huddle', input: { chat: { ...agent, huddleChat: true }, helpers: [], views: [], own, actions: huddleActions } }));
+    expect(shown.slice(0, 5)).toEqual([...lead, 'huddle-board']);
+    expect(shown.filter((row) => row === 'flow-trail')).toHaveLength(1);
+  });
+
+  it("asks for its item's trail, or the whole flow board with it lit, and says no version it doesn't know", () => {
+    const [heading, trail, whole] = agentMenuEntries({ place: 'tile', simplified: false, input: { ...tile, started: { ...started, origin: { ...origin, version: null } } } });
+    expect(heading).toEqual({ heading: 'Started by Implementers' });
+    for (const entry of [trail, whole]) if (typeof entry === 'object' && 'onSelect' in entry) (entry.onSelect as () => void)();
+    const item = { boardId: 'brd_flows', flowId: 'f1', itemId: 'itm_1' };
+    expect(asked).toEqual([item, { ...item, whole: true }]);
+  });
+});

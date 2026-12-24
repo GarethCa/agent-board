@@ -16,7 +16,7 @@ const GRAPH: IntakeGraph = {
   nodes: [
     { id: 'spam', kind: 'rule', name: 'Is it spam?', config: {}, next: { yes: 'drop', no: 'hold' } },
     { id: 'drop', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
-    { id: 'hold', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} },
+    { id: 'hold', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
   ],
 };
 
@@ -61,7 +61,7 @@ describe('parseIntakeGraph', () => {
     expect(() => parseIntakeGraph(graph)).toThrow('the flow loops: spam → again → spam');
   });
 
-  /** GRAPH with a limit, `config`, between its rule and Your OK. */
+  /** GRAPH with a limit, `config`, between its rule and Your approval. */
   const limited = (config: unknown): IntakeGraph & Record<string, unknown> => {
     const graph = clone(GRAPH);
     (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
@@ -146,7 +146,11 @@ describe('the intake store and its methods', () => {
     woken = [];
     forgotten = [];
     sent = [];
-    const runner: IntakeRunner = { wake: (id) => woken.push(id), forget: (id) => forgotten.push(id), sendOn: (flowId, itemId) => sent.push([flowId, itemId]) };
+    const runner: IntakeRunner = {
+      wake: (id) => woken.push(id),
+      forget: (id) => forgotten.push(id),
+      sendOn: (flowId, itemId) => sent.push([flowId, itemId]),
+    };
     handlers = intakeHandlers<undefined>({ store, runner, broadcast: (event) => events.push(event) });
   });
 
@@ -351,7 +355,7 @@ describe('the intake store and its methods', () => {
     const node = flow.graph.nodes.find((each) => each.id === 'slots')!;
     if (node.kind !== 'limit') throw new Error('no limit');
     const step = { nodeId: 'slots', name: 'One at a time', kind: 'limit' as const, answer: null, reason: 'a slot was free', at: clock.now(), ms: 0, cost: null };
-    const end = { nodeId: 'hold', name: 'Your OK', kind: 'outcome' as const, answer: 'hold', reason: 'it waits for you', at: clock.now(), ms: 0, cost: null };
+    const end = { nodeId: 'hold', name: 'Your approval', kind: 'outcome' as const, answer: 'hold', reason: 'it waits for you', at: clock.now(), ms: 0, cost: null };
     const yesterday = store.addItem(flow.id, 'hook', { ...ITEM, title: 'Yesterday' });
     store.startItem(yesterday.id, 1, 'slots');
     store.passLimit(yesterday.id, flow.id, node, step);
@@ -372,7 +376,7 @@ describe('the intake store and its methods', () => {
         nodeId: 'slots',
         name: 'One at a time',
         config: { atATime: 1, perHour: 5 },
-        slots: [{ itemId: going.id, title: 'Going', agent: 'session-b', job: null, since: '2026-11-30T05:00:00.000Z' }],
+        slots: [{ itemId: going.id, title: 'Going', agent: 'session-b', job: null, since: '2026-11-30T05:00:00.000Z', cutOff: null }],
         waiting: [{ itemId: waits.id, title: 'Waits', since: '2026-11-30T05:00:01.000Z' }],
         lastHour: 1,
         lastDay: 2,
@@ -432,7 +436,7 @@ describe('the intake store and its methods', () => {
       const item = store.addItem(flow.id, 'hook', { ...ITEM, title });
       store.startItem(item.id, 1, 'slots');
       store.passLimit(item.id, flow.id, node, { nodeId: 'slots', name: 'Slots', kind: 'limit', answer: null, reason: 'a slot was free', at: clock.now(), ms: 0, cost: null });
-      store.endWithStep(item.id, { nodeId: 'hold', name: 'Your OK', kind: 'outcome', answer: 'queue', reason: 'added', at: clock.now(), ms: 0, cost: null }, 'routed', 'queue', 'added', by);
+      store.endWithStep(item.id, { nodeId: 'hold', name: 'Your approval', kind: 'outcome', answer: 'queue', reason: 'added', at: clock.now(), ms: 0, cost: null }, 'routed', 'queue', 'added', by);
     };
     through('Job gone', { job: 'job-gone' });
     through('Agent', { agent: 'session-a' });
@@ -547,7 +551,7 @@ describe('the intake store and its methods', () => {
     const item = store.addItem(flow.id, 'hook', ITEM);
     store.startItem(item.id, 1, 'slots');
     store.passLimit(item.id, flow.id, node, { nodeId: 'slots', name: 'Slots', kind: 'limit', answer: null, reason: 'a slot was free', at: clock.now(), ms: 0, cost: null });
-    store.endWithStep(item.id, { nodeId: 'hold', name: 'Your OK', kind: 'outcome', answer: null, reason: 'started', at: clock.now(), ms: 0, cost: null }, 'routed', 'huddle', 'started', { agent: 'session-long' });
+    store.endWithStep(item.id, { nodeId: 'hold', name: 'Your approval', kind: 'outcome', answer: null, reason: 'started', at: clock.now(), ms: 0, cost: null }, 'routed', 'huddle', 'started', { agent: 'session-long' });
     clock.advance(31 * 24 * 60 * 60 * 1000);
     store.sweep();
     expect(store.item(item.id)).toBeDefined();

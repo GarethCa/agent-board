@@ -176,6 +176,14 @@ const KIND_DATA: Record<BoardItemKind, (data: Record<string, unknown>) => void> 
         throw invalidParams(`a simulator tile's ${key} must be a string of at most ${MAX_SIMULATOR_FIELD} characters`);
       }
     }
+    if (data.byItself !== undefined && data.byItself !== null && typeof data.byItself !== 'boolean') throw invalidParams("a simulator tile's byItself must be true, false or null");
+    for (const key of ['lastDriver', 'huddle']) {
+      const agent = data[key];
+      if (agent === undefined || agent === null) continue;
+      if (!isObject(agent) || typeof agent.sessionId !== 'string' || typeof agent.name !== 'string') {
+        throw invalidParams(`a simulator tile's ${key} must be an agent's sessionId and name, or null`);
+      }
+    }
   },
   stages: (data) => {
     const problem = stageBoardDataProblem(data);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   applyNodeChanges as applyFlowNodeChanges,
   ConnectionMode,
@@ -54,6 +54,8 @@ import {
   zoneSnapshot,
   type LaunchSettings,
   type SimulatorDevice,
+  type Whiteboard,
+  type WhiteboardObjectData,
 } from '@agent-board/daemon/protocol';
 import { EFFORT_LABELS } from './AgentSetup';
 import { paneIds } from '@agent-board/daemon/pane-layout';
@@ -76,10 +78,12 @@ import { boardMoving, boardSettled } from '../session/terminal-sharpness';
 import { handOffWebTabs, SessionWindowsLayer } from '../windows/SessionWindows';
 import type { NavSession } from '../windows/session-nav';
 import { requestPopUpReview, requestReviewTab, reviewRoute } from '../review/review-tab';
+import { openPopUpOn, requestReviewPage, surfaceOfPage } from '../review/open-review-page';
+import { useAllReviewPages, useWrittenReviewPages } from '../review/ReviewPagesProvider';
 import { useReviews } from '../review/ReviewsProvider';
 import { reviewedPullRequests } from '../review/reviews';
 import { requestTab } from '../session/tab-request';
-import { boardOpening, type SwitcherBoard } from './switcher-host';
+import { boardOpening, openInHost, type SwitcherBoard } from './switcher-host';
 import { forgetViewsExcept } from '../session/session-view';
 import {
   agentWorktrees,
@@ -101,7 +105,8 @@ import {
   type SurfaceMove,
   type TabMove,
 } from '../session/shell-moves';
-import { boardDrop } from '../session/window-drags';
+import { boardDrop, isSimulatorDrag, simulatorDrop } from '../session/window-drags';
+import { surfaceKey } from '@agent-board/daemon/window-layout';
 import { documentSurfaceOf, gateSurfaceOf, liveShellCount, planSurfaceOf, pullRequestSurfaceOf, tabSurface } from '../session/tabs';
 import { shownWindow } from '../windows/session-windows';
 import { doBoardAgentAction } from '../windows/pop-out-actions';
@@ -142,12 +147,18 @@ import {
 import { AddZonePopover } from './AddZonePopover';
 import { draggedZoneLayout, popoverPlacement } from './add-zone';
 import { AgentFlowEdge, BriefEdge, FlowEdgeActionsContext, type FlowEdgeActions } from './FlowEdge';
+import { FlowLinksContext, useFlowLinks, type FlowAsk } from '../flowboard/flow-links';
 import { TakenJobsContext, useTakenJobs } from './items/taken-jobs';
-import { queueData } from './items/queue-card';
-import { defaultSimulator, simulatorData, simulatorOnBoard } from './items/simulator-tile';
-import { refreshSimulators } from './items/use-simulators';
+import { queueData, type FedCrew } from './items/queue-card';
+import { defaultSimulator, simulatorData, simulatorItemData, simulatorOnBoard } from './items/simulator-tile';
+import { addToWindow, refreshSimulators, turnOnSimulator } from './items/use-simulators';
 import { draggedJob, JOB_DRAG, openHandOn, QueueBoardContext, setJobDropOver, startJobDrag, stopGoingThroughUnless, takesJobFrom, type QueueBoard } from './items/queue-board';
 import { HandOnHost } from './items/HandOn';
+import { WhiteboardFullHost } from './items/WhiteboardFull';
+import { WHITEBOARD_MIN_SIZE } from './items/whiteboard-frame';
+import { goingTooLine, leftBehind, stillLeftBehind } from '../whiteboard/whiteboard-moves';
+import { LeftBehindChoice } from '../whiteboard/WhiteboardMoves';
+import { useNewWhiteboard, WhiteboardStoreContext } from '../whiteboard/whiteboards';
 import { DrainSheetHost } from './items/DrainSheet';
 import { FLOW_EDGE_TYPE, flowEdgeIdOf, flowEdgeIdsOf, flowEdges, type FlowRailData, handoffEnds, HandoffsContext, isFlowEdge, NEW_EDGE_LABEL, panClear } from './flow-edges';
 import { useFlowEdges } from './use-flow-edges';
@@ -233,7 +244,7 @@ import {
   UNSAVED_BOARD,
 } from './items/items';
 import { MIN_SHAPE_SIZE } from './items/ShapeNode';
-import { cardOfRunningCrew, crewCardData } from './items/crew-card';
+import { cardOfRunningCrew, crewCardData, fedCrewsOf } from './items/crew-card';
 import { CrewCardBoardContext, type CrewCardBoard } from './items/CrewCardNode';
 import { SHAPES } from './items/shapes/catalogue';
 import { QuickInsert } from './items/shapes/QuickInsert';
@@ -292,7 +303,7 @@ import {
   savedMove,
   savedPlace,
 } from './tiles';
-import { ToolOverlay, TOOL_DRAG_MIN, type ArmedTool } from './ToolOverlay';
+import { draggedBox, ToolOverlay, TOOL_DRAG_MIN, type ArmedTool } from './ToolOverlay';
 import { useAgentStarts } from './use-agent-starts';
 import { usePlaceSession } from './use-place-session';
 import { dropPlace, issueStartIn } from './place-session';
@@ -466,6 +477,8 @@ function BoardView() {
   const boardId = CAPTURE_FRAME === undefined ? currentBoard.board?.id : undefined;
   const toasts = useToast();
   const openBoard = currentBoard.open;
+  // The same each time, as a flow board draws every step again when it changes.
+  const openFlowBoard = useCallback((id: string) => void openBoard(id), [openBoard]);
   /** Shows why something failed, as the board's one notice; `retry` tries it again. Undefined takes it down. */
   const setNotice = useCallback(
     (notice?: { message: string; retry?: () => void }) => {
@@ -699,9 +712,14 @@ function BoardView() {
   const settleDelete = useCallback(() => {
     setPendingDeletes((current) => current.slice(1));
     setCloneTicked(false);
+    setDropTicked(false);
   }, []);
   /** Whether the box a delete offers (`cloneLabel`) is ticked: it starts unticked for each. */
   const [cloneTicked, setCloneTicked] = useState(false);
+  /** Whether the whiteboards a delete asks about (`whiteboards`) go with their huddle: they start as going on the board. */
+  const [dropTicked, setDropTicked] = useState(false);
+  const whiteboardStore = useContext(WhiteboardStoreContext);
+  const leftBehindBy = useCallback((agents: readonly Agent[]) => leftBehind(whiteboardStore.all().values(), agents.map((agent) => agent.sessionId)), [whiteboardStore]);
   /** The home directory loose shells start in, for shell tiles' folder chips and `~` in paths; undefined until the daemon says. */
   const [home, setHome] = useState<string>();
   /** An ended agent to restart once the user says so, as the shell its pane dropped into is running something. */
@@ -870,11 +888,29 @@ function BoardView() {
     if (levelRef.current !== null) boardLevel.leave();
   }, [boardLevel.leave]);
 
+  /** An item asked for on another board, waiting for its board to be shown. */
+  const showOnArrival = useRef<string | undefined>(undefined);
+  /** Shows the board item `itemId` is on when that is another, and the item once it is drawn there. */
+  const toBoardOfItem = useCallback(
+    (itemId: string) => {
+      const { boards: known, boardId: shown, nodes: drawnNodes } = switchingRef.current;
+      const item = drawnNodes.filter(isItemNode).find((node) => node.data.item.id === itemId)?.data.item;
+      const boardOfItem = item === undefined ? undefined : boardToSwitchTo(item, known, drawnNodes.filter(isZone).map((node) => node.data.zone), shown);
+      if (boardOfItem === undefined) return;
+      showOnArrival.current = itemId;
+      openBoard(boardOfItem).catch((error: unknown) => {
+        showOnArrival.current = undefined;
+        report('show its board')(error);
+      });
+    },
+    [openBoard, report],
+  );
+
   /**
    * The agent popped up, one at a time, and for a huddle's, the tab it opened on: a helper Answer opened it on, else its
    * chat. Each opening counts, so the pop-up opens afresh on that tab.
    */
-  const [poppedUp, setPoppedUp] = useState<{ id: string; on?: string; opening: number }>();
+  const [poppedUp, setPoppedUp] = useState<{ id: string; on?: string; opening: number; reached: number }>();
   const popUpId = poppedUp?.id;
   /**
    * The current board's nodes (current-board.ts), the one place the board is narrowed: nothing of another board is
@@ -1103,26 +1139,29 @@ function BoardView() {
 
   /**
    * Deletes the agent, keeping its worktree and branch if `keep`; without `force`, the daemon refuses if that would lose
-   * work, and the user is asked.
+   * work, and the user is asked. `drop` are its huddle's whiteboards that go with it, once it has gone: the daemon puts
+   * any others that are only its tabs on the board.
    */
   const deleteAgent = useCallback(
-    (sessionId: string, force: boolean, keep = false) => {
-      window.agentBoard.agents.delete(sessionId, force, keep).then((result) => {
+    (sessionId: string, force: boolean, keep = false, drop: readonly Whiteboard[] = []) => {
+      const ids = drop.map((each) => each.id);
+      window.agentBoard.agents.delete(sessionId, force, keep, ids).then((result) => {
         if (result.status === 'unsaved') {
           const message = `${result.message}. Deleting the agent removes its worktree and branch, and that work with them.`;
+          const going = stillLeftBehind(whiteboardStore.all().values(), sessionId, drop);
           return askDelete({
             title: 'Delete agent?',
-            lines: [message, DELETE_FINAL],
+            lines: [message, ...(going.length > 0 ? [goingTooLine(going)] : []), DELETE_FINAL],
             confirm: 'Delete anyway',
             keepLabel: 'Keep worktree and branch',
-            run: (keepIt) => deleteAgent(sessionId, true, keepIt),
+            run: (keepIt) => deleteAgent(sessionId, true, keepIt, going),
           });
         }
         agentGone(sessionId);
         closeWindow(sessionId);
       }, report('delete the agent'));
     },
-    [report, agentGone, closeWindow, askDelete],
+    [report, agentGone, closeWindow, askDelete, whiteboardStore],
   );
   /** An agent's Restart or Resume, pressed again while one is going: ignored. */
   const lifecycleOnce = useMemo(() => oneAtATime(), []);
@@ -1196,6 +1235,9 @@ function BoardView() {
   }, []);
   // Whom the pop-up shows, if it is up: its agent and the helpers its huddle holds. A tile's Open review asks it for its Review view.
   const popUpHolds = useRef<readonly string[]>([]);
+  const reviewPages = useAllReviewPages();
+  const reviewPagesRef = useRef(reviewPages);
+  reviewPagesRef.current = reviewPages;
   const tileActions = useMemo<TileActions>(
     () => ({
       expand(nodeId) {
@@ -1286,11 +1328,24 @@ function BoardView() {
           openAgent(plan.agent);
           return true;
         }
-        const { chat, on: tab } = plan;
+        const { chat } = plan;
         if (keptOnBoard.current(chat.sessionId, path)) return false;
-        for (const id of plan.minimise) minimiseWindow(id);
+        const team = popUpHelpers(chat, agentsRef.current) ?? [];
+        const popped = poppedOutOf(team, windowsRef.current);
+        const helpers = team.filter((helper) => !popped.includes(helper.sessionId));
+        const shows = openPopUpOn({ chat, helpers, on: plan.on, pages: reviewPagesRef.current, up: popUpHolds.current.includes(chat.sessionId) });
+        // One open already, with nothing else to show, is left as it is, its tab, view and split kept: it takes the keys.
+        if (shows === 'as-it-is') {
+          for (const id of plan.minimise) minimiseWindow(id);
+          setPoppedUp((was) => was && { ...was, reached: was.reached + 1 });
+          return true;
+        }
+        const tab = shows.on;
+        // A review of a helper's opens the pop-up on that helper's tab, which its window on the board gives way to too.
+        const shown = tab === plan.on ? plan : popUpPlan(chat, tab, agentsRef.current, windowsRef.current);
+        for (const id of shown?.kind === 'pop-up' ? shown.minimise : plan.minimise) minimiseWindow(id);
         collapse(tileNodeId('agent', chat.sessionId), 'popUp');
-        setPoppedUp((was) => ({ id: chat.sessionId, ...(tab === undefined ? {} : { on: tab }), opening: (was?.opening ?? 0) + 1 }));
+        setPoppedUp((was) => ({ id: chat.sessionId, ...(tab === undefined ? {} : { on: tab }), opening: (was?.opening ?? 0) + 1, reached: 0 }));
         return true;
       },
       openShell,
@@ -1309,13 +1364,15 @@ function BoardView() {
       deleteAgent(sessionId) {
         const agent = agentsRef.current.find((known) => known.sessionId === sessionId);
         const liveShells = agent === undefined ? 0 : liveShellCount({ kind: 'agent', agent }, shellsRef.current ?? []);
-        if (agent === undefined || (agent.endedAt !== null && !agent.ownsWorktree && liveShells === 0)) return deleteAgent(sessionId, false);
+        const whiteboards = agent === undefined ? [] : leftBehindBy([agent]);
+        if (agent === undefined || (agent.endedAt !== null && !agent.ownsWorktree && liveShells === 0 && whiteboards.length === 0)) return deleteAgent(sessionId, false);
         askDelete({
           title: 'Delete agent?',
           lines: [agentLine(agent, liveShells), DELETE_FINAL],
           confirm: agent.endedAt === null ? 'Delete anyway' : 'Delete agent',
           keepLabel: agent.ownsWorktree ? 'Keep worktree and branch' : undefined,
-          run: (keep) => deleteAgent(sessionId, false, keep),
+          whiteboards,
+          run: (keep, _clone, drop) => deleteAgent(sessionId, false, keep, drop ? whiteboards : []),
         });
       },
       // A live agent may be mid-task: ask first. Its worktree, branch and conversation stay, for Restart to carry on.
@@ -1335,17 +1392,28 @@ function BoardView() {
         });
       },
       // A huddle's Close huddle…: asked first, as a stop is. Who it ends is read again at the confirm (`closeHuddleTeam`):
-      // helpers first, then the chat, each in turn, with one failure never leaving the rest running.
+      // helpers first, then the chat, each in turn, with one failure never leaving the rest running. Its whiteboards that
+      // are only its tabs go on the board too, beside its tile, or go: only once it has closed, as it may not.
       closeHuddle(chatSessionId) {
         const chat = agentsRef.current.find((known) => known.sessionId === chatSessionId);
         if (chat === undefined || closeHuddleTeam(agentsRef.current, chatSessionId).length === 0) return;
+        const whiteboards = leftBehindBy([chat]);
         askDelete({
           title: 'Close huddle?',
           lines: closeHuddleLines(chat, helpersOf(agentsRef.current, chatSessionId)),
           confirm: 'Close huddle',
-          run: () =>
+          whiteboards,
+          run: (_keep, _clone, drop) =>
             void stopTeam(closeHuddleTeam(agentsRef.current, chatSessionId), (sessionId) => window.agentBoard.agents.stop(sessionId)).then((failed) => {
-              if (failed.length > 0) report(`close ${failed.map(({ agent }) => agent.name).join(', ')}`)(failed[0]!.error);
+              if (failed.length > 0) return report(`close ${failed.map(({ agent }) => agent.name).join(', ')}`)(failed[0]!.error);
+              const moving = async () => {
+                if (drop) {
+                  for (const { id } of whiteboards) await window.agentBoard.whiteboards.place({ id, huddle: null, onlyTabOf: chatSessionId });
+                  return;
+                }
+                for (const { id } of leftBehindBy([chat])) await window.agentBoard.whiteboards.place({ id, place: 'beside' });
+              };
+              return moving().catch(report(drop ? "delete the huddle's whiteboards" : "put the huddle's whiteboards on the board"));
             }),
         });
       },
@@ -1510,6 +1578,13 @@ function BoardView() {
         // Its expanded tile shows its tabs as its window would, and takes the request there.
         if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
       },
+      openReviewPage(agent, page) {
+        const surface = surfaceOfPage(page);
+        if (surface === undefined) return;
+        if (poppedOut(agent.sessionId)) return void window.agentBoard.windows.askReview(agent.sessionId, surfaceKey(surface));
+        requestTab(agent.sessionId, surface);
+        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
+      },
       openGate(agent, run) {
         if (run) void window.agentBoard.gates.run(agent.sessionId).catch(report('run the gate'));
         if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, gateSurfaceOf(agent.sessionId));
@@ -1518,6 +1593,24 @@ function BoardView() {
       openPlan(agent) {
         if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, planSurfaceOf(agent.sessionId));
         if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
+      },
+      showItem(itemId) {
+        const nodeId = `${ITEM_NODE_PREFIX}${itemId}`;
+        const node = getInternalNode(nodeId);
+        if (node === undefined) return toBoardOfItem(itemId);
+        setPoppedUp(undefined);
+        toMainBoard();
+        selectOnly(new Set([nodeId]));
+        bringIntoView({ ...node.internals.positionAbsolute, ...sizeOfNode(node) });
+      },
+      openSimulator(agent, device) {
+        const surface = { kind: 'simulator' as const, udid: device.udid };
+        const show = () => {
+          if (poppedOut(agent.sessionId)) void addToWindow({ kind: 'agent', id: agent.sessionId }, surface).catch(report('show the simulator'));
+          else requestTab(agent.sessionId, surface);
+          if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
+        };
+        turnOnSimulator(device, { on: show, failed: report(`boot ${device.name}`) });
       },
       openDoc(agent, document) {
         if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, documentSurfaceOf(document));
@@ -1539,13 +1632,17 @@ function BoardView() {
         }
       },
     }),
-    [openAgent, minimiseWindow, openShell, showWindow, poppedOut, popOut, deleteAgent, deleteShell, dismissExternal, askDelete, restartAgent, getNodes, getInternalNode, flowStore, clearView, setViewport, report, setNotice, history, nameOf, showZoneName, expand, bringTileToFront, collapse, setHuddleView, sizeTile, setUnfolded, resizeExpandedTile, agentHeard, lifecycleOnce, dropStart, boardLevel.open],
+    [openAgent, minimiseWindow, openShell, showWindow, poppedOut, popOut, deleteAgent, deleteShell, dismissExternal, askDelete, restartAgent, getNodes, getInternalNode, flowStore, clearView, setViewport, report, setNotice, history, nameOf, showZoneName, expand, bringTileToFront, collapse, setHuddleView, sizeTile, setUnfolded, resizeExpandedTile, agentHeard, lifecycleOnce, dropStart, boardLevel.open, leftBehindBy, toBoardOfItem],
   );
 
   const restartBanner = useRestartBanner(agents, shells, tileActions);
   // A document an agent shows is put in a Document tab of its window, shown as the window opens (or at once, if it is open).
   useShownDocuments(agents, (agent, document) => {
     if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, documentSurfaceOf(document));
+  });
+  // A review page an agent writes opens as a tab of its window, beside the pull request it is on.
+  useWrittenReviewPages((page) => {
+    if (!poppedOut(page.sessionId)) requestReviewPage(page);
   });
   const documentCards = useMemo<DocumentCards>(
     () => ({
@@ -1810,6 +1907,12 @@ function BoardView() {
    * only a place in a window goes as `boardDrop` says (slice 4).
    */
   const shellDropped = (drag: TabDrag, point: { x: number; y: number }) => {
+    if (isSimulatorDrag(drag)) {
+      const overWindow = document.elementFromPoint(point.x, point.y)?.closest(`${SESSION_SURFACES}, [data-testid="agent-popup"]`) != null;
+      const put = simulatorDrop(drag, overWindow);
+      if (put !== undefined) void window.agentBoard.simulators.putOnBoard(put.udid, put.sessionId).catch(report('put the simulator on the board'));
+      return;
+    }
     const owner = ownerAtPoint(point.x, point.y);
     const onWindow = document.elementFromPoint(point.x, point.y)?.closest(SESSION_SURFACES) != null;
     if (drag.kind === 'surface') {
@@ -1844,6 +1947,16 @@ function BoardView() {
     const [node] = dragged;
     if (dragged.length !== 1 || node === undefined || point === undefined || !isSessionTile(node) || node.data.shell === undefined) return undefined;
     return ownerAtPoint(point.x, point.y, { skip: node.id, agentsOnly: true });
+  };
+
+  /** The huddle a lone simulator tile dragged to `point` goes back into, dropped now: the one it came from, its tile or window under it. */
+  const homeOf = (dragged: BoardNode[], point: { x: number; y: number } | undefined) => {
+    const [node] = dragged;
+    if (dragged.length !== 1 || node === undefined || point === undefined || !isItemNode(node) || node.data.item.kind !== 'simulator') return undefined;
+    const { udid, huddle } = simulatorItemData(node.data.item.data);
+    if (huddle == null) return undefined;
+    const owner = ownerAtPoint(point.x, point.y, { skip: node.id, agentsOnly: true });
+    return owner !== undefined && owner.id === huddle.sessionId ? { owner, udid, nodeId: node.id } : undefined;
   };
 
   /** The zone the dragged node would move into if dropped now, if it would change zone. */
@@ -2045,6 +2158,16 @@ function BoardView() {
       return id;
     },
     [zoneLayouts, getNodes, putItem, topZ, selectOnly],
+  );
+
+  const newWhiteboard = useNewWhiteboard();
+  /** Makes a whiteboard, in no huddle, and puts it on the board centred on `centre`: at its usual size, unless one was dragged out. */
+  const addWhiteboard = useCallback(
+    async (centre: Point, size?: ItemKind['size']) => {
+      const whiteboardId = await newWhiteboard();
+      if (whiteboardId !== undefined) createItem('whiteboard', centre, { ...(size !== undefined && { size }), data: { whiteboardId } satisfies WhiteboardObjectData });
+    },
+    [newWhiteboard, createItem],
   );
 
   /** The board's own box on the screen. */
@@ -2359,8 +2482,8 @@ function BoardView() {
       setTool(undefined);
       const start = screenToFlowPosition(from);
       const end = screenToFlowPosition(to);
+      const click = Math.hypot(to.x - from.x, to.y - from.y) < TOOL_DRAG_MIN;
       if (armed === 'zone') {
-        const click = Math.hypot(to.x - from.x, to.y - from.y) < TOOL_DRAG_MIN;
         return setAddingZone({ layout: draggedZoneLayout(start, click ? start : end), source: 'empty' });
       }
       if (armed === 'agent' || armed === 'shell') {
@@ -2372,18 +2495,19 @@ function BoardView() {
         const size = ITEM_KINDS.text.size;
         return createItem('text', { x: start.x + size.width / 2, y: start.y + size.height / 2 });
       }
+      if (armed === 'whiteboard') {
+        const { centre, size } = draggedBox(start, end, WHITEBOARD_MIN_SIZE);
+        return void addWhiteboard(click ? start : centre, click ? undefined : size);
+      }
       // The shape picked last: a click puts it down at its own size.
       const shape = lastShape();
       const data = { ...newShapeData(shape) };
-      if (Math.hypot(to.x - from.x, to.y - from.y) < TOOL_DRAG_MIN) return createItem('shape', start, { size: SHAPES[shape].size, data });
+      if (click) return createItem('shape', start, { size: SHAPES[shape].size, data });
       // Never smaller than a shape can be resized to, so a drag just past a click isn't a speck.
-      const size = {
-        width: Math.max(MIN_SHAPE_SIZE, Math.abs(end.x - start.x)),
-        height: Math.max(MIN_SHAPE_SIZE, Math.abs(end.y - start.y)),
-      };
-      createItem('shape', { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }, { size, data });
+      const { centre, size } = draggedBox(start, end, { width: MIN_SHAPE_SIZE, height: MIN_SHAPE_SIZE });
+      createItem('shape', centre, { size, data });
     },
-    [screenToFlowPosition, createItem, placeSession],
+    [screenToFlowPosition, createItem, addWhiteboard, placeSession],
   );
 
   /**
@@ -3142,6 +3266,7 @@ function BoardView() {
     zonesToDelete,
     removeZones,
     report,
+    leftBehindBy,
     home,
   });
 
@@ -3198,6 +3323,7 @@ function BoardView() {
     addSteps: (at) => void createItem('steps', screenToFlowPosition(at)),
     addQueue: (at) => void createRowItem('queue', screenToFlowPosition(at)),
     addTodo: (at) => void createRowItem('todo', screenToFlowPosition(at)),
+    addWhiteboard: (at) => void addWhiteboard(screenToFlowPosition(at)),
     startCrew: (name, at) => {
       const prefab = prefabNamed(name);
       if (prefab !== undefined) setCrewFlow({ kind: 'prompt', prefab, suggested: zoneNearest(screenToFlowPosition(at)) });
@@ -3681,7 +3807,7 @@ function BoardView() {
       showItem(itemId) {
         const nodeId = `${ITEM_NODE_PREFIX}${itemId}`;
         const node = getInternalNode(nodeId);
-        if (node === undefined) return;
+        if (node === undefined) return toBoardOfItem(itemId);
         toMainBoard();
         selectOnly(new Set([nodeId]));
         bringIntoView({ ...node.internals.positionAbsolute, ...sizeOfNode(node) });
@@ -3757,8 +3883,7 @@ function BoardView() {
       openSurface(surface, beside) {
         const opening = boardOpening(surface, switcherBoard(beside), poppedOut);
         if (opening.opens === 'window') {
-          openAgentAsSet(opening.host);
-          requestTab(opening.host.sessionId, opening.surface, { beside });
+          openInHost(opening, beside, openAgentAsSet);
           return true;
         }
         if (opening.opens === 'nothing') return false;
@@ -3781,6 +3906,10 @@ function BoardView() {
       showHuddleItem(huddle, itemId) {
         showOnHuddle(huddle, `${ITEM_NODE_PREFIX}${itemId}`);
       },
+      newWhiteboard() {
+        toMainBoard();
+        void addWhiteboard(boardCentre());
+      },
       canStartAgent: () => boardNodesRef.current.some((node) => isZone(node) && node.data.zone.clone === null),
       newAgentNamed(name, zoneId) {
         // The zone asked for, else the one in the middle of the view, else the first.
@@ -3796,7 +3925,7 @@ function BoardView() {
         if (prefab !== undefined) setCrewFlow({ kind: 'prompt', prefab, suggested });
       },
     }),
-    [getNodes, getInternalNode, zoneLayouts, openShell, openAgentAsSet, report, selectOnly, bringIntoView, flyTo, clickOpens, tileActions, collapse, boardCentre, unfoldStack, showOnHuddle, toMainBoard, zoomsIn, switcherBoard, poppedOut, moveTab, popOutTabWindow],
+    [getNodes, getInternalNode, zoneLayouts, openShell, openAgentAsSet, report, selectOnly, bringIntoView, flyTo, clickOpens, tileActions, collapse, boardCentre, unfoldStack, showOnHuddle, toMainBoard, toBoardOfItem, zoomsIn, switcherBoard, poppedOut, moveTab, popOutTabWindow],
   );
   useProvideBoardCommands(loaded ? boardCommands : undefined);
 
@@ -3812,6 +3941,7 @@ function BoardView() {
     if (!loaded || boardRequest === undefined) return;
     setBoardRequest(undefined);
     if (boardRequest.kind === 'zone') boardCommands.showZone(boardRequest.zoneId);
+    else if (boardRequest.kind === 'item') tileActions.showItem(boardRequest.id);
     else if (boardRequest.kind === 'newAgent') boardCommands.newAgentNamed(boardRequest.name, boardRequest.zoneId);
     // One already open may hold a typed prompt or unsaved edits, which a pop-out's request mustn't throw away.
     else if (boardRequest.kind === 'crew') {
@@ -3909,10 +4039,12 @@ function BoardView() {
     [report],
   );
 
+  // As text, so a tile's move, which makes the items anew, redraws no queue.
+  const fedCrewsText = useMemo(() => JSON.stringify(fedCrewsOf(boardItems)), [boardItems]);
   /** What clocks draw from: their statuses, the agents' names, and their editor. */
   const queueBoard = useMemo<QueueBoard>(
-    () => ({ agents, openAgent: openAgentAsSet, openLink: (url) => void window.agentBoard.trackers.openLink(url).catch(report('open the link')) }),
-    [agents, openAgentAsSet, report],
+    () => ({ agents, fedCrews: JSON.parse(fedCrewsText) as FedCrew[], openAgent: openAgentAsSet, openLink: (url) => void window.agentBoard.trackers.openLink(url).catch(report('open the link')) }),
+    [agents, fedCrewsText, openAgentAsSet, report],
   );
   /** What crew cards draw from: the agents as they are now, how to open what a card points at, and its crew's stop. */
   const crewCardBoard = useMemo<CrewCardBoard>(() => {
@@ -4068,6 +4200,22 @@ function BoardView() {
   /** Who is handing off along a live edge, and who is receiving. */
   const handoffs = useMemo(() => handoffEnds(flow.edges, flow.live), [flow.edges, flow.live]);
   const takenJobs = useTakenJobs();
+  /** What a link asked a flow board to show, until that board has shown it. */
+  const [flowAsked, setFlowAsked] = useState<FlowAsk>();
+  const onFlowAsked = useCallback(() => setFlowAsked(undefined), []);
+  const showOnFlowBoard = useCallback(
+    (ask: FlowAsk) => {
+      toMainBoard();
+      setPoppedUp(undefined);
+      setFlowAsked(ask);
+      openBoard(ask.boardId).catch((error: unknown) => {
+        setFlowAsked(undefined);
+        report('show its flow board')(error);
+      });
+    },
+    [openBoard, report, toMainBoard],
+  );
+  const flowLinks = useFlowLinks(currentBoard.boards, agents, takenJobs, showOnFlowBoard);
   /** Every zone, on any board: for what lists every board's agents too (the master's panel, session windows). */
   const zones = useMemo(() => nodes.filter(isZone).map((node) => node.data.zone), [nodes]);
   /** Where a flow board's ends land, on any board: what it reads a queue's depth and a huddle zone's agents from. */
@@ -4086,6 +4234,13 @@ function BoardView() {
     openOnArrival.current = undefined;
     if (next.kind === 'open') requestAnimationFrame(() => pending.then?.(openAsSet.current(next.agent)));
   }, [loaded, agents, zones, currentBoard.boards, boardId]);
+  // So does an item, once it is drawn there.
+  useEffect(() => {
+    const itemId = showOnArrival.current;
+    if (itemId === undefined || !loaded || !nodesOnBoard.some((node) => node.id === `${ITEM_NODE_PREFIX}${itemId}`)) return;
+    showOnArrival.current = undefined;
+    requestAnimationFrame(() => tileActions.showItem(itemId));
+  }, [loaded, nodesOnBoard, tileActions]);
   // The chrome's zones (the board menu, the zone strip, ⌘K) and what starts there are the current board's.
   const zonesOnBoard = useMemo(() => nodesOnBoard.filter(isZone).map((node) => node.data.zone), [nodesOnBoard]);
   // Each agent's name and worktree: a shell moved into another agent's window says whose worktree it runs in.
@@ -4116,6 +4271,7 @@ function BoardView() {
   popUpHolds.current = popUpAgent === undefined ? [] : [popUpAgent, ...(popUpHelpersHeld ?? [])].map((agent) => agent.sessionId);
 
   return (
+    <FlowLinksContext value={flowLinks}>
     <div
       className={handingOff ? 'board board-connecting board-drawing-flow' : connecting !== undefined ? 'board board-connecting' : 'board'}
       ref={container}
@@ -4303,7 +4459,7 @@ function BoardView() {
                               }}
                               onNodeDrag={(event, _node, dragged) => {
                                 setDropTarget(dragged.length === 1 ? dropTargetOf(dragged[0]!) : undefined);
-                                const adopter = adopterOf(dragged, pointOf(event));
+                                const adopter = adopterOf(dragged, pointOf(event)) ?? homeOf(dragged, pointOf(event))?.owner;
                                 dropOver.set(adopter === undefined ? undefined : dropKey(adopter));
                               }}
                               onNodeDragStop={(event, _node, dragged) => {
@@ -4331,6 +4487,15 @@ function BoardView() {
                                 const adopter = adopterOf(dragged, pointOf(event));
                                 if (adopter !== undefined) {
                                   void moveTab({ kind: 'tab', shellId: (dragged[0] as TileNodeType).data.shell!.id, to: { owner: adopter } });
+                                  return;
+                                }
+                                // A simulator dropped on the huddle it came from is a tab of its pop-up again. Back where it was
+                                // until its tile goes, and for good if the move fails.
+                                const home = homeOf(dragged, pointOf(event));
+                                if (home !== undefined) {
+                                  const from = dragFrom.current.get(home.nodeId);
+                                  if (from !== undefined) setNodes((current) => current.map((known) => (known.id === home.nodeId ? ({ ...known, ...from } as BoardNode) : known)));
+                                  void window.agentBoard.simulators.bringBack(home.udid, home.owner.id).catch(report('bring the simulator back'));
                                   return;
                                 }
                                 // Where the drag last put it: snapped, and under the pointer, which React Flow's own reckoning
@@ -4506,7 +4671,7 @@ function BoardView() {
                               />
                             )}
                             {currentBoard.board?.kind === 'flow' && (
-                              <FlowBoard key={currentBoard.board.id} board={currentBoard.board} desk={desk} world={flowWorld} mode={mode} onMode={pickMode} onOpenBoard={(id) => void currentBoard.open(id)} onConnect={() => gettingStarted.current?.()} setUps={setUps} />
+                              <FlowBoard key={currentBoard.board.id} board={currentBoard.board} desk={desk} world={flowWorld} mode={mode} onMode={pickMode} onOpenBoard={openFlowBoard} onConnect={() => gettingStarted.current?.()} setUps={setUps} asked={flowAsked?.boardId === currentBoard.board.id ? flowAsked : undefined} onAsked={onFlowAsked} />
                             )}
                             {handOffChoice !== undefined && (
                               <HandOffChooser
@@ -4640,6 +4805,7 @@ function BoardView() {
             />
           )}
           <HandOnHost queues={queues} board={queueBoard} onError={(message) => setNotice({ message })} />
+          <WhiteboardFullHost boardName={currentBoard.board?.name} agents={queueBoard.agents} onOpenAgent={queueBoard.openAgent} />
           <DrainSheetHost queues={queues} zones={zones} onSave={(id, drain) => itemActions.update({ id, data: { drain: { ...drain } } })} />
           {/* Only while both its agents are on the board: one deleted takes the edge, which may not have been heard yet. */}
           {shownFlowEdge !== undefined && shownEnds?.from !== undefined && shownEnds.to !== undefined && (
@@ -4817,7 +4983,7 @@ function BoardView() {
                       onClick={() => {
                         const deleteClone = cloneTicked;
                         settleDelete();
-                        pendingDelete.run(true, deleteClone);
+                        pendingDelete.run(true, deleteClone, dropTicked);
                       }}
                     >
                       {pendingDelete.keepLabel}
@@ -4828,7 +4994,7 @@ function BoardView() {
                     onClick={() => {
                       const deleteClone = cloneTicked;
                       settleDelete();
-                      pendingDelete.run(false, deleteClone);
+                      pendingDelete.run(false, deleteClone, dropTicked);
                     }}
                   >
                     {pendingDelete.confirm}
@@ -4840,6 +5006,7 @@ function BoardView() {
                 // Lines may repeat (two shells of one name), and the list is fixed for the dialog.
                 <p key={index}>{line}</p>
               ))}
+              {pendingDelete.whiteboards !== undefined && pendingDelete.whiteboards.length > 0 && <LeftBehindChoice list={pendingDelete.whiteboards} drop={dropTicked} onDrop={setDropTicked} />}
               {pendingDelete.cloneLabel !== undefined && (
                 <Checkbox label={pendingDelete.cloneLabel} checked={cloneTicked} onChange={(event) => setCloneTicked(event.target.checked)} />
               )}
@@ -4929,6 +5096,7 @@ function BoardView() {
                 helpers={popUpHelpersHeld}
                 popped={popUpHelpersHeld === undefined ? undefined : poppedOutOf(popUpHelpersHeld, windows)}
                 on={poppedUp?.on}
+                reached={poppedUp?.reached}
                 nodeId={tileNodeId('agent', popUpAgent.sessionId)}
                 onClose={closePopUp}
                 board={popUpBoard}
@@ -4938,6 +5106,7 @@ function BoardView() {
         </>
       )}
     </div>
+    </FlowLinksContext>
   );
 }
 

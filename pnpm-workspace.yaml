@@ -29,6 +29,10 @@ overrides:
   "@typescript-eslint/typescript-estree>minimatch": ^11.0.8
   "app-builder-lib>minimatch": ^11.0.8
   "@electron/universal>minimatch": ^11.0.8
+  # plist < 5.0.1 recurses without limit on a crafted binary plist (a high-severity advisory). electron-builder 26 and
+  # 27 pin 3.x. Their users call just parse() and build(), which 5 keeps as named exports, and Node 24 can require()
+  # this ES module. scripts/app-install/packaging-plist.test.ts holds this.
+  "plist": ^5.0.1
 allowBuilds:
   electron: true
   electron-winstaller: false

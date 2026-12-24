@@ -238,6 +238,7 @@ kbd {
   right: var(--space-4-5);
   left: var(--space-3-5);
   display: flex;
+  gap: var(--space-1-5);
   pointer-events: none;
 }
 
@@ -1332,6 +1333,19 @@ kbd {
   }
 }
 
+/* Its phone's tab dragged out: the board clear round it, and the pop-up faint and drawn in from its sides and foot, as
+   on a small screen it leaves no board to let go on. It shrinks about the middle of its top, so its row stays at its height
+   and a tab at either end slides inwards. */
+.agent-popup-scrim[data-gives-way] {
+  backdrop-filter: none;
+  background: transparent;
+}
+
+.agent-popup-scrim[data-gives-way] .agent-popup-frame {
+  opacity: 0.55;
+  scale: 0.8;
+}
+
 /* What holds its size (usePopupSize): the board's width less its margin (no wider than the cap on a wide screen), or
    the size dragged to, with its edges' handles round it. Until the board is measured, the board less its margin. It is
    centred by its margins, set with its size, each edge on a whole pixel: the grid's centring would leave it on a half
@@ -1343,6 +1357,20 @@ kbd {
   max-width: 100%;
   height: 100%;
   max-height: 100%;
+  transform-origin: top center;
+  transition:
+    opacity var(--motion-fast) var(--ease-out),
+    scale var(--motion-base) var(--ease-out);
+}
+
+/* It still gives way to a dragged simulator, in one step, but a moment into the drag: a tab that jumps from under the
+   pointer as its drag starts ends the drag. */
+@media (prefers-reduced-motion: reduce) {
+  .agent-popup-frame {
+    transition: none;
+    transition-property: scale;
+    transition-delay: var(--motion-fast);
+  }
 }
 
 .agent-popup {
@@ -1566,6 +1594,31 @@ kbd {
   }
 }
 
+/* With Review and PR in the switch there are more words to fit, so they go sooner: the picked tab keeps its word, and the
+   rest are their icons. */
+@container (max-width: 1120px) {
+  .agent-popup-switch[data-review] button[aria-pressed='false'] .ui-segmented-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Then the picked tab's goes too. */
+@container (max-width: 860px) {
+  .agent-popup-switch[data-review] .ui-segmented-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 /* A narrow header keeps the icons of its switch and its work; their words stay the buttons' names. */
 @container (max-width: 750px) {
   :is(.agent-popup-switch .ui-segmented-label, .agent-popup-work-word) {
@@ -1719,7 +1772,7 @@ kbd {
 }
 
 @container (max-width: 950px) {
-  :root[data-design='simplified'] .agent-popup-head:has(.chat-controls) .agent-popup-switch .ui-segmented-label {
+  :root[data-design='simplified'] .agent-popup-head:has(.chat-controls) .agent-popup-switch:not([data-review]) .ui-segmented-label {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1874,6 +1927,11 @@ kbd {
 .agent-popup-tabs .session-tab-icon {
   display: inline-flex;
   color: var(--muted);
+}
+
+/* A simulator's phone, in the accent. */
+.agent-popup-tabs .session-tab:has(.session-tab-live) .session-tab-icon {
+  color: var(--accent-ink);
 }
 
 .agent-popup-tabs .session-tab-icon svg {
@@ -2376,6 +2434,60 @@ kbd {
   text-overflow: ellipsis;
 }
 
+/* A review page's verdict, in its colour, and what its last press came to. */
+.hybrid-tile-verdict {
+  border-radius: var(--radius-pill);
+  font-weight: var(--weight-bold);
+}
+
+.hybrid-tile-verdict[data-tone='success'] {
+  --chip: var(--verdict-approve);
+  --chip-ink: var(--verdict-approve-ink);
+}
+
+.hybrid-tile-verdict[data-tone='waiting'] {
+  --chip: var(--verdict-changes);
+  --chip-ink: var(--verdict-changes-ink);
+}
+
+/* Tall enough for a "g" to show whole. A full foot leaves out what follows its word (see useFooterFold), and then
+   the "+1" beside it. The word shortens last, and the tile's own state and time never do. */
+:is(.porthole-meta, .shelf-tile-band, .calm-tile-verdict) > .hybrid-tile-verdict .hybrid-tile-badge-text {
+  line-height: var(--leading-snug);
+}
+
+[data-fold-detail][data-folded] {
+  display: none;
+}
+
+/* Its answer's cross in the failed colour, so it reads apart from the tick of one that worked. */
+.hybrid-tile-verdict-failed {
+  color: var(--state-failed-ink);
+}
+
+/* On Calm it has a line of its own just above the foot, at the text's left edge, never wider than the tile. */
+.calm-tile-verdict {
+  display: flex;
+  flex: none;
+  min-width: 0;
+  margin-top: auto;
+}
+
+.calm-tile-verdict + .calm-tile-foot {
+  margin-top: 0;
+}
+
+.calm-tile-verdict > .ui-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* The text above it gives up the lines the tile has no room for (see useFittedLines), never its last. */
+.calm-tile-line:has(+ .calm-tile-verdict) {
+  flex: 0 1 auto;
+  min-height: 1lh;
+}
+
 /* A pull request: its number in its state's colour, then its checks' mark. */
 .hybrid-tile-pr {
   --chip: var(--pr-open-soft);
@@ -2778,6 +2890,18 @@ kbd {
 }
 
 /* The Watches menu, from the eye in its header. */
+.huddle-watches-rounds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.huddle-watches-rounds ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .ui-popover.huddle-watches-popover {
   width: var(--size-popover-wide);
   padding: var(--space-3);
@@ -3309,6 +3433,11 @@ kbd {
   padding-block: var(--space-0-5);
   border-color: var(--control-edge);
   background: var(--sunken);
+}
+
+/* No chat look dresses it here, so it marks focus as the board's other fields do: by its edge too. */
+.huddle-board-composer .composer-field:focus-within {
+  border-color: var(--focus);
 }
 
 .huddle-board-composer .ui-input.composer-input,
@@ -4236,6 +4365,7 @@ kbd {
   padding: var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-window);
+  color: var(--text);
   background: var(--raised);
 }
 .review-blocks-gallery-column > h2 {
@@ -5027,9 +5157,11 @@ kbd {
   display: none;
 }
 
-/* The "+1" a folded pull request leaves never shortens: clipped, it would say nothing. */
+/* The "+1" a folded pull request leaves never shortens: clipped, it would say nothing. Its line is as tall as the
+   verdict's beside it, so the two sit level. */
 :is(.porthole-meta, .shelf-tile-band) > .ui-chip.hybrid-tile-folded {
   flex: none;
+  line-height: var(--leading-snug);
 }
 
 /* Its repo, its crew's flags and its other jobs: small quiet words, the repo giving way first when the row is full. */
@@ -6863,6 +6995,15 @@ kbd {
   text-overflow: ellipsis;
 }
 
+/* What the tab shows is on: a simulator's device. */
+.session-tab-live {
+  flex: none;
+  width: var(--size-dot);
+  height: var(--size-dot);
+  border-radius: var(--radius-pill);
+  background: var(--state-running);
+}
+
 .session-tab-button:focus-visible {
   outline: 2px solid var(--window-focus);
   outline-offset: -2px;
@@ -6900,6 +7041,91 @@ kbd {
   /* Off the screen: only its picture is the drag's, taken as the drag starts. */
   translate: -1000px -1000px;
   rotate: -3deg;
+}
+
+/* A simulator's tab as it is dragged: the tile it becomes, and what letting go does. */
+.simulator-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-4);
+  /* Off the screen, as a tab's. */
+  translate: -1000px -1000px;
+}
+
+.simulator-ghost-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 240px;
+  padding: var(--space-2-5);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  outline: 2px solid var(--accent);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text);
+  opacity: 0.95;
+  rotate: 2deg;
+}
+
+.simulator-ghost-head {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--font-size-md);
+}
+
+.simulator-ghost-head b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.simulator-ghost svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--accent-ink);
+}
+
+/* With no picture of the phone yet, its icon. */
+.simulator-ghost-well > svg {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+}
+
+.simulator-ghost-well {
+  display: grid;
+  place-items: center;
+  height: 260px;
+  border-radius: var(--radius-md);
+  background: var(--sunken);
+}
+
+.simulator-ghost-well canvas {
+  border-radius: var(--radius-xl);
+  max-width: 100%;
+  max-height: 260px;
+}
+
+/* No wider than the tile, which would leave the pointer's grip on its head. */
+.simulator-ghost-hint {
+  box-sizing: border-box;
+  max-width: 240px;
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: var(--text);
+  color: var(--surface);
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-bold);
+  text-align: center;
+  text-wrap: balance;
 }
 
 /* The window, pop-up or tile a dragged tab, pane or shell tile would join the tabs of if let go now. */
@@ -9476,6 +9702,31 @@ button.timeline-line:focus-visible {
   white-space: nowrap;
 }
 
+/* What it is in, then its title: a breadcrumb, as over a huddle's own board. */
+.full-screen-crumb {
+  display: flex;
+  gap: var(--space-1-5);
+  align-items: center;
+  min-width: 0;
+}
+
+.full-screen-crumb svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--muted);
+}
+
+.full-screen-within {
+  overflow: hidden;
+  flex: none;
+  max-width: calc(var(--space-24) * 2);
+  color: var(--text-soft);
+  font-size: var(--font-size-lg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The title with a line under it. */
 .full-screen-named {
   display: grid;
@@ -9973,6 +10224,20 @@ h4) {
   gap: var(--space-6);
 }
 
+.flow-links-gallery-zones {
+  flex-wrap: wrap;
+  padding-top: var(--space-4);
+}
+
+.flow-links-gallery-tiles {
+  flex-wrap: wrap;
+}
+
+/* As the board's node round a zone: what its tab is placed in. */
+.flow-links-gallery-zone {
+  position: relative;
+}
+
 .listcard-gallery-tile {
   padding-top: var(--space-6);
 }
@@ -10019,6 +10284,121 @@ h4) {
 .listcard-icon[data-tab] .listcard-pulse {
   top: auto;
   bottom: calc(-1 * var(--space-1));
+}
+
+/* A link to a flow board, on what its flows made: in the accent, whatever the zone's or the tile's own colour. */
+.flow-link-chip {
+  --chip: var(--accent-soft);
+  --chip-ink: var(--accent-strong);
+
+  overflow: hidden;
+  min-width: 0;
+}
+
+/* Its line is tall enough that the cut leaves a letter's tail whole. */
+.flow-link-text {
+  overflow: hidden;
+  min-width: 0;
+  line-height: var(--leading-snug);
+  text-overflow: ellipsis;
+}
+
+:is(.flow-link-count, .flow-link-go) {
+  flex: none;
+}
+
+/* Beside a zone's tab: cut short, down to its icon, before the tab gives up any of its own. Positioned, so it is over the
+   tab's unseen tools, which lie past the tab's end, and takes its own clicks. */
+.zone-flow-chip {
+  position: relative;
+  flex: 0 10000 auto;
+  align-self: center;
+  min-width: var(--size-chip);
+  pointer-events: auto;
+}
+
+/* On a tile, no wider than a job's ticket, and shorter still, down to its icon, before anything beside it gives way. Its
+   weight, here and on a zone, is high enough that a neighbour loses less than the fraction of a pixel that would end it in
+   an ellipsis. Both classes, to win over the rules for any chip in a tile's footer, foot or band. */
+.ui-chip.tile-flow-chip {
+  flex: 0 10000 auto;
+  min-width: var(--size-chip);
+  max-width: var(--ticket-width);
+}
+
+/* Cut to a few letters it would name no flow: its icon alone (see useIconWhenCut). */
+.flow-link-chip[data-icon-only] {
+  box-sizing: border-box;
+  flex: none;
+  justify-content: center;
+  width: var(--size-chip);
+  padding: 0;
+}
+
+.flow-link-chip[data-icon-only] :is(.flow-link-text, .flow-link-count, .flow-link-go) {
+  display: none;
+}
+
+/* While a huddle's foot or band measures what fits, it counts as its icon, so no other chip folds to make room for its words. */
+:is(.porthole-meta, .shelf-tile-band)[data-fold-measuring] > .ui-chip.tile-flow-chip {
+  box-sizing: border-box;
+  width: var(--size-chip);
+}
+
+.flow-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-strong);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.flow-link:hover {
+  text-decoration: underline;
+}
+
+.flow-link:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: 0;
+}
+
+/* On the line saying the flow queued the job; its padding is only a bigger target. */
+.queue-full-trail {
+  margin-block: calc(-1 * var(--space-1));
+  padding: var(--space-1);
+}
+
+/* Under a folded queue's name, and quieter than it. */
+.queue-fed-by {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--weight-regular);
+}
+
+.queue-fed-by:hover {
+  color: var(--accent-strong);
+}
+
+.queue-fed-by svg {
+  flex: none;
+  width: var(--font-size-2xs);
+  height: var(--font-size-2xs);
+}
+
+/* Before the name of the flow that added a job, in its row's corner. */
+.listcard-who .queue-flow-mark {
+  width: var(--font-size-2xs);
+  height: var(--font-size-2xs);
+  margin-right: var(--space-0-5);
+  vertical-align: middle;
 }
 
 .job-ticket {
@@ -10204,10 +10584,13 @@ h4) {
   outline-offset: 0;
 }
 
+/* The words beside them wrap, never these. */
 .queue-foot-actions {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: var(--space-2);
+  white-space: nowrap;
 }
 
 .queue-peek-start {
@@ -13512,6 +13895,209 @@ h4) {
   display: none;
 }
 
+/* A review page: the pull request and the verdict, the agent's tabs over their blocks, and its buttons at the foot. */
+.review-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container: review-page / inline-size;
+  color: var(--text);
+  background: var(--raised);
+  font-size: var(--font-size-sm-plus);
+  line-height: var(--leading-body);
+}
+.review-page p,
+.review-page h3,
+.review-page h4 {
+  margin: 0;
+}
+.review-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  background: var(--surface);
+}
+.review-page-about {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.review-page-title {
+  font-size: var(--font-size-lg);
+  font-weight: var(--weight-bold);
+  overflow-wrap: anywhere;
+}
+.review-page-ref,
+.review-page-by,
+.review-page-whose,
+.review-page-foot-note,
+.review-page-rewritten,
+.review-page-activity time {
+  color: var(--muted);
+}
+.review-page-ref {
+  font-weight: var(--weight-medium);
+}
+.review-page-by,
+.review-page-older {
+  font-size: var(--font-size-xs);
+}
+.review-page-older {
+  color: var(--state-waiting-ink);
+}
+.review-page-head .review-block-verdict {
+  padding: var(--space-1) var(--space-2-5);
+  font-size: var(--font-size-xs);
+}
+.review-page-tab-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.review-page-tab-row .ui-tabs {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  overflow-x: auto;
+  border: 0;
+  scrollbar-width: none;
+}
+.review-page-tab-row .ui-tab {
+  flex: none;
+  border-radius: 0;
+}
+.review-page-tab-row .ui-tab[aria-selected='true'] {
+  background: none;
+  box-shadow: var(--shadow-tab-open);
+  font-weight: var(--weight-bold);
+}
+.review-page-whose {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  align-items: center;
+  font-size: var(--font-size-2xs);
+}
+/* Narrow, the tabs need the row: the robot says whose they are, with the words as its tooltip and for a screen reader. */
+@container review-page (max-width: 480px) {
+  .review-page-whose {
+    position: relative;
+  }
+  .review-page-whose > span {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    opacity: 0;
+    white-space: nowrap;
+  }
+  /* The counts go under the verdict's words, past its icon. */
+  .review-page-head .review-block-verdict {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .review-page-head .review-block-verdict-counts {
+    margin-left: calc(var(--icon-md) + var(--space-2));
+  }
+}
+.review-page-whose svg,
+.review-page-activity-reply svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+.review-page-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+}
+.review-page-blocks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+.review-page-activity h4 {
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+}
+.review-page-activity ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-1-5) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.review-page-activity li {
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+.review-page-activity time {
+  margin-left: var(--space-2);
+  font-size: var(--font-size-2xs);
+}
+.review-page-activity-note {
+  color: var(--text-soft);
+  font-style: italic;
+}
+.review-page-activity-reply {
+  display: flex;
+  gap: var(--space-1-5);
+  align-items: center;
+  color: var(--muted);
+}
+.review-page-activity-reply[data-tone='success'] {
+  color: var(--success);
+}
+.review-page-activity-reply[data-tone='waiting'] {
+  color: var(--state-waiting-ink);
+}
+.review-page-activity-link {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.review-page-activity-link:hover {
+  text-decoration: underline;
+}
+.review-page-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  justify-content: flex-end;
+  padding: var(--space-2-5) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+.review-page-notices {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-4);
+}
+.review-page-rewritten {
+  font-size: var(--font-size-xs);
+}
+.review-page-foot-note {
+  flex: 1 1 14rem;
+  font-size: var(--font-size-xs);
+}
+
 .review-viewer {
   display: flex;
   flex: 1;
@@ -14334,6 +14920,52 @@ h4) {
 .pr-diff tr[data-kind='note'] {
   background: var(--window-diff-hunk);
   color: var(--muted);
+}
+
+/* A line a review found something on, in its severity's colour, and the finding under it. */
+.pr-diff tr[data-finding] .pr-diff-number:first-child {
+  box-shadow: var(--finding-mark);
+}
+
+.pr-diff tr[data-finding='failed'] .pr-diff-number:first-child {
+  box-shadow: var(--finding-mark-failed);
+}
+
+.pr-diff tr[data-finding='waiting'] .pr-diff-number:first-child {
+  box-shadow: var(--finding-mark-waiting);
+}
+
+.pr-diff tr[data-jumped] {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.pr-diff-finding {
+  margin: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--hover);
+  color: var(--text-soft);
+  font-family: var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.pr-diff-finding[data-tone='failed'] {
+  border-color: var(--state-failed);
+  background: var(--state-failed-soft);
+}
+
+.pr-diff-finding[data-tone='failed'] strong {
+  color: var(--state-failed-ink);
+}
+
+.pr-diff-finding[data-tone='waiting'] {
+  border-color: var(--state-waiting-ink);
+  background: var(--state-waiting-soft);
+}
+
+.pr-diff-finding[data-tone='waiting'] strong {
+  color: var(--state-waiting-ink);
 }
 
 .pr-comment {
@@ -16512,6 +17144,10 @@ button.agent-shelves-row:hover {
   font-size: var(--font-size-sm);
   line-height: var(--leading-roomy);
 }
+/* The room at its right is for an agent's own page. */
+:is(.review-page, .review-blocks-gallery-column) .page-callout {
+  margin-right: 0;
+}
 .page-callout .page-icon {
   margin-top: var(--space-px);
   color: var(--muted);
@@ -16604,6 +17240,7 @@ button.agent-shelves-row:hover {
 }
 .review-block-verdict-counts {
   margin-left: auto;
+  white-space: nowrap;
   font-size: var(--font-size-xs);
   font-weight: var(--weight-semibold);
 }
@@ -16671,21 +17308,32 @@ button.agent-shelves-row:hover {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
 }
+.review-block-finding[data-jumped] {
+  border-color: var(--accent);
+}
 .review-block-finding > * {
   min-width: 0;
   max-width: 100%;
 }
 .review-block-finding-head {
   display: flex;
-  align-items: center;
-  gap: var(--space-1-75);
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-self: stretch;
+  gap: var(--space-1) var(--space-1-75);
   margin: 0;
 }
+/* The title gives way to the chip at the row's end, down to a width it still reads at; then the chip goes under it. */
 .review-block-finding-title {
+  flex: 1 1 8rem;
+  min-width: 0;
   font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
 }
 .review-block-chip {
+  max-width: 100%;
+  margin-left: auto;
+  overflow-wrap: anywhere;
   padding: 0 var(--space-1-75);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
@@ -16783,9 +17431,19 @@ button.agent-shelves-row:hover {
   font-size: var(--font-size-xs);
 }
 .review-block-file-path {
+  justify-self: start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.review-block-file-path:hover {
+  text-decoration: underline;
 }
 .review-block-file-note {
   grid-column: 1 / -1;
@@ -16935,12 +17593,15 @@ button.agent-shelves-row:hover {
   align-items: center;
   gap: var(--space-1);
 }
+/* What the agent writes for you to press, in the app's own focus ring. */
+:is(.review-block-chip, .review-block-button, .review-block-file-path, .review-page-activity-link):focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: var(--space-px);
+}
 .review-block-button-icon {
+  flex: none;
   width: 1em;
   height: 1em;
-}
-.review-block-button-why {
-  font-weight: var(--weight-medium);
 }
 /* Narrow, a row's name takes two lines, not cut before the part that says which it is. */
 .agent-shelves[data-icons-only] :is(.agent-shelves-row-name, .ui-row-name) {
@@ -18744,6 +19405,144 @@ button.steps-link-open:focus-visible {
   font-size: var(--font-size-2xs);
 }
 
+/* A simulator's tab in a session window: what it is doing and Split over the phone, as large as it fits, its controls at its right. */
+.simulator-tab-root {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  outline: none;
+}
+
+.simulator-tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--window-chrome);
+}
+
+/* Beside the chat: a line over it says whether it has the keyboard, there in either case so the phone doesn't move. */
+.simulator-tab[data-split] {
+  border-top: 2px solid transparent;
+}
+
+.simulator-tab[data-focused] {
+  border-top-color: var(--accent);
+}
+
+.simulator-tab-head {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+}
+
+.simulator-tab-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.simulator-tab[data-using] .simulator-tab-note {
+  color: var(--accent-ink);
+}
+
+.simulator-tab .simulator-well {
+  gap: var(--space-3-5);
+  margin: 0;
+  padding: var(--space-1) var(--space-3-5) var(--space-3-5);
+  border-radius: 0;
+  background: none;
+}
+
+.simulator-tab .simulator-screen {
+  min-width: 0;
+}
+
+/* In use: a ring round the phone, as the tile has round it, so what takes the keys shows at the phone too. */
+.simulator-tab[data-using] .simulator-screen {
+  outline: 2px solid var(--focus);
+  cursor: default;
+}
+
+/* Starting: its steps as wide as they are, centred under the phone, not at the far edge of a wide pane. */
+.simulator-tab .simulator-starting .simulator-steps {
+  align-self: center;
+}
+
+.simulator-phone[data-beside] .simulator-controls {
+  flex-direction: column;
+  padding: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+}
+
+.simulator-tab .simulator-hub {
+  margin: 0 var(--space-3) var(--space-3);
+}
+
+/* On the board, or on its way there: what stands in the tab for the phone. */
+.simulator-tab-away,
+.simulator-tab-waiting {
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+.simulator-tab-away {
+  gap: var(--space-2);
+}
+
+.simulator-tab-away > svg {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+}
+
+.simulator-tab-away b {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: var(--font-size-md);
+}
+
+.simulator-tab-away-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.simulator-tab-waiting {
+  border-left: 2px dashed var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* Its phone faint, its name muted though its tab is the one shown, and still read easily. */
+.session-tab[data-away] .session-tab-button {
+  color: var(--muted);
+}
+
+.session-tab[data-away] .session-tab-icon {
+  opacity: 0.6;
+}
+
+.session-tab-away {
+  flex: none;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
 /* The simulator gallery (#gallery-simulator): each state of a simulator tile, open and folded. */
 .gallery-simulator {
   display: flex;
@@ -18768,6 +19567,42 @@ button.steps-link-open:focus-visible {
 .gallery-simulator .simulator-corner[data-shown] {
   opacity: 1;
   pointer-events: auto;
+}
+
+/* Room over each tile for the crew on its top edge. */
+.gallery-simulator-tiles {
+  display: flex;
+  gap: var(--space-6);
+  padding: var(--space-8) var(--space-6);
+}
+
+/* A huddle's pop-up with its simulator's tab on, for the gallery's shot. */
+.gallery-simulator-popup {
+  display: flex;
+  flex-direction: column;
+  width: 960px;
+  height: 640px;
+}
+
+.gallery-simulator-window {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.gallery-simulator-panes {
+  display: grid;
+  flex: 1;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  min-height: 0;
+  background: var(--window-bg);
+}
+
+.gallery-simulator-chat {
+  padding: var(--space-4);
+  border-right: 1px solid var(--window-line);
 }
 
 /* The quick ask: the chip on an asking tile, and the ask it opens beside the tile, in the waiting orange. */
@@ -20901,6 +21736,12 @@ button.tile-folded-row:is(:hover, :focus-visible) {
   padding: var(--space-2) var(--space-3) var(--space-2-5);
   font-size: var(--font-size-sm);
   color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.simulator-foot b {
+  font-weight: var(--weight-semibold);
+  color: var(--text-soft);
 }
 
 /* Focused: the tile has the keyboard, so an accent ring, as a focused field has. */

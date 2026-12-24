@@ -5,7 +5,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createPullRequest, deleteRemoteBranch, mergePullRequest, pullRequestDetails, pullRequestOfUrl, shortIssueId, type PullRequest } from '@agent-board/tracker';
-import { cleanupProblem, inCheckoutWhy, inRepoCheckout, isOpenPullRequest, mergeBlocked, noRepoWhy, openPullRequestBlocked, pullRequestBody, shortCommit, type GateCleanup } from './gate-rules.ts';
+import { cleanupProblem, inCheckoutWhy, inRepoCheckout, isOpenPullRequest, mergeBlocked, noRepoWhy, openPullRequestBlocked, pullRequestBody, shortCommit, uncommittedFiles, type GateCleanup } from './gate-rules.ts';
 import { boardCaller, type BoardCallerSources, type BoardConnection } from './board.ts';
 import type { GateHost } from './gates.ts';
 import { pushBranch, runGit } from './git.ts';
@@ -84,13 +84,13 @@ export function gateActionHandlers<Context extends BoardConnection>(options: Gat
     if (agent.ownedBranch === '') throw invalidParams(`${agent.name} has no branch to open a pull request of.`);
     const open = options.pullRequests(sessionId).find(isOpenPullRequest);
     if (open !== undefined) throw invalidParams(`${agent.name} has #${open.number} open already.`);
-    const { head, branch, uncommitted } = await options.gates.worktreeState(sessionId);
+    const { head, branch, uncommitted, uncommittedWhy } = await options.gates.worktreeState(sessionId);
     if (head === null) throw invalidParams(`${agent.name}'s worktree has no commit.`);
     // What is pushed is its branch's: a worktree on another branch, or none, would open a pull request of something else.
     if (branch !== agent.ownedBranch) throw invalidParams(`${agent.name}'s worktree is on ${branch ?? 'no branch'}, not ${agent.ownedBranch}: check it out first.`);
     const gated = options.gates.command(sessionId) !== null;
     const run = options.gates.get(sessionId);
-    const blocked = openPullRequestBlocked({ run, head, uncommitted, gated });
+    const blocked = openPullRequestBlocked({ run, head, uncommitted, uncommittedWhy, gated });
     if (blocked !== undefined) throw invalidParams(blocked);
     const [template, handover] = await Promise.all([firstText(TEMPLATES.map((path) => join(agent.worktree, path))), readText(join(agent.worktree, HANDOVER_PATH))]);
     const issue = agent.issue === null ? undefined : shortIssueId(agent.issue);
@@ -202,7 +202,7 @@ export function gateActionHandlers<Context extends BoardConnection>(options: Gat
       return `could not read its worktree, so it is kept: ${(error as Error).message}`;
     }
     if (now.head !== headCommit) return `its worktree has moved on to ${now.head === null ? 'no commit' : shortCommit(now.head)} since the merged ${shortCommit(headCommit)}, so it is kept, with its branch`;
-    if (now.uncommitted > 0) return `its worktree has ${now.uncommitted} uncommitted file${now.uncommitted === 1 ? '' : 's'}, so it is kept, with its branch`;
+    if (now.uncommitted > 0) return `its worktree has ${uncommittedFiles(now)}, so it is kept, with its branch`;
     if (now.branch !== agent.ownedBranch) return `its worktree is on ${now.branch ?? 'no branch'}, not ${agent.ownedBranch}, so it is kept`;
     return undefined;
   }

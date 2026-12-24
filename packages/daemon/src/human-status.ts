@@ -112,7 +112,8 @@ export function humanStatus(agent: HumanStatusFacts, shows: NeedsYouShows, imple
     return reading('problem', agent.exitCode === null || agent.exitCode === 0 ? null : `Ended · exit ${agent.exitCode}`);
   }
   if (state === 'rate-limited') return reading('paused', 'Usage limit');
-  const ended = agent.endedAt !== null;
+  // Starting again, its old session ended, it is at work and not done.
+  const ended = agent.endedAt !== null && state !== 'starting';
   const atPrompt = !ended && (state === 'idle' || state === 'waiting');
   // A reviewer waiting on its implementer is paused, whoever leads it.
   const waiting = atPrompt && agent.reviewOf !== null && implementer != null && waitedOn(implementer);

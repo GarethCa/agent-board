@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { Agent, PullRequest, HuddleWatch } from '@agent-board/daemon/protocol';
+import type { Agent, PullRequest, HuddleWatch, SimulatorDevice } from '@agent-board/daemon/protocol';
 import type { MenuAction } from '../ui';
 import { menuIds, type ModelEntry } from './menu-model';
 import { closeHuddleLines, closeHuddleTeam, newAgentsOnRow, prLabel, stopTeam, huddleChatMenu, huddleChatRow, tileMenuEntries, type HuddleChatMenuActions } from './huddle-chat-menu';
@@ -44,6 +44,19 @@ describe("a huddle's chat ⋯ menu", () => {
     expect(row(entries, 'huddle-chat').label).toBe('Chat kind: the implementer');
     expect(row(entries, 'huddle-new-agents-on').label).toBe('New agents go on: this huddle');
     expect(row(entries, 'close-huddle').label).toBe('Close huddle…');
+  });
+
+  it('adds a simulator from the devices Xcode has, after its pull request, where there is a window to show one', () => {
+    const device = { udid: 'pro', name: 'iPhone 17 Pro', runtime: 'iOS 26.1', state: 'booted' } as SimulatorDevice;
+    const addSimulator = vi.fn();
+    const entries = huddleChatMenu({ chat: chat({ pullRequests: [pr()] }), helpers: [], views: [], own, actions: { ...actions(), addSimulator }, simulators: { xcode: 'installed', devices: [device] } });
+    expect(top(entries).slice(0, 4)).toEqual(['huddle-board', 'huddle-pr', 'huddle-simulator', 'huddle-chat']);
+    const add = row(entries, 'huddle-simulator');
+    expect(add.label).toBe('Add simulator');
+    const [phone] = add.entries as (MenuAction & { id: string })[];
+    expect(phone!.label).toContain('iPhone 17 Pro');
+    phone!.onSelect?.();
+    expect(addSimulator).toHaveBeenCalledWith(device);
   });
 
   it('leaves out Watches… with nothing to open it, the PR row with no pull request, and Chat kind for a chat with none', () => {

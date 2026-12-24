@@ -2,9 +2,9 @@
 // uses (plus `board.identify` and `board.setStatus`). Refs, resolving them, and each view as text and as JSON.
 import { cronWords } from './cron.ts';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
-import { join, resolve as resolvePath } from 'node:path';
+import { extname, join, resolve as resolvePath, sep } from 'node:path';
 import { BOARD_DATA_DIR_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from './board-env.ts';
 import type { AskSpec, PlanSpec } from './asks.ts';
 import { oneLine } from './terminal-input.ts';
@@ -75,6 +75,7 @@ import {
   type Zone,
   type WorkCategoryParams,
   type HuddleWatchChange,
+  type KeptReview,
   type NewAgentsOn,
   type PrefabAssumption,
   type PrefabDraft,
@@ -84,10 +85,17 @@ import {
   type LaunchSettings,
   launchSettingNames,
   ALERT_INTERVAL_MS,
+  BOARD_EVENT_KINDS,
+  BOARD_EVENT_WORDS,
+  type BoardEventKind,
   restsFinished,
+  DOCUMENT_EXTENSIONS,
+  MAX_PLAN_LENGTH,
 } from './protocol.ts';
+import { documentFormat } from './document-names.ts';
 import { huddleWatchOf, watchesSummary } from './huddle-watches.ts';
 import { cutText, plural, tildify } from './text-words.ts';
+import { withPlainFile } from './user-files.ts';
 import { characterReading, type CharacterReading, type CharacterSet } from './character.ts';
 import { WORK_CATEGORY_LABELS, workCategory } from './work-category.ts';
 import { parsePrefab, prefabFile, prefabFileName } from './crew-prefabs.ts';
@@ -139,6 +147,11 @@ export interface BoardSession {
   token: string | undefined;
   /** Where its answers are read: the CLI's when unset. An MCP tool's session is `mcp`, for hints that name tools. */
   face?: ReadFace;
+  /**
+   * The only folders a draft's file, or a plan's, is read from, when the daemon reads it for an agent (the MCP over HTTP). Unset, the
+   * caller's own process reads it, which reads what the caller may.
+   */
+  fileFolders?: readonly string[];
   close(): void;
 }
 
@@ -1460,6 +1473,22 @@ export async function flagOwn(session: BoardSession, reason: string | undefined,
 }
 
 /**
+ * `subscribe` and `unsubscribe`: changes which kinds of board event wake the caller, and says which do now. Without
+ * `kinds`, `subscribe` changes nothing and `unsubscribe` ends them all.
+ */
+export async function changeSubscriptions(session: BoardSession, change: 'subscribe' | 'unsubscribe', kinds?: readonly string[]): Promise<BoardView> {
+  if (session.token === undefined || session.caller === null) {
+    throw new BoardError(`Only an agent in an agent-board session can subscribe to events: there is no ${BOARD_TOKEN_ENV} here.`);
+  }
+  const unknown = kinds?.filter((kind) => !(BOARD_EVENT_KINDS as readonly string[]).includes(kind)) ?? [];
+  if (unknown.length > 0) throw new BoardError(`no event kind ${unknown.join(', ')}: they are ${BOARD_EVENT_KINDS.join(', ')}`);
+  const now = await session.client.call(`board.${change}`, { token: session.token, ...(kinds === undefined ? {} : { kinds: kinds as BoardEventKind[] }) });
+  const rows = BOARD_EVENT_KINDS.map((kind) => `  ${now.includes(kind) ? 'on ' : 'off'}  ${kind.padEnd(15)} ${BOARD_EVENT_WORDS[kind]}`);
+  const head = now.length === 0 ? 'No board event wakes you.' : 'The board wakes you with a message for each event that is on; ones that fire together come as one.';
+  return { text: [head, ...rows].join('\n'), json: { kinds: now } };
+}
+
+/**
  * `rest`: the caller says it is done for now, waiting on someone else (`line`), and is paused as its turn ends, its
  * conversation kept; what wakes a paused agent wakes it. The answer says what happens, or why not.
  */
@@ -1903,23 +1932,67 @@ export async function exportPrefab(session: BoardSession, name: string, out: str
 
 /** The most a `.crew.json` file may be: a prefab is a few members, never more than this. */
 
-/** A `.crew.json` file's text, as `prefab import` and `prefab draft` read it: at most `MAX_PREFAB_FILE_BYTES`. */
-function prefabFileText(path: string): string {
+/** The text of the file at `path`, for `what`: at most `maxBytes`, and only from the session's `fileFolders` when it has them. */
+export function fileText(session: BoardSession, path: string, maxBytes: number, what: string): string {
+  if (session.fileFolders !== undefined) return textInFolders(session.fileFolders, path, ['.json'], maxBytes, what).text;
   try {
-    if (statSync(path).size > MAX_PREFAB_FILE_BYTES) throw new BoardError(`${tilde(path)} is too big for a crew prefab file`);
+    if (statSync(path).size > maxBytes) throw tooBig(path, what);
     return readFileSync(path, 'utf8');
   } catch (error) {
-    if (error instanceof BoardError) throw error;
-    throw new BoardError(`can't read ${tilde(path)}: ${(error as Error).message}`);
+    throw unreadable(path, error);
   }
 }
+
+const tooBig = (path: string, what: string) => new BoardError(`${tilde(path)} is too big for ${what}`);
+
+const unreadable = (path: string, error: unknown) =>
+  error instanceof BoardError ? error : new BoardError(`can't read ${tilde(path)}: ${(error as Error).message}`);
+
+/** The text and real path of the file at `path`, for `what`: at most `maxBytes`, and only one that `fileIn` allows. */
+function textInFolders(folders: readonly string[], path: string, extensions: readonly string[], maxBytes: number, what: string): { text: string; real: string } {
+  const real = fileIn(folders, path, extensions);
+  try {
+    return withPlainFile(real, (file, { size }) => {
+      if (size > maxBytes) throw tooBig(path, what);
+      return { text: readFileSync(file, 'utf8'), real };
+    });
+  } catch (error) {
+    throw unreadable(path, error);
+  }
+}
+
+/**
+ * The real path of the file at `path`, links followed, if it has one of `extensions` and is in one of `folders`. Any
+ * other is refused in the same words whether it is there or not, so the answer tells nothing of the rest of the disk.
+ */
+function fileIn(folders: readonly string[], path: string, extensions: readonly string[]): string {
+  const realOf = (each: string) => {
+    try {
+      return realpathSync(each);
+    } catch {
+      return undefined;
+    }
+  };
+  const real = realOf(path);
+  const inside = folders.some((folder) => {
+    const root = realOf(folder);
+    return root !== undefined && real?.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+  });
+  if (real === undefined || !inside || !extensions.includes(extname(real).toLowerCase())) {
+    throw new BoardError(`can't read ${path}: this tool reads only a ${extensions.join(' or ')} file that is in ${folders.join(' or ')}. Write it there, then call this again`);
+  }
+  return real;
+}
+
+/** A `.crew.json` file's text, as `prefab import` and `prefab draft` read it: at most `MAX_PREFAB_FILE_BYTES`. */
+const prefabFileText = (session: BoardSession, path: string) => fileText(session, path, MAX_PREFAB_FILE_BYTES, 'a crew prefab file');
 
 /**
  * `prefab import`: reads a `.crew.json` file and shows it whole, as it would be added; with `add`, adds it to the
  * library (with `replace`, over a saved one of the same name).
  */
 export async function importPrefab(session: BoardSession, path: string, options: { add: boolean; replace: boolean }): Promise<BoardView> {
-  const text = prefabFileText(path);
+  const text = prefabFileText(session, path);
   let prefab: CrewPrefab;
   try {
     prefab = parsePrefab(text);
@@ -1946,7 +2019,7 @@ function assumedLine(line: string): PrefabAssumption {
  */
 export async function draftPrefab(session: BoardSession, path: string, assumed: readonly string[]): Promise<BoardView> {
   const token = agentToken(session, 'draft a crew prefab for the user');
-  const text = prefabFileText(path);
+  const text = prefabFileText(session, path);
   let draft: PrefabDraft;
   try {
     draft = await session.client.call('board.draftPrefab', { token, text, assumptions: assumed.map(assumedLine) });
@@ -2073,7 +2146,7 @@ function crewLines(crew: Crew, name: (sessionId: string) => string): string[] {
       : `${CREW_STOP_WORDS[crew.stopped]} after round ${reached}${of}`;
   const waits = (crew.waiting ?? []).map(
     (wait) =>
-      `  waiting: ${wait.kind === 'user' ? `your OK (${wait.at})` : `${wait.kind === 'gate' ? `loop gate ${wait.at}` : wait.kind === 'merge' ? `the merge for ${wait.at}` : wait.at} for ${wait.missing.join(', ')}`}${wait.until === null ? '' : `, until ${wait.until}`}`,
+      `  waiting: ${wait.kind === 'user' ? `your approval (${wait.at})` : `${wait.kind === 'gate' ? `loop gate ${wait.at}` : wait.kind === 'merge' ? `the merge for ${wait.at}` : wait.at} for ${wait.missing.join(', ')}`}${wait.until === null ? '' : `, until ${wait.until}`}`,
   );
   const said = (reviewer: CrewReviewer) =>
     reviewer.verdict === null
@@ -2325,7 +2398,7 @@ export async function pinAgentExpanded(session: BoardSession, ref: string, pinne
 export async function huddleWatches(session: BoardSession, ref: string, change: HuddleWatchChange): Promise<BoardView> {
   const { token, agent } = await orchestratorTarget(session, ref);
   let chatId = agent.huddleChat ? agent.sessionId : agent.huddle;
-  if (change.watches !== undefined || change.everyMinutes !== undefined) {
+  if (change.watches !== undefined || change.everyMinutes !== undefined || change.nextRound !== undefined) {
     ({ agent: { sessionId: chatId } } = await session.client.call('orchestrator.setWatches', { token, sessionId: agent.sessionId, ...change }));
   }
   if (chatId === null) throw new BoardError(`${ref} is in no huddle: only a huddle's chat and its helpers have watches`);
@@ -2339,6 +2412,43 @@ export async function huddleWatches(session: BoardSession, ref: string, change: 
     ...watch.news.map((news) => `  New: ${news.text}`),
   ];
   return { text: lines.join('\n'), json: { ...agentJson(fresh.refs, fresh.agent, session.caller), watch } };
+}
+
+/** How `reviews` says how a round stands: its verdict once kept. */
+const keptReviewStands = (kept: KeptReview): string => {
+  if (kept.status === 'reviewing') return 'under way';
+  if (kept.status === 'failed') return `failed: ${kept.failedBecause ?? 'no review was left'}`;
+  return kept.verdict === null ? 'no verdict' : kept.verdict.replaceAll('-', ' ');
+};
+
+/**
+ * `reviews`: the reviews the board kept, by pull request and round, for what `of` names: a pull request (#n or
+ * owner/repo#n), a branch, or an agent (its own branch, or the one it reviews). One review's text is printed whole:
+ * that of `round`, or else of the last round that has one.
+ */
+export async function keptReviews(session: BoardSession, of: string, round?: number): Promise<BoardView> {
+  const all = await session.client.call('keptReview.list', undefined);
+  const pullRequest = /^(?:([^\s#]+\/[^\s#]+))?#(\d+)$/.exec(of);
+  let found: KeptReview[];
+  if (pullRequest !== null) {
+    const [, repo, number] = pullRequest;
+    found = all.filter((kept) => kept.pullRequest?.number === Number(number) && (repo === undefined || kept.pullRequest.repo.toLowerCase() === repo.toLowerCase()));
+  } else {
+    found = all.filter((kept) => kept.branch === of);
+    if (found.length === 0) {
+      const { caller, refs } = await orchestratingCaller(session);
+      found = await session.client.call('keptReview.list', { sessionId: resolveAgent(refs, of, caller).sessionId });
+    }
+  }
+  if (round !== undefined && !found.some((kept) => kept.round === round)) throw new BoardError(`${of} has no review round ${round}`);
+  if (found.length === 0) return { text: `No reviews kept for ${of}`, json: [] };
+  const shownRound = round ?? found.findLast((kept) => kept.review !== null)?.round;
+  const lines = found.map((kept) => {
+    const pr = kept.pullRequest === null ? '' : ` (${kept.pullRequest.repo}#${kept.pullRequest.number})`;
+    return `Round ${kept.round} of ${kept.branch}${pr}: ${keptReviewStands(kept)}, commit ${kept.head}, by ${kept.reviewer.name}`;
+  });
+  const texts = found.flatMap((kept) => (kept.round === shownRound && kept.review !== null ? ['', `--- Round ${kept.round}, by ${kept.reviewer.name} ---`, kept.review.trimEnd()] : []));
+  return { text: [...lines, ...texts].join('\n'), json: round === undefined ? found : found.filter((kept) => kept.round === round) };
 }
 
 /** How `new-agents-on` says where a huddle puts its starts. */
@@ -2766,13 +2876,20 @@ export interface PlanSource {
   path?: string;
 }
 
-/** The body and format of a plan from exactly one of its sources; a file is read relative to `cwd`, and its path kept. */
-export function readPlanSource(source: PlanSource, cwd: string): { body: string; format: PlanFormat; path?: string } {
+/**
+ * The body and format of a plan from exactly one of its sources; a file is read relative to `cwd`, and its path kept.
+ * With `fileFolders` (`BoardSession.fileFolders`), only a Markdown or HTML file in one of them is read.
+ */
+export function readPlanSource(source: PlanSource, cwd: string, fileFolders?: readonly string[]): { body: string; format: PlanFormat; path?: string } {
   const given = (['markdown', 'html', 'path'] as const).filter((key) => source[key] !== undefined);
   if (given.length !== 1) throw new BoardError('give the plan as exactly one of markdown, html or path');
   if (source.markdown !== undefined) return { body: source.markdown, format: 'markdown' };
   if (source.html !== undefined) return { body: source.html, format: 'html' };
   const path = resolvePath(cwd, source.path!);
+  if (fileFolders !== undefined) {
+    const { text, real } = textInFolders(fileFolders, path, Object.values(DOCUMENT_EXTENSIONS).flat(), MAX_PLAN_LENGTH * 4, 'a plan');
+    return { body: text, format: documentFormat(real)!, path: real };
+  }
   let body: string;
   try {
     body = readFileSync(path, 'utf8');
@@ -2842,9 +2959,10 @@ export async function showDoc(session: BoardSession, doc: DocSpec, cwd: string):
     : doc.onBoard === true
       ? "a Document tab in your window, listed under Made on your sidebar (the user keeps docs off the board, so it has no card there)"
       : 'a Document tab in your window';
-  const editing =
-    shown.format === 'markdown'
-      ? 'The user may edit it there: their edit is written to the file, and you are told what changed at your prompt.'
+  const editing = shown.editable
+    ? 'The user may edit it there: their edit is written to the file, and you are told what changed at your prompt.'
+    : shown.format === 'markdown'
+      ? 'It is outside your worktree, so it is view-only; the user may send you comments on it.'
       : 'An HTML document is view-only (offline, sandboxed); the user may send you comments on it.';
   return {
     text: `Showing “${shown.title}” (v${shown.version}) to the user as ${where}. It stays live: when you write the file again, they see the new version. ${editing}`,
@@ -2874,7 +2992,8 @@ function harnessUsageLines({ harness, windows, readAt, stale }: HarnessUsage, no
   const rows = [
     ...windows.map((each) => {
       const resets = each.resetsAt === null ? '' : `, resets ${each.resetsAt} (${fromNow(each.resetsAt, now)})`;
-      return { minutes: each.minutes, says: `${Math.round(each.usedPercent)}% used, ${Math.round(each.remainingPercent)}% left${resets}` };
+      const read = each.readAt === undefined ? '' : `, read ${fromNow(each.readAt, now)}`;
+      return { minutes: each.minutes, says: `${Math.round(each.usedPercent)}% used, ${Math.round(each.remainingPercent)}% left${resets}${read}` };
     }),
     ...missing.map((minutes) => ({ minutes, says: 'not in the reading' })),
   ]

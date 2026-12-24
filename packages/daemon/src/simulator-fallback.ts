@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, rmSync, unlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, renameSync, rmSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { simulatorStillFile, type SimulatorViewOnly } from './protocol.ts';
@@ -119,6 +119,7 @@ export function createSimulatorFallback(options: SimulatorFallbackOptions): Simu
       return taken;
     }
     try {
+      chmodSync(next, 0o600);
       renameSync(next, path);
     } catch {
       return false;

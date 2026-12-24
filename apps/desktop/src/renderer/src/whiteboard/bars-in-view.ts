@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef } from 'react';
 import { useStore } from '@xyflow/react';
 
+/** Every bar there is over a picked thing. */
+const BARS = '.item-bar, .sticky-toolbar, .connector-bar';
 /** How far a bar is kept from the sheet's edges. */
 const EDGE = 8;
 /** How far under a thing its bar goes when there is no room over it: clear of the handle that turns it. */
@@ -45,24 +47,32 @@ export function BarsInView() {
   const height = useStore((state) => state.height);
   const moved = useRef(new WeakMap<Element, { x: number; y: number }>());
   useLayoutEffect(() => {
-    const picked = pane?.querySelector('.react-flow__node.selected, .react-flow__edge.selected');
-    if (pane === null || picked === null || picked === undefined) return;
-    const sheet = pane.getBoundingClientRect();
-    const around = pane.closest('.whiteboard-sheet');
-    const foot = around?.querySelector('.whiteboard-toolbar, .whiteboard-history')?.getBoundingClientRect().top;
-    const head = around?.querySelector('.whiteboard-sections')?.getBoundingClientRect().bottom;
-    const section = picked.matches('.react-flow__node-section');
-    for (const bar of pane.querySelectorAll<HTMLElement>('.item-bar, .sticky-toolbar, .connector-bar')) {
-      const was = moved.current.get(bar) ?? { x: 0, y: 0 };
-      // A line's bar is drawn at the sheet's zoom, an item's always at its own size.
-      const zoom = bar.classList.contains('connector-bar') ? transform[2] : 1;
-      const { left, top, right, bottom } = bar.getBoundingClientRect();
-      const [x, y] = [was.x * zoom, was.y * zoom];
-      const by = intoView({ left: left - x, right: right - x, top: top - y, bottom: bottom - y }, picked.getBoundingClientRect(), sheet, { head, foot, section });
-      const now = { x: by.x / zoom, y: by.y / zoom };
-      moved.current.set(bar, now);
-      bar.style.translate = `${now.x}px ${now.y}px`;
-    }
+    if (pane === null) return;
+    const place = () => {
+      const picked = pane.querySelector('.react-flow__node.selected, .react-flow__edge.selected');
+      if (picked === null) return;
+      const sheet = pane.getBoundingClientRect();
+      const around = pane.closest('.whiteboard-sheet');
+      const foot = around?.querySelector('.whiteboard-toolbar, .whiteboard-history')?.getBoundingClientRect().top;
+      const head = around?.querySelector('.whiteboard-sections')?.getBoundingClientRect().bottom;
+      const section = picked.matches('.react-flow__node-section');
+      for (const bar of pane.querySelectorAll<HTMLElement>(BARS)) {
+        const was = moved.current.get(bar) ?? { x: 0, y: 0 };
+        // A line's bar is drawn at the sheet's zoom, an item's always at its own size.
+        const zoom = bar.classList.contains('connector-bar') ? transform[2] : 1;
+        const { left, top, right, bottom } = bar.getBoundingClientRect();
+        const [x, y] = [was.x * zoom, was.y * zoom];
+        const by = intoView({ left: left - x, right: right - x, top: top - y, bottom: bottom - y }, picked.getBoundingClientRect(), sheet, { head, foot, section });
+        const now = { x: by.x / zoom, y: by.y / zoom };
+        moved.current.set(bar, now);
+        bar.style.translate = `${now.x}px ${now.y}px`;
+      }
+    };
+    place();
+    // A bar can grow while nothing on the sheet changes, as one that asks something does.
+    const grown = new ResizeObserver(place);
+    for (const bar of pane.querySelectorAll(BARS)) grown.observe(bar);
+    return () => grown.disconnect();
   }, [pane, nodes, edges, transform, width, height]);
   return null;
 }

@@ -267,7 +267,7 @@ test("a failed call opened in Thread, the bar over a chat scrolled away from its
     await pickChatLook(session, 'Column');
     for (const [value, words, shot] of [['480', 'Narrow', 'chat-width-narrow'], ['1220', 'Full', 'chat-width-full']] as const) {
       const menu = await openChatView(session);
-      const width = menu.getByRole('slider', { name: 'Column width' });
+      const width = menu.getByRole('slider', { name: 'Width in full screen' });
       await width.fill(value);
       await expect(width).toHaveAttribute('aria-valuetext', words);
       await closeChatView(menu);

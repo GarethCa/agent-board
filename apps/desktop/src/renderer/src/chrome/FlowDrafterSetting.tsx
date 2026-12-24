@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
 import { FLOW_DRAFTER_MODELS, type FlowDrafterModel } from '@agent-board/daemon/protocol';
 import { Field, Select } from '../ui';
+import { useDaemonSettings } from '../followed-setting';
 
 type OnError = (action: string) => (error: unknown) => void;
 
@@ -8,15 +8,10 @@ const MODEL_LABELS: Record<FlowDrafterModel, string> = { sonnet: 'Sonnet', opus:
 
 /** The model a new flow drafter runs on, when Describe a flow… starts one rather than asking an agent on the board. */
 export function FlowDrafterSetting({ onError }: { onError: OnError }) {
-  const [model, setModel] = useState<FlowDrafterModel>();
-
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then((settings) => setModel(settings.flowDrafterModel), onError('read the flow drafter setting'));
-    return window.agentBoard.flowEdges.onSettingsChanged((event) => setModel(event.settings.flowDrafterModel));
-  }, [onError]);
+  const model = useDaemonSettings(onError, 'read the flow drafter setting')?.flowDrafterModel;
 
   const save = (flowDrafterModel: FlowDrafterModel) =>
-    window.agentBoard.flowEdges.setSettings({ flowDrafterModel }).then((settings) => setModel(settings.flowDrafterModel), onError('change the flow drafter setting'));
+    window.agentBoard.flowEdges.setSettings({ flowDrafterModel }).catch(onError('change the flow drafter setting'));
 
   return (
     <Field

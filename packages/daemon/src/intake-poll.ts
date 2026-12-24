@@ -325,7 +325,8 @@ export function createIntakePolls(options: IntakePollsOptions) {
   async function tick(): Promise<void> {
     const now = clock.now();
     const sources = polledSources();
-    const live = new Set(sources.map(({ flow, source }) => `${flow.id}/${source.id}`));
+    // A clock source keeps when it fires next in a row here too (`intake-clock-source.ts`).
+    const live = new Set(store.list().flatMap((flow) => flow.graph.sources.filter(({ kind }) => isPolled(kind) || kind === 'clock').map((source) => `${flow.id}/${source.id}`)));
     for (const row of selectRows.all() as unknown as Pick<CursorRow, 'flow_id' | 'source_id'>[]) {
       if (!live.has(`${row.flow_id}/${row.source_id}`)) deleteRow.run(row.flow_id, row.source_id);
     }

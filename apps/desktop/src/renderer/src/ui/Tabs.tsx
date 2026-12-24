@@ -1,6 +1,7 @@
-import { Fragment, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { cx } from './cx';
 import { Tooltip } from './Tooltip';
+import { scrollIntoTrack } from './scroll-into-track';
 
 export interface Tab<T extends string> {
   id: T;
@@ -93,6 +94,10 @@ interface TabsProps<T extends string> {
  */
 export function Tabs<T extends string>({ tabs, value, onChange, className, orientation = 'horizontal', iconsOnly = false, ids, classes, ...rest }: TabsProps<T>) {
   const list = useRef<HTMLDivElement>(null);
+  // In a row that scrolls sideways, the picked tab is brought whole into view: focus alone can leave it cut off.
+  useEffect(() => {
+    if (orientation === 'horizontal' && list.current !== null) scrollIntoTrack(list.current, list.current.querySelector('[aria-selected="true"]'));
+  }, [value, orientation]);
   const move = useRovingTabs({ list, ids: tabs.map((tab) => tab.id), value, onChange, orientation });
   return (
     <div

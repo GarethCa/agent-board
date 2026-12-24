@@ -88,6 +88,8 @@ export function PopupPanes({ split, viewKey, onBesideChat, children, className, 
           <SessionBody
             key={right.sessionId}
             content={{ kind: 'session', sessionId: right.sessionId, agent: right }}
+            // Only a pop-up or a window splits, never a tile opened in place.
+            widthPlace="fullScreen"
             detailsCollapsed
             onDetailsCollapsed={() => {}}
             shelves={false}

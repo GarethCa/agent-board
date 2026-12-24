@@ -36,7 +36,7 @@ export const ASKING_PERMISSION_HOLD_MS = 24 * 60 * 60_000;
  * Hooks after which the asker can't still be waiting on an earlier permission: its turn ended (Codex's `Interrupt`
  * ends one with no `Stop`), or a new one began.
  */
-const TURN_BOUNDARIES = new Set(['Stop', 'StopFailure', 'Interrupt', 'UserPromptSubmit', 'SubagentStop']);
+export const TURN_BOUNDARIES = new Set(['Stop', 'StopFailure', 'Interrupt', 'UserPromptSubmit', 'SubagentStop']);
 
 export interface PermissionHoldsOptions {
   /** How long a request is held while its terminal waits on the hook. */

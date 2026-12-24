@@ -82,15 +82,15 @@ describe("the board menu's Boards section, searched", () => {
 describe("the board menu's Boards section, with a flow board", () => {
   const rowOf = (html: string, id: string) => [...html.matchAll(/<li [^>]*data-id="([^"]*)"[\s\S]*?<\/li>/g)].find((match) => match[1] === id)![0];
 
-  it('marks a flow board as one, with how many items wait at its Your OK', () => {
+  it('marks a flow board as one, with how many items wait at its Your approval', () => {
     const { html } = drawn('', [...BOARDS, FLOWS], new Map([['f', { flows: [], held: { count: 3, more: false } }]]));
     expect(rowOf(html, 'f')).toContain('Flow board');
-    expect(rowOf(html, 'f')).toContain('3 at Your OK');
+    expect(rowOf(html, 'f')).toContain('3 at Your approval');
     expect(rowOf(html, 'a')).not.toContain('Flow board');
   });
 
-  it('says nothing of Your OK while nothing waits there', () => {
-    expect(rowOf(drawn('', [...BOARDS, FLOWS]).html, 'f')).not.toContain('Your OK');
+  it('says nothing of Your approval while nothing waits there', () => {
+    expect(rowOf(drawn('', [...BOARDS, FLOWS]).html, 'f')).not.toContain('Your approval');
   });
 
   it('offers a new flow board beside a new board', () => {

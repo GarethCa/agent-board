@@ -314,8 +314,16 @@ PTY.
 - **A message sent mid-turn, where Claude took it.** Claude Code 2.1 writes a message typed while a turn runs not as a
   `user` entry but as an `attachment` of type `queued_command` (`commandMode: "prompt"`, its text in `prompt`), at
   the step of that turn where it handed it to the model, after a tool call. The chat reads it there as the user's
-  message. A subagent's report (`isMeta`) and a background task's notification (`commandMode:
-  "task-notification"`) are left out, as their `user` forms are.
+  message. A subagent's report (`isMeta`) is left out, as its `user` form is. A background task's notification
+  (`commandMode: "task-notification"`) is a `notified` entry, as its `user` form is.
+- **How a shell left running ended.** Claude gives the exit code of a background command only in its
+  `<task-notification>`: `completed` (finished), `failed`, or `killed` and `stopped` (stopped; `stopped` after a restart,
+  one notification for several tasks). The `notified` entry carries it as `shell`, with the call that started the
+  command; one that lists several shells is an entry for each. Subagents and monitors report with the same tag, so it
+  counts only for a task that a call's result gave as its `backgroundTaskId` (`background` on the `tool-result` entry), and only
+  the text before the summary is read for ids, as a subagent's result can quote any. The same notification can come twice (queued, then
+  taken): the first says it, the next is a plain `notified`. One that comes mid-turn follows a call's result, and
+  doesn't start the turn's time again. A transcript read from its tail, which never saw the call, says nothing of it.
 - **What the chat leaves out, as the TUIs do.** Claude: `isMeta` and sidechain entries, server tools, compact
   summaries, and slash-command and system-reminder text. Codex: `developer` messages, and user messages Codex tags as anything but
   `user.text` (its environment context); `event_msg`s, which repeat `response_item`s, except `turn_aborted`.
@@ -395,7 +403,8 @@ PTY.
   turn, if at all, and Codex not at all. So the daemon also reads the process table (`ps`), never terminal output. It
   decides nothing but whether a command still runs; the state machine above is unchanged.
 - **Naming.** Claude's `PreToolUse` for `Bash` with `tool_input.run_in_background: true` records the command and when
-  it started; its `PostToolUse` carries the `backgroundTaskId`, and a `KillShell`/`KillBash`/`TaskStop` call naming it
+  it started; its `PostToolUse` carries the `backgroundTaskId`. A command moved to the background after it started (Claude's timeout,
+  or Ctrl-B) has only that: a `PostToolUse` with a `backgroundTaskId` records it then. A `KillShell`/`KillBash`/`TaskStop` call naming it
   drops it. Codex has no such flag: its commands are found in the process table alone.
 - **Liveness.** A command runs while a shell running it (`<sh|bash|zsh|fish|dash|ksh> [flags] -c …`, Claude Code's
   `eval '…'` wrapper taken off) is a child of the agent's harness process, or of Codex's sandbox (`sandbox-exec`,
@@ -403,19 +412,43 @@ PTY.
   command is not a command the agent ran, and nor are other children (`caffeinate`) or the hook forwarder's runs. A
   recorded command names the shell running exactly its text, quoting aside, one shell each; an unrecorded one takes its
   text from the shell's argv and its start from `ps`'s elapsed time.
-- **Only at the prompt.** The table is read only for live agents at their prompt asking nothing (`atPrompt`), as a
-  command under an agent mid-turn may be the turn's own. It is read when a turn ends, then every 5 s while such an
-  agent has a recorded command or is a Codex agent. Between a turn's end and that first read, the commands the turn
+- **Only once the turn is over.** The table is read only for live agents whose turn is over (`turnOver`), as a command
+  under an agent mid-turn may be the turn's own. That is an agent at its prompt, asking you something or not, and one
+  whose turn failed or hit its usage limit. It is read when a turn ends, finished, failed or interrupted, then every 5 s
+  while such an agent has a recorded command or is a Codex agent. A pause reads it first for the same two, as Codex's
+  hooks name no command: a Codex agent is paused only after a read. Between a turn's end and that first read, the commands the turn
   started in its last seconds count as running, so the tile doesn't flash idle; older ones wait for the read, as they may
   have ended in the turn. A read during which a turn hook comes from an agent says nothing of that agent, as it may list
-  what ran before the turn: the table is read once more if the agent is at its prompt by then.
+  what ran before the turn: the table is read once more if the agent's turn is over by then.
+- **A shell's output is for people to read, never for the daemon.** `agent.shellOutput` gives the last lines, at most 20,
+  of the file Claude Code writes a background shell's output to. It is read only when a person opens the shell's card,
+  and it never decides an agent's state, or anything else: it is not logged, stored, indexed for search or put in an
+  event. The caller names the call that started the shell; the file's path comes only from what the daemon read in that
+  agent's own transcript. It is opened only when it is the plain file Claude names (in the `tasks` folder of that session, no link
+  on the way, the user's own), and only its last 16 KB are read (`packages/daemon/src/shell-output.ts`). Codex names no
+  such file, and Windows can't open one without following links, so neither has any.
+- **The shells of a working agent.** `Agent.shells` lists the commands Claude's hooks named that still run, mid-turn
+  too, each with the call that started it. It is a list of its own: `commands`, `on-command`, a pause and a removal don't
+  read it, so they still know nothing of an agent mid-turn. The same poll reads the table for it when no other read is under way. A shell counts only
+  for a command the hooks named, by its text and by its start falling in that call's time, so the turn's own foreground
+  command never does, even one with the same text. No hook tells of a call that was refused, so one that hasn't
+  returned is taken to have started nothing once the same command is called again or the turn ends, unless it returns
+  after all. A shell a read has found stays listed until one finds it ended, though only the newest 20 commands are kept
+  for the rest. A failed read changes nothing in the list; a machine with no `ps` lists none. Codex's hooks name no
+  command, so its list is always empty. A change to it is broadcast only after the hook that made it has saved the
+  agent's state: sooner, an agent on a command would be told of as idle just as its next turn starts.
 - **A read that fails.** `ps` failing, or taking over 2 s, says nothing of what runs: it is logged, and what is known of
   every command stays as it was until a read works. A command only the hooks named stops showing once reads have
   failed for two polls' time (10 s), as none ever saw it run, but its record stays, so the next good read finds it. A
   pause (a rest, a clock's, a board's) whose own read failed reads once more, and if that fails too is refused while the
-  agent has a command on record, as it might end it; a paused board tries again at the next good read. A machine with no `ps` at all lists no processes, as
-  Windows does: it is logged once, and refuses no pause.
-- **State.** Such an agent is `on-command`, derived like `scheduled`: out of the needs-you inbox. Claude's
+  agent has a command on record, or is a Codex agent, as it might end one; a paused board tries again at the next good read. A machine with no `ps` at all lists no processes, as
+  Windows does: it is logged once, and refuses no pause. Nothing is learnt from such a read, so records stay and what runs is unknown.
+- **State.** Such an agent at its prompt, asking nothing, is `on-command`, derived like `scheduled`: out of the needs-you
+  inbox. One whose turn failed, hit its limit or ended on a question keeps that state, as it still needs you, and shows its
+  commands beside it. Neither may be paused, as a pause ends the commands with the session. A paused board tries again
+  when the last of them ends, if no turn follows to try after: for a Codex agent, and one whose turn failed, whether its
+  `idle_prompt` has fired since or not. A Claude agent that ended on a question takes the command's end up in a turn, so its
+  board waits for that one. Claude's
   `idle_prompt` while a command runs leaves its row `idle`, not `waiting`, so the command's end, in the seconds before
   Claude takes up its result, never shows it waiting for you. A question, a permission prompt or a turn takes over. Once no shell of its
   commands runs, it is `idle` or `waiting` again, whatever its status says: a status that still says "running" is

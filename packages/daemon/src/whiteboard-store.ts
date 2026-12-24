@@ -560,6 +560,26 @@ export function createWhiteboardStore(db: DatabaseSync, imageSize: (ref: ImageRe
           if (seen === undefined && draft.was.has(itemId)) throw invalidParams(`${doing} needs seen: the last change you read of “${board.title}”, as reading it says`);
         };
 
+        /**
+         * The block `op` says an item was made from. Shapes made from a Mermaid block stand in for it, so its source must be
+         * as this writer read it, with no shapes of someone else's in its place yet.
+         */
+        const newParent = (op: Data, kind: WhiteboardItemKind, self?: string): string | null => {
+          const parent = parentOf(op.parent, kind, self);
+          if (parent === null || kind !== 'shape' || items.get(parent)!.kind !== 'mermaid') return parent;
+          const isMadeFrom = (item?: WhiteboardItem) => item?.kind === 'shape' && item.parent === parent;
+          const doing = (edit: Edit): string | undefined => {
+            if (edit.id === parent) return touched(edit).includes('data.source') ? 'changed the source of' : undefined;
+            if (edit.id === WHOLE) return undefined;
+            if (edit.after === null) return isMadeFrom(snapshotOf(edit)) ? 'removed shapes made from' : undefined;
+            return edit.before === null && isMadeFrom(draft.was.get(edit.id)) ? 'made shapes from' : undefined;
+          };
+          const clash = theirs.findLast((edit) => doing(edit) !== undefined);
+          if (clash === undefined) return parent;
+          const what = doing(clash);
+          throw conflict(`${whoName(clash.by)} ${what} item ${shortId(parent)} in change ${clash.change}, after the change you last read (${seen}). Nothing was changed: read it again first`);
+        };
+
         const add = (op: Data) => {
           const kind = itemKindParam(op.kind);
           const itemId = op.id === undefined ? randomUUID() : stringParam(op, 'id');
@@ -581,7 +601,7 @@ export function createWhiteboardStore(db: DatabaseSync, imageSize: (ref: ImageRe
             ...geometry,
             x: placed.x,
             y: placed.y,
-            parent: op.parent === undefined ? null : parentOf(op.parent, kind),
+            parent: op.parent === undefined ? null : newParent(op, kind),
             data: checked.data,
             madeBy: by,
             madeAt: draft.at,
@@ -633,7 +653,7 @@ export function createWhiteboardStore(db: DatabaseSync, imageSize: (ref: ImageRe
           const geometry = geometryParams(op);
           if (item.kind === 'connector' && Object.keys(geometry).some((key) => key !== 'z')) throw invalidParams("a connector has no place or size: move its ends' items");
           const checked = op.data === undefined ? { data: item.data } : checkedItem(item.kind, op.data, item.data, true, asked);
-          const parent = op.parent === undefined ? item.parent : parentOf(op.parent, item.kind, itemId);
+          const parent = op.parent === undefined || op.parent === item.parent ? item.parent : newParent(op, item.kind, itemId);
           const next = { ...item, ...checked.size, ...geometry, parent, data: checked.data };
           // Two writers on one field: the second is told, rather than writing over words it never read.
           const wanted = difference(item, next);

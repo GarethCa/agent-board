@@ -1,3 +1,4 @@
+import { isOver } from '@agent-board/daemon/board-layout';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { WAITS_IN_NEEDS_YOU, waitsOnBoard } from '../../../shared/needs-you';
 import { clockTime } from '../board/items/agent-note';
@@ -18,7 +19,7 @@ export interface ComposerBlock {
 export function composerBlock(agent: Pick<Agent, 'endedAt' | 'state' | 'reviewOf'> & Partial<Pick<Agent, 'permissions' | 'shellHarness' | 'schedule'>>): ComposerBlock | undefined {
   if (agent.state === 'hibernated') return undefined;
   if (agent.state === 'stopped-by-restart') return { reason: 'Stopped by a restart', action: 'wake' };
-  if (agent.endedAt !== null) {
+  if (isOver(agent)) {
     // Wake starts it again here, carrying on its conversation; a reviewer's round ended with it, and a shell restarts as a shell.
     if (agent.reviewOf !== null || (agent.shellHarness ?? null) !== null) return { reason: 'The agent has ended' };
     const reason = wakesAtText(agent) ?? (agent.state === 'failed' ? 'Stopped on an error. A message, or Wake, starts it again here.' : 'Done. Wake carries on this conversation.');

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { gitHubRepoOf, isSafeRepo, scanForCopies, shortFailure } from '../src/zone-sources.ts';
@@ -15,7 +15,7 @@ import type { DaemonOptions } from '../src/daemon.ts';
 import { migrate } from '../src/migrate.ts';
 import { daemonPaths } from '../src/paths.ts';
 import type { DaemonEvent, ZoneRemovedEvent, ZoneUpdatedEvent } from '../src/protocol.ts';
-import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, git, recordEvents, repoInside, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const at = { x: 40, y: 80 };
 
@@ -665,6 +665,28 @@ describe('reading the state of a repo’s own checkout', () => {
 
     expect(await client.call('zone.checkoutState', { path: join(repo, 'apps', 'web') })).toMatchObject({ branch: 'main', dirty: true });
     expect(git(repo, 'status', '--porcelain')).toBe(before);
+  });
+
+  it('sees uncommitted changes in a repo inside it, running no filter that repo’s config names', async () => {
+    const { client } = await sourcesDaemon();
+    const repo = mainRepo();
+    const { path, ran } = repoInside(repo);
+    expect(await client.call('zone.checkoutState', { path: repo })).toMatchObject({ dirty: false });
+    writeFileSync(join(path, 'lib.ts'), 'later\n');
+    expect(await client.call('zone.checkoutState', { path: repo })).toMatchObject({ dirty: true });
+    // One it can't read may hold changes.
+    rmSync(join(path, '.git', 'HEAD'));
+    expect(await client.call('zone.checkoutState', { path: repo })).toMatchObject({ dirty: true });
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it('never calls a checkout clean that git fails to read', async () => {
+    const { client } = await sourcesDaemon();
+    const repo = mainRepo();
+    // The tree HEAD names is gone, so what is staged can't be told.
+    const tree = git(repo, 'rev-parse', 'HEAD^{tree}');
+    rmSync(join(repo, '.git', 'objects', tree.slice(0, 2), tree.slice(2)));
+    expect(await client.call('zone.checkoutState', { path: repo })).toMatchObject({ branch: 'main', dirty: true });
   });
 
   it('never writes the index or takes its lock, even when a tracked file’s stat info is stale', async () => {

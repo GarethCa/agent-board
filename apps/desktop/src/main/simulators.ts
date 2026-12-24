@@ -8,7 +8,7 @@ import { SimulatorHolds } from './simulator-holds';
 
 /**
  * The simulators IPC the preload's `simulators` API calls: Xcode's devices, booting and shutting them down, their input
- * and screenshots, and the windows' wants of their screens, each window's its own and let go of as it closes or reloads.
+ * and screenshots, the moves between a huddle's pop-up and the board, and the windows' wants of their screens, each window's its own and let go of as it closes or reloads.
  */
 export function registerSimulatorIpc(daemon: DaemonLink): void {
   forwardEvents(daemon, ['simulators.updated'], SIMULATOR_IPC.changed);
@@ -20,6 +20,8 @@ export function registerSimulatorIpc(daemon: DaemonLink): void {
   // The daemon checks the input; the renderer never opens the stream host's socket itself.
   passthrough(daemon, SIMULATOR_IPC.input, 'simulators.input', (udid: string, input: SimulatorInput) => ({ udid, input }));
   passthrough(daemon, SIMULATOR_IPC.screenshot, 'simulators.screenshot', (udid: string) => ({ udid }));
+  passthrough(daemon, SIMULATOR_IPC.putOnBoard, 'simulators.putOnBoard', (udid: string, sessionId: string) => ({ udid, sessionId }));
+  passthrough(daemon, SIMULATOR_IPC.bringBack, 'simulators.bringBack', (udid: string, sessionId: string) => ({ udid, sessionId }));
 
   const holds = new SimulatorHolds();
   const watched = new WeakSet<WebContents>();

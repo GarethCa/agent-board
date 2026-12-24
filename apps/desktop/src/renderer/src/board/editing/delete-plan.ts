@@ -1,4 +1,4 @@
-import type { Agent, ExternalSession } from '@agent-board/daemon/protocol';
+import type { Agent, ExternalSession, Whiteboard } from '@agent-board/daemon/protocol';
 
 /** What a delete of the selection would take: board items and connectors, the session tiles, and the crews whose cards go. */
 export interface DeleteTargets {
@@ -31,7 +31,10 @@ export interface PendingDelete {
   keepLabel?: string;
   /** An unticked box under the lines (deleting a managed clone with its zone): `run` has whether it was ticked. */
   cloneLabel?: string;
-  run(keep: boolean, deleteClone: boolean): void;
+  /** Whiteboards that are only tabs of a huddle that goes: asked whether they go on the board, as they do unless told, or with it. */
+  whiteboards?: readonly Whiteboard[];
+  /** `dropWhiteboards`: `whiteboards` go with their huddle. */
+  run(keep: boolean, deleteClone: boolean, dropWhiteboards: boolean): void;
 }
 
 /** Whether `ask` is a question already waiting as `known`: the same key where either has one, else the same words. */

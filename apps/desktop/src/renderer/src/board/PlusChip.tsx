@@ -12,7 +12,7 @@ export interface PlusItem {
  * a document, a gate, a pull request) opens it and closes the list; the rest only say what they are. Always drawn, so the
  * footer can measure it: `useFooterFold` hides it while nothing is folded.
  */
-export function PlusChip({ items, name }: { items: readonly PlusItem[]; name: string }) {
+export function PlusChip({ items, name, folds = false }: { items: readonly PlusItem[]; name: string; /** It gives way to a review's verdict in a full row (see `foldsPlus`). */ folds?: boolean }) {
   const [open, setOpen] = useState(false);
   const list = (
     // The list sits in a portal, but React events bubble through the tile it is drawn from: a double-click here would open its session window.
@@ -46,6 +46,7 @@ export function PlusChip({ items, name }: { items: readonly PlusItem[]; name: st
         className="hybrid-tile-folded nodrag"
         data-testid="tile-folded"
         data-folded-chip=""
+        data-fold-plus={folds ? '' : undefined}
         title={`${items.length} more: click to list them`}
         aria-label={`${items.length} more: ${items.map((item) => item.line).join('; ')}`}
         onDoubleClick={stopPropagation}

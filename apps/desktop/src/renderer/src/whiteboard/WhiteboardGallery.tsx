@@ -1,12 +1,20 @@
-// A whiteboard for the visual specs: its sheet with every kind on it, narrow, empty, and as a tile shows it; its tab, its chip, and a tile with it.
+// A whiteboard for the visual specs: its sheet with every kind on it, narrow, empty, as a tile shows it, and framed on the board; one
+// Mermaid block, and one turned into shapes; its tab, its chip, and a tile with it.
+import { useEffect } from 'react';
+import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
 import type { Agent, Whiteboard, WhiteboardChange, WhiteboardItem, WhiteboardItemKind, WhiteboardWho } from '@agent-board/daemon/protocol';
+import { WHITEBOARD_OBJECT_SIZE } from '@agent-board/daemon/protocol';
 import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
 import { AgentViewTabs } from '../board/agent-view/AgentViewTabs';
 import { popUpRow, whiteboardTab } from '../board/agent-popup';
 import { newStickyData } from '../board/items/StickyNode';
 import { newShapeData, newTextData } from '../board/items/text-style';
+import { QueueBoardContext } from '../board/items/queue-board';
+import { frameLook, WHITEBOARD_MIN_SIZE } from '../board/items/whiteboard-frame';
+import { WhiteboardFrame } from '../board/items/WhiteboardNode';
 import { PortholeTile } from '../board/PortholeTile';
 import { galleryAgent } from '../board/TileGallery';
+import { LeftBehindChoice } from './WhiteboardMoves';
 import { WhiteboardSheet } from './WhiteboardSheet';
 import { createWhiteboardStore, type WhiteboardStore } from './whiteboard-store';
 import { WhiteboardChip, WhiteboardStoreContext } from './whiteboards';
@@ -83,13 +91,37 @@ const CHANGES = [
 const DRAWN = whiteboard('gallery-drawn', 'Checkout flow', ITEMS.length);
 const EMPTY = whiteboard('gallery-empty', 'Retry ideas', 0);
 const LIST = [DRAWN, EMPTY];
+
+const FLOW = 'flowchart LR\n  order[Order placed] --> paid{Paid?}\n  paid -->|yes| ship[Ship it]\n  paid -->|no| ask[Ask again]';
+const FLOW_ITEMS = [item('flow', 'mermaid', [0, 0, 640, 360], { source: FLOW })];
+const FLOW_DRAWN = whiteboard('gallery-mermaid', 'Order flow', FLOW_ITEMS.length);
+
+// What another agent changed since they were made is counted as going back to Mermaid is asked.
+const inPlace = (made: WhiteboardItem): WhiteboardItem => ({ ...made, parent: 'converted', madeAt: today(21, 4), changedBy: REVIEWER, changedAt: today(21, 30) });
+const CONVERTED_ITEMS = [
+  item('converted', 'mermaid', [0, 0, 640, 360], { source: 'flowchart LR\n  order[Order placed] --> pack[Pack it]\n  pack --> ship[Ship it]' }),
+  inPlace(item('order', 'shape', [0, 130, 160, 80], { ...newShapeData('rectangle'), text: 'Order placed' })),
+  inPlace(item('pack', 'shape', [230, 130, 160, 80], { ...newShapeData('rectangle'), text: 'Pack it' })),
+  inPlace(item('ship', 'shape', [460, 130, 160, 80], { ...newShapeData('rectangle'), text: 'Ship it' })),
+  inPlace(line('packed', 'order', 'pack', '')),
+  inPlace(line('shipped', 'pack', 'ship', '')),
+];
+const CONVERTED = whiteboard('gallery-converted', 'Order shapes', CONVERTED_ITEMS.length);
+
+/** What is on each of them, by its id. */
+const VIEWS = new Map([
+  { whiteboard: DRAWN, items: SIGNED },
+  { whiteboard: EMPTY, items: [] },
+  { whiteboard: FLOW_DRAWN, items: FLOW_ITEMS },
+  { whiteboard: CONVERTED, items: CONVERTED_ITEMS },
+].map((view) => [view.whiteboard.id, view]));
 const ON_TILE = [DRAWN];
 
 // An agent writing on the drawn one for good: the real mark goes after a few seconds, and a shot may be later.
 const STORE: WhiteboardStore = {
   ...createWhiteboardStore({
     list: () => Promise.resolve(LIST),
-    read: (id) => Promise.resolve(id === DRAWN.id ? { whiteboard: DRAWN, items: SIGNED } : { whiteboard: EMPTY, items: [] }),
+    read: (id) => Promise.resolve(VIEWS.get(id)!),
     history: (id) => Promise.resolve(id === DRAWN.id ? CHANGES.toReversed() : []),
     onChanged: () => () => {},
   }),
@@ -98,14 +130,40 @@ const STORE: WhiteboardStore = {
 };
 
 const nothing = () => {};
+/** The board the frames are on, for the name of the huddle one is a tab of. */
+const BOARD = { agents: [CHAT], fedCrews: [], openAgent: nothing, openLink: nothing };
+/** The same, its huddle's name a long one. */
+const LONG_NAMED = { ...BOARD, agents: [{ ...CHAT, name: 'Checkout Implementer' }] };
 const WIDE = { width: 1000, height: 560 };
 const NARROW = { width: 480, height: 360 };
+const ONE_BLOCK = { width: 760, height: 520 };
 
 const Sheet = ({ of, size, testId, preview = false }: { of: Whiteboard; size: typeof WIDE; testId: string; preview?: boolean }) => (
   <div className="whiteboard-gallery-sheet" style={size} data-testid={testId}>
     <WhiteboardSheet id={of.id} agents={[CHAT]} onOpenAgent={nothing} onOpen={preview ? nothing : undefined} />
   </div>
 );
+
+/** One on the board, as the board draws it at `zoom`. */
+const Frame = ({ of, testId, marks = false, zoom = 1, size = WHITEBOARD_OBJECT_SIZE, board = BOARD }: { of: Whiteboard; testId: string; marks?: boolean; zoom?: number; size?: typeof WIDE; board?: typeof BOARD }) => (
+  <div style={{ width: size.width * zoom, height: size.height * zoom }} data-testid={testId}>
+    <ReactFlowProvider>
+      <ZoomedTo zoom={zoom} />
+      <div style={{ ...size, transform: `scale(${zoom})`, transformOrigin: 'top left' }}>
+        <QueueBoardContext value={board}>
+          <WhiteboardFrame id={of.id} look={frameLook(zoom)} drawn={frameLook(zoom) !== 'icon'} marks={marks} onOpen={nothing} />
+        </QueueBoardContext>
+      </div>
+    </ReactFlowProvider>
+  </div>
+);
+
+/** Tells what is beside it that the board is at `zoom`: there is no canvas here to. */
+function ZoomedTo({ zoom }: { zoom: number }) {
+  const store = useStoreApi();
+  useEffect(() => store.setState({ transform: [0, 0, zoom] }), [store, zoom]);
+  return null;
+}
 
 export function WhiteboardGallery() {
   return (
@@ -139,6 +197,19 @@ export function WhiteboardGallery() {
         <Sheet of={DRAWN} size={NARROW} testId="whiteboard-narrow" />
         <Sheet of={EMPTY} size={NARROW} testId="whiteboard-blank" />
         <Sheet of={DRAWN} size={NARROW} testId="whiteboard-preview" preview />
+        <Sheet of={FLOW_DRAWN} size={ONE_BLOCK} testId="whiteboard-one-block" />
+        <Sheet of={CONVERTED} size={NARROW} testId="whiteboard-converted" />
+        <Frame of={DRAWN} testId="whiteboard-frame-full" />
+        <Frame of={DRAWN} testId="whiteboard-frame-marks" marks />
+        <Frame of={EMPTY} testId="whiteboard-frame-empty" />
+        <Frame of={DRAWN} testId="whiteboard-frame-named" zoom={0.35} />
+        <Frame of={DRAWN} testId="whiteboard-frame-icon" zoom={0.15} />
+        <Frame of={DRAWN} testId="whiteboard-frame-slim" size={{ width: 360, height: 240 }} board={LONG_NAMED} />
+        <Frame of={DRAWN} testId="whiteboard-frame-least" size={WHITEBOARD_MIN_SIZE} board={LONG_NAMED} />
+        <div style={{ width: NARROW.width }} data-testid="whiteboard-left-behind">
+          <LeftBehindChoice list={[DRAWN]} drop={false} onDrop={nothing} />
+          <LeftBehindChoice list={LIST} drop onDrop={nothing} />
+        </div>
       </div>
     </WhiteboardStoreContext>
   );

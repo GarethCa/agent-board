@@ -7,6 +7,7 @@
  * that quiet.
  */
 
+import { isOver } from './board-layout.ts';
 import { waitsOnUser, type Agent, type AgentState } from './protocol.ts';
 
 /** Where the agent stands as a message is sent to it, as its sender's path reads it. */
@@ -113,5 +114,5 @@ export function sendTargetOf(to: Pick<Agent, 'name' | 'endedAt' | 'state' | 'per
         ? `${to.name} is waiting on the user's answer to its question or plan`
         : undefined;
   const busy = !SENDABLE_STATES.has(to.state) ? 'it is mid-turn' : to.messagesWaiting > 0 ? 'messages wait for its turn to end' : undefined;
-  return { name: to.name, ended: to.endedAt !== null, paused: to.state === 'hibernated', blocked, busy };
+  return { name: to.name, ended: isOver(to), paused: to.state === 'hibernated', blocked, busy };
 }

@@ -15,9 +15,9 @@ import {
   lostWork,
   recordWork,
   restoreWork,
-  throughSymlink,
 } from '../src/crew-worktree.ts';
-import { git, gitWritesBefore, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
+import { throughSymlink } from '../src/repos-inside.ts';
+import { git, gitWritesBefore, repoInside, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
 
 /** A repo on `main` with a committer of its own and three committed files beside the template's. */
 function crewRepo() {
@@ -355,6 +355,20 @@ describe('recorded work', () => {
     await expect(restoreWork(repo, tree, head)).rejects.toThrow(/sets filter\.evil\.(clean|smudge).*won't put the work back/);
     expect(readFileSync(join(repo, 'docs/outline.md'), 'utf8')).toBe('docs/outline.md\n');
     expect([existsSync(cleaned), existsSync(smudged)]).toEqual([false, false]);
+  });
+});
+
+describe('a repo inside a crew worktree', () => {
+  it('is listed among the changed files while it holds changes, and recorded, running no filter its config names', async () => {
+    const repo = crewRepo();
+    const { path, ran } = repoInside(repo);
+    expect(await changedFiles(repo)).toEqual([]);
+    write(repo, 'docs/outline.md', 'unsaved\n');
+    writeFileSync(join(path, 'lib.ts'), 'later\n');
+    expect(await changedFiles(repo)).toEqual(['docs/outline.md', 'vendor']);
+    // The record holds the files of this repo alone: that one stays at its commit.
+    expect(await filesBetween(repo, 'HEAD', await recordWork(repo))).toEqual(['docs/outline.md']);
+    expect(existsSync(ran)).toBe(false);
   });
 });
 

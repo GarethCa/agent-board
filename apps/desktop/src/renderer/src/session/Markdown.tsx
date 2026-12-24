@@ -1,24 +1,8 @@
 import { createContext, memo, useContext, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { createLowlight } from 'lowlight';
 import { toText } from 'hast-util-to-text';
-import type { Element, ElementContent, Root } from 'hast';
-import bash from 'highlight.js/lib/languages/bash';
-import css from 'highlight.js/lib/languages/css';
-import diff from 'highlight.js/lib/languages/diff';
-import go from 'highlight.js/lib/languages/go';
-import javascript from 'highlight.js/lib/languages/javascript';
-import json from 'highlight.js/lib/languages/json';
-import markdown from 'highlight.js/lib/languages/markdown';
-import python from 'highlight.js/lib/languages/python';
-import rust from 'highlight.js/lib/languages/rust';
-import shell from 'highlight.js/lib/languages/shell';
-import sql from 'highlight.js/lib/languages/sql';
-import swift from 'highlight.js/lib/languages/swift';
-import typescript from 'highlight.js/lib/languages/typescript';
-import xml from 'highlight.js/lib/languages/xml';
-import yaml from 'highlight.js/lib/languages/yaml';
+import type { Element, Root } from 'hast';
 import { isWebUrl } from '@agent-board/daemon/web-url';
 import { prefabDraftOfLink } from '@agent-board/daemon/protocol';
 import type { Nodes as MdastNodes, PhrasingContent, Root as MdastRoot } from 'mdast';
@@ -26,14 +10,9 @@ import { remarkFindings } from '../doc/remark-findings';
 import { FindingsTools } from '../doc/FindingsTools';
 import { ChatCode } from './ChatCode';
 import { ChatTable } from './ChatTable';
+import { highlighted } from './highlight';
 
-/**
- * The languages a code block is highlighted in: what agents mostly write here, bundled with the app (each grammar is a
- * few KB). A block in any other, or none, is plain. Each grammar brings its aliases (`ts`, `sh`, `html`, `yml`…).
- */
-const lowlight = createLowlight({ bash, css, diff, go, javascript, json, markdown, python, rust, shell, sql, swift, typescript, xml, yaml });
-
-/** Highlights each fenced code block whose language the app knows, as lowlight's `hljs-*` spans. */
+/** Highlights each fenced code block whose language the app knows, as `hljs-*` spans. */
 function rehypeHighlight() {
   return (tree: Root) => {
     const visit = (node: Root | Element) => {
@@ -41,7 +20,7 @@ function rehypeHighlight() {
         if (child.type !== 'element') continue;
         const code = child.tagName === 'pre' ? child.children.find((inner): inner is Element => inner.type === 'element' && inner.tagName === 'code') : undefined;
         const language = code && languageOf(code);
-        if (code && language !== undefined) code.children = lowlight.highlight(language, toText(code, { whitespace: 'pre' })).children as ElementContent[];
+        if (code && language !== undefined) code.children = highlighted(language, toText(code, { whitespace: 'pre' })) ?? code.children;
         else visit(child);
       }
     };
@@ -49,12 +28,11 @@ function rehypeHighlight() {
   };
 }
 
-/** A code element's `language-*` class, if lowlight has that language. */
+/** The language a code element's `language-*` class names. */
 function languageOf(code: Element): string | undefined {
   const classes = code.properties.className;
   const named = Array.isArray(classes) ? classes.find((name) => String(name).startsWith('language-')) : undefined;
-  const language = named === undefined ? undefined : String(named).slice('language-'.length);
-  return language !== undefined && lowlight.registered(language) ? language : undefined;
+  return named === undefined ? undefined : String(named).slice('language-'.length);
 }
 
 interface MarkdownProps {

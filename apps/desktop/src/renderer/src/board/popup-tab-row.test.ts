@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { afterClose, closedView, foldRow, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, loneShell, rowPaneTabs, rowDropPlacement, rowShellIndex, shellDragOf, soloRow, steppedTab, viewRow, withKeptOrder, rowBesideShelves, keptBeside } from './popup-tab-row';
+import { afterClose, closedView, foldRow, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, loneShell, rowCarriesPanes, rowPaneTabs, rowDigitTabs, rowDropPlacement, rowDragOf, rowShellIndex, soloRow, steppedTab, switchPressed, viewRow, withKeptOrder, rowBesideShelves, keptBeside, type RowTabKind } from './popup-tab-row';
 
-const tab = (key: string, kind: 'view' | 'agent' | 'shell' = 'agent') => ({ key, kind });
+const tab = (key: string, kind: RowTabKind = 'agent') => ({ key, kind });
 const keys = (tabs: readonly { key: string }[]) => tabs.map(({ key }) => key);
 
 describe('rowOrder', () => {
@@ -18,6 +18,11 @@ describe('rowOrder', () => {
     expect(keys(rowOrder(board, ['chat', 'board', 'zsh']))).toEqual(['chat', 'whiteboard:1', 'board', 'zsh']);
   });
 
+  it("puts a huddle's simulators after its agents and whiteboards, and before its shells", () => {
+    const phone = [tab('zsh', 'shell'), tab('simulator:1', 'simulator'), tab('whiteboard:1', 'view'), tab('chat'), tab('board', 'view'), tab('builder')];
+    expect(keys(rowOrder(phone, undefined))).toEqual(['board', 'chat', 'builder', 'whiteboard:1', 'simulator:1', 'zsh']);
+  });
+
   it('keeps the order the tabs were dragged into', () => {
     expect(keys(rowOrder(row, ['reviewer', 'board', 'zsh', 'chat', 'builder']))).toEqual(['reviewer', 'board', 'zsh', 'chat', 'builder']);
   });
@@ -32,18 +37,22 @@ describe('rowOrder', () => {
   });
 });
 
-describe('shellDragOf', () => {
+describe('rowDragOf', () => {
   const dragOf = (key: string) => `drag of ${key}`;
 
-  it('lets only the shells drag out of the row, the pop-up\'s too', () => {
-    const of = shellDragOf(['zsh'], dragOf)!;
+  it('lets only the shells and simulators drag out of the row, the pop-up\'s too', () => {
+    const of = rowDragOf(['zsh'], dragOf, (key) => (key === 'simulator:pro' ? 'the phone' : undefined));
+    expect(of('simulator:pro')).toBe('the phone');
+    expect(of('simulator:away')).toBeUndefined();
     expect(of('zsh')).toBe('drag of zsh');
     expect(of('builder')).toBeUndefined();
     expect(of('board')).toBeUndefined();
   });
 
-  it('lets nothing drag out of a row with nothing to drag', () => {
-    expect(shellDragOf(['zsh'], undefined)).toBeUndefined();
+  it('lets a simulator drag out while the body has nothing to drag', () => {
+    const of = rowDragOf(['zsh'], undefined, (key) => (key === 'simulator:pro' ? 'the phone' : undefined));
+    expect(of('zsh')).toBeUndefined();
+    expect(of('simulator:pro')).toBe('the phone');
   });
 });
 
@@ -99,6 +108,37 @@ describe('rowDropPlacement', () => {
       { id: 'right', surfaces: surfaces('own', 'shell:b') },
     ];
     expect(rowDropPlacement(split, [], 0, 'own')).toEqual({ pane: 'right' });
+  });
+
+  it('keeps the place among the shells while a simulator is split beside the chat, on either side', () => {
+    const chat = { id: 'chat', surfaces: surfaces('own', 'shell:a', 'shell:b') };
+    const phone = { id: 'phone', surfaces: surfaces('simulator:x') };
+    const places = [1, 2, 3].map((index) => ({ pane: 'chat', index }));
+    expect([0, 1, 2].map((index) => rowDropPlacement([chat, phone], ['shell:a', 'shell:b', 'simulator:x'], index, 'own'))).toEqual(places);
+    expect([0, 1, 2].map((index) => rowDropPlacement([phone, chat], ['simulator:x', 'shell:a', 'shell:b'], index, 'own'))).toEqual(places);
+  });
+
+  it("counts no simulator in the agent's own pane, as the row shows it apart from the shells", () => {
+    const pane = [{ id: 'main', surfaces: surfaces('own', 'shell:a', 'simulator:x', 'shell:b') }];
+    const row = ['shell:a', 'simulator:x', 'shell:b'];
+    expect([0, 1, 2].map((index) => rowDropPlacement(pane, row, index, 'own'))).toEqual([1, 3, 4].map((index) => ({ pane: 'main', index })));
+  });
+});
+
+describe('rowDigitTabs', () => {
+  const surface = (key: string) => ({ key, kind: key.split(':')[0]! });
+  const chat = { surfaces: ['own', 'shell:a'].map(surface) };
+  const phone = { surfaces: [surface('simulator:x')] };
+
+  it("counts every tab the row shows while a simulator is split beside the chat, whichever pane has the keyboard", () => {
+    for (const panes of [[chat, phone], [phone, chat]]) {
+      for (const focused of panes) expect(rowDigitTabs(panes, focused, 'own').map(({ key }) => key)).toEqual(['own', 'simulator:x', 'shell:a']);
+    }
+  });
+
+  it('counts the tabs of the pane with the keyboard where each has a strip of its own', () => {
+    const pr = { surfaces: ['pr:1', 'shell:b'].map(surface) };
+    expect(rowDigitTabs([chat, pr], pr, 'own')).toBe(pr.surfaces);
   });
 });
 
@@ -306,13 +346,26 @@ describe("the row's pane tabs", () => {
   const panes = ['shell:s1', 'pr:acme/app#4'];
 
   it("are the one pane's tabs, in its strip's order, while the body has one pane, whose strip the row is", () => {
-    expect(rowPaneTabs([panes])).toEqual(panes);
-    expect(rowPaneTabs([[...panes].reverse()])).toEqual(['pr:acme/app#4', 'shell:s1']);
+    expect(rowPaneTabs([panes], true)).toEqual(panes);
+    expect(rowPaneTabs([[...panes].reverse()], true)).toEqual(['pr:acme/app#4', 'shell:s1']);
   });
 
   it('are none while the body is split into panes, each with its own strip, so no tab shows twice', () => {
-    expect(rowPaneTabs([panes.slice(0, 1), panes.slice(1)])).toEqual([]);
-    expect(rowPaneTabs([panes, [], []])).toEqual([]);
+    expect(rowPaneTabs([panes.slice(0, 1), panes.slice(1)], false)).toEqual([]);
+    expect(rowPaneTabs([panes, [], []], false)).toEqual([]);
+  });
+
+  it('stay in the row, both panes\' in turn, while a lone simulator is split beside the chat', () => {
+    expect(rowCarriesPanes([['own', 'pr'], ['simulator']])).toBe(true);
+    expect(rowCarriesPanes([['simulator'], ['own']])).toBe(true);
+    expect(rowPaneTabs([panes, ['simulator:1']], true)).toEqual([...panes, 'simulator:1']);
+  });
+
+  it('are carried by one pane whatever it holds, and by no other split', () => {
+    expect(rowCarriesPanes([['own', 'simulator', 'pr']])).toBe(true);
+    expect(rowCarriesPanes([['own'], ['pr']])).toBe(false);
+    expect(rowCarriesPanes([['own'], ['simulator', 'pr']])).toBe(false);
+    expect(rowCarriesPanes([['own'], ['simulator'], ['pr']])).toBe(false);
   });
 });
 
@@ -323,5 +376,50 @@ describe("where the row's tabs are drawn", () => {
   it('above the whole body while it is split with another agent, whose tabs are both on, or stands in for one', () => {
     expect(rowBesideShelves(true, false)).toBe(false);
     expect(rowBesideShelves(false, true)).toBe(false);
+  });
+});
+
+describe("the header switch's pressed button", () => {
+  const review = 'review-page:a1:acme/app#4';
+  const pr = 'pr:acme/app#4';
+  const partOf = (key: string) => (key === review ? 'review' : key === pr ? 'pr' : undefined);
+  // The row's tab on, as the pop-up works it out: one of the pane tabs it carries, else the agent's own.
+  const pressed = (panes: readonly (readonly string[])[], showing: readonly string[], beside = false) => {
+    const carried = rowCarriesPanes(panes.map((keys) => keys.map((key) => key.split(':')[0]!)));
+    const active = rowPaneTabs(panes, carried).find((key) => key === showing[0] && key !== 'own') ?? 'a1';
+    return switchPressed({ active, showing: panes.length > 1 ? showing : undefined, beside, partOf });
+  };
+
+  it('is the one of the tab showing, with one pane, and the view kept under any other tab', () => {
+    const one = [['own', review, pr, 'shell:s1']];
+    expect(['own', review, pr, 'shell:s1'].map((key) => pressed(one, [key]))).toEqual(['own', 'review', 'pr', 'own']);
+  });
+
+  it('is the one of the pane last used, split', () => {
+    const split = [['own', review], [pr]];
+    expect(pressed(split, [review, pr])).toBe('review');
+    expect(pressed(split, [pr, review])).toBe('pr');
+    expect(pressed(split, ['own', pr])).toBe('own');
+    expect(pressed(split, [pr, 'own'])).toBe('pr');
+  });
+
+  it('is what another pane shows while the one last used shows a tab the switch has no button for', () => {
+    expect(pressed([['own', review], ['shell:s1']], ['shell:s1', 'own'])).toBe('own');
+    expect(pressed([['own', review], ['shell:s1']], ['shell:s1', review])).toBe('review');
+    expect(pressed([['own'], [pr], ['shell:s1']], ['shell:s1', 'own', pr])).toBe('own');
+  });
+
+  it('is none while no pane shows what it has a button for, or it cannot tell which of two', () => {
+    expect(pressed([['own', 'shell:s1'], ['shell:s2']], ['shell:s1', 'shell:s2'])).toBeUndefined();
+    expect(pressed([['own', review], [pr], ['shell:s1']], ['shell:s1', review, pr])).toBeUndefined();
+  });
+
+  it('is the view kept while another agent, beside this one, shows it', () => {
+    expect(pressed([['own', 'shell:s1'], ['shell:s2']], ['shell:s1', 'shell:s2'], true)).toBe('own');
+  });
+
+  it("follows the chat's pane while a phone is split beside it, in the row's one strip", () => {
+    expect(pressed([['own', review], ['simulator:1']], ['simulator:1', review])).toBe('review');
+    expect(pressed([['own', review], ['simulator:1']], ['simulator:1', 'own'])).toBe('own');
   });
 });

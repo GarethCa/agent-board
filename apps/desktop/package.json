@@ -1,6 +1,6 @@
 {
   "name": "@agent-board/desktop",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "private": true,
   "description": "An infinite board for your Claude Code and Codex sessions",
   "homepage": "https://github.com/GarethCa/agent-board#readme",
@@ -33,6 +33,7 @@
     "electron": "^44.9.1",
     "electron-builder": "^26.15.3",
     "electron-vite": "^5.0.0",
+    "mermaid": "12.4.1",
     "postcss": "8.5.29",
     "sharp": "0.35.5",
     "vite": "^7.3.7"

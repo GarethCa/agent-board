@@ -8,7 +8,9 @@ import { useSwitchHuddleView, useHuddleView, viewRows } from './huddle-parts';
 import type { HuddleView } from './huddle-view';
 import { useMenuBarSection } from '../keys/menu-bar-bridge';
 import { agentMenuEntries } from './agent-menu';
+import { huddleRounds } from './huddle';
 import { HuddleWatchesPopover } from './HuddleWatches';
+import { useSimulators } from './items/use-simulators';
 
 /**
  * An agent tile's ⋯ menu, wired to the tile's actions: a huddle's chat's (`huddleChatMenu`), with the Watches sheet its
@@ -24,7 +26,8 @@ export function useHuddleChatMenu(
   name: string,
   { watchesAt, ownHeading }: { watchesAt?: RefObject<HTMLElement | null>; ownHeading?: string | undefined } = {},
 ): { entries: ModelEntry[]; watches: ReactNode; pickedWatches(): boolean } {
-  const { openHuddleBoard, openPullRequest, setHuddleChat, setNewAgentsOn, closeHuddle } = useContext(TileActionsContext);
+  const { openHuddleBoard, openPullRequest, openSimulator, setHuddleChat, setNewAgentsOn, closeHuddle } = useContext(TileActionsContext);
+  const simulators = useSimulators();
   const [watching, setWatching] = useState(false);
   const picked = useRef(false);
   const entries = agentMenuEntries({
@@ -35,6 +38,7 @@ export function useHuddleChatMenu(
       views,
       own,
       ownHeading,
+      simulators,
       actions: {
         openBoard: () => openHuddleBoard(chat.sessionId),
         openWatches: () => {
@@ -42,13 +46,14 @@ export function useHuddleChatMenu(
           setWatching(true);
         },
         openPullRequest,
+        addSimulator: (device) => openSimulator(chat, device),
         setChatKind: (kind) => setHuddleChat(chat.sessionId, kind),
         setNewAgentsOn: (on) => setNewAgentsOn(chat.sessionId, on),
         closeHuddle: () => closeHuddle(chat.sessionId),
       },
     },
   });
-  const watches = helpers === undefined ? null : <HuddleWatchesPopover chat={chat} name={name} open={watching} onOpenChange={setWatching} at={watchesAt} />;
+  const watches = helpers === undefined ? null : <HuddleWatchesPopover chat={chat} rounds={huddleRounds([chat, ...helpers])} name={name} open={watching} onOpenChange={setWatching} at={watchesAt} />;
   const pickedWatches = () => {
     const was = picked.current;
     picked.current = false;

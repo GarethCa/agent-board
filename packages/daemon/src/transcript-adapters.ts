@@ -1,6 +1,7 @@
 import { isObject } from './json.ts';
-import type { ChatEntry, Harness } from './protocol.ts';
+import type { ChatEntry, Harness, ShellEnd } from './protocol.ts';
 import { onlyPasted, readSender } from './sender-marker.ts';
+import type { ShellOutputFile } from './shell-output.ts';
 
 /**
  * Versioned adapters from each harness's transcript to chat entries (ADR-0004). Both formats are internal to
@@ -36,6 +37,8 @@ export interface TranscriptParser {
   readonly newerVersion: string | undefined;
   /** The line the chat shows above a transcript from a newer major version: some messages may be missing. */
   readonly notice: string | undefined;
+  /** Where each shell a call left running writes its output, by the call's id, as Claude's result says: not checked. */
+  readonly shellOutputs: ReadonlyMap<string, ShellOutputFile>;
 }
 
 export interface TranscriptParserOptions {
@@ -62,6 +65,21 @@ const CLAUDE_HIDDEN_USER_TEXT = /^<(command-name|command-message|command-args|lo
 
 /** A background task's report, which Claude gives the model as a prompt of its own. */
 const CLAUDE_TASK_NOTIFICATION = /^<task-notification>/;
+
+/** How each status of a background task's report says its shell ended. */
+const CLAUDE_SHELL_OUTCOMES = new Map<string, ShellEnd['outcome']>([
+  ['completed', 'finished'],
+  ['failed', 'failed'],
+  ['killed', 'stopped'],
+  // By a restart: the shell didn't outlive the session it ran in.
+  ['stopped', 'stopped'],
+]);
+
+/**
+ * The exit code a report's summary ends with, after the command's own name. Claude may say what it means: `(exit code 1:
+ * No matches found)`.
+ */
+const CLAUDE_EXIT_CODE = /(?:completed \(exit code (\d+)(?:: [^"()\n]*)?\)|failed with exit code (\d+))$/;
 
 /** Claude's interrupt, `for tool use` when the user turned down or stopped the call just before it. */
 export const CLAUDE_INTERRUPTED = /^\[Request interrupted by user( for tool use)?[^\]]*\]$/;
@@ -121,8 +139,10 @@ export function createTranscriptParser(harness: Harness, options: TranscriptPars
   const ofConversation = harness === 'claude' ? claudeOfConversation : () => true;
   /** Whether a line it read counts toward a newer major's window: one the chat is made of, not bookkeeping. */
   const ofWindow = harness === 'claude' ? claudeOfConversation : (entry: Json) => entry.type === 'response_item';
-  const adapter = harness === 'claude' ? claudeAdapter(checkVersion, options.subagent === true) : codexAdapter(checkVersion);
+  const shellOutputs = new Map<string, ShellOutputFile>();
+  const adapter = harness === 'claude' ? claudeAdapter(checkVersion, options.subagent === true, shellOutputs) : codexAdapter(checkVersion);
   return {
+    shellOutputs,
     push(line) {
       if (failed !== undefined || line.trim() === '') return [];
       let entry: unknown;
@@ -183,12 +203,13 @@ function claudeOfConversation(entry: Json): boolean {
   return entry.type === 'user' || entry.type === 'assistant' || entry.type === 'system';
 }
 
-function claudeAdapter(checkVersion: VersionCheck, subagent: boolean): (entry: Json) => LineResult {
+function claudeAdapter(checkVersion: VersionCheck, subagent: boolean, outputs: Map<string, ShellOutputFile>): (entry: Json) => LineResult {
+  const shells = claudeShells(outputs);
   return (entry) => {
     if (typeof entry.type !== 'string') return { unsupported: UNRECOGNISED };
     const refused = typeof entry.version === 'string' ? checkVersion(entry.version) : undefined;
     if (refused !== undefined) return { unsupported: refused };
-    if (entry.type === 'attachment') return entry.isSidechain === true && !subagent ? [] : claudeQueued(entry.attachment);
+    if (entry.type === 'attachment') return entry.isSidechain === true && !subagent ? [] : claudeQueued(entry.attachment, shells);
     if (entry.type === 'system') return entry.isSidechain === true && !subagent ? [] : claudeSystem(entry);
     if (entry.type !== 'user' && entry.type !== 'assistant') return [];
     if (typeof entry.version !== 'string') return { unsupported: 'a message entry has no Claude Code version' };
@@ -196,7 +217,7 @@ function claudeAdapter(checkVersion: VersionCheck, subagent: boolean): (entry: J
     if (entry.isSidechain === true && !subagent) return [];
     const { content } = entry.message;
     if (entry.type === 'assistant') return claudeAssistant(content);
-    return entry.isMeta === true || entry.isCompactSummary === true ? [] : claudeUser(entry, content);
+    return entry.isMeta === true || entry.isCompactSummary === true ? [] : claudeUser(entry, content, shells);
   };
 }
 
@@ -207,21 +228,75 @@ function claudeSystem(entry: Json): ChatEntry[] {
   return [];
 }
 
-function claudeUser(entry: Json, content: unknown): ChatEntry[] {
-  if (typeof content === 'string') return userText(content);
+/** The shells the conversation's calls left running, by Claude's id for each, and which a report has told the end of. */
+interface ClaudeShells {
+  /** A call's result says it left a shell running, and `outputPath`, when it says so, where that writes its output. */
+  left(taskId: string, toolUseId: string, outputPath: string | undefined): void;
+  /** The entries of a background task's report: one for each shell it says ended, else one that says nothing of any. */
+  reported(text: string): ChatEntry[];
+}
+
+/**
+ * Claude reports on subagents and monitors with the same tag, so a report says how a shell ended only when its call left
+ * one running. After a restart one report can list several, by their tasks alone. The same report can come twice (queued,
+ * then taken): the first for a call says it.
+ */
+function claudeShells(outputs: Map<string, ShellOutputFile>): ClaudeShells {
+  const calls = new Map<string, string>();
+  const ended = new Set<string>();
+  return {
+    left(taskId, toolUseId, outputPath) {
+      calls.set(taskId, toolUseId);
+      if (outputPath !== undefined) outputs.set(toolUseId, { taskId, path: outputPath });
+    },
+    reported(text) {
+      // What comes after the summary is a task's own words (a subagent's result, a monitor's event), tags and all.
+      const at = text.indexOf('<summary>');
+      const head = at < 0 ? text : text.slice(0, at);
+      const outcome = CLAUDE_SHELL_OUTCOMES.get(/<status>([^<]*)<\/status>/.exec(head)?.[1] ?? '');
+      const tasks = [...head.matchAll(/<task-id>([^<]*)<\/task-id>/g)].map((match) => match[1]!);
+      const toolUseIds = tasks.flatMap((taskId) => calls.get(taskId) ?? []).filter((id) => !ended.has(id));
+      if (outcome === undefined || toolUseIds.length === 0) return [{ kind: 'notified' }];
+      const summary = at < 0 ? '' : text.slice(at + '<summary>'.length).split('</summary>', 1)[0]!.trim();
+      const [, completed, failed] = CLAUDE_EXIT_CODE.exec(summary) ?? [];
+      const exitCode = completed ?? failed;
+      return toolUseIds.map((toolUseId) => {
+        ended.add(toolUseId);
+        return { kind: 'notified', shell: { toolUseId, outcome, ...(exitCode === undefined ? {} : { exitCode: Number(exitCode) }) } };
+      });
+    },
+  };
+}
+
+/** Where a call's result says the shell it left running writes its output: in a field, or before 2.1.334 only in its text. */
+function claudeOutputPath(result: Json, text: string, taskId: string): string | undefined {
+  if (typeof result.backgroundOutputPath === 'string') return result.backgroundOutputPath;
+  const [, after] = text.split('Output is being written to: ', 2);
+  // A sentence follows it, and a folder's name can have a space or a full stop: it ends with the task's own file.
+  const file = `/${taskId}.output`;
+  const end = after?.indexOf(file) ?? -1;
+  return end < 0 ? undefined : after!.slice(0, end + file.length);
+}
+
+function claudeUser(entry: Json, content: unknown, shells: ClaudeShells): ChatEntry[] {
+  if (typeof content === 'string') return userText(content, shells);
   if (!Array.isArray(content)) return [];
   return content.flatMap((block): ChatEntry[] => {
     if (!isObject(block)) return [];
-    if (block.type === 'text' && typeof block.text === 'string') return userText(block.text);
+    if (block.type === 'text' && typeof block.text === 'string') return userText(block.text, shells);
     if (block.type !== 'tool_result' || typeof block.tool_use_id !== 'string') return [];
-    const agentId = isObject(entry.toolUseResult) && typeof entry.toolUseResult.agentId === 'string' ? entry.toolUseResult.agentId : undefined;
+    const result = isObject(entry.toolUseResult) ? entry.toolUseResult : {};
+    const { agentId, backgroundTaskId: taskId } = result;
+    const text = blockText(block.content);
+    if (typeof taskId === 'string') shells.left(taskId, block.tool_use_id, claudeOutputPath(result, text, taskId));
     return [
       {
         kind: 'tool-result',
         id: block.tool_use_id,
-        output: clip(blockText(block.content)),
+        output: clip(text),
         isError: block.is_error === true,
-        ...(agentId === undefined ? {} : { agentId }),
+        ...(typeof agentId === 'string' ? { agentId } : {}),
+        ...(typeof taskId === 'string' ? { background: { taskId } } : {}),
       },
     ];
   });
@@ -233,10 +308,11 @@ function claudeUser(entry: Json, content: unknown): ChatEntry[] {
  * subagent's report (`isMeta`) is Claude's bookkeeping, as a `user` entry marked so is, and a background task's
  * notification (`task-notification`) is `notified`, as its text is. Any other attachment is bookkeeping.
  */
-function claudeQueued(attachment: unknown): ChatEntry[] {
+function claudeQueued(attachment: unknown, shells: ClaudeShells): ChatEntry[] {
   if (!isObject(attachment) || attachment.type !== 'queued_command' || attachment.isMeta === true) return [];
-  if ((attachment.commandMode ?? 'prompt') !== 'prompt' || typeof attachment.prompt !== 'string') return [];
-  return userText(attachment.prompt);
+  if (typeof attachment.prompt !== 'string') return [];
+  if (attachment.commandMode === 'task-notification') return shells.reported(attachment.prompt);
+  return (attachment.commandMode ?? 'prompt') === 'prompt' ? userText(attachment.prompt, shells) : [];
 }
 
 /**
@@ -244,10 +320,10 @@ function claudeQueued(attachment: unknown): ChatEntry[] {
  * A message that is nothing but one block of pasted text, as Claude wraps a long one, is that text: blocks with the user's
  * words beside them are the chat's to fold.
  */
-function userText(text: string): ChatEntry[] {
+function userText(text: string, shells: ClaudeShells): ChatEntry[] {
   const interrupted = CLAUDE_INTERRUPTED.exec(text.trim());
   if (interrupted) return [{ kind: 'notice', text: 'Interrupted', ...(interrupted[1] === undefined ? {} : { forToolUse: true as const }) }];
-  if (CLAUDE_TASK_NOTIFICATION.test(text.trimStart())) return [{ kind: 'notified' }];
+  if (CLAUDE_TASK_NOTIFICATION.test(text.trimStart())) return shells.reported(text);
   if (CLAUDE_HIDDEN_USER_TEXT.test(text.trimStart()) || text.trim() === '') return [];
   return [{ kind: 'user', text: onlyPasted(text) ?? text }];
 }

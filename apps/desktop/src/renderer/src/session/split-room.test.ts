@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dividerStops, MIN_PANE_COLS, MIN_PANE_ROWS, nextStop, noRoomToSplit, restingRatio, snapRatio } from './split-room';
+import { besideEdge, dividerStops, MIN_PANE_COLS, MIN_PANE_ROWS, nextStop, noRoomToSplit, restingRatio, snapRatio } from './split-room';
 
 // At 13px a cell is about 7.8 × 15.6 px, so a pane of 20 × 5 cells is about 156 × 78.
 describe('whether a pane has room to split', () => {
@@ -94,5 +94,21 @@ describe('a dragged divider snapping to 120 columns', () => {
 
   it('leaves a divider be where 120 columns is no stop', () => {
     expect(snapRatio(0.4, { ...sides, width: 1440 })).toBe(0.4);
+  });
+});
+
+// At 13px, 40 columns are 312 px.
+describe('where a tab opened beside another goes', () => {
+  it('is to its right with room for both, and below it in a narrow window', () => {
+    expect(besideEdge(900, 13)).toBe('right');
+    expect(besideEdge(600, 13)).toBe('bottom');
+  });
+
+  it('is to its right for a simulator however narrow the window', () => {
+    expect(besideEdge(560, 13, true)).toBe('right');
+  });
+
+  it('stacks sooner with a bigger font', () => {
+    expect(besideEdge(900, 24)).toBe('bottom');
   });
 });

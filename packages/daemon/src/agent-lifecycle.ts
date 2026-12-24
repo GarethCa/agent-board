@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { CODEX_BYPASS_FLAG, launchRole, reviewFile, type LaunchSpec } from './agent-spawns.ts';
+import { CODEX_BYPASS_FLAG, launchRole, type LaunchSpec } from './agent-spawns.ts';
 import type { AgentHost, AgentHostOptions, AgentRow, BranchReviewRow, ZoneRow } from './agent-types.ts';
 import { hasClaudeTranscript } from './claude-transcript.ts';
 import { guardCodexConfig, type CodexConfigGuard } from './codex-config-guard.ts';
@@ -12,7 +12,9 @@ import type { createHookStates } from './hook-states.ts';
 import { invalidParams } from './params.ts';
 import type { PermissionHolds } from './permissions.ts';
 import { AGENT_ERROR, INTERRUPTIBLE_STATES, type Agent, type Harness, type SessionState, type TerminalSize } from './protocol.ts';
+import { laterStartRefusal } from './project-config.ts';
 import { readTranscriptTailSync, turnInterruptedInTranscript } from './quiet-turns.ts';
+import { leftReview } from './review-files.ts';
 import { RpcMethodError } from './rpc.ts';
 import type { RunStart } from './schedules.ts';
 import type { SessionHost } from './sessions.ts';
@@ -20,7 +22,8 @@ import { RESET_MODES } from './shells.ts';
 import type { SubagentStore } from './subagents.ts';
 import type { TranscriptReader } from './transcripts.ts';
 import { heldLaunchSettings, removeLaunchSettingsFile } from './launch-settings.ts';
-import { removeWorktree, unsavedWork } from './worktrees.ts';
+import { cleanedUpOf, copyBoardFiles, processesIn, whyLeft, type CleanedUpRecord } from './worktree-cleanup.ts';
+import { checkLeftover, checkRemovalPath, isRegistered, moveAside, moveWorktree, removalPath, removeLeftover, removeWorktree, repairWorktree, unsavedWork, WorktreeRefused } from './worktrees.ts';
 
 /** The tile's notice for an agent that had turns, relaunched without the conversation to carry on; cleared once a turn begins. */
 export const NO_CONVERSATION_NOTICE = 'No earlier conversation: started fresh';
@@ -96,8 +99,10 @@ interface AgentLifecycleOptions
     | 'ensureHookShim'
     | 'env'
     | 'onRemoving'
+    | 'onTurnGone'
     | 'endTabs'
     | 'beforeWorktreeRemoved'
+    | 'worktreesDir'
     | 'isRunningSomething'
     | 'broadcast'
     | 'log'
@@ -126,7 +131,10 @@ interface AgentLifecycleOptions
   permissions: Pick<PermissionHolds, 'drop'>;
   transcripts: Pick<TranscriptReader, 'forget'>;
   /** The agent's hook states: what a relaunch and a delete forget of them. */
-  hookStates: Pick<ReturnType<typeof createHookStates>, 'relaunched' | 'deleted'>;
+  hookStates: Pick<ReturnType<typeof createHookStates>, 'deleted'> & {
+    /** The agent was launched again, `prompted` with a first message of its own. */
+    relaunched(sessionId: string, prompted: boolean): void;
+  };
   /** The hand-offs still landing: what a delete forgets of them. */
   deliveries: Pick<ReturnType<typeof createDeliveries>, 'forget'>;
 }
@@ -138,7 +146,7 @@ interface AgentLifecycleOptions
  */
 export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   AgentHost,
-  'isDeleting' | 'delete' | 'stop' | 'resume' | 'fallbackShellCount' | 'fallbackOwner' | 'onShellChanged'
+  'isDeleting' | 'cleanUp' | 'cleanedWorktrees' | 'leftOf' | 'delete' | 'stop' | 'resume' | 'fallbackShellCount' | 'fallbackOwner' | 'onShellChanged'
 > & {
   /**
    * Ends the live agent's session as `stop` does, marked paused (`hibernated`) by `by` (null for the user), so its
@@ -162,6 +170,8 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   isWaking(sessionId: string): boolean;
   /** Why the agent's harness can't be launched in its worktree now (it is gone, or its harness isn't found), if so. */
   launchRefusal(sessionId: string): string | undefined;
+  /** Whether the agent has ended and won't be started again for its checkout's project config (`laterStartRefusal`): only a new one can review. */
+  refusedForConfig(sessionId: string): boolean;
   /**
    * After a launch: watches a bypassed Codex agent's worktree for project config, and starts a Codex agent afresh if
    * `codex resume` can't carry on `codexSessionId`.
@@ -196,7 +206,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
 } {
   const { db, sessions, getRow, get, requireAgent, repoZone, announce, subagents, permissions, transcripts, hookStates, deliveries } =
     options;
-  const selectReviewBy = db.prepare('SELECT * FROM branch_reviews WHERE session_id = ?');
+  const selectReviewBy = db.prepare('SELECT * FROM branch_reviews WHERE session_id = ? ORDER BY id DESC LIMIT 1');
   const keepBranchReview = db.prepare('UPDATE branch_reviews SET review_path = ?, session_id = NULL WHERE id = ?');
   const updateNotice = db.prepare('UPDATE agents SET notice = ? WHERE session_id = ?');
   const updateCutOff = db.prepare('UPDATE agents SET turn_cut_off = ?, turn_cut_off_asking = ? WHERE session_id = ?');
@@ -213,7 +223,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   const updateBypass = db.prepare('UPDATE agents SET codex_bypass_hook_trust = ? WHERE session_id = ?');
   // One statement for all three, so whatever wakes or closes a paused agent also forgets the fold that paused it.
   const updateHibernated = db.prepare('UPDATE agents SET hibernated_at = ?, hibernated_by = ?, hibernated_fold = ? WHERE session_id = ?');
-  const clearBoardPause = db.prepare('UPDATE agents SET board_pause = NULL WHERE session_id = ? AND hibernated_at IS NOT NULL');
+  const clearBoardPause = db.prepare('UPDATE agents SET board_pause = NULL WHERE session_id = ?1 AND (hibernated_at IS NOT NULL OR ?2 = 1)');
   /** Live Codex agents running with the bypass flag, watched for project config appearing. */
   const guards = new Map<string, CodexConfigGuard>();
   const remove = db.prepare('DELETE FROM agents WHERE session_id = ?');
@@ -233,6 +243,10 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   const waking = new Set<string>();
   /** Agents being deleted, whose pane drops into no shell. */
   const deleting = new Set<string>();
+  /** The agents whose worktrees are being cleaned up, each until its clean-up has settled: none is started meanwhile. */
+  const cleaning = new Map<string, Promise<unknown>>();
+  const updateCleanedUp = db.prepare('UPDATE agents SET cleaned_up = ? WHERE session_id = ?');
+  const selectCleanedUp = db.prepare('SELECT session_id, cleaned_up FROM agents WHERE cleaned_up IS NOT NULL');
   let closed = false;
   const isRunningSomething = options.isRunningSomething ?? defaultIsRunningSomething;
 
@@ -259,9 +273,17 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
 
   /** Why the agent's harness can't be launched in its worktree, if so (before anything is launched). */
   const launchRefusal = (row: AgentRow): string | undefined => {
+    if (cleaning.has(row.session_id)) return 'its worktree is being cleaned up';
+    // Even if the folder is back: whatever is there now is not the agent's.
+    if (row.cleaned_up !== null) return 'its worktree was cleaned up once its pull request merged';
     if (!existsSync(row.cwd)) return 'its worktree is gone';
-    if (options.harnessPaths.path(row.harness) === undefined) return options.harnessPaths.notFound(row.harness);
-    return undefined;
+    if (options.harnessPaths.path(row.harness) === undefined) {
+      // Looked for again in the background, so the next try finds a harness installed since.
+      void options.harnessPaths.refresh(row.harness);
+      return options.harnessPaths.notFound(row.harness);
+    }
+    // Every later start of a reviewer comes through here, so its checkout never brings it the branch's settings.
+    return laterStartRefusal(row);
   };
 
   /**
@@ -329,11 +351,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   ): RunStart => {
     const sessionId = row.session_id;
     const refusal = launchRefusal(row);
-    if (refusal !== undefined) {
-      // Looked for again in the background, so the next try finds a harness installed since.
-      if (existsSync(row.cwd)) void options.harnessPaths.refresh(row.harness);
-      return { started: false, reason: refusal };
-    }
+    if (refusal !== undefined) return { started: false, reason: refusal };
     void endFallbackShell(sessionId, `relaunch ${why}`);
     if (row.harness === 'codex') {
       try {
@@ -386,9 +404,11 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
       return { started: false, reason: `it could not be relaunched: ${(error as Error).message}` };
     }
     subagents.set(sessionId, []);
-    hookStates.relaunched(sessionId);
-    // Whatever started it, it is awake now: woken, it is no longer one its board's pause paused, and stays awake.
-    clearBoardPause.run(sessionId);
+    hookStates.relaunched(sessionId, task !== undefined);
+    // Whatever started it, it is awake now: woken, it is no longer one its board's pause paused, and stays awake. So is
+    // one a restart stopped, unless the daemon's start brings it back (`quiet`): its board's pause still wants that one.
+    // `row` is from before the launch, which clears `stopped_by_restart`.
+    clearBoardPause.run(sessionId, !quiet && row.stopped_by_restart === 1 ? 1 : 0);
     updateHibernated.run(null, null, null, sessionId);
     // A resume after a restart is normal and says nothing. Only a conversation really lost says so: an agent that never
     // had a turn has nothing to lose.
@@ -402,7 +422,10 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
     );
     // A cut-off turn is kept until a turn begins (`agents.ts`'s `save`), so a restart before the line is typed tells it
     // again; one started on a new conversation, or afresh on its task, has none to carry on.
-    if (noConversation || fresh) updateCutOff.run(0, 0, sessionId);
+    if (noConversation || fresh) {
+      updateCutOff.run(0, 0, sessionId);
+      if (row.turn_cut_off === 1) options.onTurnGone?.(sessionId);
+    }
     options.setState(sessionId, 'idle');
     options.unsee(sessionId);
     watchLaunched(sessionId, row.harness, row.cwd, row.worktree, bypassed, codexSessionId);
@@ -456,7 +479,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
       if (closed || deleting.has(sessionId) || row === undefined || row.ended_at === null || row.review_of !== null || fallbackShells.has(sessionId)) return;
       // A paused agent's pane keeps its last screen: a shell there would hold what pausing freed.
       if (row.hibernated_at !== null) return;
-      if (!existsSync(row.cwd)) return;
+      if (row.cleaned_up !== null || !existsSync(row.cwd)) return;
       const saved = sessions.savedScreen(sessionId);
       const size = saved === undefined ? RELAUNCH_SIZE : { cols: saved.cols, rows: saved.rows };
       const restore = saved === undefined ? '' : `${saved.data}${RESET_MODES}\r\n`;
@@ -481,6 +504,165 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
     sessions.forget(shellId);
   };
 
+  /** The clean-up itself (`cleanUp`), while `cleaning` holds the agent. */
+  const removeMerged = async (sessionId: string, { keptIn, recheck }: Parameters<AgentHost['cleanUp']>[1]): Promise<string | undefined> => {
+    const busy = (): string | undefined => {
+      const row = getRow(sessionId);
+      if (closed) return 'the daemon is closing';
+      if (row === undefined || deleting.has(sessionId)) return 'it is being deleted';
+      if (row.ended_at === null || waking.has(sessionId)) return 'its agent has been started again';
+      return undefined;
+    };
+    const first = busy();
+    if (first !== undefined) return first;
+    await endFallbackShell(sessionId, 'worktree clean-up');
+    const why = (await recheck()) ?? busy();
+    if (why !== undefined) return why;
+    const agent = requireAgent(sessionId);
+    const record: CleanedUpRecord = {
+      at: new Date().toISOString(),
+      worktree: realpathSync(agent.worktree),
+      keptIn,
+      pullRequests: agent.pullRequests,
+      pushedPullRequests: agent.pushedPullRequests,
+      recordedPullRequests: agent.recordedPullRequests,
+      movedTo: removalPath(options.worktreesDir, agent.repoRoot, sessionId),
+    };
+    // A copy that fails throws, and the worktree stays.
+    copyBoardFiles(agent.worktree, keptIn);
+    options.beforeWorktreeRemoved?.(sessionId, agent.worktree, true);
+    // Moved aside whole, and recorded, before any of it is deleted, which can take minutes: whatever stops that, the
+    // agent's folder is gone and its tile says so.
+    updateCleanedUp.run(JSON.stringify({ ...record, moving: true }), sessionId);
+    const keptAfterAll = () => {
+      if (closed) return;
+      updateCleanedUp.run(null, sessionId);
+      rmSync(keptIn, { recursive: true, force: true });
+    };
+    const recordStuck = (stuck: string, whole?: true) => {
+      options.log(`cleaned up the worktree ${agent.worktree} of ${sessionId}, but some of it is left in ${record.movedTo}: ${stuck}`);
+      if (closed) return;
+      updateCleanedUp.run(JSON.stringify({ ...record, stuck, ...(whole && { whole }) }), sessionId);
+      announce(sessionId);
+    };
+    /** Whether the folder is back where it was; else what is in it is listed as left, with `why`. */
+    const putBack = async (why: string): Promise<boolean> => {
+      try {
+        await moveWorktree(agent.repoRoot, record.movedTo, agent.worktree);
+      } catch (error) {
+        recordStuck(`${why}; ${(error as Error).message}`, true);
+        return false;
+      }
+      keptAfterAll();
+      return true;
+    };
+    try {
+      await moveAside(options.worktreesDir, agent.repoRoot, agent.worktree, record.movedTo);
+    } catch (error) {
+      // Git moves the folder, then notes where it is: failing at the second, it has moved all the same.
+      if (!existsSync(agent.worktree) && existsSync(record.movedTo)) {
+        await repairWorktree(agent.repoRoot, record.movedTo).catch((failed: Error) => options.log(failed.message));
+        await putBack((error as Error).message);
+      } else keptAfterAll();
+      throw error;
+    }
+    // Once more where nothing new can find it: what started in the folder since the last look has moved with it.
+    const since = await recheck(record.movedTo);
+    if (since !== undefined) {
+      await putBack(since);
+      return since;
+    }
+    if (closed) return 'the daemon is closing';
+    try {
+      // Again, for a handover or a review written since the first copy.
+      copyBoardFiles(record.movedTo, keptIn);
+    } catch (error) {
+      await putBack((error as Error).message);
+      throw error;
+    }
+    updateCleanedUp.run(JSON.stringify(record), sessionId);
+    try {
+      // Not forced: git refuses anything changed since the look above. The branch stays, in case it is wanted.
+      await removeWorktree(agent.repoRoot, record.movedTo, agent.ownedBranch, true, { force: false });
+    } catch (error) {
+      if (error instanceof WorktreeRefused) {
+        // Nothing is deleted: the next start looks at it again, and lists it with why.
+        if (closed) return 'the daemon is closing';
+        // Recorded as on the move again, so a daemon stopped as it goes back finds it at its old path.
+        updateCleanedUp.run(JSON.stringify({ ...record, moving: true }), sessionId);
+        if (await putBack(error.message)) throw error;
+      } else recordStuck((error as Error).message);
+      return undefined;
+    }
+    options.log(`cleaned up the worktree ${agent.worktree} of ${sessionId}: its pull request has merged`);
+    if (!closed) announce(sessionId);
+    return undefined;
+  };
+
+  /** What a clean-up left of the agent's worktree on disk, and why deleting it would lose something, if it would. */
+  const leftOf = async (sessionId: string): Promise<{ path: string; why?: string } | undefined> => {
+    // Never while it is being removed: the look puts files back.
+    await cleaning.get(sessionId)?.catch(() => {});
+    const record = cleanedUpOf(getRow(sessionId)?.cleaned_up ?? null);
+    if (record === undefined || !existsSync(record.movedTo)) return undefined;
+    const path = record.movedTo;
+    if (record.whole || record.moving) return { path, why: `its worktree is in ${path}, as ${whyLeft({ ...record, whole: true })}` };
+    try {
+      await checkLeftover(options.worktreesDir, requireAgent(sessionId).repoRoot, path);
+      return { path };
+    } catch (error) {
+      return { path, why: `some of its worktree is left in ${path}: ${(error as Error).message}` };
+    }
+  };
+
+  /** Deletes what a clean-up left at `left`, whatever is in it: `leftOf` has been asked, or the user said to. */
+  const removeLeft = async (repoRoot: string, left: string, branch: string): Promise<void> => {
+    checkRemovalPath(options.worktreesDir, left);
+    if (existsSync(join(left, '.git')) && (await isRegistered(repoRoot, left))) await removeWorktree(repoRoot, left, branch, true);
+    else await removeLeftover(options.worktreesDir, repoRoot, left);
+  };
+
+  /**
+   * What a daemon that stopped during a clean-up left. A folder it had moved but not checked there goes back, for the next
+   * look to start over, and so does one that could not go back before; one it was deleting is deleted.
+   */
+  const settleCleanUp = async (sessionId: string, { moving, whole = moving, ...record }: CleanedUpRecord): Promise<void> => {
+    // The board's agents can't be read until it has started.
+    await new Promise((resolve) => setImmediate(resolve));
+    if (closed) return;
+    const { repoRoot } = requireAgent(sessionId);
+    let settled: CleanedUpRecord | null = record;
+    try {
+      checkRemovalPath(options.worktreesDir, record.movedTo);
+      if (existsSync(join(record.movedTo, '.git'))) await repairWorktree(repoRoot, record.movedTo);
+      if (whole) {
+        await moveWorktree(repoRoot, record.movedTo, record.worktree);
+        settled = null;
+      } else {
+        if ((await processesIn(record.movedTo)).length > 0) throw new Error('a terminal or another program is using it');
+        await removeLeftover(options.worktreesDir, repoRoot, record.movedTo);
+      }
+    } catch (error) {
+      settled = { ...record, stuck: (error as Error).message, ...(whole && { whole }) };
+      options.log(`could not finish cleaning up the worktree of ${sessionId}: ${settled.stuck}`);
+    }
+    if (closed) return;
+    updateCleanedUp.run(settled === null ? null : JSON.stringify(settled), sessionId);
+    announce(sessionId);
+  };
+  for (const { session_id: sessionId, cleaned_up: json } of selectCleanedUp.all() as { session_id: string; cleaned_up: string }[]) {
+    const record = cleanedUpOf(json)!;
+    const isWhole = record.moving || record.whole;
+    // It never moved, or was put back by hand. With a folder at both, the one at the old path is something else's.
+    if (isWhole && existsSync(record.worktree) && !existsSync(record.movedTo)) updateCleanedUp.run(null, sessionId);
+    else if ((isWhole || record.stuck === undefined) && existsSync(record.movedTo)) {
+      const settling = settleCleanUp(sessionId, record)
+        .catch((error: Error) => options.log(`could not finish cleaning up the worktree of ${sessionId}: ${error.message}`))
+        .finally(() => cleaning.delete(sessionId));
+      cleaning.set(sessionId, settling);
+    }
+  }
+
   const stopGuard = (sessionId: string) => {
     guards.get(sessionId)?.stop();
     guards.delete(sessionId);
@@ -497,15 +679,15 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   const keepReview = (sessionId: string, worktree: string) => {
     const review = selectReviewBy.get(sessionId) as BranchReviewRow | undefined;
     if (review === undefined) return;
-    const file = reviewFile(worktree);
+    const left = leftReview(worktree, review.head, getRow(sessionId)?.brought_reviews ?? null, options.log);
     let kept: string | null = null;
-    if (file !== undefined) {
+    if (left !== undefined) {
       try {
-        mkdirSync(options.reviewsDir, { recursive: true });
-        kept = join(options.reviewsDir, `${review.id}-${basename(file)}`);
-        copyFileSync(file, kept);
+        mkdirSync(options.reviewsDir, { recursive: true, mode: 0o700 });
+        kept = join(options.reviewsDir, `${review.id}-${basename(left.path)}`);
+        writeFileSync(kept, left.text, { mode: 0o600 });
       } catch (error) {
-        options.log(`could not keep the review ${file}: ${(error as Error).message}`);
+        options.log(`could not keep the review ${left.path}: ${(error as Error).message}`);
         kept = null;
       }
     }
@@ -531,6 +713,10 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
     launchRefusal(sessionId) {
       const row = getRow(sessionId);
       return row === undefined ? 'the agent has been deleted' : launchRefusal(row);
+    },
+    refusedForConfig(sessionId) {
+      const row = getRow(sessionId);
+      return row !== undefined && row.ended_at !== null && laterStartRefusal(row) !== undefined;
     },
 
     watchLaunched,
@@ -574,12 +760,37 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
 
     isDeleting: (sessionId) => deleting.has(sessionId),
 
+    async cleanUp(sessionId, how) {
+      if (cleaning.has(sessionId)) return 'it is being cleaned up';
+      const cleanUp = removeMerged(sessionId, how);
+      cleaning.set(sessionId, cleanUp);
+      try {
+        return await cleanUp;
+      } finally {
+        cleaning.delete(sessionId);
+        // Kept after all: its pane gets back the shell that was ended to look.
+        if (getRow(sessionId)?.cleaned_up === null) startFallbackShell(sessionId);
+      }
+    },
+
+    cleanedWorktrees: () =>
+      (selectCleanedUp.all() as { session_id: string; cleaned_up: string }[]).map(({ session_id: sessionId, cleaned_up: json }) => {
+        const record = cleanedUpOf(json)!;
+        const { at, keptIn, movedTo } = record;
+        const why = cleaning.has(sessionId) ? 'it is being removed now' : whyLeft(record);
+        return { sessionId, name: requireAgent(sessionId).name, at, keptIn: existsSync(keptIn) ? keptIn : null, ...(existsSync(movedTo) ? { left: { path: movedTo, why } } : {}) };
+      }),
+
+    leftOf,
+
     async delete(sessionId, why, force, keepWorktree = false, keepBranch = false) {
+      await cleaning.get(sessionId)?.catch(() => {});
       const agent = requireAgent(sessionId);
       // Its own repo, wherever its tile sits.
       const { repoRoot } = agent;
-      if (!force && !keepWorktree && agent.ownsWorktree) {
-        const reason = await unsavedWork(repoRoot, agent.worktree, agent.ownedBranch);
+      const left = agent.ownsWorktree ? undefined : await leftOf(sessionId);
+      if (!force && !keepWorktree) {
+        const reason = agent.ownsWorktree ? await unsavedWork(repoRoot, agent.worktree, agent.ownedBranch) : left?.why;
         if (reason !== undefined) throw new RpcMethodError(AGENT_ERROR.unsavedWork, `${agent.name}: ${reason}`);
       }
       stopGuard(sessionId);
@@ -594,11 +805,18 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
           options.beforeWorktreeRemoved?.(sessionId, agent.worktree);
           await removeWorktree(repoRoot, agent.worktree, agent.ownedBranch, keepBranch);
         }
+        // Before the tile goes: one that can't be deleted stays listed in Settings.
+        if (left !== undefined && !keepWorktree) await removeLeft(repoRoot, left.path, agent.ownedBranch);
+        else if (left !== undefined && left.why === undefined) {
+          await removeLeft(repoRoot, left.path, agent.ownedBranch).catch((error: Error) => options.log(`left ${left.path}: ${error.message}`));
+        }
       } finally {
         deleting.delete(sessionId);
       }
       options.onRemoving(sessionId);
-      const { crew_depth: depth = 0 } = getRow(sessionId) ?? {};
+      const { crew_depth: depth = 0, cleaned_up: cleanedUp = null } = getRow(sessionId) ?? {};
+      const cleaned = cleanedUpOf(cleanedUp);
+      if (cleaned !== undefined) rmSync(cleaned.keptIn, { recursive: true, force: true });
       // The agents it started stay, led by no one now but kept apart from the user's: another orchestrator may take
       // them over (`orchestrator.handover`). The activity log keeps who did what.
       const children = (selectChildren.all(sessionId) as { session_id: string }[]).map((child) => child.session_id);

@@ -2,6 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { agents, closeAgent, launch, spawnAgent, tile, tileAction, TURN_MS, zoneNamed, zones } from './agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, runDesign, tempDataDir, browseForZone } from './launch.ts';
+import { settledBox } from './board-helpers.ts';
 import { scratch } from './scratch.ts';
 
 const chip = (page: Page) => page.locator('[data-testid="agent-tile"][data-folded]');
@@ -123,8 +124,24 @@ test('the chip menu has Unfold and Delete agent, and a restarted agent is a full
 
     await chip(window).click({ button: 'right' });
     await expect(window.getByRole('menuitem', { name: 'Unfold' })).toBeVisible();
-    await expect(window.getByRole('menuitem', { name: 'Delete agent' })).toBeVisible();
-    await window.keyboard.press('Escape');
+    const deleteRow = window.getByRole('menuitem', { name: 'Delete agent' });
+    await expect(deleteRow).toBeVisible();
+
+    // A right-click inside the open menu does nothing: the menu stays the chip's, where it was.
+    const menu = window.getByRole('menu');
+    const before = await settledBox(menu);
+    await deleteRow.click({ button: 'right' });
+    await expect(menu).toHaveCount(1);
+    await expect(deleteRow).toBeVisible();
+    expect(await settledBox(menu)).toEqual(before);
+
+    // Delete agent asks first, and the chip stays folded behind the question.
+    await deleteRow.click();
+    const confirm = window.getByRole('alertdialog', { name: 'Delete agent?' });
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(confirm).toBeHidden();
+    await expect(chip(window)).toHaveCount(1);
 
     // Restarted, it is running again, so no longer a chip.
     await window.evaluate((id) => globalThis.window.agentBoard.agents.restart(id, false), agent!.sessionId);

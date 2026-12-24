@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentState, NeedsYouShows, PullRequest } from '@agent-board/daemon/protocol';
 import { galleryAgent } from './TileGallery';
+import { agentPill } from '../states';
+import { humanStatus } from '@agent-board/daemon/human-status';
+import { frozenKind, wakeAct } from './paused';
 import { whenLabel } from './schedule';
 import { needsYouEntries } from '../../../shared/needs-you';
 import { footerFoldKey, TILE_STATE_WORDS, tileAbout, tileButton, tileMark, tileMarkKey, tileNow, tileSince, tileState, tileTime, tileWord, type TileState } from './tile-headline';
@@ -36,6 +39,19 @@ describe('what the tile says it is for', () => {
 });
 
 describe('its state on the tile', () => {
+  // Between its old session ending and its new one starting, a fresh run's agent is starting, and ended.
+  it('reads an agent starting on a fresh run as at work, its old session ended or not', () => {
+    const schedule = { clockId: 'c', cron: '0 8 * * *', prompt: 'Check', enabled: true, nextRunAt: AT, lastRun: null, hibernates: true, startsFresh: true } as NonNullable<Agent['schedule']>;
+    for (const endedAt of [null, AT]) {
+      const agent = base('starting', { schedule, endedAt });
+      expect(tileState(agent, SHOWS, agentPill(agent, SHOWS).state)).toBe('thinking');
+      expect(tileWord(agent, 'thinking')).toBe('Thinking');
+      expect(frozenKind(agent, SHOWS)).toBeUndefined();
+      expect(humanStatus(agent, SHOWS).status).toBe('working');
+      expect(wakeAct(agent)).toBeUndefined();
+    }
+  });
+
   it('reads each of the seven from its record', () => {
     expect(stateOf(base('thinking'))).toBe('thinking');
     expect(stateOf(base('running'))).toBe('thinking');

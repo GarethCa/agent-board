@@ -1,6 +1,6 @@
-import { DEFAULT_HUDDLE_CHAT_KIND, DEFAULT_NEW_AGENTS_ON, type Agent, type NewAgentsOn, type PullRequest, type HuddleChatKind, type HuddleWatch } from '@agent-board/daemon/protocol';
-import { CircleX, Eye, GitMerge, GitPullRequest, LayoutDashboard, Network, Users } from 'lucide-react';
-import { withoutRows, type ModelEntry } from './menu-model';
+import { DEFAULT_HUDDLE_CHAT_KIND, DEFAULT_NEW_AGENTS_ON, type Agent, type NewAgentsOn, type PullRequest, type HuddleChatKind, type HuddleWatch, type SimulatorDevice, type SimulatorsState } from '@agent-board/daemon/protocol';
+import { CircleX, Eye, GitMerge, GitPullRequest, LayoutDashboard, Network, Smartphone, Users } from 'lucide-react';
+import { simulatorEntries, withoutRows, type ModelEntry } from './menu-model';
 import { huddlePr } from './huddle';
 
 const KINDS: readonly { kind: HuddleChatKind; label: string }[] = [
@@ -26,6 +26,8 @@ export interface HuddleChatMenuActions {
   setChatKind(kind: HuddleChatKind): void;
   /** Where the agents it and its helpers start go: inside it, or on the main board. */
   setNewAgentsOn(on: NewAgentsOn): void;
+  /** Shows a simulator as a tab beside its chat; absent where there is no window to show it in. */
+  addSimulator?(device: SimulatorDevice): void;
   /** Asks first, then ends the chat and its helpers; their branches stay. */
   closeHuddle(): void;
 }
@@ -39,6 +41,8 @@ export interface HuddleChatMenuInput {
   /** The agent's own menu, as any agent's tile has it. */
   own: ModelEntry[];
   actions: HuddleChatMenuActions;
+  /** Xcode's simulators, for Add simulator ▸; null until they are listed. */
+  simulators?: SimulatorsState | null;
   /** A heading over its own rows: its chat's name, where a helper's tab is shown and those rows still act on the chat. */
   ownHeading?: string | undefined;
 }
@@ -49,16 +53,17 @@ export function tileMenuEntries(input: HuddleChatMenuInput): ModelEntry[] {
 }
 
 /**
- * A huddle's chat ⋯ menu, in order: the huddle's own items (its board, Watches…, its pull request and its checks, what
+ * A huddle's chat ⋯ menu, in order: the huddle's own items (its board, Watches…, its pull request and its checks, Add simulator ▸, what
  * kind of chat it is, where its new agents go), then the rows that switch its view, then every agent's rows, and last Close huddle…, which is the
  * only place a huddle closes.
  */
-export function huddleChatMenu({ chat, helpers = [], views, own, actions, ownHeading }: HuddleChatMenuInput): ModelEntry[] {
+export function huddleChatMenu({ chat, helpers = [], views, own, actions, simulators = null, ownHeading }: HuddleChatMenuInput): ModelEntry[] {
   const kind = huddleChatRow(chat, actions.setChatKind);
   const huddle: ModelEntry[] = [
     { id: 'huddle-board', label: "Open the huddle's board", icon: <LayoutDashboard />, onSelect: actions.openBoard },
     ...(chat.watch === undefined || actions.openWatches === undefined ? [] : [{ id: 'huddle-watches', label: 'Watches…', icon: <Eye />, onSelect: actions.openWatches }]),
     ...prRow([chat, ...helpers], chat.watch, actions.openPullRequest),
+    ...(actions.addSimulator === undefined ? [] : [{ id: 'huddle-simulator', label: 'Add simulator', icon: <Smartphone />, entries: simulatorEntries(simulators, actions.addSimulator) }]),
     ...(kind === undefined ? [] : [kind]),
     newAgentsOnRow(chat, actions.setNewAgentsOn),
   ];

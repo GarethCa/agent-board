@@ -1,19 +1,14 @@
-import { useEffect, useState } from 'react';
 import { Hint, Switch } from '../ui';
+import { useDaemonSettings } from '../followed-setting';
 
 type OnError = (action: string) => (error: unknown) => void;
 
 /** Whether an agent that says it is resting is paused as its turn ends. On by default; off, resting only sets its tile line. */
 export function AgentsRestSetting({ onError }: { onError: OnError }) {
-  const [on, setOn] = useState<boolean>();
-
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then((settings) => setOn(settings.agentsRest), onError('read the resting setting'));
-    return window.agentBoard.flowEdges.onSettingsChanged((event) => setOn(event.settings.agentsRest));
-  }, [onError]);
+  const on = useDaemonSettings(onError, 'read the resting setting')?.agentsRest;
 
   const save = (agentsRest: boolean) =>
-    window.agentBoard.flowEdges.setSettings({ agentsRest }).then((settings) => setOn(settings.agentsRest), onError('change the resting setting'));
+    window.agentBoard.flowEdges.setSettings({ agentsRest }).catch(onError('change the resting setting'));
 
   return (
     <>

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { harnessOfProgram, listeningPorts } from '../src/foreground.ts';
 import { lastExitStatus, shellIntegrationEnv } from '../src/shell-integration.ts';
-import { tempDataDir } from './helpers.ts';
+import { openToOthers, tempDataDir } from './helpers.ts';
 
 describe('shell integration', () => {
   it('reads the last exit status a chunk of output reported, and none from plain output', () => {
@@ -22,7 +22,9 @@ describe('shell integration', () => {
     const home = tempDataDir();
     execFileSync('/bin/sh', ['-c', `printf 'export FROM_USER=yes\\n' > "${home}/.zshrc"`]);
     const env = { HOME: home, PATH: process.env.PATH ?? '' };
-    const integration = shellIntegrationEnv('/bin/zsh', tempDataDir(), env);
+    const dir = tempDataDir();
+    const integration = shellIntegrationEnv('/bin/zsh', dir, env);
+    expect(openToOthers(dir)).toEqual([]);
     // An interactive zsh runs its precmd hooks before each prompt; -i with input from a pipe runs them too.
     const output = execFileSync('/bin/zsh', ['-i'], { env: { ...env, ...integration }, input: 'echo $FROM_USER\nfalse\nexit 0\n', encoding: 'utf8' });
     expect(output).toContain('yes');

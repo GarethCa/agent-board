@@ -334,7 +334,7 @@ describe('simulators.stream', () => {
     const other = await connectTestClient(daemon);
 
     const stream = await client.call('simulators.stream', { udid: IPHONE, holder: 'tile-1' });
-    expect(stream).toEqual({ stream: 'live', url: expect.stringMatching(new RegExp(`^http://127\\.0\\.0\\.1:\\d+/helper/${IPHONE}/stream\\.mjpeg$`)) });
+    expect(stream).toEqual({ stream: 'live', url: expect.stringMatching(new RegExp(`^http://127\\.0\\.0\\.1:\\d+/helper/[\\w-]{32}/${IPHONE}/stream\\.mjpeg$`)) });
     expect(await other.call('simulators.stream', { udid: IPHONE, holder: 'tile-1' })).toEqual(stream);
     // Asking again is no second want.
     expect(await client.call('simulators.stream', { udid: IPHONE, holder: 'tile-1' })).toEqual(stream);
@@ -541,7 +541,7 @@ describe('view only', () => {
     serveSim.setScreen(IPHONE, 1206, 2622);
     const since = events.events.length;
     const [tried, joined] = await Promise.all([client.call('simulators.tryLive', { udid: IPHONE }), client.call('simulators.tryLive', { udid: IPHONE })]);
-    expect(tried).toEqual({ stream: 'live', url: expect.stringContaining(`/helper/${IPHONE}/stream.mjpeg`) });
+    expect(tried).toEqual({ stream: 'live', url: expect.stringContaining(`/${IPHONE}/stream.mjpeg`) });
     expect(joined).toEqual(tried);
     expect(hostPids(serveSim)).toHaveLength(2);
     // Its screenshots stay up until then: it was never off, or starting.

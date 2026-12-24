@@ -9,7 +9,7 @@ vi.mock('./use-simulators', async (original) => ({ ...(await original<typeof imp
 
 import { ToastProvider } from '../../ui';
 import type { ItemNodeType } from './items';
-import { SimulatorNode } from './SimulatorNode';
+import { bringBackEntry, SimulatorNode } from './SimulatorNode';
 
 const phone: SimulatorDevice = {
   udid: 'PHONE-1',
@@ -52,5 +52,10 @@ describe('the simulator tile', () => {
     const html = tile({ ...phone, stream: 'view-only', streamUrl: null, viewOnly: { why: 'stopped', stillAt: null } });
     expect(html).toContain('View only: screenshots.');
     expect(html).toContain('Try live again');
+  });
+
+  it('goes back into its pop-up from its menu, and not while its device is off, which says why', () => {
+    expect(bringBackEntry('ACME-726', true, () => {})).toMatchObject({ disabled: false, detail: "Into ACME-726's pop-up" });
+    expect(bringBackEntry('ACME-726', false, () => {})).toMatchObject({ disabled: true, detail: 'Boot it first' });
   });
 });

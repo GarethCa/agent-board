@@ -40,6 +40,11 @@ describe('destinationOf', () => {
     expect(destinationOf({ ...outcome('agent', { itemAgent: true }), name: '' }, world)).toMatchObject({ name: 'The item’s agent', problem: null });
   });
 
+  it('says whose agent a message end goes to, the one that wrote or reviewed each pull request', () => {
+    expect(destinationOf(outcome('message', { to: 'prAuthorAgent' }), world)).toEqual({ name: 'End', where: '', boardId: null, line: 'Each pull request’s author', problem: null });
+    expect(destinationOf({ ...outcome('message', { to: 'prReviewerAgent' }), name: '' }, world)).toMatchObject({ name: 'The pull request’s agent', line: 'Each pull request’s reviewer' });
+  });
+
   it('says an agent end that names no agent, or one that has ended or gone, leaves its items stuck', () => {
     expect(destinationOf(outcome('agent'), world)).toMatchObject({ name: 'End', problem: 'Names no agent', boardId: null });
     expect(destinationOf(outcome('agent', { agentId: 'a3' }), world)).toMatchObject({ problem: 'Its agent has ended', boardId: null });

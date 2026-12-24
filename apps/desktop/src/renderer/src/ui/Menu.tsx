@@ -291,6 +291,11 @@ const contentProps = {
   loop: true,
   // The board must not see the menu's keys as its own.
   onKeyDown: (event: { stopPropagation(): void }) => event.stopPropagation(),
+  // Nor a right-click in it, which React hands on through the portal to whatever drew the menu: it does nothing.
+  onContextMenu: (event: { preventDefault(): void; stopPropagation(): void }) => {
+    event.preventDefault();
+    event.stopPropagation();
+  },
 };
 
 /**

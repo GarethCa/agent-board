@@ -112,11 +112,14 @@ export function createReviewPresses(options: ReviewPressesOptions): ReviewPresse
       const p = paramsObject(params);
       const sessionId = stringParam(p, 'sessionId');
       const pr = stringParam(p, 'pr');
+      const writtenAt = optionalStringParam(p, 'writtenAt');
       const buttonId = stringParam(p, 'buttonId');
       const findingId = optionalStringParam(p, 'findingId') ?? null;
       const note = noteOf(optionalStringParam(p, 'note'));
       const page = reviews.get(sessionId, pr);
       if (page === undefined) throw invalidParams(`there is no review page of ${pr} by this agent`);
+      // A button of the same id may say, or ask, something else by now.
+      if (writtenAt !== undefined && writtenAt !== page.writtenAt) throw invalidParams('the agent has rewritten its review since: read it again, then press');
       const button = buttonOf(page, buttonId, findingId);
       const waiting = page.presses.find((press) => press.buttonId === buttonId && press.findingId === findingId && WAITING.has(press.state));
       if (waiting !== undefined) throw invalidParams(`${JSON.stringify(button.label)} was pressed and is still ${waiting.state}: wait for its answer`);

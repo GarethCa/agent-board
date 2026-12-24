@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
 import { Hint, Switch } from '../ui';
+import { useDaemonSettings } from '../followed-setting';
 
 type OnError = (action: string) => (error: unknown) => void;
 
@@ -8,12 +8,7 @@ type OnError = (action: string) => (error: unknown) => void;
  * a document is listed with its agent (its window's Made, its huddle, ⌘K), and a plan waits in Needs you.
  */
 export function DocTilesSetting({ onError }: { onError: OnError }) {
-  const [on, setOn] = useState<boolean>();
-
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then((settings) => setOn(settings.placeDocTiles), onError('read the doc cards setting'));
-    return window.agentBoard.flowEdges.onSettingsChanged((event) => setOn(event.settings.placeDocTiles));
-  }, [onError]);
+  const on = useDaemonSettings(onError, 'read the doc cards setting')?.placeDocTiles;
 
   return (
     <>
@@ -23,7 +18,7 @@ export function DocTilesSetting({ onError }: { onError: OnError }) {
         disabled={on === undefined}
         data-testid="place-doc-tiles"
         onChange={(event) =>
-          void window.agentBoard.flowEdges.setSettings({ placeDocTiles: event.target.checked }).then((settings) => setOn(settings.placeDocTiles), onError('change the doc cards setting'))
+          void window.agentBoard.flowEdges.setSettings({ placeDocTiles: event.target.checked }).catch(onError('change the doc cards setting'))
         }
       />
       <Hint>

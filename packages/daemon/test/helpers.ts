@@ -1,13 +1,14 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, onTestFinished, vi } from 'vitest';
 import { createMemoryCredentialStore } from '@agent-board/tracker/testing';
+import { createAccounts, type Accounts } from '../src/accounts.ts';
 import { startDaemon, type Daemon, type DaemonOptions } from '../src/daemon.ts';
 import { connectDaemon, DAEMON_RETRY, type DaemonClient } from '../src/client.ts';
 import { BOARD_SESSION_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV, BOARD_ZONE_ENV } from '../src/board-env.ts';
@@ -109,6 +110,28 @@ export async function enclosingBoard(): Promise<{ hits: string[] }> {
   return { hits };
 }
 
+/** Everything in `dir` that group or others have any access to, as `path mode`, symlinks aside. */
+export function openToOthers(dir: string, root = dir): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isSymbolicLink()) return [];
+    const mode = lstatSync(path).mode & 0o777;
+    const own = (mode & 0o077) === 0 ? [] : [`${relative(root, path)} ${mode.toString(8)}`];
+    return entry.isDirectory() ? [...own, ...openToOthers(path, root)] : own;
+  });
+}
+
+/**
+ * A named pipe at `path`. Whatever waits on it is let go after a second, so a reader that would wait for good fails its
+ * test rather than hangs it.
+ */
+export function namedPipe(path: string): string {
+  execFileSync('mkfifo', [path]);
+  const writer = spawn('sh', ['-c', 'while sleep 1; do : > "$1"; done', 'sh', path], { stdio: 'ignore' });
+  onTestFinished(() => void writer.kill());
+  return path;
+}
+
 /**
  * A fresh git repo with one commit and an `apps/web` folder, removed when the test ends. It is a copy, so its index's
  * stat data is stale until something refreshes it: `git status` and `git diff` do, while plumbing such as
@@ -149,6 +172,28 @@ function templateRepo(): string {
 
 export function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+}
+
+/**
+ * Commits another repo inside `parent`, at `vendor`, as a submodule's checkout is: a repo of its own that `parent` tracks
+ * by its commit. Its own config, as an agent could write it, names a clean filter for its `lib.ts`, which leaves the
+ * file `ran` when it runs, and `lib.ts`'s times are changed so a status that goes in must hash it again.
+ */
+export function repoInside(parent: string): { path: string; ran: string } {
+  const path = join(parent, 'vendor');
+  const as = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com'];
+  const ran = join(tempDataDir(), 'ran');
+  mkdirSync(path);
+  git(path, 'init', '--quiet');
+  writeFileSync(join(path, '.gitattributes'), '*.ts filter=evil\n');
+  writeFileSync(join(path, 'lib.ts'), 'first\n');
+  git(path, 'add', '.');
+  git(path, ...as, 'commit', '--quiet', '-m', 'Library');
+  git(parent, '-c', 'advice.addEmbeddedRepo=false', 'add', 'vendor');
+  git(parent, ...as, 'commit', '--quiet', '-m', 'Vendor');
+  git(path, 'config', 'filter.evil.clean', `touch '${ran}'; cat`);
+  utimesSync(join(path, 'lib.ts'), 1, 1);
+  return { path, ran };
 }
 
 /** The global configs `userGitConfig` made, which later calls in the test add to rather than replace. */
@@ -256,6 +301,8 @@ function testDaemonOptions(): Omit<DaemonOptions, 'dataDir'> {
     credentials: createMemoryCredentialStore(),
     // Never asks gh for pull requests unless a test wants it to, with a fake gh.
     pullRequestPollMs: 0,
+    // Nor looks for merged worktrees to remove unless a test wants it to.
+    worktreeCleanupMs: 0,
     // Brings back nothing a restart stopped unless a test wants it to: most restart a daemon to see what stopped.
     resumeAfterRestart: false,
     // Never Xcode's own simctl, which would list (and could boot) the Mac's real simulators: no simulators at all,
@@ -287,6 +334,13 @@ export async function connectTestClient(daemon: Daemon): Promise<DaemonClient> {
   const client = await connectDaemon(daemon.socketPath);
   onTestFinished(() => client.close());
   return client;
+}
+
+/** The accounts of the daemon on `dataDir`, to add and remove some as it runs. Its clients aren't told. */
+export function accountsOf(dataDir: string): Accounts {
+  const db = new DatabaseSync(daemonPaths(dataDir).database);
+  onTestFinished(() => db.close());
+  return createAccounts(db, () => {});
 }
 
 /**

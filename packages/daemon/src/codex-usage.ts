@@ -47,7 +47,8 @@ export function readCodexRollout(lines: readonly string[], { now, since = 0 }: {
   const entries = lines.flatMap((line) => entryOf(line) ?? []);
   const counts = entries.flatMap((entry, index) => {
     const limits = entry.payload.type === 'token_count' ? entry.payload.rate_limits : undefined;
-    return isObject(limits) && entry.at <= now + CLOCK_SLACK_MS ? [{ index, at: Math.min(entry.at, now), limits, windows: windowsOf(limits) }] : [];
+    const at = Math.min(entry.at, now);
+    return isObject(limits) && entry.at <= now + CLOCK_SLACK_MS ? [{ index, at, limits, windows: windowsOf(limits, at) }] : [];
   });
   const newest = counts.findLast(({ limits, windows }) => windows.length > 0 && (limits.limit_id ?? PLAN_LIMIT) === PLAN_LIMIT);
   const usage = newest && { windows: newest.windows, readAt: newest.at };
@@ -87,13 +88,14 @@ function entryOf(line: string): { at: number; type: unknown; payload: Record<str
   return Number.isNaN(at) ? undefined : { at, type: entry.type, payload: entry.payload };
 }
 
-/** The windows of a line's `rate_limits`, each by its length: one with no usage or no length is left out, never 0. */
-function windowsOf(limits: Record<string, unknown>): UsageTaken['windows'] {
+/** The windows of a line's `rate_limits`, read at `readAt`, each by its length: one with no usage or no length is left out, never 0. */
+function windowsOf(limits: Record<string, unknown>, readAt: number): UsageTaken['windows'] {
   return [limits.primary, limits.secondary].flatMap((value) => {
     if (!isObject(value)) return [];
     const minutes = value.window_minutes;
-    const window = limitWindow(value.used_percent, value.resets_at);
-    return window === undefined || typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes <= 0 ? [] : [{ minutes, ...window }];
+    if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes <= 0) return [];
+    const window = limitWindow(value.used_percent, value.resets_at, minutes, readAt);
+    return window === undefined ? [] : [{ minutes, ...window }];
   });
 }
 

@@ -89,3 +89,49 @@ describe("a tile's asks for its screen", () => {
     expect(failed).not.toHaveBeenCalled();
   });
 });
+
+describe('turning a simulator on for a tab', () => {
+  beforeEach(() => vi.resetModules());
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** The daemon's simulators with one device in `state`, which `boot` answers as the test says. */
+  async function turnOn(state: string, boot: () => Promise<void>) {
+    let hear: (event: unknown) => void = () => {};
+    const listed = (now: string) => ({ xcode: 'installed', devices: [{ udid: 'pro', state: now }] });
+    const now = { state };
+    const simulators = { list: vi.fn(async () => listed(now.state)), boot: vi.fn(boot), onChanged: (listener: typeof hear) => ((hear = listener), () => {}) };
+    const events = { addEventListener: () => {}, removeEventListener: () => {} };
+    vi.stubGlobal('window', { agentBoard: { simulators }, ...events });
+    vi.stubGlobal('document', { visibilityState: 'visible', ...events });
+    const { refreshSimulators, turnOnSimulator } = await import('./use-simulators');
+    await refreshSimulators();
+    const asked = { on: vi.fn(), failed: vi.fn() };
+    turnOnSimulator({ udid: 'pro' }, asked);
+    return { ...asked, simulators, becomes: (next: string) => ((now.state = next), hear({ simulators: listed(next) })) };
+  }
+
+  it('shows one that is on at once, booting nothing', async () => {
+    const { on, simulators } = await turnOn('booted', async () => {});
+    expect(on).toHaveBeenCalledTimes(1);
+    expect(simulators.boot).not.toHaveBeenCalled();
+  });
+
+  it('boots one that is off, and shows it once, as it starts booting', async () => {
+    let booted = () => {};
+    const { on, simulators, becomes } = await turnOn('shutdown', () => new Promise((resolve) => (booted = resolve)));
+    expect(simulators.boot).toHaveBeenCalledWith('pro');
+    expect(on).not.toHaveBeenCalled();
+    becomes('booting');
+    expect(on).toHaveBeenCalledTimes(1);
+    becomes('booted');
+    booted();
+    await vi.waitFor(() => expect(simulators.list.mock.calls.length).toBeGreaterThan(1));
+    expect(on).toHaveBeenCalledTimes(1);
+  });
+
+  it('says when it could not boot, and shows nothing', async () => {
+    const { on, failed } = await turnOn('shutdown', () => Promise.reject(new Error('no runtime')));
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+    expect(on).not.toHaveBeenCalled();
+  });
+});

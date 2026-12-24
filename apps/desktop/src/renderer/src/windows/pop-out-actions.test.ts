@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Agent } from '@agent-board/daemon/protocol';
+import type { Agent, ReviewPage } from '@agent-board/daemon/protocol';
 import type { RestartAgentResult } from '../../../preload/api';
 import { NO_TILE_ACTIONS } from '../board/tile';
 import { gateSurfaceOf } from '../session/tabs';
@@ -23,6 +23,12 @@ function parts() {
 }
 
 describe('popOutActions', () => {
+  it("opens a review page's tab in the window itself", () => {
+    const { actions, requestTab } = parts();
+    actions.openReviewPage(agent, { sessionId: 'coder', pr: 'acme/app#7' } as ReviewPage);
+    expect(requestTab).toHaveBeenCalledExactlyOnceWith('coder', { kind: 'review-page', sessionId: 'coder', repo: 'acme/app', number: 7 });
+  });
+
   it('does in the window what needs no board: a pause, a mute, the gate in its tab, the Review view', async () => {
     const { api, actions, requestTab, requestReviewTab } = parts();
     await actions.pauseAgent('coder');
@@ -41,6 +47,12 @@ describe('popOutActions', () => {
     const { actions, requestReviewTab } = parts();
     actions.openWhiteboard(agent, 'w1');
     expect(requestReviewTab).toHaveBeenCalledWith('whiteboard:w1');
+  });
+
+  it('asks the board to go to an item on it', () => {
+    const { api, actions } = parts();
+    actions.showItem('i1');
+    expect(api.windows.requestBoard).toHaveBeenCalledWith({ kind: 'item', id: 'i1' });
   });
 
   it('wakes its agent fresh on the board, whose tile keeps a second click from starting it twice', async () => {

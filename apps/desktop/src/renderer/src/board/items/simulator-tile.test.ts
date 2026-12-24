@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SimulatorDevice, SimulatorsState } from '@agent-board/daemon/protocol';
-import { afterAsk, bootedFirst, defaultSimulator, notBootedNote, notBootedTitle, simulatorData, simulatorFace, simulatorOnBoard, simulatorTile, simulatorsElsewhere, stillAge, wantsScreen } from './simulator-tile';
+import { afterAsk, bootedFirst, defaultSimulator, fromFace, notBootedNote, notBootedTitle, simulatorData, footText, simulatorFace, simulatorItemData, simulatorOnBoard, simulatorTile, simulatorsElsewhere, stillAge, wantsScreen } from './simulator-tile';
 
 const device = (overrides: Partial<SimulatorDevice> = {}): SimulatorDevice => ({
   udid: 'ios-pro',
@@ -197,6 +197,36 @@ describe("a simulator tile's head and foot", () => {
   it("says Off with how many devices there are to pick from while none is booted, keeping its own device's name", () => {
     expect(simulatorFace(tile(installed(device(), device({ udid: 'ipad' }))), 'iPhone 17 Pro')).toEqual({ name: 'iPhone 17 Pro', status: { tone: 'off', label: 'Off' }, foot: '2 devices' });
     expect(simulatorFace(tile(installed(device()), ''), '')).toEqual({ name: 'Simulator', status: { tone: 'off', label: 'Off' }, foot: '1 device' });
+  });
+
+  it('says which agent drove a device last, after its iOS version, while the device is on', () => {
+    expect(footText(simulatorFace(tile(installed(live)), '', 'Builder'))).toBe('iOS 26.1 · Builder drove it last');
+    expect(footText(simulatorFace(tile(installed(device({ state: 'booting' }))), '', 'Builder'))).toBe('Builder drove it last');
+    expect(footText(simulatorFace(tile(installed(device())), '', 'Builder'))).toBe('1 device');
+    expect(footText(simulatorFace(tile(installed(live)), ''))).toBe('iOS 26.1');
+  });
+
+  it("reads the last driver from a tile's data, passing over one that is not an agent", () => {
+    const saved = { udid: 'PHONE-1', deviceName: 'iPhone 17 Pro' };
+    const lastDriver = { sessionId: 's1', name: 'Builder' };
+    expect(simulatorItemData({ ...saved, lastDriver })).toEqual({ ...saved, lastDriver });
+    expect(simulatorItemData({ ...saved, lastDriver: null })).toEqual(saved);
+    expect(simulatorItemData({ ...saved, lastDriver: { name: 3 } })).toEqual(saved);
+  });
+
+  it('says which huddle it was put on the board from, in place of its iOS version', () => {
+    const face = simulatorFace(tile(installed(live)), '', 'Builder');
+    expect(footText(fromFace(face, 'ACME-726'))).toBe('From ACME-726 · Builder drove it last');
+    expect(footText(fromFace(simulatorFace(tile(installed(device())), ''), 'ACME-726'))).toBe('From ACME-726');
+    expect(fromFace(face, undefined)).toBe(face);
+  });
+
+  it("reads the huddle it came from out of a tile's data, passing over one that is not a huddle", () => {
+    const saved = { udid: 'PHONE-1', deviceName: 'iPhone 17 Pro' };
+    const huddle = { sessionId: 'h1', name: 'ACME-726' };
+    expect(simulatorItemData({ ...saved, huddle })).toEqual({ ...saved, huddle });
+    expect(simulatorItemData({ ...saved, huddle: null })).toEqual(saved);
+    expect(simulatorItemData({ ...saved, huddle: { name: 'ACME-726' } })).toEqual(saved);
   });
 
   it('leaves the foot empty where its body says it already: while it starts, and without Xcode', () => {

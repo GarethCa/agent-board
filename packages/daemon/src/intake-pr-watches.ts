@@ -32,7 +32,8 @@ export interface AgentPullRequest extends PullRequestRef {
   how: 'own' | 'pushed' | 'recorded' | 'fixItem' | 'pushItem';
   /** Its title, when the board has read it. */
   title?: string;
-  agent: { sessionId: string; name: string };
+  /** `huddle`: its huddle's chat, by session id (its own, when it is the chat); null for none. Kept for once the agent is gone. */
+  agent: { sessionId: string; name: string; huddle: string | null };
   /** Whether the agent has ended: one that runs is named first. */
   ended: boolean;
 }
@@ -109,7 +110,7 @@ function about(pullRequest: AgentPullRequest, facts: PullRequestWatchFacts) {
     url: facts.url || pullRequestUrl(pullRequest),
     pullRequest: pullRequest.title ?? '',
     author: facts.author,
-    agent: { sessionId: pullRequest.agent.sessionId, name: pullRequest.agent.name },
+    agent: { sessionId: pullRequest.agent.sessionId, name: pullRequest.agent.name, huddle: pullRequest.agent.huddle },
   };
 }
 
@@ -269,9 +270,9 @@ const ITEM_HOW: Partial<Record<IntakeSourceKind, AgentPullRequest['how']>> = { p
  * The board's agents' pull requests, for the pull request sources: each open (or draft) one its watcher read, and the
  * one a pull request source's item for it links to.
  */
-export function boardPullRequests(agents: readonly { sessionId: string; name: string; ended: boolean }[], seen: AgentPullRequestsSeen): AgentPullRequest[] {
+export function boardPullRequests(agents: readonly { sessionId: string; name: string; huddle: string | null; ended: boolean }[], seen: AgentPullRequestsSeen): AgentPullRequest[] {
   return agents.flatMap((each) => {
-    const agent = { sessionId: each.sessionId, name: each.name };
+    const agent = { sessionId: each.sessionId, name: each.name, huddle: each.huddle };
     const read = (how: AgentPullRequest['how'], pullRequests: readonly PullRequest[]): AgentPullRequest[] =>
       pullRequests.flatMap((pr) => {
         const ref = pr.state === 'open' || pr.state === 'draft' ? pullRequestOfUrl(pr.url) : undefined;

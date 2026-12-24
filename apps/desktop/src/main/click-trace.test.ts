@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
@@ -33,6 +33,7 @@ describe('traceNotificationClick', () => {
     const log = join(dir, 'daemon.log');
     traceNotificationClick(log, 's1', undefined, 0);
     traceNotificationClick(log, 's2', windowWith({}), 2);
+    expect(statSync(log).mode & 0o777).toBe(0o600);
     expect(readFileSync(log, 'utf8').split('\n')).toEqual([
       '[agent-board app] notification clicked: session s1, board window closed, 0 windows open',
       '[agent-board app] notification clicked: session s2, board window visible, 2 windows open',

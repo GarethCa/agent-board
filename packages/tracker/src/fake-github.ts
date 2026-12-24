@@ -92,6 +92,10 @@ export interface FakeGitHubPullRequest {
   author?: string;
   /** The branch it merges into: `main` unless set. */
   baseRefName?: string;
+  /** Whether it comes from a fork: not unless set. */
+  isCrossRepository?: boolean;
+  /** Whose repo its head branch is in: its own repo's owner unless set. */
+  headRepositoryOwner?: { login: string };
   /** Whether it merges cleanly, as GitHub says: `MERGEABLE` unless set. */
   mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   /** GitHub's merge state (`CLEAN`, `BLOCKED`, `BEHIND`, `DIRTY`, `UNSTABLE`, `HAS_HOOKS`, `UNKNOWN`): `CLEAN` unless set. */

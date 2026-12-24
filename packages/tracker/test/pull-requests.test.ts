@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { checksState, findPushedPullRequests, listOpenPullRequests, listPullRequests, mergePullRequest, viewPullRequest } from '../src/index.ts';
+import { checksState, findOwnOpenPullRequest, findPushedPullRequests, listOpenPullRequests, listPullRequests, mergePullRequest, viewPullRequest } from '../src/index.ts';
 import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubPullRequest } from '../src/testing.ts';
 
 const checkRun = (status: string, conclusion = '') => ({ __typename: 'CheckRun', name: 'check', status, conclusion });
@@ -118,6 +118,34 @@ describe('listPullRequests', () => {
     await expect(listPullRequests('main', { gh: github.gh, cwd: '/tmp', repo: 'acme/app' })).rejects.toMatchObject({
       kind: 'unauthorized',
     });
+  });
+});
+
+describe('findOwnOpenPullRequest', () => {
+  const branch = 'gh-34-fix-the-login-redirect';
+  const pushed = 'a'.repeat(40);
+  const find = (pullRequests: FakeGitHubPullRequest[]) => {
+    const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests });
+    onTestFinished(github.dispose);
+    return findOwnOpenPullRequest(branch, pushed, { gh: github.gh, cwd: repoWithRemotes({}), repo: 'acme/app' });
+  };
+
+  it("is the repo's own open one at the commit, a draft too, past any from forks", async () => {
+    const fork = { isCrossRepository: true, headRefOid: pushed };
+    const forks = Array.from({ length: 30 }, (_, index) => pr({ number: 90 - index, ...fork }));
+    expect(await find([...forks, pr({ number: 41, isDraft: true, headRefOid: pushed })])).toEqual({ url: 'https://github.com/acme/app/pull/41', atCommit: true });
+  });
+
+  it("says the repo's own is at another commit, unless another of its own is at this one", async () => {
+    const behind = pr({ number: 41, headRefOid: 'b'.repeat(40) });
+    expect(await find([behind])).toEqual({ url: 'https://github.com/acme/app/pull/41', atCommit: false });
+    expect(await find([behind, pr({ number: 40, headRefOid: pushed })])).toEqual({ url: 'https://github.com/acme/app/pull/40', atCommit: true });
+  });
+
+  it('is none for one from a fork, of another branch, or no longer open', async () => {
+    expect(await find([pr({ number: 41, isCrossRepository: true, headRefOid: pushed })])).toBeUndefined();
+    expect(await find([pr({ number: 41, headRefName: 'other', headRefOid: pushed })])).toBeUndefined();
+    expect(await find([pr({ number: 41, state: 'CLOSED', headRefOid: pushed }), pr({ number: 40, state: 'MERGED', headRefOid: pushed })])).toBeUndefined();
   });
 });
 

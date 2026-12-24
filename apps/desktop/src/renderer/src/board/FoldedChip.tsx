@@ -10,10 +10,11 @@ import { StatusMark } from './StatusMark';
 import { TileActionsContext } from './tile';
 
 /**
- * What a folded chip's pill says: `merged` once all its own pull requests are, else the agent's ended state. The pill's colour is
- * the state's, so a merged one reads as done.
+ * What a folded chip's pill says: `cleaned up` once its worktree was removed (its pull request had merged), `merged` once all its
+ * own pull requests are, else the agent's ended state. The pill's colour is the state's, so a merged one reads as done.
  */
 export function chipPill(agent: Agent): { state: Agent['state']; label: string } {
+  if (agent.cleanedUp !== undefined) return { state: 'done', label: 'cleaned up' };
   if (agent.pullRequests.length > 0 && agent.pullRequests.every((pr) => pr.state === 'merged')) return { state: 'done', label: 'merged' };
   // Its agent has ended, so its pill says how, whatever Needs you lists.
   return agentPill(agent, 'explicit', TILE_STATE_LABELS);
@@ -41,8 +42,11 @@ export const FoldedChip = memo(function FoldedChip({ id, agent }: { id: string; 
       data-reviewer={agent.reviewOf !== null || undefined}
       role="button"
       tabIndex={0}
-      title={`${agent.name}: ${agent.notice ?? 'click to unfold'}`}
-      onClick={unfold}
+      title={`${agent.name}: ${agent.cleanedUp === undefined ? '' : 'worktree cleaned up, '}${agent.notice ?? 'click to unfold'}`}
+      onClick={(event) => {
+        // A click on a row of its menu reaches here through the portal: it is the menu's, not the chip's.
+        if (event.currentTarget.contains(event.target as Node)) unfold();
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();

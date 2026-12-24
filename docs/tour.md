@@ -125,7 +125,7 @@ An orchestrator cannot answer a permission prompt, type raw keys, change a permi
 
 ### Crews you can start again
 
-The **Crew library** holds ready-made crews and your own: who is in each, what each member is for, how many rounds they go and where the crew waits for your OK. Draw one in its editor or describe it and let an agent draft it. A running crew has one card on the board with its round and what each member is doing.
+The **Crew library** holds ready-made crews and your own: who is in each, what each member is for, how many rounds they go and where the crew waits for your approval. Draw one in its editor or describe it and let an agent draft it. A running crew has one card on the board with its round and what each member is doing.
 
 <p align="center">
   <img src="assets/screenshots/crew-library.png" alt="The Crew library: built-in crews such as Implementer + reviewer, each with its members' icons, how many rounds it runs and a Start button" width="880">
@@ -168,10 +168,10 @@ A **whiteboard** is a sheet you and agents draw on together: a tab in a huddle, 
 
 ## Flow boards
 
-A **flow board** decides what happens to work as it arrives. A flow starts at a source (GitHub, Linear, incident.io or a webhook), goes through rules, limits and quick questions to a cheap agent, and ends in a queue, a new agent, an agent you already have, or a hold for your OK. Make one with **New flow board** on the Boards home, start from a ready-made flow or a blank one, and pause any flow on its own.
+A **flow board** decides what happens to work as it arrives. A flow starts at a source (GitHub, Linear, incident.io or a webhook), goes through rules, limits and quick questions to a cheap agent, and ends in a queue, a new agent, an agent you already have, or a hold for your approval. Make one with **New flow board** on the Boards home, start from a ready-made flow or a blank one, and pause any flow on its own.
 
 <p align="center">
-  <img src="assets/screenshots/flow-board.png" alt="A flow board with two flows: GitHub issues sorted into a bugs queue, an agent that builds them or your OK, and incidents that start an agent, two at a time" width="880">
+  <img src="assets/screenshots/flow-board.png" alt="A flow board with two flows: GitHub issues sorted into a bugs queue, an agent that builds them or your approval, and incidents that start an agent, two at a time" width="880">
 </p>
 
 ## An iPhone simulator on the board

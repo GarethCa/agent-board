@@ -14,7 +14,9 @@ import { NO_TILE_ACTIONS, TileActionsContext } from '../board/tile';
 import { tileNodeId } from '../board/tiles';
 import { frostedClasses } from '../board/paused';
 import { useNeedsYouShows } from '../needs-you-setting';
+import { requestReviewPage, reviewPageOfKey } from '../review/open-review-page';
 import { requestPopUpReview } from '../review/review-tab';
+import { useWrittenReviewPages } from '../review/ReviewPagesProvider';
 import { SessionWindow } from '../session/SessionWindow';
 import { dropKey } from '../session/shell-moves';
 import { requestTab } from '../session/tab-request';
@@ -105,7 +107,16 @@ function PoppedSession({ target, notice }: PoppedProps) {
   const { id, title } = target;
   const { agent, agents } = useLiveAgents(id);
   useWindowTitle(agent?.name);
-  useEffect(() => window.agentBoard.windows.onReviewAsked((tab) => requestPopUpReview(tab ?? id)), [id]);
+  useEffect(
+    () =>
+      window.agentBoard.windows.onReviewAsked((tab) => {
+        // A review page's chip on the board asks for its tab; anything else is one of the header's views.
+        const page = tab === undefined ? undefined : reviewPageOfKey(tab);
+        if (page !== undefined) requestTab(id, page);
+        else requestPopUpReview(tab ?? id);
+      }),
+    [id],
+  );
   if (agent !== undefined) return <PoppedAgent agent={agent} agents={agents} target={target} notice={notice} />;
   return (
     <SessionWindow
@@ -149,6 +160,9 @@ function PoppedAgent({ agent, agents, target, notice }: PoppedProps & { agent: A
     [report, agent.sessionId],
   );
   const helpers = popUpHelpers(agent, agents);
+  useWrittenReviewPages((page) => {
+    if (page.sessionId === agent.sessionId || helpers?.some((each) => each.sessionId === page.sessionId)) requestReviewPage(page);
+  });
   const others = usePoppedOut().filter((id) => id !== agent.sessionId);
   const splitting: PopUpSplitting = { split, onSplit: setSplit, agents, popped: others };
   const board = useMemo(() => ({ agents, desk: { gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }, onError: report, expandedMember: ExpandedMember }), [agents, report]);

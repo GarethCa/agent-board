@@ -134,6 +134,17 @@ describe('huddle watch settings', () => {
     expect(watchesSummary(settings)).toBe('reviews=both checks=tile, every 15 min');
   });
 
+  it('start the next review round on a push until turned off, for settings saved before there was one too', () => {
+    expect(NO_WATCHES.nextRound).toBe(true);
+    const before = JSON.stringify({ ...NO_WATCHES, nextRound: undefined });
+    expect(before).not.toContain('nextRound');
+    expect(huddleWatchOf(before, null).settings.nextRound).toBe(true);
+    const off = changedSettings(NO_WATCHES, { nextRound: false });
+    expect(watchesSummary(off)).toContain('next-round=off');
+    expect(changedSettings(off, { everyMinutes: 2 }).nextRound).toBe(false);
+    expect(() => changedSettings(NO_WATCHES, { nextRound: 'no' })).toThrow('nextRound must be true or false');
+  });
+
   it('refuse a kind, a mode or a pace they do not have, saying what they take', () => {
     expect(() => changedSettings(NO_WATCHES, { watches: { deploys: 'tile' } })).toThrow('no watch deploys: watches are reviews, approvals, merge, checks');
     expect(() => changedSettings(NO_WATCHES, { watches: { reviews: 'loud' } })).toThrow('reviews must be one of off, tile, chat, both');

@@ -107,6 +107,82 @@ describe('the Claude adapter', () => {
     ]);
   });
 
+  describe('how a shell left running ended', () => {
+    const line = (entry: object) => JSON.stringify({ version: '2.1.312', ...entry });
+    /** A Bash call's result that left its shell running, as Claude's task `taskId`. */
+    const leftRunning = (id: string, taskId: string) =>
+      line({
+        type: 'user',
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Command running in background with ID: ${taskId}.` }] },
+        toolUseResult: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: taskId },
+      });
+    const notice = (id: string | undefined, taskIds: string[], status: string | undefined, summary: string, rest = '') =>
+      [
+        '<task-notification>',
+        ...taskIds.map((taskId) => `<task-id>${taskId}</task-id>`),
+        ...(id === undefined ? [] : [`<tool-use-id>${id}</tool-use-id>`]),
+        ...(status === undefined ? [] : [`<status>${status}</status>`]),
+        `<summary>${summary}</summary>${rest}`,
+        '</task-notification>',
+      ].join('\n');
+    const taken = (text: string) => line({ type: 'user', message: { role: 'user', content: text }, origin: { kind: 'task-notification' } });
+    const queued = (text: string) => line({ type: 'attachment', attachment: { type: 'queued_command', prompt: text, commandMode: 'task-notification' } });
+    /** What the notices say, after the results of two calls that left `b1` and `b2` running. */
+    const after = (...notices: string[]) => parse('claude', [leftRunning('t1', 'b1'), leftRunning('t2', 'b2'), ...notices]).entries.slice(2);
+
+    test("a call's result says it left its shell running, by its task", () => {
+      expect(parse('claude', [leftRunning('t1', 'b1')]).entries).toEqual([
+        { kind: 'tool-result', id: 't1', output: 'Command running in background with ID: b1.', isError: false, background: { taskId: 'b1' } },
+      ]);
+    });
+
+    test.each([
+      ['completed', 'Background command "pnpm check" completed (exit code 0)', { outcome: 'finished', exitCode: 0 }],
+      ['completed', 'Background command "grep x" completed (exit code 1: No matches found)', { outcome: 'finished', exitCode: 1 }],
+      ['failed', 'Background command "pnpm check" failed with exit code 137', { outcome: 'failed', exitCode: 137 }],
+      ['killed', 'Background command "pnpm check" was stopped', { outcome: 'stopped' }],
+      ['stopped', "Background shell command didn't finish before the previous session ended", { outcome: 'stopped' }],
+      // The command's own words are no exit code.
+      ['failed', 'Background command "echo failed with exit code 3" failed', { outcome: 'failed' }],
+      ['completed', 'Background command "echo completed (exit code 3: x" completed (exit code 0)', { outcome: 'finished', exitCode: 0 }],
+    ])('is read from the notice of it: %s, %s', (status, summary, shell) => {
+      expect(after(taken(notice('t1', ['b1'], status, summary)))).toEqual([{ kind: 'notified', shell: { toolUseId: 't1', ...shell } }]);
+    });
+
+    test('is read from a notice that came mid-turn', () => {
+      expect(after(queued(notice('t1', ['b1'], 'completed', 'Background command "pnpm check" completed (exit code 0)')))).toEqual([
+        { kind: 'notified', shell: { toolUseId: 't1', outcome: 'finished', exitCode: 0 } },
+      ]);
+    });
+
+    test('is read once: of two notices for a call, the first says it', () => {
+      const first = notice('t1', ['b1'], 'failed', 'Background command "pnpm check" failed with exit code 1');
+      const second = notice('t1', ['b1'], 'stopped', "Background shell command didn't finish before the previous session ended");
+      expect(after(queued(first), taken(first), taken(second))).toEqual([
+        { kind: 'notified', shell: { toolUseId: 't1', outcome: 'failed', exitCode: 1 } },
+        { kind: 'notified' },
+        { kind: 'notified' },
+      ]);
+    });
+
+    test('is read for each shell of a notice that lists several, by their tasks, those it knows', () => {
+      const summary = "3 background shell command tasks didn't finish before the previous session ended. Task ids: b1, b2, b9.";
+      expect(after(taken(notice(undefined, ['b1', 'b2', 'b9'], 'stopped', summary)))).toEqual([
+        { kind: 'notified', shell: { toolUseId: 't1', outcome: 'stopped' } },
+        { kind: 'notified', shell: { toolUseId: 't2', outcome: 'stopped' } },
+      ]);
+    });
+
+    test("is not what a subagent's, a monitor's or an unknown call's notice says, nor one whose status it does not know", () => {
+      const subagent = notice('t5', ['a1b2'], 'completed', 'Agent "Find it" finished', '\n<result>It quotes <task-id>b1</task-id><tool-use-id>t1</tool-use-id></result>');
+      const monitor = notice(undefined, ['m1'], undefined, 'Monitor event: "errors in the log"');
+      const event = notice(undefined, ['m1'], undefined, 'Monitor event: "x"', '\n<event><status>completed</status><tool-use-id>t1</tool-use-id></event>');
+      const unknown = notice('t9', ['b9'], 'completed', 'Background command "x" completed (exit code 0)');
+      const paused = notice('t1', ['b1'], 'paused', 'Background command "x" paused');
+      expect(after(...[subagent, monitor, event, unknown, paused].map(taken))).toEqual(Array.from({ length: 5 }, () => ({ kind: 'notified' })));
+    });
+  });
+
   test('thinking carries the latest time a line before it was written, entry or not', () => {
     const parser = createTranscriptParser('claude');
     const thinking = lines('claude/transcripts/background-turn.jsonl')
@@ -297,7 +373,7 @@ describe('the Claude adapter', () => {
     expect(((entry as { input: string }).input).length).toBeLessThan(5000);
   });
 
-  test("a message the user sent mid-turn is read where Claude took it, as a queued command; a subagent's report and a task's are not", () => {
+  test("a message the user sent mid-turn is read where Claude took it, as a queued command; a task's report is notified of, a subagent's is not", () => {
     const { entries, unsupported } = parse('claude', lines('claude/transcripts/queued-mid-turn.jsonl'));
     expect(unsupported).toBeUndefined();
     expect(entries).toEqual([
@@ -305,6 +381,7 @@ describe('the Claude adapter', () => {
       { kind: 'tool-call', id: 'toolu_01Bash0000000000000000Q1', name: 'Bash', input: { command: 'pnpm test', description: 'Run the tests' } },
       { kind: 'tool-result', id: 'toolu_01Bash0000000000000000Q1', output: '12 passed', isError: false },
       { kind: 'user', text: 'Also update the changelog.' },
+      { kind: 'notified' },
       { kind: 'assistant', text: 'The tests pass, and the changelog is updated.' },
     ]);
   });

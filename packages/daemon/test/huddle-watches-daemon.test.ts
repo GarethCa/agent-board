@@ -145,6 +145,9 @@ describe("a huddle's watches in the daemon", () => {
     const json = JSON.parse((await cli('watches', 'chat', '--json')).out) as { watch: Agent['watch'] };
     expect(json.watch?.settings).toMatchObject({ reviews: { tile: true, chat: true }, checks: { tile: true, chat: false }, everyMinutes: 15 });
 
+    expect((await cli('watches', 'chat', 'next-round=off')).out).toContain('next-round=off');
+    expect((await cli('watches', 'chat', 'next-round=maybe')).out).toContain('next-round is on or off');
+
     expect((await cli('watches', 'chat', 'deploys=tile')).out).toContain('"deploys=tile" is not a watch');
     expect((await cli('watches', 'chat', '--every', '7')).out).toContain('--every takes 2, 5, 15');
     const refused = await cli('watches', 'loose', 'reviews=tile');

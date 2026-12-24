@@ -189,8 +189,8 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
    * on its first hook, or without one: on output once `STARTING_OUTPUT_GRACE_MS` have passed (the session is up and
    * drawing but its hooks aren't arriving), or after `STARTING_MAX_MS` whatever happens, so it never sticks.
    */
-  const starting = new Map<string, { since: number; cancel: () => void; up?: boolean }>();
-  /** Agents whose process exited while they were `starting`: their start failed, until they are relaunched. */
+  const starting = new Map<string, { since: number; cancel: () => void; up?: boolean; again?: boolean }>();
+  /** Agents whose process exited while `starting` on a first prompt: their start failed, until they are relaunched. */
   const startFailed = new Set<string>();
   /**
    * Agents started with a first prompt whose session has sent no hook yet, from when they were started. One still
@@ -235,20 +235,24 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
     const entry = starting.get(sessionId);
     if (entry === undefined) return;
     entry.cancel();
-    starting.set(sessionId, { since: clock.now(), cancel: clock.setTimer(() => giveUpStarting(sessionId), startingMaxMs), up: true });
+    starting.set(sessionId, { ...entry, since: clock.now(), cancel: clock.setTimer(() => giveUpStarting(sessionId), startingMaxMs), up: true });
   };
 
   /** Whether the agent's last message asks the user something (`asksSomething`). */
   const asking = (sessionId: string) => asksSomething(lastMessages.get(sessionId));
+  /** Whether the live agent sits at its prompt after a turn that failed, its idle prompt fired since or not. */
+  const failedAtPrompt = (row: Row) =>
+    row.ended_at === null &&
+    permissions.prompts(row.session_id).length === 0 &&
+    (row.state === 'failed' || (row.state === 'waiting' && idleAfterFailure.has(row.session_id)));
   /**
    * Whether the live agent's turn is over, nothing of its own up: at its prompt (`atPrompt`, even asking), or stopped
    * there by a failed or rate-limited turn. A notification then tells of something else.
    */
   const turnOver = (row: Row) =>
     atPrompt(row, true) ||
-    (row.ended_at === null &&
-      permissions.prompts(row.session_id).length === 0 &&
-      (row.state === 'failed' || row.state === 'rate-limited' || (row.state === 'waiting' && idleAfterFailure.has(row.session_id))));
+    failedAtPrompt(row) ||
+    (row.ended_at === null && permissions.prompts(row.session_id).length === 0 && row.state === 'rate-limited');
   /** Whether the live agent sits at its prompt after a turn that ended asking the user something. */
   const askingAtPrompt = (row: Row) => row.ended_at === null && row.state === 'idle' && asking(row.session_id);
 
@@ -265,8 +269,7 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
   /** Where the live agent's prompt stands, whatever the user has typed there: `promptNow`, but never `typing`. */
   const promptUnderDraft = (row: Row): Exclude<PromptNow, 'typing'> => {
     const pending = permissions.prompts(row.session_id).length > 0;
-    const failed = row.ended_at === null && !pending && (row.state === 'failed' || (row.state === 'waiting' && idleAfterFailure.has(row.session_id)));
-    if (atPrompt(row, true) || failed) return 'at-prompt';
+    if (atPrompt(row, true) || failedAtPrompt(row)) return 'at-prompt';
     const working = row.ended_at === null && !pending && (row.state === 'running' || row.state === 'thinking');
     return working ? 'working' : 'moved-on';
   };
@@ -301,6 +304,15 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       }
     },
 
+    /**
+     * The agent was launched again with a prompt: it shows `starting` as with a first one, but its start can't fail
+     * or go unheard by this: ended before a hook, it is as any relaunched agent that ended, with Wake and no retry.
+     */
+    relaunchPromptQueued(sessionId: string) {
+      stopStarting(sessionId);
+      starting.set(sessionId, { since: clock.now(), cancel: clock.setTimer(() => giveUpStarting(sessionId), startingMaxMs), again: true });
+    },
+
     /** The agent's session printed something: past the grace, an agent still `starting` with no hook at all stops. */
     outputSeen(sessionId: string) {
       const entry = starting.get(sessionId);
@@ -310,6 +322,12 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
 
     /** Whether the live agent sits at its prompt between turns, asking you nothing. */
     isAtPrompt: (row: Row) => atPrompt(row),
+
+    /** Whether the live agent sits at its prompt after a turn that failed. */
+    isFailedAtPrompt: (row: Row) => failedAtPrompt(row),
+
+    /** Whether the live agent's turn is over, nothing of its own up: at its prompt, even asking, or stopped by a failure or a rate limit. */
+    isTurnOver: (row: Row) => turnOver(row),
 
     /** Whether the user has a draft at the agent's prompt they typed and haven't submitted (`draftAfterInput`). */
     isDrafting: (sessionId: string) => drafts.has(sessionId),
@@ -374,7 +392,7 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       const askingYou = !evenAsking && asking(sessionId);
       if (row.state === 'rate-limited') return 'it was rate-limited';
       // A failed turn leaves the agent at its prompt.
-      if (!atPrompt(row, evenAsking) && !(row.state === 'failed' && permissions.prompts(sessionId).length === 0)) {
+      if (!atPrompt(row, evenAsking) && !failedAtPrompt(row)) {
         const waiting =
           row.state === 'waiting' || row.state === 'needs-permission' || permissions.prompts(sessionId).length > 0 || askingYou;
         return waiting ? WAITING_FOR_YOU : STILL_WORKING;
@@ -470,9 +488,9 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
         row.state === 'idle' &&
         (typingFirst || (!prompted && (row.description === '' || payload.source === 'resume')));
       const hooked = stateWithPrompts(awaitingTask ? 'idle' : personOnly ? row.state : stateAfterHook(row.harness, row.state, payload), { ...counts, settled });
-      // A notification at its prompt (its idle prompt, word of another session) while a command it left runs says nothing
+      // A notification at its prompt, asking nothing (its idle prompt, word of another session), while a command it left runs says nothing
       // of you: it stays idle, so the command's end, before the harness takes up its result, never shows it waiting.
-      const state = row.state === 'idle' && hooked === 'waiting' && !ownDialog && options.onCommand?.(sessionId) === true ? 'idle' : hooked;
+      const state = row.state === 'idle' && hooked === 'waiting' && !ownDialog && atPrompt(row) && options.onCommand?.(sessionId) === true ? 'idle' : hooked;
       // A dialog of Claude's own over the prompt it waited at (after its idle prompt, as it usually comes): a new ask.
       const dialogOverPrompt = ownDialog && state === 'waiting' && row.state === 'waiting' && turnOver(row);
       if (dialogOverPrompt) options.unsee(sessionId);
@@ -552,7 +570,7 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
 
     /** The agent's process exited. Its tile still shows what it last said. */
     ended(sessionId: string) {
-      if (starting.has(sessionId)) startFailed.add(sessionId);
+      if (starting.has(sessionId) && starting.get(sessionId)!.again !== true) startFailed.add(sessionId);
       stopStarting(sessionId);
       stopUnheard(sessionId);
       idleAfterFailure.delete(sessionId);

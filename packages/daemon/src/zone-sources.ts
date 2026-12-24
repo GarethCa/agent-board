@@ -9,6 +9,7 @@ import { runGit } from './git.ts';
 import { keyedQueue } from './keyed-queue.ts';
 import { invalidParams, paramsObject, stringParam } from './params.ts';
 import type { DaemonMethods, GitHubRepoSource, RecentFolder, Zone } from './protocol.ts';
+import { STOP_AT_REPOS, unsavedReposInside } from './repos-inside.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { defaultBranchOf } from './worktrees.ts';
 import { zoneTrackerParam, type TrackerHost } from './trackers.ts';
@@ -48,7 +49,7 @@ export interface ZoneSources {
   close(): Promise<void>;
 }
 
-/** How long each git read of `zone.checkoutState` may take: a checkout it can't read in time shows no warning. */
+/** How long each git read of `zone.checkoutState` may take: a checkout it can't read in time shows no warning, but one git fails to read, or with a repo inside it that can't be read, does. */
 const CHECKOUT_READ_MS = 10_000;
 
 /** Most recent folders `zone.recentFolders` lists. */
@@ -282,10 +283,13 @@ export function createZoneSources(options: ZoneSourceOptions): ZoneSources {
         if (!top.ok) throw invalidParams(`${path} is not inside a git repository`);
         const [head, status, defaultBranch] = await Promise.all([
           runGit(top.stdout, ['symbolic-ref', '--quiet', '--short', 'HEAD'], CHECKOUT_READ_MS),
-          runGit(top.stdout, ['status', '--porcelain'], CHECKOUT_READ_MS, {}, { repoFiltersOff: true }),
+          runGit(top.stdout, ['status', '--porcelain', STOP_AT_REPOS], CHECKOUT_READ_MS, {}, { repoFiltersOff: true }),
           defaultBranchOf(top.stdout),
         ]);
-        return { branch: head.ok && head.stdout !== '' ? head.stdout : null, defaultBranch, dirty: status.ok && status.stdout !== '' };
+        const inside = await unsavedReposInside(top.stdout, CHECKOUT_READ_MS).catch(() => []);
+        // A status git says it can't give may hide changes; one out of time says nothing.
+        const dirty = (status.ok ? status.stdout : status.stderr) !== '' || inside.length > 0;
+        return { branch: head.ok && head.stdout !== '' ? head.stdout : null, defaultBranch, dirty };
       },
       'zone.findCopies': () => {
         scanning ??= scanForCopies(options.copyRoots)

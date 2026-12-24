@@ -18,6 +18,11 @@ export interface PullRequest {
   reviewRequests?: string[];
   /** GitHub's review decision (`APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`), or null when it has none. */
   reviewDecision?: string | null;
+  /**
+   * For one whose branch is in a fork, the fork's owner (empty when GitHub no longer has it): it is found by the name of
+   * its branch alone, which anyone can give theirs. Absent for one from its own repo.
+   */
+  forkOwner?: string;
 }
 
 interface GhPullRequest {
@@ -29,9 +34,11 @@ interface GhPullRequest {
   statusCheckRollup: Record<string, unknown>[] | null;
   reviewRequests?: { login?: string; slug?: string; name?: string }[] | null;
   reviewDecision?: string | null;
+  isCrossRepository?: boolean;
+  headRepositoryOwner?: { login?: string } | null;
 }
 
-const PULL_REQUEST_FIELDS = 'number,title,url,state,isDraft,statusCheckRollup,reviewRequests,reviewDecision';
+const PULL_REQUEST_FIELDS = 'number,title,url,state,isDraft,statusCheckRollup,reviewRequests,reviewDecision,isCrossRepository,headRepositoryOwner';
 
 /** A pull request as the tile shows it, from what gh reports. */
 function toPullRequest(pr: GhPullRequest): PullRequest {
@@ -46,6 +53,7 @@ function toPullRequest(pr: GhPullRequest): PullRequest {
       return who === undefined ? [] : [who];
     }),
     reviewDecision: pr.reviewDecision || null,
+    ...(pr.isCrossRepository === true ? { forkOwner: pr.headRepositoryOwner?.login ?? '' } : {}),
   };
 }
 
@@ -68,6 +76,29 @@ type PullRequestOptions = GhOptions & { cwd: string; repo?: string };
  */
 export function listPullRequests(branch: string, options: PullRequestOptions): Promise<PullRequest[]> {
   return pullRequestList(['--head', branch], options);
+}
+
+/** At most this many open pull requests with the branch's name are looked through for the repo's own. */
+const MAX_SAME_NAME = 100;
+
+/**
+ * The open pull request (a draft too) of the repo's own branch `head`, through the user's own `gh` login, and whether
+ * its head is `headCommit`: one that is comes first, and undefined when there is none. One at another commit may be the
+ * same one, as GitHub takes a moment to show a push on it. gh matches a head by its name alone, which a fork's branch
+ * can share, so one from a fork is never it. Failures are `TrackerError`s.
+ */
+export async function findOwnOpenPullRequest(head: string, headCommit: string, options: PullRequestOptions): Promise<{ url: string; atCommit: boolean } | undefined> {
+  const out = await runGh(
+    [
+      ...['pr', 'list', ...(options.repo === undefined ? [] : ['--repo', options.repo]), '--head', head],
+      ...['--state', 'open', '--limit', String(MAX_SAME_NAME), '--json', 'url,isCrossRepository,headRefOid'],
+    ],
+    options,
+  );
+  const found = JSON.parse(out) as { url: string; isCrossRepository: boolean; headRefOid: string }[];
+  const own = found.filter((pr) => pr.isCrossRepository === false);
+  const pr = own.find((each) => each.headRefOid === headCommit) ?? own[0];
+  return pr === undefined ? undefined : { url: pr.url, atCommit: pr.headRefOid === headCommit };
 }
 
 /**

@@ -28,6 +28,7 @@ describe('blanksOf', () => {
     expect(fields(outcome('queue', { zoneId: 'z', queue: 'q' }))).toEqual([]);
     expect(fields(outcome('agent', {}))).toEqual(['agentId']);
     expect(fields(outcome('agent', { itemAgent: true }))).toEqual([]);
+    expect(fields(outcome('message', { to: 'prAuthorAgent' }))).toEqual([]);
     expect(fields(outcome('hold', {}))).toEqual([]);
   });
 });

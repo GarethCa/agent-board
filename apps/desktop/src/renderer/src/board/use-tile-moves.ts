@@ -6,6 +6,8 @@ import type { TileData, TileNodeType } from './tile';
 import { isSessionTile, savedMove, subjectOf, type BoardNode } from './tiles';
 import { laidOutTile } from './shelves';
 import { nudgeMove } from './hand-moves';
+import { OVERLAYS } from '../keys';
+import { boardKeysBlocked } from './board-shortcuts';
 import { isTyping } from '../keys/typing';
 import { leavesArrowToGoingThrough } from './items/go-through';
 import { goingThroughNow } from './items/queue-board';
@@ -22,6 +24,16 @@ export function nudgedTiles(shown: readonly BoardNode[], focused: string | null 
     (node): node is TileNodeType =>
       isSessionTile(node) && node.draggable !== false && (node.selected === true || node.id === focused) && !laidOutTile(node, shown),
   );
+}
+
+/**
+ * Whether an arrow key pressed with the focus on `active` is the board's: on the board, or on nothing. A menu, a dialog
+ * or the sidebar has its own use for arrows, a dialog with a canvas of its own (a whiteboard's sheet) too. An expanded
+ * tile's body is on the board but not the board's: its sidebar's handle and tabs take arrows, as in its window.
+ */
+export function arrowsReachBoard(active: Pick<Element, 'closest' | 'tagName'> | null): boolean {
+  if (active === null || active.tagName === 'BODY') return true;
+  return active.closest('.react-flow') !== null && active.closest('.expanded-tile-body') === null && active.closest(OVERLAYS) === null;
 }
 
 /** How far an arrow key nudges a tile, and with Shift, px. */
@@ -158,10 +170,13 @@ export function useTileMoves({
     const onKeyDown = (event: KeyboardEvent) => {
       const direction = ARROWS[event.key];
       if (direction === undefined || event.metaKey || event.ctrlKey || event.altKey || isTyping(event)) return;
-      // Only with the board (or nothing) focused: a menu, dialog or the sidebar has its own use for arrows. An expanded
-      // tile's body is on the board but not the board's: its sidebar's handle and tabs take arrows, as in its window.
       const active = document.activeElement;
-      if (active !== null && active !== document.body && (active.closest('.react-flow') === null || active.closest('.expanded-tile-body') !== null)) return;
+      if (!arrowsReachBoard(active)) return;
+      if (boardKeysBlocked()) {
+        // A dialog is open with the focus still on a tile: React Flow's own arrows must not move it either.
+        if (active?.closest('.react-flow__node') != null) event.stopPropagation();
+        return;
+      }
       const focused = active?.closest('.react-flow__node')?.getAttribute('data-id');
       const tiles = nudgedTiles(shownRef.current, focused);
       const items = shownRef.current.filter((node) => isItemNode(node) && (node.selected === true || node.id === focused)) as ItemNodeType[];

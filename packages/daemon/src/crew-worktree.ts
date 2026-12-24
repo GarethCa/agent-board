@@ -2,15 +2,13 @@
 // commits each one's own files under its name. It builds the commit's tree from HEAD's and those files alone, as git
 // objects, never through the shared index, so nothing anyone staged there gets in; after, only those files' entries in
 // the shared index are set to the commit's. The worktree's uncommitted work can be recorded as a tree the same way, and
-// put back after a member's git wiped it. Git is run without a shell and with the repo's hooks off.
+// put back after a member's git wiped it. Git is run without a shell and with hooks off (`runGit`).
 import { existsSync } from 'node:fs';
 import { lstat, mkdtemp, readlink, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { checkCheckoutConfig, runGit, type GitResult, type RunGitOptions } from './git.ts';
-
-/** Git with the repo's hooks off: a hooks path that isn't a folder runs none. */
-const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
+import { STOP_AT_REPOS, throughSymlink, unsavedReposInside } from './repos-inside.ts';
 
 /** How long one git call may take. */
 const GIT_TIMEOUT_MS = 30_000;
@@ -91,32 +89,19 @@ function nameStatus(stdout: string): { status: string; path: string }[] {
 
 const notBoards = (paths: Iterable<string>) => [...new Set(paths)].filter((path) => !path.startsWith(BOARD_DIR)).sort();
 
-/** Files changed in the worktree against HEAD: tracked ones modified, added or deleted (staged or not) and untracked ones not ignored, repo-relative, sorted, never under `.agent-board/`. */
+/** Files changed in the worktree against HEAD: tracked ones modified, added or deleted (staged or not) and untracked ones not ignored, and each repo inside it that holds changes or can't be read (`unsavedReposInside`), repo-relative, sorted, never under `.agent-board/`. */
 export async function changedFiles(worktree: string): Promise<string[]> {
-  const [tracked, untracked] = await Promise.all([
-    must(worktree, ['diff', 'HEAD', '--name-status', '--no-renames', '-z', '--'], 'git diff', FILTERS_OFF),
+  const [tracked, untracked, inside] = await Promise.all([
+    must(worktree, ['diff', 'HEAD', '--name-status', '--no-renames', '-z', STOP_AT_REPOS, '--'], 'git diff', FILTERS_OFF),
     // `-t` puts a tag before each path, for the same reason as nameStatus.
     must(worktree, ['ls-files', '-t', '-z', '--others', '--exclude-standard'], 'git ls-files'),
+    unsavedReposInside(worktree, GIT_TIMEOUT_MS),
   ]);
   const others = untracked
     .split('\0')
     .filter((entry) => entry !== '')
     .map((entry) => entry.slice(2));
-  return notBoards([...nameStatus(tracked).map((entry) => entry.path), ...others]);
-}
-
-/** Whether any existing component of repo-relative `path` (the path itself included) is a symbolic link, by lstat from the worktree root. */
-export async function throughSymlink(worktree: string, path: string): Promise<boolean> {
-  let at = worktree;
-  for (const part of path.split('/').filter((part) => part !== '')) {
-    at = join(at, part);
-    try {
-      if ((await lstat(at)).isSymbolicLink()) return true;
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return notBoards([...nameStatus(tracked).map((entry) => entry.path), ...others, ...inside.map((repo) => repo.path)]);
 }
 
 /** Why `file` can't be committed or put back, or null when it can. */
@@ -291,14 +276,14 @@ async function commitNow({ worktree, branch, files: given, author, message }: Pa
   if (before.ok && before.stdout === tree) return { nothing: true };
 
   const env = { GIT_AUTHOR_NAME: author, ...(await fallbackIdentity(worktree)) };
-  const commit = await git(worktree, [...NO_HOOKS, 'commit-tree', tree, '-p', head.stdout, '-m', message, '--no-gpg-sign'], env);
+  const commit = await git(worktree, ['commit-tree', tree, '-p', head.stdout, '-m', message, '--no-gpg-sign'], env);
   if (!commit.ok) return { error: `couldn't commit: ${failed('git commit-tree', commit.stderr).message}` };
-  const moved = await git(worktree, [...NO_HOOKS, 'update-ref', '-m', message, `refs/heads/${branch}`, commit.stdout, head.stdout]);
+  const moved = await git(worktree, ['update-ref', '-m', message, `refs/heads/${branch}`, commit.stdout, head.stdout]);
   if (!moved.ok) return { error: `couldn't commit: ${branch} moved, or isn't where HEAD is, while the commit was made` };
 
   for (const chunk of chunks(files)) {
     // The reset hashes each file again to set its index entry: with the repo's filters off, as the commit stored it.
-    const reset = await pastTheLock(() => git(worktree, [...NO_HOOKS, 'reset', '-q', commit.stdout, '--', ...chunk.map(literal)], undefined, FILTERS_OFF));
+    const reset = await pastTheLock(() => git(worktree, ['reset', '-q', commit.stdout, '--', ...chunk.map(literal)], undefined, FILTERS_OFF));
     if (reset === 'locked' || !reset.ok) {
       const why = reset === 'locked' ? 'index.lock is held' : failed('git reset', reset.stderr).message;
       return { error: `committed ${commit.stdout} on ${branch}, but the shared index is stale: ${why}` };
@@ -364,14 +349,20 @@ export function restoreWork(worktree: string, tree: string, base: string): Promi
       const why = await refusal(worktree, file);
       if (why !== null) throw new Error(`couldn't put the work back: ${why}`);
     }
-    for (const chunk of chunks(files)) {
-      // Writes the worktree alone; git takes the shared index's lock to refresh its file times, never its entries.
-      const restore = await pastTheLock(() => git(worktree, [...NO_HOOKS, 'restore', `--source=${tree}`, '--worktree', '--', ...chunk.map(literal)], checked.env));
-      if (restore === 'locked') throw new Error("couldn't put the work back: index.lock is held");
-      if (!restore.ok) throw failed('git restore', restore.stderr);
-    }
+    const putBack = async (): Promise<Error | undefined> => {
+      for (const chunk of chunks(files)) {
+        // Writes the worktree alone; git takes the shared index's lock to refresh its file times, never its entries.
+        const restore = await pastTheLock(() => git(worktree, ['restore', `--source=${tree}`, '--worktree', '--', ...chunk.map(literal)], checked.env));
+        if (restore === 'locked') return new Error("couldn't put the work back: index.lock is held");
+        if (!restore.ok) return failed('git restore', restore.stderr);
+      }
+      return undefined;
+    };
+    const why = await putBack();
+    // Said first, however the restore went: a program the config came to name may have run, and be why it failed.
     const changed = await checked.after();
-    if (changed !== undefined) throw new Error(changed);
+    if (changed !== undefined) throw new Error(`${changed}${why === undefined ? '' : ` (and the restore: ${why.message})`}`);
+    if (why !== undefined) throw why;
     return files;
   });
 }

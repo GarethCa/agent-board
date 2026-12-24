@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
 import { EFFORTS, HARNESSES, type DaemonSettings, type Effort } from '@agent-board/daemon/protocol';
 import { EFFORT_LABELS } from '../board/AgentSetup';
 import { useHarnessModels } from '../harness-models';
 import { Field, Fieldset, Select } from '../ui';
+import { useDaemonSettings } from '../followed-setting';
 
 type OnError = (action: string) => (error: unknown) => void;
 
@@ -21,14 +21,10 @@ type Efforts = Pick<DaemonSettings, 'defaultEffort' | 'roleEfforts'>;
  * highest it does below it. Ultra is offered while some model takes it, or it is the one saved.
  */
 export function EffortSetting({ onError }: { onError: OnError }) {
-  const [saved, setSaved] = useState<Efforts>();
-
-  useEffect(() => {
-    window.agentBoard.flowEdges.settings().then(setSaved, onError('read the reasoning settings'));
-  }, [onError]);
+  const saved: Efforts | undefined = useDaemonSettings(onError, 'read the reasoning settings');
 
   const save = (change: Partial<Efforts>) =>
-    window.agentBoard.flowEdges.setSettings(change).then(setSaved, onError('change the reasoning settings'));
+    window.agentBoard.flowEdges.setSettings(change).catch(onError('change the reasoning settings'));
 
   const models = useHarnessModels();
   const taken = new Set<Effort | null | undefined>([

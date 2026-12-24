@@ -1,4 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { launch } from './agent-helpers.ts';
 import { centreOf, drag, onTop, overlap, settledBox, tokenOf, withDaemon, wordsBox } from './board-helpers.ts';
@@ -161,6 +163,18 @@ test("a whiteboard made in a huddle opens from its tile's chip, is drawn on by h
     await window.keyboard.type('Refunds');
     await window.keyboard.press('Enter');
     await expect(sheet.getByRole('region', { name: 'Refunds' })).toBeVisible();
+
+    // An arrow after a colour, the focus on the bar, moves the note picked and not the huddle's tile behind the pop-up.
+    const tilePlace = () => window.evaluate(async (chatId) => (await globalThis.window.agentBoard.agents.list()).find((agent) => agent.sessionId === chatId)!.position, chat.sessionId);
+    const noteLeft = () => window.evaluate(async (asked) => (await globalThis.window.agentBoard.whiteboards.read(asked)).items.find(({ kind }) => kind === 'sticky')!.x!, id);
+    const [place, noteX] = [await tilePlace(), await noteLeft()];
+    await note.click({ position: { x: 20, y: 20 } });
+    await sheet.getByRole('button', { name: 'Blue', exact: true }).click();
+    await window.keyboard.press('ArrowRight');
+    await expect.poll(noteLeft).toBe(noteX + 1);
+    // Longer than the pause before a nudged tile's place is saved.
+    await window.waitForTimeout(600);
+    expect(await tilePlace()).toEqual(place);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -206,12 +220,287 @@ test("an image is added to a whiteboard, and words an agent changed meanwhile ar
     await expect.poll(words).toBe('Pay once a day');
     await expect(note).toContainText('Pay once a day');
     await expect(useMine).toHaveCount(0);
+    // The message has gone with the button pressed, and the keys are the sheet's again.
+    await expect(sheet).toBeFocused();
 
     await sheet.getByTestId('whiteboard-image-file').setInputFiles(GRADIENT);
     await expect.poll(() => saved(window, id)).toContain('image');
     const image = sheet.locator('.react-flow__node img');
     await expect(image).toHaveCount(1);
     await expect.poll(() => image.evaluate((shown: HTMLImageElement) => shown.naturalWidth)).toBeGreaterThan(0);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test('a Markdown and a code card are written on a whiteboard by hand, and look as one an agent adds', async () => {
+  const { repo, env } = scratch('orchestrate');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_TILE_DESIGN: '', AGENT_BOARD_CLICK_OPENS: 'popup' });
+  try {
+    const chat = await startChat(window, repo, 'Print your board identity');
+    const token = await withDaemon(dataDir, (client) => tokenOf(client, chat.sessionId));
+    const id = await window.evaluate(async (huddle) => (await globalThis.window.agentBoard.whiteboards.create({ title: 'Plan', huddle })).id, chat.sessionId);
+    await withDaemon(dataDir, async (client) => {
+      const { whiteboard } = await client.call('board.readWhiteboard', { token, id });
+      await client.call('board.changeWhiteboard', { token, id, seen: whiteboard.change, ops: [{ op: 'add', kind: 'code', x: 0, y: 0, data: { source: 'const agent = 1;', path: 'src/agent.ts' } }] });
+    });
+    await window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`).getByTestId('tile-whiteboard').click();
+    const sheet = window.getByTestId('agent-popup').getByTestId('whiteboard-sheet');
+    const card = (kind: string) => sheet.locator(`[data-testid="whiteboard-block"][data-kind="${kind}"]`);
+    const put = async (tool: string, across: number, down: number) => {
+      await sheet.getByRole('button', { name: tool, exact: true }).click();
+      const at = await placeOn(sheet, across, down);
+      await window.mouse.click(at.x, at.y);
+    };
+    await expect(card('code')).toHaveCount(1);
+
+    await put('Markdown', 0.25, 0.3);
+    await window.keyboard.type('# Why\n\n- one');
+    await window.keyboard.press('Escape');
+    await expect(card('markdown').getByRole('heading', { name: 'Why' })).toBeVisible();
+    await expect(card('markdown').getByRole('listitem')).toHaveText('one');
+
+    // A code card's file and first line are typed beside its code, without the card closing in between.
+    await put('Code', 0.75, 0.75);
+    await window.keyboard.type('const user = 2;');
+    const field = (name: string) => sheet.getByRole('textbox', { name });
+    await field('File path').fill('src/user.ts');
+    await field('First line').fill('41');
+    await window.keyboard.press('Enter');
+    await expect(field('File path')).toHaveCount(0);
+    const byHand = card('code').filter({ hasText: 'src/user.ts' });
+    await expect(byHand.locator('[data-line="41"]')).toHaveText('const user = 2;');
+    for (const each of [byHand, card('code').filter({ hasText: 'src/agent.ts' })]) await expect(each.locator('.hljs-keyword')).toHaveText('const');
+
+    // An agent renames the file while its code is typed in: both are kept, and one undo takes back only the typing.
+    const agents = card('code').filter({ hasText: 'const agent' });
+    await agents.dblclick();
+    await field('Code').fill('const agent = 3;');
+    await withDaemon(dataDir, async (client) => {
+      const { whiteboard, items } = await client.call('board.readWhiteboard', { token, id });
+      const item = items.find(({ data }) => (data as { path?: string }).path === 'src/agent.ts')!;
+      await client.call('board.changeWhiteboard', { token, id, seen: whiteboard.change, ops: [{ op: 'edit', id: item.id, data: { path: 'src/renamed.ts' } }] });
+    });
+    await window.keyboard.press('Escape');
+    const renamed = card('code').filter({ hasText: 'src/renamed.ts' });
+    await expect(renamed.locator('[data-line="1"]')).toHaveText('const agent = 3;');
+    await window.keyboard.press('ControlOrMeta+z');
+    await expect(renamed.locator('[data-line="1"]')).toHaveText('const agent = 1;');
+
+    // One left with nothing in it goes.
+    await put('Markdown', 0.25, 0.75);
+    await expect(card('markdown')).toHaveCount(2);
+    await window.keyboard.press('Escape');
+    await expect(card('markdown')).toHaveCount(1);
+    await expect.poll(() => saved(window, id)).toEqual(['code', 'code', 'markdown']);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test('a Mermaid block is drawn as it is written, keeps its last good drawing over a mistake, and an agent’s can load nothing nor hold up the app', async () => {
+  const { repo, env } = scratch('orchestrate');
+  const dataDir = tempDataDir();
+  // Anything a diagram loads would come here.
+  const asked: string[] = [];
+  const outside = createServer((request, response) => {
+    asked.push(request.url ?? '');
+    response.end();
+  });
+  await new Promise<void>((listening) => outside.listen(0, '127.0.0.1', listening));
+  const { port } = outside.address() as AddressInfo;
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_TILE_DESIGN: '', AGENT_BOARD_CLICK_OPENS: 'popup' });
+  try {
+    const chat = await startChat(window, repo, 'Print your board identity');
+    const token = await withDaemon(dataDir, (client) => tokenOf(client, chat.sessionId));
+    const id = await window.evaluate(async (huddle) => (await globalThis.window.agentBoard.whiteboards.create({ title: 'Plan', huddle })).id, chat.sessionId);
+    const agentAdds = (source: string, y: number) =>
+      withDaemon(dataDir, async (client) => {
+        const { whiteboard } = await client.call('board.readWhiteboard', { token, id });
+        await client.call('board.changeWhiteboard', { token, id, seen: whiteboard.change, ops: [{ op: 'add', kind: 'mermaid', x: 0, y, width: 480, height: 240, data: { source } }] });
+      });
+    const url = `http://127.0.0.1:${port}`;
+    await agentAdds(`%%{init: {"securityLevel": "loose", "themeCSS": "@import url(${url}/css);"}}%%\nflowchart LR\n  agent["<img src='${url}/label'>"] --> B\n  click B "${url}/click"`, 0);
+    await window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`).getByTestId('tile-whiteboard').click();
+    const sheet = window.getByTestId('agent-popup').getByTestId('whiteboard-sheet');
+    const blocks = sheet.locator('[data-testid="whiteboard-block"][data-kind="mermaid"]');
+    const isDrawn = (image: HTMLImageElement) => image.complete && image.naturalWidth > 0;
+    const picture = (block: Locator) => block.getByRole('img', { name: 'Mermaid diagram' });
+    await expect(picture(blocks)).toBeVisible();
+    await expect.poll(() => picture(blocks).evaluate(isDrawn)).toBe(true);
+    const served = await app.evaluate(async ({ net }, src) => (await net.fetch(src)).text(), (await picture(blocks).getAttribute('src'))!);
+    expect(served).toContain('<svg');
+    // Its label says `<img src=…>` as words, so what could load is looked for in the tags; a style is looked for anywhere.
+    const tags = served.match(/<[^>]*>/g)!.join('');
+    expect(tags).not.toMatch(/<(script|link|foreignObject|image|img|a)[\s/>]|(href|src)="(?!#)/i);
+    expect(served).not.toMatch(/@import|url\((?!["']?#)/i);
+    // Its name may show the address as words, but nothing is asked of it.
+    expect(served).not.toContain(`${url}/c`);
+
+    // Written by hand: drawn as it is typed, beside its source.
+    await sheet.getByRole('button', { name: 'Mermaid', exact: true }).click();
+    const at = await placeOn(sheet, 0.7, 0.75);
+    await window.mouse.click(at.x, at.y);
+    await expect(blocks).toHaveCount(2);
+    const mine = blocks.nth(1);
+    const source = mine.getByRole('textbox', { name: 'Mermaid source' });
+    await source.fill('sequenceDiagram\n  A->>B: hi');
+    await expect.poll(() => picture(mine).evaluate(isDrawn)).toBe(true);
+    const good = await picture(mine).getAttribute('src');
+    await source.fill('sequenceDiagram\n  A->>');
+    await expect(mine.getByRole('status')).toContainText('Parse error');
+    await expect(picture(mine)).toHaveAttribute('src', good!);
+    await source.fill('sequenceDiagram\n  A->>B: hello');
+    await expect(mine.getByRole('status')).toHaveCount(0);
+    await expect(picture(mine)).not.toHaveAttribute('src', good!);
+    await window.keyboard.press('Escape');
+    await expect(source).toHaveCount(0);
+    await expect(picture(mine)).toBeVisible();
+    // Added here, it takes its first drawing's size once it is no longer typed in, and keeps it.
+    const size = () => mine.evaluate((block: HTMLElement) => [block.offsetWidth, block.offsetHeight]);
+    await expect.poll(size).not.toEqual([640, 360]);
+    const fitted = await size();
+    await mine.dblclick();
+    await source.fill('sequenceDiagram\n  A->>B: hello\n  B->>C: and on\n  C->>D: and further');
+    await window.keyboard.press('Escape');
+    await expect(source).toHaveCount(0);
+    expect(await size()).toEqual(fitted);
+
+    // A key pressed on its Source button is not the sheet's, which would delete the block.
+    await mine.dblclick();
+    await mine.getByRole('button', { name: 'Source', exact: true }).click();
+    await mine.getByRole('button', { name: 'Source', exact: true }).focus();
+    await window.keyboard.press('Backspace');
+    await expect(blocks).toHaveCount(2);
+    await source.click();
+    await window.keyboard.press('Escape');
+    await expect(source).toHaveCount(0);
+
+    // An empty one left by its Diagram button leaves nothing behind.
+    await sheet.getByRole('button', { name: 'Mermaid', exact: true }).click();
+    const spare = await placeOn(sheet, 0.3, 0.75);
+    await window.mouse.click(spare.x, spare.y);
+    await expect(blocks).toHaveCount(3);
+    await blocks.nth(2).getByRole('button', { name: 'Diagram', exact: true }).click();
+    await expect(blocks).toHaveCount(2);
+
+    // One that never finishes is stopped, with the window answering all the while.
+    await agentAdds(`mindmap\n root\n${Array.from({ length: 4500 }, (_, n) => `${' '.repeat(2 + (n % 3))}n${n}`).join('\n')}`, 300);
+    await expect(blocks).toHaveCount(3);
+    await expect(blocks.getByRole('status')).toContainText('Waiting to be drawn');
+    const slowest = await window.evaluate(async () => {
+      let worst = 0;
+      let last = performance.now();
+      for (const end = last + 4_000; last < end; ) {
+        await new Promise((frame) => setTimeout(frame, 50));
+        const now = performance.now();
+        worst = Math.max(worst, now - last);
+        last = now;
+      }
+      return worst;
+    });
+    expect(slowest).toBeLessThan(1_500);
+    await expect(blocks.getByRole('status')).toContainText('too long', { timeout: 15_000 });
+    // Tried again by hand, it waits, and is stopped again. The button goes, and the keys are still the sheet's.
+    await blocks.getByRole('button', { name: 'Try again' }).click();
+    await expect(blocks.getByRole('status')).toContainText('Waiting to be drawn');
+    await expect(sheet).toBeFocused();
+    await expect(blocks.getByRole('status')).toContainText('too long', { timeout: 15_000 });
+    // Tried again beside its source, it is still typed in.
+    await blocks.getByText('too long').dblclick();
+    const slow = blocks.getByRole('textbox', { name: 'Mermaid source' });
+    await expect(slow).toBeFocused();
+    await blocks.getByRole('button', { name: 'Try again' }).click();
+    await expect(blocks.getByRole('status')).toContainText('Waiting to be drawn');
+    await expect(slow).toBeFocused();
+    expect(asked).toEqual([]);
+  } finally {
+    outside.close();
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test('a Mermaid block is turned into shapes that move, and back after a warning, and one of a kind that can’t be stays a block', async () => {
+  const { repo, env } = scratch('orchestrate');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_TILE_DESIGN: '', AGENT_BOARD_CLICK_OPENS: 'popup' });
+  try {
+    const chat = await startChat(window, repo, 'Print your board identity');
+    const token = await withDaemon(dataDir, (client) => tokenOf(client, chat.sessionId));
+    const id = await window.evaluate(async (huddle) => (await globalThis.window.agentBoard.whiteboards.create({ title: 'Plan', huddle })).id, chat.sessionId);
+    const items = () => withDaemon(dataDir, async (client) => (await client.call('board.readWhiteboard', { token, id })).items);
+    const source = 'flowchart LR\n  A[Start] -->|go| B{Ready}';
+    await withDaemon(dataDir, (client) =>
+      client.call('board.changeWhiteboard', {
+        token, id, seen: 0,
+        ops: [
+          { op: 'add', kind: 'mermaid', x: 0, y: 0, width: 480, height: 240, data: { source } },
+          { op: 'add', kind: 'mermaid', x: 0, y: 400, width: 480, height: 240, data: { source: 'sequenceDiagram\n  A->>B: hi' } },
+        ],
+      }),
+    );
+    await window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`).getByTestId('tile-whiteboard').click();
+    const sheet = window.getByTestId('agent-popup').getByTestId('whiteboard-sheet');
+    const blocks = sheet.locator('[data-testid="whiteboard-block"][data-kind="mermaid"]');
+    const shapes = sheet.getByTestId('shape');
+    const bar = sheet.getByRole('group', { name: 'Shapes made from Mermaid' });
+    await expect(blocks).toHaveCount(2);
+
+    // A kind that can't be turned into shapes says so before it is pressed, and stays.
+    await blocks.nth(1).click();
+    const convert = sheet.getByRole('button', { name: 'Convert to shapes' });
+    await expect(convert).toHaveAttribute('aria-disabled', 'true');
+    await convert.hover();
+    await expect(window.getByRole('tooltip')).toContainText('Only flowcharts and class diagrams can be turned into shapes');
+    // Playwright won't press a disabled button unless told to.
+    await convert.click({ force: true });
+    await expect(blocks).toHaveCount(2);
+
+    // A flowchart becomes shapes in its place, all of them picked, with its source kept.
+    await blocks.nth(0).click();
+    await sheet.getByRole('button', { name: 'Convert to shapes' }).click();
+    await expect(shapes).toHaveCount(2);
+    await expect(blocks).toHaveCount(1);
+    await expect(sheet.locator('.react-flow__node.selected').getByTestId('shape')).toHaveCount(2);
+    await expect.poll(async () => (await items()).filter(({ parent }) => parent !== null).map(({ kind }) => kind).sort()).toEqual(['connector', 'shape', 'shape']);
+    expect((await items()).filter(({ kind }) => kind === 'mermaid').map(({ data }) => data.source)).toContain(source);
+
+    // They are moved as any shape is.
+    const placed = async () => (await items()).filter(({ kind }) => kind === 'shape').map(({ x }) => x);
+    const before = await placed();
+    await window.keyboard.press('ArrowRight');
+    await expect.poll(placed).not.toEqual(before);
+
+    // Back to the block only once the warning is answered, and one undo brings the shapes back.
+    await bar.getByRole('button', { name: 'Back to Mermaid…' }).click();
+    await expect(bar.getByRole('alert')).toContainText('will be lost');
+    // The safe answer has the focus, so Enter pressed twice loses nothing.
+    await expect(bar.getByRole('button', { name: 'Keep the shapes' })).toBeFocused();
+    await bar.getByRole('button', { name: 'Keep the shapes' }).click();
+    await expect(shapes).toHaveCount(2);
+    // The button pressed has gone, and the keys are still the sheet's.
+    await expect(sheet).toBeFocused();
+    await bar.getByRole('button', { name: 'Back to Mermaid…' }).click();
+    await bar.getByRole('button', { name: 'Back to Mermaid', exact: true }).click();
+    await expect(shapes).toHaveCount(0);
+    await expect(blocks).toHaveCount(2);
+    await window.keyboard.press('ControlOrMeta+z');
+    await expect(shapes).toHaveCount(2);
+    await expect(blocks).toHaveCount(1);
+
+    // Deleted, the shapes leave the block, picked: a second press takes it too.
+    await shapes.first().click();
+    await bar.getByRole('button', { name: 'Select all' }).click();
+    await window.keyboard.press('Backspace');
+    await expect(shapes).toHaveCount(0);
+    await expect(blocks).toHaveCount(2);
+    await expect(window.getByText('The Mermaid diagram is back in place of its shapes.')).toBeVisible();
+    await window.keyboard.press('Backspace');
+    await expect(blocks).toHaveCount(1);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -362,6 +651,170 @@ test("a note picked on the board has its handles round it, and several their box
     expect(overlap(round, await settledBox(first)) && overlap(round, await settledBox(second))).toBe(true);
   } finally {
     await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test('a whiteboard put on the board with its tool opens in a pop-up to draw on, shows what was drawn, and comes back with undo', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, {});
+  try {
+    const frame = window.getByTestId('whiteboard-frame');
+    const popup = window.getByTestId('whiteboard-full');
+    const sheet = popup.getByTestId('whiteboard-sheet');
+    const pane = await settledBox(window.locator('.react-flow__pane').first());
+    await window.keyboard.press('w');
+    await expect(window.getByTestId('board-tool')).toHaveAttribute('data-tool', 'whiteboard');
+    // Clear of the empty board's welcome, which is over its middle.
+    await window.mouse.click(pane.x + pane.width / 4, pane.y + pane.height / 2);
+    await expect(frame).toHaveCount(1);
+    const node = window.locator('.react-flow__node', { has: frame });
+    expect(await node.evaluate((element: HTMLElement) => [element.offsetWidth, element.offsetHeight])).toEqual([640, 400]);
+    const id = await window.evaluate(async () => (await globalThis.window.agentBoard.whiteboards.list())[0]!.id);
+
+    // Over the picture, where the double-click is still the object's.
+    const at = await settledBox(frame);
+    await window.mouse.dblclick(at.x + at.width / 2, at.y + at.height * 0.7);
+    await expect(sheet).toHaveAttribute('data-state', 'open');
+    await expect(sheet).toBeFocused();
+    // Headed by the board it is on, then its name.
+    await expect(popup.locator('.full-screen-crumb')).toHaveText('My boardWhiteboard');
+    await sheet.getByTestId('whiteboard-toolbar').getByRole('button', { name: 'Sticky note', exact: true }).click();
+    const note = await placeOn(sheet, 0.5, 0.5);
+    await window.mouse.click(note.x, note.y);
+    await window.keyboard.type('Pay once');
+    // Esc leaves the note's text, with the note still picked.
+    const picked = sheet.locator('[data-own-escape]');
+    await window.keyboard.press('Escape');
+    await expect(picked).toHaveCount(1);
+    await expect.poll(() => saved(window, id)).toContain('sticky');
+    // An arrow key moves the note picked, with the focus on its bar too, never the object under the pop-up.
+    const before = await node.evaluate((element: HTMLElement) => element.style.transform);
+    const noteLeft = () => window.evaluate(async (asked) => (await globalThis.window.agentBoard.whiteboards.read(asked)).items.find(({ kind }) => kind === 'sticky')!.x, id);
+    const left = (await noteLeft())!;
+    await window.keyboard.press('ArrowRight');
+    await expect.poll(noteLeft).toBe(left + 1);
+    await sheet.getByRole('button', { name: 'Blue', exact: true }).click();
+    await window.keyboard.press('ArrowRight');
+    await expect.poll(noteLeft).toBe(left + 2);
+    // The next Esc leaves the note, and the pop-up stays open.
+    await window.keyboard.press('Escape');
+    await expect(picked).toHaveCount(0);
+    await expect(popup).toBeVisible();
+    // With nothing picked, on the sheet or on the pop-up's header, the delete key takes nothing: not the object behind, still selected.
+    await window.keyboard.press('Backspace');
+    await popup.getByRole('button', { name: 'Close', exact: true }).focus();
+    await window.keyboard.press('Backspace');
+    // Nor does a paste add to the board behind.
+    await app.evaluate(({ clipboard }) => clipboard.writeText('https://example.test/plan'));
+    await window.keyboard.press('Meta+v');
+    // Long enough for a paste to have reached the daemon, had it added anything.
+    await window.waitForTimeout(500);
+    expect(await window.evaluate(async () => (await globalThis.window.agentBoard.items.list()).map(({ kind }) => kind))).toEqual(['whiteboard']);
+    await sheet.focus();
+    await window.keyboard.press('Escape');
+    await expect(popup).toBeHidden();
+    await expect(frame).toHaveCount(1);
+    expect(await node.evaluate((element: HTMLElement) => element.style.transform)).toBe(before);
+    await expect(frame.getByTestId('sticky')).toContainText('Pay once');
+
+    // Off the board with its key and back with undo: nothing of the sheet is lost.
+    await node.click({ position: { x: 60, y: 14 } });
+    await window.keyboard.press('Backspace');
+    await expect(frame).toHaveCount(0);
+    await window.keyboard.press('Meta+z');
+    await expect(frame.getByTestId('sticky')).toContainText('Pay once');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test("a whiteboard moves between a huddle's tab and the board both ways, and closing or deleting the huddle asks about one that is only its tab", async () => {
+  test.setTimeout(90_000);
+  const { repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_TILE_DESIGN: '', AGENT_BOARD_CLICK_OPENS: 'popup' });
+  try {
+    const chat = await startChat(window, repo, 'Plan the checkout');
+    const id = await window.evaluate(async (huddle) => {
+      const { whiteboards } = globalThis.window.agentBoard;
+      const made = await whiteboards.create({ title: 'Plan', huddle });
+      await whiteboards.change(made.id, [{ op: 'add', kind: 'section', x: 0, y: 0, width: 1200, height: 760, data: { title: 'Sketch', color: null } }]);
+      return made.id;
+    }, chat.sessionId);
+    const placed = () =>
+      window.evaluate(async (asked) => {
+        const { huddle, itemId } = (await globalThis.window.agentBoard.whiteboards.list()).find((each) => each.id === asked)!;
+        return { huddle, onBoard: itemId !== null };
+      }, id);
+    const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
+    const popup = window.getByTestId('agent-popup');
+    await expect(card).toBeVisible({ timeout: 30_000 });
+
+    // Moved to the board from the tab's menu, it is no tab.
+    await card.getByTestId('tile-whiteboard').click();
+    const more = popup.getByTestId('whiteboard-tab-more');
+    await more.click();
+    await window.getByRole('menuitem', { name: /^Move to the board/ }).click();
+    await expect.poll(placed).toEqual({ huddle: null, onBoard: true });
+    await expect(more).toHaveCount(0);
+    // The chat has the keys again, as when any view over it goes, so Esc would be the agent's.
+    await expect(popup.locator('.session-window-main :is(.xterm-helper-textarea, textarea)').first()).toBeFocused();
+    await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
+    await expect(popup).toBeHidden();
+
+    // Made the huddle's tab again from its frame, whose chip and a double-click then open it there, and off the board from the tab.
+    await window.getByRole('button', { name: 'Fit View' }).click();
+    const frame = window.getByTestId('whiteboard-frame');
+    await settledBox(frame);
+    await frame.click();
+    await window.getByRole('button', { name: "Make it a huddle's tab" }).click();
+    await window.getByRole('menuitem', { name: chat.name }).click();
+    await expect.poll(placed).toEqual({ huddle: chat.sessionId, onBoard: true });
+    await frame.getByTestId('whiteboard-frame-huddle').click();
+    await expect(more).toBeVisible();
+    await window.keyboard.press('Escape');
+    await expect(popup).toBeHidden();
+    const at = await settledBox(frame);
+    await window.mouse.dblclick(at.x + at.width / 2, at.y + at.height * 0.7);
+    await more.click();
+    await window.getByRole('menuitem', { name: /^Take off the board/ }).click();
+    await expect.poll(placed).toEqual({ huddle: chat.sessionId, onBoard: false });
+    // By its button: the menu gave the focus back to its ⋯, whose tooltip takes the first Esc.
+    await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
+    await expect(popup).toBeHidden();
+
+    // Closing, which only its tile's ⋯ offers, asks, with the board as the default.
+    const close = window.getByRole('menuitem', { name: 'Close huddle…' });
+    await expect(async () => {
+      if (await close.isVisible()) return;
+      await window.keyboard.press('Escape');
+      // The tile's buttons take no click until the pointer is over it.
+      await card.hover({ timeout: 2_000 });
+      await card.getByRole('button', { name: 'More', exact: true }).click({ timeout: 2_000 });
+      await expect(close).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
+    await close.click();
+    const ask = window.getByRole('alertdialog', { name: 'Close huddle?' });
+    await expect(ask).toContainText('“Plan” is only in this huddle. Where should it go?');
+    await expect(ask.getByRole('button', { name: 'Put on the board' })).toHaveAttribute('aria-pressed', 'true');
+    await ask.getByRole('button', { name: 'Close huddle' }).click();
+    await expect.poll(placed, { timeout: 20_000 }).toEqual({ huddle: chat.sessionId, onBoard: true });
+    await expect(frame).toHaveCount(1);
+
+    // Off the board, it is only the ended huddle's tab: deleting the chat asks too, and Delete leaves it in no place.
+    await window.evaluate((asked) => globalThis.window.agentBoard.whiteboards.place({ id: asked, place: null }), id);
+    await expect(frame).toHaveCount(0);
+    await card.click({ button: 'right' });
+    await window.getByRole('menuitem', { name: /^Delete agent/ }).click();
+    const askDelete = window.getByRole('alertdialog', { name: 'Delete agent?' });
+    await askDelete.getByRole('button', { name: 'Delete', exact: true }).click();
+    await askDelete.getByRole('button', { name: 'Delete agent' }).click();
+    await expect(card).toHaveCount(0, { timeout: 20_000 });
+    await expect.poll(placed).toEqual({ huddle: null, onBoard: false });
+  } finally {
+    await app.close().catch(() => {});
     await removeDataDir(dataDir);
   }
 });

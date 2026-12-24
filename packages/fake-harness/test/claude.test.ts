@@ -1130,6 +1130,56 @@ describe('fake claude', () => {
     const pre = recorder.events.find((event) => event.hook_event_name === 'PreToolUse')!;
     expect(pre).toMatchObject({ tool_name: 'Bash', tool_input: { command: 'sleep 30', run_in_background: true } });
   });
+
+  /** The conversation's entries, and the background command's call and task in it. */
+  const backgroundCall = () => {
+    const entries = readJsonl(recorder.events[0]!.transcript_path as string);
+    const { tool_use_id: call, tool_response: response } = recorder.events.find((event) => event.hook_event_name === 'PostToolUse')!;
+    return { entries, call: call as string, taskId: (response as { backgroundTaskId: string }).backgroundTaskId };
+  };
+
+  it.each([
+    ['true', 'completed', 'completed (exit code 0)'],
+    ['exit 3', 'failed', 'failed with exit code 3'],
+  ])("background: `%s` reports back as Claude's own prompt, %s, which starts the turn after", async (command, status, how) => {
+    const result = await runFake('claude', { scenario: 'background', args: ['-p', '--settings', settings(), command] });
+
+    expect(result.code).toBe(0);
+    const { entries, call, taskId } = backgroundCall();
+    const notice = entries.at(-2)!;
+    expect(notice).toMatchObject({ type: 'user', origin: { kind: 'task-notification' } });
+    const text = (notice.message as { content: string }).content;
+    expect(text.startsWith(`<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>${call}</tool-use-id>\n`)).toBe(true);
+    expect(text).toContain(`<status>${status}</status>\n<summary>Background command "${command}" ${how}</summary>`);
+    expect(entries.at(-1)).toMatchObject({ type: 'assistant', message: { content: [{ type: 'text', text: 'The command finished.' }] } });
+  });
+
+  it("background: the command's output goes to a file the call's result and the report name, as Claude Code 2.1.334 does", async () => {
+    await runFake('claude', { scenario: 'background', args: ['-p', '--settings', settings(), 'echo out; echo err >&2'] });
+
+    const { entries, call, taskId } = backgroundCall();
+    const result = entries.find((entry) => (entry.toolUseResult as { backgroundTaskId?: string } | undefined)?.backgroundTaskId === taskId)!;
+    const { backgroundOutputPath: path } = result.toolUseResult as { backgroundOutputPath: string };
+    expect(path.endsWith(`/${recorder.events[0]!.session_id as string}/tasks/${taskId}.output`)).toBe(true);
+    expect(readFileSync(path, 'utf8')).toBe('out\nerr\n');
+    expect(result).toMatchObject({
+      message: { content: [{ tool_use_id: call, content: `Command running in background with ID: ${taskId}. Output is being written to: ${path}. You will be notified when it completes.` }] },
+    });
+    expect((entries.at(-2)!.message as { content: string }).content).toContain(`<output-file>${path}</output-file>`);
+  });
+
+  it('orchestrate: takes the report of a "Background, then work on: <command>" prompt in the same turn, after a call', async () => {
+    const result = await runFake('claude', { scenario: 'orchestrate', args: ['-p', '--settings', settings(), 'Background, then work on: exit 1'] });
+
+    expect(result.code).toBe(0);
+    expect(recorder.events.filter((event) => event.hook_event_name === 'Stop')).toHaveLength(1);
+    const { entries, call } = backgroundCall();
+    expect(entries.slice(-3).map((entry) => entry.type)).toEqual(['user', 'attachment', 'assistant']);
+    expect(entries.at(-2)).toMatchObject({ attachment: { type: 'queued_command', commandMode: 'task-notification' } });
+    const { prompt } = entries.at(-2)!.attachment as { prompt: string };
+    expect(prompt).toContain(`<tool-use-id>${call}</tool-use-id>`);
+    expect(prompt).toContain('<status>failed</status>');
+  });
 });
 
 describe('claude MCP servers', () => {

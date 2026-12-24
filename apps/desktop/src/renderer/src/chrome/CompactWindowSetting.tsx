@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { COMPACT_WINDOW_RANGE } from '@agent-board/daemon/protocol';
 import { Field, Input, Select } from '../ui';
+import { useDaemonSettings } from '../followed-setting';
 
 type OnError = (action: string) => (error: unknown) => void;
 
@@ -23,18 +24,16 @@ export function CompactWindowSetting({ onError }: { onError: OnError }) {
     setText(window === 0 ? '' : String(window));
   };
 
+  const read = useDaemonSettings(onError, 'read the compact window')?.compactWindow;
   useEffect(() => {
-    window.agentBoard.flowEdges.settings().then((settings) => adopt(settings.compactWindow), onError('read the compact window'));
-  }, [onError]);
+    if (read !== undefined) adopt(read);
+  }, [read]);
 
   const save = (compactWindow: number) => {
-    window.agentBoard.flowEdges.setSettings({ compactWindow }).then(
-      (settings) => adopt(settings.compactWindow),
-      (error: unknown) => {
-        if (saved !== undefined) adopt(saved);
-        onError('change the compact window')(error);
-      },
-    );
+    window.agentBoard.flowEdges.setSettings({ compactWindow }).catch((error: unknown) => {
+      if (saved !== undefined) adopt(saved);
+      onError('change the compact window')(error);
+    });
   };
 
   const choose = (value: string) => {

@@ -1,5 +1,5 @@
 // What a queue card shows, worked out from its data and jobs: kept apart from React, so it is tested on its own.
-import { isPutOff, isQueueWork, type QueueAudience, type QueueData, type QueueJob, type QueueJobChange } from '@agent-board/daemon/protocol';
+import { MAX_DRAIN_DROPS, isPutOff, isQueueWork, type Harness, type QueueAudience, type QueueData, type QueueJob, type QueueJobChange } from '@agent-board/daemon/protocol';
 import { whoText } from './list-card-text';
 
 /** How many done jobs the peek shows, under the open ones. */
@@ -66,9 +66,30 @@ export function moveTarget(open: readonly QueueJob[], job: QueueJob, by: -1 | 1)
 /** The done jobs, newest first, as the daemon lists them. */
 export const doneJobs = (jobs: readonly QueueJob[]): QueueJob[] => jobs.filter((job) => job.state === 'done');
 
+const isWaiting = (job: QueueJob, now: string) => isQueueWork(job.kind) && job.state === 'queued' && !isPutOff(job, now);
+
 /** The job an agent's `queue take` takes next: the first waiting job (not info, nor one marked Later) in the queue's order. */
 export function nextJob(jobs: readonly QueueJob[], now = nowText()): QueueJob | undefined {
-  return jobs.find((job) => isQueueWork(job.kind) && job.state === 'queued' && !isPutOff(job, now));
+  return jobs.find((job) => isWaiting(job, now));
+}
+
+/** The waiting jobs dropped back so often that no agent is started on them: they are left for the user. */
+export const leftJobs = (jobs: readonly QueueJob[], now = nowText()): QueueJob[] => jobs.filter((job) => isWaiting(job, now) && job.drops >= MAX_DRAIN_DROPS);
+
+/** Whether a job waits that the queue's drain, or a crew it feeds, takes next. */
+export const hasJobToStart = (jobs: readonly QueueJob[], now = nowText()): boolean => jobs.some((job) => isWaiting(job, now) && job.drops < MAX_DRAIN_DROPS);
+
+/** What a crew's queue feeds: the harness of the member its jobs go to. */
+export interface FedCrew {
+  queueId: string;
+  harness: Harness;
+}
+
+/** The harnesses that work for queue `id` by themselves: its drain's agents', and those of each crew it feeds. */
+export function takerHarnesses(id: string, queue: Pick<QueueData, 'audience' | 'noAgents' | 'drain'>, crews: readonly FedCrew[]): Harness[] {
+  if (queue.audience !== 'agents' || queue.noAgents) return [];
+  const drain = queue.drain?.on === true ? [queue.drain.harness] : [];
+  return [...new Set([...drain, ...crews.filter((crew) => crew.queueId === id).map((crew) => crew.harness)])];
 }
 
 /** 1st, 2nd, 3rd, 4th … 11th, 12th, 13th … 21st, 22nd. */
@@ -106,14 +127,21 @@ export function linkText(link: string): string {
 /**
  * What a row's corner says: its taker while taken, who finished it once done, else its link and, for a job dropped back,
  * the try that comes next ("#12 · 2nd try"), else the agent that queued it. The user's own rows say nothing there: they
- * are the card's default.
+ * are the card's default. One a flow added names that `flow`, after its link.
  */
-export function jobCorner(job: QueueJob): string {
-  if (job.state === 'taken' && job.takenBy !== null) return whoText(job.takenBy);
-  if (job.state === 'done' && job.doneBy !== null) return whoText(job.doneBy);
-  const said = job.link !== null ? linkText(job.link) : job.madeBy.kind === 'agent' ? whoText(job.madeBy) : '';
+export function jobCorner(job: QueueJob, flow?: string): CornerPart[] {
+  if (job.state === 'taken' && job.takenBy !== null) return [{ text: whoText(job.takenBy) }];
+  if (job.state === 'done' && job.doneBy !== null) return [{ text: whoText(job.doneBy) }];
+  const maker = job.link === null && job.madeBy.kind === 'agent' ? whoText(job.madeBy) : '';
   const tried = job.state === 'queued' && job.drops > 0 ? `${ordinal(job.drops + 1)} try` : '';
-  return [said, tried].filter((part) => part !== '').join(' · ');
+  const parts: CornerPart[] = [{ text: job.link === null ? '' : linkText(job.link) }, flow === undefined ? { text: maker } : { text: flow, flow: true }, { text: tried }];
+  return parts.filter(({ text }) => text !== '');
+}
+
+/** One thing a row's corner says; `flow` on the name of the flow that added the job. */
+export interface CornerPart {
+  text: string;
+  flow?: true;
 }
 
 /** A job's text on one line. */

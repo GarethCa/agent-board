@@ -248,6 +248,9 @@ export function createIntakeWebhooks(options: IntakeWebhooksOptions) {
   const selectBySource = db.prepare('SELECT address, flow_id, source_id FROM intake_webhooks WHERE flow_id = ? AND source_id = ?');
   const selectAll = db.prepare('SELECT address, flow_id, source_id FROM intake_webhooks');
   const insertWebhook = db.prepare('INSERT INTO intake_webhooks (address, flow_id, source_id, created_at) VALUES (?, ?, ?, ?)');
+  // No flow has an empty id, and its own address keeps the row unique. An older daemon reads it as a row whose flow has
+  // gone: nothing is at its address, and its next prune deletes the secret and the row.
+  const letGo = db.prepare("UPDATE intake_webhooks SET flow_id = '', source_id = address WHERE address = ?");
   const deleteWebhook = db.prepare('DELETE FROM intake_webhooks WHERE address = ?');
   const countRefusal = db.prepare(
     'INSERT INTO intake_webhook_refusals (address, reason, count, last_at) VALUES (?, ?, 1, ?) ON CONFLICT (address, reason) DO UPDATE SET count = count + 1, last_at = excluded.last_at',
@@ -374,8 +377,8 @@ export function createIntakeWebhooks(options: IntakeWebhooksOptions) {
   };
 
   /**
-   * Lets go of a source's secret, then its address and counts: its flow is gone. The row stays until the keychain
-   * has let go too, so a failed delete is tried again at the next prune.
+   * Deletes the secret of an address let go of, then its row, samples and counts. The row stays until the keychain has
+   * let go too, so a failed delete is tried again at the next prune.
    */
   const forget = (address: string) =>
     keychainTurn(address, async () => {
@@ -389,10 +392,15 @@ export function createIntakeWebhooks(options: IntakeWebhooksOptions) {
       throttled.delete(address);
     }).catch((error: unknown) => options.log?.(`could not delete the secret of intake webhook ${address}: ${(error as Error).message}`));
 
-  /** Forgets every source whose flow has gone. */
+  /**
+   * Forgets every source whose flow has gone, or no longer has it as a webhook source. Each row is first taken off its
+   * flow and source, before anything is awaited: from then on nothing is at its address, and a source put back under
+   * the same id gets a new one, however long the keychain takes or if it refuses.
+   */
   const prune = async (): Promise<void> => {
     try {
-      const gone = (selectAll.all() as unknown as WebhookRow[]).filter((row) => store.flow(row.flow_id) === undefined);
+      const gone = (selectAll.all() as unknown as WebhookRow[]).filter((row) => sourceAt(row.address) === undefined);
+      for (const row of gone) letGo.run(row.address);
       await Promise.all(gone.map((row) => forget(row.address)));
     } catch (error) {
       // The database closed as the daemon stopped: the next start prunes.
@@ -477,6 +485,8 @@ export function createIntakeWebhooks(options: IntakeWebhooksOptions) {
     } catch (error) {
       options.log?.(`could not read the secret of intake webhook ${address}: ${(error as Error).message}`);
     }
+    // Its source went while the body or the secret was read: one put back since has another address and secret.
+    if (sourceAt(address) === undefined) return reply(response, 404, 'no intake source has this address');
     if (secret === undefined) return refused('no-secret', 503, 'this source has no secret to check requests by');
     const auth = checkWebhookAuth(request.headers, body, secret, clock.now());
     if (!auth.ok) return refused(auth.reason, 401, auth.reason === 'stale' ? 'the signature is more than 5 minutes from now' : 'the signature or token is not right');
@@ -585,11 +595,11 @@ export function createIntakeWebhooks(options: IntakeWebhooksOptions) {
   return {
     serve,
     handlers,
-    /** Lets go of the sources of every flow that is gone, as the daemon starts. */
+    /** Lets go of every source that has gone from its flow, or with it, as the daemon starts. */
     prune,
-    /** Lets go of a deleted flow's sources. */
+    /** Lets go of a deleted flow's sources, and of those a saved flow no longer has. */
     onEvent(event: DaemonEvent) {
-      if (event.type === 'intake.updated' && event.flow === null) void prune();
+      if (event.type === 'intake.updated' && event.live === undefined) void prune();
     },
   };
 }

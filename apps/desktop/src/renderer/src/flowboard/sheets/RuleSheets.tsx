@@ -130,7 +130,7 @@ function RuleReplay({ flowId, graph, step, reads }: { flowId: string; graph: Int
       ) : value.items === 0 ? (
         <Hint>No items yet to replay it on.</Hint>
       ) : total === 0 ? (
-        <Hint>None of them reached {step.name}.</Hint>
+        <Hint>{value.scriptsCutShort === true ? 'None of those it could replay' : 'None of them'} reached {step.name}.</Hint>
       ) : (
         <>
           <div className="flow-sheet-bar" aria-hidden>
@@ -147,6 +147,7 @@ function RuleReplay({ flowId, graph, step, reads }: { flowId: string; graph: Int
           </div>
         </>
       )}
+      {value?.scriptsCutShort === true && <Hint>Some items were not replayed whole: the flow’s script steps used up the replay’s runs.</Hint>}
     </SheetSection>
   );
 }

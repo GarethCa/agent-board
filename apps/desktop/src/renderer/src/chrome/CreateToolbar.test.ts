@@ -72,15 +72,17 @@ describe('New crew, in Simplified’s ▾ beside New agent', () => {
 });
 
 describe('More to add', () => {
-  it('lists steps, a queue and a to-do list, then a simulator under a line, with its key I', () => {
+  it('lists steps, a queue and a to-do list, then a whiteboard and a simulator under a line, with their keys W and I', () => {
     const added: string[] = [];
     const entries = keepEntries({
       onSteps: () => added.push('steps'),
       onQueue: () => added.push('queue'),
       onTodo: () => added.push('todo'),
+      onWhiteboard: () => added.push('whiteboard'),
       onSimulator: () => added.push('simulator'),
     });
-    expect(entries.map((entry) => (entry === 'separator' ? '—' : 'label' in entry ? entry.label : '?'))).toEqual(['Steps', 'Queue', 'To-do list', '—', 'Simulator']);
+    expect(entries.map((entry) => (entry === 'separator' ? '—' : 'label' in entry ? entry.label : '?'))).toEqual(['Steps', 'Queue', 'To-do list', '—', 'Whiteboard', 'Simulator']);
+    expect(entries.at(-2)).toMatchObject({ shortcut: 'W' });
     const simulator = entries.at(-1);
     expect(simulator).toMatchObject({ hint: 'An iPhone or iPad, live on the board', shortcut: 'I' });
     if (typeof simulator === 'object' && 'onSelect' in simulator) simulator.onSelect();

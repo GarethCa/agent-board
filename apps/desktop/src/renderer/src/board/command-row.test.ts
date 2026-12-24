@@ -19,11 +19,10 @@ describe('commandLine', () => {
       { command: 'pnpm check:pr', startedAt: ago(22 * 60_000) },
       { command: 'pnpm dev', startedAt: ago(60_000) },
     ];
-    expect(commandLine({ state: 'on-command', commands }, NOW)).toEqual({ command: 'pnpm check:pr', more: 1, elapsed: '22 min' });
+    expect(commandLine({ commands }, NOW)).toEqual({ command: 'pnpm check:pr', more: 1, elapsed: '22 min' });
   });
 
-  it('is nothing for an agent in any other state, or with no command', () => {
-    expect(commandLine({ state: 'idle', commands: [{ command: 'sleep 9', startedAt: ago(0) }] }, NOW)).toBeUndefined();
-    expect(commandLine({ state: 'on-command', commands: [] }, NOW)).toBeUndefined();
+  it('is nothing for an agent with no command', () => {
+    expect(commandLine({ commands: [] }, NOW)).toBeUndefined();
   });
 });

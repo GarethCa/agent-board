@@ -1,15 +1,13 @@
 import { useEffect, useId, useState } from 'react';
-import type { Agent, DaemonSettings } from '@agent-board/daemon/protocol';
+import type { Agent } from '@agent-board/daemon/protocol';
 import { ipcErrorMessage } from '../../../shared/errors';
 import { keyText } from '../keys/registry';
 import { canRestartLive, WakeBusyConfirm } from '../session/RestartAgent';
 import { Button, ErrorText, Hint, Switch } from '../ui';
 import { cancelledLine, clickableLinksView, restartForLinks, startedOtherwise, wakeAnyway, type BusyShell } from './clickable-links';
+import { useDaemonSettings } from '../followed-setting';
 
 type OnError = (action: string) => (error: unknown) => void;
-type LinkSettings = Pick<DaemonSettings, 'clickableLinks' | 'clickableLinksFromEnvironment'>;
-
-const linkSettings = ({ clickableLinks, clickableLinksFromEnvironment }: DaemonSettings): LinkSettings => ({ clickableLinks, clickableLinksFromEnvironment });
 
 /**
  * Whether the Claude agents the app starts get `FORCE_HYPERLINK=1`, so the links they print open on ⌘-click. On by
@@ -18,7 +16,7 @@ const linkSettings = ({ clickableLinks, clickableLinksFromEnvironment }: DaemonS
  * user set in their own environment wins: the switch shows it, locked.
  */
 export function ClickableLinksSetting({ onError }: { onError: OnError }) {
-  const [settings, setSettings] = useState<LinkSettings>();
+  const settings = useDaemonSettings(onError, 'read the clickable links setting');
   const lockId = useId();
   const [busy, setBusy] = useState(false);
   const [agents, setAgents] = useState<Map<string, Agent>>(new Map());
@@ -30,8 +28,6 @@ export function ClickableLinksSetting({ onError }: { onError: OnError }) {
   const [busyShells, setBusyShells] = useState<BusyShell[]>([]);
 
   useEffect(() => {
-    window.agentBoard.flowEdges.settings().then((now) => setSettings(linkSettings(now)), onError('read the clickable links setting'));
-    const offSettings = window.agentBoard.flowEdges.onSettingsChanged((event) => setSettings(linkSettings(event.settings)));
     window.agentBoard.agents.list().then((list) => setAgents((now) => new Map([...list.map((agent): [string, Agent] => [agent.sessionId, agent]), ...now])), onError('read the agents'));
     const offAgents = window.agentBoard.agents.onChanged((change) =>
       setAgents((now) => {
@@ -41,10 +37,7 @@ export function ClickableLinksSetting({ onError }: { onError: OnError }) {
         return next;
       }),
     );
-    return () => {
-      offSettings();
-      offAgents();
-    };
+    return offAgents;
   }, [onError]);
 
   const change = (clickableLinks: boolean) => {
@@ -53,7 +46,7 @@ export function ClickableLinksSetting({ onError }: { onError: OnError }) {
     setProblems([]);
     window.agentBoard.flowEdges
       .setSettings({ clickableLinks })
-      .then((now) => setSettings(linkSettings(now)), onError('change the clickable links setting'))
+      .catch(onError('change the clickable links setting'))
       .finally(() => setBusy(false));
   };
 

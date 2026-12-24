@@ -2,6 +2,7 @@ import { expect } from '@playwright/test';
 import { connectDaemon, type DaemonClient } from '@agent-board/daemon/client';
 import { daemonPaths } from '@agent-board/daemon/paths';
 import type { BoardItem } from '@agent-board/daemon/protocol';
+import { openSubmenu } from './agent-helpers.ts';
 import { drag } from './board-helpers.ts';
 import { test, connectedDaemonPid, launchApp, removeDataDir, stopDaemon, tempDataDir } from './launch.ts';
 
@@ -158,8 +159,10 @@ test('select all asks before deleting a shell, notes alone are deleted at once, 
     await noteB.click({ modifiers: ['Shift'] });
     await expect(window.locator('.react-flow__node.selected')).toHaveCount(2);
     await noteB.click({ button: 'right' });
-    await window.getByRole('menuitem', { name: 'Align' }).hover();
-    await window.getByRole('menuitem', { name: 'Top edges' }).click();
+    // Picked with Enter, not a click: a submenu can close between a click's move to its row and the press, which then
+    // lands on the page.
+    const align = await openSubmenu(window, 'Align');
+    await align.getByRole('menuitem', { name: 'Top edges' }).press('Enter');
     const byId = async (id: string) => (await stored()).items.find((item) => item.id === id)!;
     await expect.poll(async () => [(await byId(a.id)).y, (await byId(b.id)).y]).toEqual([160, 160]);
     await noteB.click({ button: 'right' });

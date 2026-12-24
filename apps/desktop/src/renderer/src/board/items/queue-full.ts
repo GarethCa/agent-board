@@ -239,16 +239,22 @@ export interface WhoWhenLine {
   who: string;
   what: string;
   at: string;
+  /** On the line saying a flow added the job. */
+  byFlow?: true;
 }
 
 /**
  * Who did what to a job and when, oldest first: from its history when it is read, else from what the job holds (who
- * queued it, its taker, who finished it, its last change).
+ * queued it, its taker, who finished it, its last change). One a `flow` added says so, not who added it for the flow,
+ * even where its history no longer goes back to that.
  */
-export function whoWhen(job: QueueJob, versions?: readonly HistoryVersion<QueueJob>[]): WhoWhenLine[] {
-  if (versions !== undefined && versions.length > 0)
-    return [...versions].reverse().map((version, index, all) => ({ who: whoText(version.by), what: whatHappened(version, all[index - 1]?.value ?? null), at: version.at }));
-  const lines: WhoWhenLine[] = [{ who: whoText(job.madeBy), what: 'queued it', at: job.createdAt }];
+export function whoWhen(job: QueueJob, versions?: readonly HistoryVersion<QueueJob>[], flow?: string): WhoWhenLine[] {
+  const queued: WhoWhenLine = flow === undefined ? { who: whoText(job.madeBy), what: 'queued it', at: job.createdAt } : { who: flow, what: 'queued it', at: job.createdAt, byFlow: true };
+  if (versions !== undefined && versions.length > 0) {
+    const lines = [...versions].reverse().map((version, index, all): WhoWhenLine => (flow !== undefined && version.action === 'add' ? { ...queued, at: version.at } : { who: whoText(version.by), what: whatHappened(version, all[index - 1]?.value ?? null), at: version.at }));
+    return flow === undefined || lines.some((line) => line.byFlow) ? lines : [queued, ...lines];
+  }
+  const lines: WhoWhenLine[] = [queued];
   if (job.takenBy !== null && job.takenAt !== null) lines.push({ who: whoText(job.takenBy), what: 'took it', at: job.takenAt });
   if (job.doneAt !== null) lines.push({ who: job.doneBy === null ? 'someone' : whoText(job.doneBy), what: 'finished it', at: job.doneAt });
   const last = whatHappened({ action: job.lastChange, value: job }, null);

@@ -24,7 +24,7 @@ import type { Point, Rect, Size } from '../geometry';
 export type AddedOp = Extract<WhiteboardOp, { op: 'add' }> & { id: string };
 
 /** The tools that draw on the sheet with a click or a drag. */
-export type DrawTool = 'shape' | 'sticky' | 'text' | 'connector' | 'pen' | 'section';
+export type DrawTool = 'shape' | 'sticky' | 'text' | 'connector' | 'pen' | 'section' | 'mermaid' | 'markdown' | 'code';
 /** What each click or drag of the box tools adds. */
 export type BoxTool = Exclude<DrawTool, 'connector' | 'pen'>;
 
@@ -33,6 +33,13 @@ const LEAST = 40;
 export const SECTION_SIZE = { width: 600, height: 400 };
 const TEXT_SIZE = { width: 40, height: 36 };
 const CHIP_SIZE = { width: 200, height: 60 };
+/** As wide as one an agent adds. */
+const CARD_SIZE = { width: 480, height: 240 };
+/** Room for the source and its diagram side by side. */
+const MERMAID_SIZE = { width: 640, height: 360 };
+/** The least and the most a new Mermaid block is made to fit its first drawing. */
+const MERMAID_LEAST = { width: 320, height: 200 };
+const MERMAID_MOST = { width: 960, height: 720 };
 const PEN_THICKNESS = 3;
 
 const round = ({ x, y, width, height }: Rect): Rect => ({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
@@ -50,13 +57,17 @@ function sectionTitle(items: readonly WhiteboardItem[]): string {
   return `Section ${number}`;
 }
 
-/** What `tool` adds for a click at `from`, or a drag from there to `to`: a shape and a section are drawn to size. */
+/** What `tool` adds for a click at `from`, or a drag from there to `to`: a shape, a section and a card are drawn to size. */
 export function boxOp(tool: BoxTool, from: Point, to: Point | undefined, { shape, items }: { shape: ShapeType; items: readonly WhiteboardItem[] }): AddedOp {
   switch (tool) {
     case 'shape':
       return add('shape', { ...(to === undefined ? around(from, SHAPES[shape].size) : between(from, to)), data: { ...newShapeData(shape) } });
     case 'section':
       return add('section', { ...(to === undefined ? around(from, SECTION_SIZE) : between(from, to)), data: { title: sectionTitle(items), color: null } });
+    case 'mermaid':
+    case 'markdown':
+    case 'code':
+      return add(tool, { ...(to === undefined ? around(from, tool === 'mermaid' ? MERMAID_SIZE : CARD_SIZE) : between(from, to)), data: { source: '' } });
     case 'sticky':
       return add('sticky', { ...around(from, STICKY_SIZE), data: { ...newStickyData() } });
     case 'text':
@@ -65,6 +76,18 @@ export function boxOp(tool: BoxTool, from: Point, to: Point | undefined, { shape
   }
 }
 
+/** A Mermaid block of pasted `source`. */
+export const mermaidOp = (source: string, centre: Point): AddedOp => add('mermaid', { ...around(centre, MERMAID_SIZE), data: { source } });
+/**
+ * Where a new Mermaid `block` goes to fit its first drawing, `chrome` being what of the block is round that; about the
+ * same middle. A drawing too big keeps its shape. Nothing for a block someone has sized.
+ */
+export function firstDrawingBox(block: Rect, picture: Size, chrome: Size): Rect | undefined {
+  if (block.width !== MERMAID_SIZE.width || block.height !== MERMAID_SIZE.height) return undefined;
+  const scale = Math.min(1, (MERMAID_MOST.width - chrome.width) / picture.width, (MERMAID_MOST.height - chrome.height) / picture.height);
+  const fit = (side: 'width' | 'height') => Math.max(MERMAID_LEAST[side], picture[side] * scale + chrome[side]);
+  return around({ x: block.x + block.width / 2, y: block.y + block.height / 2 }, { width: fit('width'), height: fit('height') });
+}
 export const chipOp = (sessionId: string, centre: Point): AddedOp => add('agent', { ...around(centre, CHIP_SIZE), data: { sessionId } });
 export const imageOp = (image: { sha256: string; ext: string }, size: Size, centre: Point): AddedOp => add('image', { ...around(centre, size), data: { sha256: image.sha256, ext: image.ext } });
 

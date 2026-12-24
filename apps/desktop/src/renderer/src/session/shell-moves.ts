@@ -8,6 +8,7 @@ import { surfaceKey, type Placement } from '@agent-board/daemon/window-layout';
 import type { TabDrag, ShellMove, SurfaceMove, TabMove } from '../../../preload/api';
 import { historyKey, type Change } from '../board/editing/use-history';
 import { insideWorktree } from './live-folder';
+import { simulatorGhost } from './simulator-ghost';
 
 export type { TabDrag, ShellMove, SurfaceMove, TabMove };
 
@@ -194,22 +195,44 @@ export const agentWorktrees = boardValue<readonly { name: string; worktree: stri
 /** The drop surface a dragged tab, pane or shell tile is over now, by `dropKey`, which shows it would land there. */
 export const dropOver = boardValue<string | undefined>(undefined);
 
+function tabGhost(label: string): HTMLElement {
+  const ghost = document.createElement('span');
+  ghost.className = 'session-tab-ghost';
+  ghost.textContent = label;
+  return ghost;
+}
+
 /**
  * Starts dragging a tab or pane: its data typed so only the app's windows and board take it, noted for
- * the surfaces it passes over, and drawn as a lifted tab.
+ * the surfaces it passes over, and drawn as a lifted tab, or a simulator's as the tile it becomes.
  */
 export function startDrag(event: DragEvent, drag: TabDrag, label: string): void {
   event.dataTransfer.setData(TAB_DRAG_TYPE, JSON.stringify(drag));
   event.dataTransfer.effectAllowed = 'move';
-  const ghost = document.createElement('span');
-  ghost.className = 'session-tab-ghost';
-  ghost.textContent = label;
+  const { ghost, grip } = drag.kind === 'surface' && drag.surface.kind === 'simulator' ? simulatorGhost(drag.surface.udid, label, event.currentTarget) : { ghost: tabGhost(label), grip: { x: 12, y: 12 } };
   document.body.append(ghost);
-  event.dataTransfer.setDragImage(ghost, 12, 12);
+  event.dataTransfer.setDragImage(ghost, grip.x, grip.y);
   // Drawn into the drag image as it starts; not needed after.
   requestAnimationFrame(() => ghost.remove());
   setTabDrag(drag);
   window.agentBoard.tabDrags.set(drag);
+  giveUpOnceOver(event.currentTarget);
+}
+
+/**
+ * Gives up a drag `endDrag` doesn't hear the end of, as its tab was closed or redrawn meanwhile: at the end told to the
+ * `source` itself, or, as a browser may tell a removed element nothing, once the pointer moves with no button down,
+ * which it doesn't during a drag.
+ */
+function giveUpOnceOver(source: EventTarget): void {
+  const listening = new AbortController();
+  const giveUp = () => {
+    listening.abort();
+    if (tabDrag() !== undefined) dropTaken();
+  };
+  // After `endDrag`, if that hears it too.
+  source.addEventListener('dragend', () => setTimeout(giveUp), { signal: listening.signal });
+  window.addEventListener('mousemove', (event) => event.buttons === 0 && giveUp(), { signal: listening.signal, capture: true });
 }
 
 /**
@@ -223,12 +246,13 @@ export function dropTaken(): void {
 
 /**
  * Ends the drag of a tab or pane, in every window. One no window took (`dropEffect` none, and not taken by another
- * window meanwhile), let go outside every window of the app, the board pops out into an OS window of its own there.
+ * window meanwhile), let go outside every window of the app, the board pops out into an OS window of its own there. Not
+ * a simulator's, which has no window of its own to be: that drag is given up.
  */
 export function endDrag(event: DragEvent, drag: TabDrag): void {
   const taken = tabDrag() === undefined;
   dropTaken();
-  if (taken || event.dataTransfer.dropEffect !== 'none') return;
+  if (taken || event.dataTransfer.dropEffect !== 'none' || (drag.kind === 'surface' && drag.surface.kind === 'simulator')) return;
   // Where its end says it was let go; main reads the pointer when it doesn't. Fails only with main gone, when nothing
   // could pop out.
   window.agentBoard.tabDrags.untaken(drag, { x: event.screenX, y: event.screenY }).catch(() => {});

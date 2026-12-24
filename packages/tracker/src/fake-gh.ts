@@ -217,12 +217,13 @@ function mergePullRequest(state: FakeGitHubState, stateFile: string, { words, fl
 /**
  * `gh pr create [--repo <repo>] --head <branch> --title <title> --body-file -`: opens a pull request as the fake's user,
  * octocat, numbered after every issue and pull request of the repo, at the commit the branch is at in the current
- * directory's git repo (the real git), and prints its URL as gh does. One already open for the branch is refused.
+ * directory's git repo (the real git), and prints its URL as gh does. One already open for the repo's
+ * own branch is refused; a fork's of the same name is no bar, as on GitHub.
  */
 function createPullRequest(state: FakeGitHubState, stateFile: string, { flags }: Command, body: string): void {
   const repo = flags.get('--repo') ?? remoteRepo();
   const head = flags.get('--head') ?? '';
-  const open = state.pullRequests.find((pr) => pr.repo.toLowerCase() === repo.toLowerCase() && pr.headRefName === head && pr.state === 'OPEN');
+  const open = state.pullRequests.find((pr) => pr.repo.toLowerCase() === repo.toLowerCase() && pr.headRefName === head && pr.isCrossRepository !== true && pr.state === 'OPEN');
   if (open !== undefined) throw new GhExit(1, `a pull request for branch "${head}" into branch "main" already exists:\nhttps://github.com/${repo}/pull/${open.number}`);
   let headRefOid: string;
   try {
@@ -368,6 +369,8 @@ function pullRequestJson(pr: FakeGitHubPullRequest) {
       authors: commit.by === '' ? [] : [{ login: commit.by }],
     })),
     baseRefName: pr.baseRefName ?? 'main',
+    isCrossRepository: pr.isCrossRepository ?? false,
+    headRepositoryOwner: pr.headRepositoryOwner ?? { login: pr.repo.split('/')[0] },
     mergeable: pr.mergeable ?? 'MERGEABLE',
     mergeStateStatus: pr.mergeStateStatus ?? 'CLEAN',
     changedFiles: files.length,

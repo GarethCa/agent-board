@@ -388,7 +388,7 @@ export function createShellHost(options: {
 
   /** See `shell.moveSurface`: in both windows' turns, taken in one order so two moves the other way round never wait on each other. */
   const moveSurface = (surface: Surface, from: WindowOwner | null, to: { owner: WindowOwner; placement?: Placement } | null) => {
-    if (!isLooseSurface(surface)) throw invalidParams('only a pull request, a web page, a gate, plans or another session moves between windows this way');
+    if (!isLooseSurface(surface)) throw invalidParams('only a pull request, a web page, a gate, plans, a simulator or another session moves between windows this way');
     const key = surfaceKey(surface);
     const queues = [...new Set([from, to?.owner].flatMap((owner) => (owner == null ? [] : [windowQueue(owner)])))].sort();
     const inTurn = (rest: string[], run: () => ReturnType<typeof move>): Promise<ReturnType<typeof move>> =>

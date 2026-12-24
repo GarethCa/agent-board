@@ -75,6 +75,7 @@ export const NO_WATCHES: HuddleWatchSettings = {
   merge: OFF,
   checks: OFF,
   everyMinutes: DEFAULT_HUDDLE_WATCH_EVERY,
+  nextRound: true,
 };
 
 const EMPTY_STATE: WatchState = { pullRequest: null, baseline: null, news: [], untold: [], checkedAt: null, problem: null };
@@ -96,8 +97,9 @@ const watchModeOf = ({ tile, chat }: HuddleWatchSwitch): HuddleWatchMode => (til
 /** The watches in a line, as the CLI and the activity log show them: `reviews=tile approvals=both, every 5 min`, or `none`. */
 export function watchesSummary(settings: HuddleWatchSettings): string {
   const on = HUDDLE_WATCH_KINDS.filter((kind) => anyWatchOn({ ...NO_WATCHES, [kind]: settings[kind] }));
-  if (on.length === 0) return 'none';
-  return `${on.map((kind) => `${kind}=${watchModeOf(settings[kind])}`).join(' ')}, every ${settings.everyMinutes} min`;
+  const rounds = settings.nextRound ? '' : 'next-round=off';
+  if (on.length === 0) return rounds === '' ? 'none' : rounds;
+  return `${on.map((kind) => `${kind}=${watchModeOf(settings[kind])}`).join(' ')}, every ${settings.everyMinutes} min${rounds === '' ? '' : `, ${rounds}`}`;
 }
 
 function parsed<T>(json: string | null, fallback: T): T {
@@ -136,7 +138,7 @@ export function huddleWatchOf(watches: string | null, watchState: string | null)
  * were. Throws invalid params for anything else, saying what it takes.
  */
 export function changedSettings(settings: HuddleWatchSettings, change: unknown): HuddleWatchSettings {
-  const { watches, everyMinutes } = (change ?? {}) as Record<string, unknown>;
+  const { watches, everyMinutes, nextRound } = (change ?? {}) as Record<string, unknown>;
   const next: HuddleWatchSettings = { ...settings };
   if (watches !== undefined) {
     if (watches === null || typeof watches !== 'object' || Array.isArray(watches)) throw invalidParams('watches must be an object of watch kinds');
@@ -150,6 +152,10 @@ export function changedSettings(settings: HuddleWatchSettings, change: unknown):
       throw invalidParams(`everyMinutes must be one of ${HUDDLE_WATCH_EVERY_MINUTES.join(', ')}`);
     }
     next.everyMinutes = everyMinutes as HuddleWatchEvery;
+  }
+  if (nextRound !== undefined) {
+    if (typeof nextRound !== 'boolean') throw invalidParams('nextRound must be true or false');
+    next.nextRound = nextRound;
   }
   return next;
 }
@@ -489,7 +495,7 @@ export function createHuddleWatchHost(options: HuddleWatchHostOptions): HuddleWa
       // Turned on from none, it starts over: what the pull request shows then is no news. All off, it forgets what it
       // saw, and keeps only a pace it was given for when one is turned on again.
       const state = on && anyWatchOn(before) ? row.watch_state : on ? JSON.stringify({ ...EMPTY_STATE, pullRequest: stateOf(row.watch_state).pullRequest }) : null;
-      const kept = on || after.everyMinutes !== DEFAULT_HUDDLE_WATCH_EVERY;
+      const kept = on || after.everyMinutes !== DEFAULT_HUDDLE_WATCH_EVERY || !after.nextRound;
       updateWatches.run(kept ? JSON.stringify(after) : null, state, chatId);
       if (on) void checkNow(chatId);
       else cancel(chatId);
@@ -556,7 +562,7 @@ export function huddleWatchHandlers<Context>(watches: Pick<HuddleWatchHost, 'set
   return {
     'huddle.setWatches': (params) => {
       const p = paramsObject(params);
-      return answer(watches.set(stringParam(p, 'sessionId'), { watches: p.watches as HuddleWatchChange['watches'], everyMinutes: p.everyMinutes as HuddleWatchEvery }));
+      return answer(watches.set(stringParam(p, 'sessionId'), { watches: p.watches as HuddleWatchChange['watches'], everyMinutes: p.everyMinutes as HuddleWatchEvery, nextRound: p.nextRound as boolean | undefined }));
     },
     'huddle.readWatches': (params) => answer(watches.markRead(stringParam(paramsObject(params), 'sessionId'))),
   };

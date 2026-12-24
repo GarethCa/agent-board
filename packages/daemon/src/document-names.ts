@@ -9,7 +9,10 @@ export function documentFormat(path: string): PlanFormat | undefined {
   return (Object.keys(DOCUMENT_EXTENSIONS) as PlanFormat[]).find((format) => DOCUMENT_EXTENSIONS[format].includes(ext));
 }
 
-/** What a document is called when its agent gave no title: its first heading, or its page's title; else its file's name. */
+/**
+ * What a document in its agent's worktree is called when the agent gave no title: its first heading, or its page's
+ * title; else its file's name.
+ */
 export function documentTitle(path: string, format: PlanFormat, text: string): string {
   const found = format === 'markdown' ? /^#{1,6}[ \t]+(.+?)[ \t#]*$/m.exec(text)?.[1] : /<title[^>]*>([^<]*)<\/title>/i.exec(text)?.[1];
   const title = found?.replace(/\s+/g, ' ').trim();

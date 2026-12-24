@@ -5,10 +5,10 @@
 import { chatBuilds } from '@agent-board/daemon/huddles';
 import { humanStatus, type HumanStatus } from '@agent-board/daemon/human-status';
 import type { AgentProp, CharacterPose } from '@agent-board/daemon/character';
-import { needsYouKind, needsYouNow, shortIssueId, statusLine, type Agent, type Harness, type LinkedIssue, type NeedsYouShows, type PullRequest } from '@agent-board/daemon/protocol';
+import { needsYouKind, needsYouNow, shortIssueId, statusLine, type Agent, type Harness, type KeptReviewRound, type LinkedIssue, type NeedsYouShows, type PullRequest } from '@agent-board/daemon/protocol';
 import { agentPill, TILE_STATE_LABELS } from '../states';
 import { FLAT_STATES, tileAbout, tileButton, tileNow, tileState, tileWord, type TileButton, type TileState } from './tile-headline';
-import { watchIcons, watchLine, type WatchIcon } from './huddle-watch-view';
+import { roundsIcon, watchIcons, watchLine, type WatchIcon } from './huddle-watch-view';
 import { asleep, frozenKind, type FrozenKind } from './paused';
 
 /** The one thing a huddle asks for, most urgent first: the first that holds is the one it shows. */
@@ -209,6 +209,9 @@ export function huddlePr(team: readonly Pick<Agent, 'pullRequests'>[]): PullRequ
   return all.find((pr) => pr.state === 'open' || pr.state === 'draft') ?? all.find((pr) => pr.state === 'merged');
 }
 
+/** The review rounds of the huddle's branch: its chat's, or a helper's where the chat leads and doesn't build. */
+export const huddleRounds = (team: readonly Pick<Agent, 'reviewRounds'>[]): readonly KeptReviewRound[] => team.find((agent) => agent.reviewRounds !== undefined)?.reviewRounds ?? [];
+
 /** Whether its chat says the work is ready: it set Ready for review, or said it finished. */
 const chatSaysReady = (chat: Pick<Agent, 'workCategory' | 'workFinishedAt'>): boolean => chat.workCategory?.category === 'ready-for-review' || chat.workFinishedAt !== null;
 
@@ -251,8 +254,11 @@ export function huddleFace(chat: Agent, helpers: readonly Agent[], shows: NeedsY
   // Its middle row is one line: the watches' words show only where the row has room for them beside its helpers, who
   // builds and its pull request; the builds mark keeps its word only with no watches on.
   // Simplified hides its grey watches, so only what has something to say shows.
-  const labelled = watchIcons(chat.watch, news, { quiet: !simplified });
-  const watches = midRowFits(labelled, icons.length, chatBuilds(chat), pr !== undefined) ? labelled : watchIcons(chat.watch, news, { room: false, quiet: !simplified });
+  // Its review round comes first, and keeps its number: that is all it says.
+  const round = roundsIcon(huddleRounds([chat, ...helpers]));
+  const withRound = (watched: WatchIcon[]) => (round === undefined ? watched : [round, ...watched]);
+  const labelled = withRound(watchIcons(chat.watch, news, { quiet: !simplified }));
+  const watches = midRowFits(labelled, icons.length, chatBuilds(chat), pr !== undefined) ? labelled : withRound(watchIcons(chat.watch, news, { room: false, quiet: !simplified }));
   return {
     ticketId: chat.issue === null ? undefined : shortIssueId(chat.issue),
     title: chat.issue?.title ?? chat.name,

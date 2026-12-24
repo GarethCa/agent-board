@@ -57,7 +57,7 @@ describe('a flow board’s toolbar', () => {
   it('adds each kind from its menu', () => {
     const onAdd = vi.fn();
     const entries = addEntries({ ...adds, onAdd }) as MenuAction[];
-    expect(entries.map(({ label }) => label)).toEqual(['Source', 'Rule', 'Quick agent', 'Router', 'Limit', 'Queue', 'Agent', 'Your OK', 'Drop']);
+    expect(entries.map(({ label }) => label)).toEqual(['Source', 'Rule', 'Quick agent', 'Router', 'Limit', 'Queue', 'Agent', 'Your approval', 'Drop']);
     expect(entries.every(({ hint }) => hint !== undefined)).toBe(true);
     entries.at(-1)!.onSelect();
     expect(onAdd).toHaveBeenCalledWith('drop');

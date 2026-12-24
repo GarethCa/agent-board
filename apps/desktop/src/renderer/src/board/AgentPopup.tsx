@@ -13,7 +13,8 @@ import { useBoardCommands } from './commands';
 import { AgentView, type PopUpBoard } from './agent-view/AgentView';
 import { PopupWideContext } from './agent-view/AgentViewHeader';
 import type { PopUpSplitting } from './agent-view/use-agent-view-row';
-import { dropKey, dropOver } from '../session/shell-moves';
+import { dropKey, dropOver, useTabDrag } from '../session/shell-moves';
+import { isSimulatorDrag } from '../session/window-drags';
 
 /**
  * An agent's pop-up: its session over the dimmed board, which stays where it was under it, opened by a double-click on
@@ -27,6 +28,7 @@ export function AgentPopup({
   agent,
   helpers,
   on,
+  reached = 0,
   popped = [],
   nodeId,
   onClose,
@@ -37,6 +39,8 @@ export function AgentPopup({
   helpers?: readonly Agent[] | undefined;
   /** The helper's tab it opens on, as Answer does; else it opens on its chat. */
   on?: string | undefined;
+  /** How many times it was reached again while open, and left as it is: it takes the keys back each time. */
+  reached?: number | undefined;
   /** The helpers popped out into a window of their own: a click on one's tab brings its window forward. */
   popped?: readonly string[] | undefined;
   nodeId: string;
@@ -55,6 +59,14 @@ export function AgentPopup({
     const surface = root.current;
     if (surface && !surface.contains(document.activeElement)) surface.focus();
   }, []);
+  // Reached again while open (⌘K), the keys go back to what had them in it.
+  const lastFocused = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const surface = root.current;
+    if (reached === 0 || !surface || surface.contains(document.activeElement)) return;
+    const last = lastFocused.current;
+    (last !== null && surface.contains(last) ? last : surface).focus();
+  }, [reached]);
   // Esc with the focus behind it, on the board: the pop-up is in front of all of it.
   useEscStep(
     'surface',
@@ -76,8 +88,11 @@ export function AgentPopup({
   const { style, edges, wide } = usePopupSize(scrim, split !== undefined);
   const splitting: PopUpSplitting = { split, onSplit: setSplit, agents: huddleBoard?.agents ?? [] };
   const frost = popupFrostScrim(usePopupFrost());
+  // Its phone's tab dragged out: the pop-up fades and draws in, so the board it goes on is seen round it.
+  const drag = useTabDrag();
+  const givesWay = isSimulatorDrag(drag) && drag?.from.id === agent.sessionId;
   return (
-    <div ref={scrim} className="agent-popup-scrim" data-testid="agent-popup-scrim" {...frost} onPointerDown={onScrimDown} onClick={onScrim}>
+    <div ref={scrim} className="agent-popup-scrim" data-testid="agent-popup-scrim" {...frost} data-gives-way={givesWay || undefined} onPointerDown={onScrimDown} onClick={onScrim}>
       <div className="agent-popup-frame" style={style}>
         {/* nokey: the board's own keys (Delete, the arrows) leave the tiles behind it be. */}
         <section
@@ -92,6 +107,9 @@ export function AgentPopup({
           aria-modal="true"
           aria-label={`${agent.name}, pop-up`}
           tabIndex={-1}
+          onFocusCapture={(event) => {
+            if (event.target instanceof HTMLElement && event.currentTarget.contains(event.target)) lastFocused.current = event.target;
+          }}
           data-huddle={helpers !== undefined || undefined}
           data-split={split !== undefined || undefined}
         >

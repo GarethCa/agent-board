@@ -54,6 +54,7 @@ import {
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import type { AgentHost } from './agents.ts';
 import type { PlacementTurn } from './orchestrator-layout.ts';
+import type { UsagePacingWork } from './usage-pacing.ts';
 
 type QueueMethods = Pick<
   DaemonMethods,
@@ -87,6 +88,10 @@ export interface QueueHostOptions extends BoardCallerSources {
   now?: () => Date;
   /** Told of each change to a job (taken, dropped back, done, edited) as it is saved, and of a job removed (`removed`). */
   jobChanged?(job: QueueJob, removed?: boolean): void;
+  /** Whether usage pacing holds an agent or a crew from its next job now: it asks again by itself (`UsagePacing.holds`). */
+  heldForUsage?(work: UsagePacingWork): boolean;
+  /** Moves on the crews fed by queue `itemId`, as one held for usage may take its next job. */
+  feedCrews?(itemId: string): void;
 }
 
 /**
@@ -769,6 +774,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
       // A job dropped back MAX_DRAIN_DROPS times is left for a person: drain doesn't start agent after agent on it.
       const next = rows.find((row) => agentsWork(row.kind) && row.taken_by === null && row.done_at === null && row.drops < MAX_DRAIN_DROPS && !starting.has(row.id) && !hidden(row));
       if (next === undefined || held >= settings.most) return;
+      if (options.heldForUsage?.({ boardId: item.boardId, harnesses: [settings.harness], key: `queue ${item.id}`, again: () => void drain(item.id) })) return;
       starting.add(next.id);
       let agent: Agent;
       try {
@@ -888,6 +894,8 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
         (row) => agentsWork(row.kind) && row.taken_by === null && row.done_at === null && row.drops < MAX_DRAIN_DROPS && !starting.has(row.id) && !hidden(row),
       );
       if (next === undefined) return undefined;
+      const again = () => options.feedCrews?.(item.id);
+      if (options.heldForUsage?.({ boardId: item.boardId, harnesses: [agent.harness], key: `crew ${sessionId}`, again })) return undefined;
       transaction(() => putJob(item, { ...next, taken_by: JSON.stringify(agentWho(agent)), taken_at: now() }, agentWho(agent), 'take'));
       return { job: next.id, brief: jobBrief({ title: titleOf(item), ref: itemRef(item) }, next.id, next.text, next.link, 'taken for you') };
     },

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PullRequestActed, PullRequestDetails, PullRequestRef } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
+import type { HeadRead } from '../review/review-page';
 
 /** Why a PR tab would read its pull request again. */
-type RefreshReason = 'shown' | 'focus' | 'manual';
+type RefreshReason = 'shown' | 'focus' | 'review' | 'manual';
 
 /** The least time between two reads its tab showing or the app being focused asks for: GitHub's rate limit is shared. */
 export const REFRESH_GAP_MS = 15_000;
@@ -39,14 +40,17 @@ export function settleRun(runs: Runs, id: number, now: number): { runs: Runs; ta
 
 /**
  * Whether a PR tab reads its pull request now: never while a call is under way; at once when asked by hand or first
- * shown; else, as it shows again or the app is focused, once `REFRESH_GAP_MS` has passed since the last call ended,
- * even one that failed (a rate limit most of all). Never on a timer.
+ * shown, or for a newer review, which has waited `untilRefresh` already; else, as it shows again or the app is focused, once `REFRESH_GAP_MS` has passed since the last call ended,
+ * even one that failed (a rate limit most of all). Never over and over on a timer.
  */
 export function refreshDue(reason: RefreshReason, runs: Runs, now: number): boolean {
   if (runs.running > 0) return false;
-  if (reason === 'manual' || runs.lastAt === undefined) return true;
+  if (reason === 'manual' || reason === 'review' || runs.lastAt === undefined) return true;
   return now - runs.lastAt >= REFRESH_GAP_MS;
 }
+
+/** How long until `REFRESH_GAP_MS` has passed since the last call ended. */
+export const untilRefresh = (runs: Runs, now: number): number => (runs.lastAt === undefined ? 0 : Math.max(0, runs.lastAt + REFRESH_GAP_MS - now));
 
 /**
  * The pull request as shown once an approve or merge is done, and what to say: as it is now, or, when it couldn't be
@@ -66,6 +70,8 @@ export interface PullRequestRead {
   busy: boolean;
   /** When it was last read. */
   readAt: number | undefined;
+  /** The head commit shown, and when the read that gave it started. */
+  head: HeadRead | undefined;
   refresh(): void;
   /** Approves or merges it at the commit shown. */
   act(action: 'approve' | 'merge'): void;
@@ -73,13 +79,16 @@ export interface PullRequestRead {
 
 /**
  * A pull request for its PR tab, read through the daemon: as the tab shows and as the app is focused while it shows,
- * and by hand. A tab that never shows never reads it.
+ * and by hand. A tab that never shows never reads it. `newerThan` names what was written since a read of the head and
+ * may be on a newer commit: each such name has it read once more, however that read ends.
  */
-export function usePullRequest(ref: PullRequestRef, visible: boolean): PullRequestRead {
+export function usePullRequest(ref: PullRequestRef, visible: boolean, newerThan?: (head: HeadRead) => string | undefined): PullRequestRead {
   const [details, setDetails] = useState<PullRequestDetails>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [readAt, setReadAt] = useState<number>();
+  const [head, setHead] = useState<HeadRead>();
+  const readFor = useRef<string>(undefined);
   const runs = useRef(NO_RUNS);
   const shown = useRef<PullRequestDetails>(undefined);
   const alive = useRef(true);
@@ -94,6 +103,7 @@ export function usePullRequest(ref: PullRequestRef, visible: boolean): PullReque
   /** Runs a call, showing what it answers unless a later one has meanwhile, or an action started after it. */
   const run = useCallback(async (kind: 'read' | 'action', call: () => Promise<{ details: PullRequestDetails; error?: string }>) => {
     const started = startRun(runs.current, kind);
+    const startedAt = Date.now();
     runs.current = started.runs;
     setBusy(true);
     let outcome: { details?: PullRequestDetails; error?: string };
@@ -111,12 +121,16 @@ export function usePullRequest(ref: PullRequestRef, visible: boolean): PullReque
       shown.current = outcome.details;
       setDetails(outcome.details);
       setReadAt(settled.runs.lastAt);
+      // Given with an error, it is the pull request as it was before an action, not read again.
+      if (outcome.error === undefined) setHead({ commit: outcome.details.headCommit, startedAt });
     }
     setError(outcome.error);
   }, []);
   const read = useCallback(
-    (reason: RefreshReason) => {
-      if (refreshDue(reason, runs.current, Date.now())) void run('read', async () => ({ details: await window.agentBoard.pullRequests.details({ repo, number }) }));
+    (reason: RefreshReason): boolean => {
+      const due = refreshDue(reason, runs.current, Date.now());
+      if (due) void run('read', async () => ({ details: await window.agentBoard.pullRequests.details({ repo, number }) }));
+      return due;
     },
     [run, repo, number],
   );
@@ -128,6 +142,15 @@ export function usePullRequest(ref: PullRequestRef, visible: boolean): PullReque
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [visible, read]);
+
+  const newer = head && newerThan?.(head);
+  useEffect(() => {
+    if (!visible || busy || newer === undefined || readFor.current === newer) return;
+    const timer = setTimeout(() => {
+      if (read('review')) readFor.current = newer;
+    }, untilRefresh(runs.current, Date.now()));
+    return () => clearTimeout(timer);
+  }, [visible, busy, newer, read]);
 
   const act = (action: 'approve' | 'merge') => {
     const before = shown.current;
@@ -141,5 +164,5 @@ export function usePullRequest(ref: PullRequestRef, visible: boolean): PullReque
     void run('action', async () => afterAction(before, await call(), action === 'approve' ? 'Approved' : 'Merged'));
   };
 
-  return { details, error, busy, readAt, refresh: () => read('manual'), act };
+  return { details, error, busy, readAt, head, refresh: () => void read('manual'), act };
 }

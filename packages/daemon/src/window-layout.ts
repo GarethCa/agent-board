@@ -2,7 +2,7 @@
 // own strip of tabs. A tab shows one surface: the window's own session, one of its shell tabs, another session, a pull
 // request or a web page.
 // Pure, with no Node imports, so the daemon (which keeps it) and the app (which draws and changes it) share it.
-import { isGitHubRepo } from '@agent-board/tracker/pull-request-ref';
+import { isGitHubRepo, pullRequestKey, type PullRequestRef } from '@agent-board/tracker/pull-request-ref';
 import { isWebTabUrl } from './web-url.ts';
 import { parseSplitTree, type PaneLayout, type SplitDirection, type SplitTree } from './pane-layout.ts';
 
@@ -21,7 +21,7 @@ export interface SessionTarget {
  * is an agent's plans: their versions, the one picked rendered, and the decision on the latest. `doc` is one of
  * an agent's hand-off docs, by its absolute `path`, read through that agent. `document` is a document an agent showed
  * (`board.showDoc`), named by its id, with its agent's session. `todo` is an agent's own to-do list, named by the agent's
- * session.
+ * session. `simulator` is an Xcode simulator's live screen, by its device's `udid`.
  */
 export type Surface =
   | { kind: 'own' }
@@ -35,7 +35,10 @@ export type Surface =
   | { kind: 'document'; sessionId: string; documentId: string }
   | { kind: 'todo'; sessionId: string }
   /** An implementer's review rounds, as its window's Review tab shows them, in a pane of their own. */
-  | { kind: 'review'; sessionId: string };
+  | { kind: 'review'; sessionId: string }
+  /** The review page an agent wrote of one pull request: its Review tab, beside the pull request's own. */
+  | { kind: 'review-page'; sessionId: string; repo: string; number: number }
+  | { kind: 'simulator'; udid: string };
 
 /** A pull request's surface. */
 export type PullRequestSurface = Extract<Surface, { kind: 'pr' }>;
@@ -61,15 +64,21 @@ export type TodoSurface = Extract<Surface, { kind: 'todo' }>;
 /** An implementer's review rounds, by the implementer's session. */
 export type ReviewSurface = Extract<Surface, { kind: 'review' }>;
 
-/** A surface that moves between windows by itself (slice 4): a pull request, a web page, a gate, plans, a doc, a document, a to-do list or another session. */
-export type LooseSurface = Extract<Surface, { kind: 'pr' | 'web' | 'session' | 'gate' | 'plan' | 'doc' | 'document' | 'todo' | 'review' }>;
+/** An agent's review page of a pull request. */
+export type ReviewPageSurface = Extract<Surface, { kind: 'review-page' }>;
+
+/** An Xcode simulator's surface. */
+export type SimulatorSurface = Extract<Surface, { kind: 'simulator' }>;
+
+/** A surface that moves between windows by itself (slice 4): a pull request, a web page, a gate, plans, a doc, a document, a to-do list, review rounds, a review page, a simulator or another session. */
+export type LooseSurface = Extract<Surface, { kind: 'pr' | 'web' | 'session' | 'gate' | 'plan' | 'doc' | 'document' | 'todo' | 'review' | 'review-page' | 'simulator' }>;
 
 /**
  * Whether the surface is only a place in a window, which moves between windows by itself and is all a tab window holds:
  * not a window's own session, nor a shell tab, which its owner holds.
  */
 export const isLooseSurface = (surface: Surface): surface is LooseSurface =>
-  surface.kind === 'pr' || surface.kind === 'web' || surface.kind === 'session' || surface.kind === 'gate' || surface.kind === 'plan' || surface.kind === 'doc' || surface.kind === 'document' || surface.kind === 'todo' || surface.kind === 'review';
+  surface.kind === 'pr' || surface.kind === 'web' || surface.kind === 'session' || surface.kind === 'gate' || surface.kind === 'plan' || surface.kind === 'doc' || surface.kind === 'document' || surface.kind === 'todo' || surface.kind === 'review' || surface.kind === 'review-page' || surface.kind === 'simulator';
 
 /** The key of the window's own surface: an agent's session, or a shell tile's own panes. */
 export const OWN_SURFACE = 'own';
@@ -100,6 +109,10 @@ export function surfaceKey(surface: Surface): string {
       return `todo:${surface.sessionId}`;
     case 'review':
       return `review:${surface.sessionId}`;
+    case 'review-page':
+      return `review-page:${surface.sessionId}:${pullRequestKey(surface)}`;
+    case 'simulator':
+      return `simulator:${surface.udid}`;
   }
 }
 
@@ -300,6 +313,11 @@ export function parseWindowLayout(value: unknown): WindowLayout {
   return layout;
 }
 
+/** The pull request a surface read back names, if it is one. */
+function parsePullRequest({ repo, number }: Record<string, unknown>): PullRequestRef | undefined {
+  return typeof repo === 'string' && isGitHubRepo(repo) && typeof number === 'number' && Number.isSafeInteger(number) && number >= 1 ? { repo, number } : undefined;
+}
+
 /** A surface read back from storage or the wire, if it is one. */
 export function parseSurface(raw: unknown): Surface | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
@@ -307,8 +325,12 @@ export function parseSurface(raw: unknown): Surface | undefined {
   if (fields.kind === 'own') return { kind: 'own' };
   if (fields.kind === 'shell' && typeof fields.shellId === 'string') return { kind: 'shell', shellId: fields.shellId };
   if (fields.kind === 'pr') {
-    const { repo, number } = fields;
-    return typeof repo === 'string' && isGitHubRepo(repo) && typeof number === 'number' && Number.isSafeInteger(number) && number >= 1 ? { kind: 'pr', repo, number } : undefined;
+    const pr = parsePullRequest(fields);
+    return pr && { kind: 'pr', ...pr };
+  }
+  if (fields.kind === 'review-page') {
+    const pr = parsePullRequest(fields);
+    return pr !== undefined && typeof fields.sessionId === 'string' && fields.sessionId !== '' ? { kind: 'review-page', sessionId: fields.sessionId, ...pr } : undefined;
   }
   if (fields.kind === 'gate' || fields.kind === 'plan' || fields.kind === 'todo' || fields.kind === 'review') {
     return typeof fields.sessionId === 'string' && fields.sessionId !== '' ? { kind: fields.kind, sessionId: fields.sessionId } : undefined;
@@ -321,6 +343,7 @@ export function parseSurface(raw: unknown): Surface | undefined {
     const { sessionId, path } = fields;
     return typeof sessionId === 'string' && sessionId !== '' && typeof path === 'string' && path.startsWith('/') ? { kind: 'doc', sessionId, path } : undefined;
   }
+  if (fields.kind === 'simulator') return typeof fields.udid === 'string' && fields.udid !== '' ? { kind: 'simulator', udid: fields.udid } : undefined;
   if (fields.kind === 'web') {
     const { id, url } = fields;
     if (typeof id !== 'string' || id === '' || typeof url !== 'string' || (url !== '' && !isWebTabUrl(url))) return undefined;

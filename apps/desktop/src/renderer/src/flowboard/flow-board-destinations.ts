@@ -1,7 +1,7 @@
 // Where a flow's queue, huddle and agent ends land, read live from the rest of the app: the zone and board, a queue's
 // depth, a huddle zone's agents, how an agent stands. Found as the daemon finds them as an item lands (a queue by its
-// id, else its title; an agent by its session, or the one each pull request names).
-import { needsYouKind, type Agent, type Board, type BoardItem, type IntakeOutcomeNode, type NeedsYouShows, type QueueData, type Zone } from '@agent-board/daemon/protocol';
+// id, else its title; an agent by its session, or the one behind each pull request).
+import { needsYouKind, type Agent, type Board, type BoardItem, type IntakeMessageTo, type IntakeOutcomeNode, type NeedsYouShows, type QueueData, type Zone } from '@agent-board/daemon/protocol';
 
 /** What the flow board reads its destinations from: every board's zones, items and agents. */
 export interface FlowWorld {
@@ -29,9 +29,14 @@ export interface Destination {
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
-/** A queue, huddle or agent end's destination as it stands; undefined for an end that lands nowhere (Your OK, Drop). */
+/** Whom a message end messages, by its `config.to`. */
+const MESSAGED: Record<IntakeMessageTo, string> = { prAuthorAgent: 'Each pull request’s author', prReviewerAgent: 'Each pull request’s reviewer' };
+
+/** A queue, huddle, agent or message end's destination as it stands; undefined for an end that lands nowhere (Your OK, Drop). */
 export function destinationOf(node: IntakeOutcomeNode, world: FlowWorld): Destination | undefined {
   if (node.outcome === 'agent') return agentDestination(node, world);
+  // Whoever each item's pull request is behind, so there is no one agent to show or go to.
+  if (node.outcome === 'message') return { name: node.name || 'The pull request’s agent', where: '', boardId: null, line: MESSAGED[node.config.to as IntakeMessageTo], problem: null };
   if (node.outcome !== 'queue' && node.outcome !== 'huddle') return undefined;
   const named = typeof node.config.queue === 'string' ? node.config.queue.trim() : '';
   const fallback = node.outcome === 'queue' ? named || node.name : node.name;

@@ -14,9 +14,9 @@ export function nextTitle(all: Iterable<Pick<Whiteboard, 'title'>>): string {
   }
 }
 
-/** Makes a whiteboard a tab of `huddle`, and answers its id. Made but left without its section, it says why in `sectionError`. */
-export async function makeWhiteboard(api: Pick<WhiteboardsApi, 'create' | 'change'>, huddle: string, all: Iterable<Whiteboard>): Promise<{ id: string; sectionError?: unknown }> {
-  const { id } = await api.create({ title: nextTitle(all), huddle });
+/** Makes a whiteboard, a tab of `huddle` or in no huddle for the board, and answers its id. Made but left without its section, it says why in `sectionError`. */
+export async function makeWhiteboard(api: Pick<WhiteboardsApi, 'create' | 'change'>, huddle: string | undefined, all: Iterable<Whiteboard>): Promise<{ id: string; sectionError?: unknown }> {
+  const { id } = await api.create({ title: nextTitle(all), ...(huddle !== undefined && { huddle }) });
   try {
     await api.change(id, [FIRST_SECTION]);
     return { id };

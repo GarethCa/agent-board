@@ -265,3 +265,25 @@ for (const { design, prefix, tileDesign } of CREW_SHOTS) {
     });
   }
 }
+
+// A huddle's simulator in its pop-up: its tab alone, the phone at its largest; split beside the chat; on the board, its tab dimmed, and its huddle's Porthole and Shelf tiles; and, in light, split and in use, view only, and on the board with its device off.
+for (const { theme, suffix } of THEMES) {
+  test(`a huddle's simulator as a tab of its pop-up, ${theme}`, async () => {
+    // In use, view only and off are drawn in light only, where a colour meant for a light page would show.
+    const shots = ['alone', 'split', 'away', 'chip', ...(theme === 'light' ? ['using', 'view-only', 'away-off'] : [])];
+    needsBaselines(...shots.map((shown) => `huddle-simulator-${shown}${suffix}`));
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('huddle-simulator-gallery'));
+    try {
+      const gallery = window.getByTestId('huddle-simulator-gallery');
+      await expect.poll(() => gallery.locator('.simulator-screen').evaluateAll((images) => images.length === 4 && images.every((image) => (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      for (const shown of shots) await expect.soft(gallery.getByTestId(`huddle-simulator-${shown}`)).toHaveScreenshot(`huddle-simulator-${shown}${suffix}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
+}

@@ -25,6 +25,8 @@ export function noRoomToSplit(size: { width: number; height: number }, direction
 const BESIDE_COLS = 120;
 /** The fewest columns a side keeps as a divider steps or rests. */
 const LEAST_SIDE_COLS = 80;
+/** The fewest columns wide each side is as a tab opens beside another: under it, the two stack. */
+const BESIDE_SIDE_COLS = 40;
 /** How near, in px, a let-go divider snaps to 120 columns. */
 const SNAP_PX = 12;
 
@@ -70,6 +72,15 @@ export function restingRatio(sides: SplitSides): number {
   if (stop === undefined) return 0.5;
   const terminal = terminalWidth(BESIDE_COLS, sides.fontSize);
   return sides.width - terminal >= terminal ? stop : 0.5;
+}
+
+/**
+ * Where a tab opened beside a pane `width` px wide goes: to its right, or below it where halves would be too narrow to
+ * read. A simulator (`phone`) always goes to its right: a phone is tall, and has no room under a chat.
+ */
+export function besideEdge(width: number, fontSize: number, phone = false): 'right' | 'bottom' {
+  if (phone) return 'right';
+  return width / 2 < columnsWidth(BESIDE_SIDE_COLS, fontSize) ? 'bottom' : 'right';
 }
 
 /** The ratios a double-click steps a divider through: the terminal side 120 columns (where it fits), half, a third. */

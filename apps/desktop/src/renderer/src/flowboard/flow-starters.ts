@@ -17,9 +17,9 @@ export interface FlowStart {
 
 const EMPTY: IntakeGraph = { sources: [], nodes: [] };
 
-const yourOk: IntakeNode = { id: 'your-ok', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: {} };
+const yourOk: IntakeNode = { id: 'your-ok', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} };
 /** The hold the instruction check sends to: tagged, so the user sees why; the shared Your OK stays untagged. */
-const instructionHold: IntakeNode = { id: 'instruction-hold', kind: 'outcome', name: 'Your OK', outcome: 'hold', config: { tag: INSTRUCTION_TAG } };
+const instructionHold: IntakeNode = { id: 'instruction-hold', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: { tag: INSTRUCTION_TAG } };
 
 /**
  * `source` then `nodes`, with Looks like instructions? between them: what looks like instructions to an agent waits for
@@ -65,7 +65,7 @@ export const FLOW_STARTERS: readonly FlowStart[] = [
     tracker: 'github',
     graph: checked({ id: 'changes', kind: 'prChangesRequested', name: 'Changes requested' }, 'says', [
       { id: 'says', kind: 'rule', name: 'Says what to change?', config: { answers: [{ answer: 'yes', when: { field: 'body', test: 'exists' } }], otherwise: 'no' }, next: { yes: 'author', no: yourOk.id } },
-      { id: 'author', kind: 'outcome', name: 'The agent that wrote it', outcome: 'agent', config: { itemAgent: true } },
+      { id: 'author', kind: 'outcome', name: 'The agent that wrote it', outcome: 'message', config: { to: 'prAuthorAgent' } },
     ]),
   },
   {

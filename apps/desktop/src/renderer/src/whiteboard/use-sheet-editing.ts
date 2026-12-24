@@ -9,13 +9,16 @@ import { CONNECTOR_EDGE_PREFIX } from '../board/connectors/endpoints';
 import type { ItemActions } from '../board/items/items';
 import type { Point } from '../geometry';
 import { useToast } from '../ui';
+import { createConverting } from './converting';
+import { blockBehind, shownItems } from './mermaid-shapes';
+import { createFirstDrawings } from './first-drawing';
 import { lineEdit, type AddedOp } from './sheet-drawing';
-import { createSheetEditing } from './sheet-editing';
+import { createSheetEditing, type SheetNews } from './sheet-editing';
 import { editingIds, itemIdOf, liveNodes, movesOf, nodeIdOf, NOTHING_LIVE, onlySelected, selectedIds, stillThere, withChanges, withoutBoxes, type Live } from './sheet-live';
 import { fittedItems, sheetEdges, sheetNodes, withFit, type Fitted, type SheetNode } from './sheet-nodes';
 
 /** The kinds typed in where they are, with Enter or a double-click. A line's label is too, as a line. */
-const TYPED = new Set<WhiteboardItem['kind']>(['shape', 'sticky', 'text', 'section']);
+const TYPED = new Set<WhiteboardItem['kind']>(['shape', 'sticky', 'text', 'section', 'mermaid', 'markdown', 'code']);
 
 /** Opens a link on a sheet in the browser. */
 export function useOpenLink(): (url: string) => void {
@@ -37,23 +40,43 @@ export function useSheetEditing(view: WhiteboardView, focus: (lost?: 'lost') => 
   const toast = useToast();
   // `show` answers to the render now up; one made before the first render has nothing to draw yet.
   const shown = useRef<() => void>(() => {});
-  const [editing] = useState(() => {
+  const latest = useRef<{ put(next: Live): void; focus: typeof focus }>({ put: () => {}, focus });
+  const [{ editing, converting }] = useState(() => {
     const toastId = (about: string) => `whiteboard:${view.whiteboard.id}:${about}`;
+    const say = ({ message, tone, about, useMine, tryAgain, closed }: SheetNews) =>
+      void toast.show({
+        message,
+        tone,
+        ...(about !== undefined && { id: toastId(about) }),
+        ...(useMine && { action: { label: 'Use mine', onClick: useMine } }),
+        ...(tryAgain && { action: { label: 'Try again', onClick: tryAgain } }),
+        // Whichever of its buttons was pressed goes with it, and the next key would be the board's behind the sheet.
+        onDismissed: () => {
+          closed?.();
+          latest.current.focus();
+        },
+      });
     const made = createSheetEditing({
       id: view.whiteboard.id,
       api: window.agentBoard.whiteboards,
       show: () => shown.current(),
-      say: ({ message, tone, about, useMine, closed }) => toast.show({ message, tone, ...(about !== undefined && { id: toastId(about) }), ...(useMine && { action: { label: 'Use mine', onClick: useMine } }), ...(closed && { onDismissed: closed }) }),
+      say,
       unsay: (about) => toast.dismiss(toastId(about)),
     });
     made.take(view);
-    return made;
+    const pick = (ids: readonly string[]) => {
+      latest.current.put(onlySelected(ids));
+      latest.current.focus();
+    };
+    return { editing: made, converting: createConverting({ editing: made, say, pick }) };
   });
+  const [firstDrawings] = useState(() => createFirstDrawings(editing));
   const [saved, setSaved] = useState(() => editing.items());
   const [fitted, setFitted] = useState<Fitted>(new Map());
   const [live, setLive] = useState<Live>(NOTHING_LIVE);
   const [label, setLabel] = useState<{ id: string; place: ConnectorLabelPlace }>();
-  const items = useMemo(() => fittedItems(saved, fitted), [saved, fitted]);
+  const typedIn = editingIds(live).join(' ');
+  const items = useMemo(() => shownItems(fittedItems(saved, fitted), typedIn.split(' ')), [saved, fitted, typedIn]);
 
   // As they are now, for what comes between renders: several changes a frame, a save from a timer.
   const now = useRef({ items, live });
@@ -65,7 +88,8 @@ export function useSheetEditing(view: WhiteboardView, focus: (lost?: 'lost') => 
   };
   shown.current = () => {
     setSaved(editing.items());
-    put(stillThere(now.current.live, editing.items()));
+    // A block that shapes now stand in for is no longer picked: a delete would take it unseen.
+    put(stillThere(now.current.live, shownItems(editing.items(), editingIds(now.current.live))));
   };
   useLayoutEffect(() => editing.take(view), [editing, view]);
 
@@ -75,13 +99,16 @@ export function useSheetEditing(view: WhiteboardView, focus: (lost?: 'lost') => 
   useEffect(() => {
     const ids = typing === '' ? [] : typing.split(' ');
     for (const id of ids) if (!typed.current.includes(id)) editing.startTyping(id);
-    for (const id of typed.current) if (!ids.includes(id)) editing.stopTyping(id);
+    for (const id of typed.current) {
+      if (ids.includes(id)) continue;
+      editing.stopTyping(id);
+      converting.typingEnded(id);
+    }
     if (typed.current.length > 0 && ids.length === 0) focus('lost');
     typed.current = ids;
-  }, [editing, typing, focus]);
+  }, [editing, converting, typing, focus]);
 
   const openLink = useOpenLink();
-  const latest = useRef({ put, focus });
   latest.current = { put, focus };
   const actions = useMemo<ItemActions>(
     () => ({
@@ -94,12 +121,12 @@ export function useSheetEditing(view: WhiteboardView, focus: (lost?: 'lost') => 
       },
       remove: (id, { abandoned = false } = {}) => {
         if (abandoned) editing.abandon(id);
-        else editing.write([{ op: 'remove', id }]);
+        else converting.remove([id]);
         latest.current.focus();
       },
       openLink,
     }),
-    [editing, openLink],
+    [editing, converting, openLink],
   );
   const lines = useMemo<ConnectorActions>(
     () => ({
@@ -120,6 +147,7 @@ export function useSheetEditing(view: WhiteboardView, focus: (lost?: 'lost') => 
   );
 
   const selected = useMemo(() => selectedIds(live), [live]);
+  const madeFrom = useMemo(() => blockBehind(saved, selected), [saved, selected]);
   const nodes = useMemo(() => liveNodes(sheetNodes(items), live), [items, live]);
   const edges = useMemo(() => sheetEdges(items).map((edge): Edge => (live.get(nodeIdOf(edge.id.slice(CONNECTOR_EDGE_PREFIX.length)))?.selected === true ? { ...edge, selected: true } : edge)), [items, live]);
 
@@ -151,19 +179,26 @@ export function useSheetEditing(view: WhiteboardView, focus: (lost?: 'lost') => 
     },
     onDragStop: () => saveMoves(now.current.live),
     selectAll: () => put(onlySelected(now.current.items.map((item) => item.id))),
+    select: (ids: readonly string[]) => put(onlySelected(ids)),
     selectNone: () => put(NOTHING_LIVE),
     /** Adds what was drawn, selected, and open to type in when `type`. */
     add: (op: AddedOp, { type = false, select = true } = {}) => {
       editing.write([op]);
+      firstDrawings.added(op);
       if (select) put(onlySelected([op.id], type ? op.id : undefined));
     },
+    /** The blocks still to be sized by their first drawing: the same object for as long as the sheet is shown. */
+    firstDrawings,
     removeSelected: () => {
-      // Lines first: what they join takes them with it, and there would be none to remove.
-      const { live: was, items: all } = now.current;
-      const going = all.filter((item) => was.get(nodeIdOf(item.id))?.selected === true);
-      editing.write([...going.filter(({ kind }) => kind === 'connector'), ...going.filter(({ kind }) => kind !== 'connector')].map(({ id }) => ({ op: 'remove', id })));
+      converting.remove(selectedIds(now.current.live));
       focus();
     },
+    /** The Mermaid block that what is selected was made from. */
+    madeFrom,
+    /** Puts shapes in place of Mermaid block `id`, all selected; one that can't be read as shapes stays, and that is said. */
+    convert: converting.convert,
+    /** Puts Mermaid block `id` back in place of its shapes. */
+    backToMermaid: converting.back,
     /** Moves what is selected by `by`; one nudge after another is undone as one. */
     nudge: (by: Point) => {
       const { live: was, items: all } = now.current;

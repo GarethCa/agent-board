@@ -5,6 +5,7 @@ import { NO_CONNECTOR_ACTIONS } from '../board/connectors/actions';
 import type { ItemActions } from '../board/items/items';
 import { SignatureLine } from './Authors';
 import { DrawingSheet } from './DrawingSheet';
+import { shownItems } from './mermaid-shapes';
 import { SectionNames } from './SectionTabs';
 import { authorInks, sectionsOf } from './sections';
 import { SheetCanvas } from './SheetCanvas';
@@ -21,6 +22,10 @@ interface WhiteboardSheetProps {
   onOpenAgent(agent: Agent): void;
   /** A live picture of it, as a tile expanded on the board draws it: it neither pans nor zooms, and a double-click opens it. */
   onOpen?: (() => void) | undefined;
+  /** For a live picture: whether it says who drew it, and what was kept after it was deleted. */
+  marks?: boolean;
+  /** For a live picture: how something gets onto it, said while it is blank. */
+  blank?: string;
 }
 
 /**
@@ -70,9 +75,9 @@ export function WhiteboardSheet(props: WhiteboardSheetProps) {
 }
 
 /** Only looked at, as it is now. */
-function SheetPreview({ view, agents, onOpenAgent }: WhiteboardSheetProps & { view: WhiteboardView }) {
+function SheetPreview({ view, agents, onOpenAgent, marks = true, blank = 'Open it to draw on it, or ask an agent in this huddle to.' }: WhiteboardSheetProps & { view: WhiteboardView }) {
   const [fitted, setFitted] = useState<Fitted>(new Map());
-  const items = useMemo(() => fittedItems(view.items, fitted), [view.items, fitted]);
+  const items = useMemo(() => shownItems(fittedItems(view.items, fitted)), [view.items, fitted]);
   const nodes = useMemo(() => sheetNodes(items), [items]);
   const edges = useMemo(() => sheetEdges(items), [items]);
   const openLink = useOpenLink();
@@ -112,10 +117,12 @@ function SheetPreview({ view, agents, onOpenAgent }: WhiteboardSheetProps & { vi
       framed={framed}
       flow={LOOKED_AT}
       fit={FIT_SIGNED}
-      blank="Open it to draw on it, or ask an agent in this huddle to."
+      inks={inks}
+      marks={marks}
+      blank={blank}
     >
       <SectionNames sections={sections} />
-      <SignatureLine items={view.items} inks={inks} />
+      {marks && <SignatureLine items={view.items} inks={inks} />}
     </SheetCanvas>
   );
 }

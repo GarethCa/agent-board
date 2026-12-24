@@ -3,6 +3,7 @@ import type { BoardItemKind } from '@agent-board/daemon/protocol';
 import { BOARD_CLIPBOARD_TYPE } from './editing/clipboard';
 import type { ItemKind } from './items/kinds';
 import { classifyDrop, classifyPaste, imageBoardSize, imageProblem, type Incoming } from './items/paste';
+import { boardKeysBlocked } from './board-shortcuts';
 import { isTyping } from '../keys/typing';
 
 type Point = { x: number; y: number };
@@ -62,11 +63,11 @@ export function useIncoming({ loaded, createItem, report, pasteItems, pasteDiagr
     [addImage, createItem, report],
   );
 
-  // Paste adds an image or a link at the pointer, or in the middle of the board; not while typing into a field.
+  // Paste adds an image or a link at the pointer, or in the middle of the board; not while typing into a field, or with a dialog open.
   useEffect(() => {
     if (!loaded) return;
     const onPaste = (event: ClipboardEvent) => {
-      if (isTyping(event) || event.clipboardData === null) return;
+      if (isTyping(event) || boardKeysBlocked() || event.clipboardData === null) return;
       // Board items copied here or in another window.
       if (pasteItems(event.clipboardData.getData(BOARD_CLIPBOARD_TYPE))) return event.preventDefault();
       const text = event.clipboardData.getData('text/plain');

@@ -359,6 +359,34 @@ for (const { theme, suffix } of THEMES) {
   }
 }
 
+// What says a flow made it, in both designs: the chip on a zone flows land in (one, several, none, a long name, too
+// narrow for its words), a queue's jobs added by a flow (its card, folded and full screen), and the tile of an agent a flow
+// started, in the design's own look and both glance ones.
+const FLOW_LINK_SHOTS = ['zones', 'queue', 'queue-full', 'tiles'] as const;
+for (const { theme, suffix } of THEMES) {
+  for (const design of ['classic', 'simplified'] as const) {
+    const named = (shot: string) => `flow-links-${shot}${design === 'simplified' ? '-simplified' : ''}${suffix}`;
+    test(`the links to a flow board on zones, a queue and tiles: the flow links gallery, ${design}, ${theme}`, async () => {
+      needsBaselines(...FLOW_LINK_SHOTS.map(named));
+      const dataDir = tempDataDir();
+      const { app, window } = await launchGallery(dataDir, theme, undefined, { design }, gallerySection('flow-links-gallery'));
+      try {
+        const gallery = window.getByTestId('flow-links-gallery');
+        await expect(gallery).toBeVisible();
+        await expect(gallery.getByTestId('zone-flow-chip')).toHaveCount(4);
+        await expect(gallery.getByTestId('tile-flow')).toHaveCount(6);
+        await pinFonts(window);
+        await ignorePointer(window);
+        await settle(window);
+        for (const shot of FLOW_LINK_SHOTS) await expect.soft(window.getByTestId(`flow-links-${shot}`)).toHaveScreenshot(`${named(shot)}.png`, SHOT);
+      } finally {
+        await app.close();
+        await removeDataDir(dataDir);
+      }
+    });
+  }
+}
+
 // A flow board's flows as lanes, in both designs: a source, a rule, a router, a function, a limit and an agent's assessment, ends
 // that are found live (a queue's depth, a zone's agents, an agent, a deleted zone, a gone agent), a paused lane, and a
 // flow board with no flows yet.
@@ -384,6 +412,38 @@ for (const { theme, suffix } of THEMES) {
       }
     });
   }
+}
+
+// A flow board at work: an item partway along a line and one resting where it is worked on, each line's count, the items
+// held for your approval, two stuck steps with the way out, and one item's trail with its way lit. The gallery holds the moving chip still.
+const LIVE_SHOTS = [
+  { kind: 'moving-held', shown: 'Single sign-on' },
+  { kind: 'stuck', shown: 'Raise the cap to 3' },
+  { kind: 'trail', shown: 'Replay on a draft' },
+];
+for (const { theme, suffix } of THEMES) {
+  test(`a flow board at work, with items moving, held and stuck: the live flow board gallery, ${theme}`, async () => {
+    needsBaselines(...LIVE_SHOTS.map(({ kind }) => `flow-board-live-${kind}${suffix}`));
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('flow-board-live-gallery'));
+    try {
+      const states = window.getByTestId('flow-board-live-gallery').getByTestId('flow-board-live-state');
+      await expect(states).toHaveCount(LIVE_SHOTS.length);
+      await expect(states.first().locator('.flow-board-item-chip')).toHaveCount(2);
+      await pinFonts(window);
+      await ignorePointer(window);
+      for (const [index, { kind, shown }] of LIVE_SHOTS.entries()) {
+        const state = states.nth(index);
+        await state.scrollIntoViewIfNeeded();
+        await expect(state).toContainText(shown);
+        await settle(window);
+        await expect.soft(state).toHaveScreenshot(`flow-board-live-${kind}${suffix}.png`, SHOT);
+      }
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 // A flow board being edited, in both designs: its toolbar, a change that wasn't saved shown on the step it is about, and a
@@ -414,12 +474,14 @@ for (const { theme, suffix } of THEMES) {
 }
 
 // A flow step opened in place, one shot for each kind: a limit with who runs and who waits, a router's rows, a rule's
-// tests with its replay, and a quick agent's question with its last answers, each with where its lines go.
+// tests with its replay, and a quick agent's question with its last answers, each with where its lines go; then the rule
+// again, its replay cut short.
 const SHEET_SHOTS = [
   { kind: 'limit', shown: 'Payments webhook timing out' },
   { kind: 'router', shown: 'first match wins, top to bottom' },
   { kind: 'rule', shown: 'Against the last 50 items' },
   { kind: 'agent-rule', shown: 'Dark mode for the dashboard' },
+  { kind: 'rule-cut-short', shown: 'Some items were not replayed whole' },
 ];
 for (const { theme, suffix } of THEMES) {
   test(`a flow step opened in place, for each kind of step: the flow board sheets gallery, ${theme}`, async () => {

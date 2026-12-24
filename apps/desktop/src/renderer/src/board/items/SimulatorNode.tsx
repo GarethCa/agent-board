@@ -1,37 +1,18 @@
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { useStore, type NodeProps } from '@xyflow/react';
-import { Expand, FolderOpen, Power, Smartphone, Trash2 } from 'lucide-react';
+import { Expand, PanelTopOpen, Power, Smartphone, Trash2 } from 'lucide-react';
 import { SIMULATOR_PILL_SIZE, SIMULATOR_TILE_MIN_SIZE, SIMULATOR_TILE_SIZE, type SimulatorDevice } from '@agent-board/daemon/protocol';
-import { useToast, type MenuEntry } from '../../ui';
+import type { MenuEntry } from '../../ui';
 import { TileButton, TileMenu } from '../tile-parts';
 import { CardResizer, FoldedPicture } from './CardSizing';
 import { foldTo } from './card-size';
 import { ItemActionsContext, isItemNode, useOnlySelected, type ItemNodeType } from './items';
-import { ListCardToolbar, useFullKey, why } from './ListCardNodeParts';
+import { ListCardToolbar, useFullKey } from './ListCardNodeParts';
 import { FullScreen } from './FullScreen';
-import { SimulatorCardView, SimulatorPillView, SimulatorWell, type SimulatorCardActions } from './SimulatorCard';
-import { afterAsk, hasDeviceOn, simulatorData, simulatorFace, simulatorItemData, simulatorsElsewhere, simulatorTile, wantsScreen } from './simulator-tile';
-import { createScreenAsks, useOnScreen, useSimulators } from './use-simulators';
-import { usePhone } from './use-phone';
-
-/**
- * Holds the device's screen while `wanted` (see `wantsScreen`), letting it go otherwise: the daemon streams a screen only
- * while some tile holds it. `tries` asks again, after a screen that couldn't be shown. Returns whether the latest ask
- * failed, until the next one or until the screen isn't wanted.
- */
-function useScreenWant(udid: string, holder: string, wanted: boolean, tries: number): boolean {
-  const [ask] = useState(createScreenAsks);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!wanted || udid === '') return;
-    const letGo = ask(udid, holder, () => setFailed(true));
-    return () => {
-      letGo();
-      setFailed(false);
-    };
-  }, [ask, udid, holder, wanted, tries]);
-  return failed;
-}
+import { SimulatorCardView, SimulatorPillView, SimulatorWell } from './SimulatorCard';
+import { useSimulatorScreen } from './SimulatorScreen';
+import { footText, fromFace, hasDeviceOn, simulatorData, simulatorFace, simulatorItemData, simulatorsElsewhere } from './simulator-tile';
+import { useOnScreen, useSimulators } from './use-simulators';
 
 /** The devices the board's other simulator tiles show, kept as one string so the board's other changes don't redraw it. */
 function useTaken(id: string): readonly string[] {
@@ -40,6 +21,15 @@ function useTaken(id: string): readonly string[] {
 }
 
 const nodeElement = (nodeId: string) => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`);
+
+/** The menu's way back into the huddle's pop-up: not while the device is off (`on` false), when no window keeps its tab. */
+export const bringBackEntry = (huddle: string, on: boolean, onSelect: () => void) => ({
+  label: 'Bring back',
+  detail: on ? `Into ${huddle}'s pop-up` : 'Boot it first',
+  icon: <PanelTopOpen />,
+  disabled: !on,
+  onSelect,
+});
 
 /**
  * An Xcode simulator on the board: its live screen in a tile, scaled to fit. Its screen streams only while the tile can
@@ -51,35 +41,27 @@ const nodeElement = (nodeId: string) => document.querySelector<HTMLElement>(`.re
 export const SimulatorNode = memo(function SimulatorNode({ id: nodeId, data, selected: picked, dragging, width, height }: NodeProps<ItemNodeType>) {
   const selected = useOnlySelected(picked);
   const { update, remove } = useContext(ItemActionsContext);
-  const toast = useToast();
   const { item } = data;
-  const { udid, deviceName } = simulatorItemData(item.data);
+  const { udid, deviceName, lastDriver, huddle } = simulatorItemData(item.data);
+  const driver = lastDriver?.name;
   const folded = item.data.folded === true;
-  const simulators = useSimulators();
+  const devices = useSimulators()?.devices ?? [];
   const taken = useTaken(item.id);
-  const heard = simulatorTile({ simulators, udid, taken });
-  const devices = simulators?.devices ?? [];
 
   const element = useRef<HTMLDivElement>(null);
   const onScreen = useOnScreen(element);
   const [full, setFull] = useState(false);
-  const [tries, setTries] = useState(0);
-  const wanted = wantsScreen(heard, { onScreen, folded, full });
-  const state = afterAsk(heard, useScreenWant(udid, item.id, wanted, tries));
 
   const openFull = useCallback(() => setFull(true), []);
   useFullKey(selected, full, openFull);
 
-  const failed = useCallback(
-    (doing: string) => (error: unknown) => toast.show({ tone: 'error', id: `simulator-${item.id}`, message: `Could not ${doing}: ${why(error)}` }),
-    [item.id, toast],
-  );
-  // A device is shown once on a board: one another tile shows can't be picked here (its entries are disabled).
+  // A device is shown once on a board: one another tile shows can't be picked here (its entries are disabled). Who drove
+  // the last device last says nothing of this one, nor does the huddle whose tab the last was, and a tile the user picked for stays on their pick.
   const show = useCallback(
     (device: Pick<SimulatorDevice, 'udid' | 'name'>) => {
-      if (!taken.includes(device.udid)) update({ id: item.id, data: { ...simulatorData(device) } });
+      if (!taken.includes(device.udid)) update({ id: item.id, data: { ...simulatorData(device), ...(device.udid !== udid && { lastDriver: null, byItself: null, huddle: null }) } });
     },
-    [item.id, taken, update],
+    [item.id, taken, udid, update],
   );
   const fold = useCallback(
     (next: boolean) => {
@@ -89,47 +71,11 @@ export const SimulatorNode = memo(function SimulatorNode({ id: nodeId, data, sel
     [item, update],
   );
 
-  const actions = useMemo<SimulatorCardActions>(
-    () => ({
-      pick: (picked) => {
-        const device = devices.find((each) => each.udid === picked);
-        if (device !== undefined) show(device);
-      },
-      boot: (picked) => {
-        const device = devices.find((each) => each.udid === picked);
-        if (device === undefined || taken.includes(device.udid)) return;
-        if (device.udid !== udid) show(device);
-        window.agentBoard.simulators.boot(device.udid).catch(failed(`boot ${device.name}`));
-      },
-      retry: () => setTries((count) => count + 1),
-      tryLive: async () => {
-        await window.agentBoard.simulators.tryLive(udid).catch(failed('try its live screen'));
-      },
-    }),
-    [devices, failed, show, taken, udid],
-  );
+  const home = useCallback(() => nodeElement(nodeId), [nodeId]);
+  const { failed, ...view } = useSimulatorScreen({ udid, holder: item.id, seen: { onScreen, folded, full }, rotation: full ? 0 : (item.rotation ?? 0), taken, show, home });
+  const { state } = view;
 
-  const saved = useCallback(
-    (path: string) =>
-      toast.show({
-        tone: 'success',
-        id: `simulator-shot-${item.id}`,
-        message: `Saved to ${path}`,
-        action: { label: 'Show in Finder', icon: <FolderOpen />, onClick: () => void window.agentBoard.sessions.revealFile(path).catch(failed('show the screenshot')) },
-      }),
-    [failed, item.id, toast],
-  );
-  const board = useCallback(() => nodeElement(nodeId), [nodeId]);
-  const phone = usePhone({
-    udid,
-    rotation: full ? 0 : (item.rotation ?? 0),
-    deviceHub: state.kind === 'live' && state.device.deviceHub === true,
-    board,
-    failed,
-    saved,
-  });
-
-  const face = simulatorFace(state, deviceName);
+  const face = fromFace(simulatorFace(state, deviceName, driver), huddle?.name);
   const { name } = face;
   const entries = useMemo<MenuEntry[]>(
     () => [
@@ -148,10 +94,13 @@ export const SimulatorNode = memo(function SimulatorNode({ id: nodeId, data, sel
           return { label: device.name, detail: elsewhere ? `${device.runtime} · On another tile` : device.runtime, checked: device.udid === udid, disabled: elsewhere, onSelect: () => show(device) };
         }),
       },
+      ...(huddle == null
+        ? []
+        : [bringBackEntry(huddle.name, hasDeviceOn(state), () => void window.agentBoard.simulators.bringBack(udid, huddle.sessionId).catch(failed(`bring back ${name}`)))]),
       'separator',
       { label: 'Remove', icon: <Trash2 />, danger: true, onSelect: () => remove(item.id) },
     ],
-    [devices, failed, item.id, name, remove, show, state, taken, udid],
+    [devices, failed, huddle, item.id, name, remove, show, state, taken, udid],
   );
 
   const corner = (
@@ -175,12 +124,12 @@ export const SimulatorNode = memo(function SimulatorNode({ id: nodeId, data, sel
         <>
           {toolbar}
           {/* Full screen draws the screen in its place: one stream pulled, not two. */}
-          <SimulatorCardView state={state} deviceName={deviceName} actions={actions} corner={corner} screen={wanted && !full} phone={phone} />
+          <SimulatorCardView deviceName={deviceName} driver={driver} from={huddle?.name} {...view} corner={corner} screen={view.screen && !full} />
         </>
       )}
       {full && (
-        <FullScreen className="simulator-full" testId="simulator-full" title={name} face={<Smartphone />} sub={face.foot} onClose={() => setFull(false)} object={() => nodeElement(nodeId)}>
-          <SimulatorWell state={state} actions={actions} screen={wanted} phone={phone} />
+        <FullScreen className="simulator-full" testId="simulator-full" title={name} face={<Smartphone />} sub={footText(face)} onClose={() => setFull(false)} object={() => nodeElement(nodeId)}>
+          <SimulatorWell {...view} />
         </FullScreen>
       )}
     </div>

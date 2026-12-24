@@ -544,6 +544,8 @@ const repoZone: Zone = {
   codexBypassHookTrust: false,
   trustsFolder: false,
   boardMcp: true,
+  claudeAccount: 'claude',
+  codexAccount: 'codex',
   gateCommand: null,
   tracker: null,
   spacing: 'normal',

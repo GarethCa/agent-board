@@ -112,6 +112,7 @@ export const galleryAgent = (state: AgentState): Agent => ({
   effort: null,
   effortPending: null,
   launchSettings: null,
+  account: 'claude',
   role: null,
   roleName: null,
   reviews: null,
@@ -143,6 +144,7 @@ export const galleryAgent = (state: AgentState): Agent => ({
   clickableLinks: null,
   subagents: [],
   commands: [],
+  shells: [],
   lastMessage: null,
   compactingSince: null,
   // Three minutes in its state, so its pill says "3m" whenever the shot is taken; one waiting ended its turn then.

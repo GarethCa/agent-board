@@ -26,8 +26,9 @@ import type { RunsChoice } from './chat';
 import { useChatStyle } from './chat-style';
 import { useChatTheme, type ChatTheme } from './chat-theme';
 import type { ChatHead } from './ChatControls';
+import type { WidthPlace } from './chat-width';
 import { viewKeyOf } from '../board/agent-popup';
-import { rowDropPlacement, rowPaneTabs } from '../board/popup-tab-row';
+import { rowCarriesPanes, rowDropPlacement, rowPaneTabs } from '../board/popup-tab-row';
 import { ShellPanes } from './ShellPanes';
 import { ownPaneShown, stripPane, stripShown } from './strip-shown';
 import { windowPaneKey } from './window-keys';
@@ -35,7 +36,7 @@ import { TerminalPane, type AttachState, type PaneStatus } from './TerminalPane'
 import { askInTerminal, composerBlock } from './composer-block';
 import { showPromptIn, type PromptSeen } from './prompt-seen';
 import { canRestart, endedShellLabel, exitText, RestartAgent } from './RestartAgent';
-import { HARNESS_COMMANDS, wordedTabLabel, planSurfaceOf, pullRequestSurfaceOf, shellOwner, tabLiveShells, windowShells, worstState, type TabOwner, type WindowSurface } from './tabs';
+import { HARNESS_COMMANDS, isBesideOwn, wordedTabLabel, planSurfaceOf, pullRequestSurfaceOf, shellOwner, tabLiveShells, windowShells, worstState, type TabOwner, type WindowSurface } from './tabs';
 import { agentWorktrees, dropKey, dropOver as dropOverValue, foreignFolder, tabMover, type TabDrag } from './shell-moves';
 import type { StripTab, TabAdds } from './TabStrip';
 import { useWindowPanes, type WindowPanesControl } from './use-window-panes';
@@ -45,8 +46,12 @@ import { pressed } from '../keys/registry';
 import { PullRequestTab } from './PullRequestTab';
 import { WebTab } from './WebTab';
 import { GateTab } from '../gate/GateTab';
+import { waits } from '../review/open-review-page';
+import { ReviewPageTab } from '../review/ReviewPageTab';
 import { ReviewTab } from '../review/ReviewTab';
+import { requestDiffJump } from './diff-jump';
 import { PlanTab } from '../plan/PlanTab';
+import { SimulatorTab, simulatorStripTab } from './SimulatorTab';
 import { TodoTab } from './TodoTab';
 import { DocumentTab } from '../doc/DocumentTab';
 import { DocTab } from './DocTab';
@@ -69,6 +74,8 @@ export type WindowContent =
 
 interface SessionBodyProps {
   content: WindowContent;
+  /** Where it is, for how wide its chat's words run: on the board, or in full screen. */
+  widthPlace: WidthPlace;
   /** Whether the details are collapsed to an icon rail, and how to change that. */
   detailsCollapsed: boolean;
   onDetailsCollapsed(collapsed: boolean): void;
@@ -134,6 +141,7 @@ interface SessionBodyProps {
  */
 export function SessionBody({
   content,
+  widthPlace,
   detailsCollapsed,
   onDetailsCollapsed,
   notice,
@@ -168,7 +176,7 @@ export function SessionBody({
   // Tabs and panes drag between windows and onto the board, and between OS windows, where the
   // board can move them: a pop-out asks it to.
   const moves = tabMover.use();
-  const panes = useWindowPanes(owner, { onProblem: setProblem, moves });
+  const panes = useWindowPanes(owner, { onProblem: setProblem, moves, inRow: !ownStrip, waiting: agent !== undefined && waits(agent) });
   const gateRuns = useGateRuns();
   const dropOver = dropOverValue.use();
   const worktrees = agentWorktrees.use();
@@ -306,6 +314,7 @@ export function SessionBody({
           <KeptChatView
             key={agent.sessionId}
             agent={agent}
+            widthPlace={widthPlace}
             active={chatPicked}
             onShowTerminal={onShowTerminal}
             runs={runs}
@@ -328,9 +337,9 @@ export function SessionBody({
   // Before the paint, so the header never draws without them first.
   useLayoutEffect(() => {
     if (onChat === undefined || headChat === undefined) return;
-    onChat({ sessionId: headChat, runs: runs.mode, rail, onRuns: (mode) => setRuns((current) => ({ mode, at: current.at + 1 })) });
+    onChat({ sessionId: headChat, widthPlace, runs: runs.mode, rail, onRuns: (mode) => setRuns((current) => ({ mode, at: current.at + 1 })) });
     return () => onChat(undefined);
-  }, [onChat, headChat, runs.mode, rail]);
+  }, [onChat, headChat, widthPlace, runs.mode, rail]);
   // A split window's panes have strips of their own; the switch ends the one holding the agent's own tab.
   const split = panes !== undefined && panes.panes.length > 1;
   const strip = stripShown(split, Boolean(astray), problem !== undefined, pane, agent !== undefined && !tabShellFocused && !otherFocused, !ownStrip);
@@ -348,15 +357,20 @@ export function SessionBody({
     if (surface.kind === 'plan') return { ...base, icon: <ClipboardList />, title: `${surface.agent.name}'s plans`, closeHint: 'Close the tab; its plans stay in its history' };
     if (surface.kind === 'todo') return { ...base, icon: <SquareCheckBig />, title: `${surface.agent.name}'s to-do list`, closeHint: 'Close the tab; the list stays on the board' };
     if (surface.kind === 'review') return { ...base, icon: <FileCheck />, title: `${surface.agent.name}'s review rounds`, closeHint: 'Close the tab; the rounds stay in its Review tab' };
+    if (surface.kind === 'review-page') return { ...base, icon: <FileCheck />, title: `${surface.agent.name}'s review of ${surface.page.repo}#${surface.page.number}`, closeHint: 'Close the tab; the review stays with its agent' };
     if (surface.kind === 'doc') return { ...base, icon: <FileText />, title: surface.doc.path, closeHint: 'Close the tab; the doc stays in its sidebar' };
     if (surface.kind === 'document') return { ...base, icon: <FileText />, title: surface.document.path, closeHint: 'Close the tab; the document stays on its agent' };
+    if (surface.kind === 'simulator') return simulatorStripTab(surface.key, surface.label, surface.device, surface.away);
     if (surface.kind === 'gate') return { ...base, dot: gateDot(gateRuns.get(surface.gate.sessionId)), title: `${surface.agent.name}'s merge gate`, closeHint: 'Close the tab; the gate keeps its last run' };
     if (surface.kind === 'tile') return { ...base, dot: worstState(windowShells({ kind: 'shell', shell: surface.shell }, [surface.shell]).map((each) => each.state)) ?? 'idle', closeHint: 'Close the tab; its shells keep running' };
     const dots = panes?.dots.get(surface.key);
     const dot = agent && surface.key === OWN_SURFACE ? (dots === 'failed' ? 'failed' : single.state) : (dots ?? 'idle');
     return { ...base, dot, closeHint: 'Close the tab, ending its shells' };
   };
-  usePaneRow(onRow, panes, here, panes === undefined ? [] : rowPaneTabs(panes.panes.map((pane) => pane.surfaces.filter((surface) => surface.key !== OWN_SURFACE).map(stripTabOf))));
+  // The pop-up's row keeps every tab while the only pane beside the chat's is a simulator's, so neither draws a strip.
+  const inRow = panes !== undefined && !ownStrip && rowCarriesPanes(panes.panes.map((pane) => pane.surfaces.map((surface) => surface.kind)));
+  const stripless = panes?.panes.length === 1 || inRow;
+  usePaneRow(onRow, panes, here, panes === undefined ? [] : rowPaneTabs(panes.panes.map((pane) => pane.surfaces.filter((surface) => surface.key !== OWN_SURFACE).map(stripTabOf)), stripless));
   const renderSurface = (surface: WindowSurface, visible: boolean) =>
     panes === undefined ? null : (
       <SurfaceView
@@ -369,6 +383,7 @@ export function SessionBody({
         onProblem={setProblem}
         agentPane={surface.key === OWN_SURFACE && agent ? { sessionId: agent.sessionId, label: simplified ? 'Chat' : HARNESS_COMMANDS[agent.harness], content: sessionView } : undefined}
         dragFrom={dragFrom}
+        ownAgent={agent?.sessionId}
       />
     );
 
@@ -455,9 +470,14 @@ export function SessionBody({
             <RestartAgent agent={agent} />
           </div>
         )}
+        {agent?.cleanedUp !== undefined && (
+          <div className="agent-exit-banner" data-chat-theme={chat ? chatTheme : undefined} role="status" data-testid="agent-cleaned-up-banner">
+            Done. Its pull request merged, so its worktree was cleaned up. Its branch is kept.
+          </div>
+        )}
         <div className="session-panes">
           {panes ? (
-            <WindowPanes panes={panes} stripTab={stripTabOf} renderSurface={renderSurface} here={here} panelId={tabPanel} inlineStrip={panes.panes.length === 1} trailingOf={(pane) => (ownStrip && pane.surfaces.some((surface) => surface.key === OWN_SURFACE) ? viewSwitch : undefined)} />
+            <WindowPanes panes={panes} stripTab={stripTabOf} renderSurface={renderSurface} here={here} panelId={tabPanel} inlineStrip={stripless} trailingOf={(pane) => (ownStrip && pane.surfaces.some((surface) => surface.key === OWN_SURFACE) ? viewSwitch : undefined)} />
           ) : content.kind === 'session' ? (
             sessionView
           ) : content.kind === 'tabs' ? null : (
@@ -487,6 +507,8 @@ export interface PaneRow {
   tabs: readonly StripTab[];
   /** The one of them on, if one covers the agent's own pane. */
   active: string | undefined;
+  /** What each of its panes shows, by key, the one with the focus first; undefined with one pane. */
+  showing: readonly string[] | undefined;
   select(key: string): void;
   close(key: string): void;
   /** What its + offers, as Today's strip did, acting on the agent's own pane: read as the + is drawn. */
@@ -511,16 +533,24 @@ const NO_ADDS: TabAdds = { here: '', onNewShell: () => {}, onNewShellAt: () => {
  * and not on every frame of the body.
  */
 function usePaneRow(onRow: ((row: PaneRow) => void) | undefined, panes: WindowPanesControl | undefined, here: string, tabs: readonly StripTab[]): void {
-  const active = tabs.find((tab) => panes?.showing(tab.id) === true)?.id;
+  // The one with the focus. With a phone beside the chat both show, and the chat, focused, is none of these tabs: none
+  // is on then, not the phone. With one pane the tab focused is the one showing.
+  const active = tabs.find((tab) => tab.id === panes?.focusedPane.active.key)?.id;
+  const focusedPane = panes?.focusedPane;
+  const showing =
+    panes === undefined || focusedPane === undefined || panes.panes.length === 1
+      ? undefined
+      : [focusedPane, ...panes.panes.filter((pane) => pane.id !== focusedPane.id)].map((pane) => pane.active.key);
   const latest = useRef({ panes, tabs, onRow, here });
   latest.current = { panes, tabs, onRow, here };
-  const said = JSON.stringify([active, tabs.map((tab) => [tab.id, tab.label, tab.dot, tab.closable, tab.title])]);
+  const said = JSON.stringify([active, showing, tabs.map((tab) => [tab.id, tab.label, tab.dot, tab.closable, tab.title, tab.live, tab.away])]);
   useEffect(() => {
     const { onRow: tell, tabs: drawn } = latest.current;
     if (tell === undefined) return;
     tell({
       tabs: drawn,
       active,
+      showing,
       select: (key) => latest.current.panes?.select(key),
       close: (key) => latest.current.panes?.close(key),
       adds: () => {
@@ -666,6 +696,7 @@ function SurfaceView({
   onProblem,
   agentPane,
   dragFrom,
+  ownAgent,
 }: {
   surface: WindowSurface;
   panes: WindowPanesControl;
@@ -677,6 +708,8 @@ function SurfaceView({
   onProblem(problem: string): void;
   agentPane?: { sessionId: string; label: string; content: ReactNode };
   dragFrom: ShellOwner | undefined;
+  /** The agent whose window it is, by its session id, if it is one's. */
+  ownAgent: string | undefined;
 }) {
   const keyboard = visible && panes.focusedPane.active.key === surface.key;
   const focused = panes.focusIn(surface) ?? '';
@@ -704,6 +737,35 @@ function SurfaceView({
   if (surface.kind === 'pr') return <PullRequestTab pr={surface.pr} visible={shown && visible} />;
   if (surface.kind === 'todo') return <TodoTab agent={surface.agent} />;
   if (surface.kind === 'review') return <ReviewTab implementer={surface.agent} />;
+  if (surface.kind === 'review-page') {
+    const { page, agent } = surface;
+    const failed = (what: string) => (error: unknown) => onProblem(`could not ${what}: ${errorMessage(error)}`);
+    const openLink = (url: string) => void window.agentBoard.trackers.openLink(url).catch(failed('open the link'));
+    return (
+      <ReviewPageTab
+        surface={page}
+        agent={agent}
+        visible={shown && visible}
+        onJump={(place) => {
+          requestDiffJump(page, place);
+          panes.openBeside({ kind: 'pr', repo: page.repo, number: page.number }, page);
+        }}
+        actions={{
+          openLink,
+          openPullRequest: (pr) => {
+            const own = pullRequestSurfaceOf(pr);
+            if (own === undefined) openLink(pr.url);
+            else panes.open(own);
+          },
+          openSurface: (other) => panes.open(other),
+          openWeb: (url) => panes.openWeb(url),
+          revealFile: (path) => void window.agentBoard.sessions.revealFile(path).catch(failed('show the file')),
+          copyFolder: (path) => void navigator.clipboard.writeText(path).catch(failed('copy')),
+          revealFolder: (path) => void window.agentBoard.sessions.revealFolder(path).catch(failed('reveal the folder')),
+        }}
+      />
+    );
+  }
   if (surface.kind === 'gate') return <GateTab sessionId={surface.gate.sessionId} agent={surface.agent} visible={shown && visible} />;
   if (surface.kind === 'doc') {
     const paneId = panes.panes.find((pane) => pane.surfaces.includes(surface))?.id;
@@ -752,6 +814,21 @@ function SurfaceView({
         onNavigate={(url) => panes.navigated({ ...surface.web, url })}
         onFocus={() => paneId !== undefined && panes.focusPane(paneId)}
         onPaneKey={(key) => paneId !== undefined && panes.paneKey(paneId, key)}
+      />
+    );
+  }
+  if (surface.kind === 'simulator') {
+    return (
+      <SimulatorTab
+        udid={surface.simulator.udid}
+        owner={ownAgent}
+        label={surface.label}
+        driver={surface.device?.lastDriver?.name}
+        visible={shown && visible}
+        split={isBesideOwn(panes.panes, surface.key)}
+        focused={keyboard}
+        onSplit={() => panes.openBeside(surface.surface, { kind: 'own' })}
+        onUnsplit={() => panes.unsplit(surface.surface)}
       />
     );
   }

@@ -466,6 +466,152 @@ describe('a webhook source on the hook listener', () => {
     expect((await post(PAYLOAD)).status).toBe(404);
   });
 
+  /** Saves the flow with `sources`, telling the webhooks as the daemon does. */
+  const saveSources = (sources: IntakeGraph['sources']) => {
+    flow = store.save(flow.id, flow.version, flow.name, { ...GRAPH, sources }, { kind: 'user' });
+    webhooks.onEvent({ type: 'intake.updated', flowId: flow.id, flow });
+  };
+  const addresses = () => (db.prepare('SELECT address FROM intake_webhooks').all() as { address: string }[]).map((row) => row.address);
+
+  it.each([
+    ['taken out of a flow that is kept', [GRAPH.sources[1]!]],
+    ['turned into another kind', [{ ...GRAPH.sources[0]!, kind: 'github' as const, config: {} }, GRAPH.sources[1]!]],
+  ])('lets go of the address and secret of a source %s, and gives its id new ones if it comes back', async (_, sources) => {
+    await post(PAYLOAD);
+    saveSources(sources);
+    await expect.poll(() => credentials.secrets.size).toBe(0);
+    await expect.poll(addresses).toEqual([]);
+    expect(samples()).toEqual([]);
+
+    saveSources(GRAPH.sources);
+    const again = await webhooks.handlers['intake.webhook']({ flowId: flow.id, sourceId: 'hook' }, undefined);
+    expect(again.url).not.toBe(url);
+    expect(again.samples).toBe(0);
+    expect((await webhooks.handlers['intake.webhookSecret']({ flowId: flow.id, sourceId: 'hook' }, undefined)).secret).not.toBe(secret);
+    expect((await post(PAYLOAD)).status).toBe(404);
+  });
+
+  it('keeps the address and secret of a source its flow still has, whatever else is saved', async () => {
+    saveSources([{ ...GRAPH.sources[0]!, name: 'Kuma', config: {} }]);
+    await webhooks.prune();
+    expect((await webhooks.handlers['intake.webhook']({ flowId: flow.id, sourceId: 'hook' }, undefined)).url).toBe(url);
+    expect((await post(PAYLOAD)).status).toBe(202);
+  });
+
+  it('lets go of a source taken out while the daemon was stopped, at the next start', async () => {
+    store.save(flow.id, flow.version, flow.name, { ...GRAPH, sources: [GRAPH.sources[1]!] }, { kind: 'user' });
+    restart();
+    await webhooks.prune();
+    expect(credentials.secrets.size).toBe(0);
+    expect(addresses()).toEqual([]);
+  });
+
+  it('gives a source put back while its old address is being let go a new one, not the one on its way out', async () => {
+    restart({ ...credentials, delete: async (account) => (await sleep(50), credentials.delete(account)) });
+    saveSources([GRAPH.sources[1]!]);
+    await sleep(10);
+    saveSources(GRAPH.sources);
+    const again = await webhooks.handlers['intake.webhook']({ flowId: flow.id, sourceId: 'hook' }, undefined);
+    expect(again.url).not.toBe(url);
+    await webhooks.prune();
+    expect(addresses()).toEqual([again.url.split('/in/')[1]]);
+    expect(credentials.secrets.size).toBe(1);
+  });
+
+  it.each([
+    ['', () => undefined],
+    [', the daemon restarted since', () => restart()],
+  ])('never gives a source put back the secret the keychain would not let go of%s', async (_, since) => {
+    const locked = { value: true };
+    const keychain = { ...credentials, delete: (account: string) => (locked.value ? Promise.reject(new Error('the keychain is locked')) : credentials.delete(account)) };
+    restart(keychain);
+    // The secret is in memory, as it is once a request has come.
+    expect((await post(PAYLOAD)).status).toBe(202);
+    saveSources([GRAPH.sources[1]!]);
+    await webhooks.prune();
+    expect(credentials.secrets.size).toBe(1);
+    since();
+    saveSources(GRAPH.sources);
+    expect((await post(PAYLOAD, { ...signedHeaders(PAYLOAD, clock.now() + 1000) })).status).toBe(404);
+    const again = await webhooks.handlers['intake.webhook']({ flowId: flow.id, sourceId: 'hook' }, undefined);
+    expect(again.url).not.toBe(url);
+    expect(again.samples).toBe(0);
+    expect((await webhooks.handlers['intake.webhookSecret']({ flowId: flow.id, sourceId: 'hook' }, undefined)).secret).not.toBe(secret);
+
+    // The old secret goes once the keychain lets it, though the source is back.
+    locked.value = false;
+    await webhooks.prune();
+    expect(addresses()).toEqual([again.url.split('/in/')[1]]);
+    expect([...credentials.secrets.values()]).not.toContain(secret);
+    expect(credentials.secrets.size).toBe(1);
+  });
+
+  it.each([
+    ['taken out of its flow', () => saveSources([GRAPH.sources[1]!]), true],
+    ['turned into another kind', () => saveSources([{ ...GRAPH.sources[0]!, kind: 'github', config: {} }, GRAPH.sources[1]!]), true],
+    [
+      'gone with its flow',
+      () => {
+        store.remove(flow.id);
+        webhooks.onEvent({ type: 'intake.updated', flowId: flow.id, flow: null });
+      },
+      false,
+    ],
+  ])('lets go of a source %s though the daemon died before the keychain deleted its secret', async (_, go, comesBack) => {
+    // The delete never ends, as when the daemon dies in it.
+    restart({ ...credentials, delete: () => new Promise<never>(() => {}) });
+    go();
+    // Off its flow and source at once, with nothing awaited.
+    const address = url.split('/in/')[1]!;
+    expect(db.prepare('SELECT address, flow_id, source_id FROM intake_webhooks').all()).toEqual([{ address, flow_id: '', source_id: address }]);
+    restart();
+    if (comesBack) flow = store.save(flow.id, flow.version, flow.name, GRAPH, { kind: 'user' });
+    expect((await post(PAYLOAD)).status).toBe(404);
+
+    await webhooks.prune();
+    expect(addresses()).toEqual([]);
+    expect(credentials.secrets.size).toBe(0);
+    if (comesBack) expect((await webhooks.handlers['intake.webhook']({ flowId: flow.id, sourceId: 'hook' }, undefined)).url).not.toBe(url);
+  });
+
+  it('gives a source put back while the keychain is busy a new address, and lets go of the old one', async () => {
+    restart({ ...credentials, get: async (account) => (await sleep(50), credentials.get(account)) });
+    const reading = webhooks.handlers['intake.webhookSecret']({ flowId: flow.id, sourceId: 'hook' }, undefined);
+    saveSources([GRAPH.sources[1]!]);
+    saveSources(GRAPH.sources);
+    const again = await webhooks.handlers['intake.webhook']({ flowId: flow.id, sourceId: 'hook' }, undefined);
+    await reading;
+    expect(again.url).not.toBe(url);
+    await webhooks.prune();
+    expect(addresses()).toEqual([again.url.split('/in/')[1]]);
+    expect([...credentials.secrets.values()]).not.toContain(secret);
+  });
+
+  it('answers 404 at an address while the keychain lets go of its secret, the source back or not', async () => {
+    restart({ ...credentials, delete: async (account) => (await sleep(200), credentials.delete(account)) });
+    await webhooks.handlers['intake.webhookSecret']({ flowId: flow.id, sourceId: 'hook' }, undefined);
+    saveSources([GRAPH.sources[1]!]);
+    expect((await post(PAYLOAD)).status).toBe(404);
+    saveSources(GRAPH.sources);
+    expect((await post(PAYLOAD)).status).toBe(404);
+    expect(credentials.secrets.size).toBe(1);
+    expect(items()).toHaveLength(0);
+    await webhooks.prune();
+  });
+
+  it('turns away a request still being checked as its source was taken out and put back', async () => {
+    let checking = () => {};
+    const started = new Promise<void>((resolve) => (checking = resolve));
+    restart({ ...credentials, get: async (account) => (checking(), await sleep(50), credentials.get(account)) });
+    const posting = post(PAYLOAD);
+    await started;
+    saveSources([GRAPH.sources[1]!]);
+    saveSources(GRAPH.sources);
+    expect((await posting).status).toBe(404);
+    expect(items()).toHaveLength(0);
+    await webhooks.prune();
+  });
+
   it('leaves no secret behind when its flow is deleted while one is being made', async () => {
     await credentials.delete([...credentials.secrets.keys()][0]!);
     restart({ ...credentials, get: async (account) => (await sleep(50), credentials.get(account)) });

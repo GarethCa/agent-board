@@ -3,7 +3,7 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { agents, launch, SHELL_ENV, TURN_MS, zoneNamed } from './agent-helpers.ts';
+import { agents, launch, openSubmenu, SHELL_ENV, TURN_MS, zoneNamed } from './agent-helpers.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings } from './settings-helpers.ts';
@@ -78,10 +78,11 @@ test('a huddle starts from its prefab with either kind of chat, and its ⋯ swit
     // more than a window apart: the view is fitted round both, as the board draws only the tiles in view.
     await fitView(window);
     await footer.getByRole('button', { name: 'More', exact: true }).click();
-    // Chat kind ▸ names the kind it is, and holds the pick.
-    await window.getByRole('menuitem', { name: 'Chat kind: the implementer' }).hover();
-    await expect(window.getByRole('menuitemradio', { name: /The implementer/ })).toHaveAttribute('aria-checked', 'true');
-    await window.getByRole('menuitemradio', { name: /Its own lead/ }).click();
+    // Chat kind ▸ names the kind it is, and holds the pick: made with Enter, as a submenu can close between a click's
+    // move to its row and the press.
+    const chatKind = await openSubmenu(window, 'Chat kind: the implementer');
+    await expect(chatKind.getByRole('menuitemradio', { name: /The implementer/ })).toHaveAttribute('aria-checked', 'true');
+    await chatKind.getByRole('menuitemradio', { name: /Its own lead/ }).press('Enter');
     await expect.poll(async () => (await chatNow(window, built.sessionId))?.chatKind, { timeout: TURN_MS }).toBe('lead');
     await expect(footer.getByTestId('huddle-builds')).toHaveCount(0);
     const builderOf = async () => (await agents(window)).find((agent) => agent.huddle === built.sessionId && agent.role === 'implementer');

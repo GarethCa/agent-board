@@ -73,7 +73,7 @@ describe("each agent ⋯ asks for its own place's rows", () => {
   it("a huddle's pop-up ⋯ has its Watches… and its pull request, as its header has neither", () => {
     const off = { tile: false, chat: false };
     const watch: HuddleWatch = {
-      settings: { reviews: { tile: true, chat: false }, approvals: off, merge: off, checks: off, everyMinutes: 5 },
+      settings: { reviews: { tile: true, chat: false }, approvals: off, merge: off, checks: off, everyMinutes: 5, nextRound: true },
       pullRequest: { repo: 'o/r', number: 7, url: '', state: 'open' },
       seen: null,
       news: [],
@@ -94,7 +94,7 @@ describe("each agent ⋯ asks for its own place's rows", () => {
   });
 
   describe("its Chat view, for a header too narrow for the chat's controls", () => {
-    const chatShown: ChatHead = { sessionId: agent.sessionId, runs: 'auto', rail: false, onRuns: () => {} };
+    const chatShown: ChatHead = { sessionId: agent.sessionId, widthPlace: 'fullScreen', runs: 'auto', rail: false, onRuns: () => {} };
     const header = (shown: ChatHead | undefined, zone?: MenuEntry[]) => {
       rowsOf(createElement(AgentViewMenu, { agent, nodeId: 'n1', menu: NO_MENU_HOOKS(), chatShown: shown, zone }));
       return drawn.entries;
@@ -114,7 +114,7 @@ describe("each agent ⋯ asks for its own place's rows", () => {
     });
 
     it('has Expand all, the looks, the look’s width and the colours, and no looks or width over the Timeline', () => {
-      expect(rows(chatShown).slice(0, 10)).toEqual(['Expand all', '# Look', 'Thread', 'Hover', 'Chips', 'Folded', 'Cards', 'Column', 'Folded width', '# Chat colours']);
+      expect(rows(chatShown).slice(0, 10)).toEqual(['Expand all', '# Look', 'Thread', 'Hover', 'Chips', 'Folded', 'Cards', 'Column', 'Width in full screen', '# Chat colours']);
       expect(rows({ ...chatShown, runs: 'expanded' })[0]).toBe('Collapse all');
       expect(rows({ ...chatShown, rail: true }).slice(0, 2)).toEqual(['Expand all', '# Chat colours']);
     });

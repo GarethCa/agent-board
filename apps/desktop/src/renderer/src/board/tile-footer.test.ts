@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentSchedule, LinkedIssue, PullRequest, TakenJob } from '@agent-board/daemon/protocol';
-import { badgeLine, foldCount, footerFold, foldRanking, GLANCE_FOLD_RANK, setupText, tileFooter, type FooterItem } from './tile-footer';
+import { badgeLine, foldCount, footerFold, foldsDetail, foldsPlus, foldRanking, GLANCE_FOLD_RANK, setupText, tileFooter, type FooterItem } from './tile-footer';
 import { QUIET_TILE } from './tile-shows';
 
 const issue = { provider: 'linear', id: 'ACME-58', title: 'Movable sessions', url: 'https://linear.app/x' } as LinkedIssue;
@@ -253,6 +253,12 @@ describe('a button shown only on hover, in the footer', () => {
   it('gives way before the badges that still fold without it', () => {
     expect(footerFold({ items: scheduled(80), available: 250, gap: 5, maxLines: 1, plusShown: false })).toEqual({ hoverHidden: true, folded: 1 });
   });
+
+  it('gives way beside chips that never fold, when the row is too long for it', () => {
+    const fit = (available: number) => footerFold({ items: [fixed(140), fixed(90), hover(70)], available, gap: 5, maxLines: 1, plusShown: false });
+    expect(fit(310)).toEqual({ hoverHidden: false, folded: 0 });
+    expect(fit(309)).toEqual({ hoverHidden: true, folded: 0 });
+  });
 });
 
 describe('a huddle’s band, in the footer', () => {
@@ -270,6 +276,39 @@ describe('a huddle’s band, in the footer', () => {
     expect(fit(210)).toEqual({ hoverHidden: false, folded: 1 });
     // The pull request goes last, and leaves a "+1" in its place.
     expect(fit(205)).toEqual({ hoverHidden: false, folded: 2 });
+  });
+
+  it("folds a pull request into the \"+N\" beside a review's verdict, then what follows the verdict's word", () => {
+    // Its state word, the verdict whole, its pull request, the "+N", then its age: 335 wide with the pull request, 310 with the "+N".
+    const foot = [fixed(110), fixed(120), badge(50, GLANCE_FOLD_RANK.pr), plus(25), fixed(40)];
+    const fit = (available: number) => {
+      const row = { items: foot, available, gap: 5, maxLines: 1, plusShown: false, plusFrom: GLANCE_FOLD_RANK.pr };
+      const { folded } = footerFold(row);
+      return { folded, detail: foldsDetail(row, folded) };
+    };
+    expect(fit(335)).toEqual({ folded: 0, detail: false });
+    expect(fit(334)).toEqual({ folded: 1, detail: false });
+    expect(fit(310)).toEqual({ folded: 1, detail: false });
+    expect(fit(309)).toEqual({ folded: 1, detail: true });
+  });
+
+  it("folds the \"+N\" too, once the verdict's word would be cut without what follows it, and never the state or the time", () => {
+    // As above, with 60 of the verdict's 120 following its word: 250 wide with the "+N" and the word alone.
+    const foot = [fixed(110), fixed(120), badge(50, GLANCE_FOLD_RANK.pr), plus(25), fixed(40)];
+    const fit = (available: number) => {
+      const row = { items: foot, available, gap: 5, maxLines: 1, plusShown: false, plusFrom: GLANCE_FOLD_RANK.pr };
+      const { folded } = footerFold(row);
+      return { folded, detail: foldsDetail(row, folded), plus: foldsPlus(row, folded, 60) };
+    };
+    expect(fit(310)).toEqual({ folded: 1, detail: false, plus: false });
+    expect(fit(250)).toEqual({ folded: 1, detail: true, plus: false });
+    expect(fit(249)).toEqual({ folded: 1, detail: true, plus: true });
+  });
+
+  it('folds the "+N" at once beside a verdict that has nothing after its word', () => {
+    const row = { items: [fixed(110), fixed(60), plus(25), fixed(40)], available: 249, gap: 5, maxLines: 1, plusShown: true };
+    expect(foldsPlus(row, 0, 0)).toBe(true);
+    expect(foldsPlus({ ...row, available: 250 }, 0, 0)).toBe(false);
   });
 
   it('keeps Classic\'s "+N" for every badge: one folded below `plusFrom` takes its room too', () => {

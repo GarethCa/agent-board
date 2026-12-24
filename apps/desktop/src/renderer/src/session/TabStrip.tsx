@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Columns2, EyeOff, FolderOpen, GitPullRequest, Globe, PanelsTopLeft, Play, Plus, SquareCheckBig, SquareTerminal } from 'lucide-react';
+import { ArrowUpRight, Columns2, EyeOff, FolderOpen, GitPullRequest, Globe, PanelsTopLeft, Play, Plus, SquareCheckBig, SquareTerminal } from 'lucide-react';
 import type { PackageScripts } from '@agent-board/daemon/protocol';
 import { useSimplified } from '../design';
 import { binding, chordText, keyText } from '../keys/registry';
@@ -28,6 +28,10 @@ export interface StripTab {
   lead?: ReactNode;
   /** A word in a pill after its label: a huddle's chat's "chat", or the side of a split it shows on. */
   pill?: string;
+  /** A dot after its label, for a simulator that is on. */
+  live?: boolean;
+  /** What it shows is on the board: a simulator's tab, dimmed until that is brought back, which drags nowhere. */
+  away?: boolean;
   /** On as well as the tab that is, in the other pane of a split. */
   beside?: boolean;
   /** What ends it, after its label: an agent's ⋯, or a whiteboard's mark. */
@@ -192,6 +196,7 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
                 data-beside={(tab.beside && tab.id !== active) || undefined}
                 data-from={(tab.id === from && tab.id !== active) || undefined}
                 data-ask={tab.ask || undefined}
+                data-away={tab.away || undefined}
                 data-testid="session-tab"
                 data-tab={tab.id}
                 data-dragging={(drag !== undefined && dragging !== undefined && dragKey(dragging) === dragKey(drag)) || moving === tab.id || undefined}
@@ -253,6 +258,8 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
                   )}
                   <span className="session-tab-label">{tab.label}</span>
                   {tab.pill !== undefined && <span className="session-tab-pill">{tab.pill}</span>}
+                  {tab.away === true && <ArrowUpRight className="session-tab-away" role="img" aria-label="On the board" />}
+                  {tab.live === true && <span className="session-tab-live" role="img" aria-label="On" />}
                 </button>
                 )}
                 {tab.mark}
